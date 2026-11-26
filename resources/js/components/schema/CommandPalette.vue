@@ -138,7 +138,6 @@ export default {
         { routeName: 'main_dashboard', title: t('main_dashboard'), category: t('core_analytics'), icon: 'mdi-chart-box-outline', color: '#1565C0', keywords: ['dashboard', 'panel', 'home'] },
         { routeName: 'jupiter_dashboard', title: t('jupiter_dashboard'), category: t('core_analytics'), icon: 'mdi-orbit-variant', color: '#1E88E5', keywords: ['jupiter', 'overview'] },
         { routeName: 'user_statistics', title: t('user_statistics'), category: t('core_analytics'), icon: 'mdi-chart-timeline-variant-shimmer', color: '#3949AB', perm: 'user_statistics.view', keywords: ['stats', 'estadisticas'] },
-        { routeName: 'ai_prompt', title: t('ai_prompt'), category: t('core_analytics'), icon: 'mdi-robot', color: '#42A5F5', perm: 'ai_prompt.view', keywords: ['ai', 'ia', 'prompt', 'bot', 'assistant'] },
 
         // Operations & Logistics
         { routeName: 'warehouses', title: t('warehouses') + ' - ' + t('dashboard'), category: t('operations_logistics'), icon: 'mdi-warehouse', color: '#a21ee5', perm: 'warehouses.view', keywords: ['stock', 'almacen', 'inventaire', 'fish', 'boxes', 'chambre', 'tarifa'] },

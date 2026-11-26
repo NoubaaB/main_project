@@ -205,12 +205,74 @@
 
                 <!-- Total Price -->
                 <div class="summary-kpi-tile pa-2 rounded-lg text-center" style="flex: 1 1 0; min-width: 0; background: rgba(76, 175, 80, .08); border: 1px solid rgba(76, 175, 80, .2);">
-                  <div class="text-caption text-medium-emphasis mb-1 text-truncate">{{ $t('total_price') }}</div>
+                  <div class="text-caption text-medium-emphasis mb-1 text-truncate">{{ effectiveTvaRate > 0 ? $t('subtotal_ht') : $t('total_price') }}</div>
                   <div class="text-h6 font-weight-bold text-success" style="line-height: 1.2;">
                     {{ main.formatDisplayNumber(computedTotalPrice) }}
                     <span class="text-caption font-weight-normal">{{ main.currency }}</span>
                   </div>
                 </div>
+              </div>
+
+              <!-- Moroccan TVA Calculation & Override Controls -->
+              <div class="pa-2 px-3 rounded-lg mb-3" style="background: rgba(66, 165, 245, .05); border: 1px solid rgba(66, 165, 245, .18);">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="d-flex align-center ga-1 text-caption font-weight-bold text-charge">
+                    <v-icon size="15" color="#42A5F5">mdi-percent-circle-outline</v-icon>
+                    <span>{{ $t('tva_auto_from_city', { city: csStore.companyCity }) }}</span>
+                  </div>
+                  <v-chip
+                    size="x-small"
+                    :color="effectiveTvaRate > 0 ? '#42A5F5' : 'success'"
+                    variant="tonal"
+                    class="font-weight-bold"
+                  >
+                    {{ effectiveTvaRate > 0 ? $t('tva_applied_badge', { city: csStore.companyCity, rate: effectiveTvaRate }) : $t('ht_equals_net') }}
+                  </v-chip>
+                </div>
+                <v-row dense align="center">
+                  <v-col cols="12" sm="5">
+                    <v-text-field
+                      :model-value="effectiveTvaRate"
+                      @update:model-value="onTvaRateInput"
+                      :label="$t('tva_rate')"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      suffix="%"
+                      density="compact"
+                      variant="outlined"
+                      rounded
+                      color="#42A5F5"
+                      class="text-charge"
+                      hide-details
+                      prepend-inner-icon="mdi-percent-outline"
+                      :clearable="tvaOverridden"
+                      @click:clear="resetTvaOverride"
+                    ></v-text-field>
+                  </v-col>
+                  <v-col cols="12" sm="7">
+                    <div v-if="effectiveTvaRate > 0" class="d-flex flex-column ga-1 text-caption pl-sm-2">
+                      <div class="d-flex justify-space-between">
+                        <span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span>
+                        <span class="font-weight-bold">{{ main.formatDisplayNumber(computedTotalPrice) }} {{ main.currency }}</span>
+                      </div>
+                      <div class="d-flex justify-space-between">
+                        <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ effectiveTvaRate }}%):</span>
+                        <span class="font-weight-bold text-charge">+ {{ main.formatDisplayNumber(computedTvaAmount) }} {{ main.currency }}</span>
+                      </div>
+                      <v-divider class="my-0-5"></v-divider>
+                      <div class="d-flex justify-space-between text-body-2">
+                        <span class="font-weight-bold">{{ $t('total_ttc') }}:</span>
+                        <strong class="text-success">{{ main.formatDisplayNumber(computedTotalTtc) }} {{ main.currency }}</strong>
+                      </div>
+                    </div>
+                    <div v-else class="d-flex align-center justify-end text-caption text-success font-weight-bold">
+                      <v-icon size="14" color="success" class="mr-1">mdi-check-circle-outline</v-icon>
+                      {{ $t('ht_equals_net') }} — {{ main.formatDisplayNumber(computedTotalPrice) }} {{ main.currency }}
+                    </div>
+                  </v-col>
+                </v-row>
               </div>
 
               <!-- Category Breakdown (if multiple) -->
@@ -394,8 +456,23 @@
           </div>
           <div>
             <v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon>
-            <span class="text-medium-emphasis">{{ $t('total_price') }}:</span>
+            <span class="text-medium-emphasis">{{ summarySnackbar.tvaRate > 0 ? $t('subtotal_ht') : $t('total_price') }}:</span>
             <strong class="text-success">{{ summarySnackbar.totalPrice }} {{ main.currency }}</strong>
+          </div>
+          <template v-if="summarySnackbar.tvaRate > 0">
+            <div>
+              <v-icon size="14" color="#42A5F5" class="mr-1">mdi-percent-outline</v-icon>
+              <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span>
+              <strong class="text-charge">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
+            </div>
+            <div>
+              <v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon>
+              <span class="text-medium-emphasis">{{ $t('total_ttc') }}:</span>
+              <strong class="text-success">{{ summarySnackbar.totalTtc }} {{ main.currency }}</strong>
+            </div>
+          </template>
+          <div v-else>
+            <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
           </div>
         </div>
       </div>
@@ -413,6 +490,7 @@ import { useMain } from '@/stores/Main';
 import { useChargeCategory } from '@/stores/ChargeCategory';
 import { useDetailChargeCategory } from '@/stores/DetailChargeCategory';
 import { useAuth } from '@/stores/Auth';
+import { useCompanySettings } from '@/stores/CompanySettings';
 import Charge from './Charge.vue';
 import DetailCharges from './DetailCharges.vue';
 
@@ -424,6 +502,8 @@ export default {
       submitting: false,
       descriptionDialog: false,
       dateMenu: false,
+      tvaOverridden: false,
+      manualTvaRate: null,
       categoryColors: ['#42A5F5', '#26A69A', '#7E57C2', '#FFA726', '#EC407A', '#29B6F6', '#AB47BC', '#5C6BC0'],
       summarySnackbar: {
         show: false,
@@ -434,6 +514,9 @@ export default {
         supplier: '',
         totalWeight: '',
         totalPrice: '',
+        tvaRate: 0,
+        tvaAmount: '',
+        totalTtc: '',
       },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -443,6 +526,21 @@ export default {
     chargeStore() { return useCharge(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    csStore() { return useCompanySettings(); },
+    defaultCompanyTvaRate() { return Number(this.csStore.defaultTvaRate || 0); },
+    effectiveTvaRate() {
+      if (this.tvaOverridden && this.manualTvaRate !== null && this.manualTvaRate !== '') {
+        const n = Number(this.manualTvaRate);
+        return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+      }
+      return this.defaultCompanyTvaRate;
+    },
+    computedTvaAmount() {
+      return Number(((this.computedTotalPrice * this.effectiveTvaRate) / 100).toFixed(2));
+    },
+    computedTotalTtc() {
+      return Number((this.computedTotalPrice + this.computedTvaAmount).toFixed(2));
+    },
     chargeCategoryOptions() {
       const lang = this.main.lang?.code || 'en';
       return useChargeCategory().list.map(c => ({
@@ -608,10 +706,24 @@ export default {
       this.chargeStore.charge.total_weight_invoice = 0;
       this.chargeStore.showAdditionalInfo = false;
     },
+    onTvaRateInput(val) {
+      if (val === null || val === undefined || val === '') {
+        this.resetTvaOverride();
+        return;
+      }
+      const num = Number(val);
+      this.tvaOverridden = true;
+      this.manualTvaRate = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0;
+    },
+    resetTvaOverride() {
+      this.tvaOverridden = false;
+      this.manualTvaRate = null;
+    },
     resetCharge() {
       this.chargeStore.add_charge(null);
       this.chargeStore.clearDraft();
       sessionStorage.removeItem('detail_charges_draft');
+      this.resetTvaOverride();
       this.setToday();
       this.main.add_snackbar({ show: true, message: this.$t('reset_charge'), color: 'success' });
     },
@@ -624,6 +736,7 @@ export default {
         c.total_weight = this.computedTotalWeight;
         c.total_weight_invoice = this.computedTotalWeightInvoice;
         c.total_price = this.computedTotalPrice;
+        c.tva_rate = this.effectiveTvaRate;
         c.details = c.details.map(d => {
           const { _uid, ...rest } = d;
           if (rest.weight_invoice === null || rest.weight_invoice === undefined || rest.weight_invoice === '') {
@@ -635,6 +748,7 @@ export default {
         await axios.post('/api/charge', c);
         this.chargeStore.clearDraft();
         sessionStorage.removeItem('detail_charges_draft');
+        this.resetTvaOverride();
         this.chargeStore.add_charge(null);
         this.showSnackbarFromSnapshot(snapshot, 'submit');
         this.$router.push({ name: 'list_charge' });
@@ -660,6 +774,9 @@ export default {
         totalWeight: this.main.formatDisplayNumber(this.computedTotalWeight),
         totalWeightInvoice: this.main.formatDisplayNumber(this.computedTotalWeightInvoice),
         totalPrice: this.main.formatDisplayNumber(this.computedTotalPrice),
+        tvaRate: this.effectiveTvaRate,
+        tvaAmount: this.main.formatDisplayNumber(this.computedTvaAmount),
+        totalTtc: this.main.formatDisplayNumber(this.computedTotalTtc),
       };
     },
     showSummarySnackbar(type) {

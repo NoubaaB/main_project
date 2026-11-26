@@ -173,6 +173,21 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
         updateLocalStore(data) {
             const { model, action, record_id, record_data } = data;
 
+            // CompanySetting is a key-value store (record_id may be 0 or null); handle before bulk guard
+            if (model === 'CompanySetting') {
+                try {
+                    const csStore = useCompanySettings();
+                    if (record_data && typeof record_data === 'object' && Object.keys(record_data).length > 0) {
+                        csStore.setSettings(record_data);
+                    } else {
+                        csStore.fetchSettings();
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update CompanySettings:', e);
+                }
+                return;
+            }
+
             // If record_id is 0 or missing with empty record_data (AI Assistant bulk operation),
             // try to do a full store refresh for stores that support fetch()
             const isAiBulk = !record_id || (record_id === 0 && (!record_data || (typeof record_data === 'object' && Object.keys(record_data).length === 0)));
@@ -224,22 +239,6 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 'Team': () => useTeam(),
                 'WorkforceMovement': () => useWorkforceMovement(),
             };
-
-            // CompanySetting is a key-value store, handle separately
-            if (model === 'CompanySetting') {
-                try {
-                    const csStore = useCompanySettings();
-                    if (record_data && typeof record_data === 'object') {
-                        csStore.setSettings(record_data);
-                    } else {
-                        // Full refresh if no inline data
-                        csStore.fetchSettings();
-                    }
-                } catch (e) {
-                    console.warn('[WebSocket] Failed to update CompanySettings:', e);
-                }
-                return;
-            }
 
             // FortnightSetting uses a list-based store with CRUD
             if (model === 'FortnightSetting') {

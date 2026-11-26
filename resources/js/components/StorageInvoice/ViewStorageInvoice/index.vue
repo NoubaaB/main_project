@@ -66,7 +66,28 @@
         <div class="info-card"><v-icon size="20" color="#a21ee5" class="mb-1">mdi-truck-delivery-outline</v-icon><div class="info-label">{{ $t('supplier') }}</div><div class="info-value">{{ invoice.supplier?.name || '-' }}</div></div>
       </v-col>
       <v-col cols="12" sm="6" md="3">
-        <div class="info-card"><v-icon size="20" color="success" class="mb-1">mdi-cash</v-icon><div class="info-label">{{ $t('total_to_pay') }}</div><div class="info-value text-success">{{ formatNum(invoice.total_amount) }} MAD</div></div>
+        <div class="info-card">
+          <v-icon size="20" color="success" class="mb-1">mdi-cash</v-icon>
+          <div class="info-label">{{ invoiceTvaRate > 0 ? $t('total_ttc') : $t('total_to_pay') }}</div>
+          <div class="info-value text-success">{{ formatNum(invoice.total_amount) }} MAD</div>
+          <div v-if="invoiceTvaRate > 0" class="text-caption text-medium-emphasis mt-1">
+            {{ $t('subtotal_ht') }}: <strong>{{ formatNum(invoiceTotalHt) }}</strong> · TVA {{ invoiceTvaRate }}%: <strong>{{ formatNum(invoice.tva_amount) }}</strong>
+          </div>
+          <v-chip v-else size="x-small" color="success" variant="tonal" class="mt-1 font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
+        </div>
+      </v-col>
+    </v-row>
+
+    <!-- Fiscal Summary Breakdown when TVA > 0 -->
+    <v-row v-if="invoiceTvaRate > 0" dense class="mb-4">
+      <v-col cols="12" sm="4">
+        <div class="info-card"><v-icon size="18" color="#a21ee5" class="mb-1">mdi-calculator</v-icon><div class="info-label">{{ $t('subtotal_ht') }}</div><div class="info-value">{{ formatNum(invoiceTotalHt) }} MAD</div></div>
+      </v-col>
+      <v-col cols="12" sm="4">
+        <div class="info-card"><v-icon size="18" color="#a21ee5" class="mb-1">mdi-percent-outline</v-icon><div class="info-label">{{ $t('tva_amount') }} ({{ invoiceTvaRate }}%)</div><div class="info-value" style="color: #a21ee5">{{ formatNum(invoice.tva_amount) }} MAD</div></div>
+      </v-col>
+      <v-col cols="12" sm="4">
+        <div class="info-card"><v-icon size="18" color="success" class="mb-1">mdi-cash-check</v-icon><div class="info-label">{{ $t('total_ttc') }}</div><div class="info-value text-success">{{ formatNum(invoice.total_amount) }} MAD</div></div>
       </v-col>
     </v-row>
 
@@ -152,7 +173,14 @@
     </tr></thead><tbody>
       <tr v-for="line in invoice.lines" :key="line.id"><td class="si-pc">{{ line.description }}</td><td class="si-pv2">{{ formatNum(line.quantity_kg) }}</td><td class="si-pv2">{{ line.quantity_days > 0 ? line.quantity_days : '-' }}</td><td class="si-pv2">{{ line.unit_price }}</td><td class="si-pv2" style="font-weight:700">{{ formatNum(line.total_amount) }}</td></tr>
     </tbody><tfoot>
-      <tr><td colspan="4" style="text-align:right;font-weight:800;font-size:15px;padding:12px 10px;border-top:2px solid #7B1FA2">{{ $t('total_to_pay') }} (MAD):</td><td style="text-align:center;font-weight:800;font-size:18px;color:#7B1FA2;padding:12px 10px;border-top:2px solid #7B1FA2">{{ formatNum(invoice.total_amount) }}</td></tr>
+      <template v-if="invoiceTvaRate > 0">
+        <tr><td colspan="4" style="text-align:right;font-weight:700;font-size:13px;padding:8px 10px;border-top:2px solid #7B1FA2;color:#546E7A">{{ $t('subtotal_ht') }} (MAD):</td><td style="text-align:center;font-weight:700;font-size:14px;padding:8px 10px;border-top:2px solid #7B1FA2">{{ formatNum(invoiceTotalHt) }}</td></tr>
+        <tr><td colspan="4" style="text-align:right;font-weight:700;font-size:13px;padding:6px 10px;color:#546E7A">{{ $t('tva_amount') }} ({{ invoiceTvaRate }}%) (MAD):</td><td style="text-align:center;font-weight:700;font-size:14px;padding:6px 10px;color:#7B1FA2">{{ formatNum(invoice.tva_amount) }}</td></tr>
+        <tr><td colspan="4" style="text-align:right;font-weight:800;font-size:15px;padding:12px 10px;border-top:2px solid #7B1FA2">{{ $t('total_ttc') }} (MAD):</td><td style="text-align:center;font-weight:800;font-size:18px;color:#7B1FA2;padding:12px 10px;border-top:2px solid #7B1FA2">{{ formatNum(invoice.total_amount) }}</td></tr>
+      </template>
+      <template v-else>
+        <tr><td colspan="4" style="text-align:right;font-weight:800;font-size:15px;padding:12px 10px;border-top:2px solid #7B1FA2">{{ $t('total_to_pay') }} (MAD) <span style="font-size:11px;font-weight:600;color:#2E7D32">({{ $t('ht_equals_net') }})</span>:</td><td style="text-align:center;font-weight:800;font-size:18px;color:#7B1FA2;padding:12px 10px;border-top:2px solid #7B1FA2">{{ formatNum(invoice.total_amount) }}</td></tr>
+      </template>
     </tfoot></table>
     <!-- Signatures -->
     <div style="display:flex;justify-content:space-between;margin-top:48px;gap:60px">
@@ -182,6 +210,20 @@ export default {
   },
   computed: {
     main() { return useMain(); },
+    invoiceTvaRate() {
+      const r = Number(this.invoice?.tva_rate || 0);
+      return Number.isFinite(r) ? r : 0;
+    },
+    invoiceTotalHt() {
+      if (!this.invoice) return 0;
+      if (this.invoice.total_ht !== null && this.invoice.total_ht !== undefined && this.invoice.total_ht !== '') {
+        return Number(this.invoice.total_ht) || 0;
+      }
+      const amt = Number(this.invoice.total_amount || 0);
+      const tvaAmt = Number(this.invoice.tva_amount || 0);
+      if (tvaAmt > 0) return Number((amt - tvaAmt).toFixed(2));
+      return amt;
+    },
     logoUrl() {
       const cs = useCompanySettings();
       if (cs.settings.logo_invoice_url) return cs.settings.logo_invoice_url;

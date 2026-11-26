@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\CompanySetting;
+use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -11,14 +12,133 @@ class CompanySettingController extends Controller
 {
     use BroadcastsModelChanges;
 
+    public function __construct(
+        private ?MoroccanTaxService $taxService = null
+    ) {
+        $this->taxService ??= app(MoroccanTaxService::class);
+    }
+
     /**
-     * Return all company settings as a key-value object.
+     * Return all company settings plus resolved Moroccan TVA fiscal context and city catalog.
      */
     public function index()
     {
+        $settings = $this->buildEnrichedSettings();
+        $fiscalContext = $settings['fiscal_context'];
+
+        return response()->json([
+            'settings' => $settings,
+            'fiscal_context' => $fiscalContext,
+            'moroccan_cities' => $this->taxService->getMoroccanCitiesCatalog(),
+        ]);
+    }
+
+    /**
+     * Bulk update company settings from form data.
+     */
+    public function update(Request $request)
+    {
+        $request->validate([
+            'company_tva_regime' => 'nullable|string|in:auto,exempt_zero,standard_tva',
+            'company_tva_rate' => 'nullable|numeric|min:0|max:100',
+        ]);
+
+        $allowed = [
+            'company_name', 'director_name', 'director_gender',
+            'company_city', 'company_origin', 'company_address', 'adress',
+            'company_tva_regime', 'company_tva_rate',
+            'swift_code', 'phone_number', 'tel', 'fax_number', 'fax', 'email',
+            'bank_name', 'name_bank', 'bank_account_number', 'num_compte', 'capital',
+            'ice', 'rc', 'cnss', 'tva_number', 'tva', 'itp', 'name',
+        ];
+
+        $previousSettings = CompanySetting::getAllSettings();
+        $data = $request->only($allowed);
+
+        // Keep company_city and company_origin cleanly synchronized when either changes
+        $oldCity = trim((string) ($previousSettings['company_city'] ?? ''));
+        $oldOrigin = trim((string) ($previousSettings['company_origin'] ?? ''));
+
+        if (array_key_exists('company_city', $data) && trim((string) $data['company_city']) !== '') {
+            $newCity = trim((string) $data['company_city']);
+            $incomingOrigin = array_key_exists('company_origin', $data) ? trim((string) $data['company_origin']) : '';
+            if ($incomingOrigin === '' || ($newCity !== $oldCity && $incomingOrigin === $oldOrigin)) {
+                $data['company_origin'] = $newCity;
+            }
+        } elseif (array_key_exists('company_origin', $data) && trim((string) $data['company_origin']) !== '') {
+            $newOrigin = trim((string) $data['company_origin']);
+            if ($newOrigin !== $oldOrigin || $oldCity === '') {
+                $data['company_city'] = $newOrigin;
+            }
+        }
+
+        // Normalize company_address <-> adress smoothly
+        if (array_key_exists('company_address', $data)) {
+            $data['adress'] = $data['company_address'];
+        } elseif (array_key_exists('adress', $data)) {
+            $data['company_address'] = $data['adress'];
+        }
+
+        foreach ($data as $key => $value) {
+            if ($key === 'company_tva_rate' && ($value === '' || $value === null)) {
+                CompanySetting::setValue($key, null);
+                continue;
+            }
+            CompanySetting::setValue($key, $value === null ? null : (string) $value);
+        }
+
+        $allSettings = $this->buildEnrichedSettings();
+        $fiscalContext = $allSettings['fiscal_context'];
+
+        // Broadcast to other users (includes fiscal_context for real-time store sync)
+        $this->broadcastChange('CompanySetting', 'updated', 0, $allSettings);
+
+        return response()->json([
+            'message' => 'Settings updated successfully',
+            'settings' => $allSettings,
+            'fiscal_context' => $fiscalContext,
+            'moroccan_cities' => $this->taxService->getMoroccanCitiesCatalog(),
+        ]);
+    }
+
+    /**
+     * Resolve legacy aliases, logo URLs, and Moroccan TVA fiscal context on settings array.
+     */
+    private function buildEnrichedSettings(): array
+    {
         $settings = CompanySetting::getAllSettings();
 
-        // Convert logo paths to full URLs
+        if (empty($settings['company_address']) && !empty($settings['adress'])) {
+            $settings['company_address'] = $settings['adress'];
+        }
+        if (empty($settings['phone_number']) && !empty($settings['tel'])) {
+            $settings['phone_number'] = $settings['tel'];
+        }
+        if (empty($settings['fax_number']) && !empty($settings['fax'])) {
+            $settings['fax_number'] = $settings['fax'];
+        }
+        if (empty($settings['bank_name']) && !empty($settings['name_bank'])) {
+            $settings['bank_name'] = $settings['name_bank'];
+        }
+        if (empty($settings['bank_account_number']) && !empty($settings['num_compte'])) {
+            $settings['bank_account_number'] = $settings['num_compte'];
+        }
+        if (empty($settings['tva_number']) && !empty($settings['tva'])) {
+            $settings['tva_number'] = $settings['tva'];
+        }
+
+        $fiscalContext = $this->taxService->getCompanyFiscalContext($settings);
+        if (empty($settings['company_city'])) {
+            $settings['company_city'] = $fiscalContext['company_city'];
+        }
+        if (empty($settings['company_origin'])) {
+            $settings['company_origin'] = $fiscalContext['company_city'];
+        }
+        if (empty($settings['company_tva_regime'])) {
+            $settings['company_tva_regime'] = $fiscalContext['regime_mode'];
+        }
+        $settings['fiscal_context'] = $fiscalContext;
+
         if (!empty($settings['logo_invoice_path'])) {
             $settings['logo_invoice_url'] = asset('storage/' . $settings['logo_invoice_path']);
         }
@@ -29,47 +149,7 @@ class CompanySettingController extends Controller
             $settings['invoice_header_image_url'] = asset('storage/' . $settings['invoice_header_image_path']);
         }
 
-        return response()->json(['settings' => $settings]);
-    }
-
-    /**
-     * Bulk update company settings from form data.
-     */
-    public function update(Request $request)
-    {
-        $allowed = [
-            'company_name', 'director_name', 'director_gender',
-            'company_origin', 'company_address', 'swift_code',
-            'phone_number', 'fax_number', 'email',
-            'bank_name', 'bank_account_number', 'capital',
-            'ice', 'rc', 'cnss', 'tva_number',
-        ];
-
-        $data = $request->only($allowed);
-
-        foreach ($data as $key => $value) {
-            CompanySetting::setValue($key, $value);
-        }
-
-        $allSettings = CompanySetting::getAllSettings();
-        // Resolve logo URLs for broadcast
-        if (!empty($allSettings['logo_invoice_path'])) {
-            $allSettings['logo_invoice_url'] = asset('storage/' . $allSettings['logo_invoice_path']);
-        }
-        if (!empty($allSettings['logo_invoice_body_path'])) {
-            $allSettings['logo_invoice_body_url'] = asset('storage/' . $allSettings['logo_invoice_body_path']);
-        }
-        if (!empty($allSettings['invoice_header_image_path'])) {
-            $allSettings['invoice_header_image_url'] = asset('storage/' . $allSettings['invoice_header_image_path']);
-        }
-
-        // Broadcast to other users
-        $this->broadcastChange('CompanySetting', 'updated', 0, $allSettings);
-
-        return response()->json([
-            'message'  => 'Settings updated successfully',
-            'settings' => $allSettings,
-        ]);
+        return $settings;
     }
 
     /**
@@ -101,16 +181,7 @@ class CompanySettingController extends Controller
         CompanySetting::setValue($key, $path);
 
         // Broadcast updated settings to other users
-        $allSettings = CompanySetting::getAllSettings();
-        if (!empty($allSettings['logo_invoice_path'])) {
-            $allSettings['logo_invoice_url'] = asset('storage/' . $allSettings['logo_invoice_path']);
-        }
-        if (!empty($allSettings['logo_invoice_body_path'])) {
-            $allSettings['logo_invoice_body_url'] = asset('storage/' . $allSettings['logo_invoice_body_path']);
-        }
-        if (!empty($allSettings['invoice_header_image_path'])) {
-            $allSettings['invoice_header_image_url'] = asset('storage/' . $allSettings['invoice_header_image_path']);
-        }
+        $allSettings = $this->buildEnrichedSettings();
         $this->broadcastChange('CompanySetting', 'updated', 0, $allSettings);
 
         return response()->json([
@@ -136,21 +207,13 @@ class CompanySettingController extends Controller
         }
         CompanySetting::setValue($key, null);
 
-        $allSettings = CompanySetting::getAllSettings();
-        if (!empty($allSettings['logo_invoice_path'])) {
-            $allSettings['logo_invoice_url'] = asset('storage/' . $allSettings['logo_invoice_path']);
-        }
-        if (!empty($allSettings['logo_invoice_body_path'])) {
-            $allSettings['logo_invoice_body_url'] = asset('storage/' . $allSettings['logo_invoice_body_path']);
-        }
-        if (!empty($allSettings['invoice_header_image_path'])) {
-            $allSettings['invoice_header_image_url'] = asset('storage/' . $allSettings['invoice_header_image_path']);
-        }
+        $allSettings = $this->buildEnrichedSettings();
         $this->broadcastChange('CompanySetting', 'updated', 0, $allSettings);
 
         return response()->json([
             'message'  => 'Logo deleted successfully',
             'settings' => $allSettings,
+            'fiscal_context' => $allSettings['fiscal_context'],
         ]);
     }
 

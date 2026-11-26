@@ -1,4 +1,3 @@
-import { useAIPrompt } from "@/stores/AIPrompt";
 import ApexCharts from "apexcharts";
 
 // Guarantee ApexCharts is available globally on window as a constructor

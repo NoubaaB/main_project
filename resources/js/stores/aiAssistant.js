@@ -1,0 +1,1225 @@
+import { defineStore } from 'pinia';
+import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
+import { useAuth } from '@/stores/Auth';
+import { useMain } from '@/stores/Main';
+import { useOnlineUsers } from '@/stores/OnlineUsers';
+import { useCompanySettings } from '@/stores/CompanySettings';
+
+const STORAGE_MODEL_KEY = 'jupiter_ai_selected_model';
+const STORAGE_THINKING_LEVEL_KEY = 'jupiter_ai_thinking_level';
+const STORAGE_ACTIVE_CONV_KEY = 'jupiter_ai_active_conv_id';
+
+const FALLBACK_MODELS = [
+  {
+    id: 'qwen/qwen3.8-27b',
+    name: 'Qwen 3.8 27B (LM Studio)',
+    tag: 'Local Reasoning',
+    provider: 'lmstudio',
+    thinking_supported: true,
+  },
+];
+
+function getInitialDataParam() {
+  if (typeof window === 'undefined') return 'live';
+  const params = new URLSearchParams(window.location.search);
+  const val = (params.get('data') || '').toLowerCase();
+  if (['demo', 'worst', 'empty', 'one', '1000'].includes(val)) return val;
+  return 'live';
+}
+
+function hasDataParamInUrl() {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).has('data');
+}
+
+function normalizeMessage(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  let metadata = raw.metadata;
+  if (typeof metadata === 'string') {
+    try { metadata = JSON.parse(metadata); } catch (_) { metadata = {}; }
+  }
+  if (!metadata || typeof metadata !== 'object') metadata = {};
+
+  const hasReasoning = Boolean(raw.reasoning && String(raw.reasoning).trim().length > 0);
+  const rawRole = String(raw.role || 'assistant').toLowerCase();
+  const normalizedRole = rawRole === 'user' ? 'user' : 'assistant';
+
+  const normalizedCharts = Array.isArray(metadata.charts) && metadata.charts.length > 0
+    ? metadata.charts.filter((c) => c && typeof c === 'object')
+    : (metadata.chart && typeof metadata.chart === 'object' ? [metadata.chart] : []);
+  if (normalizedCharts.length > 0) {
+    metadata = {
+      ...metadata,
+      charts: normalizedCharts,
+      chart: metadata.chart || normalizedCharts[0],
+    };
+  }
+
+  return {
+    ...raw,
+    id: raw.id ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    role: normalizedRole,
+    text: raw.text ?? '',
+    reasoning: raw.reasoning ?? '',
+    thinking_time: raw.thinking_time ?? metadata.thinking_time ?? null,
+    isThinking: Boolean(raw.isThinking),
+    isStreamingAnswer: Boolean(raw.isStreamingAnswer),
+    isSynthesizingChart: Boolean(raw.isSynthesizingChart),
+    expectedChartCount: Number(raw.expectedChartCount ?? metadata.expected_chart_count ?? 0),
+    thinkingExpanded: raw.thinkingExpanded !== undefined ? Boolean(raw.thinkingExpanded) : false,
+    thinkingUserToggled: Boolean(raw.thinkingUserToggled),
+    thinkingStartedAt: raw.thinkingStartedAt || null,
+    thinkingLiveSeconds: raw.thinkingLiveSeconds || 0,
+    hasReasoning,
+    metadata,
+  };
+}
+
+export const useAiAssistant = defineStore('aiAssistant', {
+  state: () => ({
+    isOpen: false,
+    isExpanded: false,
+    historyDrawer: false,
+
+    // Conversations & messages (live)
+    conversations: [],
+    activeConversationId: localStorage.getItem(STORAGE_ACTIVE_CONV_KEY) || null,
+    messages: [],
+    hasMoreMessages: false,
+    nextBeforeId: null,
+    loadingOlderMessages: false,
+
+    // Models & thinking settings
+    models: [...FALLBACK_MODELS],
+    selectedModel: localStorage.getItem(STORAGE_MODEL_KEY) || 'qwen/qwen3.8-27b',
+    canSelectModel: true,
+    lmstudioOnline: true,
+    thinkingLevel: localStorage.getItem(STORAGE_THINKING_LEVEL_KEY) || 'high',
+
+    // Loading & streaming states
+    loadingModels: false,
+    loadingConversations: false,
+    loadingMessages: false,
+    isStreaming: false,
+    streamStage: null, // 'analyzing' | 'querying' | 'synthesizing' | 'analyzing_excel'
+    streamHint: '',
+    streamError: null,
+    abortController: null,
+    _thinkingInterval: null,
+
+    // Reply context
+    replyingTo: null,
+
+    // CRUD execution state & Rule 5 Summary Snackbar
+    executingActionId: null,
+    summarySnackbar: {
+      show: false,
+      action: '',
+      table: '',
+      affectedCount: 0,
+      recordId: null,
+      title: '',
+      message: '',
+      summaryFields: [],
+      isRemoteSync: false,
+      userName: '',
+      progress: 100,
+    },
+    _snackbarTimer: null,
+
+    // WebSocket / mitt real-time sync state
+    _wsListenerBound: false,
+    _wsHandler: null,
+    lastSyncedAt: null,
+    lastSyncedModel: null,
+
+    // Dev-only /break-ui fixture state
+    devFixtureMode: getInitialDataParam(),
+    devFixturePreset: null,
+    devFixtureLoading: false,
+  }),
+
+  getters: {
+    isDevToggleVisible: () => Boolean(import.meta.env.DEV || hasDataParamInUrl()),
+    isFixtureActive: (state) => state.devFixtureMode !== 'live' && state.devFixturePreset !== null,
+    displayedConversations: (state) => {
+      if (state.devFixtureMode !== 'live' && state.devFixturePreset) {
+        return state.devFixturePreset.conversations || [];
+      }
+      return state.conversations;
+    },
+    displayedMessages: (state) => {
+      if (state.devFixtureMode !== 'live' && state.devFixturePreset) {
+        return (state.devFixturePreset.messages || []).map(normalizeMessage);
+      }
+      return state.messages;
+    },
+    displayedActiveConversationId: (state) => {
+      if (state.devFixtureMode !== 'live' && state.devFixturePreset) {
+        return state.devFixturePreset.activeConversationId ?? null;
+      }
+      return state.activeConversationId;
+    },
+    activeConversation() {
+      const id = this.displayedActiveConversationId;
+      return this.displayedConversations.find((c) => String(c.id) === String(id)) || null;
+    },
+    currentModelObj: (state) => {
+      return state.models.find((m) => m.id === state.selectedModel) || state.models[0] || FALLBACK_MODELS[0];
+    },
+    activeFiscalContext() {
+      return useCompanySettings().fiscalContext;
+    },
+  },
+
+  actions: {
+    openDialog() {
+      this.isOpen = true;
+      this.initRealtimeSync();
+      const csStore = useCompanySettings();
+      if (!csStore.settings || Object.keys(csStore.settings).length === 0) {
+        csStore.fetchSettings();
+      }
+      if (this.devFixtureMode !== 'live' && !this.devFixturePreset) {
+        this.setDevFixtureMode(this.devFixtureMode, false);
+      }
+      if (!this.loadingModels && this.models.length <= 1) {
+        this.fetchModels();
+      }
+      if (this.devFixtureMode === 'live' && this.conversations.length === 0) {
+        this.fetchConversations();
+      }
+    },
+
+    closeDialog() {
+      this.isOpen = false;
+    },
+
+    toggleDialog() {
+      if (this.isOpen) this.closeDialog();
+      else this.openDialog();
+    },
+
+    setSelectedModel(modelId) {
+      if (!modelId) return;
+      this.selectedModel = modelId;
+      try { localStorage.setItem(STORAGE_MODEL_KEY, modelId); } catch (_) {}
+    },
+
+    setThinkingLevel(level) {
+      if (!['low', 'medium', 'high'].includes(level)) return;
+      this.thinkingLevel = level;
+      try { localStorage.setItem(STORAGE_THINKING_LEVEL_KEY, level); } catch (_) {}
+    },
+
+    setReplyingTo(msg) {
+      this.replyingTo = msg ? { id: msg.id, role: msg.role, text: msg.text } : null;
+    },
+
+    clearReplyingTo() {
+      this.replyingTo = null;
+    },
+
+    async setDevFixtureMode(mode, updateUrl = true) {
+      const normalized = ['live', 'demo', 'worst', 'empty', 'one', '1000'].includes(mode) ? mode : 'live';
+      this.devFixtureMode = normalized;
+
+      if (updateUrl && typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (normalized === 'live') url.searchParams.delete('data');
+        else url.searchParams.set('data', normalized);
+        window.history.replaceState({}, '', url.toString());
+      }
+
+      if (normalized === 'live') {
+        this.devFixturePreset = null;
+        return null;
+      }
+
+      this.devFixtureLoading = true;
+      try {
+        const mod = await import('@/components/schema/aiWorstCaseFixture.js');
+        const map = {
+          demo: mod.demo,
+          worst: mod.worstCase,
+          empty: mod.empty,
+          one: mod.single,
+          '1000': mod.thousandRows,
+        };
+        const preset = map[normalized] || mod.demo;
+        this.devFixturePreset = preset;
+        return preset;
+      } catch (err) {
+        console.warn('[AiAssistant] Failed to load aiWorstCaseFixture.js:', err);
+        this.devFixturePreset = null;
+        return null;
+      } finally {
+        this.devFixtureLoading = false;
+      }
+    },
+
+    async fetchModels() {
+      this.loadingModels = true;
+      try {
+        const res = await axios.get('/api/ai/models');
+        const data = res.data || {};
+        const list = Array.isArray(data.models) && data.models.length ? data.models : [...FALLBACK_MODELS];
+        this.models = list;
+        if (data.can_select_model !== undefined || data.can_select !== undefined) {
+          this.canSelectModel = Boolean(data.can_select_model ?? data.can_select);
+        }
+        if (data.lmstudio_online !== undefined) {
+          this.lmstudioOnline = Boolean(data.lmstudio_online);
+        }
+        const savedValid = list.some((m) => m.id === this.selectedModel);
+        if (!savedValid) {
+          const def = data.default_model && list.some((m) => m.id === data.default_model)
+            ? data.default_model
+            : list[0].id;
+          this.setSelectedModel(def);
+        }
+      } catch (_) {
+        this.lmstudioOnline = false;
+        if (!this.models.length) this.models = [...FALLBACK_MODELS];
+      } finally {
+        this.loadingModels = false;
+      }
+    },
+
+    async fetchConversations() {
+      this.loadingConversations = true;
+      try {
+        const res = await axios.get('/api/ai/conversations');
+        const list = res.data?.conversations || res.data?.data || [];
+        this.conversations = Array.isArray(list) ? list : [];
+
+        if (this.activeConversationId) {
+          const exists = this.conversations.some((c) => String(c.id) === String(this.activeConversationId));
+          if (exists && this.messages.length === 0) {
+            await this.selectConversation(this.activeConversationId);
+          } else if (!exists && this.conversations.length > 0) {
+            await this.selectConversation(this.conversations[0].id);
+          }
+        } else if (this.conversations.length > 0) {
+          await this.selectConversation(this.conversations[0].id);
+        }
+      } catch (err) {
+        console.warn('[AiAssistant] Failed to fetch conversations:', err);
+      } finally {
+        this.loadingConversations = false;
+      }
+    },
+
+    async selectConversation(conversationId) {
+      if (!conversationId) return;
+      this.activeConversationId = conversationId;
+      try { localStorage.setItem(STORAGE_ACTIVE_CONV_KEY, String(conversationId)); } catch (_) {}
+
+      if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
+        this.devFixturePreset = {
+          ...this.devFixturePreset,
+          activeConversationId: conversationId,
+        };
+        return;
+      }
+
+      this.loadingMessages = true;
+      this.streamError = null;
+      this.hasMoreMessages = false;
+      this.nextBeforeId = null;
+      try {
+        const res = await axios.get(`/api/ai/conversations/${encodeURIComponent(conversationId)}/messages`, {
+          params: { per_page: 50 },
+        });
+        const rawMsgs = res.data?.messages || res.data?.data || [];
+        this.messages = Array.isArray(rawMsgs) ? rawMsgs.map(normalizeMessage) : [];
+        this.hasMoreMessages = Boolean(res.data?.has_more);
+        this.nextBeforeId = res.data?.next_before_id ?? null;
+      } catch (err) {
+        console.warn('[AiAssistant] Failed to load messages:', err);
+        this.messages = [];
+      } finally {
+        this.loadingMessages = false;
+      }
+    },
+
+    async loadOlderMessages() {
+      if (!this.activeConversationId || !this.hasMoreMessages || !this.nextBeforeId || this.loadingOlderMessages) return;
+      this.loadingOlderMessages = true;
+      try {
+        const res = await axios.get(`/api/ai/conversations/${encodeURIComponent(this.activeConversationId)}/messages`, {
+          params: { before_id: this.nextBeforeId, per_page: 50 },
+        });
+        const older = Array.isArray(res.data?.messages) ? res.data.messages.map(normalizeMessage) : [];
+        this.messages = [...older, ...this.messages];
+        this.hasMoreMessages = Boolean(res.data?.has_more);
+        this.nextBeforeId = res.data?.next_before_id ?? null;
+      } catch (_) {
+      } finally {
+        this.loadingOlderMessages = false;
+      }
+    },
+
+    async createNewConversation() {
+      if (this.devFixtureMode !== 'live') {
+        await this.setDevFixtureMode('live');
+      }
+      this.activeConversationId = null;
+      this.messages = [];
+      this.replyingTo = null;
+      this.streamError = null;
+      try { localStorage.removeItem(STORAGE_ACTIVE_CONV_KEY); } catch (_) {}
+    },
+
+    async deleteConversation(conversationId) {
+      if (!conversationId) return;
+      if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
+        const remaining = (this.devFixturePreset.conversations || []).filter((c) => String(c.id) !== String(conversationId));
+        this.devFixturePreset = {
+          ...this.devFixturePreset,
+          conversations: remaining,
+          activeConversationId: remaining[0]?.id ?? null,
+          messages: remaining.length ? this.devFixturePreset.messages : [],
+        };
+        return;
+      }
+
+      await axios.delete(`/api/ai/conversations/${encodeURIComponent(conversationId)}`);
+      this.conversations = this.conversations.filter((c) => String(c.id) !== String(conversationId));
+      if (String(this.activeConversationId) === String(conversationId)) {
+        this.activeConversationId = null;
+        this.messages = [];
+        try { localStorage.removeItem(STORAGE_ACTIVE_CONV_KEY); } catch (_) {}
+        if (this.conversations.length > 0) {
+          await this.selectConversation(this.conversations[0].id);
+        }
+      }
+    },
+
+    async clearAllConversations() {
+      if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
+        this.devFixturePreset = { ...this.devFixturePreset, conversations: [], messages: [], activeConversationId: null };
+        return;
+      }
+      await axios.delete('/api/ai/conversations');
+      this.conversations = [];
+      this.messages = [];
+      this.activeConversationId = null;
+      try { localStorage.removeItem(STORAGE_ACTIVE_CONV_KEY); } catch (_) {}
+    },
+
+    async exportConversation(conversationId) {
+      const targetId = conversationId || this.displayedActiveConversationId;
+      if (!targetId) return null;
+
+      if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
+        return {
+          conversation: this.activeConversation,
+          messages: this.displayedMessages,
+          exported_at: new Date().toISOString(),
+        };
+      }
+
+      const res = await axios.get(`/api/ai/conversations/${encodeURIComponent(targetId)}/export`);
+      return res.data;
+    },
+
+    async importConversation(jsonPayload) {
+      if (this.devFixtureMode !== 'live') {
+        await this.setDevFixtureMode('live');
+      }
+      const res = await axios.post('/api/ai/conversations/import', jsonPayload);
+      const conv = res.data?.conversation;
+      if (conv) {
+        this.conversations = [conv, ...this.conversations.filter((c) => String(c.id) !== String(conv.id))];
+        await this.selectConversation(conv.id);
+      } else {
+        await this.fetchConversations();
+      }
+      return res.data;
+    },
+
+    async deleteMessage(messageId) {
+      if (!messageId) return;
+      if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
+        this.devFixturePreset = {
+          ...this.devFixturePreset,
+          messages: (this.devFixturePreset.messages || []).filter((m) => String(m.id) !== String(messageId)),
+        };
+        return;
+      }
+      await axios.delete(`/api/ai/messages/${encodeURIComponent(messageId)}`);
+      this.messages = this.messages.filter((m) => String(m.id) !== String(messageId));
+    },
+
+    async reactToMessage(messageId, reaction) {
+      const list = this.devFixtureMode !== 'live' && this.devFixturePreset
+        ? this.devFixturePreset.messages
+        : this.messages;
+      const target = list.find((m) => String(m.id) === String(messageId));
+      if (!target) return;
+
+      const nextReaction = target.reaction === reaction ? null : reaction;
+      const prevReaction = target.reaction;
+      target.reaction = nextReaction;
+
+      if (this.devFixtureMode !== 'live') return;
+
+      try {
+        await axios.post(`/api/ai/messages/${encodeURIComponent(messageId)}/react`, { reaction: nextReaction });
+      } catch (_) {
+        target.reaction = prevReaction;
+      }
+    },
+
+    toggleThinkingAccordion(messageId) {
+      const list = this.devFixtureMode !== 'live' && this.devFixturePreset
+        ? this.devFixturePreset.messages
+        : this.messages;
+      const target = list.find((m) => String(m.id) === String(messageId));
+      if (target) {
+        target.thinkingExpanded = !target.thinkingExpanded;
+        target.thinkingUserToggled = true;
+      }
+    },
+
+    stopGeneration() {
+      if (this.abortController) {
+        try { this.abortController.abort(); } catch (_) {}
+        this.abortController = null;
+      }
+      this._stopThinkingTicker();
+      this.isStreaming = false;
+      this.streamStage = null;
+      this.streamHint = '';
+      for (const m of this.messages) {
+        if (m.isThinking || m.isStreamingAnswer || m.isSynthesizingChart) {
+          m.isThinking = false;
+          m.isStreamingAnswer = false;
+          m.isSynthesizingChart = false;
+        }
+      }
+    },
+
+    _startThinkingTicker(assistantMsg) {
+      this._stopThinkingTicker();
+      if (!assistantMsg.thinkingStartedAt) {
+        assistantMsg.thinkingStartedAt = Date.now();
+      }
+      this._thinkingInterval = setInterval(() => {
+        if (!assistantMsg.isThinking) {
+          this._stopThinkingTicker();
+          return;
+        }
+        const elapsed = (Date.now() - assistantMsg.thinkingStartedAt) / 1000;
+        assistantMsg.thinkingLiveSeconds = Number(elapsed.toFixed(1));
+      }, 200);
+    },
+
+    _stopThinkingTicker() {
+      if (this._thinkingInterval) {
+        clearInterval(this._thinkingInterval);
+        this._thinkingInterval = null;
+      }
+    },
+
+    async sendMessage({ text, excelData = null }) {
+      const trimmed = String(text || '').trim();
+      if (!trimmed && !excelData) return;
+      if (this.isStreaming) return;
+
+      if (this.devFixtureMode !== 'live') {
+        await this.setDevFixtureMode('live');
+      }
+
+      this.streamError = null;
+      const nowIso = new Date().toISOString();
+      const tempUserId = `tmp-user-${Date.now()}`;
+      const tempAssistantId = `tmp-ai-${Date.now()}`;
+
+      const userMsg = normalizeMessage({
+        id: tempUserId,
+        conversation_id: this.activeConversationId,
+        role: 'user',
+        text: trimmed || (excelData ? excelData.filename : ''),
+        file_name: excelData?.filename || null,
+        reply_to_id: this.replyingTo?.id || null,
+        reply_to: this.replyingTo ? { ...this.replyingTo } : null,
+        created_at: nowIso,
+      });
+
+      const assistantMsg = normalizeMessage({
+        id: tempAssistantId,
+        conversation_id: this.activeConversationId,
+        role: 'assistant',
+        text: '',
+        reasoning: '',
+        thinking_time: null,
+        isThinking: true,
+        isStreamingAnswer: false,
+        isSynthesizingChart: false,
+        expectedChartCount: 0,
+        thinkingExpanded: true, // Open while reasoning tokens stream in
+        thinkingUserToggled: false,
+        thinkingStartedAt: Date.now(),
+        thinkingLiveSeconds: 0,
+        created_at: nowIso,
+        metadata: {},
+      });
+
+      this.messages.push(userMsg);
+      this.messages.push(assistantMsg);
+      // Re-grab reactive proxy from Pinia array
+      const reactiveAssistant = this.messages[this.messages.length - 1];
+      const reactiveUser = this.messages[this.messages.length - 2];
+
+      const replyToId = this.replyingTo?.id || null;
+      this.replyingTo = null;
+
+      this.isStreaming = true;
+      this.streamStage = excelData ? 'analyzing_excel' : 'analyzing';
+      this.streamHint = '';
+      this._startThinkingTicker(reactiveAssistant);
+
+      this.abortController = new AbortController();
+      const signal = this.abortController.signal;
+
+      const mainStore = useMain();
+      const companySettingsStore = useCompanySettings();
+      const fiscalCtx = companySettingsStore.fiscalContext;
+      const bodyPayload = {
+        message: trimmed || `Analyze attached spreadsheet: ${excelData?.filename || 'Excel'}`,
+        conversation_id: this.activeConversationId || null,
+        model: this.selectedModel,
+        thinking_level: this.thinkingLevel,
+        locale: mainStore.lang?.code || 'en',
+        theme: mainStore.is_dark ? 'dark' : 'light',
+        company_city: fiscalCtx.company_city,
+        applies_tva: fiscalCtx.applies_tva,
+        default_tva_rate: fiscalCtx.default_tva_rate,
+        reply_to_id: typeof replyToId === 'number' || /^\d+$/.test(String(replyToId || '')) ? Number(replyToId) : null,
+        excel_data: excelData ? {
+          filename: excelData.filename,
+          sheetName: excelData.sheetName,
+          sheets: excelData.sheets,
+          headers: (excelData.columns || []).map((c) => c.name),
+          rows: excelData.previewRows || excelData.sampleRows || [],
+          rowCount: excelData.rowCount,
+          columnCount: excelData.columnCount,
+          columns: excelData.columns,
+          statistics: excelData.statistics,
+          accountingCues: excelData.accountingCues,
+          summaryText: excelData.summaryText,
+          sampleRows: excelData.sampleRows,
+        } : null,
+      };
+
+      const token = localStorage.getItem('token');
+
+      let inlineThinkBuffer = '';
+      let insideInlineThink = false;
+
+      const collapseThinkingOnAnswerStart = () => {
+        if (reactiveAssistant.isThinking) {
+          reactiveAssistant.isThinking = false;
+          this._stopThinkingTicker();
+          if (reactiveAssistant.thinkingStartedAt && reactiveAssistant.thinking_time == null) {
+            reactiveAssistant.thinking_time = Number(((Date.now() - reactiveAssistant.thinkingStartedAt) / 1000).toFixed(1));
+          }
+          // Exact spec: The instant final answer starts streaming, automatically collapse thinking box
+          if (!reactiveAssistant.thinkingUserToggled) {
+            reactiveAssistant.thinkingExpanded = false;
+          }
+        }
+        reactiveAssistant.isStreamingAnswer = true;
+      };
+
+      const appendThinkingDelta = (delta) => {
+        if (!delta) return;
+        reactiveAssistant.reasoning += delta;
+        reactiveAssistant.hasReasoning = true;
+        if (!reactiveAssistant.thinkingUserToggled && reactiveAssistant.isThinking) {
+          reactiveAssistant.thinkingExpanded = true;
+        }
+      };
+
+      const appendAnswerDelta = (delta) => {
+        if (!delta) return;
+        // Defensive inline <think>...</think> parser
+        inlineThinkBuffer += delta;
+        while (inlineThinkBuffer.length > 0) {
+          if (!insideInlineThink) {
+            const openIdx = inlineThinkBuffer.indexOf('<think>');
+            if (openIdx === -1) {
+              // Avoid flushing partial '<thi...' prefix at buffer end
+              const partialIdx = inlineThinkBuffer.lastIndexOf('<');
+              if (partialIdx !== -1 && '<think>'.startsWith(inlineThinkBuffer.slice(partialIdx))) {
+                const safeText = inlineThinkBuffer.slice(0, partialIdx);
+                if (safeText) {
+                  collapseThinkingOnAnswerStart();
+                  reactiveAssistant.text += safeText;
+                }
+                inlineThinkBuffer = inlineThinkBuffer.slice(partialIdx);
+                break;
+              }
+              collapseThinkingOnAnswerStart();
+              reactiveAssistant.text += inlineThinkBuffer;
+              inlineThinkBuffer = '';
+            } else {
+              const before = inlineThinkBuffer.slice(0, openIdx);
+              if (before) {
+                collapseThinkingOnAnswerStart();
+                reactiveAssistant.text += before;
+              }
+              inlineThinkBuffer = inlineThinkBuffer.slice(openIdx + 7);
+              insideInlineThink = true;
+            }
+          } else {
+            const closeIdx = inlineThinkBuffer.indexOf('</think>');
+            if (closeIdx === -1) {
+              const partialIdx = inlineThinkBuffer.lastIndexOf('<');
+              if (partialIdx !== -1 && '</think>'.startsWith(inlineThinkBuffer.slice(partialIdx))) {
+                const safeThink = inlineThinkBuffer.slice(0, partialIdx);
+                appendThinkingDelta(safeThink);
+                inlineThinkBuffer = inlineThinkBuffer.slice(partialIdx);
+                break;
+              }
+              appendThinkingDelta(inlineThinkBuffer);
+              inlineThinkBuffer = '';
+            } else {
+              const thoughtChunk = inlineThinkBuffer.slice(0, closeIdx);
+              appendThinkingDelta(thoughtChunk);
+              inlineThinkBuffer = inlineThinkBuffer.slice(closeIdx + 8);
+              insideInlineThink = false;
+            }
+          }
+        }
+      };
+
+      const handleSseEvent = (eventName, payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        const type = eventName || payload.event || payload.type || 'message';
+
+        if (type === 'meta') {
+          if (payload.conversation_id) {
+            this.activeConversationId = payload.conversation_id;
+            reactiveAssistant.conversation_id = payload.conversation_id;
+            reactiveUser.conversation_id = payload.conversation_id;
+            try { localStorage.setItem(STORAGE_ACTIVE_CONV_KEY, String(payload.conversation_id)); } catch (_) {}
+          }
+          if (payload.user_message_id) {
+            reactiveUser.id = payload.user_message_id;
+          }
+          if (payload.expected_chart_count !== undefined) {
+            reactiveAssistant.expectedChartCount = Number(payload.expected_chart_count || 0);
+          }
+          if (payload.company_city !== undefined || payload.fiscal_badge !== undefined || payload.fiscal_context !== undefined) {
+            reactiveAssistant.metadata = {
+              ...reactiveAssistant.metadata,
+              ...(payload.company_city !== undefined ? { company_city: payload.company_city } : {}),
+              ...(payload.applies_tva !== undefined ? { applies_tva: payload.applies_tva } : {}),
+              ...(payload.default_tva_rate !== undefined ? { default_tva_rate: payload.default_tva_rate } : {}),
+              ...(payload.dakhla_zero_tva !== undefined ? { dakhla_zero_tva: payload.dakhla_zero_tva } : {}),
+              ...(payload.fiscal_badge !== undefined ? { fiscal_badge: payload.fiscal_badge } : {}),
+              ...(payload.fiscal_context !== undefined ? { fiscal_context: payload.fiscal_context } : {}),
+            };
+          }
+          if (payload.conversation_title && this.activeConversationId) {
+            const existing = this.conversations.find((c) => String(c.id) === String(this.activeConversationId));
+            if (existing) existing.title = payload.conversation_title;
+            else {
+              this.conversations.unshift({
+                id: this.activeConversationId,
+                title: payload.conversation_title,
+                last_message_at: new Date().toISOString(),
+                message_count: 2,
+              });
+            }
+          }
+          return;
+        }
+
+        if (type === 'stage') {
+          this.streamStage = payload.stage || null;
+          this.streamHint = payload.label || payload.hint || '';
+          if (payload.expected_chart_count !== undefined) {
+            reactiveAssistant.expectedChartCount = Number(payload.expected_chart_count || 0);
+          }
+          if (payload.stage === 'synthesizing') {
+            const alreadyHasChart = Boolean(
+              reactiveAssistant.metadata.chart ||
+              (Array.isArray(reactiveAssistant.metadata.charts) && reactiveAssistant.metadata.charts.length > 0)
+            );
+            reactiveAssistant.isSynthesizingChart = Boolean(payload.expect_chart && !alreadyHasChart);
+          } else if (payload.expect_chart === false) {
+            reactiveAssistant.isSynthesizingChart = false;
+          }
+          return;
+        }
+
+        if (type === 'sql') {
+          reactiveAssistant.metadata = {
+            ...reactiveAssistant.metadata,
+            sqlQuery: payload.sqlQuery ?? payload.sql ?? reactiveAssistant.metadata.sqlQuery,
+            dataFound: payload.dataFound ?? payload.data_found ?? (Number(payload.rowCount ?? payload.row_count ?? 0) > 0),
+            rowCount: payload.rowCount ?? payload.row_count ?? 0,
+            previewRows: Array.isArray(payload.previewRows) ? payload.previewRows : reactiveAssistant.metadata.previewRows,
+          };
+          return;
+        }
+
+        if (type === 'thinking') {
+          const delta = payload.delta ?? payload.reasoning ?? payload.text ?? '';
+          appendThinkingDelta(delta);
+          return;
+        }
+
+        if (type === 'answer') {
+          const delta = payload.delta ?? payload.content ?? payload.text ?? '';
+          appendAnswerDelta(delta);
+          return;
+        }
+
+        if (type === 'charts') {
+          const list = Array.isArray(payload.charts)
+            ? payload.charts.filter((c) => c && typeof c === 'object')
+            : (Array.isArray(payload) ? payload.filter((c) => c && typeof c === 'object') : []);
+          if (list.length > 0) {
+            reactiveAssistant.isSynthesizingChart = false;
+            reactiveAssistant.metadata = {
+              ...reactiveAssistant.metadata,
+              charts: list,
+              chart: list[0],
+            };
+          }
+          return;
+        }
+
+        if (type === 'chart') {
+          const singleChart = payload.chart || payload;
+          if (singleChart && typeof singleChart === 'object') {
+            reactiveAssistant.isSynthesizingChart = false;
+            const existing = Array.isArray(reactiveAssistant.metadata.charts)
+              ? [...reactiveAssistant.metadata.charts]
+              : [];
+            const duplicate = existing.some(
+              (c) => c === singleChart || (c.title && singleChart.title && c.title === singleChart.title && c.type === singleChart.type)
+            );
+            const merged = duplicate ? existing : [...existing, singleChart];
+            reactiveAssistant.metadata = {
+              ...reactiveAssistant.metadata,
+              charts: merged,
+              chart: reactiveAssistant.metadata.chart || singleChart,
+            };
+          }
+          return;
+        }
+
+        if (type === 'action') {
+          reactiveAssistant.metadata = {
+            ...reactiveAssistant.metadata,
+            action: payload.action || payload,
+          };
+          return;
+        }
+
+        if (type === 'done') {
+          this._stopThinkingTicker();
+          reactiveAssistant.isThinking = false;
+          reactiveAssistant.isStreamingAnswer = false;
+          reactiveAssistant.isSynthesizingChart = false;
+
+          const doneMsg = payload.message && typeof payload.message === 'object' ? payload.message : payload;
+
+          if (doneMsg.id) reactiveAssistant.id = doneMsg.id;
+          if (payload.conversation_id || doneMsg.conversation_id) {
+            const convId = payload.conversation_id || doneMsg.conversation_id;
+            this.activeConversationId = convId;
+            reactiveAssistant.conversation_id = convId;
+          }
+          const finalAnswerText = typeof doneMsg.text === 'string' && doneMsg.text.length > 0
+            ? doneMsg.text
+            : (typeof payload.answer === 'string' && payload.answer.length > 0 ? payload.answer : null);
+          if (finalAnswerText !== null) {
+            reactiveAssistant.text = finalAnswerText;
+          }
+          const finalReasoning = payload.reasoning ?? doneMsg.reasoning;
+          if (typeof finalReasoning === 'string' && finalReasoning.length > 0) {
+            reactiveAssistant.reasoning = finalReasoning;
+            reactiveAssistant.hasReasoning = true;
+          }
+          const finalThinkingTime = payload.thinking_time ?? doneMsg.thinking_time;
+          if (finalThinkingTime !== undefined && finalThinkingTime !== null) {
+            reactiveAssistant.thinking_time = finalThinkingTime;
+          } else if (reactiveAssistant.thinkingStartedAt && reactiveAssistant.thinking_time == null) {
+            reactiveAssistant.thinking_time = Number(((Date.now() - reactiveAssistant.thinkingStartedAt) / 1000).toFixed(1));
+          }
+          const finalMetadata = payload.metadata ?? doneMsg.metadata;
+          const mergedMeta = {
+            ...reactiveAssistant.metadata,
+            ...(finalMetadata && typeof finalMetadata === 'object' ? finalMetadata : {}),
+            ...(payload.company_city !== undefined ? { company_city: payload.company_city } : {}),
+            ...(payload.applies_tva !== undefined ? { applies_tva: payload.applies_tva } : {}),
+            ...(payload.default_tva_rate !== undefined ? { default_tva_rate: payload.default_tva_rate } : {}),
+            ...(payload.dakhla_zero_tva !== undefined ? { dakhla_zero_tva: payload.dakhla_zero_tva } : {}),
+            ...(payload.fiscal_badge !== undefined ? { fiscal_badge: payload.fiscal_badge } : {}),
+            ...(payload.fiscal_context !== undefined ? { fiscal_context: payload.fiscal_context } : {}),
+          };
+          const doneCharts = Array.isArray(payload.charts) && payload.charts.length > 0
+            ? payload.charts.filter((c) => c && typeof c === 'object')
+            : (Array.isArray(mergedMeta.charts) && mergedMeta.charts.length > 0
+              ? mergedMeta.charts.filter((c) => c && typeof c === 'object')
+              : (payload.chart || mergedMeta.chart ? [payload.chart || mergedMeta.chart] : []));
+          if (doneCharts.length > 0) {
+            mergedMeta.charts = doneCharts;
+            mergedMeta.chart = mergedMeta.chart || payload.chart || doneCharts[0];
+          }
+          reactiveAssistant.metadata = mergedMeta;
+          if (!reactiveAssistant.thinkingUserToggled) {
+            reactiveAssistant.thinkingExpanded = false;
+          }
+          this.streamStage = null;
+          this.streamHint = '';
+          this.fetchConversationsSilently();
+          return;
+        }
+
+        if (type === 'error') {
+          this.streamError = payload.message || 'An error occurred';
+          reactiveAssistant.metadata = {
+            ...reactiveAssistant.metadata,
+            error: this.streamError,
+          };
+          if (!reactiveAssistant.text) {
+            reactiveAssistant.text = this.streamError;
+          }
+          reactiveAssistant.isThinking = false;
+          reactiveAssistant.isStreamingAnswer = false;
+          reactiveAssistant.isSynthesizingChart = false;
+          this._stopThinkingTicker();
+        }
+      };
+
+      try {
+        const response = await fetch('/api/ai/chat/stream', {
+          method: 'POST',
+          credentials: 'same-origin',
+          signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(bodyPayload),
+        });
+
+        if (!response.ok) {
+          let errMsg = `HTTP ${response.status}`;
+          try {
+            const errJson = await response.json();
+            errMsg = errJson.message || errJson.error || errMsg;
+          } catch (_) {}
+          throw new Error(errMsg);
+        }
+
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const json = await response.json();
+          if (json.reasoning) appendThinkingDelta(json.reasoning);
+          if (json.text || json.answer) appendAnswerDelta(json.text || json.answer);
+          handleSseEvent('done', json);
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let sseBuffer = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+          let boundaryIdx;
+          while ((boundaryIdx = sseBuffer.indexOf('\n\n')) !== -1) {
+            const block = sseBuffer.slice(0, boundaryIdx);
+            sseBuffer = sseBuffer.slice(boundaryIdx + 2);
+            if (!block.trim()) continue;
+
+            let eventName = 'message';
+            const dataLines = [];
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+            const rawData = dataLines.join('\n').trim();
+            if (!rawData || rawData === '[DONE]') continue;
+
+            try {
+              const parsed = JSON.parse(rawData);
+              handleSseEvent(eventName, parsed);
+            } catch (_) {
+              // Ignore non-JSON heartbeat comments
+            }
+          }
+        }
+
+        // Flush remaining buffer if stream closed cleanly without trailing \n\n
+        if (sseBuffer.trim()) {
+          let eventName = 'message';
+          const dataLines = [];
+          for (const line of sseBuffer.split('\n')) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+          }
+          const rawData = dataLines.join('\n').trim();
+          if (rawData && rawData !== '[DONE]') {
+            try { handleSseEvent(eventName, JSON.parse(rawData)); } catch (_) {}
+          }
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          reactiveAssistant.isThinking = false;
+          reactiveAssistant.isStreamingAnswer = false;
+          reactiveAssistant.isSynthesizingChart = false;
+          reactiveAssistant.metadata = {
+            ...reactiveAssistant.metadata,
+            aborted: true,
+          };
+          if (!reactiveAssistant.thinkingUserToggled) {
+            reactiveAssistant.thinkingExpanded = false;
+          }
+        } else {
+          this.streamError = err?.message || 'Error';
+          reactiveAssistant.metadata = {
+            ...reactiveAssistant.metadata,
+            error: this.streamError,
+          };
+          if (!reactiveAssistant.text) {
+            reactiveAssistant.text = this.streamError;
+          }
+        }
+      } finally {
+        this._stopThinkingTicker();
+        reactiveAssistant.isThinking = false;
+        reactiveAssistant.isStreamingAnswer = false;
+        reactiveAssistant.isSynthesizingChart = false;
+        this.isStreaming = false;
+        this.streamStage = null;
+        this.streamHint = '';
+        this.abortController = null;
+      }
+    },
+
+    async fetchConversationsSilently() {
+      try {
+        const res = await axios.get('/api/ai/conversations');
+        const list = res.data?.conversations || res.data?.data || [];
+        if (Array.isArray(list)) {
+          this.conversations = list;
+        }
+      } catch (_) {}
+    },
+
+    async executeCrudAction(messageId, actionObj) {
+      if (!actionObj) return { ok: false };
+      this.executingActionId = messageId || actionObj.id || 'pending';
+      try {
+        const res = await axios.post('/api/ai/actions/execute', {
+          action: actionObj,
+          message_id: typeof messageId === 'number' || /^\d+$/.test(String(messageId || '')) ? Number(messageId) : null,
+        });
+        const data = res.data || {};
+        const list = this.devFixtureMode !== 'live' && this.devFixturePreset
+          ? this.devFixturePreset.messages
+          : this.messages;
+        const msg = list.find((m) => String(m.id) === String(messageId));
+        if (msg && msg.metadata?.action) {
+          msg.metadata.action = {
+            ...msg.metadata.action,
+            executed: true,
+            status: 'executed',
+            execution_result: data,
+            result: data,
+          };
+        }
+
+        // Trigger Rule 5 Summary Snackbar
+        this.triggerSummarySnackbar({
+          action: data.action || actionObj.type || 'update',
+          table: data.table || actionObj.table || '',
+          affectedCount: data.affected_count ?? actionObj.affected_count ?? 1,
+          recordId: data.record_id ?? null,
+          title: data.title || '',
+          message: data.message || '',
+          summaryFields: Array.isArray(data.summary_fields) ? data.summary_fields : [],
+          isRemoteSync: false,
+        });
+
+        // Rule 3 Real-Time Store & DataTable Sync
+        const auth = useAuth();
+        const modelName = data.model || this._tableToModelName(data.table || actionObj.table);
+        const eventPayload = {
+          model: modelName,
+          action: this._normalizeActionVerb(data.action || actionObj.type),
+          record_id: data.record_id || 0,
+          record_data: data.record_data || {},
+          actor_id: auth.user?.id || null,
+          user_name: auth.user?.name || 'AI Assistant',
+          from_ai: true,
+        };
+
+        try {
+          useOnlineUsers().updateLocalStore(eventPayload);
+        } catch (_) {}
+        mitt.emit('model-changed', eventPayload);
+
+        return { ok: true, data };
+      } catch (err) {
+        const errMessage = err?.response?.data?.message || err?.message || 'Execution failed';
+        const list = this.devFixtureMode !== 'live' && this.devFixturePreset
+          ? this.devFixturePreset.messages
+          : this.messages;
+        const msg = list.find((m) => String(m.id) === String(messageId));
+        if (msg && msg.metadata?.action) {
+          msg.metadata.action = {
+            ...msg.metadata.action,
+            status: 'failed',
+            error: errMessage,
+          };
+        }
+        return { ok: false, message: errMessage };
+      } finally {
+        this.executingActionId = null;
+      }
+    },
+
+    triggerSummarySnackbar(payload) {
+      if (this._snackbarTimer) {
+        clearInterval(this._snackbarTimer);
+        this._snackbarTimer = null;
+      }
+      this.summarySnackbar = {
+        show: true,
+        action: payload.action || 'update',
+        table: payload.table || '',
+        affectedCount: payload.affectedCount ?? 1,
+        recordId: payload.recordId ?? null,
+        title: payload.title || '',
+        message: payload.message || '',
+        summaryFields: payload.summaryFields || [],
+        isRemoteSync: Boolean(payload.isRemoteSync),
+        userName: payload.userName || '',
+        progress: 100,
+      };
+      this._snackbarTimer = setInterval(() => {
+        this.summarySnackbar.progress -= 1.25;
+        if (this.summarySnackbar.progress <= 0) {
+          clearInterval(this._snackbarTimer);
+          this._snackbarTimer = null;
+        }
+      }, 100);
+    },
+
+    dismissSummarySnackbar() {
+      if (this._snackbarTimer) {
+        clearInterval(this._snackbarTimer);
+        this._snackbarTimer = null;
+      }
+      this.summarySnackbar.show = false;
+    },
+
+    initRealtimeSync() {
+      if (this._wsListenerBound) return;
+      this._wsHandler = (data) => {
+        if (!data) return;
+        this.lastSyncedAt = new Date().toISOString();
+        this.lastSyncedModel = data.model || null;
+
+        const auth = useAuth();
+        const isOwn = data.actor_id && auth.user && data.actor_id === auth.user.id;
+        // Rule 5: Inform other users when another user performs an AI CRUD broadcast
+        if (!isOwn && data.model && data.model !== 'ChatMessage') {
+          const isAiAction = data.permission_key === 'ai.crud' || data.from_ai || Boolean(data.record_data?._via_ai);
+          if (isAiAction) {
+            this.triggerSummarySnackbar({
+              action: data.record_data?.action || data.action || 'updated',
+              table: data.record_data?.table || data.model,
+              affectedCount: data.record_data?.affected_count || 1,
+              recordId: data.record_id || null,
+              title: data.record_data?.title || '',
+              message: data.record_data?.summary || '',
+              summaryFields: Array.isArray(data.record_data?.summary_fields) ? data.record_data.summary_fields : [],
+              isRemoteSync: true,
+              userName: data.user_name || '',
+            });
+          }
+        }
+      };
+      mitt.on('model-changed', this._wsHandler);
+      this._wsListenerBound = true;
+    },
+
+    disposeRealtimeSync() {
+      if (this._wsListenerBound && this._wsHandler) {
+        mitt.off('model-changed', this._wsHandler);
+        this._wsListenerBound = false;
+        this._wsHandler = null;
+      }
+      if (this._snackbarTimer) {
+        clearInterval(this._snackbarTimer);
+        this._snackbarTimer = null;
+      }
+      this._stopThinkingTicker();
+    },
+
+    _tableToModelName(table) {
+      if (!table) return '';
+      const map = {
+        charges: 'Charge',
+        charge_categories: 'ChargeCategory',
+        detail_charge_categories: 'DetailChargeCategory',
+        productions: 'Production',
+        production_categories: 'ProductionCategory',
+        shippings: 'Shipping',
+        shipping_categories: 'ShippingCategory',
+        warehouses: 'Warehouse',
+        warehouse_balances: 'WarehouseBalance',
+        suppliers: 'Supplier',
+        clients: 'Client',
+        trucks: 'Truck',
+        ships: 'Ship',
+        fish_types: 'FishType',
+        fish_families: 'FishFamily',
+        package_types: 'PackageType',
+        guano_types: 'GuanoType',
+        workforces: 'Workforce',
+        corporals: 'Corporal',
+        sections: 'Section',
+        teams: 'Team',
+        static_charges: 'StaticCharge',
+        custom_charts: 'CustomChart',
+        supplier_invoices: 'SupplierInvoice',
+        supplier_payments: 'SupplierPayment',
+        client_invoices: 'ClientInvoice',
+        client_payments: 'ClientPayment',
+      };
+      const lower = String(table).toLowerCase();
+      return map[lower] || table;
+    },
+
+    _normalizeActionVerb(verb) {
+      const v = String(verb || '').toLowerCase();
+      if (v === 'insert' || v === 'create' || v === 'created') return 'created';
+      if (v === 'delete' || v === 'remove' || v === 'deleted') return 'deleted';
+      return 'updated';
+    },
+  },
+});
+
+export default useAiAssistant;

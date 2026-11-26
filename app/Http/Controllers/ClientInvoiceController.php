@@ -7,6 +7,7 @@ use App\Models\Shipping;
 use App\Models\Production;
 use App\Models\ClientInvoice;
 use App\Models\ClientFiscalYearClosing;
+use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Support\Facades\DB;
 
@@ -57,6 +58,7 @@ class ClientInvoiceController extends Controller
             'destination_country' => 'nullable|string|max:255',
             'shipment_country' => 'nullable|string|max:255',
             'tax_percentage' => 'nullable|numeric|min:0|max:100',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
             'export_details' => 'nullable|array',
             'export_details.*.description' => 'nullable|string',
             'export_details.*.container_or_truck_id' => 'nullable|string',
@@ -93,19 +95,32 @@ class ClientInvoiceController extends Controller
 
         $total_price = ($shipTotals->total_price ?? 0) + ($prodTotals->total_price ?? 0);
         $total_weight = ($shipTotals->total_weight ?? 0) + ($prodTotals->total_weight ?? 0);
+        $typeInvoice = $data['type_invoice'] ?? 'local';
+        $explicitRate = $data['tax_percentage'] ?? ($data['tva_rate'] ?? null);
+
+        $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+            (float) $total_price,
+            'client_invoice',
+            $typeInvoice,
+            $explicitRate !== null ? (float) $explicitRate : null
+        );
 
         $invoiceData = [
             'date' => $data['date'],
-            'type_invoice' => $data['type_invoice'] ?? 'local',
+            'type_invoice' => $typeInvoice,
             'total_price' => $total_price,
             'total_weight' => $total_weight,
             'tracking_numbers' => $data['tracking_numbers'],
             'client_id' => $data['client_id'],
             'print_counter' => 0,
+            'tax_percentage' => $tax['tva_rate'],
+            'tva_amount' => $tax['tva_amount'],
+            'subtotal_ht' => $tax['subtotal_ht'],
+            'total_ttc' => $tax['total_ttc'],
         ];
 
         // Persist export-specific fields
-        if (($data['type_invoice'] ?? 'local') === 'export') {
+        if ($typeInvoice === 'export') {
             $invoiceData = array_merge($invoiceData, [
                 'incoterm' => $data['incoterm'] ?? null,
                 'currency' => $data['currency'] ?? null,
@@ -117,7 +132,7 @@ class ClientInvoiceController extends Controller
                 'destination_address' => $data['destination_address'] ?? null,
                 'destination_country' => $data['destination_country'] ?? null,
                 'shipment_country' => $data['shipment_country'] ?? null,
-                'tax_percentage' => $data['tax_percentage'] ?? 0,
+                'tax_percentage' => $tax['tva_rate'],
                 'export_details' => $data['export_details'] ?? null,
             ]);
         }

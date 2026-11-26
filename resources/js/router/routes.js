@@ -81,12 +81,6 @@ const routes = [
                         }
                     },
                     {
-                        path: "/ai_prompt",
-                        name: "ai_prompt",
-                        keeplive: true,
-                        component: () => import("@/components/ai_prompt/index.vue")
-                    },
-                    {
                         path: "/command",
                         name: "command",
                         keeplive: true,

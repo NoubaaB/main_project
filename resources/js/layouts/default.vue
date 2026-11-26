@@ -18,7 +18,6 @@
     <!-- main start -->
     <v-main
       @click="collapseSidebar"
-      :class="{ 'v-main--aiq': $route.name === 'ai_prompt' }"
       :style="main.is_aiq_fullscreen ? 'padding: 0 !important;' : ''"
     >
       <v-container
@@ -26,7 +25,7 @@
         :class="[
           !auth.is_auth
             ? 'pa-0 fill-height auth-page-container'
-            : (main.is_aiq_fullscreen ? 'pa-0 ma-0' : ($route.name === 'ai_prompt' ? 'aiq-root-container pa-0 ma-0' : 'mt-15'))
+            : (main.is_aiq_fullscreen ? 'pa-0 ma-0' : 'mt-15')
         ]"
         :style="main.is_aiq_fullscreen ? 'padding: 0 !important; margin: 0 !important; max-width: 100vw !important;' : ''"
       >
@@ -53,7 +52,7 @@
       </template>
     </v-snackbar>
     <!-- main end -->
-    <AiAssistant v-if="auth.is_auth && !main.is_aiq_fullscreen && $route.name !== 'ai_prompt'"/>
+    <AiAssistant v-if="auth.is_auth && !main.is_aiq_fullscreen"/>
   </v-app>
 </template>
 
@@ -73,9 +72,9 @@
       components: {
         SnackBar,
         NotificationToast,
+        AiAssistant,
         NavigationDrawer,
         SystemBar,
-        AiAssistant,
         UnresolvedIssuesSnackbar,
         UnresolvedIssuesDialog
       },

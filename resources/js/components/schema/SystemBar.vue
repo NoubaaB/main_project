@@ -1185,7 +1185,6 @@ export default {
         main_dashboard: this.$t('main_dashboard'),
         jupiter_dashboard: this.$t('jupiter_dashboard'),
         user_statistics: this.$t('user_statistics'),
-        ai_prompt: this.$t('ai_prompt'),
       };
 
       if (this.$te && this.$te(key)) {

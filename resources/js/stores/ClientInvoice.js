@@ -241,6 +241,16 @@ export const useClientInvoice = defineStore("clientInvoice", {
                     shipping_items: [...shippingParentItems, ...productionParentItems],
                     total_price: client_invoice.total_price,
                     total_weight: client_invoice.total_weight,
+                    type_invoice: client_invoice.type_invoice || 'local',
+                    tax_percentage: Number(client_invoice.tax_percentage ?? client_invoice.tva_rate ?? 0),
+                    tva_rate: Number(client_invoice.tax_percentage ?? client_invoice.tva_rate ?? 0),
+                    tva_amount: Number(client_invoice.tva_amount ?? 0),
+                    subtotal_ht: client_invoice.subtotal_ht !== null && client_invoice.subtotal_ht !== undefined
+                        ? Number(client_invoice.subtotal_ht)
+                        : null,
+                    total_ttc: client_invoice.total_ttc !== null && client_invoice.total_ttc !== undefined
+                        ? Number(client_invoice.total_ttc)
+                        : null,
                     tracking_numbers: (client_invoice.tracking_numbers || []).toString(),
                     address: clientAddress ? [clientAddress] : [],
                     client_name: clientName,

@@ -125,7 +125,6 @@ export const MODULE_DEFINITIONS = [
       { name: 'main_dashboard', titleKey: 'main_dashboard', fallbackTitle: 'Main Dashboard', icon: 'mdi-chart-box-outline' },
       { name: 'jupiter_dashboard', titleKey: 'jupiter_dashboard', fallbackTitle: 'Jupiter Dashboard', icon: 'mdi-orbit-variant' },
       { name: 'user_statistics', titleKey: 'user_statistics', fallbackTitle: 'User Statistics', icon: 'mdi-chart-timeline-variant-shimmer' },
-      { name: 'ai_prompt', titleKey: 'ai_prompt', fallbackTitle: 'AI Prompt', icon: 'mdi-robot' },
     ]
   },
   {

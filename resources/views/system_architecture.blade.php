@@ -685,7 +685,6 @@
                     </div>
                 </div>
                 <ul class="components-list">
-                    <li class="component-item"><i data-lucide="bot"></i> AiAssistant.vue</li>
                     <li class="component-item"><i data-lucide="table-2"></i> DataTable.vue</li>
                     <li class="component-item"><i data-lucide="plus-circle"></i> AddCharge/index.vue</li>
                     <li class="component-item"><i data-lucide="list"></i> ListCharge</li>
@@ -989,7 +988,6 @@
                 title: 'Vue.js SPA',
                 type: 'frontend',
                 files: [
-                    { name: 'AiAssistant.vue', description: 'Handles the chat interface, sending prompts to AI API and dynamically rendering response components.', reason: 'Provides seamless, conversational UX for retrieving and analyzing data.' },
                     { name: 'DataTable.vue', description: 'Reusable data grid handling sorting, filtering, and dynamic column generation.', reason: 'Centralizes and standardizes lists presentation across modules.' },
                     { name: 'AddCharge/index.vue', description: 'Form UI for inserting new charges.', reason: 'Separates creation concerns from list views.' },
                     { name: 'ListCharge/index.vue', description: 'Wrapper utilizing the DataTable for displaying the list of recorded charges.', reason: 'Main entry point for users acting on Charges.' }

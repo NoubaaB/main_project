@@ -77,16 +77,6 @@
             <v-icon size="17" class="mr-1.5">mdi-plus-circle-outline</v-icon>
             {{ $t('add_shipping') }}
           </v-btn>
-
-          <v-btn
-            variant="tonal"
-            rounded="lg"
-            class="hero-action-btn btn-ai"
-            @click="$router.push({ name: 'ai_prompt' })"
-          >
-            <v-icon size="17" class="mr-1.5">mdi-robot-outline</v-icon>
-            {{ $t('ai_prompt') }}
-          </v-btn>
         </div>
 
       </div>
@@ -359,64 +349,6 @@
           </div>
         </div>
 
-        <!-- Jupiter AI Interactive Prompt Box -->
-        <div class="hub-card ai-smart-card">
-          <div class="ai-ambient-layer"></div>
-          <div class="ai-smart-content">
-            <div class="ai-smart-header">
-              <div class="ai-avatar-badge">
-                <v-icon size="20" color="white">mdi-robot-excited-outline</v-icon>
-              </div>
-              <div>
-                <span class="ai-smart-title">Jupiter AI</span>
-                <span class="ai-smart-subtitle">{{ $t('ask_ai') || 'Ask AI' }}</span>
-              </div>
-            </div>
-
-            <!-- Direct Prompt Form -->
-            <div class="ai-input-box">
-              <input
-                v-model="aiQueryInput"
-                type="text"
-                class="ai-input-field"
-                :placeholder="$t('ask_jupiter_ai_placeholder') || 'Ask anything about charges, production, stock...'"
-                @keyup.enter="submitAiQuery"
-              />
-              <v-btn
-                icon
-                size="30"
-                variant="flat"
-                color="#1976D2"
-                class="ai-submit-btn"
-                :disabled="!aiQueryInput.trim()"
-                @click="submitAiQuery"
-              >
-                <v-icon size="16" color="white">mdi-arrow-right</v-icon>
-              </v-btn>
-            </div>
-
-            <!-- Quick Suggestions Chips -->
-            <div class="ai-chips-wrap">
-              <button
-                type="button"
-                class="ai-suggestion-chip"
-                @click="triggerSuggestion($t('ai_suggestion_1') || 'Today\'s production')"
-              >
-                <v-icon size="12" class="mr-1">mdi-sparkles</v-icon>
-                {{ $t('ai_suggestion_1') || 'Today\'s production' }}
-              </button>
-              <button
-                type="button"
-                class="ai-suggestion-chip"
-                @click="triggerSuggestion($t('ai_suggestion_2') || 'Warehouse capacity')"
-              >
-                <v-icon size="12" class="mr-1">mdi-warehouse</v-icon>
-                {{ $t('ai_suggestion_2') || 'Warehouse capacity' }}
-              </button>
-            </div>
-          </div>
-        </div>
-
       </div>
 
     </div>
@@ -441,7 +373,6 @@ export default {
       kpiPeriod: "month", // 'month' or 'today'
       filterQuery: "",
       activeFeedTab: "all",
-      aiQueryInput: "",
 
       kpis: {
         charges: { today_count: 0, today_weight: 0, today_price: 0, month_count: 0, month_weight: 0, total_count: 0 },
@@ -819,20 +750,6 @@ export default {
       if (act.route) {
         this.$router.push({ name: act.route });
       }
-    },
-
-    submitAiQuery() {
-      if (!this.aiQueryInput.trim()) return;
-      const q = this.aiQueryInput.trim();
-      this.$router.push({
-        name: 'ai_prompt',
-        query: { q }
-      });
-    },
-
-    triggerSuggestion(text) {
-      this.aiQueryInput = text;
-      this.submitAiQuery();
     },
   },
 };

@@ -2,24 +2,58 @@
   <v-card class="si-card" elevation="0">
     <div class="si-hero"><div class="si-hero-inner"><div class="d-flex align-center ga-4"><div class="si-hero-icon"><v-icon size="28" color="white">mdi-receipt-text-outline</v-icon></div><div><div class="si-hero-title">{{ $t('storage_invoices') }}</div><div class="text-white text-caption" style="opacity:.7">{{ $t('storage_invoice_desc') }}</div></div></div></div></div>
     <v-card-text class="pa-4">
-      <v-row class="mb-4">
-        <v-col cols="12" md="4">
-          <v-autocomplete v-model="selectedWarehouses" :items="sejourWarehouses" item-title="name" item-value="id" :label="$t('select_warehouse')" multiple chips closable-chips density="compact" variant="outlined" rounded color="#a21ee5" class="text-info" hide-details @update:model-value="fetchInvoices">
+      <div class="d-flex flex-wrap align-center ga-2 mb-4" style="min-width: 0; max-width: 100%;">
+        <div style="flex: 1 1 220px; min-width: 0;">
+          <v-autocomplete v-model="selectedWarehouses" :items="sejourWarehouses" item-title="name" item-value="id" :label="$t('select_warehouse')" multiple chips closable-chips density="compact" variant="outlined" rounded color="#a21ee5" hide-details @update:model-value="fetchInvoices">
             <template #chip="{ item, props: p }"><v-chip v-bind="p" color="#a21ee5" variant="tonal" closable>{{ item.title }}</v-chip></template>
           </v-autocomplete>
-        </v-col>
-        <v-col cols="6" md="2"><v-select v-model="selectedYear" :items="yearOptions" :label="$t('year')" density="compact" variant="outlined" rounded color="#a21ee5" class="text-info" hide-details @update:model-value="fetchInvoices"></v-select></v-col>
-        <v-col cols="6" md="2"><v-select v-model="selectedMonth" :items="monthOptions" :label="$t('month_label')" density="compact" variant="outlined" rounded color="#a21ee5" class="text-info" hide-details></v-select></v-col>
-        <v-col cols="6" md="2"><v-btn color="#a21ee5" variant="tonal" rounded block prepend-icon="mdi-eye-outline" :disabled="!selectedWarehouses.length || !selectedMonth" :loading="previewing" @click="previewInvoice">{{ $t('preview_invoice') }}</v-btn></v-col>
-        <v-col cols="6" md="2"><v-btn color="#a21ee5" rounded block prepend-icon="mdi-file-document-plus-outline" :disabled="!selectedWarehouses.length || !selectedMonth" :loading="generating" @click="generateInvoice">{{ $t('generate_invoice') }}</v-btn></v-col>
-      </v-row>
+        </div>
+        <div style="flex: 0 1 124px; min-width: 110px;">
+          <v-select v-model="selectedYear" :items="yearOptions" :label="$t('year')" density="compact" variant="outlined" rounded color="#a21ee5" hide-details @update:model-value="fetchInvoices"></v-select>
+        </div>
+        <div style="flex: 0 1 155px; min-width: 135px;">
+          <v-select v-model="selectedMonth" :items="monthOptions" :label="$t('month_label')" density="compact" variant="outlined" rounded color="#a21ee5" hide-details></v-select>
+        </div>
+        <div style="flex: 0 1 138px; min-width: 118px;">
+          <v-text-field
+            :model-value="effectiveTvaRate"
+            @update:model-value="onTvaRateChange"
+            :label="$t('tva_rate')"
+            density="compact"
+            variant="outlined"
+            rounded
+            color="#a21ee5"
+            hide-details
+            type="number"
+            min="0"
+            max="100"
+            step="0.5"
+            suffix="%"
+            prepend-inner-icon="mdi-percent-outline"
+            :clearable="tvaOverridden"
+            @click:clear="resetTvaOverride"
+          ></v-text-field>
+        </div>
+        <div class="d-flex flex-wrap align-center ga-2" style="flex: 0 1 auto; min-width: 0; max-width: 100%;">
+          <v-btn color="#a21ee5" variant="tonal" rounded class="flex-grow-1" prepend-icon="mdi-eye-outline" :disabled="!selectedWarehouses.length || !selectedMonth" :loading="previewing" @click="previewInvoice">{{ $t('preview_invoice') }}</v-btn>
+          <v-btn color="#a21ee5" rounded class="flex-grow-1 text-white" prepend-icon="mdi-file-document-plus-outline" :disabled="!selectedWarehouses.length || !selectedMonth" :loading="generating" @click="generateInvoice">{{ $t('generate_invoice') }}</v-btn>
+        </div>
+      </div>
 
       <!-- Preview Card -->
       <v-expand-transition>
         <v-card v-if="previewData" class="mb-4 rounded-xl" variant="outlined" color="#a21ee5">
-          <v-card-title class="d-flex align-center pa-4 pb-2">
-            <v-icon color="#a21ee5" class="mr-2">mdi-calculator-variant-outline</v-icon>
+          <v-card-title class="d-flex align-center flex-wrap ga-2 pa-4 pb-2">
+            <v-icon color="#a21ee5" class="mr-1">mdi-calculator-variant-outline</v-icon>
             <span>{{ $t('invoice_preview') }} - {{ previewData.warehouse_name }} ({{ monthName(previewData.month) }} {{ previewData.year }})</span>
+            <v-chip
+              size="x-small"
+              :color="Number(previewData.tva_rate || 0) > 0 ? '#a21ee5' : 'success'"
+              variant="tonal"
+              class="font-weight-bold ml-1"
+            >
+              {{ Number(previewData.tva_rate || 0) > 0 ? $t('tva_applied_badge', { city: csStore.companyCity, rate: Number(previewData.tva_rate) }) : $t('ht_equals_net') }}
+            </v-chip>
             <v-spacer></v-spacer>
             <v-btn icon size="small" variant="text" @click="previewData = null"><v-icon>mdi-close</v-icon></v-btn>
           </v-card-title>
@@ -29,7 +63,15 @@
               <v-chip color="info" variant="tonal" size="large" prepend-icon="mdi-arrow-down-bold">{{ $t('stock_in') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_stock_in_kg) }} KG</span></v-chip>
               <v-chip color="warning" variant="tonal" size="large" prepend-icon="mdi-arrow-up-bold">{{ $t('stock_out') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_stock_out_kg) }} KG</span></v-chip>
               <v-chip color="deep-purple" variant="tonal" size="large" prepend-icon="mdi-package-variant">{{ $t('remaining_stock') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.remaining_stock_kg) }} KG</span></v-chip>
-              <v-chip color="success" variant="elevated" size="large" prepend-icon="mdi-cash">{{ $t('total_to_pay') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_amount) }} MAD</span></v-chip>
+              <template v-if="Number(previewData.tva_rate || 0) > 0">
+                <v-chip color="#a21ee5" variant="tonal" size="large" prepend-icon="mdi-calculator">{{ $t('subtotal_ht') }}: <span class="fnm-currency-num ml-1">{{ formatNum(invTotalHt(previewData)) }} MAD</span></v-chip>
+                <v-chip color="#a21ee5" variant="tonal" size="large" prepend-icon="mdi-percent-outline">{{ $t('tva_amount') }} ({{ Number(previewData.tva_rate) }}%): <span class="fnm-currency-num ml-1">{{ formatNum(previewData.tva_amount) }} MAD</span></v-chip>
+                <v-chip color="success" variant="elevated" size="large" prepend-icon="mdi-cash-check">{{ $t('total_ttc') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_amount) }} MAD</span></v-chip>
+              </template>
+              <template v-else>
+                <v-chip color="success" variant="elevated" size="large" prepend-icon="mdi-cash">{{ $t('total_to_pay') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_amount) }} MAD</span></v-chip>
+                <v-chip color="success" variant="tonal" size="large" prepend-icon="mdi-shield-check-outline">{{ $t('ht_equals_net') }}</v-chip>
+              </template>
             </div>
             <v-data-table :headers="previewHeaders" :items="previewData.lines" density="comfortable" class="rounded-lg" hide-default-footer :items-per-page="-1">
               <template v-slot:[`item.description`]="{ item }"><span class="font-weight-medium">{{ item.description }}</span></template>
@@ -38,6 +80,34 @@
               <template v-slot:[`item.unit_price`]="{ item }"><span class="fnm-currency-num">{{ item.unit_price }} DH</span></template>
               <template v-slot:[`item.total_amount`]="{ item }"><span class="font-weight-bold text-success fnm-currency-num">{{ formatNum(item.total_amount) }} MAD</span></template>
             </v-data-table>
+
+            <!-- Preview Footer Breakdown -->
+            <div class="d-flex justify-end mt-3">
+              <div class="pa-3 rounded-lg border" style="min-width: 280px; background: rgba(162, 30, 229, .04); border-color: rgba(162, 30, 229, .2) !important;">
+                <template v-if="Number(previewData.tva_rate || 0) > 0">
+                  <div class="d-flex justify-space-between text-body-2 mb-1">
+                    <span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span>
+                    <strong class="fnm-currency-num">{{ formatNum(invTotalHt(previewData)) }} MAD</strong>
+                  </div>
+                  <div class="d-flex justify-space-between text-body-2 mb-1">
+                    <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ Number(previewData.tva_rate) }}%):</span>
+                    <strong class="fnm-currency-num" style="color: #a21ee5">+ {{ formatNum(previewData.tva_amount) }} MAD</strong>
+                  </div>
+                  <v-divider class="my-1"></v-divider>
+                  <div class="d-flex justify-space-between text-subtitle-1 font-weight-bold">
+                    <span>{{ $t('total_ttc') }}:</span>
+                    <strong class="text-success fnm-currency-num">{{ formatNum(previewData.total_amount) }} MAD</strong>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="d-flex justify-space-between align-center text-subtitle-2 font-weight-bold">
+                    <span>{{ $t('total_to_pay') }}:</span>
+                    <strong class="text-success fnm-currency-num">{{ formatNum(previewData.total_amount) }} MAD</strong>
+                  </div>
+                  <div class="text-caption text-success text-right font-weight-medium mt-1">{{ $t('ht_equals_net') }}</div>
+                </template>
+              </div>
+            </div>
           </v-card-text>
         </v-card>
       </v-expand-transition>
@@ -126,7 +196,12 @@
               <div class="d-flex flex-column ga-1">
                 <div class="d-flex align-center ga-1"><v-icon size="14" color="info">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('stock_in') }}:</span><b class="text-info text-caption fnm-currency-num">{{ formatNum(totalStockIn) }} KG</b></div>
                 <div class="d-flex align-center ga-1"><v-icon size="14" color="warning">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('stock_out') }}:</span><b class="text-warning text-caption fnm-currency-num">{{ formatNum(totalStockOut) }} KG</b></div>
-                <div class="d-flex align-center ga-1"><v-icon size="14" color="success">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total') }}:</span><b class="text-success text-caption fnm-currency-num">{{ formatNum(totalAmount) }} MAD</b></div>
+                <template v-if="totalTvaAmount > 0">
+                  <div class="d-flex align-center ga-1"><v-icon size="14" color="#a21ee5">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('subtotal_ht') }}:</span><b class="text-caption fnm-currency-num" style="color:#a21ee5">{{ formatNum(totalHtAmount) }} MAD</b></div>
+                  <div class="d-flex align-center ga-1"><v-icon size="14" color="#a21ee5">mdi-percent-outline</v-icon><span class="text-caption font-weight-bold">{{ $t('tva_amount') }}:</span><b class="text-caption fnm-currency-num" style="color:#a21ee5">{{ formatNum(totalTvaAmount) }} MAD</b></div>
+                  <div class="d-flex align-center ga-1"><v-icon size="14" color="success">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_ttc') }}:</span><b class="text-success text-caption fnm-currency-num">{{ formatNum(totalAmount) }} MAD</b></div>
+                </template>
+                <div v-else class="d-flex align-center ga-1"><v-icon size="14" color="success">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total') }}:</span><b class="text-success text-caption fnm-currency-num">{{ formatNum(totalAmount) }} MAD</b></div>
               </div>
             </template>
           </div>
@@ -150,8 +225,8 @@
               <div v-else class="skel-bone" style="width: 75%; height: 13px;"></div>
             </td>
           </tr>
-        </template><template v-else v-for="item in colFilteredItems" :key="item.id"><tr class="si-row"><td class="si-td"><v-checkbox-btn :model-value="selectedIds.includes(item.id)" color="#a21ee5" density="compact" hide-details @update:model-value="toggleSelect(item.id)"></v-checkbox-btn></td><td v-for="h in headers" :key="h.key" class="si-td" :class="{'si-col-pin':isPinned(h.key), 'si-td-actions': h.key==='actions'}" :style="colPinStyle(h.key,2)"><template v-if="h.key==='invoice_number'"><v-chip color="#a21ee5" variant="tonal" size="small" class="font-weight-bold fnm-currency-num">{{ item.invoice_number }}</v-chip></template><template v-else-if="h.key==='_period'">{{ item._period }}</template><template v-else-if="h.key==='_warehouse'">{{ item._warehouse }}</template><template v-else-if="h.key==='total_stock_in_kg'||h.key==='total_stock_out_kg'||h.key==='manipulation_in_amount'||h.key==='manipulation_out_amount'||h.key==='sejour_amount'"><span class="fnm-currency-num">{{ formatNum(item[h.key]) }}</span></template><template v-else-if="h.key==='total_amount'"><span class="font-weight-bold text-success fnm-currency-num">{{ formatNum(item.total_amount) }} MAD</span></template><template v-else-if="h.key==='status'"><v-chip :color="item.status==='finalized'?'success':'warning'" size="small" variant="tonal">{{ $t(item.status) }}</v-chip></template><template v-else-if="h.key==='actions'"><div class="d-flex align-center justify-center ga-1"><v-btn icon size="x-small" variant="tonal" color="#a21ee5" @click="loadPrintInvoice(item)" :title="$t('print_document')"><v-icon size="14">mdi-printer</v-icon></v-btn><FileContextMenu :sections="getStorageInvoiceMenuSections(item)" btn-color="#a21ee5" /></div></template><template v-else>{{ item[h.key]||'-' }}</template></td></tr></template></tbody>
-      <tfoot class="si-tfoot"><tr><td class="si-td"></td><td v-for="h in headers" :key="'f-'+h.key" class="si-td text-center font-weight-bold"><template v-if="h.key==='total_stock_in_kg'"><span class="fnm-currency-num">Σ {{ formatNum(totalStockIn) }} KG</span></template><template v-else-if="h.key==='total_stock_out_kg'"><span class="fnm-currency-num">Σ {{ formatNum(totalStockOut) }} KG</span></template><template v-else-if="h.key==='manipulation_in_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalManipIn) }}</span></template><template v-else-if="h.key==='manipulation_out_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalManipOut) }}</span></template><template v-else-if="h.key==='sejour_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalSejour) }}</span></template><template v-else-if="h.key==='total_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalAmount) }} MAD</span></template></td></tr></tfoot></table></div>
+        </template><template v-else v-for="item in colFilteredItems" :key="item.id"><tr class="si-row"><td class="si-td"><v-checkbox-btn :model-value="selectedIds.includes(item.id)" color="#a21ee5" density="compact" hide-details @update:model-value="toggleSelect(item.id)"></v-checkbox-btn></td><td v-for="h in headers" :key="h.key" class="si-td" :class="{'si-col-pin':isPinned(h.key), 'si-td-actions': h.key==='actions'}" :style="colPinStyle(h.key,2)"><template v-if="h.key==='invoice_number'"><v-chip color="#a21ee5" variant="tonal" size="small" class="font-weight-bold fnm-currency-num">{{ item.invoice_number }}</v-chip></template><template v-else-if="h.key==='_period'">{{ item._period }}</template><template v-else-if="h.key==='_warehouse'">{{ item._warehouse }}</template><template v-else-if="h.key==='total_stock_in_kg'||h.key==='total_stock_out_kg'||h.key==='manipulation_in_amount'||h.key==='manipulation_out_amount'||h.key==='sejour_amount'"><span class="fnm-currency-num">{{ formatNum(item[h.key]) }}</span></template><template v-else-if="h.key==='total_amount'"><div class="d-flex flex-column align-center"><span class="font-weight-bold text-success fnm-currency-num">{{ formatNum(item.total_amount) }} MAD</span><span v-if="Number(item.tva_rate || 0) > 0" class="text-caption text-medium-emphasis fnm-currency-num" style="font-size:10px!important;">HT {{ formatNum(invTotalHt(item)) }} + TVA {{ Number(item.tva_rate) }}% ({{ formatNum(item.tva_amount) }})</span><span v-else class="text-caption text-medium-emphasis" style="font-size:10px!important;">{{ $t('ht_equals_net') }}</span></div></template><template v-else-if="h.key==='status'"><v-chip :color="item.status==='finalized'?'success':'warning'" size="small" variant="tonal">{{ $t(item.status) }}</v-chip></template><template v-else-if="h.key==='actions'"><div class="d-flex align-center justify-center ga-1"><v-btn icon size="x-small" variant="tonal" color="#a21ee5" @click="loadPrintInvoice(item)" :title="$t('print_document')"><v-icon size="14">mdi-printer</v-icon></v-btn><FileContextMenu :sections="getStorageInvoiceMenuSections(item)" btn-color="#a21ee5" /></div></template><template v-else>{{ item[h.key]||'-' }}</template></td></tr></template></tbody>
+      <tfoot class="si-tfoot"><tr><td class="si-td"></td><td v-for="h in headers" :key="'f-'+h.key" class="si-td text-center font-weight-bold"><template v-if="h.key==='total_stock_in_kg'"><span class="fnm-currency-num">Σ {{ formatNum(totalStockIn) }} KG</span></template><template v-else-if="h.key==='total_stock_out_kg'"><span class="fnm-currency-num">Σ {{ formatNum(totalStockOut) }} KG</span></template><template v-else-if="h.key==='manipulation_in_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalManipIn) }}</span></template><template v-else-if="h.key==='manipulation_out_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalManipOut) }}</span></template><template v-else-if="h.key==='sejour_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalSejour) }}</span></template><template v-else-if="h.key==='total_amount'"><div class="d-flex flex-column align-center"><span class="fnm-currency-num">Σ {{ formatNum(totalAmount) }} MAD</span><span v-if="totalTvaAmount > 0" class="text-caption fnm-currency-num" style="font-size:10px!important;">HT {{ formatNum(totalHtAmount) }} + TVA {{ formatNum(totalTvaAmount) }}</span></div></template></td></tr></tfoot></table></div>
     </v-card-text>
 
     <!-- Delete Confirm Dialog -->
@@ -182,7 +257,15 @@
       <div class="d-flex flex-column ga-1 text-body-2">
         <div v-if="summarySnackbar.warehouse"><v-icon size="14" color="#a21ee5" class="mr-1">mdi-warehouse</v-icon><span class="text-medium-emphasis">{{ $t('warehouse') }}:</span> <strong>{{ summarySnackbar.warehouse }}</strong></div>
         <div v-if="summarySnackbar.period"><v-icon size="14" color="#a21ee5" class="mr-1">mdi-calendar</v-icon><span class="text-medium-emphasis">{{ $t('invoice_period') }}:</span> <strong>{{ summarySnackbar.period }}</strong></div>
-        <div v-if="summarySnackbar.total"><v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total_to_pay') }}:</span> <strong class="text-success">{{ summarySnackbar.total }}</strong></div>
+        <template v-if="summarySnackbar.tvaRate > 0">
+          <div><v-icon size="14" color="#a21ee5" class="mr-1">mdi-calculator</v-icon><span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span> <strong>{{ summarySnackbar.totalHt }}</strong></div>
+          <div><v-icon size="14" color="#a21ee5" class="mr-1">mdi-percent-outline</v-icon><span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span> <strong style="color:#a21ee5">{{ summarySnackbar.tvaAmount }}</strong></div>
+          <div><v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon><span class="text-medium-emphasis">{{ $t('total_ttc') }}:</span> <strong class="text-success">{{ summarySnackbar.totalTtc }}</strong></div>
+        </template>
+        <div v-else-if="summarySnackbar.total" class="d-flex align-center justify-space-between ga-2">
+          <div><v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total_to_pay') }}:</span> <strong class="text-success">{{ summarySnackbar.total }}</strong></div>
+          <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
+        </div>
       </div>
       <template #actions><v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false"></v-btn></template>
     </v-snackbar>
@@ -225,7 +308,14 @@
           </tr>
         </tbody>
         <tfoot>
-          <tr><td colspan="4" style="text-align:right;font-weight:800;font-size:15px;padding:12px 10px;border-top:2px solid #7B1FA2">{{ $t('total_to_pay') }} (MAD):</td><td style="text-align:center;font-weight:800;font-size:18px;color:#7B1FA2;padding:12px 10px;border-top:2px solid #7B1FA2">{{ formatNum(inv.total_amount) }}</td></tr>
+          <template v-if="Number(inv.tva_rate || 0) > 0">
+            <tr><td colspan="4" style="text-align:right;font-weight:700;font-size:13px;padding:8px 10px;border-top:2px solid #7B1FA2;color:#546E7A">{{ $t('subtotal_ht') }} (MAD):</td><td style="text-align:center;font-weight:700;font-size:14px;padding:8px 10px;border-top:2px solid #7B1FA2">{{ formatNum(invTotalHt(inv)) }}</td></tr>
+            <tr><td colspan="4" style="text-align:right;font-weight:700;font-size:13px;padding:6px 10px;color:#546E7A">{{ $t('tva_amount') }} ({{ Number(inv.tva_rate) }}%) (MAD):</td><td style="text-align:center;font-weight:700;font-size:14px;padding:6px 10px;color:#7B1FA2">{{ formatNum(inv.tva_amount) }}</td></tr>
+            <tr><td colspan="4" style="text-align:right;font-weight:800;font-size:15px;padding:12px 10px;border-top:2px solid #7B1FA2">{{ $t('total_ttc') }} (MAD):</td><td style="text-align:center;font-weight:800;font-size:18px;color:#7B1FA2;padding:12px 10px;border-top:2px solid #7B1FA2">{{ formatNum(inv.total_amount) }}</td></tr>
+          </template>
+          <template v-else>
+            <tr><td colspan="4" style="text-align:right;font-weight:800;font-size:15px;padding:12px 10px;border-top:2px solid #7B1FA2">{{ $t('total_to_pay') }} (MAD) <span style="font-size:11px;font-weight:600;color:#2E7D32">({{ $t('ht_equals_net') }})</span>:</td><td style="text-align:center;font-weight:800;font-size:18px;color:#7B1FA2;padding:12px 10px;border-top:2px solid #7B1FA2">{{ formatNum(inv.total_amount) }}</td></tr>
+          </template>
         </tfoot>
       </table>
       <!-- Signatures -->

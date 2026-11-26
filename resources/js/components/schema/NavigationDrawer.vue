@@ -195,82 +195,9 @@
         <!-- Section Items -->
         <div class="pro-section-items-col">
           <template v-for="item in section.items" :key="'item-' + item.id">
-            <!-- ── 3A. AI PROMPT SPECIAL CARD ── -->
-            <div
-              v-if="item.url === 'ai_prompt'"
-              class="pro-nav-item pro-ai-card cursor-pointer"
-              :class="{ 'is-active': isRouteActive(item.url) }"
-              :style="getItemAccentStyle(item)"
-              @click.stop="handleLeafNavClick(item)"
-            >
-              <div class="pro-item-active-bar" :style="{ backgroundColor: item.color }"></div>
-              <div class="pro-icon-box pro-ai-icon-box">
-                <v-icon size="18" :color="item.color">{{ item.icon || 'mdi-robot' }}</v-icon>
-              </div>
-              <div class="pro-item-label-wrap">
-                <span class="pro-item-title pro-ai-gradient-title">{{ item.title }}</span>
-                <span class="pro-ai-sparkle-pill ml-auto">
-                  <v-icon size="11" class="mr-0.5">mdi-sparkles</v-icon>AI
-                </span>
-              </div>
-
-              <!-- Rail Tooltip for AI Prompt -->
-              <v-tooltip
-                :disabled="!main.sidebar_mini"
-                activator="parent"
-                location="end"
-                offset="14"
-                :open-delay="50"
-                :close-delay="100"
-                :content-class="['pro-nav-tooltip', 'pro-nav-single-tooltip', main.is_dark ? 'pro-nav-tooltip--dark' : 'pro-nav-tooltip--light']"
-              >
-                <div class="pro-single-tooltip-card">
-                  <div
-                    class="pro-single-tooltip-icon-box pro-ai-tooltip-icon"
-                    :style="{
-                      backgroundColor: hexToRgba(item.color, main.is_dark ? 0.25 : 0.12),
-                      borderColor: hexToRgba(item.color, 0.4)
-                    }"
-                  >
-                    <v-icon size="16" :color="item.color">{{ item.icon || 'mdi-robot' }}</v-icon>
-                  </div>
-                  <div class="pro-tooltip-text-col">
-                    <div class="pro-tooltip-title-row">
-                      <span
-                        class="pro-tooltip-theme-title font-weight-bold"
-                        :style="{ color: getAccessibleThemeColor(item.color, main.is_dark) }"
-                      >
-                        {{ item.title }}
-                      </span>
-                      <span class="pro-ai-sparkle-pill">
-                        <v-icon size="10" class="mr-0.5">mdi-sparkles</v-icon>AI
-                      </span>
-                    </div>
-                    <span
-                      class="pro-tooltip-parent-tag"
-                      :style="{ color: main.is_dark ? '#94A3B8' : '#64748B' }"
-                    >
-                      {{ t('ai_assistant') || 'AI Assistant' }}
-                    </span>
-                  </div>
-                  <span
-                    v-if="isRouteActive(item.url)"
-                    class="pro-subnav-tooltip-badge"
-                    :style="{
-                      color: getAccessibleThemeColor(item.color, main.is_dark),
-                      backgroundColor: hexToRgba(item.color, main.is_dark ? 0.25 : 0.12),
-                      borderColor: hexToRgba(item.color, 0.35)
-                    }"
-                  >
-                    {{ t('active') }}
-                  </span>
-                </div>
-              </v-tooltip>
-            </div>
-
             <!-- ── 3B. SINGLE LEAF NAV LINK (No Children) ── -->
             <div
-              v-else-if="!item.children || item.children.length === 0"
+              v-if="!item.children || item.children.length === 0"
               class="pro-nav-item cursor-pointer"
               :class="{ 'is-active': isRouteActive(item.url) }"
               :style="getItemAccentStyle(item)"
@@ -784,14 +711,6 @@ export default {
               color: '#3949AB',
               url: 'user_statistics',
               perm: 'user_statistics.view'
-            },
-            {
-              id: 'ai_prompt',
-              icon: 'mdi-robot',
-              title: this.$t('ai_prompt'),
-              color: '#42A5F5',
-              url: 'ai_prompt',
-              perm: 'ai_prompt.view'
             },
           ]
         },

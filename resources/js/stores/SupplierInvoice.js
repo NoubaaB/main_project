@@ -275,6 +275,16 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                     charge_items: [...chargeParentItems, ...productionParentItems],
                     total_price: supplier_invoice.total_price,
                     total_weight: supplier_invoice.total_weight,
+                    type_invoice: supplier_invoice.type_invoice || 'local',
+                    tax_percentage: Number(supplier_invoice.tax_percentage ?? supplier_invoice.tva_rate ?? 0),
+                    tva_rate: Number(supplier_invoice.tax_percentage ?? supplier_invoice.tva_rate ?? 0),
+                    tva_amount: Number(supplier_invoice.tva_amount ?? 0),
+                    subtotal_ht: supplier_invoice.subtotal_ht !== null && supplier_invoice.subtotal_ht !== undefined
+                        ? Number(supplier_invoice.subtotal_ht)
+                        : null,
+                    total_ttc: supplier_invoice.total_ttc !== null && supplier_invoice.total_ttc !== undefined
+                        ? Number(supplier_invoice.total_ttc)
+                        : null,
                     tracking_numbers: (supplier_invoice.tracking_numbers || []).toString(),
                     address: supplier_invoice.supplier?.address || [...addressSet],
                     supplier: supplier_invoice.supplier,

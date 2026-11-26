@@ -7,6 +7,7 @@ use App\Models\Client;
 use App\Models\DetailShipping;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
+use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -28,6 +29,7 @@ class ShippingController extends Controller
             'origin_id' => 'nullable|exists:origins,id',
             'direction' => 'nullable|string|in:local,export',
             'client_id' => 'nullable|exists:clients,id',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
             'truck_ids' => 'nullable|array',
             'truck_ids.*' => 'exists:trucks,id',
             'details' => 'required|array|min:1',
@@ -79,6 +81,18 @@ class ShippingController extends Controller
                 'client_id' => $data['client_id'] ?? null,
             ]);
 
+            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                (float) $totalPrice,
+                'shipping',
+                $data['direction'] ?? 'local',
+                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+            );
+            $shipping->forceFill([
+                'tva_rate' => $tax['tva_rate'],
+                'tva_amount' => $tax['tva_amount'],
+                'total_ttc' => $tax['total_ttc'],
+            ])->save();
+
             if (!empty($data['truck_ids']))
                 $shipping->trucks()->sync($data['truck_ids']);
 
@@ -124,6 +138,7 @@ class ShippingController extends Controller
             'origin_id' => 'nullable|exists:origins,id',
             'direction' => 'nullable|string|in:local,export',
             'client_id' => 'nullable|exists:clients,id',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
             'truck_ids' => 'nullable|array',
             'details' => 'required|array|min:1',
             'details.*.detail_shipping_category_id' => 'required|exists:detail_shipping_categories,id',
@@ -165,6 +180,18 @@ class ShippingController extends Controller
                 'direction' => $data['direction'] ?? null,
                 'client_id' => $data['client_id'] ?? null,
             ]);
+
+            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                (float) $totalPrice,
+                'shipping',
+                $data['direction'] ?? 'local',
+                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+            );
+            $shipping->forceFill([
+                'tva_rate' => $tax['tva_rate'],
+                'tva_amount' => $tax['tva_amount'],
+                'total_ttc' => $tax['total_ttc'],
+            ])->save();
 
             $shipping->trucks()->sync($data['truck_ids'] ?? []);
 

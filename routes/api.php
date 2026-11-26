@@ -66,10 +66,6 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("ship", [App\Http\Controllers\ShipController::class, "store"]);
         Route::post("logout", [AuthController::class, "logout"]);
         Route::post("update", [AuthController::class, "update"]);
-        Route::post('/ai-assistant', [App\Http\Controllers\AIAssistantController::class, 'ask']);
-        Route::post('/ai-assistant/execute', [App\Http\Controllers\AIAssistantController::class, 'executeAction']);
-        Route::post('/ai-assistant/excel', [App\Http\Controllers\AIAssistantController::class, 'askWithExcel']);
-        Route::post('/ask-db', [App\Http\Controllers\AIQueryController::class, 'ask']);
 
         // ══════════════════════════════════════════════
         //  USER & ROLE MANAGEMENT (super_admin + users.manage)
@@ -301,6 +297,27 @@ Route::middleware(["auth:sanctum"])->group(
         Route::delete("ai-query-messages", [App\Http\Controllers\AiQueryMessageController::class, "destroyAll"]);
         Route::delete("ai-query-messages/{id}", [App\Http\Controllers\AiQueryMessageController::class, "destroy"]);
         Route::post("ai-query-messages/{id}/react", [App\Http\Controllers\AiQueryMessageController::class, "react"]);
+
+        // ═══════════════════════════════════════════
+        //  LM STUDIO AI ASSISTANT ROUTES
+        // ═══════════════════════════════════════════
+        Route::prefix('ai')->group(function () {
+            Route::get('models', [App\Http\Controllers\AIAssistantController::class, 'models']);
+            Route::post('chat/stream', [App\Http\Controllers\AIAssistantController::class, 'stream']);
+            Route::post('chat', [App\Http\Controllers\AIAssistantController::class, 'chat']);
+            Route::post('actions/execute', [App\Http\Controllers\AIAssistantController::class, 'executeAction']);
+
+            Route::get('conversations', [App\Http\Controllers\AIAssistantController::class, 'listConversations']);
+            Route::post('conversations', [App\Http\Controllers\AIAssistantController::class, 'createConversation']);
+            Route::delete('conversations', [App\Http\Controllers\AIAssistantController::class, 'clearConversations']);
+            Route::post('conversations/import', [App\Http\Controllers\AIAssistantController::class, 'importConversation']);
+            Route::get('conversations/{id}/messages', [App\Http\Controllers\AIAssistantController::class, 'conversationMessages']);
+            Route::get('conversations/{id}/export', [App\Http\Controllers\AIAssistantController::class, 'exportConversation']);
+            Route::delete('conversations/{id}', [App\Http\Controllers\AIAssistantController::class, 'deleteConversation']);
+
+            Route::delete('messages/{id}', [App\Http\Controllers\AIAssistantController::class, 'deleteMessage']);
+            Route::post('messages/{id}/react', [App\Http\Controllers\AIAssistantController::class, 'reactMessage']);
+        });
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  FISH MANAGEMENT ROUTES

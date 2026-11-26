@@ -214,10 +214,29 @@
                             <span class="pill-label">{{ $t('total_weight') }}:</span>
                             <strong class="pill-value">{{ total.weight }} Kg</strong>
                         </div>
-                        <div class="totals-pill-price" :style="{ backgroundColor: invoicePrimaryColor }">
-                            <span class="pill-label">{{ $t('total_price') }}:</span>
-                            <strong class="pill-value">{{ total.price }} {{ main_currency.currency || 'Dh(s)' }}</strong>
-                        </div>
+                        <template v-if="effectiveTvaRate > 0">
+                            <div class="totals-pill-ht" :style="{ borderColor: invoicePrimaryColor, color: invoicePrimaryColor }">
+                                <span class="pill-label">{{ $t('subtotal_ht') }}:</span>
+                                <strong class="pill-value">{{ formattedSubtotalHt }} {{ main_currency.currency || 'Dh(s)' }}</strong>
+                            </div>
+                            <div class="totals-pill-tva" :style="{ borderColor: invoiceSecondaryColor, color: invoicePrimaryColor }">
+                                <span class="pill-label">{{ $t('tva_amount') }} ({{ effectiveTvaRate }}%):</span>
+                                <strong class="pill-value">{{ formattedTvaAmount }} {{ main_currency.currency || 'Dh(s)' }}</strong>
+                            </div>
+                            <div class="totals-pill-price" :style="{ backgroundColor: invoicePrimaryColor }">
+                                <span class="pill-label">{{ $t('total_ttc') }}:</span>
+                                <strong class="pill-value">{{ formattedTotalTtc }} {{ main_currency.currency || 'Dh(s)' }}</strong>
+                            </div>
+                        </template>
+                        <template v-else>
+                            <div class="totals-pill-price" :style="{ backgroundColor: invoicePrimaryColor }">
+                                <span class="pill-label">{{ $t('total_price') }}:</span>
+                                <strong class="pill-value">{{ formattedSubtotalHt }} {{ main_currency.currency || 'Dh(s)' }}</strong>
+                            </div>
+                            <div class="totals-pill-zero-note" :style="{ color: invoicePrimaryColor }">
+                                {{ isExport ? $t('export_zero_tva_note') : $t('ht_equals_net') }}
+                            </div>
+                        </template>
                     </div>
                 </div>
 
@@ -386,27 +405,63 @@
                     <v-col cols="5" class="text-black text-center-h-v">
                         <v-row class="ma-1">
                             <v-col>
-                                <v-row class="text-center">
-                                    <v-col class="rounded-ts-lg py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoicePrimaryColor }">
-                                        <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("total_price") }} :</div>
-                                    </v-col>
-                                    <v-col class="rounded-te-lg py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
-                                        <strong>{{main.formatDisplayNumber(export_total.price)}} {{ this.main_currency.currency }}</strong>
-                                    </v-col>
-                                </v-row>
-                                <v-row>
-                                    <v-col class="px-0 py-1">
-                                        <v-divider color="info" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
-                                    </v-col>
-                                </v-row>
-                                <v-row class="text-center">
-                                    <v-col class="rounded-bs-lg py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoiceSecondaryColor }">
-                                        <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("total_weight") }} :</div>
-                                    </v-col>
-                                    <v-col class="rounded-be-lg py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
-                                        <strong>{{main.formatDisplayNumber(export_total.weight)}} Kg</strong>
-                                    </v-col>
-                                </v-row>
+                                <template v-if="effectiveTvaRate > 0">
+                                    <v-row class="text-center">
+                                        <v-col class="rounded-ts-lg py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoiceSecondaryColor }">
+                                            <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("subtotal_ht") }} :</div>
+                                        </v-col>
+                                        <v-col class="rounded-te-lg py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
+                                            <strong>{{ main.formatDisplayNumber(exportBaseSubtotalHt) }} {{ this.main_currency.currency }}</strong>
+                                        </v-col>
+                                    </v-row>
+                                    <v-row class="text-center mt-1">
+                                        <v-col class="py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoiceSecondaryColor }">
+                                            <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("tva_amount") }} ({{ effectiveTvaRate }}%) :</div>
+                                        </v-col>
+                                        <v-col class="py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
+                                            <strong>{{ main.formatDisplayNumber(exportTvaAmountVal) }} {{ this.main_currency.currency }}</strong>
+                                        </v-col>
+                                    </v-row>
+                                    <v-row>
+                                        <v-col class="px-0 py-1">
+                                            <v-divider color="info" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
+                                        </v-col>
+                                    </v-row>
+                                    <v-row class="text-center">
+                                        <v-col class="rounded-bs-lg py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoicePrimaryColor }">
+                                            <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("total_ttc") }} :</div>
+                                        </v-col>
+                                        <v-col class="rounded-be-lg py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
+                                            <strong>{{ main.formatDisplayNumber(exportTotalTtcVal) }} {{ this.main_currency.currency }}</strong>
+                                        </v-col>
+                                    </v-row>
+                                </template>
+                                <template v-else>
+                                    <v-row class="text-center">
+                                        <v-col class="rounded-ts-lg py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoicePrimaryColor }">
+                                            <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("total_price") }} :</div>
+                                        </v-col>
+                                        <v-col class="rounded-te-lg py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
+                                            <strong>{{main.formatDisplayNumber(export_total.price)}} {{ this.main_currency.currency }}</strong>
+                                        </v-col>
+                                    </v-row>
+                                    <v-row>
+                                        <v-col class="px-0 py-1">
+                                            <v-divider color="info" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
+                                        </v-col>
+                                    </v-row>
+                                    <v-row class="text-center">
+                                        <v-col class="rounded-bs-lg py-0 pr-0 pl-2 text-center text-white font-weight-bold" :style="{ backgroundColor: invoiceSecondaryColor }">
+                                            <div class="font-weight-bold text-subtitle-2 capitalize-text text-right pr-5">{{ $t("total_weight") }} :</div>
+                                        </v-col>
+                                        <v-col class="rounded-be-lg py-0 pl-0 pr-2 text-left pl-5 bg-grey-lighten-5">
+                                            <strong>{{main.formatDisplayNumber(export_total.weight)}} Kg</strong>
+                                        </v-col>
+                                    </v-row>
+                                    <div class="text-caption font-weight-medium text-right mt-1" :style="{ color: invoicePrimaryColor }">
+                                        {{ $t('export_zero_tva_note') }}
+                                    </div>
+                                </template>
                             </v-col>
                         </v-row>
                     </v-col>
@@ -661,8 +716,53 @@
                 });
                 return qrSVG.toString();
             },
+            effectiveTvaRate() {
+                const r = Number(this.client_invoice_detail?.tax_percentage ?? this.client_invoice_detail?.tva_rate ?? this.total?._tva_rate ?? 0);
+                return Number.isFinite(r) ? Math.max(0, Math.min(100, r)) : 0;
+            },
+            computedSubtotalHt() {
+                const sub = this.total?._subtotal_ht ?? this.total?._price ?? this.client_invoice_detail?.subtotal_ht ?? this.client_invoice_detail?.total_price ?? 0;
+                return Number(sub) || 0;
+            },
+            computedTvaAmount() {
+                if (this.total?._tva_amount !== undefined && Number(this.total?._tva_rate || 0) === this.effectiveTvaRate) {
+                    return Number(this.total._tva_amount) || 0;
+                }
+                const stored = this.client_invoice_detail?.tva_amount;
+                if (stored !== undefined && stored !== null && stored !== '' && Math.abs(this.computedSubtotalHt - Number(this.client_invoice_detail?.subtotal_ht ?? this.computedSubtotalHt)) < 0.05) {
+                    return Number(stored) || 0;
+                }
+                return Number(((this.computedSubtotalHt * this.effectiveTvaRate) / 100).toFixed(2));
+            },
+            computedTotalTtc() {
+                if (this.total?._total_ttc !== undefined && Number(this.total?._tva_rate || 0) === this.effectiveTvaRate) {
+                    return Number(this.total._total_ttc) || 0;
+                }
+                return Number((this.computedSubtotalHt + this.computedTvaAmount).toFixed(2));
+            },
+            formattedSubtotalHt() {
+                return this.main.formatDisplayNumber(this.computedSubtotalHt.toFixed(2));
+            },
+            formattedTvaAmount() {
+                return this.main.formatDisplayNumber(this.computedTvaAmount.toFixed(2));
+            },
+            formattedTotalTtc() {
+                return this.main.formatDisplayNumber(this.computedTotalTtc.toFixed(2));
+            },
+            exportBaseSubtotalHt() {
+                const exp = Number(this.export_total?.price || 0);
+                return exp > 0 ? exp : this.computedSubtotalHt;
+            },
+            exportTvaAmountVal() {
+                return Number(((this.exportBaseSubtotalHt * this.effectiveTvaRate) / 100).toFixed(2));
+            },
+            exportTotalTtcVal() {
+                return Number((this.exportBaseSubtotalHt + this.exportTvaAmountVal).toFixed(2));
+            },
             convertSumPriceToWord: function () {
-                let number = this.total._price;
+                let number = this.isExport && Number(this.export_total?.price || 0) > 0
+                    ? this.exportTotalTtcVal
+                    : (this.effectiveTvaRate > 0 ? this.computedTotalTtc : this.computedSubtotalHt);
                 // compute using total Subunit to avoid subunit === 100 edge-case
                 const totalSubunit = Math.round(Math.abs(number) * 100);
                 const unit = Math.floor(totalSubunit / 100);
@@ -1403,8 +1503,8 @@ table.invoice-table tbody tr.invoice-empty-row td {
 .totals-pill-wrap {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    min-width: 185px;
+    gap: 2px;
+    min-width: 195px;
     flex-shrink: 0;
 }
 
@@ -1413,10 +1513,36 @@ table.invoice-table tbody tr.invoice-empty-row td {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 10px;
+    padding: 3px 10px;
     border-radius: 6px;
     color: #ffffff;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.totals-pill-ht,
+.totals-pill-tva {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1px 10px;
+    border-radius: 5px;
+    border: 1px solid;
+    background: #f8fafc;
+}
+
+.totals-pill-ht .pill-label,
+.totals-pill-tva .pill-label,
+.totals-pill-ht .pill-value,
+.totals-pill-tva .pill-value {
+    font-size: 10px;
+}
+
+.totals-pill-zero-note {
+    font-size: 9.5px;
+    font-weight: 700;
+    text-align: right;
+    padding-right: 2px;
+    opacity: 0.85;
 }
 
 .pill-label {

@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'lmstudio' => [
+        'url' => rtrim((string) env('LM_STUDIO_URL', 'http://192.168.1.160:1234'), '/'),
+        'model' => (string) env('LM_STUDIO_MODEL', 'qwen/qwen3.8-27b'),
+        'timeout' => (int) env('LM_STUDIO_TIMEOUT', 120),
+        'api_key' => (string) env('LM_STUDIO_API_KEY', 'lm-studio'),
+    ],
+
 ];

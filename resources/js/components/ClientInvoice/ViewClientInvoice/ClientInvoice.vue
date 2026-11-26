@@ -42,10 +42,22 @@
       },
       client_invoice_detail: function () {
         const client = this.client_invoice_data.client || {};
+        const inv = this.client_invoice_data.invoice || {};
         const rawAddress = client.address || this.client_invoice_data.address;
         const formattedAddress = Array.isArray(rawAddress) ? rawAddress.filter(Boolean).join(', ') : (rawAddress || '');
         const city = client.city || '';
         const fullAddress = [formattedAddress, city].filter(Boolean).join(' • ');
+        const rawTax = this.client_invoice_data.tax_percentage ?? this.client_invoice_data.tva_rate ?? inv.tax_percentage ?? inv.tva_rate ?? 0;
+        const tvaRate = Number(rawTax) || 0;
+        const subtotalHt = Number(this.client_invoice_data.subtotal_ht ?? inv.subtotal_ht ?? this.client_invoice_data.total_price ?? this.total._price ?? 0);
+        const rawTvaAmount = this.client_invoice_data.tva_amount ?? inv.tva_amount;
+        const tvaAmount = rawTvaAmount !== undefined && rawTvaAmount !== null && rawTvaAmount !== ''
+          ? Number(rawTvaAmount)
+          : Number(((subtotalHt * tvaRate) / 100).toFixed(2));
+        const rawTotalTtc = this.client_invoice_data.total_ttc ?? inv.total_ttc;
+        const totalTtc = rawTotalTtc !== undefined && rawTotalTtc !== null && rawTotalTtc !== ''
+          ? Number(rawTotalTtc)
+          : Number((subtotalHt + tvaAmount).toFixed(2));
 
         return {
           id: this.client_invoice_data.id,
@@ -61,20 +73,25 @@
           email: client.email || '',
           total_price: this.client_invoice_data.total_price,
           total_weight: this.client_invoice_data.total_weight,
+          // TVA / Fiscal fields
+          tax_percentage: tvaRate,
+          tva_rate: tvaRate,
+          subtotal_ht: subtotalHt,
+          tva_amount: tvaAmount,
+          total_ttc: totalTtc,
           // Export fields
-          type_invoice: this.client_invoice_data.type_invoice || 'local',
-          incoterm: this.client_invoice_data.incoterm || null,
-          currency: this.client_invoice_data.currency || null,
-          total_gross_weight: this.client_invoice_data.total_gross_weight || null,
-          intermediary_company: this.client_invoice_data.intermediary_company || '',
-          intermediary_address: this.client_invoice_data.intermediary_address || '',
-          intermediary_country: this.client_invoice_data.intermediary_country || '',
-          destination_company: this.client_invoice_data.destination_company || '',
-          destination_address: this.client_invoice_data.destination_address || '',
-          destination_country: this.client_invoice_data.destination_country || '',
-          shipment_country: this.client_invoice_data.shipment_country || '',
-          tax_percentage: this.client_invoice_data.tax_percentage || 0,
-          export_details: this.client_invoice_data.export_details || [],
+          type_invoice: this.client_invoice_data.type_invoice || inv.type_invoice || 'local',
+          incoterm: this.client_invoice_data.incoterm || inv.incoterm || null,
+          currency: this.client_invoice_data.currency || inv.currency || null,
+          total_gross_weight: this.client_invoice_data.total_gross_weight || inv.total_gross_weight || null,
+          intermediary_company: this.client_invoice_data.intermediary_company || inv.intermediary_company || '',
+          intermediary_address: this.client_invoice_data.intermediary_address || inv.intermediary_address || '',
+          intermediary_country: this.client_invoice_data.intermediary_country || inv.intermediary_country || '',
+          destination_company: this.client_invoice_data.destination_company || inv.destination_company || '',
+          destination_address: this.client_invoice_data.destination_address || inv.destination_address || '',
+          destination_country: this.client_invoice_data.destination_country || inv.destination_country || '',
+          shipment_country: this.client_invoice_data.shipment_country || inv.shipment_country || '',
+          export_details: this.client_invoice_data.export_details || inv.export_details || [],
         }
       },
       chunkItems: function () {
@@ -89,10 +106,27 @@
         return this.chunkItems[this.chunkItems.length - 1].length > this.clientInvoice.active_page_rows_nbr;
       },
       total: function () {
+        const subtotalHt = +this.items.reduce((acc, item) => acc + parseFloat(item.total_price || 0), 0).toFixed(2);
+        const inv = this.client_invoice_data.invoice || {};
+        const rawRate = this.client_invoice_data.tax_percentage ?? this.client_invoice_data.tva_rate ?? inv.tax_percentage ?? inv.tva_rate ?? 0;
+        const tvaRate = Number(rawRate) || 0;
+        const storedTva = this.client_invoice_data.tva_amount ?? inv.tva_amount;
+        const storedSub = Number(this.client_invoice_data.subtotal_ht ?? inv.subtotal_ht ?? this.client_invoice_data.total_price ?? subtotalHt);
+        const tvaAmount = storedTva !== undefined && storedTva !== null && storedTva !== '' && Math.abs(subtotalHt - storedSub) < 0.05
+          ? +Number(storedTva).toFixed(2)
+          : +((subtotalHt * tvaRate) / 100).toFixed(2);
+        const totalTtc = +(subtotalHt + tvaAmount).toFixed(2);
         return {
-          _price: +this.items.reduce((acc, item) => acc + parseFloat(item.total_price), 0).toFixed(2),
-          price: this.main.formatDisplayNumber(this.items.reduce((acc, item) => acc + parseFloat(item.total_price), 0).toFixed(2)),
-          weight: this.main.formatDisplayNumber(this.items.reduce((acc, item) => acc + parseFloat(item.total_weight), 0).toFixed(2)),
+          _price: subtotalHt,
+          _subtotal_ht: subtotalHt,
+          _tva_rate: tvaRate,
+          _tva_amount: tvaAmount,
+          _total_ttc: totalTtc,
+          price: this.main.formatDisplayNumber(subtotalHt.toFixed(2)),
+          subtotal_ht: this.main.formatDisplayNumber(subtotalHt.toFixed(2)),
+          tva_amount: this.main.formatDisplayNumber(tvaAmount.toFixed(2)),
+          total_ttc: this.main.formatDisplayNumber(totalTtc.toFixed(2)),
+          weight: this.main.formatDisplayNumber(this.items.reduce((acc, item) => acc + parseFloat(item.total_weight || 0), 0).toFixed(2)),
         }
       }
     },

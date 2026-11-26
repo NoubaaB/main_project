@@ -909,15 +909,41 @@
               </DatePicker>
             </v-col>
             <v-col cols="12" sm="6" md="3"><v-text-field :model-value="invoiceClients.join(', ')" :label="$t('clients')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details readonly></v-text-field></v-col>
-            <v-col cols="12" sm="6" md="3"><v-autocomplete v-model="invForm.type_invoice" :items="[{title:$t('local'),value:'local'},{title:$t('export_type'),value:'export'}]" :label="$t('invoice_type')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details @update:model-value="onTypeInvoiceChange"></v-autocomplete></v-col>
-            <v-col cols="12" sm="6" md="3"><v-combobox v-model="invForm.trackingNumbers" :label="$t('invoice_tracking_number')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details multiple chips closable-chips :loading="invChecking" prepend-inner-icon="mdi-barcode" @update:model-value="onTrackingUpdate"></v-combobox></v-col>
+            <v-col cols="12" sm="6" md="2"><v-autocomplete v-model="invForm.type_invoice" :items="[{title:$t('local'),value:'local'},{title:$t('export_type'),value:'export'}]" :label="$t('invoice_type')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details @update:model-value="onTypeInvoiceChange"></v-autocomplete></v-col>
+            <v-col cols="12" sm="6" md="2">
+              <v-text-field
+                :model-value="invForm.tax_percentage"
+                @update:model-value="onInvTvaChange"
+                :label="$t('tva_rate')"
+                variant="outlined"
+                density="compact"
+                rounded
+                color="#4643a0"
+                class="text-shipping"
+                hide-details
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                suffix="%"
+                prepend-inner-icon="mdi-percent-outline"
+                :clearable="invTaxOverridden"
+                @click:clear="resetInvTvaOverride"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12" sm="6" md="2"><v-combobox v-model="invForm.trackingNumbers" :label="$t('invoice_tracking_number')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details multiple chips closable-chips :loading="invChecking" prepend-inner-icon="mdi-barcode" @update:model-value="onTrackingUpdate"></v-combobox></v-col>
           </v-row>
 
           <!-- ═══ EXPORT INFORMATION PANEL ═══ -->
           <v-expand-transition>
             <div v-if="invForm.type_invoice==='export'" class="mt-3">
               <v-divider class="mb-3" color="#4643a0" thickness="2" opacity="0.4"></v-divider>
-              <div class="text-subtitle-2 font-weight-bold mb-2" style="color:#4643a0"><v-icon size="18" class="mr-1">mdi-file-export-outline</v-icon>{{ $t('export_invoice_info') }}</div>
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                <div class="text-subtitle-2 font-weight-bold" style="color:#4643a0"><v-icon size="18" class="mr-1">mdi-file-export-outline</v-icon>{{ $t('export_invoice_info') }}</div>
+                <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">
+                  {{ $t('export_zero_tva_note') }}
+                </v-chip>
+              </div>
 
               <v-row dense>
                 <!-- Incoterm -->
@@ -935,11 +961,8 @@
               </v-row>
 
               <v-row dense class="mt-1">
-                <v-col cols="12" sm="6">
+                <v-col cols="12">
                   <v-text-field v-model="invForm.shipment_country" :label="$t('shipment_country')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details prepend-inner-icon="mdi-flag"></v-text-field>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field v-model.number="invForm.tax_percentage" :label="$t('tax_percentage')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details type="number" min="0" max="100" suffix="%" prepend-inner-icon="mdi-percent"></v-text-field>
                 </v-col>
               </v-row>
 
@@ -993,17 +1016,38 @@
               <v-row dense class="mt-2" v-if="invForm.export_details.length">
                 <v-col cols="12" md="7"></v-col>
                 <v-col cols="12" md="5">
-                  <div class="d-flex justify-space-between text-body-2"><span>{{ $t('sub_total') }}:</span><b>{{ main.formatDisplayNumber(exportSubTotal()) }} {{ invForm.currency || '' }}</b></div>
-                  <div class="d-flex justify-space-between text-body-2"><span>{{ $t('tax_percentage') }}:</span><b>{{ invForm.tax_percentage || 0 }}%</b></div>
-                  <v-divider class="my-1"></v-divider>
-                  <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color:#4643a0"><span>{{ $t('grand_total') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
+                  <template v-if="effectiveInvTvaRate > 0">
+                    <div class="d-flex justify-space-between text-body-2"><span>{{ $t('subtotal_ht') }}:</span><b>{{ main.formatDisplayNumber(exportSubTotal()) }} {{ invForm.currency || '' }}</b></div>
+                    <div class="d-flex justify-space-between text-body-2"><span>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</span><b class="text-shipping">+ {{ main.formatDisplayNumber(exportTvaAmount()) }} {{ invForm.currency || '' }}</b></div>
+                    <v-divider class="my-1"></v-divider>
+                    <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color:#4643a0"><span>{{ $t('total_ttc') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
+                  </template>
+                  <template v-else>
+                    <div class="d-flex justify-space-between text-body-2"><span>{{ $t('sub_total') }}:</span><b>{{ main.formatDisplayNumber(exportSubTotal()) }} {{ invForm.currency || '' }}</b></div>
+                    <div class="d-flex justify-space-between text-body-2"><span>{{ $t('tva_rate') }}:</span><b>0% ({{ $t('ht_equals_net') }})</b></div>
+                    <v-divider class="my-1"></v-divider>
+                    <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color:#4643a0"><span>{{ $t('grand_total') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
+                  </template>
                 </v-col>
               </v-row>
             </div>
           </v-expand-transition>
 
           <div class="d-flex align-center justify-space-between mt-3 flex-wrap ga-2">
-            <div class="d-flex ga-4 text-body-2 flex-wrap"><span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(selectedSells.reduce((s,c)=>s+Number(c.total_weight||0),0)) }} Kg</span><span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(selectedSells.reduce((s,c)=>s+Number(c.total_price||0),0)) }} {{ main.currency }}</span></div>
+            <div class="d-flex align-center ga-4 text-body-2 flex-wrap">
+              <span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(invSelectedWeight) }} Kg</span>
+              <template v-if="effectiveInvTvaRate > 0">
+                <span><b>{{ $t('subtotal_ht') }}:</b> {{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</span>
+                <span class="text-shipping"><b>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</b> {{ main.formatDisplayNumber(invSelectedTvaAmount) }} {{ main.currency }}</span>
+                <span class="text-success font-weight-bold"><b>{{ $t('total_ttc') }}:</b> {{ main.formatDisplayNumber(invSelectedTotalTtc) }} {{ main.currency }}</span>
+              </template>
+              <template v-else>
+                <span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</span>
+                <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">
+                  {{ invForm.type_invoice === 'export' ? $t('export_zero_tva_note') : $t('ht_equals_net') }}
+                </v-chip>
+              </template>
+            </div>
             <div class="d-flex ga-2">
               <v-btn color="error" variant="outlined" rounded size="small" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
               <v-btn color="#4643a0" variant="flat" rounded size="small" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
@@ -1448,6 +1492,71 @@
 </v-card>
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Shipping" :auditable-id="auditLogRecordId" module-color="#4643a0" />
 <RecordIssueDialog v-model="issueDialogOpen" record-type="Shipping" :record-id="issueDialogRecordId" module-color="#4643a0" @issue-changed="fetchShippings" />
+
+<!-- Summary Snackbar (Rule 5) -->
+<v-snackbar
+  v-model="summarySnackbar.show"
+  :timeout="8000"
+  location="top right"
+  color="surface"
+  rounded="lg"
+  elevation="12"
+  min-width="360"
+  max-width="430"
+  @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+>
+  <v-progress-linear :model-value="snackbarProgress" color="#4643a0" height="3" class="mb-2" rounded />
+  <div class="d-flex align-center mb-2">
+    <v-icon :color="summarySnackbar.isError ? 'error' : 'success'" class="mr-2">{{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
+    <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
+  </div>
+  <v-divider class="mb-2" />
+  <div class="d-flex flex-column ga-1 text-body-2">
+    <div v-if="summarySnackbar.tracking">
+      <v-icon size="14" color="#4643a0" class="mr-1">mdi-barcode</v-icon>
+      <span class="text-medium-emphasis">{{ $t('invoice_tracking_number') }}:</span>
+      <strong>{{ summarySnackbar.tracking }}</strong>
+    </div>
+    <div v-if="summarySnackbar.client">
+      <v-icon size="14" color="#4643a0" class="mr-1">mdi-account</v-icon>
+      <span class="text-medium-emphasis">{{ $t('client') }}:</span>
+      <strong>{{ summarySnackbar.client }}</strong>
+    </div>
+    <div v-if="summarySnackbar.weight">
+      <v-icon size="14" color="#4643a0" class="mr-1">mdi-weight-kilogram</v-icon>
+      <span class="text-medium-emphasis">{{ $t('invoice_weight') }}:</span>
+      <strong>{{ summarySnackbar.weight }} Kg</strong>
+    </div>
+    <template v-if="summarySnackbar.tvaRate > 0">
+      <div>
+        <v-icon size="14" color="#4643a0" class="mr-1">mdi-cash</v-icon>
+        <span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span>
+        <strong>{{ summarySnackbar.subtotalHt }} {{ summarySnackbar.currency || main.currency }}</strong>
+      </div>
+      <div>
+        <v-icon size="14" color="#4643a0" class="mr-1">mdi-percent-outline</v-icon>
+        <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span>
+        <strong style="color: #4643a0">{{ summarySnackbar.tvaAmount }} {{ summarySnackbar.currency || main.currency }}</strong>
+      </div>
+      <div>
+        <v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon>
+        <span class="text-medium-emphasis">{{ $t('total_ttc') }}:</span>
+        <strong class="text-success">{{ summarySnackbar.totalTtc }} {{ summarySnackbar.currency || main.currency }}</strong>
+      </div>
+    </template>
+    <div v-else-if="summarySnackbar.subtotalHt" class="d-flex align-center justify-space-between ga-2">
+      <div>
+        <v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon>
+        <span class="text-medium-emphasis">{{ $t('total_price') }}:</span>
+        <strong class="text-success">{{ summarySnackbar.subtotalHt }} {{ summarySnackbar.currency || main.currency }}</strong>
+      </div>
+      <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
+    </div>
+  </div>
+  <template #actions>
+    <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false" />
+  </template>
+</v-snackbar>
 </template>
 <script>
 import script from './script.js';

@@ -9,6 +9,7 @@ use App\Models\WarehouseBalanceOperation;
 use App\Models\SejourRate;
 use App\Models\StorageInvoice;
 use App\Models\StorageInvoiceLine;
+use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -55,6 +56,7 @@ class StorageInvoiceController extends Controller
             'warehouse_id' => 'required|exists:warehouses,id',
             'year' => 'required|integer|min:2020|max:2099',
             'month' => 'required|integer|min:1|max:12',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
         ]);
 
         $warehouse = Warehouse::findOrFail($request->warehouse_id);
@@ -63,7 +65,10 @@ class StorageInvoiceController extends Controller
             return response()->json(['error' => 'warehouse_no_sejour'], 422);
         }
 
-        $calculation = $this->calculateInvoice($warehouse, $request->year, $request->month);
+        $explicitRate = ($request->has('tva_rate') && $request->input('tva_rate') !== null && $request->input('tva_rate') !== '')
+            ? (float) $request->input('tva_rate')
+            : null;
+        $calculation = $this->calculateInvoice($warehouse, $request->year, $request->month, $explicitRate);
 
         return response()->json(['preview' => $calculation]);
     }
@@ -77,6 +82,7 @@ class StorageInvoiceController extends Controller
             'warehouse_id' => 'required|exists:warehouses,id',
             'year' => 'required|integer|min:2020|max:2099',
             'month' => 'required|integer|min:1|max:12',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
         ]);
 
         $warehouse = Warehouse::findOrFail($request->warehouse_id);
@@ -97,7 +103,10 @@ class StorageInvoiceController extends Controller
             DB::table('storage_invoices')->where('id', $existing->id)->delete();
         }
 
-        $calculation = $this->calculateInvoice($warehouse, $request->year, $request->month);
+        $explicitRate = ($request->has('tva_rate') && $request->input('tva_rate') !== null && $request->input('tva_rate') !== '')
+            ? (float) $request->input('tva_rate')
+            : null;
+        $calculation = $this->calculateInvoice($warehouse, $request->year, $request->month, $explicitRate);
 
         // Generate invoice number: {MM}V{SEQ}
         $invoiceNumber = $this->generateInvoiceNumber($request->year, $request->month);
@@ -122,6 +131,12 @@ class StorageInvoiceController extends Controller
                 'print_counter' => 0,
                 'generated_by' => Auth::id(),
             ]);
+
+            $invoice->forceFill([
+                'total_ht' => $calculation['total_ht'],
+                'tva_rate' => $calculation['tva_rate'],
+                'tva_amount' => $calculation['tva_amount'],
+            ])->save();
 
             // Create line items
             foreach ($calculation['lines'] as $i => $line) {
@@ -190,7 +205,7 @@ class StorageInvoiceController extends Controller
      *   to the stock_out date). For remaining stock at end of month, calculate
      *   full month days.
      */
-    private function calculateInvoice(Warehouse $warehouse, int $year, int $month): array
+    private function calculateInvoice(Warehouse $warehouse, int $year, int $month, ?float $explicitRate = null): array
     {
         $monthStart = Carbon::create($year, $month, 1)->startOfDay();
         $monthEnd = $monthStart->copy()->endOfMonth();
@@ -303,7 +318,9 @@ class StorageInvoiceController extends Controller
 
         $sejourTotal += $remainingSejourTotal;
 
-        $totalAmount = round($manipulationInAmount + $manipulationOutAmount + $sejourTotal, 2);
+        $totalHt = round($manipulationInAmount + $manipulationOutAmount + $sejourTotal, 2);
+        $tax = app(MoroccanTaxService::class)->calculateTaxForAmount($totalHt, 'storage_invoice', 'local', $explicitRate);
+        $totalAmount = $tax['total_ttc'];
 
         // Build the line items for the invoice
         $lines = [];
@@ -363,7 +380,12 @@ class StorageInvoiceController extends Controller
             'manipulation_in_amount' => $manipulationInAmount,
             'manipulation_out_amount' => $manipulationOutAmount,
             'sejour_amount' => $sejourTotal,
+            'total_ht' => $tax['subtotal_ht'],
+            'tva_rate' => $tax['tva_rate'],
+            'tva_amount' => $tax['tva_amount'],
+            'total_ttc' => $tax['total_ttc'],
             'total_amount' => $totalAmount,
+            'fiscal_context' => $tax['fiscal_context'],
             'service_unit_price' => $serviceUnitPrice,
             'daily_rate_per_kg' => $dailyRate,
             'weight_unit' => $weightUnit,

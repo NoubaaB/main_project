@@ -2,6 +2,7 @@ import { toRaw } from 'vue';
 import axios from 'axios';
 import { gqlGetShippings } from '@/services/appGraphql.js';
 import { useMain } from '@/stores/Main';
+import { useCompanySettings } from '@/stores/CompanySettings';
 import { useShippingCategory } from '@/stores/ShippingCategory';
 import { useFishFamily } from '@/stores/FishFamily';
 import { useFishType } from '@/stores/FishType';
@@ -43,7 +44,11 @@ export default {
       },
       workerAdvOptions: null,
       invForm: { date: null, type_invoice: 'local', trackingNumbers: [], trackingInput: '', incoterm: null, currency: null, total_gross_weight: null, intermediary_company: '', intermediary_address: '', intermediary_country: '', destination_company: '', destination_address: '', destination_country: '', shipment_country: '', tax_percentage: 0, export_details: [] },
+      invTaxOverridden: false,
       invChecking: false,
+      summarySnackbar: { show: false, title: '', tracking: '', client: '', weight: '', subtotalHt: '', tvaRate: 0, tvaAmount: '', totalTtc: '', currency: '', isError: false },
+      snackbarProgress: 100,
+      snackbarTimer: null,
       deleteDialog: false, deleting: false, deleteId: null, deleteBulk: false,
       filterMenus: {},
       columnOrder: null, dragCol: null, dragOverCol: null,
@@ -60,6 +65,7 @@ export default {
   },
   computed: {
     main() { return useMain() },
+    csStore() { return useCompanySettings() },
     currentLang() { return useMain().lang?.code || 'en' },
     currentCurrency() { return useMain().currency || 'Dh' },
     isDarkTheme() { return Boolean(useMain().is_dark) },
@@ -270,6 +276,14 @@ export default {
     selectedShippings() { return this.shippings.filter(c => this.selectedSet.has(c.id)) },
     selectedSells() { return this.selectedShippings },
     uninvoicedSelectedShippings() { return this.selectedShippings.filter(c => !c._is_invoiced) },
+    invSelectedWeight() { return this.uninvoicedSelectedShippings.reduce((s, c) => s + Number(c.total_weight || 0), 0) },
+    invSelectedSubtotalHt() { return Number(this.uninvoicedSelectedShippings.reduce((s, c) => s + Number(c.total_price || 0), 0).toFixed(2)) },
+    effectiveInvTvaRate() {
+      const r = Number(this.invForm.tax_percentage ?? 0);
+      return Number.isFinite(r) ? Math.max(0, Math.min(100, r)) : 0;
+    },
+    invSelectedTvaAmount() { return Number(((this.invSelectedSubtotalHt * this.effectiveInvTvaRate) / 100).toFixed(2)) },
+    invSelectedTotalTtc() { return Number((this.invSelectedSubtotalHt + this.invSelectedTvaAmount).toFixed(2)) },
     invoiceClients() { const s = new Set(); this.uninvoicedSelectedShippings.forEach(c => { if (c.client?.name) s.add(c.client.name) }); return [...s] },
     canSetupInvoice() {
       if (!this.uninvoicedSelectedShippings.length) return false;
@@ -298,12 +312,16 @@ export default {
   mounted() {
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
+    if (!this.invTaxOverridden) {
+      this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
+    }
     this.fetchShippings();
     mitt.on('model-changed', this.onMC);
   },
   activated() { this.fetchShippings(); },
   beforeUnmount() {
     mitt.off('model-changed', this.onMC);
+    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
     if (this._listWorker) {
       this._listWorker.terminate();
     }
@@ -561,7 +579,31 @@ export default {
     },
     async onTypeInvoiceChange(val) {
       this.invForm.trackingNumbers = [];
+      this.invTaxOverridden = false;
+      this.invForm.tax_percentage = val === 'export' ? 0 : this.csStore.defaultTvaRate;
       if (val) await this.fetchNextTracking(val);
+    },
+    onInvTvaChange(val) {
+      if (val === null || val === undefined || val === '') {
+        this.resetInvTvaOverride();
+        return;
+      }
+      const n = Number(val);
+      this.invTaxOverridden = true;
+      this.invForm.tax_percentage = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+    },
+    resetInvTvaOverride() {
+      this.invTaxOverridden = false;
+      this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
+    },
+    showSummarySnackbar({ isError = false, title = '', tracking = '', client = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', currency = '' }) {
+      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      this.summarySnackbar = { show: true, isError, title, tracking, client, weight, subtotalHt, tvaRate, tvaAmount, totalTtc, currency: currency || this.main.currency };
+      this.snackbarProgress = 100;
+      this.snackbarTimer = setInterval(() => {
+        this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);
+        if (this.snackbarProgress <= 0) clearInterval(this.snackbarTimer);
+      }, 100);
     },
     async onTrackingUpdate(val) {
       if (!val || !val.length) return;
@@ -591,20 +633,52 @@ export default {
     removeExportDetail(i) { this.invForm.export_details.splice(i, 1) },
     calcDetailTotal(line) { line.total_price = Number((Number(line.weight_mt || 0) * Number(line.unit_price_per_ton || 0)).toFixed(2)); return line.total_price },
     exportSubTotal() { return this.invForm.export_details.reduce((s, l) => s + Number(l.total_price || 0), 0) },
-    exportGrandTotal() { const sub = this.exportSubTotal(); return Number((sub + sub * (Number(this.invForm.tax_percentage || 0) / 100)).toFixed(2)) },
-    resetInvForm() { return { date: null, type_invoice: 'local', trackingNumbers: [], trackingInput: '', incoterm: null, currency: null, total_gross_weight: null, intermediary_company: '', intermediary_address: '', intermediary_country: '', destination_company: '', destination_address: '', destination_country: '', shipment_country: '', tax_percentage: 0, export_details: [] } },
+    exportTvaAmount() { const sub = this.exportSubTotal(); return Number(((sub * this.effectiveInvTvaRate) / 100).toFixed(2)) },
+    exportGrandTotal() { return Number((this.exportSubTotal() + this.exportTvaAmount()).toFixed(2)) },
+    resetInvForm() {
+      this.invTaxOverridden = false;
+      return { date: null, type_invoice: 'local', trackingNumbers: [], trackingInput: '', incoterm: null, currency: null, total_gross_weight: null, intermediary_company: '', intermediary_address: '', intermediary_country: '', destination_company: '', destination_address: '', destination_country: '', shipment_country: '', tax_percentage: this.csStore.defaultTvaRate, export_details: [] };
+    },
     async submitInvoice() {
-      if (!this.selected.length || !this.invForm.trackingNumbers.length) return;
+      const uninvoicedIds = this.uninvoicedSelectedShippings.map(c => c.id);
+      const shippingIds = uninvoicedIds.length ? uninvoicedIds : this.selected;
+      if (!shippingIds.length || !this.invForm.trackingNumbers.length) return;
+      const isExport = (this.invForm.type_invoice || 'local') === 'export';
+      const useExportCalc = isExport && this.invForm.export_details.length > 0;
+      const snapSub = useExportCalc ? this.exportSubTotal() : this.invSelectedSubtotalHt;
+      const snapTva = useExportCalc ? this.exportTvaAmount() : this.invSelectedTvaAmount;
+      const snapTtc = useExportCalc ? this.exportGrandTotal() : this.invSelectedTotalTtc;
+      const snap = {
+        tracking: this.invForm.trackingNumbers.join(', '),
+        client: this.invoiceClients.join(', '),
+        weight: this.main.formatDisplayNumber(this.invSelectedWeight),
+        subtotalHt: this.main.formatDisplayNumber(snapSub),
+        tvaRate: this.effectiveInvTvaRate,
+        tvaAmount: this.main.formatDisplayNumber(snapTva),
+        totalTtc: this.main.formatDisplayNumber(snapTtc),
+        currency: isExport && this.invForm.currency ? this.invForm.currency : this.main.currency,
+      };
       try {
-        const clientId = this.selectedShippings[0]?.client_id;
-        const payload = { date: this.fmtDate(this.invForm.date) || this.fmtDate(new Date()), type_invoice: this.invForm.type_invoice || 'local', tracking_numbers: this.invForm.trackingNumbers, client_id: clientId, shipping_ids: this.selected };
+        const clientId = (this.uninvoicedSelectedShippings[0] || this.selectedShippings[0])?.client_id;
+        const payload = {
+          date: this.fmtDate(this.invForm.date) || this.fmtDate(new Date()),
+          type_invoice: this.invForm.type_invoice || 'local',
+          tracking_numbers: this.invForm.trackingNumbers,
+          client_id: clientId,
+          shipping_ids: shippingIds,
+          tax_percentage: this.effectiveInvTvaRate,
+          tva_rate: this.effectiveInvTvaRate,
+        };
         if (payload.type_invoice === 'export') {
-          Object.assign(payload, { incoterm: this.invForm.incoterm, currency: this.invForm.currency, total_gross_weight: this.invForm.total_gross_weight, intermediary_company: this.invForm.intermediary_company, intermediary_address: this.invForm.intermediary_address, intermediary_country: this.invForm.intermediary_country, destination_company: this.invForm.destination_company, destination_address: this.invForm.destination_address, destination_country: this.invForm.destination_country, shipment_country: this.invForm.shipment_country, tax_percentage: this.invForm.tax_percentage, export_details: this.invForm.export_details });
+          Object.assign(payload, { incoterm: this.invForm.incoterm, currency: this.invForm.currency, total_gross_weight: this.invForm.total_gross_weight, intermediary_company: this.invForm.intermediary_company, intermediary_address: this.invForm.intermediary_address, intermediary_country: this.invForm.intermediary_country, destination_company: this.invForm.destination_company, destination_address: this.invForm.destination_address, destination_country: this.invForm.destination_country, shipment_country: this.invForm.shipment_country, tax_percentage: this.effectiveInvTvaRate, tva_rate: this.effectiveInvTvaRate, export_details: this.invForm.export_details });
         }
         await axios.post('/api/client_invoice', payload);
-        this.main.add_snackbar({ show: true, message: this.$t('invoice_created_successfully'), color: 'success' });
+        this.showSummarySnackbar({ title: this.$t('invoice_created_successfully'), ...snap });
         this.invForm = this.resetInvForm(); this.showInvoice = false; this.fetchShippings();
-      } catch (e) { console.error(e) }
+      } catch (e) {
+        console.error(e);
+        this.showSummarySnackbar({ isError: true, title: e.response?.data?.message || this.$t('error') });
+      }
     },
     clearAdvFilters() {
       this.advFilter = {
@@ -666,6 +740,11 @@ export default {
     },
     chartMode() {
       this.dispatchWorkerFilter(0);
+    },
+    'csStore.defaultTvaRate'() {
+      if (!this.invTaxOverridden) {
+        this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
+      }
     },
   },
 };

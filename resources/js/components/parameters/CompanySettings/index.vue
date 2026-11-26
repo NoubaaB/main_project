@@ -36,6 +36,166 @@
 
         <v-divider class="my-4"></v-divider>
 
+        <!-- Section: Localization & Moroccan TVA System -->
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+          <div>
+            <div class="text-subtitle-2 font-weight-bold d-flex align-center">
+              <v-icon size="18" color="#546E7A" class="mr-1">mdi-map-marker-radius</v-icon>
+              {{ $t('company_localization_tva') }}
+            </div>
+            <div class="text-caption text-medium-emphasis">{{ $t('company_localization_tva_desc') }}</div>
+          </div>
+          <v-chip
+            size="small"
+            :color="liveFiscalContext.applies_tva ? '#546E7A' : 'success'"
+            variant="tonal"
+            class="font-weight-bold"
+            :prepend-icon="liveFiscalContext.applies_tva ? 'mdi-percent-circle-outline' : 'mdi-shield-check-outline'"
+          >
+            {{ liveFiscalBadgeText }}
+          </v-chip>
+        </div>
+
+        <v-row dense class="mb-3">
+          <v-col cols="12" md="5">
+            <v-combobox
+              v-model="form.company_city"
+              :items="normalizedMoroccanCities"
+              item-title="city"
+              item-value="city"
+              :return-object="false"
+              :label="$t('company_city')"
+              prepend-inner-icon="mdi-city-variant-outline"
+              density="compact"
+              variant="outlined"
+              rounded
+              color="#546E7A"
+              hide-details
+              clearable
+              @update:model-value="onCityChange"
+            >
+              <template #item="{ props: itemProps, item }">
+                <v-list-item v-bind="itemProps" :title="item.raw.city" :subtitle="item.raw.region">
+                  <template #append>
+                    <v-chip
+                      size="x-small"
+                      :color="item.raw.applies_tva ? '#546E7A' : 'success'"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      {{ item.raw.applies_tva ? `${item.raw.default_tva_rate ?? 20}% TVA` : '0% TVA' }}
+                    </v-chip>
+                  </template>
+                </v-list-item>
+              </template>
+            </v-combobox>
+          </v-col>
+
+          <v-col cols="12" md="4">
+            <v-select
+              v-model="form.company_tva_regime"
+              :items="tvaRegimeOptions"
+              item-title="title"
+              item-value="value"
+              :label="$t('tva_regime')"
+              prepend-inner-icon="mdi-scale-balance"
+              density="compact"
+              variant="outlined"
+              rounded
+              color="#546E7A"
+              hide-details
+              @update:model-value="onRegimeChange"
+            ></v-select>
+          </v-col>
+
+          <v-col cols="12" md="3">
+            <v-text-field
+              :model-value="form.company_tva_regime === 'exempt_zero' ? 0 : form.company_tva_rate"
+              @update:model-value="onCustomRateInput"
+              :label="$t('tva_rate')"
+              :placeholder="String(liveFiscalContext.default_tva_rate)"
+              :disabled="form.company_tva_regime === 'exempt_zero'"
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              suffix="%"
+              prepend-inner-icon="mdi-percent-outline"
+              density="compact"
+              variant="outlined"
+              rounded
+              color="#546E7A"
+              hide-details
+              clearable
+            ></v-text-field>
+          </v-col>
+        </v-row>
+
+        <!-- Live Fiscal Preview Card -->
+        <div class="fiscal-preview-card pa-3 rounded-xl">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+            <div class="d-flex align-center ga-2">
+              <v-icon size="18" :color="liveFiscalContext.applies_tva ? '#546E7A' : 'success'">
+                {{ liveFiscalContext.applies_tva ? 'mdi-bank-check' : 'mdi-shield-star-outline' }}
+              </v-icon>
+              <span class="text-caption font-weight-bold text-uppercase" style="letter-spacing: .4px;">
+                {{ $t('company_fiscal_preview') }}
+              </span>
+            </div>
+            <div class="d-flex align-center flex-wrap ga-2">
+              <v-chip
+                size="x-small"
+                :color="liveFiscalContext.applies_tva ? '#546E7A' : 'success'"
+                variant="flat"
+                class="font-weight-bold text-white"
+              >
+                {{ liveFiscalBadgeText }}
+              </v-chip>
+              <v-chip
+                v-if="!liveFiscalContext.applies_tva"
+                size="x-small"
+                color="success"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ $t('ht_equals_net') }}
+              </v-chip>
+              <template v-else>
+                <v-chip size="x-small" color="#546E7A" variant="tonal" class="font-weight-bold">
+                  {{ liveFiscalContext.default_tva_rate }}% / {{ liveFiscalContext.reduced_tva_rate }}%
+                </v-chip>
+                <v-chip size="x-small" color="info" variant="tonal" class="font-weight-medium">
+                  {{ $t('export_zero_tva_note') }}
+                </v-chip>
+              </template>
+            </div>
+          </div>
+
+          <div class="text-caption text-medium-emphasis mb-2">
+            <strong>{{ $t('tva_auto_from_city', { city: liveFiscalContext.company_city }) }}:</strong>
+            {{ liveFiscalContext.explanation }}
+          </div>
+
+          <v-divider class="my-2"></v-divider>
+
+          <div class="text-caption font-weight-bold mb-1 d-flex align-center ga-1" style="color: #546E7A;">
+            <v-icon size="14" color="#546E7A">mdi-book-open-variant-outline</v-icon>
+            <span>{{ $t('moroccan_cities_tva_guide') }}</span>
+          </div>
+          <div class="d-flex flex-column ga-1 text-caption">
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-icon size="14" color="success">mdi-check-decagram</v-icon>
+              <span>{{ $t('no_tva_zone_cities') }}</span>
+            </div>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-icon size="14" color="#546E7A">mdi-percent-outline</v-icon>
+              <span>{{ $t('standard_tva_cities') }}</span>
+            </div>
+          </div>
+        </div>
+
+        <v-divider class="my-4"></v-divider>
+
         <!-- Section: Contact -->
         <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center"><v-icon size="18" color="#546E7A" class="mr-1">mdi-phone</v-icon>{{ $t('contact_info') }}</div>
         <v-row dense>
@@ -252,43 +412,82 @@
     <!-- Summary Snackbar (Rule 5: Countdown style) -->
     <v-snackbar
       v-model="snack.show"
-      :color="snack.color"
-      location="top right"
       :timeout="snack.timeout"
-      elevation="4"
+      location="top right"
+      color="surface"
+      rounded="lg"
+      elevation="12"
+      min-width="360"
+      max-width="440"
       class="summary-snackbar"
+      @update:model-value="val => { if (!val) closeSnackbar(); }"
     >
-      <div class="d-flex align-center ga-2">
-        <v-icon :icon="snack.icon" size="20" color="white" />
-        <span class="font-weight-medium text-white">{{ snack.msg }}</span>
-      </div>
-      <template #actions>
-        <v-btn icon="mdi-close" variant="text" size="small" color="white" @click="closeSnackbar" />
-      </template>
       <v-progress-linear
         :model-value="snack.progress"
-        color="white"
+        :color="snack.color === 'error' ? 'error' : '#546E7A'"
         height="3"
-        absolute
-        location="bottom"
+        class="mb-2"
+        rounded
       />
+      <div class="d-flex align-center mb-2">
+        <v-icon :icon="snack.icon" :color="snack.color === 'error' ? 'error' : 'success'" class="mr-2" />
+        <span class="text-subtitle-1 font-weight-bold">{{ snack.title || snack.msg }}</span>
+      </div>
+      <template v-if="snack.details && snack.details.length">
+        <v-divider class="mb-2" />
+        <div class="d-flex flex-column ga-1 text-body-2">
+          <div v-for="(row, rIdx) in snack.details" :key="'cs-snack-' + rIdx" class="d-flex align-center justify-space-between ga-2">
+            <span class="text-medium-emphasis d-flex align-center ga-1">
+              <v-icon size="14" :color="row.color || '#546E7A'">{{ row.icon }}</v-icon>
+              {{ row.label }}:
+            </span>
+            <strong :class="row.valueClass">{{ row.value }}</strong>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="snack.title && snack.msg && snack.title !== snack.msg">
+        <div class="text-body-2 text-medium-emphasis">{{ snack.msg }}</div>
+      </template>
+      <template #actions>
+        <v-btn icon="mdi-close" variant="text" size="small" @click="closeSnackbar" />
+      </template>
     </v-snackbar>
   </v-card>
 </template>
 
 <script>
 import axios from 'axios';
-import { useCompanySettings } from '@/stores/CompanySettings';
+import { useCompanySettings, buildFiscalContext } from '@/stores/CompanySettings';
 
 export default {
   name: 'CompanySettingsPage',
   data() {
     return {
-      form: { company_name:'',director_name:'',director_gender:'male',company_origin:'',company_address:'',swift_code:'',phone_number:'',fax_number:'',email:'',bank_name:'',bank_account_number:'',capital:'',ice:'',rc:'',cnss:'',tva_number:'' },
+      form: {
+        company_name: '',
+        director_name: '',
+        director_gender: 'male',
+        company_city: '',
+        company_origin: '',
+        company_address: '',
+        company_tva_regime: 'auto',
+        company_tva_rate: '',
+        swift_code: '',
+        phone_number: '',
+        fax_number: '',
+        email: '',
+        bank_name: '',
+        bank_account_number: '',
+        capital: '',
+        ice: '',
+        rc: '',
+        cnss: '',
+        tva_number: '',
+      },
       logoInvoiceUrl: '', logoInvoiceBodyUrl: '', invoiceHeaderImageUrl: '',
       loading: false,
       saving: false,
-      snack: { show: false, msg: '', color: 'success', icon: 'mdi-check-circle', timeout: 4000, progress: 100 },
+      snack: { show: false, title: '', msg: '', details: [], color: 'success', icon: 'mdi-check-circle', timeout: 8000, progress: 100 },
       snackTimer: null,
       genderOptions: [{ title: this.$t('male'), value: 'male' }, { title: this.$t('female'), value: 'female' }],
       csStore: useCompanySettings(),
@@ -296,18 +495,79 @@ export default {
       uploading: { logo_invoice: false, logo_invoice_body: false, invoice_header_image: false },
     };
   },
+  computed: {
+    normalizedMoroccanCities() {
+      return (this.csStore.moroccanCities || [])
+        .map(item => ({
+          ...item,
+          city: item.city || item.name || '',
+        }))
+        .filter(item => Boolean(item.city));
+    },
+    tvaRegimeOptions() {
+      return [
+        { title: this.$t('tva_regime_auto'), value: 'auto' },
+        { title: this.$t('tva_regime_exempt_zero'), value: 'exempt_zero' },
+        { title: this.$t('tva_regime_standard'), value: 'standard_tva' },
+      ];
+    },
+    liveFiscalContext() {
+      return buildFiscalContext(this.form, this.normalizedMoroccanCities);
+    },
+    liveFiscalBadgeText() {
+      const fc = this.liveFiscalContext;
+      return fc.applies_tva
+        ? this.$t('tva_applied_badge', { city: fc.company_city, rate: fc.default_tva_rate })
+        : this.$t('tva_exempt_badge', { city: fc.company_city });
+    },
+  },
+  watch: {
+    'csStore.settings': {
+      deep: true,
+      handler(val) {
+        if (val && Object.keys(val).length > 0 && !this.saving) {
+          this.populateForm(val);
+        }
+      },
+    },
+  },
   mounted() { this.loadFromStore(); },
   beforeUnmount() { if (this.snackTimer) clearInterval(this.snackTimer); },
   methods: {
-    showSnackbar(msg, color = 'success', icon = 'mdi-check-circle') {
+    onCityChange(val) {
+      const cityStr = typeof val === 'object' && val !== null
+        ? (val.city || val.name || '')
+        : String(val || '');
+      this.form.company_city = cityStr;
+      if (cityStr.trim()) {
+        this.form.company_origin = cityStr.trim();
+      }
+    },
+    onRegimeChange(val) {
+      if (val === 'exempt_zero') {
+        this.form.company_tva_rate = '';
+      }
+    },
+    onCustomRateInput(val) {
+      if (val === null || val === undefined || val === '') {
+        this.form.company_tva_rate = '';
+        return;
+      }
+      const num = Math.max(0, Math.min(100, Number(val)));
+      this.form.company_tva_rate = Number.isFinite(num) ? String(num) : '';
+    },
+    regimeDisplayLabel(mode) {
+      if (mode === 'exempt_zero') return this.$t('tva_regime_exempt_zero');
+      if (mode === 'standard_tva') return this.$t('tva_regime_standard');
+      return this.$t('tva_regime_auto');
+    },
+    startSnackbarCountdown(timeoutMs = 8000) {
       if (this.snackTimer) clearInterval(this.snackTimer);
-      this.snack.msg = msg;
-      this.snack.color = color;
-      this.snack.icon = icon;
+      this.snack.timeout = timeoutMs;
       this.snack.progress = 100;
       this.snack.show = true;
       const stepMs = 50;
-      const decrement = 100 / (this.snack.timeout / stepMs);
+      const decrement = 100 / (timeoutMs / stepMs);
       this.snackTimer = setInterval(() => {
         this.snack.progress = Math.max(0, this.snack.progress - decrement);
         if (this.snack.progress <= 0) {
@@ -315,6 +575,31 @@ export default {
           this.snack.show = false;
         }
       }, stepMs);
+    },
+    showSnackbar(msg, color = 'success', icon = 'mdi-check-circle') {
+      this.snack.title = msg;
+      this.snack.msg = msg;
+      this.snack.details = [];
+      this.snack.color = color;
+      this.snack.icon = icon;
+      this.startSnackbarCountdown(8000);
+    },
+    showFiscalSummarySnackbar(fiscalContext) {
+      const fc = fiscalContext || this.liveFiscalContext;
+      const badgeText = fc.applies_tva
+        ? this.$t('tva_applied_badge', { city: fc.company_city, rate: fc.default_tva_rate })
+        : this.$t('tva_exempt_badge', { city: fc.company_city });
+      this.snack.title = this.$t('company_fiscal_updated');
+      this.snack.msg = '';
+      this.snack.color = 'success';
+      this.snack.icon = 'mdi-check-circle';
+      this.snack.details = [
+        { icon: 'mdi-city-variant-outline', label: this.$t('company_city'), value: fc.company_city, color: '#546E7A' },
+        { icon: 'mdi-scale-balance', label: this.$t('tva_regime'), value: this.regimeDisplayLabel(fc.regime_mode), color: '#546E7A' },
+        { icon: 'mdi-percent-outline', label: this.$t('tva_rate'), value: `${fc.default_tva_rate}%`, color: fc.applies_tva ? '#546E7A' : 'success', valueClass: fc.applies_tva ? '' : 'text-success' },
+        { icon: 'mdi-shield-check-outline', label: this.$t('badge'), value: badgeText, color: fc.applies_tva ? '#546E7A' : 'success', valueClass: fc.applies_tva ? '' : 'text-success' },
+      ];
+      this.startSnackbarCountdown(8000);
     },
     closeSnackbar() {
       if (this.snackTimer) clearInterval(this.snackTimer);
@@ -333,7 +618,20 @@ export default {
       }
     },
     populateForm(s) {
-      Object.keys(this.form).forEach(k => { if (s[k] !== undefined) this.form[k] = s[k] || ''; });
+      Object.keys(this.form).forEach(k => {
+        if (k === 'company_tva_regime') {
+          this.form.company_tva_regime = s.company_tva_regime || 'auto';
+        } else if (k === 'company_tva_rate') {
+          this.form.company_tva_rate = s.company_tva_rate !== null && s.company_tva_rate !== undefined ? String(s.company_tva_rate) : '';
+        } else if (k === 'company_city') {
+          this.form.company_city = s.company_city || s.company_origin || this.csStore.companyCity || '';
+        } else if (s[k] !== undefined) {
+          this.form[k] = s[k] || '';
+        }
+      });
+      if (!this.form.company_origin && this.form.company_city) {
+        this.form.company_origin = this.form.company_city;
+      }
       this.logoInvoiceUrl = s.logo_invoice_url || '';
       this.logoInvoiceBodyUrl = s.logo_invoice_body_url || '';
       this.invoiceHeaderImageUrl = s.invoice_header_image_url || '';
@@ -343,21 +641,33 @@ export default {
       try {
         const r = await axios.get('/api/company-settings');
         const s = r.data.settings || {};
+        this.csStore.setSettings(r.data);
         this.populateForm(s);
-        // Update the Pinia store cache
-        this.csStore.setSettings(s);
       } catch(e) { console.error(e); }
       finally { this.loading = false; }
     },
     async save() {
       this.saving = true;
       try {
-        const r = await axios.put('/api/company-settings', this.form);
+        const cityStr = typeof this.form.company_city === 'object' && this.form.company_city !== null
+          ? (this.form.company_city.city || this.form.company_city.name || '')
+          : String(this.form.company_city || '').trim();
+        const originStr = String(this.form.company_origin || '').trim() || cityStr;
+        const payload = {
+          ...this.form,
+          company_city: cityStr,
+          company_origin: originStr,
+          company_tva_regime: this.form.company_tva_regime || 'auto',
+          company_tva_rate: (this.form.company_tva_regime === 'exempt_zero' || this.form.company_tva_rate === '' || this.form.company_tva_rate === null)
+            ? null
+            : Number(this.form.company_tva_rate),
+        };
+        const r = await axios.put('/api/company-settings', payload);
         const updatedSettings = r.data.settings || {};
-        // Update local Pinia store cache
-        this.csStore.setSettings(updatedSettings);
+        // Update local Pinia store cache with full payload (settings + fiscal_context + moroccan_cities)
+        this.csStore.setSettings(r.data);
         this.populateForm(updatedSettings);
-        this.showSnackbar(this.$t('settings_saved'), 'success', 'mdi-check-circle');
+        this.showFiscalSummarySnackbar(r.data.fiscal_context || this.csStore.fiscalContext);
       } catch(e) {
         this.showSnackbar(this.$t('error_occurred'), 'error', 'mdi-alert-circle');
       }
@@ -426,6 +736,7 @@ export default {
 .cs-hero-inner{position:relative;z-index:1;padding:22px 26px;color:#fff}
 .cs-hero-icon{width:52px;height:52px;border-radius:14px;background:rgba(255,255,255,.18);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.15)}
 .cs-hero-title{font-size:19px;font-weight:800;letter-spacing:.3px}
+.fiscal-preview-card{border:1px solid rgba(84,110,122,.22);background:rgba(84,110,122,.04)}
 
 /* ── Logo Dropzone ── */
 .logo-label {

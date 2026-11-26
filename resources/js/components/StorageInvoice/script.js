@@ -14,7 +14,9 @@ export default {
       loading: false, previewing: false, generating: false, deleting: false,
       previewData: null, deleteDialog: false, deleteTarget: null,
       printInvoice: null,
-      summarySnackbar: { show: false, title: '', warehouse: '', period: '', total: '', isError: false },
+      tvaRateInput: null,
+      tvaOverridden: false,
+      summarySnackbar: { show: false, title: '', warehouse: '', period: '', total: '', totalHt: '', tvaRate: 0, tvaAmount: '', totalTtc: '', isError: false },
       snackbarProgress: 100, snackbarTimer: null,
       // Filter/sort/pin state (like ListCharge)
       colFilters: {}, colSorts: [], pinState: {}, filterMenus: {},
@@ -28,6 +30,15 @@ export default {
   computed: {
     main() { return useMain(); },
     auth() { return useAuth(); },
+    csStore() { return useCompanySettings(); },
+    defaultCompanyTvaRate() { return Number(this.csStore.defaultTvaRate || 0); },
+    effectiveTvaRate() {
+      if (this.tvaOverridden && this.tvaRateInput !== null && this.tvaRateInput !== '') {
+        const n = Number(this.tvaRateInput);
+        return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+      }
+      return this.defaultCompanyTvaRate;
+    },
     logoUrl() {
       const cs = useCompanySettings();
       if (cs.settings.logo_invoice_url) return cs.settings.logo_invoice_url;
@@ -73,6 +84,8 @@ export default {
     totalManipOut() { return this.colFilteredItems.reduce((s, i) => s + Number(i.manipulation_out_amount || 0), 0); },
     totalSejour() { return this.colFilteredItems.reduce((s, i) => s + Number(i.sejour_amount || 0), 0); },
     totalAmount() { return this.colFilteredItems.reduce((s, i) => s + Number(i.total_amount || 0), 0); },
+    totalHtAmount() { return this.colFilteredItems.reduce((s, i) => s + this.invTotalHt(i), 0); },
+    totalTvaAmount() { return this.colFilteredItems.reduce((s, i) => s + Number(i.tva_amount || 0), 0); },
     totalStockIn() { return this.colFilteredItems.reduce((s, i) => s + Number(i.total_stock_in_kg || 0), 0); },
     totalStockOut() { return this.colFilteredItems.reduce((s, i) => s + Number(i.total_stock_out_kg || 0), 0); },
     warehouseStats() {
@@ -133,12 +146,40 @@ export default {
   },
   mounted() {
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
+    this.tvaRateInput = this.defaultCompanyTvaRate;
     this.fetchWarehouses();
     mitt.on('model-changed', this._onModelChanged);
   },
   beforeUnmount() { mitt.off('model-changed', this._onModelChanged); clearInterval(this.snackbarTimer); },
   methods: {
     formatNum(v) { return this.main.formatDisplayNumber(v); },
+    invTotalHt(inv) {
+      if (!inv) return 0;
+      if (inv.total_ht !== null && inv.total_ht !== undefined && inv.total_ht !== '') {
+        return Number(inv.total_ht) || 0;
+      }
+      const amt = Number(inv.total_amount || 0);
+      const tvaAmt = Number(inv.tva_amount || 0);
+      if (tvaAmt > 0) return Number((amt - tvaAmt).toFixed(2));
+      const mi = Number(inv.manipulation_in_amount || 0);
+      const mo = Number(inv.manipulation_out_amount || 0);
+      const sj = Number(inv.sejour_amount || 0);
+      if (mi || mo || sj) return Number((mi + mo + sj).toFixed(2));
+      return amt;
+    },
+    onTvaRateChange(val) {
+      if (val === null || val === undefined || val === '') {
+        this.resetTvaOverride();
+        return;
+      }
+      const n = Number(val);
+      this.tvaOverridden = true;
+      this.tvaRateInput = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+    },
+    resetTvaOverride() {
+      this.tvaOverridden = false;
+      this.tvaRateInput = this.defaultCompanyTvaRate;
+    },
     monthName(m) {
       const k = ['', 'month_january', 'month_february', 'month_march', 'month_april', 'month_may', 'month_june', 'month_july', 'month_august', 'month_september', 'month_october', 'month_november', 'month_december'];
       return this.$t(k[m] || '');
@@ -157,17 +198,37 @@ export default {
     },
     async previewInvoice() {
       this.previewing = true; this.previewData = null;
-      try { const r = await axios.get('/api/storage-invoices/preview', { params: { warehouse_id: this.selectedWarehouses[0], year: this.selectedYear, month: this.selectedMonth } }); this.previewData = r.data.preview; }
+      try {
+        const params = { warehouse_id: this.selectedWarehouses[0], year: this.selectedYear, month: this.selectedMonth };
+        if (this.tvaOverridden) params.tva_rate = this.effectiveTvaRate;
+        const r = await axios.get('/api/storage-invoices/preview', { params });
+        this.previewData = r.data.preview;
+      }
       catch (e) { this.main.add_snackbar({ show: true, message: this.$t(e.response?.data?.error || 'error_occurred'), color: 'error' }); }
       this.previewing = false;
     },
     async generateInvoice() {
       this.generating = true;
       try {
-        const r = await axios.post('/api/storage-invoices/generate', { warehouse_id: this.selectedWarehouses[0], year: this.selectedYear, month: this.selectedMonth });
+        const payload = { warehouse_id: this.selectedWarehouses[0], year: this.selectedYear, month: this.selectedMonth };
+        if (this.tvaOverridden) payload.tva_rate = this.effectiveTvaRate;
+        const r = await axios.post('/api/storage-invoices/generate', payload);
         const inv = r.data.storage_invoice;
         this.previewData = null; this.fetchInvoices();
-        this.showSnackbar(false, this.$t('invoice_generated_success'), inv.warehouse?.name, `${this.monthName(inv.month)} ${inv.year}`, `${this.formatNum(inv.total_amount)} MAD`);
+        const tvaRate = Number(inv.tva_rate || 0);
+        this.showSnackbar(
+          false,
+          this.$t('invoice_generated_success'),
+          inv.warehouse?.name,
+          `${this.monthName(inv.month)} ${inv.year}`,
+          `${this.formatNum(inv.total_amount)} MAD`,
+          {
+            totalHt: `${this.formatNum(this.invTotalHt(inv))} MAD`,
+            tvaRate,
+            tvaAmount: `${this.formatNum(inv.tva_amount || 0)} MAD`,
+            totalTtc: `${this.formatNum(inv.total_amount)} MAD`,
+          }
+        );
       } catch (e) {
         const ek = e.response?.data?.error;
         this.showSnackbar(true, ek === 'invoice_already_exists' ? this.$t('invoice_already_exists') : ek === 'warehouse_no_sejour' ? this.$t('warehouse_no_sejour_error') : this.$t('error_occurred'), '', '', '');
@@ -261,9 +322,20 @@ export default {
       const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'StorageInvoices'); XLSX.writeFile(wb, `storage_invoices_${new Date().toISOString().slice(0, 10)}.xlsx`);
     },
-    showSnackbar(isError, title, warehouse, period, total) {
+    showSnackbar(isError, title, warehouse, period, total, fiscal = {}) {
       clearInterval(this.snackbarTimer);
-      this.summarySnackbar = { show: true, isError, title, warehouse, period, total };
+      this.summarySnackbar = {
+        show: true,
+        isError,
+        title,
+        warehouse,
+        period,
+        total,
+        totalHt: fiscal.totalHt || '',
+        tvaRate: Number(fiscal.tvaRate || 0),
+        tvaAmount: fiscal.tvaAmount || '',
+        totalTtc: fiscal.totalTtc || total || '',
+      };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => { this.snackbarProgress -= 1.25; if (this.snackbarProgress <= 0) clearInterval(this.snackbarTimer); }, 100);
     },
@@ -337,6 +409,14 @@ export default {
   watch: {
     headers() { this.measureColWidths(); },
     pinState: { handler() { this.measureColWidths(); }, deep: true },
+    'csStore.defaultTvaRate'(newRate) {
+      if (!this.tvaOverridden) {
+        this.tvaRateInput = Number(newRate || 0);
+        if (this.previewData && this.selectedWarehouses.length) {
+          this.previewInvoice();
+        }
+      }
+    },
   },
   updated() { this.measureColWidths(); },
 };

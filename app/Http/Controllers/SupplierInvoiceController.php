@@ -7,6 +7,7 @@ use App\Models\Charge;
 use App\Models\Production;
 use Illuminate\Http\Request;
 use App\Models\SupplierInvoice;
+use App\Services\MoroccanTaxService;
 use Illuminate\Support\Facades\DB;
 use App\Traits\BroadcastsModelChanges;
 
@@ -57,6 +58,8 @@ class SupplierInvoiceController extends Controller
             'charge_ids.*' => 'exists:charges,id',
             'production_ids' => 'nullable|array',
             'production_ids.*' => 'exists:productions,id',
+            'tax_percentage' => 'nullable|numeric|min:0|max:100',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
         ]);
 
         $charge_ids = $data['charge_ids'] ?? [];
@@ -87,16 +90,32 @@ class SupplierInvoiceController extends Controller
 
         $total_price = ($chargeTotals->total_price ?? 0) + ($prodTotals->total_price ?? 0);
         $total_weight = ($chargeTotals->total_weight ?? 0) + ($prodTotals->total_weight ?? 0);
+        $typeInvoice = $data['type_invoice'] ?? 'local';
+        $explicitRate = $data['tax_percentage'] ?? ($data['tva_rate'] ?? null);
+
+        $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+            (float) $total_price,
+            'supplier_invoice',
+            $typeInvoice,
+            $explicitRate !== null ? (float) $explicitRate : null
+        );
 
         $supplier_invoice = SupplierInvoice::create([
             'date' => $data['date'],
             'tracking_numbers' => $data['tracking_numbers'],
-            'type_invoice' => $data['type_invoice'] ?? 'local',
+            'type_invoice' => $typeInvoice,
             'total_price' => $total_price,
             'total_weight' => $total_weight,
             'print_counter' => 0,
             'supplier_id' => $data['supplier_id'],
         ]);
+
+        $supplier_invoice->forceFill([
+            'tax_percentage' => $tax['tva_rate'],
+            'tva_amount' => $tax['tva_amount'],
+            'subtotal_ht' => $tax['subtotal_ht'],
+            'total_ttc' => $tax['total_ttc'],
+        ])->save();
 
         // Link charges to this invoice
         if (count($charge_ids)) {

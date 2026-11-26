@@ -222,7 +222,7 @@ class AuthController extends Controller implements HasMiddleware
 
     function getData(): array
     {
-        return \Illuminate\Support\Facades\Cache::remember('auth_bootstrap_data', 3600, function () {
+        $loader = function (): array {
             $suppliers = Supplier::all();
             $ships = Ship::all();
             $fish_types = FishType::all();
@@ -246,15 +246,6 @@ class AuthController extends Controller implements HasMiddleware
             $trucks = Truck::all();
             $fish_process_types = FishProcessType::all();
             $roles = \App\Models\Role::withCount('users')->get();
-
-            // Company settings as key-value with logo URLs resolved
-            $company_settings = CompanySetting::getAllSettings();
-            if (!empty($company_settings['logo_invoice_path'])) {
-                $company_settings['logo_invoice_url'] = asset('storage/' . $company_settings['logo_invoice_path']);
-            }
-            if (!empty($company_settings['logo_invoice_body_path'])) {
-                $company_settings['logo_invoice_body_url'] = asset('storage/' . $company_settings['logo_invoice_body_path']);
-            }
 
             return [
                 "suppliers" => $suppliers,
@@ -280,10 +271,77 @@ class AuthController extends Controller implements HasMiddleware
                 "detail_inventory_categories" => $detail_inventory_categories,
                 "warehouse_transfer_categories" => $warehouse_transfer_categories,
                 "roles" => $roles,
-                "company_settings" => $company_settings,
                 "custom_charts" => CustomChart::with('series')->where('is_active', true)->orderBy('display_order')->get(),
                 "static_charges" => StaticCharge::orderBy('created_at', 'desc')->get(),
             ];
-        });
+        };
+
+        $data = $this->rememberBootstrapLists($loader);
+
+        // Always resolve live company settings & Moroccan TVA fiscal context on top of cached bootstrap lists
+        // so fiscal city switches propagate immediately even across isolated cache contexts.
+        $company_settings = CompanySetting::getAllSettings();
+        if (empty($company_settings['company_address']) && !empty($company_settings['adress'])) {
+            $company_settings['company_address'] = $company_settings['adress'];
+        }
+        $taxService = app(\App\Services\MoroccanTaxService::class);
+        $fiscalContext = $taxService->getCompanyFiscalContext($company_settings);
+        if (empty($company_settings['company_city'])) {
+            $company_settings['company_city'] = $fiscalContext['company_city'];
+        }
+        if (empty($company_settings['company_origin'])) {
+            $company_settings['company_origin'] = $fiscalContext['company_city'];
+        }
+        if (empty($company_settings['company_tva_regime'])) {
+            $company_settings['company_tva_regime'] = $fiscalContext['regime_mode'];
+        }
+        $company_settings['fiscal_context'] = $fiscalContext;
+
+        if (!empty($company_settings['logo_invoice_path'])) {
+            $company_settings['logo_invoice_url'] = asset('storage/' . $company_settings['logo_invoice_path']);
+        }
+        if (!empty($company_settings['logo_invoice_body_path'])) {
+            $company_settings['logo_invoice_body_url'] = asset('storage/' . $company_settings['logo_invoice_body_path']);
+        }
+        if (!empty($company_settings['invoice_header_image_path'])) {
+            $company_settings['invoice_header_image_url'] = asset('storage/' . $company_settings['invoice_header_image_path']);
+        }
+
+        $data["company_settings"] = $company_settings;
+        $data["fiscal_context"] = $fiscalContext;
+        $data["moroccan_cities"] = $taxService->getMoroccanCitiesCatalog();
+
+        return $data;
+    }
+
+    /**
+     * Cache bootstrap catalog lists in the file store (outside MySQL max_allowed_packet limits),
+     * falling back gracefully to direct DB loading if file caching fails.
+     */
+    private function rememberBootstrapLists(callable $loader): array
+    {
+        if (config('cache.default') === 'array') {
+            return \Illuminate\Support\Facades\Cache::remember('auth_bootstrap_data', 3600, $loader);
+        }
+
+        try {
+            $fileCache = \Illuminate\Support\Facades\Cache::store('file');
+            $cached = $fileCache->get('auth_bootstrap_data');
+            if (is_array($cached) && array_key_exists('suppliers', $cached)) {
+                return $cached;
+            }
+
+            $fresh = $loader();
+            try {
+                $fileCache->put('auth_bootstrap_data', $fresh, 3600);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('[AuthController] File cache write skipped: ' . $e->getMessage());
+            }
+
+            return $fresh;
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[AuthController] Bootstrap cache fallback: ' . $e->getMessage());
+            return $loader();
+        }
     }
 }

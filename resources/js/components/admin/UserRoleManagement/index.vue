@@ -1506,7 +1506,6 @@ export default {
       const icons = {
         dashboard: 'mdi-view-dashboard-outline',
         user_statistics: 'mdi-chart-timeline-variant-shimmer',
-        ai_prompt: 'mdi-robot',
         user_management: 'mdi-shield-account',
         charges: 'mdi-truck-cargo-container',
         production: 'mdi-factory',
@@ -1529,7 +1528,6 @@ export default {
       const colors = {
         dashboard: '#1565C0',
         user_statistics: '#3949AB',
-        ai_prompt: '#42A5F5',
         user_management: '#AD1457',
         charges: '#42A5F5',
         production: '#00897B',

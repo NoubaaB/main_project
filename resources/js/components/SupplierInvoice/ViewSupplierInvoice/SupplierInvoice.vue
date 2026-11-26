@@ -46,10 +46,22 @@
         const formattedAddress = Array.isArray(rawAddress) ? rawAddress.filter(Boolean).join(', ') : (rawAddress || '');
         const city = sup.city || '';
         const fullAddress = [formattedAddress, city].filter(Boolean).join(' • ');
+        const rawTax = this.supplier_invoice_data.tax_percentage ?? this.supplier_invoice_data.tva_rate ?? 0;
+        const tvaRate = Number(rawTax) || 0;
+        const subtotalHt = Number(this.supplier_invoice_data.subtotal_ht ?? this.supplier_invoice_data.total_price ?? this.total._price ?? 0);
+        const rawTvaAmount = this.supplier_invoice_data.tva_amount;
+        const tvaAmount = rawTvaAmount !== undefined && rawTvaAmount !== null && rawTvaAmount !== ''
+          ? Number(rawTvaAmount)
+          : Number(((subtotalHt * tvaRate) / 100).toFixed(2));
+        const rawTotalTtc = this.supplier_invoice_data.total_ttc;
+        const totalTtc = rawTotalTtc !== undefined && rawTotalTtc !== null && rawTotalTtc !== ''
+          ? Number(rawTotalTtc)
+          : Number((subtotalHt + tvaAmount).toFixed(2));
 
         return {
           id: this.supplier_invoice_data.id,
           date: this.supplier_invoice_data.date,
+          type_invoice: this.supplier_invoice_data.type_invoice || 'local',
           tracking_numbers: this.supplier_invoice_data.tracking_numbers ? this.supplier_invoice_data.tracking_numbers.toString() : '',
           supplier_name: sup.name || this.supplier_invoice_data.supplier_name || this.supplier_invoice_data.supplier_ids || '',
           supplier_ids: sup.name || this.supplier_invoice_data.supplier_ids || '',
@@ -61,6 +73,11 @@
           email: sup.email || '',
           total_price: this.supplier_invoice_data.total_price,
           total_weight: this.supplier_invoice_data.total_weight,
+          tax_percentage: tvaRate,
+          tva_rate: tvaRate,
+          subtotal_ht: subtotalHt,
+          tva_amount: tvaAmount,
+          total_ttc: totalTtc,
         };
       },
       chunkItems: function () {
@@ -75,10 +92,26 @@
         return this.chunkItems[this.chunkItems.length - 1].length > this.supplierInvoice.active_page_rows_nbr;
       },
       total: function () {
+        const subtotalHt = +this.items.reduce((acc, item) => acc + parseFloat(item.total_price || 0), 0).toFixed(2);
+        const rawRate = this.supplier_invoice_data.tax_percentage ?? this.supplier_invoice_data.tva_rate ?? 0;
+        const tvaRate = Number(rawRate) || 0;
+        const storedTva = this.supplier_invoice_data.tva_amount;
+        const storedSub = Number(this.supplier_invoice_data.subtotal_ht ?? this.supplier_invoice_data.total_price ?? subtotalHt);
+        const tvaAmount = storedTva !== undefined && storedTva !== null && storedTva !== '' && Math.abs(subtotalHt - storedSub) < 0.05
+          ? +Number(storedTva).toFixed(2)
+          : +((subtotalHt * tvaRate) / 100).toFixed(2);
+        const totalTtc = +(subtotalHt + tvaAmount).toFixed(2);
         return {
-          _price: +this.items.reduce((acc, item) => acc + parseFloat(item.total_price), 0).toFixed(2),
-          price: this.main.formatDisplayNumber(this.items.reduce((acc, item) => acc + parseFloat(item.total_price), 0).toFixed(2)),
-          weight: this.main.formatDisplayNumber(this.items.reduce((acc, item) => acc + parseFloat(item.total_weight), 0).toFixed(2)),
+          _price: subtotalHt,
+          _subtotal_ht: subtotalHt,
+          _tva_rate: tvaRate,
+          _tva_amount: tvaAmount,
+          _total_ttc: totalTtc,
+          price: this.main.formatDisplayNumber(subtotalHt.toFixed(2)),
+          subtotal_ht: this.main.formatDisplayNumber(subtotalHt.toFixed(2)),
+          tva_amount: this.main.formatDisplayNumber(tvaAmount.toFixed(2)),
+          total_ttc: this.main.formatDisplayNumber(totalTtc.toFixed(2)),
+          weight: this.main.formatDisplayNumber(this.items.reduce((acc, item) => acc + parseFloat(item.total_weight || 0), 0).toFixed(2)),
         }
       }
     },

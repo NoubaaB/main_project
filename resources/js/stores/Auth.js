@@ -121,9 +121,13 @@ export const useAuth = defineStore("Auth", {
       this.detail_inventory_category.list = response.data.detail_inventory_categories || [];
       this.warehouse_transfer_category.list = response.data.warehouse_transfer_categories || [];
       this.role_store.list = response.data.roles || [];
-      // Company settings — set the cached key-value map
+      // Company settings — set the cached key-value map (+ fiscal context if included)
       if (response.data.company_settings) {
-        this.company_settings.setSettings(response.data.company_settings);
+        this.company_settings.setSettings({
+          settings: response.data.company_settings,
+          fiscal_context: response.data.fiscal_context || response.data.company_settings?.fiscal_context,
+          moroccan_cities: response.data.moroccan_cities || response.data.company_settings?.moroccan_cities,
+        });
       }
       // Custom charts
       this.custom_chart.list = response.data.custom_charts || [];

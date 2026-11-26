@@ -7,6 +7,7 @@ use App\Models\Supplier;
 use App\Models\DetailCharge;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
+use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -35,6 +36,7 @@ class ChargeController extends Controller
             'total_price' => 'nullable|numeric|min:0',
             'total_weight' => 'nullable|numeric|min:0',
             'total_weight_invoice' => 'nullable|numeric|min:0',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
             'details' => 'required|array|min:1',
             'details.*.detail_charge_category_id' => 'required|exists:detail_charge_categories,id',
             'details.*.article_description' => 'nullable|string',
@@ -109,6 +111,18 @@ class ChargeController extends Controller
                 'supplier_id' => $data['supplier_id'] ?? null,
             ]);
 
+            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                (float) $totalPrice,
+                'charge',
+                'local',
+                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+            );
+            $charge->forceFill([
+                'tva_rate' => $tax['tva_rate'],
+                'tva_amount' => $tax['tva_amount'],
+                'total_ttc' => $tax['total_ttc'],
+            ])->save();
+
 
             // Attach trucks
             if (!empty($data['truck_ids'])) {
@@ -170,6 +184,7 @@ class ChargeController extends Controller
             'total_price' => 'nullable|numeric|min:0',
             'total_weight' => 'nullable|numeric|min:0',
             'total_weight_invoice' => 'nullable|numeric|min:0',
+            'tva_rate' => 'nullable|numeric|min:0|max:100',
             'details' => 'required|array|min:1',
             'details.*.detail_charge_category_id' => 'required|exists:detail_charge_categories,id',
             'details.*.article_description' => 'nullable|string',
@@ -237,6 +252,18 @@ class ChargeController extends Controller
                 'description' => $data['description'] ?? null,
                 'supplier_id' => $data['supplier_id'] ?? null,
             ]);
+
+            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                (float) $totalPrice,
+                'charge',
+                'local',
+                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+            );
+            $charge->forceFill([
+                'tva_rate' => $tax['tva_rate'],
+                'tva_amount' => $tax['tva_amount'],
+                'total_ttc' => $tax['total_ttc'],
+            ])->save();
 
             $charge->trucks()->sync($data['truck_ids'] ?? []);
 

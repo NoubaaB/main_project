@@ -919,21 +919,55 @@
         <div v-if="showInvoice&&uninvoicedSelectedCharges.length" class="inv-panel pa-3 mt-2 rounded-xl">
           <v-row dense>
             <v-col cols="12" sm="6" md="3">
-              <DatePicker v-model="invForm.date" :is-dark="main.is_dark" :locale="main.lang?.short||'en'" mode="date" color="teal" :disabled-dates="invDisabledDates" :min-date="invMinDate" :max-date="invMaxDate">
+              <DatePicker v-model="invForm.date" :is-dark="main.is_dark" :locale="main.lang?.short||'en'" mode="date" color="#00897B" :disabled-dates="invDisabledDates" :min-date="invMinDate" :max-date="invMaxDate">
                 <template #default="{ togglePopover, inputValue }">
-                  <v-text-field :model-value="inputValue" :label="$t('invoice_date')" variant="outlined" density="compact" rounded color="teal" class="text-teal" hide-details readonly prepend-inner-icon="mdi-calendar" @click="togglePopover"></v-text-field>
+                  <v-text-field :model-value="inputValue" :label="$t('invoice_date')" variant="outlined" density="compact" rounded color="#00897B" class="text-teal" hide-details readonly prepend-inner-icon="mdi-calendar" @click="togglePopover"></v-text-field>
                 </template>
               </DatePicker>
             </v-col>
-            <v-col cols="12" sm="6" md="3"><v-text-field :model-value="invoiceSuppliers.join(', ')" :label="$t('supplier')" variant="outlined" density="compact" rounded color="teal" class="text-teal" hide-details readonly></v-text-field></v-col>
-            <v-col cols="12" sm="6" md="3"><v-autocomplete v-model="invForm.type_invoice" :items="[{title:$t('local'),value:'local'},{title:$t('export_type'),value:'export'}]" :label="$t('invoice_type')" variant="outlined" density="compact" rounded color="teal" class="text-teal" hide-details @update:model-value="onTypeInvoiceChange"></v-autocomplete></v-col>
-            <v-col cols="12" sm="6" md="3"><v-combobox v-model="invForm.trackingNumbers" :label="$t('invoice_tracking_number')" variant="outlined" density="compact" rounded color="teal" class="text-teal" hide-details multiple chips closable-chips :loading="invChecking" prepend-inner-icon="mdi-barcode" @update:model-value="onTrackingUpdate"></v-combobox></v-col>
+            <v-col cols="12" sm="6" md="3"><v-text-field :model-value="invoiceSuppliers.join(', ')" :label="$t('supplier')" variant="outlined" density="compact" rounded color="#00897B" class="text-teal" hide-details readonly></v-text-field></v-col>
+            <v-col cols="12" sm="6" md="2"><v-autocomplete v-model="invForm.type_invoice" :items="[{title:$t('local'),value:'local'},{title:$t('export_type'),value:'export'}]" :label="$t('invoice_type')" variant="outlined" density="compact" rounded color="#00897B" class="text-teal" hide-details @update:model-value="onTypeInvoiceChange"></v-autocomplete></v-col>
+            <v-col cols="12" sm="6" md="2">
+              <v-text-field
+                :model-value="invForm.tax_percentage"
+                @update:model-value="onInvTvaChange"
+                :label="$t('tva_rate')"
+                variant="outlined"
+                density="compact"
+                rounded
+                color="#00897B"
+                class="text-teal"
+                hide-details
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                suffix="%"
+                prepend-inner-icon="mdi-percent-outline"
+                :clearable="invTaxOverridden"
+                @click:clear="resetInvTvaOverride"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12" sm="6" md="2"><v-combobox v-model="invForm.trackingNumbers" :label="$t('invoice_tracking_number')" variant="outlined" density="compact" rounded color="#00897B" class="text-teal" hide-details multiple chips closable-chips :loading="invChecking" prepend-inner-icon="mdi-barcode" @update:model-value="onTrackingUpdate"></v-combobox></v-col>
           </v-row>
           <div class="d-flex align-center justify-space-between mt-3 flex-wrap ga-2">
-            <div class="d-flex ga-4 text-body-2 flex-wrap"><span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(uninvoicedSelectedCharges.reduce((s,c)=>s+Number(c.total_weight||0),0)) }} Kg</span><span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(uninvoicedSelectedCharges.reduce((s,c)=>s+Number(c.total_price||0),0)) }} {{ main.currency }}</span></div>
+            <div class="d-flex align-center ga-4 text-body-2 flex-wrap">
+              <span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(invSelectedWeight) }} Kg</span>
+              <template v-if="effectiveInvTvaRate > 0">
+                <span><b>{{ $t('subtotal_ht') }}:</b> {{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</span>
+                <span class="text-teal"><b>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</b> {{ main.formatDisplayNumber(invSelectedTvaAmount) }} {{ main.currency }}</span>
+                <span class="text-success font-weight-bold"><b>{{ $t('total_ttc') }}:</b> {{ main.formatDisplayNumber(invSelectedTotalTtc) }} {{ main.currency }}</span>
+              </template>
+              <template v-else>
+                <span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</span>
+                <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">
+                  {{ invForm.type_invoice === 'export' ? $t('export_zero_tva_note') : $t('ht_equals_net') }}
+                </v-chip>
+              </template>
+            </div>
             <div class="d-flex ga-2">
               <v-btn color="error" variant="outlined" rounded size="small" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
-              <v-btn color="teal" variant="flat" rounded size="small" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
+              <v-btn color="#00897B" variant="flat" rounded size="small" class="text-white" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
             </div>
           </div>
         </div>
@@ -1416,6 +1450,71 @@
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Charge" :auditable-id="auditLogRecordId" module-color="#42A5F5" />
 <!-- Record Issue Dialog -->
 <RecordIssueDialog v-model="issueDialogOpen" record-type="Charge" :record-id="issueDialogRecordId" module-color="#42A5F5" @issue-changed="fetchCharges" />
+
+<!-- Summary Snackbar (Rule 5) -->
+<v-snackbar
+  v-model="summarySnackbar.show"
+  :timeout="8000"
+  location="top right"
+  color="surface"
+  rounded="lg"
+  elevation="12"
+  min-width="360"
+  max-width="430"
+  @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+>
+  <v-progress-linear :model-value="snackbarProgress" color="#00897B" height="3" class="mb-2" rounded />
+  <div class="d-flex align-center mb-2">
+    <v-icon :color="summarySnackbar.isError ? 'error' : 'success'" class="mr-2">{{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
+    <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
+  </div>
+  <v-divider class="mb-2" />
+  <div class="d-flex flex-column ga-1 text-body-2">
+    <div v-if="summarySnackbar.tracking">
+      <v-icon size="14" color="#00897B" class="mr-1">mdi-barcode</v-icon>
+      <span class="text-medium-emphasis">{{ $t('invoice_tracking_number') }}:</span>
+      <strong>{{ summarySnackbar.tracking }}</strong>
+    </div>
+    <div v-if="summarySnackbar.supplier">
+      <v-icon size="14" color="#00897B" class="mr-1">mdi-account</v-icon>
+      <span class="text-medium-emphasis">{{ $t('supplier') }}:</span>
+      <strong>{{ summarySnackbar.supplier }}</strong>
+    </div>
+    <div v-if="summarySnackbar.weight">
+      <v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon>
+      <span class="text-medium-emphasis">{{ $t('invoice_weight') }}:</span>
+      <strong>{{ summarySnackbar.weight }} Kg</strong>
+    </div>
+    <template v-if="summarySnackbar.tvaRate > 0">
+      <div>
+        <v-icon size="14" color="#00897B" class="mr-1">mdi-cash</v-icon>
+        <span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span>
+        <strong>{{ summarySnackbar.subtotalHt }} {{ main.currency }}</strong>
+      </div>
+      <div>
+        <v-icon size="14" color="#00897B" class="mr-1">mdi-percent-outline</v-icon>
+        <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span>
+        <strong class="text-teal">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
+      </div>
+      <div>
+        <v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon>
+        <span class="text-medium-emphasis">{{ $t('total_ttc') }}:</span>
+        <strong class="text-success">{{ summarySnackbar.totalTtc }} {{ main.currency }}</strong>
+      </div>
+    </template>
+    <div v-else-if="summarySnackbar.subtotalHt" class="d-flex align-center justify-space-between ga-2">
+      <div>
+        <v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon>
+        <span class="text-medium-emphasis">{{ $t('total_price') }}:</span>
+        <strong class="text-success">{{ summarySnackbar.subtotalHt }} {{ main.currency }}</strong>
+      </div>
+      <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
+    </div>
+  </div>
+  <template #actions>
+    <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false" />
+  </template>
+</v-snackbar>
 </template>
 <script>
 import script from './script.js';
