@@ -97,6 +97,8 @@ class User extends Authenticatable
         'can_select_ai_model_computed',
         'effective_allowed_ai_models',
         'effective_default_ai_model',
+        'can_view_ai_thinking',
+        'can_view_ai_sql',
     ];
 
     protected $with = ["role"];
@@ -157,6 +159,38 @@ class User extends Authenticatable
     public function getCanSelectAiModelComputedAttribute(): bool
     {
         return $this->canSelectAIModel();
+    }
+
+    /**
+     * Determine if this user's role permits viewing the AI Thinking Accordion / reasoning tokens.
+     */
+    public function canViewAIThinking(): bool
+    {
+        return $this->isSuperAdmin() || $this->hasPermission('ai.view_thinking');
+    }
+
+    /**
+     * Determine if this user's role permits viewing the AI SQL Query Box / raw SQL details.
+     */
+    public function canViewAISql(): bool
+    {
+        return $this->isSuperAdmin() || $this->hasPermission('ai.view_sql');
+    }
+
+    /**
+     * Accessor for serialized AI Thinking Accordion visibility permission.
+     */
+    public function getCanViewAiThinkingAttribute(): bool
+    {
+        return $this->canViewAIThinking();
+    }
+
+    /**
+     * Accessor for serialized AI SQL Box visibility permission.
+     */
+    public function getCanViewAiSqlAttribute(): bool
+    {
+        return $this->canViewAISql();
     }
 
     /**

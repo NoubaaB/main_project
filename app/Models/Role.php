@@ -56,6 +56,8 @@ class Role extends Model
             'user_statistics.view',
             'ai_prompt.view',
             'ai.select_model',
+            'ai.view_thinking',
+            'ai.view_sql',
 
             // User & Role Management
             'users.manage',
@@ -170,7 +172,7 @@ class Role extends Model
         return [
             'dashboard' => ['dashboard.view'],
             'user_statistics' => ['user_statistics.view'],
-            'ai_prompt' => ['ai_prompt.view', 'ai.select_model'],
+            'ai_prompt' => ['ai_prompt.view', 'ai.select_model', 'ai.view_thinking', 'ai.view_sql'],
             'user_management' => ['users.manage', 'users.roles'],
             'charges' => [
                 'charges.view',

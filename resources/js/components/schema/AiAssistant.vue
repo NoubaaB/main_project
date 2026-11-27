@@ -894,7 +894,7 @@
 
                           <!-- 1. COLLAPSIBLE STREAMED 'Thinking...' ACCORDION (EXACT SPEC) -->
                           <div
-                            v-if="msg.isThinking || msg.hasReasoning || msg.reasoning"
+                            v-if="canViewAiThinking && (msg.isThinking || msg.hasReasoning || msg.reasoning)"
                             class="ai-thinking-accordion rounded-xl border"
                             :class="{ 'is-active-thinking': msg.isThinking }"
                           >
@@ -1011,7 +1011,7 @@
                           </v-card>
 
                           <!-- 4. Executed SQL Query Panel -->
-                          <div v-if="msg.metadata?.sqlQuery" class="ai-sql-box rounded-xl border">
+                          <div v-if="canViewAiSql && msg.metadata?.sqlQuery" class="ai-sql-box rounded-xl border">
                             <div
                               class="d-flex align-center justify-space-between ga-2 px-3 py-2 cursor-pointer flex-wrap"
                               @click="toggleSqlExpand(msg.id)"
@@ -2164,6 +2164,12 @@ export default {
     },
     canSwitchModel() {
       return Boolean(this.auth.canSelectAIModel && this.store.canSelectModel);
+    },
+    canViewAiThinking() {
+      return Boolean(this.auth.canViewAIThinking);
+    },
+    canViewAiSql() {
+      return Boolean(this.auth.canViewAISql);
     },
     selectedModelProxy: {
       get() {

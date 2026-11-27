@@ -194,6 +194,16 @@ export const useAuth = defineStore("Auth", {
       const perms = state.user.role?.permissions || [];
       return perms.includes('ai.select_model');
     },
+    canViewAIThinking: (state) => {
+      if (!state.user?.role) return false;
+      if (state.user.role.is_super_admin === true) return true;
+      return (state.user.role.permissions || []).includes('ai.view_thinking');
+    },
+    canViewAISql: (state) => {
+      if (!state.user?.role) return false;
+      if (state.user.role.is_super_admin === true) return true;
+      return (state.user.role.permissions || []).includes('ai.view_sql');
+    },
     allowedAIModels: (state) => {
       if (!state.user) return null;
       if (state.user.role?.is_super_admin === true) return null; // all models

@@ -3973,5 +3973,12 @@
   "ai_snackbar_msg_deleted_title": "Message supprimé",
   "ai_snackbar_msg_deleted_desc": "{count} message(s) supprimé(s).",
   "ai_snackbar_bulk_deleted_title": "Messages supprimés",
-  "ai_snackbar_bulk_deleted_desc": "{count} message(s) supprimé(s) et synchronisé(s)."
+  "ai_snackbar_bulk_deleted_desc": "{count} message(s) supprimé(s) et synchronisé(s).",
+  "perm_ai_view_thinking": "Voir l'accordéon de réflexion IA",
+  "perm_ai_view_sql": "Voir la boîte de requête SQL IA",
+  "ai_thinking_accordion_access": "Accordéon de réflexion IA",
+  "ai_sql_box_access": "Boîte SQL IA",
+  "granted_by_role": "Accordé",
+  "restricted_by_role": "Masqué (Par défaut)",
+  "ai_visibility_role_hint": "Contrôlé par le rôle attribué dans l'onglet Rôles (décoché par défaut jusqu'à activation par le Super Admin)."
 }

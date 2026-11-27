@@ -2143,3 +2143,289 @@ test('bulk deletes mixed user and agent messages via POST bulk-delete and DELETE
         'ids' => [999999],
     ])->assertStatus(404)->assertJsonPath('success', false);
 });
+
+test('defines ai.view_thinking and ai.view_sql permissions unchecked by default for non-super-admins', function () {
+    expect(Role::allPermissionKeys())->toContain('ai.view_thinking', 'ai.view_sql');
+    expect(Role::permissionGroups()['ai_prompt'] ?? [])
+        ->toBe(['ai_prompt.view', 'ai.select_model', 'ai.view_thinking', 'ai.view_sql']);
+
+    $defaultRole = Role::create([
+        'name' => 'Standard Operator',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'charges.view'],
+    ]);
+    $user = User::factory()->create(['role_id' => $defaultRole->id, 'is_active' => true]);
+
+    expect($defaultRole->hasPermission('ai.view_thinking'))->toBeFalse();
+    expect($defaultRole->hasPermission('ai.view_sql'))->toBeFalse();
+    expect($user->canViewAIThinking())->toBeFalse();
+    expect($user->canViewAISql())->toBeFalse();
+    expect($user->toArray()['can_view_ai_thinking'])->toBeFalse();
+    expect($user->toArray()['can_view_ai_sql'])->toBeFalse();
+
+    $admin = $this->createAdminUser();
+    expect($admin->canViewAIThinking())->toBeTrue();
+    expect($admin->canViewAISql())->toBeTrue();
+    expect($admin->toArray()['can_view_ai_thinking'])->toBeTrue();
+    expect($admin->toArray()['can_view_ai_sql'])->toBeTrue();
+});
+
+test('redacts AI thinking and SQL details across stream, non-stream chat, history, and export when role lacks permissions', function () {
+    $cat = ChargeCategory::create(['name' => 'Congelé', 'is_allow_negative' => false]);
+    $sup = Supplier::create(['name' => 'Dakhla Pecherie']);
+    Charge::create([
+        'date' => '2026-11-20',
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $sup->id,
+        'total_price' => 12000.00,
+        'total_weight' => 1000.00,
+    ]);
+
+    $basicRole = Role::create([
+        'name' => 'Basic AI Viewer',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view'],
+    ]);
+    $basicUser = User::factory()->create(['role_id' => $basicRole->id, 'is_active' => true]);
+    Sanctum::actingAs($basicUser);
+
+    // 1. /api/ai/models exposes capability flags
+    bindMockedLmStudio([makeModelsResponse()]);
+    $this->getJson('/api/ai/models')
+        ->assertOk()
+        ->assertJsonPath('can_view_thinking', false)
+        ->assertJsonPath('can_view_sql', false);
+
+    // 2. /api/ai/chat/stream executes internal SQL & answer cleanly while redacting thinking & sql over SSE
+    $sseGrounded = buildSseStreamBody([
+        ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => ['reasoning_content' => 'Secret chain of thought reasoning steps']]]],
+        ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => ['content' => 'Total Dakhla charges: **12 000.00 DH**.']]]],
+        ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => new stdClass(), 'finish_reason' => 'stop']]],
+    ]);
+
+    bindMockedLmStudio([
+        makeModelsResponse(),
+        makeChatCompletionJson('SELECT s.name AS supplier, COALESCE(SUM(c.total_price), 0) AS total_dh FROM charges c JOIN suppliers s ON s.id = c.supplier_id WHERE c.deleted_at IS NULL GROUP BY s.id, s.name'),
+        new PsrResponse(200, ['Content-Type' => 'text/event-stream'], $sseGrounded),
+    ]);
+
+    $streamRes = $this->post('/api/ai/chat/stream', [
+        'message' => 'Donne-moi le total des charges par fournisseur',
+        'locale' => 'fr',
+    ]);
+    $streamRes->assertStatus(200);
+    $events = parseSseOutput($streamRes->streamedContent());
+
+    $meta = collect($events)->firstWhere('event', 'meta');
+    $thinkingEvents = array_values(array_filter($events, fn ($e) => $e['event'] === 'thinking'));
+    $sqlEvents = array_values(array_filter($events, fn ($e) => $e['event'] === 'sql'));
+    $done = collect($events)->firstWhere('event', 'done');
+
+    expect($meta['data']['can_view_thinking'])->toBeFalse();
+    expect($meta['data']['can_view_sql'])->toBeFalse();
+    expect($thinkingEvents)->toHaveCount(0);
+    expect($sqlEvents)->toHaveCount(0);
+    expect($done['data']['answer'])->toContain('12 000.00 DH');
+    expect($done['data']['reasoning'])->toBeNull();
+    expect($done['data']['thinking_time'])->toBeNull();
+    expect($done['data']['sqlQuery'])->toBeNull();
+    expect($done['data']['metadata']['sqlQuery'])->toBeNull();
+    expect($done['data']['metadata']['sqlDatasets'])->toBe([]);
+    expect($done['data']['metadata']['thinking_time'])->toBeNull();
+    expect($done['data']['message']['reasoning'])->toBeNull();
+    expect($done['data']['message']['thinking_time'])->toBeNull();
+
+    // 3. History reload & export keep thinking and SQL strictly redacted
+    $convId = $done['data']['conversation_id'];
+    $histRes = $this->getJson("/api/ai/conversations/{$convId}/messages")->assertOk();
+    $histAgent = collect($histRes->json('messages'))->firstWhere('role', 'agent');
+    expect($histAgent['reasoning'])->toBeNull();
+    expect($histAgent['thinking_time'])->toBeNull();
+    expect($histAgent['metadata']['sqlQuery'])->toBeNull();
+    expect($histAgent['metadata']['sqlDatasets'])->toBe([]);
+
+    $exportRes = $this->getJson("/api/ai/conversations/{$convId}/export")->assertOk();
+    $expAgent = collect($exportRes->json('messages'))->firstWhere('role', 'agent');
+    expect($expAgent['reasoning'])->toBeNull();
+    expect($expAgent['thinking_time'])->toBeNull();
+    expect($expAgent['metadata']['sqlQuery'])->toBeNull();
+    expect($expAgent['metadata']['sqlDatasets'])->toBe([]);
+
+    // Internal DB still persisted reasoning + sqlQuery cleanly for audit integrity
+    $dbAgent = ChatMessage::find($histAgent['id']);
+    expect($dbAgent->decoded_reasoning)->toContain('Secret chain of thought');
+    expect($dbAgent->metadata['sqlQuery'])->toContain('SELECT');
+
+    // 4. Non-stream /api/ai/chat applies identical redaction
+    bindMockedLmStudio([
+        makeModelsResponse(),
+        makeChatCompletionJson('SELECT s.name AS supplier, COALESCE(SUM(c.total_price), 0) AS total_dh FROM charges c JOIN suppliers s ON s.id = c.supplier_id WHERE c.deleted_at IS NULL GROUP BY s.id, s.name'),
+        new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'qwen/qwen3.8-27b',
+            'choices' => [[
+                'index' => 0,
+                'message' => [
+                    'role' => 'assistant',
+                    'reasoning_content' => 'Non-stream secret reasoning',
+                    'content' => 'Charges = 12 000.00 DH.',
+                ],
+                'finish_reason' => 'stop',
+            ]],
+        ])),
+    ]);
+
+    $this->postJson('/api/ai/chat', [
+        'message' => 'Total charges par fournisseur',
+        'locale' => 'fr',
+    ])->assertOk()
+        ->assertJsonPath('reasoning', null)
+        ->assertJsonPath('thinking_time', null)
+        ->assertJsonPath('sqlQuery', null)
+        ->assertJsonPath('metadata.sqlQuery', null)
+        ->assertJsonPath('answer', 'Charges = 12 000.00 DH.');
+});
+
+test('enforces selective ai.view_thinking and ai.view_sql role grants independently while Super Admin sees both', function () {
+    $cat = ChargeCategory::create(['name' => 'Frais', 'is_allow_negative' => false]);
+    $sup = Supplier::create(['name' => 'Ocean Sud']);
+    Charge::create([
+        'date' => '2026-11-21',
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $sup->id,
+        'total_price' => 8500.00,
+        'total_weight' => 700.00,
+    ]);
+
+    $sql = 'SELECT s.name AS supplier, COALESCE(SUM(c.total_price), 0) AS total_dh FROM charges c JOIN suppliers s ON s.id = c.supplier_id WHERE c.deleted_at IS NULL GROUP BY s.id, s.name';
+    $makeStreamMocks = function () use ($sql) {
+        $sse = buildSseStreamBody([
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => ['reasoning_content' => 'Verified reasoning steps']]]],
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => ['content' => 'Total charges: **8 500.00 DH**.']]]],
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => new stdClass(), 'finish_reason' => 'stop']]],
+        ]);
+        return [
+            makeModelsResponse(),
+            makeChatCompletionJson($sql),
+            new PsrResponse(200, ['Content-Type' => 'text/event-stream'], $sse),
+        ];
+    };
+
+    // 1. User with ONLY ai.view_thinking receives thinking SSE + reasoning, while SQL stays redacted
+    $thinkingRole = Role::create([
+        'name' => 'Thinking Only',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'ai.view_thinking'],
+    ]);
+    $thinkingUser = User::factory()->create(['role_id' => $thinkingRole->id, 'is_active' => true]);
+    Sanctum::actingAs($thinkingUser);
+
+    bindMockedLmStudio([makeModelsResponse()]);
+    $this->getJson('/api/ai/models')
+        ->assertOk()
+        ->assertJsonPath('can_view_thinking', true)
+        ->assertJsonPath('can_view_sql', false);
+
+    bindMockedLmStudio($makeStreamMocks());
+    $resThink = $this->post('/api/ai/chat/stream', ['message' => 'Total charges par fournisseur', 'locale' => 'fr']);
+    $resThink->assertStatus(200);
+    $evThink = parseSseOutput($resThink->streamedContent());
+
+    expect(array_values(array_filter($evThink, fn ($e) => $e['event'] === 'thinking')))->not->toBeEmpty();
+    expect(array_values(array_filter($evThink, fn ($e) => $e['event'] === 'sql')))->toHaveCount(0);
+    $doneThink = collect($evThink)->firstWhere('event', 'done');
+    expect($doneThink['data']['reasoning'])->toContain('Verified reasoning steps');
+    expect($doneThink['data']['thinking_time'])->not->toBeNull();
+    expect($doneThink['data']['sqlQuery'])->toBeNull();
+    expect($doneThink['data']['metadata']['sqlQuery'])->toBeNull();
+
+    // History also exposes reasoning while redacting sqlQuery
+    $thinkConv = $doneThink['data']['conversation_id'];
+    $thinkMsgs = $this->getJson("/api/ai/conversations/{$thinkConv}/messages")->assertOk()->json('messages');
+    $thinkAgent = collect($thinkMsgs)->firstWhere('role', 'agent');
+    expect($thinkAgent['reasoning'])->toContain('Verified reasoning steps');
+    expect($thinkAgent['metadata']['sqlQuery'])->toBeNull();
+
+    // 2. User with ONLY ai.view_sql receives sql SSE + sqlQuery, while thinking stays redacted
+    $sqlRole = Role::create([
+        'name' => 'SQL Only',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'ai.view_sql'],
+    ]);
+    $sqlUser = User::factory()->create(['role_id' => $sqlRole->id, 'is_active' => true]);
+    Sanctum::actingAs($sqlUser);
+
+    bindMockedLmStudio([makeModelsResponse()]);
+    $this->getJson('/api/ai/models')
+        ->assertOk()
+        ->assertJsonPath('can_view_thinking', false)
+        ->assertJsonPath('can_view_sql', true);
+
+    bindMockedLmStudio($makeStreamMocks());
+    $resSql = $this->post('/api/ai/chat/stream', ['message' => 'Total charges par fournisseur', 'locale' => 'fr']);
+    $resSql->assertStatus(200);
+    $evSql = parseSseOutput($resSql->streamedContent());
+
+    expect(array_values(array_filter($evSql, fn ($e) => $e['event'] === 'thinking')))->toHaveCount(0);
+    expect(array_values(array_filter($evSql, fn ($e) => $e['event'] === 'sql')))->not->toBeEmpty();
+    $doneSql = collect($evSql)->firstWhere('event', 'done');
+    expect($doneSql['data']['reasoning'])->toBeNull();
+    expect($doneSql['data']['thinking_time'])->toBeNull();
+    expect($doneSql['data']['sqlQuery'])->toContain('SELECT');
+    expect($doneSql['data']['metadata']['sqlQuery'])->toContain('SELECT');
+
+    // 3. Super Admin sees BOTH thinking and SQL
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    bindMockedLmStudio($makeStreamMocks());
+    $resAdmin = $this->post('/api/ai/chat/stream', ['message' => 'Total charges par fournisseur', 'locale' => 'fr']);
+    $resAdmin->assertStatus(200);
+    $evAdmin = parseSseOutput($resAdmin->streamedContent());
+
+    expect(array_values(array_filter($evAdmin, fn ($e) => $e['event'] === 'thinking')))->not->toBeEmpty();
+    expect(array_values(array_filter($evAdmin, fn ($e) => $e['event'] === 'sql')))->not->toBeEmpty();
+    $doneAdmin = collect($evAdmin)->firstWhere('event', 'done');
+    expect($doneAdmin['data']['reasoning'])->toContain('Verified reasoning steps');
+    expect($doneAdmin['data']['sqlQuery'])->toContain('SELECT');
+});
+
+test('manages ai.view_thinking and ai.view_sql permissions dynamically via RoleController and exposes updates on /api/me', function () {
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    // 1. Role index lists new permissions cleanly
+    $indexRes = $this->getJson('/api/admin/roles')->assertOk();
+    expect($indexRes->json('all_permissions'))->toContain('ai.view_thinking', 'ai.view_sql');
+    expect($indexRes->json('permission_groups.ai_prompt'))
+        ->toContain('ai.view_thinking', 'ai.view_sql');
+
+    // 2. Super Admin creates a non-super-admin role without ai.view_thinking / ai.view_sql
+    $createRes = $this->postJson('/api/admin/roles', [
+        'name' => 'Financial Analyst',
+        'is_super_admin' => false,
+        'permissions' => ['dashboard.view', 'ai_prompt.view', 'charges.view'],
+    ])->assertStatus(201);
+
+    $roleId = (int) $createRes->json('role.id');
+    $analyst = User::factory()->create(['role_id' => $roleId, 'is_active' => true]);
+
+    Sanctum::actingAs($analyst);
+    $this->getJson('/api/me')
+        ->assertOk()
+        ->assertJsonPath('user.can_view_ai_thinking', false)
+        ->assertJsonPath('user.can_view_ai_sql', false);
+
+    // 3. Super Admin updates role to enable both -> /api/me reflects grant immediately
+    Sanctum::actingAs($admin);
+    $this->putJson("/api/admin/roles/{$roleId}", [
+        'name' => 'Financial Analyst',
+        'is_super_admin' => false,
+        'permissions' => ['dashboard.view', 'ai_prompt.view', 'charges.view', 'ai.view_thinking', 'ai.view_sql'],
+    ])->assertOk();
+
+    Sanctum::actingAs($analyst->fresh());
+    $this->getJson('/api/me')
+        ->assertOk()
+        ->assertJsonPath('user.can_view_ai_thinking', true)
+        ->assertJsonPath('user.can_view_ai_sql', true);
+});

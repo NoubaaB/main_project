@@ -67,6 +67,8 @@ class AIAssistantController extends Controller
             'models' => $filtered,
             'default_model' => $defaultModel,
             'can_select_model' => $user->canSelectAIModel(),
+            'can_view_thinking' => $user->canViewAIThinking(),
+            'can_view_sql' => $user->canViewAISql(),
             'lmstudio_online' => $discovery['lmstudio_online'],
             'source' => $discovery['source'],
         ]);
@@ -428,10 +430,12 @@ class AIAssistantController extends Controller
 
         $nextBeforeId = $hasMore ? $fetched->last()?->id : null;
         $chronological = $fetched->reverse()->values();
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
 
         return response()->json([
             'conversation' => $this->formatConversation($conversation),
-            'messages' => $chronological->map(fn (ChatMessage $m) => $this->formatMessage($m))->values(),
+            'messages' => $chronological->map(fn (ChatMessage $m) => $this->formatMessage($m, $canViewThinking, $canViewSql))->values(),
             'has_more' => $hasMore,
             'next_before_id' => $nextBeforeId,
         ]);
@@ -485,11 +489,14 @@ class AIAssistantController extends Controller
             return response()->json(['message' => 'Conversation not found'], 404);
         }
 
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+
         $messages = ChatMessage::forUser($user->id)
             ->forConversation($conversation->id)
             ->orderBy('id', 'asc')
             ->get()
-            ->map(fn (ChatMessage $m) => $this->formatMessage($m))
+            ->map(fn (ChatMessage $m) => $this->formatMessage($m, $canViewThinking, $canViewSql))
             ->values();
 
         return response()->json([
@@ -827,6 +834,8 @@ class AIAssistantController extends Controller
         }
 
         $fiscal = $this->taxService->getCompanyFiscalContext();
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
         $prelimVisualIntent = $this->classifyVisualIntent($question, [], $excelPayload, null);
         $requestedChartCount = $this->detectRequestedChartCount($question, $prelimVisualIntent);
         $prelimExpectChart = $prelimVisualIntent === 'prefer_chart' && $this->hasChartableData([], $excelPayload);
@@ -839,6 +848,8 @@ class AIAssistantController extends Controller
             'model' => $model,
             'thinking_level' => $thinkingLevel,
             'locale' => $locale,
+            'can_view_thinking' => $canViewThinking,
+            'can_view_sql' => $canViewSql,
             'company_city' => $fiscal['company_city'],
             'applies_tva' => (bool) $fiscal['applies_tva'],
             'default_tva_rate' => (float) $fiscal['default_tva_rate'],
@@ -929,7 +940,7 @@ class AIAssistantController extends Controller
                 $sqlRequestedCharts
             );
 
-            if ($sqlQuery !== null || !empty($sqlDatasets)) {
+            if (($sqlQuery !== null || !empty($sqlDatasets)) && $canViewSql) {
                 $emit('sql', [
                     'sqlQuery' => $sqlQuery,
                     'dataFound' => !empty($sqlRows) || !empty($sqlDatasets),
@@ -1013,7 +1024,10 @@ class AIAssistantController extends Controller
                     'temperature' => 0.25,
                     'max_tokens' => $synthesisMaxTokens,
                 ],
-                function (string $delta, float $elapsedSec) use ($emit): void {
+                function (string $delta, float $elapsedSec) use ($emit, $canViewThinking): void {
+                    if (!$canViewThinking) {
+                        return;
+                    }
                     $emit('thinking', [
                         'delta' => $delta,
                         'elapsed_ms' => (int) round($elapsedSec * 1000),
@@ -1778,6 +1792,13 @@ class AIAssistantController extends Controller
         $formattedMessage = null;
         $conversationId = null;
 
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+        $outMetadata = $this->redactMetadata($metadata, $canViewThinking, $canViewSql);
+        $outReasoning = $canViewThinking ? $reasoning : null;
+        $outThinkingTime = $canViewThinking ? $thinkingTime : null;
+        $outSqlQuery = $canViewSql ? $sqlQuery : null;
+
         if (!$isTemporary && $conversation !== null) {
             $assistantMsg = ChatMessage::create([
                 'user_id' => $user->id,
@@ -1791,8 +1812,8 @@ class AIAssistantController extends Controller
 
             $conversation->touchLastMessage();
             $conversationId = $conversation->id;
-            $formattedMessage = $this->formatMessage($assistantMsg);
-            $finalReasoning = $assistantMsg->reasoning;
+            $formattedMessage = $this->formatMessage($assistantMsg, $canViewThinking, $canViewSql);
+            $finalReasoning = $canViewThinking ? $assistantMsg->reasoning : null;
             $finalText = $assistantMsg->text;
         } else {
             $nowIso = now()->toIso8601String();
@@ -1802,18 +1823,18 @@ class AIAssistantController extends Controller
                 'temporary' => true,
                 'role' => ChatMessage::ROLE_AGENT,
                 'text' => $text,
-                'reasoning' => $reasoning,
-                'thinking_time' => $thinkingTime,
+                'reasoning' => $outReasoning,
+                'thinking_time' => $outThinkingTime,
                 'reply_to_id' => null,
                 'reply_to' => null,
                 'file_name' => null,
                 'file_url' => null,
                 'reaction' => null,
-                'metadata' => $metadata,
+                'metadata' => $outMetadata,
                 'ts' => (int) (now()->timestamp * 1000),
                 'created_at' => $nowIso,
             ];
-            $finalReasoning = $reasoning;
+            $finalReasoning = $outReasoning;
             $finalText = $text;
         }
 
@@ -1822,10 +1843,10 @@ class AIAssistantController extends Controller
             'conversation_id' => $conversationId,
             'message' => $formattedMessage,
             'reasoning' => $finalReasoning,
-            'thinking_time' => $thinkingTime,
-            'metadata' => $metadata,
+            'thinking_time' => $outThinkingTime,
+            'metadata' => $outMetadata,
             'answer' => $finalText,
-            'sqlQuery' => $sqlQuery,
+            'sqlQuery' => $outSqlQuery,
             'company_city' => $fiscal['company_city'],
             'applies_tva' => (bool) $fiscal['applies_tva'],
             'default_tva_rate' => (float) $fiscal['default_tva_rate'],
@@ -3162,9 +3183,32 @@ class AIAssistantController extends Controller
         ];
     }
 
-    private function formatMessage(ChatMessage $m): array
+    /**
+     * Strip AI thinking timing or SQL query metadata from outgoing responses when the
+     * caller's role does not grant `ai.view_thinking` / `ai.view_sql`.
+     *
+     * @param array<string, mixed> $meta
+     * @return array<string, mixed>
+     */
+    private function redactMetadata(array $meta, bool $canViewThinking, bool $canViewSql): array
     {
-        $meta = is_array($m->metadata) ? $m->metadata : [];
+        if (!$canViewThinking) {
+            $meta['thinking_time'] = null;
+        }
+
+        if (!$canViewSql) {
+            $meta['sqlQuery'] = null;
+            $meta['sqlDatasets'] = [];
+            unset($meta['previewRows']);
+        }
+
+        return $meta;
+    }
+
+    private function formatMessage(ChatMessage $m, bool $canViewThinking = true, bool $canViewSql = true): array
+    {
+        $rawMeta = is_array($m->metadata) ? $m->metadata : [];
+        $meta = $this->redactMetadata($rawMeta, $canViewThinking, $canViewSql);
         $replyTo = null;
         if ($m->relationLoaded('replyTo') && $m->replyTo) {
             $replyTo = [
@@ -3179,8 +3223,8 @@ class AIAssistantController extends Controller
             'conversation_id' => $m->conversation_id,
             'role' => $m->role,
             'text' => $m->text,
-            'reasoning' => $m->decoded_reasoning,
-            'thinking_time' => $meta['thinking_time'] ?? null,
+            'reasoning' => $canViewThinking ? $m->decoded_reasoning : null,
+            'thinking_time' => $canViewThinking ? ($meta['thinking_time'] ?? null) : null,
             'reply_to_id' => $m->reply_to_id,
             'reply_to' => $replyTo,
             'file_name' => $m->file_name,

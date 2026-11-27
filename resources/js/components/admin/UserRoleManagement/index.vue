@@ -542,6 +542,56 @@
                   </template>
                 </v-select>
               </div>
+
+              <!-- Read-only Role AI Thinking & SQL Visibility Status -->
+              <div
+                v-if="selectedUserRole"
+                class="mt-2 pa-2 rounded-lg border"
+                style="background: rgba(66, 165, 245, 0.05); border-color: rgba(66, 165, 245, 0.28) !important;"
+              >
+                <div class="d-flex flex-column ga-2">
+                  <div class="d-flex align-center justify-space-between ga-2 flex-wrap">
+                    <div class="d-flex align-center ga-2" style="min-width: 0;">
+                      <v-icon size="16" color="#42A5F5">mdi-head-lightbulb-outline</v-icon>
+                      <span class="text-caption font-weight-medium">{{ $t('ai_thinking_accordion_access') }}</span>
+                    </div>
+                    <v-chip
+                      size="x-small"
+                      :color="selectedUserRoleCanViewThinking ? 'success' : 'grey'"
+                      variant="tonal"
+                      class="font-weight-bold flex-shrink-0"
+                    >
+                      <v-icon start size="12">
+                        {{ selectedUserRoleCanViewThinking ? 'mdi-check-circle-outline' : 'mdi-eye-off-outline' }}
+                      </v-icon>
+                      {{ selectedUserRoleCanViewThinking ? $t('granted_by_role') : $t('restricted_by_role') }}
+                    </v-chip>
+                  </div>
+
+                  <div class="d-flex align-center justify-space-between ga-2 flex-wrap">
+                    <div class="d-flex align-center ga-2" style="min-width: 0;">
+                      <v-icon size="16" color="#42A5F5">mdi-database-eye-outline</v-icon>
+                      <span class="text-caption font-weight-medium">{{ $t('ai_sql_box_access') }}</span>
+                    </div>
+                    <v-chip
+                      size="x-small"
+                      :color="selectedUserRoleCanViewSql ? 'success' : 'grey'"
+                      variant="tonal"
+                      class="font-weight-bold flex-shrink-0"
+                    >
+                      <v-icon start size="12">
+                        {{ selectedUserRoleCanViewSql ? 'mdi-check-circle-outline' : 'mdi-eye-off-outline' }}
+                      </v-icon>
+                      {{ selectedUserRoleCanViewSql ? $t('granted_by_role') : $t('restricted_by_role') }}
+                    </v-chip>
+                  </div>
+
+                  <div class="text-caption text-medium-emphasis d-flex align-start ga-1" style="font-size: 11px !important;">
+                    <v-icon size="13" color="#42A5F5" class="mt-0.5 flex-shrink-0">mdi-information-outline</v-icon>
+                    <span>{{ $t('ai_visibility_role_hint') }}</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </v-col>
@@ -1055,6 +1105,18 @@ export default {
       if (!this.userForm.role_id) return null;
       return (this.roles || []).find(r => r.id === this.userForm.role_id);
     },
+    selectedUserRoleCanViewThinking() {
+      const role = this.selectedUserRole;
+      if (!role) return false;
+      if (role.is_super_admin) return true;
+      return Array.isArray(role.permissions) && role.permissions.includes('ai.view_thinking');
+    },
+    selectedUserRoleCanViewSql() {
+      const role = this.selectedUserRole;
+      if (!role) return false;
+      if (role.is_super_admin) return true;
+      return Array.isArray(role.permissions) && role.permissions.includes('ai.view_sql');
+    },
 
     userHeaders() {
       return [
@@ -1518,6 +1580,7 @@ export default {
         supplier_invoices: 'mdi-file-document-check',
         client_invoices: 'mdi-account-cash',
         order_transfers: 'mdi-bank-transfer',
+        ai_prompt: 'mdi-robot-outline',
         settings: 'mdi-cog-outline',
       };
       return icons[group] || 'mdi-key';
@@ -1540,6 +1603,7 @@ export default {
         supplier_invoices: '#E65100',
         client_invoices: '#00838F',
         order_transfers: '#00897B',
+        ai_prompt: '#42A5F5',
         settings: '#546E7A',
       };
       return colors[group] || '#AD1457';

@@ -3880,5 +3880,12 @@
   "ai_snackbar_msg_deleted_title": "Mensaje eliminado",
   "ai_snackbar_msg_deleted_desc": "Se eliminaron {count} mensaje(s).",
   "ai_snackbar_bulk_deleted_title": "Mensajes eliminados",
-  "ai_snackbar_bulk_deleted_desc": "{count} mensaje(s) eliminado(s) y sincronizado(s)."
+  "ai_snackbar_bulk_deleted_desc": "{count} mensaje(s) eliminado(s) y sincronizado(s).",
+  "perm_ai_view_thinking": "Ver el acordeón de pensamiento IA",
+  "perm_ai_view_sql": "Ver el cuadro de consulta SQL IA",
+  "ai_thinking_accordion_access": "Acordeón de pensamiento IA",
+  "ai_sql_box_access": "Cuadro SQL IA",
+  "granted_by_role": "Concedido",
+  "restricted_by_role": "Oculto (Por defecto)",
+  "ai_visibility_role_hint": "Controlado por el rol asignado en la pestaña Roles (desmarcado por defecto hasta que un Super Admin lo habilite)."
 }

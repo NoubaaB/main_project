@@ -928,7 +928,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       };
 
       const appendThinkingDelta = (delta) => {
-        if (!delta) return;
+        if (!delta || !useAuth().canViewAIThinking) return;
         reactiveAssistant.reasoning += delta;
         reactiveAssistant.hasReasoning = true;
         if (!reactiveAssistant.thinkingUserToggled && reactiveAssistant.isThinking) {
@@ -1052,6 +1052,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
         }
 
         if (type === 'sql') {
+          if (!useAuth().canViewAISql) {
+            return;
+          }
           reactiveAssistant.metadata = {
             ...reactiveAssistant.metadata,
             sqlQuery: payload.sqlQuery ?? payload.sql ?? reactiveAssistant.metadata.sqlQuery,
@@ -1063,6 +1066,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
         }
 
         if (type === 'thinking') {
+          if (!useAuth().canViewAIThinking) {
+            return;
+          }
           const delta = payload.delta ?? payload.reasoning ?? payload.text ?? '';
           appendThinkingDelta(delta);
           return;
@@ -1138,16 +1144,24 @@ export const useAiAssistant = defineStore('aiAssistant', {
           if (finalAnswerText !== null) {
             reactiveAssistant.text = finalAnswerText;
           }
-          const finalReasoning = payload.reasoning ?? doneMsg.reasoning;
-          if (typeof finalReasoning === 'string' && finalReasoning.length > 0) {
+          const canViewThinking = useAuth().canViewAIThinking;
+          const canViewSql = useAuth().canViewAISql;
+          const finalReasoning = canViewThinking ? (payload.reasoning ?? doneMsg.reasoning) : '';
+          if (canViewThinking && typeof finalReasoning === 'string' && finalReasoning.length > 0) {
             reactiveAssistant.reasoning = finalReasoning;
             reactiveAssistant.hasReasoning = true;
+          } else if (!canViewThinking) {
+            reactiveAssistant.reasoning = '';
+            reactiveAssistant.hasReasoning = false;
+            reactiveAssistant.thinking_time = null;
           }
-          const finalThinkingTime = payload.thinking_time ?? doneMsg.thinking_time;
-          if (finalThinkingTime !== undefined && finalThinkingTime !== null) {
-            reactiveAssistant.thinking_time = finalThinkingTime;
-          } else if (reactiveAssistant.thinkingStartedAt && reactiveAssistant.thinking_time == null) {
-            reactiveAssistant.thinking_time = Number(((Date.now() - reactiveAssistant.thinkingStartedAt) / 1000).toFixed(1));
+          const finalThinkingTime = canViewThinking ? (payload.thinking_time ?? doneMsg.thinking_time) : null;
+          if (canViewThinking) {
+            if (finalThinkingTime !== undefined && finalThinkingTime !== null) {
+              reactiveAssistant.thinking_time = finalThinkingTime;
+            } else if (reactiveAssistant.thinkingStartedAt && reactiveAssistant.thinking_time == null) {
+              reactiveAssistant.thinking_time = Number(((Date.now() - reactiveAssistant.thinkingStartedAt) / 1000).toFixed(1));
+            }
           }
           const finalMetadata = payload.metadata ?? doneMsg.metadata;
           const mergedMeta = {
@@ -1160,6 +1174,14 @@ export const useAiAssistant = defineStore('aiAssistant', {
             ...(payload.fiscal_badge !== undefined ? { fiscal_badge: payload.fiscal_badge } : {}),
             ...(payload.fiscal_context !== undefined ? { fiscal_context: payload.fiscal_context } : {}),
           };
+          if (!canViewSql) {
+            mergedMeta.sqlQuery = null;
+            mergedMeta.sqlDatasets = [];
+            mergedMeta.previewRows = [];
+          }
+          if (!canViewThinking) {
+            mergedMeta.thinking_time = null;
+          }
           const doneCharts = Array.isArray(payload.charts) && payload.charts.length > 0
             ? payload.charts.filter((c) => c && typeof c === 'object')
             : (Array.isArray(mergedMeta.charts) && mergedMeta.charts.length > 0
@@ -1513,13 +1535,45 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
     initRealtimeSync() {
       if (this._wsListenerBound) return;
-      this._wsHandler = (data) => {
+      this._wsHandler = async (data) => {
         if (!data) return;
         this.lastSyncedAt = new Date().toISOString();
         this.lastSyncedModel = data.model || null;
 
         const auth = useAuth();
         const isOwn = data.actor_id && auth.user && data.actor_id === auth.user.id;
+
+        // Live Role / User RBAC permission updates -> refresh auth & open AI conversation
+        const userRoleId = auth.user?.role_id ?? auth.user?.role?.id;
+        if (
+          (data.model === 'Role' && auth.user && Number(data.record_id) === Number(userRoleId)) ||
+          (data.model === 'User' && auth.user && Number(data.record_id) === Number(auth.user.id))
+        ) {
+          if (data.model === 'Role' && data.record_data && Array.isArray(data.record_data.permissions) && auth.user?.role) {
+            auth.user.role = {
+              ...auth.user.role,
+              ...data.record_data,
+            };
+          } else {
+            try {
+              await auth.attemp();
+            } catch (_) {}
+          }
+          if (!this.isTemporary && this.activeConversationId && !this.isStreaming) {
+            this.selectConversation(this.activeConversationId);
+          } else if (this.isTemporary && this.temporaryMessages.length > 0 && (!auth.canViewAIThinking || !auth.canViewAISql)) {
+            this.temporaryMessages = this.temporaryMessages.map((m) => ({
+              ...m,
+              reasoning: auth.canViewAIThinking ? m.reasoning : '',
+              hasReasoning: auth.canViewAIThinking ? m.hasReasoning : false,
+              thinking_time: auth.canViewAIThinking ? m.thinking_time : null,
+              metadata: auth.canViewAISql
+                ? m.metadata
+                : { ...(m.metadata || {}), sqlQuery: null, sqlDatasets: [], previewRows: [] },
+            }));
+          }
+          return;
+        }
 
         // Multi-tab real-time sync for single / bulk message deletions
         if (data.model === 'ChatMessage' && data.action === 'deleted') {

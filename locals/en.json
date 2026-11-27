@@ -3880,5 +3880,12 @@
   "ai_snackbar_msg_deleted_title": "Message Deleted",
   "ai_snackbar_msg_deleted_desc": "Removed {count} message(s) cleanly.",
   "ai_snackbar_bulk_deleted_title": "Messages Deleted",
-  "ai_snackbar_bulk_deleted_desc": "{count} message(s) deleted and synced across active sessions."
+  "ai_snackbar_bulk_deleted_desc": "{count} message(s) deleted and synced across active sessions.",
+  "perm_ai_view_thinking": "View AI Thinking Accordion",
+  "perm_ai_view_sql": "View AI SQL Query Box",
+  "ai_thinking_accordion_access": "AI Thinking Accordion",
+  "ai_sql_box_access": "AI SQL Box",
+  "granted_by_role": "Granted",
+  "restricted_by_role": "Hidden (Default)",
+  "ai_visibility_role_hint": "Controlled by the assigned role in Roles tab (unchecked by default until enabled by Super Admin)."
 }
