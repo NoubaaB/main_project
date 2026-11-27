@@ -380,7 +380,7 @@
 </v-card>
 
 <!-- ==================== USER DIALOG ==================== -->
-<v-dialog v-model="userDialog" max-width="560" persistent>
+<v-dialog v-model="userDialog" max-width="560" persistent scrollable>
   <v-card class="rounded-xl">
     <div class="urm-dialog-header">
       <v-icon size="22" color="white" class="mr-2">{{ editingUser ? 'mdi-account-edit' : 'mdi-account-plus' }}</v-icon>
@@ -388,7 +388,7 @@
       <v-spacer></v-spacer>
       <v-btn icon variant="text" color="white" size="small" @click="userDialog = false"><v-icon>mdi-close</v-icon></v-btn>
     </div>
-    <v-card-text class="pa-5">
+    <v-card-text class="pa-5" style="max-height: 75vh; overflow-y: auto;">
       <v-row dense>
         <v-col cols="12">
           <v-text-field
@@ -657,58 +657,6 @@
 
       <!-- Granular Permission Matrix -->
       <div v-else>
-        <!-- Role AI Model Configuration -->
-        <div class="pa-3 rounded-lg border mb-3" style="background: rgba(var(--v-theme-surface), 0.6); border-color: rgba(173, 20, 87, 0.25) !important;">
-          <div class="d-flex align-center ga-2 mb-2">
-            <v-icon color="#AD1457" size="18">mdi-robot-outline</v-icon>
-            <span class="text-caption font-weight-bold" style="color: #AD1457;">{{ $t('role_ai_model_defaults') }}</span>
-          </div>
-          <v-row dense>
-            <v-col cols="12" sm="6">
-              <v-select
-                v-model="roleForm.default_ai_model"
-                :items="allAiModels"
-                item-title="name"
-                item-value="id"
-                :label="$t('default_ai_model')"
-                variant="outlined"
-                density="compact"
-                rounded
-                color="#AD1457"
-                class="text-urm"
-                prepend-inner-icon="mdi-brain"
-                hide-details
-              ></v-select>
-            </v-col>
-            <v-col cols="12" sm="6">
-              <v-select
-                v-model="roleForm.allowed_ai_models"
-                :items="allAiModels"
-                item-title="name"
-                item-value="id"
-                :label="$t('authorized_ai_models')"
-                multiple
-                chips
-                closable-chips
-                variant="outlined"
-                density="compact"
-                rounded
-                color="#AD1457"
-                class="text-urm"
-                prepend-inner-icon="mdi-format-list-checks"
-                :hint="$t('leave_empty_for_all')"
-                persistent-hint
-              >
-                <template #chip="{ item, props: p }">
-                  <v-chip v-bind="p" size="small" color="#AD1457" variant="tonal" class="font-weight-medium">
-                    {{ item.raw.name }}
-                  </v-chip>
-                </template>
-              </v-select>
-            </v-col>
-          </v-row>
-        </div>
-
         <!-- Permissions Toolbar -->
         <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3 pa-2 rounded-lg" style="background: rgba(var(--v-theme-surface), 0.7); border: 1px solid rgba(var(--v-theme-on-surface), 0.08);">
           <div class="d-flex align-center ga-2">
@@ -881,7 +829,7 @@
   elevation="12"
   min-width="360"
   max-width="440"
-  @update:modelValue="val => { if (!val) clearInterval(snackbarTimer); }"
+  @update:modelValue="onSnackbarModelChange"
 >
   <v-progress-linear :model-value="snackbarProgress" color="#AD1457" height="3" class="mb-2" rounded></v-progress-linear>
   <div class="d-flex align-center justify-space-between mb-2">
@@ -933,11 +881,6 @@
       <v-icon size="14" color="#AD1457" class="mr-1">mdi-key-chain</v-icon>
       <span class="text-medium-emphasis">{{ $t('permissions') }}:</span>
       <strong>{{ summarySnackbar.details.permissionsCount }}</strong>
-    </div>
-    <div v-if="summarySnackbar.details.defaultModel">
-      <v-icon size="14" color="#AD1457" class="mr-1">mdi-brain</v-icon>
-      <span class="text-medium-emphasis">{{ $t('default_ai_model') }}:</span>
-      <strong>{{ summarySnackbar.details.defaultModel }}</strong>
     </div>
   </div>
 
@@ -1009,8 +952,6 @@ export default {
         name: '',
         is_super_admin: false,
         permissions: [],
-        default_ai_model: 'gemini-4-carbon',
-        allowed_ai_models: [],
       },
       savingRole: false,
       deleteRoleDialog: false,
@@ -1224,7 +1165,6 @@ export default {
             details: {
               name: d.data.role.name,
               permissionsCount: d.data.role.is_super_admin ? this.$t('all_permissions') : (d.data.role.permissions?.length || 0),
-              defaultModel: this.getModelName(d.data.role.default_ai_model),
             }
           });
         }
@@ -1395,16 +1335,12 @@ export default {
           name: role.name,
           is_super_admin: !!role.is_super_admin,
           permissions: perms,
-          default_ai_model: role.default_ai_model || 'gemini-4-carbon',
-          allowed_ai_models: Array.isArray(role.allowed_ai_models) ? [...role.allowed_ai_models] : [],
         };
       } else {
         this.roleForm = {
           name: '',
           is_super_admin: false,
           permissions: [],
-          default_ai_model: 'gemini-4-carbon',
-          allowed_ai_models: [],
         };
       }
       this.roleDialog = true;
@@ -1417,8 +1353,6 @@ export default {
           name: this.roleForm.name,
           is_super_admin: this.roleForm.is_super_admin,
           permissions: [...this.roleForm.permissions],
-          default_ai_model: this.roleForm.default_ai_model || 'gemini-4-carbon',
-          allowed_ai_models: this.roleForm.allowed_ai_models?.length ? this.roleForm.allowed_ai_models : null,
         };
         // If a master key is checked, strip individual sub-permissions to keep DB clean
         const masterModules = ['settings', 'workforce', 'supplier_invoices', 'client_invoices', 'quality_control', 'users'];
@@ -1442,7 +1376,6 @@ export default {
             details: {
               name: updated.name,
               permissionsCount: updated.is_super_admin ? this.$t('all_permissions') : (updated.permissions?.length || 0),
-              defaultModel: this.getModelName(updated.default_ai_model),
             }
           });
         } else {
@@ -1457,7 +1390,6 @@ export default {
             details: {
               name: created.name,
               permissionsCount: created.is_super_admin ? this.$t('all_permissions') : (created.permissions?.length || 0),
-              defaultModel: this.getModelName(created.default_ai_model),
             }
           });
         }
@@ -1615,6 +1547,14 @@ export default {
       const g = parseInt(hex.slice(3, 5), 16);
       const b = parseInt(hex.slice(5, 7), 16);
       return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    },
+
+    /** Clear the summary snackbar countdown timer when the snackbar closes. */
+    onSnackbarModelChange(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
     },
 
     triggerSummarySnackbar(snap) {

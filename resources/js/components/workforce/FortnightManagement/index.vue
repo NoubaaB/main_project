@@ -18,21 +18,25 @@
           <div class="d-flex flex-wrap align-center ga-3">
             <div class="fnm-hero-stat d-none d-sm-flex align-center ga-2">
               <v-icon size="16" color="white">mdi-account-group</v-icon>
-              <div
+              <v-skeleton-loader
                 v-if="isBreakdownLoading"
-                class="skel-bone"
-                style="width: 70px; height: 16px; border-radius: 4px; background: rgba(255, 255, 255, 0.25);"
-              ></div>
+                class="app-skel-transparent fnm-hero-skel"
+                type="text"
+                width="70"
+                height="16"
+              ></v-skeleton-loader>
               <span v-else class="text-caption font-weight-medium">{{ (breakdownData.workforces || []).length }} {{ $t('workforces') }}</span>
             </div>
             <div class="fnm-hero-stat d-none d-sm-flex align-center ga-2">
               <v-icon size="16" color="white">mdi-cash-multiple</v-icon>
-              <div
+              <v-skeleton-loader
                 v-if="isSummaryLoading"
-                class="skel-bone"
-                style="width: 85px; height: 16px; border-radius: 4px; background: rgba(255, 255, 255, 0.25);"
-              ></div>
-              <span v-else class="text-caption font-weight-bold">{{ formatNumber(summary.month_total) }} {{ main.currency || 'DH' }}</span>
+                class="app-skel-transparent fnm-hero-skel"
+                type="text"
+                width="85"
+                height="16"
+              ></v-skeleton-loader>
+              <span v-else class="text-caption font-weight-bold fnm-currency-num">{{ formatNumber(summary.month_total) }} {{ main.currency || 'DH' }}</span>
             </div>
 
             <!-- View Switcher -->
@@ -50,22 +54,22 @@
       </div>
     </div>
 
-    <v-card-text class="pa-4">
+    <v-card-text class="pa-4 pb-10">
       <v-row v-show="viewMode === 'all' || viewMode === 'calendar'">
         <!-- ============= LEFT PANEL ============= -->
-        <v-col cols="12" md="3">
+        <v-col cols="12" md="5" lg="4" xl="3">
           <v-card elevation="0" class="rounded-2xl border pa-4 fnm-panel-card bg-surface">
-            <div class="d-flex align-center justify-space-between mb-3">
-              <div class="d-flex align-center ga-2">
+            <div class="d-flex align-center justify-space-between ga-2 flex-wrap mb-3">
+              <div class="d-flex align-center ga-2" style="min-width: 0;">
                 <div class="fnm-panel-icon-wrap">
                   <v-icon color="#42A5F5" size="18">mdi-calendar-edit</v-icon>
                 </div>
-                <div>
+                <div style="min-width: 0;">
                   <div class="text-subtitle-2 font-weight-bold">{{ $t('activity_entry') }}</div>
                   <div class="text-caption text-medium-emphasis">{{ $t('daily_workforce_entry') }}</div>
                 </div>
               </div>
-              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-medium">
+              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-medium flex-shrink-0" style="flex-shrink: 0;">
                 {{ effectiveWorkforceIds.length }} {{ $t('total_selected') }}
               </v-chip>
             </div>
@@ -105,6 +109,7 @@
                 item-value="id"
                 item-title="name"
                 :label="$t('select_teams')"
+                :loading="initialLoading"
                 density="compact"
                 variant="outlined"
                 rounded
@@ -188,6 +193,7 @@
                 item-value="id"
                 :item-title="workforceItemTitle"
                 :label="$t('select_workforces')"
+                :loading="initialLoading"
                 density="compact"
                 variant="outlined"
                 rounded
@@ -235,6 +241,7 @@
                 item-value="id"
                 item-title="name"
                 :label="$t('section_affiliated')"
+                :loading="initialLoading"
                 density="compact"
                 variant="outlined"
                 rounded
@@ -254,6 +261,7 @@
                 item-value="id"
                 item-title="full_name"
                 :label="$t('corporal')"
+                :loading="initialLoading"
                 density="compact"
                 variant="outlined"
                 rounded
@@ -276,14 +284,21 @@
               tabindex="0"
               @keyup.enter="submitActivity"
             >
-              <div class="d-flex align-center ga-2">
-                <v-avatar size="32" :color="applyFixedDailyPay ? 'amber-lighten-4' : 'grey-lighten-3'">
-                  <v-icon :color="applyFixedDailyPay ? 'amber-darken-3' : 'grey-darken-1'" size="18">
+              <div class="d-flex align-center ga-2" style="min-width: 0;">
+                <v-avatar
+                  size="32"
+                  class="fnm-fixed-pay-avatar"
+                  :class="{ 'fnm-fixed-pay-avatar--active': applyFixedDailyPay }"
+                >
+                  <v-icon
+                    size="18"
+                    :class="applyFixedDailyPay ? 'fnm-fixed-pay-icon--active' : 'fnm-fixed-pay-icon'"
+                  >
                     {{ applyFixedDailyPay ? 'mdi-cash-lock' : 'mdi-cash' }}
                   </v-icon>
                 </v-avatar>
-                <div>
-                  <div class="text-caption font-weight-bold" :class="{ 'text-amber-darken-3': applyFixedDailyPay }">
+                <div style="min-width: 0;">
+                  <div class="text-caption font-weight-bold" :class="{ 'fnm-fixed-pay-title--active': applyFixedDailyPay }">
                     {{ $t('apply_fixed_daily_price') }}
                   </div>
                   <div class="text-caption text-medium-emphasis" style="font-size: 11px !important;">
@@ -293,10 +308,12 @@
               </div>
               <v-switch
                 v-model="applyFixedDailyPay"
-                color="amber-darken-2"
+                color="#F59E0B"
+                base-color="rgba(148, 163, 184, 0.65)"
                 density="compact"
                 hide-details
                 inset
+                class="flex-shrink-0"
                 @click.stop
               ></v-switch>
             </div>
@@ -344,13 +361,14 @@
               color="error"
               variant="outlined"
               rounded
-              class="fnm-btn-delete"
+              class="fnm-btn-delete overflow-hidden"
               :disabled="!canDeleteActivities"
               :loading="deleting"
+              :title="$t('delete_activities_for_date')"
               @click="bulkDeleteActivities"
               prepend-icon="mdi-delete-outline"
             >
-              {{ $t('delete_activities_for_date') }}
+              <span class="text-truncate">{{ $t('delete_activities_for_date') }}</span>
             </v-btn>
 
             <v-divider class="my-4"></v-divider>
@@ -364,9 +382,9 @@
                     <v-icon size="16" color="#42A5F5">mdi-numeric-1-circle</v-icon>
                     <span class="text-caption font-weight-bold">{{ $t('first_fortnight') }}</span>
                   </div>
-                  <div class="skel-bone" style="width: 60px; height: 20px; border-radius: 999px;"></div>
+                  <v-skeleton-loader class="app-skel-transparent" type="chip" width="60" height="20"></v-skeleton-loader>
                 </div>
-                <div class="skel-bone" style="width: 130px; height: 28px; border-radius: 6px;"></div>
+                <v-skeleton-loader class="app-skel-transparent" type="text" width="130" height="28"></v-skeleton-loader>
               </template>
               <template v-else>
                 <div class="d-flex align-center justify-space-between mb-1">
@@ -393,9 +411,9 @@
                     <v-icon size="16" color="#42A5F5">mdi-numeric-2-circle</v-icon>
                     <span class="text-caption font-weight-bold">{{ $t('second_fortnight') }}</span>
                   </div>
-                  <div class="skel-bone" style="width: 60px; height: 20px; border-radius: 999px;"></div>
+                  <v-skeleton-loader class="app-skel-transparent" type="chip" width="60" height="20"></v-skeleton-loader>
                 </div>
-                <div class="skel-bone" style="width: 130px; height: 28px; border-radius: 6px;"></div>
+                <v-skeleton-loader class="app-skel-transparent" type="text" width="130" height="28"></v-skeleton-loader>
               </template>
               <template v-else>
                 <div class="d-flex align-center justify-space-between mb-1">
@@ -419,16 +437,16 @@
               <template v-if="isSummaryLoading">
                 <div class="d-flex align-center justify-space-between mb-2">
                   <div class="d-flex align-center ga-1">
-                    <v-icon size="16" color="#1565C0">mdi-sigma</v-icon>
+                    <v-icon size="16" class="fnm-exec-kpi-icon">mdi-sigma</v-icon>
                     <span class="text-caption font-weight-bold text-medium-emphasis">{{ $t('total_month_amount') }} {{ monthNames[currentMonth] }}</span>
                   </div>
                 </div>
-                <div class="skel-bone" style="width: 150px; height: 32px; border-radius: 6px;"></div>
+                <v-skeleton-loader class="app-skel-transparent" type="text" width="150" height="32"></v-skeleton-loader>
               </template>
               <template v-else>
                 <div class="d-flex align-center justify-space-between mb-1">
                   <div class="d-flex align-center ga-1">
-                    <v-icon size="16" color="#1565C0">mdi-sigma</v-icon>
+                    <v-icon size="16" class="fnm-exec-kpi-icon">mdi-sigma</v-icon>
                     <span class="text-caption font-weight-bold text-medium-emphasis">{{ $t('total_month_amount') }} {{ monthNames[currentMonth] }}</span>
                   </div>
                 </div>
@@ -441,7 +459,7 @@
         </v-col>
 
         <!-- ============= RIGHT PANEL - CALENDAR ============= -->
-        <v-col cols="12" md="9" class="fnm-cal-col">
+        <v-col cols="12" md="7" lg="8" xl="9" class="fnm-cal-col">
           <v-card elevation="0" class="rounded-2xl border fnm-cal-card bg-surface">
             <!-- Calendar Header -->
             <div class="fnm-cal-header">
@@ -455,7 +473,7 @@
                   @click="prevMonth"
                   :title="$t('previous') || 'Previous'"
                 >
-                  <v-icon size="18" color="#1565C0">mdi-chevron-left</v-icon>
+                  <v-icon size="18" class="fnm-nav-arrow-icon">mdi-chevron-left</v-icon>
                 </v-btn>
                 <v-btn
                   variant="flat"
@@ -473,7 +491,7 @@
                   @click="nextMonth"
                   :title="$t('next') || 'Next'"
                 >
-                  <v-icon size="18" color="#1565C0">mdi-chevron-right</v-icon>
+                  <v-icon size="18" class="fnm-nav-arrow-icon">mdi-chevron-right</v-icon>
                 </v-btn>
               </div>
               <div class="fnm-cal-title d-flex align-center ga-2">
@@ -514,11 +532,27 @@
                     class="fnm-cal-cell fnm-cal-cell--skeleton"
                   >
                     <div class="fnm-cal-day-header">
-                      <div class="skel-bone skel-circle" style="width: 22px; height: 22px;"></div>
+                      <v-skeleton-loader
+                        class="app-skel-transparent fnm-cal-skel-avatar"
+                        type="avatar"
+                        width="22"
+                        height="22"
+                      ></v-skeleton-loader>
                     </div>
                     <div class="fnm-cal-activities pa-1 d-flex flex-column ga-1">
-                      <div class="skel-bone" style="width: 85%; height: 16px; border-radius: 8px;"></div>
-                      <div v-if="s % 2 === 0" class="skel-bone" style="width: 65%; height: 16px; border-radius: 8px;"></div>
+                      <v-skeleton-loader
+                        class="app-skel-transparent fnm-cal-skel-pill"
+                        type="text"
+                        width="88%"
+                        height="18"
+                      ></v-skeleton-loader>
+                      <v-skeleton-loader
+                        v-if="s % 2 === 0"
+                        class="app-skel-transparent fnm-cal-skel-pill"
+                        type="text"
+                        width="66%"
+                        height="18"
+                      ></v-skeleton-loader>
                     </div>
                   </div>
                 </template>
@@ -708,7 +742,7 @@
                   <div class="text-caption text-medium-emphasis">{{ $t('workforces_activities') }}</div>
                 </div>
                 <v-chip size="small" color="#42A5F5" variant="tonal" class="font-weight-medium ml-1">
-                  <div v-if="isBreakdownLoading" class="skel-bone" style="width: 50px; height: 14px; border-radius: 999px;"></div>
+                  <v-skeleton-loader v-if="isBreakdownLoading" class="app-skel-transparent" type="chip" width="50" height="14" style="display:inline-block;"></v-skeleton-loader>
                   <span v-else>{{ printDataRowCount }} {{ $t('records') || 'Records' }}</span>
                 </v-chip>
               </div>
@@ -975,16 +1009,16 @@
                   <tbody>
                     <!-- Skeleton Rows while Loading -->
                     <template v-if="isBreakdownLoading">
-                      <tr v-for="r in 6" :key="'wf-skel-tr-' + r">
+                      <tr v-for="r in 6" :key="'wf-skel-tr-' + r" class="app-skeleton-table-row">
                         <td v-for="(col, cIdx) in visibleWorkforceColumns" :key="'wf-skel-td-' + col.key + '-' + r" class="pa-2">
                           <div v-if="col.type === 'chip'" class="d-flex align-center ga-2">
-                            <div class="skel-bone skel-circle" style="width: 28px; height: 28px; min-width: 28px;"></div>
-                            <div class="skel-bone" style="width: 110px; height: 16px; border-radius: 6px;"></div>
+                            <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="avatar" width="28" height="28" style="min-width:28px;flex-shrink:0;"></v-skeleton-loader>
+                            <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="text" width="110" height="16"></v-skeleton-loader>
                           </div>
                           <div v-else-if="col.type === 'boolean' || col.type.startsWith('checkbox')" class="d-flex align-center justify-center">
-                            <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+                            <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="avatar" width="18" height="18"></v-skeleton-loader>
                           </div>
-                          <div v-else class="skel-bone mx-auto" :style="{ width: (50 + (cIdx * 13) % 40) + '%', height: '14px', borderRadius: '4px' }"></div>
+                          <v-skeleton-loader v-else class="app-skel-cell app-skel-transparent mx-auto" type="text" :width="(50 + (cIdx * 13) % 40) + '%'" height="14"></v-skeleton-loader>
                         </td>
                       </tr>
                     </template>
@@ -1080,11 +1114,11 @@
                   </thead>
                   <tbody>
                     <template v-if="isBreakdownLoading">
-                      <tr v-for="r in 5" :key="'wf-dd-skel-' + r">
-                        <td class="pa-2"><div class="skel-bone" style="width: 85px; height: 20px; border-radius: 999px;"></div></td>
-                        <td class="pa-2"><div class="skel-bone" style="width: 90px; height: 20px; border-radius: 999px;"></div></td>
-                        <td class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 60px; height: 14px; border-radius: 4px;"></div></td>
-                        <td class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 20px; border-radius: 999px;"></div></td>
+                      <tr v-for="r in 5" :key="'wf-dd-skel-' + r" class="app-skeleton-table-row">
+                        <td class="pa-2"><v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="85" height="20"></v-skeleton-loader></td>
+                        <td class="pa-2"><v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="90" height="20"></v-skeleton-loader></td>
+                        <td class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="60" height="14"></v-skeleton-loader></td>
+                        <td class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="chip" width="70" height="20"></v-skeleton-loader></td>
                       </tr>
                     </template>
                     <template v-else>
@@ -1152,16 +1186,16 @@
                   </thead>
                   <tbody>
                     <template v-if="isBreakdownLoading">
-                      <tr v-for="r in 5" :key="'sec-skel-' + r">
-                        <td class="pa-2"><div class="skel-bone" style="width: 100px; height: 22px; border-radius: 999px;"></div></td>
-                        <td class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 32px; height: 20px; border-radius: 999px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 50px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 50px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
+                      <tr v-for="r in 5" :key="'sec-skel-' + r" class="app-skeleton-table-row">
+                        <td class="pa-2"><v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="100" height="22"></v-skeleton-loader></td>
+                        <td class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="chip" width="32" height="20"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
                       </tr>
                     </template>
                     <template v-else>
@@ -1221,16 +1255,16 @@
                   </thead>
                   <tbody>
                     <template v-if="isBreakdownLoading">
-                      <tr v-for="r in 5" :key="'sec-dd-skel-' + r">
-                        <td class="pa-2"><div class="skel-bone" style="width: 90px; height: 22px; border-radius: 999px;"></div></td>
-                        <td v-for="c in 8" :key="'sec-dd-c-' + c" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 65%; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 50px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 65px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 50px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 65px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 65px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 65px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 65px; height: 14px; border-radius: 4px;"></div></td>
+                      <tr v-for="r in 5" :key="'sec-dd-skel-' + r" class="app-skeleton-table-row">
+                        <td class="pa-2"><v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="90" height="22"></v-skeleton-loader></td>
+                        <td v-for="c in 8" :key="'sec-dd-c-' + c" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65%" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
                       </tr>
                     </template>
                     <template v-else>
@@ -1286,16 +1320,16 @@
                   </thead>
                   <tbody>
                     <template v-if="isBreakdownLoading">
-                      <tr v-for="r in 5" :key="'corp-skel-' + r">
-                        <td class="pa-2"><div class="skel-bone" style="width: 100px; height: 22px; border-radius: 999px;"></div></td>
-                        <td class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 32px; height: 20px; border-radius: 999px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 50px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 50px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone mx-auto" style="width: 70px; height: 14px; border-radius: 4px;"></div></td>
+                      <tr v-for="r in 5" :key="'corp-skel-' + r" class="app-skeleton-table-row">
+                        <td class="pa-2"><v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="100" height="22"></v-skeleton-loader></td>
+                        <td class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="chip" width="32" height="20"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="70" height="14"></v-skeleton-loader></td>
                       </tr>
                     </template>
                     <template v-else>
@@ -1355,16 +1389,16 @@
                   </thead>
                   <tbody>
                     <template v-if="isBreakdownLoading">
-                      <tr v-for="r in 5" :key="'corp-dd-skel-' + r">
-                        <td class="pa-2"><div class="skel-bone" style="width: 85px; height: 22px; border-radius: 999px;"></div></td>
-                        <td v-for="c in 8" :key="'corp-dd-c-' + c" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
-                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><div class="skel-bone" style="width: 70%; height: 13px;"></div></td>
+                      <tr v-for="r in 5" :key="'corp-dd-skel-' + r" class="app-skeleton-table-row">
+                        <td class="pa-2"><v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="90" height="22"></v-skeleton-loader></td>
+                        <td v-for="c in 8" :key="'corp-dd-c-' + c" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65%" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q1' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="50" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'q2' || breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
+                        <td v-if="breakdownPeriod === 'month'" class="pa-2 text-center"><v-skeleton-loader class="app-skel-cell app-skel-transparent mx-auto" type="text" width="65" height="14"></v-skeleton-loader></td>
                       </tr>
                     </template>
                     <template v-else>
@@ -1409,13 +1443,13 @@
                     <div class="fnm-executive-kpi pa-4 rounded-2xl border">
                       <div class="d-flex align-center justify-space-between mb-2">
                         <span class="text-caption font-weight-bold text-medium-emphasis text-uppercase letter-spacing-1">{{ $t('first_fortnight') }} (Q1)</span>
-                        <v-avatar size="32" color="#E3F2FD" class="text-primary">
-                          <v-icon size="18" color="#1565C0">mdi-numeric-1-circle</v-icon>
+                        <v-avatar size="32" class="fnm-exec-kpi-avatar">
+                          <v-icon size="18" class="fnm-exec-kpi-icon">mdi-numeric-1-circle</v-icon>
                         </v-avatar>
                       </div>
                       <template v-if="isBreakdownLoading">
-                        <div class="skel-bone my-1" style="width: 140px; height: 24px; border-radius: 4px;"></div>
-                        <div class="skel-bone" style="width: 90px; height: 13px; border-radius: 4px;"></div>
+                        <v-skeleton-loader class="app-skel-transparent mb-2" type="heading" width="145" height="28"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-transparent" type="text" width="105" height="14"></v-skeleton-loader>
                       </template>
                       <template v-else>
                         <div class="text-h5 font-weight-bold text-workforce fnm-currency-num">
@@ -1433,13 +1467,13 @@
                     <div class="fnm-executive-kpi pa-4 rounded-2xl border">
                       <div class="d-flex align-center justify-space-between mb-2">
                         <span class="text-caption font-weight-bold text-medium-emphasis text-uppercase letter-spacing-1">{{ $t('second_fortnight') }} (Q2)</span>
-                        <v-avatar size="32" color="#E3F2FD" class="text-primary">
-                          <v-icon size="18" color="#1565C0">mdi-numeric-2-circle</v-icon>
+                        <v-avatar size="32" class="fnm-exec-kpi-avatar">
+                          <v-icon size="18" class="fnm-exec-kpi-icon">mdi-numeric-2-circle</v-icon>
                         </v-avatar>
                       </div>
                       <template v-if="isBreakdownLoading">
-                        <div class="skel-bone my-1" style="width: 140px; height: 24px; border-radius: 4px;"></div>
-                        <div class="skel-bone" style="width: 90px; height: 13px; border-radius: 4px;"></div>
+                        <v-skeleton-loader class="app-skel-transparent mb-2" type="heading" width="145" height="28"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-transparent" type="text" width="105" height="14"></v-skeleton-loader>
                       </template>
                       <template v-else>
                         <div class="text-h5 font-weight-bold text-workforce fnm-currency-num">
@@ -1462,8 +1496,8 @@
                         </v-avatar>
                       </div>
                       <template v-if="isBreakdownLoading">
-                        <div class="skel-bone my-1" style="width: 160px; height: 26px; border-radius: 4px; background: rgba(255,255,255,0.25);"></div>
-                        <div class="skel-bone" style="width: 180px; height: 13px; border-radius: 4px; background: rgba(255,255,255,0.2);"></div>
+                        <v-skeleton-loader class="app-skel-transparent fnm-hero-skel mb-2" type="heading" width="165" height="28"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-transparent fnm-hero-skel" type="text" width="210" height="14"></v-skeleton-loader>
                       </template>
                       <template v-else>
                         <div class="text-h5 font-weight-black text-white fnm-currency-num">
@@ -1573,8 +1607,7 @@
               prepend-icon="mdi-plus"
               size="small"
               variant="flat"
-              color="white"
-              class="text-primary font-weight-bold ml-2"
+              class="fnm-dd-add-btn font-weight-bold ml-2"
               @click="toggleDayDetailAddForm"
             >
               {{ dayDetailShowAddForm ? $t('cancel') : ($t('add_activity') || 'Add Activity') }}
@@ -1677,6 +1710,7 @@
                     density="compact"
                     variant="outlined"
                     rounded
+                    color="#42A5F5"
                     hide-details="auto"
                     clearable
                     @update:model-value="onDayDetailAddWorkforceChange"
@@ -1699,6 +1733,7 @@
                     density="compact"
                     variant="outlined"
                     rounded
+                    color="#42A5F5"
                     hide-details="auto"
                     @update:model-value="onDayDetailAddSectionChange"
                   ></v-autocomplete>
@@ -1716,6 +1751,7 @@
                     density="compact"
                     variant="outlined"
                     rounded
+                    color="#42A5F5"
                     hide-details="auto"
                     @update:model-value="onDayDetailAddCorporalChange"
                   ></v-autocomplete>
@@ -1731,6 +1767,7 @@
                     density="compact"
                     variant="outlined"
                     rounded
+                    color="#42A5F5"
                     hide-details="auto"
                     :readonly="dayDetailAddPriceReadonly"
                   ></v-text-field>
@@ -1743,6 +1780,7 @@
                     variant="flat"
                     block
                     rounded
+                    class="text-white font-weight-bold"
                     :disabled="!canSaveDayDetailAdd"
                     :loading="dayDetailAddSaving"
                     @click="saveDayDetailAdd"
@@ -1764,6 +1802,7 @@
             density="compact"
             variant="outlined"
             rounded="lg"
+            color="#42A5F5"
             hide-details
             clearable
             class="fnm-dd-search-input"
@@ -1816,25 +1855,30 @@
         <v-card-text class="pa-0 fnm-dd-cards-container">
           <!-- Loading State: Realistic skeleton cards -->
           <div v-if="dayDetailLoading" class="d-flex flex-column ga-2 pa-3">
-            <div v-for="sk in 4" :key="'dd-skel-' + sk" class="fnm-dd-card-row pa-3">
-              <div class="d-flex align-center justify-space-between flex-wrap ga-3">
-                <div class="d-flex align-center ga-3">
-                  <div class="skel-bone skel-circle" style="width: 40px; height: 40px; flex-shrink: 0;"></div>
-                  <div class="d-flex flex-column ga-1.5">
-                    <div class="d-flex align-center ga-2">
-                      <div class="skel-bone" style="width: 130px; height: 16px;"></div>
-                      <div class="skel-bone" style="width: 45px; height: 16px; border-radius: 999px;"></div>
+            <div v-for="sk in 4" :key="'dd-skel-' + sk" class="fnm-dd-card-row">
+              <div class="fnm-dd-row-header flex-wrap">
+                <div class="fnm-dd-worker-info">
+                  <v-skeleton-loader
+                    class="app-skel-transparent fnm-dd-skel-avatar"
+                    type="avatar"
+                    width="40"
+                    height="40"
+                  ></v-skeleton-loader>
+                  <div class="fnm-dd-worker-meta flex-grow-1">
+                    <div class="d-flex align-center ga-2 mb-1">
+                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-line" type="text" width="136" height="16"></v-skeleton-loader>
+                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="52" height="18"></v-skeleton-loader>
                     </div>
-                    <div class="d-flex align-center ga-1.5">
-                      <div class="skel-bone" style="width: 70px; height: 16px; border-radius: 999px;"></div>
-                      <div class="skel-bone" style="width: 60px; height: 16px; border-radius: 999px;"></div>
+                    <div class="fnm-dd-chips-line">
+                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="76" height="18"></v-skeleton-loader>
+                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="64" height="18"></v-skeleton-loader>
                     </div>
                   </div>
                 </div>
-                <div class="d-flex align-center ga-2">
-                  <div class="skel-bone" style="width: 80px; height: 24px; border-radius: 999px;"></div>
-                  <div class="skel-bone" style="width: 90px; height: 20px;"></div>
-                  <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                <div class="fnm-dd-row-actions">
+                  <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="84" height="28"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-btn" type="avatar" width="32" height="32"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-btn" type="avatar" width="32" height="32"></v-skeleton-loader>
                 </div>
               </div>
             </div>
@@ -1966,6 +2010,7 @@
                         density="compact"
                         variant="outlined"
                         rounded
+                        color="#42A5F5"
                         hide-details
                         @update:model-value="onDayDetailEditSectionChange"
                       ></v-autocomplete>
@@ -1979,6 +2024,7 @@
                         density="compact"
                         variant="outlined"
                         rounded
+                        color="#42A5F5"
                         hide-details
                         @update:model-value="onDayDetailEditCorporalChange"
                       ></v-autocomplete>
@@ -1989,6 +2035,7 @@
                         density="compact"
                         variant="outlined"
                         rounded
+                        color="#42A5F5"
                         hide-details
                       ></v-text-field>
                     </v-col>
@@ -2001,6 +2048,7 @@
                         density="compact"
                         variant="outlined"
                         rounded
+                        color="#42A5F5"
                         hide-details
                         :readonly="dayDetailEditPriceReadonly"
                       ></v-text-field>
@@ -5800,13 +5848,79 @@ export default {
 
 <style scoped>
 .fnm-card { border-radius: 20px !important; overflow: visible; font-family: 'Inter', sans-serif; }
-.fnm-hero { background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%); border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; min-height: 96px; }
+.v-theme--dark .fnm-card { background: #0B0F19 !important; }
+.fnm-hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
+  border-radius: inherit;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  min-height: 96px;
+}
+.fnm-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.18) 65%, transparent 100%);
+  -webkit-mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.18) 65%, transparent 100%);
+}
+.fnm-hero::after {
+  content: '';
+  position: absolute;
+  top: -40%;
+  right: -6%;
+  width: 340px;
+  height: 220px;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(circle, rgba(144, 202, 249, 0.28) 0%, rgba(66, 165, 245, 0.08) 45%, transparent 72%);
+}
+.v-theme--dark .fnm-hero {
+  background: linear-gradient(135deg, #091E42 0%, #0D47A1 48%, #1976D2 100%);
+  box-shadow: inset 0 -1px 0 rgba(144, 202, 249, 0.22);
+}
 .fnm-hero-inner { position: relative; z-index: 1; padding: 18px 24px; color: #fff; }
-.fnm-hero-icon { width: 50px; height: 50px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.2); flex-shrink: 0; }
+.fnm-hero-icon { width: 50px; height: 50px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.22); flex-shrink: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.18); }
 .fnm-hero-title { font-size: 20px; font-weight: 800; letter-spacing: .3px; }
-.fnm-hero-stat { padding: 6px 14px; border-radius: 20px; background: rgba(255,255,255,.18); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.22); color: #fff; }
+.fnm-hero-stat { padding: 6px 14px; border-radius: 20px; background: rgba(255,255,255,.18); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.22); color: #fff; font-variant-numeric: tabular-nums; transition: all 0.2s ease; }
+.v-theme--dark .fnm-hero-stat { background: rgba(15, 23, 42, 0.42); border-color: rgba(144, 202, 249, 0.28); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
 .fnm-hero-toggle { background: rgba(255,255,255,.18) !important; backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,.25) !important; color: #fff !important; }
 .fnm-hero-toggle :deep(.v-btn--active) { background: #fff !important; color: #1565C0 !important; font-weight: 700 !important; }
+
+/* Theme-Adaptive Hero & Transparent Skeleton Helpers */
+.fnm-hero-skel {
+  background: transparent !important;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+}
+.fnm-hero .fnm-hero-skel :deep(.v-skeleton-loader__bone),
+.fnm-executive-kpi--hero .fnm-hero-skel :deep(.v-skeleton-loader__bone) {
+  background: rgba(255, 255, 255, 0.22) !important;
+  margin: 0 !important;
+  border-radius: 6px !important;
+}
+.fnm-hero .fnm-hero-skel :deep(.v-skeleton-loader__bone::after),
+.fnm-executive-kpi--hero .fnm-hero-skel :deep(.v-skeleton-loader__bone::after) {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0)) !important;
+}
+.app-skel-transparent :deep(.v-skeleton-loader__bone),
+.app-skel-cell :deep(.v-skeleton-loader__bone) {
+  margin: 0 !important;
+}
+.app-skeleton-table-row :deep(.v-skeleton-loader__chip) {
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skeleton-table-row :deep(.v-skeleton-loader__text) {
+  height: 14px !important;
+  border-radius: 6px !important;
+}
 
 /* ── Segmented Pill Toggles in Fortnight Management ── */
 /* 1. Hero View Switcher Toggle */
@@ -5882,10 +5996,26 @@ export default {
   background-color: rgba(96, 165, 250, 0.12) !important;
 }
 
-/* Left Panel */
-.fnm-panel-card { border-color: rgba(var(--v-border-color), .12) !important; }
+/* Glassmorphic Left Panel, Calendar & Breakdown Cards */
+.fnm-panel-card,
+.fnm-cal-card,
+.fnm-breakdown-card {
+  border-color: rgba(21, 101, 192, 0.12) !important;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04) !important;
+}
+.v-theme--dark .fnm-panel-card,
+.v-theme--dark .fnm-cal-card,
+.v-theme--dark .fnm-breakdown-card {
+  background: rgba(19, 27, 46, 0.92) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: rgba(66, 165, 245, 0.22) !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
 .fnm-panel-icon-wrap { width: 36px; height: 36px; border-radius: 10px; background: rgba(66,165,245,.12); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.fnm-date-capsule { background: rgba(var(--v-theme-surface-variant), .03); border-color: rgba(var(--v-border-color), .1) !important; }
+.v-theme--dark .fnm-panel-icon-wrap { background: rgba(66, 165, 245, 0.16); border: 1px solid rgba(66, 165, 245, 0.25); }
+.fnm-date-capsule { background: linear-gradient(135deg, rgba(21,101,192,.03) 0%, rgba(66,165,245,.06) 100%); border-color: rgba(66, 165, 245, 0.18) !important; }
+.v-theme--dark .fnm-date-capsule { background: rgba(30, 41, 59, 0.55); border-color: rgba(66, 165, 245, 0.24) !important; }
 .fnm-panel-card :deep(.segmented-pill-container) {
   width: 100% !important;
   display: flex !important;
@@ -5898,32 +6028,81 @@ export default {
 .fnm-avatar-circle { width: 28px; height: 28px; border-radius: 50%; background: linear-gradient(135deg, #1565C0, #42A5F5); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; letter-spacing: .3px; flex-shrink: 0; }
 .fnm-btn-primary { box-shadow: 0 4px 14px rgba(66, 165, 245, 0.35) !important; transition: all .2s ease; }
 .fnm-btn-primary:hover { box-shadow: 0 6px 18px rgba(66, 165, 245, 0.45) !important; transform: translateY(-1px); }
-.fnm-btn-delete { transition: all .2s ease; }
-.fnm-btn-delete:hover { background: rgba(244,67,54,.04); }
+.fnm-btn-delete { max-width: 100%; overflow: hidden; transition: all .2s ease; }
+.fnm-btn-delete :deep(.v-btn__content) { min-width: 0; max-width: 100%; overflow: hidden; }
+.fnm-btn-delete:hover { background: rgba(244,67,54,.06); }
+.v-theme--dark .fnm-btn-delete:hover { background: rgba(239, 83, 80, 0.14); }
 
 /* Teams & Fixed Pay Switch Styling */
 .fnm-switch-card {
-  border: 1px solid rgba(var(--v-border-color), 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  border: 1px solid rgba(15, 23, 42, 0.1);
   border-radius: 12px;
   padding: 8px 12px;
   background: rgba(var(--v-theme-surface-variant), 0.03);
   transition: all 0.2s ease;
 }
-.fnm-switch-card.fnm-switch-active {
-  border-color: rgba(66, 165, 245, 0.45);
-  background: linear-gradient(135deg, rgba(21, 101, 192, 0.04) 0%, rgba(66, 165, 245, 0.08) 100%);
-  box-shadow: 0 2px 8px rgba(66, 165, 245, 0.12);
+.v-theme--dark .fnm-switch-card {
+  border-color: rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.55);
 }
+.fnm-switch-card.fnm-switch-active {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.05) 0%, rgba(251, 191, 36, 0.1) 100%);
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.12);
+}
+.v-theme--dark .fnm-switch-card.fnm-switch-active {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(217, 119, 6, 0.08) 100%);
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.16);
+}
+.fnm-fixed-pay-avatar {
+  background: #E2E8F0 !important;
+  color: #475569 !important;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+.v-theme--dark .fnm-fixed-pay-avatar {
+  background: rgba(66, 165, 245, 0.16) !important;
+  color: #90CAF9 !important;
+  border: 1px solid rgba(66, 165, 245, 0.28);
+}
+.fnm-fixed-pay-avatar--active {
+  background: #FEF3C7 !important;
+  color: #D97706 !important;
+}
+.v-theme--dark .fnm-fixed-pay-avatar--active {
+  background: rgba(245, 158, 11, 0.22) !important;
+  color: #FBBF24 !important;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+.fnm-fixed-pay-icon { color: #475569 !important; }
+.v-theme--dark .fnm-fixed-pay-icon { color: #90CAF9 !important; }
+.fnm-fixed-pay-icon--active { color: #D97706 !important; }
+.v-theme--dark .fnm-fixed-pay-icon--active { color: #FBBF24 !important; }
+.fnm-fixed-pay-title--active { color: #B45309 !important; }
+.v-theme--dark .fnm-fixed-pay-title--active { color: #FBBF24 !important; }
 .fnm-teams-summary-card {
   border: 1px dashed rgba(66, 165, 245, 0.4);
   background: linear-gradient(135deg, rgba(30, 136, 229, 0.04) 0%, rgba(66, 165, 245, 0.08) 100%);
   border-radius: 12px;
   padding: 10px 14px;
 }
+.v-theme--dark .fnm-teams-summary-card {
+  background: linear-gradient(135deg, rgba(21, 101, 192, 0.18) 0%, rgba(66, 165, 245, 0.12) 100%);
+  border-color: rgba(66, 165, 245, 0.42);
+}
 .fnm-teams-counter {
   font-size: 13px;
   font-weight: 700;
   color: #1976D2;
+}
+.v-theme--dark .fnm-teams-counter {
+  color: #90CAF9;
 }
 .fnm-teams-subtext {
   font-size: 11px;
@@ -5931,16 +6110,20 @@ export default {
 }
 
 /* Summary KPI Cards */
-.fnm-kpi-card { background: linear-gradient(135deg, rgba(21,101,192,.02) 0%, rgba(66,165,245,.06) 100%); border-color: rgba(66,165,245,.2) !important; transition: all .15s ease; }
-.fnm-kpi-card:hover { border-color: rgba(66,165,245,.4) !important; transform: translateY(-1px); }
-.fnm-kpi-card-total { background: linear-gradient(135deg, rgba(21,101,192,.08) 0%, rgba(66,165,245,.14) 100%); border-color: rgba(21,101,192,.25) !important; }
+.fnm-kpi-card { background: linear-gradient(135deg, rgba(21,101,192,.02) 0%, rgba(66,165,245,.06) 100%); border-color: rgba(66,165,245,.2) !important; transition: all .2s cubic-bezier(0.16, 1, 0.3, 1); }
+.fnm-kpi-card:hover { border-color: rgba(66,165,245,.45) !important; transform: translateY(-2px); box-shadow: 0 6px 18px rgba(66, 165, 245, 0.12); }
+.v-theme--dark .fnm-kpi-card { background: rgba(19, 27, 46, 0.88) !important; border-color: rgba(66, 165, 245, 0.22) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+.v-theme--dark .fnm-kpi-card:hover { border-color: rgba(96, 165, 250, 0.5) !important; box-shadow: 0 8px 22px rgba(30, 136, 229, 0.2); }
+.fnm-kpi-card-total { background: linear-gradient(135deg, rgba(21,101,192,.08) 0%, rgba(66,165,245,.14) 100%); border-color: rgba(21,101,192,.25) !important; transition: all .2s ease; }
+.v-theme--dark .fnm-kpi-card-total { background: linear-gradient(135deg, rgba(13, 71, 161, 0.34) 0%, rgba(30, 136, 229, 0.2) 100%) !important; border-color: rgba(66, 165, 245, 0.38) !important; }
 .fnm-currency-num { font-family: 'JetBrains Mono', 'Roboto Mono', monospace; font-variant-numeric: tabular-nums; }
 .text-workforce { color: #42A5F5 !important; }
 
 /* Calendar Column, Header & Grid */
 .fnm-cal-col { min-width: 0; }
-.fnm-cal-card { border-color: rgba(var(--v-border-color), .12) !important; width: 100%; min-width: 0; overflow: hidden; }
+.fnm-cal-card { width: 100%; min-width: 0; overflow: hidden; }
 .fnm-cal-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid rgba(var(--v-border-color), .1); min-width: 0; gap: 10px; flex-wrap: wrap; }
+.v-theme--dark .fnm-cal-header { border-bottom-color: rgba(66, 165, 245, 0.16); }
 .fnm-cal-title { font-size: 16px; font-weight: 700; }
 .fnm-segmented-toggle { border-color: rgba(66,165,245,.25) !important; }
 
@@ -5956,6 +6139,10 @@ export default {
   box-shadow: 0 1px 3px rgba(21, 101, 192, 0.06);
   transition: all 0.2s ease;
 }
+.v-theme--dark .fnm-cal-nav-group {
+  background: rgba(30, 41, 59, 0.65);
+  border-color: rgba(66, 165, 245, 0.28);
+}
 .fnm-cal-nav-group:hover {
   background: rgba(66, 165, 245, 0.12);
   border-color: rgba(66, 165, 245, 0.38);
@@ -5969,11 +6156,14 @@ export default {
   background: transparent !important;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
 }
+.fnm-nav-arrow-icon { color: #1565C0 !important; transition: color 0.2s ease; }
+.v-theme--dark .fnm-nav-arrow-icon { color: #90CAF9 !important; }
 .fnm-nav-arrow-btn:hover {
   background: #42A5F5 !important;
   transform: scale(1.08);
   box-shadow: 0 2px 6px rgba(66, 165, 245, 0.35);
 }
+.fnm-nav-arrow-btn:hover .fnm-nav-arrow-icon,
 .fnm-nav-arrow-btn:hover :deep(.v-icon) {
   color: #ffffff !important;
 }
@@ -5998,6 +6188,19 @@ export default {
   color: #ffffff !important;
   border-color: #1976D2 !important;
   box-shadow: 0 2px 8px rgba(21, 101, 192, 0.25) !important;
+}
+.v-theme--dark .fnm-nav-today-btn {
+  background: rgba(66, 165, 245, 0.18) !important;
+  color: #90CAF9 !important;
+  border-color: rgba(96, 165, 250, 0.38) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28) !important;
+  backdrop-filter: blur(8px);
+}
+.v-theme--dark .fnm-nav-today-btn:hover {
+  background: #1E88E5 !important;
+  color: #ffffff !important;
+  border-color: #42A5F5 !important;
+  box-shadow: 0 2px 10px rgba(66, 165, 245, 0.35) !important;
 }
 
 /* Calendar Grid */
@@ -6055,10 +6258,37 @@ export default {
 .fnm-cal-cell:hover { background: rgba(66,165,245,.04); }
 .fnm-cal-cell--empty { background: transparent; cursor: default; }
 .fnm-cal-cell--outside { opacity: .25; cursor: default; }
-.fnm-cal-cell--future { opacity: .35; cursor: not-allowed; pointer-events: none; background: repeating-linear-gradient(135deg, transparent, transparent 4px, rgba(0,0,0,.03) 4px, rgba(0,0,0,.03) 8px) !important; }
+.fnm-cal-cell--future { opacity: .45; cursor: not-allowed; pointer-events: none; background: repeating-linear-gradient(135deg, transparent, transparent 4px, rgba(15,23,42,.045) 4px, rgba(15,23,42,.045) 8px) !important; }
+.v-theme--dark .fnm-cal-cell--future { opacity: .48; background: repeating-linear-gradient(135deg, transparent, transparent 4px, rgba(148,163,184,.10) 4px, rgba(148,163,184,.10) 8px) !important; }
 .fnm-cal-cell--today { background: rgba(66,165,245,.08) !important; box-shadow: inset 0 0 0 1.5px #42A5F5; }
 .fnm-cal-cell--multi { background: rgba(255, 235, 59, .12) !important; }
+.v-theme--dark .fnm-cal-cell--multi { background: rgba(245, 158, 11, 0.10) !important; }
 .fnm-cal-cell--active-half { background-color: rgba(66,165,245,.015); border-color: rgba(66,165,245,.14); }
+.v-theme--dark .fnm-cal-cell--active-half { background-color: rgba(66, 165, 245, 0.04); border-color: rgba(66, 165, 245, 0.18); }
+
+/* Calendar Cell Skeleton Bones */
+.fnm-cal-skel-avatar {
+  display: inline-flex !important;
+  width: 22px !important;
+  height: 22px !important;
+  flex-shrink: 0;
+}
+.fnm-cal-skel-avatar :deep(.v-skeleton-loader__avatar) {
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+  min-height: 22px !important;
+  margin: 0 !important;
+}
+.fnm-cal-skel-pill {
+  display: block !important;
+  line-height: 1 !important;
+}
+.fnm-cal-skel-pill :deep(.v-skeleton-loader__text) {
+  height: 16px !important;
+  margin: 0 !important;
+  border-radius: 6px !important;
+}
 
 /* Day header: number + delete button */
 .fnm-cal-day-header {
@@ -6072,6 +6302,7 @@ export default {
 .fnm-cal-day-num {
   font-size: 11.5px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   display: inline-flex;
   align-items: center;
@@ -6261,6 +6492,8 @@ export default {
 }
 .fnm-more-item:last-child { border-bottom: none; }
 .fnm-more-item:hover { background: rgba(33,150,243,.06); }
+.v-theme--dark .fnm-more-item { border-bottom-color: rgba(255, 255, 255, 0.06); }
+.v-theme--dark .fnm-more-item:hover { background: rgba(66, 165, 245, 0.12); }
 .fnm-more-wf {
   font-weight: 700;
   color: #1565C0;
@@ -6271,12 +6504,19 @@ export default {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.v-theme--dark .fnm-more-wf {
+  color: #90CAF9 !important;
+}
 .fnm-more-price {
   font-weight: 700;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: #2E7D32;
   white-space: nowrap;
   flex-shrink: 0;
+}
+.v-theme--dark .fnm-more-price {
+  color: #34D399 !important;
 }
 .fnm-more-label {
   font-size: 11px;
@@ -6285,6 +6525,9 @@ export default {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+}
+.v-theme--dark .fnm-more-label {
+  color: #94A3B8 !important;
 }
 .fnm-more-del {
   flex-shrink: 0;
@@ -6299,10 +6542,19 @@ export default {
   .fnm-cal-activity { font-size: 9px; padding: 1px 4px; }
 }
 
-/* Breakdown Table */
+/* Breakdown Toolbar & Table */
+.fnm-breakdown-toolbar {
+  border-color: rgba(21, 101, 192, 0.12) !important;
+  background: rgba(248, 250, 252, 0.72);
+}
+.v-theme--dark .fnm-breakdown-toolbar {
+  background: rgba(15, 23, 42, 0.55) !important;
+  border-color: rgba(66, 165, 245, 0.2) !important;
+}
 .fnm-breakdown-table { border: 1px solid rgba(var(--v-border-color), .12); }
+.v-theme--dark .fnm-breakdown-table { border-color: rgba(66, 165, 245, 0.18) !important; }
 .fnm-breakdown-table th { font-size: 11px !important; text-transform: uppercase; letter-spacing: .5px; background: rgba(var(--v-theme-surface-variant), .04); white-space: nowrap; }
-.fnm-breakdown-table td { font-size: 13px; }
+.fnm-breakdown-table td { font-size: 13px; font-variant-numeric: tabular-nums; }
 .fnm-breakdown-total-row { background: rgba(33,150,243,.04); border-top: 2px solid rgba(33,150,243,.2); }
 
 /* Sortable table headers */
@@ -6367,6 +6619,10 @@ export default {
   background: rgba(33,150,243,.03);
   border-bottom: 1px solid rgba(33,150,243,.1);
 }
+.v-theme--dark .fnm-filter-bar {
+  background: rgba(66, 165, 245, 0.08);
+  border-bottom-color: rgba(66, 165, 245, 0.2);
+}
 .fnm-filter-checklist {
   max-height: 180px;
   overflow-y: auto;
@@ -6408,6 +6664,10 @@ export default {
   border: 1px solid rgba(33,150,243,.1);
   font-size: 13px;
 }
+.v-theme--dark .fnm-breadcrumb {
+  background: rgba(66, 165, 245, 0.08);
+  border-color: rgba(66, 165, 245, 0.22);
+}
 .fnm-breadcrumb-link {
   display: inline-flex;
   align-items: center;
@@ -6420,6 +6680,9 @@ export default {
   padding: 2px 6px;
   border-radius: 6px;
   transition: background .15s ease;
+}
+.v-theme--dark .fnm-breadcrumb-link {
+  color: #60A5FA;
 }
 .fnm-breadcrumb-link:hover { background: rgba(33,150,243,.1); }
 .fnm-breadcrumb-current {
@@ -6498,19 +6761,67 @@ export default {
 
 /* Breakdown Table Refinements */
 .fnm-breakdown-table th { font-size: 11px !important; text-transform: uppercase; letter-spacing: .5px; background: rgba(var(--v-theme-surface-variant), .05) !important; font-weight: 700 !important; }
+.v-theme--dark .fnm-breakdown-table th { background: rgba(30, 41, 59, 0.72) !important; color: #93C5FD !important; }
 .fnm-breakdown-table td { font-size: 13px; font-variant-numeric: tabular-nums; }
 .fnm-breakdown-table tbody tr:nth-child(even) { background-color: rgba(var(--v-theme-on-surface), 0.015); }
+.v-theme--dark .fnm-breakdown-table tbody tr:nth-child(even) { background-color: rgba(255, 255, 255, 0.02); }
 .fnm-breakdown-table tbody tr:hover { background-color: rgba(66, 165, 245, 0.05) !important; }
+.v-theme--dark .fnm-breakdown-table tbody tr:hover { background-color: rgba(66, 165, 245, 0.1) !important; }
 .fnm-breakdown-total-row { background: linear-gradient(135deg, rgba(21,101,192,.06) 0%, rgba(66,165,245,.1) 100%) !important; border-top: 2px solid #42A5F5 !important; font-weight: 700; }
+.v-theme--dark .fnm-breakdown-total-row { background: linear-gradient(135deg, rgba(13, 71, 161, 0.28) 0%, rgba(66, 165, 245, 0.18) 100%) !important; border-top-color: #42A5F5 !important; }
 
 /* Workforce Avatar in Table */
 .fnm-wf-avatar { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, #1565C0, #42A5F5); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; letter-spacing: .4px; flex-shrink: 0; box-shadow: 0 2px 6px rgba(21,101,192,.2); }
 .fnm-wf-name { color: rgba(var(--v-theme-on-surface), .95); letter-spacing: .2px; font-weight: 700; }
 
 /* Executive KPI Cards */
-.fnm-executive-kpi { background: linear-gradient(135deg, rgba(21,101,192,.02) 0%, rgba(66,165,245,.06) 100%); border-color: rgba(66,165,245,.2) !important; transition: all .2s ease; }
-.fnm-executive-kpi:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,.06); border-color: rgba(66,165,245,.35) !important; }
-.fnm-executive-kpi--hero { background: linear-gradient(135deg, #1565C0 0%, #1E88E5 50%, #42A5F5 100%) !important; color: #fff !important; box-shadow: 0 8px 24px rgba(21,101,192,.3) !important; border: none !important; }
+.fnm-executive-kpi {
+  background: linear-gradient(135deg, rgba(21,101,192,.02) 0%, rgba(66,165,245,.06) 100%);
+  border-color: rgba(66,165,245,.2) !important;
+  transition: all .22s cubic-bezier(0.16, 1, 0.3, 1);
+  font-variant-numeric: tabular-nums;
+}
+.fnm-executive-kpi:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(21, 101, 192, 0.12); border-color: rgba(66,165,245,.42) !important; }
+.v-theme--dark .fnm-executive-kpi {
+  background: rgba(19, 27, 46, 0.92) !important;
+  border-color: rgba(66, 165, 245, 0.24) !important;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.v-theme--dark .fnm-executive-kpi:hover {
+  border-color: rgba(96, 165, 250, 0.55) !important;
+  box-shadow: 0 10px 28px rgba(30, 136, 229, 0.22);
+}
+.fnm-executive-kpi--hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 50%, #42A5F5 100%) !important;
+  color: #fff !important;
+  box-shadow: 0 8px 24px rgba(21,101,192,.3) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+}
+.v-theme--dark .fnm-executive-kpi--hero {
+  background: linear-gradient(135deg, #091E42 0%, #0D47A1 48%, #1976D2 100%) !important;
+  box-shadow: 0 10px 28px rgba(13, 71, 161, 0.45) !important;
+  border: 1px solid rgba(144, 202, 249, 0.32) !important;
+}
+.fnm-exec-kpi-avatar {
+  background: rgba(21, 101, 192, 0.12) !important;
+  border: 1px solid rgba(21, 101, 192, 0.2);
+}
+.v-theme--dark .fnm-exec-kpi-avatar {
+  background: rgba(66, 165, 245, 0.2) !important;
+  border: 1px solid rgba(96, 165, 250, 0.38);
+}
+.fnm-exec-kpi-icon { color: #1565C0 !important; }
+.v-theme--dark .fnm-exec-kpi-icon { color: #60A5FA !important; }
+.fnm-executive-kpi .app-skel-transparent :deep(.v-skeleton-loader__heading) {
+  height: 26px !important;
+  border-radius: 6px !important;
+}
+.fnm-executive-kpi .app-skel-transparent :deep(.v-skeleton-loader__text) {
+  height: 14px !important;
+  border-radius: 6px !important;
+}
 .letter-spacing-1 { letter-spacing: 1px; }
 </style>
 
@@ -7781,17 +8092,39 @@ export default {
   overflow: hidden;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2) !important;
 }
+.v-theme--dark .fnm-day-detail-card {
+  background: #0F172A !important;
+  border: 1px solid rgba(66, 165, 245, 0.25) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65) !important;
+}
 
 /* Workforce Hero Header */
 .fnm-dd-hero {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   padding: 18px 24px;
   background: linear-gradient(135deg, #0D47A1 0%, #1565C0 45%, #42A5F5 100%);
   color: #FFFFFF;
 }
+.fnm-dd-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.5) 0%, transparent 80%);
+  -webkit-mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.5) 0%, transparent 80%);
+}
 .fnm-dd-hero-left {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -7831,10 +8164,35 @@ export default {
   white-space: nowrap;
 }
 .fnm-dd-hero-right {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+.fnm-dd-add-btn {
+  background: #FFFFFF !important;
+  color: #1565C0 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
+  transition: all 0.2s ease !important;
+}
+.fnm-dd-add-btn:hover {
+  background: #F0F7FF !important;
+  transform: translateY(-1px);
+}
+.v-theme--dark .fnm-dd-add-btn {
+  background: rgba(15, 23, 42, 0.65) !important;
+  color: #90CAF9 !important;
+  border: 1px solid rgba(144, 202, 249, 0.45) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}
+.v-theme--dark .fnm-dd-add-btn:hover {
+  background: rgba(30, 64, 175, 0.55) !important;
+  border-color: rgba(144, 202, 249, 0.78) !important;
+  color: #FFFFFF !important;
 }
 
 /* 4 KPI Stat Cards */
@@ -7877,6 +8235,7 @@ export default {
 .fnm-dd-stat-val {
   font-size: 15px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 .fnm-dd-stat-lbl {
@@ -7894,10 +8253,18 @@ export default {
   border-bottom: 1px dashed rgba(66, 165, 245, 0.35);
   background: rgba(66, 165, 245, 0.02);
 }
+.v-theme--dark .fnm-dd-quick-add-panel {
+  background: rgba(15, 23, 42, 0.6);
+  border-bottom-color: rgba(66, 165, 245, 0.3);
+}
 .fnm-quick-add-card {
   border-radius: 14px;
   border: 1px solid rgba(66, 165, 245, 0.25);
   box-shadow: 0 4px 16px rgba(66, 165, 245, 0.06);
+}
+.v-theme--dark .fnm-quick-add-card {
+  background: #131B2E !important;
+  border-color: rgba(66, 165, 245, 0.28) !important;
 }
 .fnm-type-toggle :deep(.v-btn) {
   font-size: 11px !important;
@@ -7911,12 +8278,19 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
   padding: 12px 24px;
   border-bottom: 1px solid rgba(var(--v-border-color), 0.08);
 }
+.v-theme--dark .fnm-dd-toolbar {
+  background: rgba(15, 23, 42, 0.35);
+  border-bottom-color: rgba(66, 165, 245, 0.14);
+}
 .fnm-dd-search-input {
-  max-width: 280px;
+  min-width: 240px;
+  max-width: 360px;
+  flex: 1 1 260px;
 }
 .fnm-dd-filter-chips {
   display: flex;
@@ -7950,6 +8324,32 @@ export default {
 .fnm-dd-card-focused {
   border-color: #42A5F5 !important;
   box-shadow: 0 0 0 2px rgba(66, 165, 245, 0.35), 0 4px 16px rgba(66, 165, 245, 0.15) !important;
+}
+
+/* Day Detail Skeleton Precision Alignment */
+.fnm-day-detail-card .app-skel-transparent .v-skeleton-loader__bone {
+  margin: 0 !important;
+}
+.fnm-dd-skel-avatar .v-skeleton-loader__avatar {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+}
+.fnm-dd-skel-btn .v-skeleton-loader__avatar {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  min-height: 32px !important;
+}
+.fnm-dd-skel-line .v-skeleton-loader__text {
+  height: 14px !important;
+  border-radius: 6px !important;
+}
+.fnm-dd-skel-chip .v-skeleton-loader__chip {
+  height: 20px !important;
+  max-width: 100% !important;
+  border-radius: 999px !important;
 }
 
 /* Worker Info Row */
@@ -8023,6 +8423,7 @@ export default {
 .fnm-dd-price-num {
   font-size: 15px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   color: #2E7D32;
   letter-spacing: 0.2px;
 }
@@ -8067,35 +8468,73 @@ export default {
   border-top: 1px solid rgba(var(--v-border-color), 0.08);
   background: rgba(var(--v-theme-surface-variant), 0.02);
 }
+.v-theme--dark .fnm-dd-footer {
+  background: rgba(15, 23, 42, 0.65);
+  border-top-color: rgba(66, 165, 245, 0.16);
+}
 
 /* =========================================================================
  * DARK THEME ENHANCEMENTS FOR DAY ACTIVITIES & CALENDAR PILLS
  * ========================================================================= */
 .v-theme--dark .fnm-dd-hero {
-  background: linear-gradient(135deg, #0A2E68 0%, #0D47A1 45%, #1976D2 100%) !important;
+  background: linear-gradient(135deg, #091E42 0%, #0D47A1 48%, #1976D2 100%) !important;
+  border-bottom: 1px solid rgba(144, 202, 249, 0.22);
+}
+.v-theme--dark .fnm-dd-stats-grid {
+  background: rgba(15, 23, 42, 0.55);
+  border-bottom-color: rgba(66, 165, 245, 0.16);
 }
 .v-theme--dark .fnm-dd-stat-card {
-  background: rgba(15, 23, 42, 0.6) !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(19, 27, 46, 0.92) !important;
+  border-color: rgba(66, 165, 245, 0.2) !important;
 }
-.v-theme--dark .fnm-dd-stat-val {
-  color: #F8FAFC !important;
+.v-theme--dark .fnm-dd-stat-card:nth-child(1) .fnm-dd-stat-icon {
+  background: rgba(16, 185, 129, 0.16) !important;
+  color: #34D399 !important;
+}
+.v-theme--dark .fnm-dd-stat-card:nth-child(2) .fnm-dd-stat-icon {
+  background: rgba(59, 130, 246, 0.18) !important;
+  color: #60A5FA !important;
+}
+.v-theme--dark .fnm-dd-stat-card:nth-child(3) .fnm-dd-stat-icon {
+  background: rgba(192, 132, 252, 0.16) !important;
+  color: #C084FC !important;
+}
+.v-theme--dark .fnm-dd-stat-card:nth-child(4) .fnm-dd-stat-icon {
+  background: rgba(251, 191, 36, 0.16) !important;
+  color: #FBBF24 !important;
+}
+.v-theme--dark .fnm-dd-stat-val.text-success {
+  color: #34D399 !important;
+}
+.v-theme--dark .fnm-dd-stat-val.text-primary {
+  color: #60A5FA !important;
+}
+.v-theme--dark .fnm-dd-stat-val.text-purple {
+  color: #C084FC !important;
+}
+.v-theme--dark .fnm-dd-stat-val.text-amber-darken-3 {
+  color: #FBBF24 !important;
+}
+.v-theme--dark .fnm-dd-stat-lbl {
+  color: #94A3B8;
+  opacity: 0.82;
 }
 .v-theme--dark .fnm-dd-card-row {
-  background: rgba(15, 23, 42, 0.5) !important;
-  border-color: rgba(255, 255, 255, 0.07) !important;
+  background: rgba(19, 27, 46, 0.86) !important;
+  border-color: rgba(66, 165, 245, 0.16) !important;
 }
 .v-theme--dark .fnm-dd-card-row:hover {
-  border-color: rgba(66, 165, 245, 0.5) !important;
-  background: rgba(15, 23, 42, 0.8) !important;
+  border-color: rgba(96, 165, 250, 0.5) !important;
+  background: rgba(30, 41, 59, 0.85) !important;
 }
 .v-theme--dark .fnm-dd-price-tag {
-  background: rgba(76, 175, 80, 0.15) !important;
-  border-color: rgba(76, 175, 80, 0.3) !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(52, 211, 153, 0.32) !important;
 }
 .v-theme--dark .fnm-dd-price-num,
 .v-theme--dark .fnm-dd-price-curr {
-  color: #81C784 !important;
+  color: #34D399 !important;
 }
 .v-theme--dark .fnm-cal-more-pill {
   color: #64B5F6 !important;
@@ -8126,10 +8565,10 @@ export default {
 .fnm-cal-cell--skeleton {
   pointer-events: none !important;
   cursor: default !important;
-  background: #FAFAFA !important;
+  background: var(--app-surface, #FFFFFF) !important;
 }
 .v-theme--dark .fnm-cal-cell--skeleton {
-  background: #1E1E1E !important;
+  background: var(--app-surface, #131B2E) !important;
 }
 .fnm-chip-skel {
   background: transparent !important;

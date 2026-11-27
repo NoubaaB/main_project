@@ -1535,6 +1535,14 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
     initRealtimeSync() {
       if (this._wsListenerBound) return;
+
+      // Ensure the Echo/WebSocket connection is live before wiring up mitt listeners.
+      // On SPA login (no page reload), OnlineUsers may not yet be connected; call connect()
+      // idempotently — OnlineUsers.connect() guards with `if (this._connected) return;`.
+      const authForConnect = useAuth();
+      if (authForConnect.is_auth) {
+        try { useOnlineUsers().connect(); } catch (_) {}
+      }
       this._wsHandler = async (data) => {
         if (!data) return;
         this.lastSyncedAt = new Date().toISOString();

@@ -1300,14 +1300,31 @@ export default {
       this.recordIssues.promptResolve(issue);
     }
   },
+  watch: {
+    // Fix: SystemBar stays mounted during SPA login/logout (never re-mounts).
+    // Watch auth.is_auth with immediate:true so WebSocket Echo channels open the
+    // moment the user logs in without a page reload, and cleanly disconnect on logout.
+    'auth.is_auth': {
+      immediate: true,
+      handler(isAuth) {
+        if (isAuth) {
+          // Connect WebSocket (idempotent — OnlineUsers.connect() guards _connected)
+          this._online.connect();
+          // Init notification center, web push, and record issues for the new session
+          try { this.notifCenter.init(); } catch (_) {}
+          try { this.webPush.init(); } catch (_) {}
+          try { this.recordIssues.checkOnAppAccess(); } catch (_) {}
+        } else {
+          // Disconnect Echo when logged out (also fires on cold load before auth resolves)
+          this._online.disconnect();
+        }
+      }
+    }
+  },
   mounted() {
     this.navHistory.init(this.$router);
-    if (this.auth.is_auth) {
-      this._online.connect();
-      this.notifCenter.init();
-      this.webPush.init();
-      this.recordIssues.checkOnAppAccess();
-    }
+    // NOTE: WebSocket connect/init is now handled by the 'auth.is_auth' watcher above
+    // (with immediate:true) so it fires both on cold mount AND on SPA login/logout.
   },
   beforeUnmount() {
     this._online.disconnect();
