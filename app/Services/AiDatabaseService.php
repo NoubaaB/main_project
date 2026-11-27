@@ -58,6 +58,71 @@ class AiDatabaseService
     ];
 
     /**
+     * Mapping from Super-Admin-only tables to representative RBAC permission keys for diagnostics.
+     */
+    private const SUPER_ADMIN_REQUIRED_PERMISSIONS = [
+        'users' => 'users.manage',
+        'roles' => 'users.roles',
+        'company_settings' => 'settings.company',
+        'fiscal_year_closings' => 'supplier_invoices.manage',
+        'fiscal_year_closing_lines' => 'supplier_invoices.manage',
+        'client_fiscal_year_closings' => 'client_invoices.manage',
+        'client_fiscal_year_closing_lines' => 'client_invoices.manage',
+        'warehouse_stock_resets' => 'inventory.delete',
+    ];
+
+    /**
+     * Logical FK targets across tables lacking explicit SQL FOREIGN KEY constraints (plus explicit FKs).
+     */
+    private const LOGICAL_FOREIGN_KEYS = [
+        'workforce_id' => ['table' => 'workforces', 'column' => 'id'],
+        'section_id' => ['table' => 'sections', 'column' => 'id'],
+        'corporal_id' => ['table' => 'corporals', 'column' => 'id'],
+        'team_id' => ['table' => 'teams', 'column' => 'id'],
+        'supplier_id' => ['table' => 'suppliers', 'column' => 'id'],
+        'client_id' => ['table' => 'clients', 'column' => 'id'],
+        'warehouse_id' => ['table' => 'warehouses', 'column' => 'id'],
+        'source_warehouse_id' => ['table' => 'warehouses', 'column' => 'id'],
+        'destination_warehouse_id' => ['table' => 'warehouses', 'column' => 'id'],
+        'warehouse_category_id' => ['table' => 'warehouse_categories', 'column' => 'id'],
+        'charge_id' => ['table' => 'charges', 'column' => 'id'],
+        'charge_category_id' => ['table' => 'charge_categories', 'column' => 'id'],
+        'detail_charge_category_id' => ['table' => 'detail_charge_categories', 'column' => 'id'],
+        'production_id' => ['table' => 'productions', 'column' => 'id'],
+        'production_category_id' => ['table' => 'production_categories', 'column' => 'id'],
+        'detail_production_category_id' => ['table' => 'detail_production_categories', 'column' => 'id'],
+        'quality_control_id' => ['table' => 'quality_controls', 'column' => 'id'],
+        'shipping_id' => ['table' => 'shippings', 'column' => 'id'],
+        'shipping_category_id' => ['table' => 'shipping_categories', 'column' => 'id'],
+        'detail_shipping_category_id' => ['table' => 'detail_shipping_categories', 'column' => 'id'],
+        'inventory_id' => ['table' => 'inventories', 'column' => 'id'],
+        'detail_inventory_category_id' => ['table' => 'detail_inventory_categories', 'column' => 'id'],
+        'warehouse_transfer_id' => ['table' => 'warehouse_transfers', 'column' => 'id'],
+        'warehouse_transfer_category_id' => ['table' => 'warehouse_transfer_categories', 'column' => 'id'],
+        'warehouse_balance_id' => ['table' => 'warehouse_balances', 'column' => 'id'],
+        'supplier_invoice_id' => ['table' => 'supplier_invoices', 'column' => 'id'],
+        'client_invoice_id' => ['table' => 'client_invoices', 'column' => 'id'],
+        'storage_invoice_id' => ['table' => 'storage_invoices', 'column' => 'id'],
+        'order_transfer_id' => ['table' => 'order_transfers', 'column' => 'id'],
+        'fishery_id' => ['table' => 'fisheries', 'column' => 'id'],
+        'ship_id' => ['table' => 'ships', 'column' => 'id'],
+        'origin_id' => ['table' => 'origins', 'column' => 'id'],
+        'truck_id' => ['table' => 'trucks', 'column' => 'id'],
+        'fish_type_id' => ['table' => 'fish_types', 'column' => 'id'],
+        'fish_family_id' => ['table' => 'fish_families', 'column' => 'id'],
+        'fish_process_type_id' => ['table' => 'fish_process_types', 'column' => 'id'],
+        'package_type_id' => ['table' => 'package_types', 'column' => 'id'],
+        'target_package_type_id' => ['table' => 'package_types', 'column' => 'id'],
+        'custom_chart_id' => ['table' => 'custom_charts', 'column' => 'id'],
+        'fiscal_year_closing_id' => ['table' => 'fiscal_year_closings', 'column' => 'id'],
+        'client_fiscal_year_closing_id' => ['table' => 'client_fiscal_year_closings', 'column' => 'id'],
+        'role_id' => ['table' => 'roles', 'column' => 'id'],
+        'created_by' => ['table' => 'users', 'column' => 'id'],
+        'approved_by' => ['table' => 'users', 'column' => 'id'],
+        'generated_by' => ['table' => 'users', 'column' => 'id'],
+    ];
+
+    /**
      * Columns that must never be returned in SELECT queries or ModelChanged payloads.
      */
     private const SENSITIVE_COLUMNS = [
@@ -551,7 +616,7 @@ class AiDatabaseService
         ],
         'record_issues' => [
             'model' => 'RecordIssue',
-            'permission_module' => null,
+            'permission_module' => 'charges',
             'ai_keys' => ['RecordIssue'],
             'json_columns' => [],
             'summary_columns' => ['id', 'record_type', 'record_id', 'bon_reference', 'status', 'description'],
@@ -1111,15 +1176,24 @@ class AiDatabaseService
                     continue;
                 }
                 $type = $colInfo['data_type'] ?? 'varchar';
-                $shortType = match ($type) {
-                    'bigint', 'int', 'smallint', 'tinyint' => 'int',
-                    'decimal', 'double', 'float' => 'dec',
-                    'varchar', 'text', 'longtext', 'enum' => 'str',
-                    'timestamp', 'datetime' => 'dt',
-                    default => $type,
-                };
+                $enumValues = $colInfo['enum_values'] ?? null;
+                if (!empty($enumValues) && is_array($enumValues)) {
+                    $shortType = "enum('" . implode("','", $enumValues) . "')";
+                } else {
+                    $shortType = match ($type) {
+                        'bigint', 'int', 'smallint', 'tinyint' => 'int',
+                        'decimal', 'double', 'float' => 'dec',
+                        'varchar', 'text', 'longtext', 'enum' => 'str',
+                        'timestamp', 'datetime' => 'dt',
+                        default => $type,
+                    };
+                }
                 $tag = !empty($colInfo['is_primary']) ? '*' : (!empty($colInfo['key']) && $colInfo['key'] === 'MUL' ? '^' : '');
-                $colSummary[] = $compact ? "{$colName}{$tag}" : "{$colName}:{$shortType}{$tag}";
+                if ($compact && !empty($enumValues)) {
+                    $colSummary[] = "{$colName}:{$shortType}{$tag}";
+                } else {
+                    $colSummary[] = $compact ? "{$colName}{$tag}" : "{$colName}:{$shortType}{$tag}";
+                }
             }
 
             $softFlag = isset($meta['columns']['deleted_at']) ? '[SD]' : '';
@@ -1150,33 +1224,183 @@ class AiDatabaseService
     }
 
     /**
-     * Return a focused schema subset for specific tables (plus core relationships) when prompt budget is tight.
+     * Return all non-blocked writeable table names so CRUD intent classification
+     * can still recognize target tables even when a user lacks CRUD permissions.
+     *
+     * @return array<int, string>
      */
-    public function getSchemaForTables(array $tableNames): string
+    public function allWriteableTablesForClassification(): array
+    {
+        return array_values(array_unique(array_merge(
+            array_keys(self::TABLE_REGISTRY),
+            self::SUPER_ADMIN_ONLY_TABLES
+        )));
+    }
+
+    /**
+     * Return a focused schema subset with exact enum(...) values, required markers,
+     * column comments, unique indexes, and real active FK ID samples for CRUD generation.
+     */
+    public function getSchemaForTables(array $tableNames, bool $includeValidFkSamples = true): string
     {
         $schema = $this->getSchemaMetadata();
         $tables = $schema['tables'] ?? [];
         $relationships = $schema['relationships'] ?? $this->getEloquentRelationshipsMap();
-        $lines = ['=== FOCUSED SCHEMA ==='];
+        $lines = ['=== FOCUSED SCHEMA (exact enum values, *=required on insert) ==='];
+        $renderedTables = [];
 
         foreach ($tableNames as $t) {
             if (!isset($tables[$t]) || in_array($t, self::BLOCKED_TABLES, true)) {
                 continue;
             }
+            $renderedTables[] = $t;
             $cols = [];
             foreach ($tables[$t]['columns'] as $colName => $colInfo) {
                 if (in_array($colName, self::SENSITIVE_COLUMNS, true)) {
                     continue;
                 }
-                $cols[] = "{$colName}:{$colInfo['data_type']}";
+                $enumValues = $colInfo['enum_values'] ?? null;
+                if (!empty($enumValues) && is_array($enumValues)) {
+                    $typeLabel = "enum('" . implode("','", $enumValues) . "')";
+                } else {
+                    $typeLabel = (string) ($colInfo['column_type'] ?: ($colInfo['data_type'] ?? 'varchar'));
+                }
+                $isReq = ($colInfo['nullable'] === false)
+                    && ($colInfo['default'] === null)
+                    && empty($colInfo['auto_increment'])
+                    && empty($colInfo['is_primary'])
+                    && !in_array($colName, ['created_at', 'updated_at', 'deleted_at'], true);
+                $reqMark = $isReq ? '*' : '';
+
+                $comment = trim(preg_replace('/\s+/', ' ', (string) ($colInfo['comment'] ?? '')));
+                $commentHint = ($comment !== '' && (!empty($enumValues) || str_contains(strtolower($comment), 'q1')))
+                    ? ' [' . mb_substr($comment, 0, 100, 'UTF-8') . ']'
+                    : '';
+
+                $cols[] = "{$colName}:{$typeLabel}{$reqMark}{$commentHint}";
             }
-            $lines[] = "- {$t}: " . implode(', ', $cols);
-            if (!empty($relationships[$t]['belongs_to'])) {
-                $lines[] = '  FKs: ' . implode(', ', $relationships[$t]['belongs_to']);
+
+            $softFlag = isset($tables[$t]['columns']['deleted_at']) ? '[SD]' : '';
+            $lines[] = "- {$t}{$softFlag}: " . implode(', ', $cols);
+
+            $fkDescriptions = $relationships[$t]['belongs_to'] ?? [];
+            if (empty($fkDescriptions) && !empty($tables[$t]['foreign_keys'])) {
+                $fkDescriptions = array_map(
+                    fn ($fk) => "{$fk['column']} -> {$fk['referenced_table']}.{$fk['referenced_column']}",
+                    $tables[$t]['foreign_keys']
+                );
+            }
+            if (!empty($fkDescriptions)) {
+                $lines[] = '  FKs: ' . implode(', ', $fkDescriptions);
+            }
+
+            if (!empty($tables[$t]['unique_indexes'])) {
+                $uniqParts = [];
+                foreach ($tables[$t]['unique_indexes'] as $idxCols) {
+                    $uniqParts[] = '(' . implode(',', $idxCols) . ')';
+                }
+                $lines[] = '  Unique: ' . implode(', ', $uniqParts);
+            }
+
+            if ($t === 'fortnight_activities') {
+                $lines[] = "  Rules: fortnight_period MUST be 'Q1' (day 1-15) or 'Q2' (day 16-end); set workforce_id + section_id and/or corporal_id.";
+            }
+        }
+
+        if ($includeValidFkSamples && !empty($renderedTables)) {
+            $fkSampleLines = $this->getValidFkSamplesForTables($renderedTables, $tables);
+            if (!empty($fkSampleLines)) {
+                $lines[] = '--- Valid FK IDs (use ONLY existing active IDs, never invent missing IDs) ---';
+                foreach ($fkSampleLines as $sampleLine) {
+                    $lines[] = $sampleLine;
+                }
             }
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * Explicit alias returning enriched schema + valid FK lookup samples for AI CRUD proposals.
+     */
+    public function getCrudSchemaContext(array $tableNames): string
+    {
+        return $this->getSchemaForTables($tableNames, true);
+    }
+
+    /**
+     * Sample active parent IDs and display labels for foreign-key columns present on $tableNames.
+     *
+     * @return array<int, string>
+     */
+    private function getValidFkSamplesForTables(array $tableNames, array $schemaTables): array
+    {
+        $targetTables = [];
+        foreach ($tableNames as $t) {
+            if (!isset($schemaTables[$t]['columns'])) {
+                continue;
+            }
+            foreach ($schemaTables[$t]['foreign_keys'] ?? [] as $fk) {
+                $ref = (string) ($fk['referenced_table'] ?? '');
+                if ($ref !== '' && !in_array($ref, self::BLOCKED_TABLES, true) && !in_array($ref, self::SUPER_ADMIN_ONLY_TABLES, true)) {
+                    $targetTables[$ref] = true;
+                }
+            }
+            foreach (array_keys($schemaTables[$t]['columns']) as $colName) {
+                if (isset(self::LOGICAL_FOREIGN_KEYS[$colName])) {
+                    $ref = self::LOGICAL_FOREIGN_KEYS[$colName]['table'];
+                    if (!in_array($ref, self::BLOCKED_TABLES, true) && !in_array($ref, self::SUPER_ADMIN_ONLY_TABLES, true)) {
+                        $targetTables[$ref] = true;
+                    }
+                }
+            }
+        }
+
+        $sampleLines = [];
+        foreach (array_slice(array_keys($targetTables), 0, 12) as $refTable) {
+            if (!isset($schemaTables[$refTable]['columns'])) {
+                continue;
+            }
+            $cols = $schemaTables[$refTable]['columns'];
+            if (!isset($cols['id'])) {
+                continue;
+            }
+            $labelCol = null;
+            foreach (['full_name', 'name', 'name_fr', 'name_en', 'invoice_number', 'transfer_number', 'registration_plate'] as $candidate) {
+                if (isset($cols[$candidate])) {
+                    $labelCol = $candidate;
+                    break;
+                }
+            }
+
+            try {
+                $q = DB::table($refTable);
+                if (isset($cols['deleted_at'])) {
+                    $q->whereNull('deleted_at');
+                }
+                $totalActive = (clone $q)->count();
+                if ($totalActive === 0) {
+                    $sampleLines[] = "- {$refTable}: (0 active rows)";
+                    continue;
+                }
+                $minId = (clone $q)->min('id');
+                $maxId = (clone $q)->max('id');
+                $selectCols = $labelCol ? ['id', $labelCol] : ['id'];
+                $rows = $q->select($selectCols)->orderBy('id', 'asc')->limit(12)->get();
+
+                $items = [];
+                foreach ($rows as $r) {
+                    $arr = (array) $r;
+                    $lbl = $labelCol && !empty($arr[$labelCol]) ? ':' . mb_substr((string) $arr[$labelCol], 0, 24, 'UTF-8') : '';
+                    $items[] = $arr['id'] . $lbl;
+                }
+                $sampleLines[] = "- {$refTable} (active={$totalActive}, id {$minId}..{$maxId}): [" . implode(', ', $items) . ']';
+            } catch (Throwable) {
+                // Skip lookup failure cleanly
+            }
+        }
+
+        return $sampleLines;
     }
 
     /**
@@ -1514,78 +1738,167 @@ class AiDatabaseService
     }
 
     /**
-     * Authorize a user for a CRUD operation on a specific table.
+     * Authorize a user for a CRUD operation on a specific table using strict Role RBAC + profile guards.
      *
-     * @return array{allowed: bool, reason: ?string}
+     * @return array{
+     *   allowed: bool,
+     *   reason: ?string,
+     *   reason_code: ?string,
+     *   required_permission: ?string,
+     *   role_name: ?string
+     * }
      */
     public function canUserExecuteCrud(User $user, string $table, string $operation): array
     {
+        $roleName = $user->role?->name ?? 'No Role';
+        $op = strtolower(trim($operation));
+
         if (!$user->is_active) {
-            return ['allowed' => false, 'reason' => 'User account is disabled.'];
+            return [
+                'allowed' => false,
+                'reason' => 'User account is disabled.',
+                'reason_code' => 'user_inactive',
+                'required_permission' => null,
+                'role_name' => $roleName,
+            ];
         }
 
         if (in_array($table, self::BLOCKED_TABLES, true)) {
-            return ['allowed' => false, 'reason' => "Table '{$table}' is protected and cannot be modified by AI."];
+            return [
+                'allowed' => false,
+                'reason' => "Table '{$table}' is protected and cannot be modified by AI.",
+                'reason_code' => 'table_blocked',
+                'required_permission' => null,
+                'role_name' => $roleName,
+            ];
         }
 
         if (in_array($table, self::SUPER_ADMIN_ONLY_TABLES, true) && !$user->isSuperAdmin()) {
-            return ['allowed' => false, 'reason' => "Table '{$table}' requires Super Admin privileges."];
+            $reqPerm = self::SUPER_ADMIN_REQUIRED_PERMISSIONS[$table] ?? 'super_admin';
+            return [
+                'allowed' => false,
+                'reason' => "Permission denied: table '{$table}' requires Super Admin privileges ('{$reqPerm}').",
+                'reason_code' => 'super_admin_required',
+                'required_permission' => $reqPerm,
+                'role_name' => $roleName,
+            ];
         }
 
         $config = $this->resolveTableConfig($table, $user);
         if (!$config) {
-            return ['allowed' => false, 'reason' => "Table '{$table}' is not whitelisted for direct AI CRUD."];
+            return [
+                'allowed' => false,
+                'reason' => "Table '{$table}' is not whitelisted for direct AI CRUD.",
+                'reason_code' => 'table_not_whitelisted',
+                'required_permission' => null,
+                'role_name' => $roleName,
+            ];
         }
 
         if ($user->isSuperAdmin()) {
-            return ['allowed' => true, 'reason' => null];
+            return [
+                'allowed' => true,
+                'reason' => null,
+                'reason_code' => null,
+                'required_permission' => null,
+                'role_name' => $roleName,
+            ];
         }
 
-        $aiCrudAction = match ($operation) {
-            'insert' => 'create',
-            'update' => 'update',
-            'delete' => 'delete',
-            default => $operation,
-        };
+        // 1. Strict Role RBAC check (mandatory even if legacy allowed_ai_crud has entries)
+        $permKey = $this->resolvePermissionKeyForTable($table, $config, $op);
+        if (!$user->role || ($permKey && !$user->hasPermission($permKey))) {
+            return [
+                'allowed' => false,
+                'reason' => "Permission denied: role '{$roleName}' does not have '{$permKey}' permission to {$op} in '{$table}'.",
+                'reason_code' => 'permission_denied',
+                'required_permission' => $permKey,
+                'role_name' => $roleName,
+            ];
+        }
 
-        // 1. Check User::allowed_ai_crud JSON flags
-        $aiCrudMap = is_array($user->allowed_ai_crud) ? $user->allowed_ai_crud : [];
-        $aiAllowed = false;
-        $candidateKeys = array_merge($config['ai_keys'] ?? [], [$config['model'], $table, '*']);
-        foreach ($candidateKeys as $key) {
-            if (isset($aiCrudMap[$key]) && is_array($aiCrudMap[$key]) && in_array($aiCrudAction, $aiCrudMap[$key], true)) {
-                $aiAllowed = true;
-                break;
+        // 2. Per-user allowed_ai_crud restriction override (null = governed directly by Role RBAC)
+        if (is_array($user->allowed_ai_crud)) {
+            $aiCrudMap = $user->allowed_ai_crud;
+            if ($aiCrudMap === []) {
+                return [
+                    'allowed' => false,
+                    'reason' => "User AI CRUD profile disables AI database writes on '{$config['model']}'.",
+                    'reason_code' => 'ai_crud_restricted',
+                    'required_permission' => $permKey,
+                    'role_name' => $roleName,
+                ];
+            }
+
+            $aiCrudAction = match ($op) {
+                'insert' => 'create',
+                'update' => 'update',
+                'delete' => 'delete',
+                default => $op,
+            };
+
+            $candidateKeys = array_merge($config['ai_keys'] ?? [], [$config['model'], $table, '*']);
+            foreach ($candidateKeys as $key) {
+                if (array_key_exists($key, $aiCrudMap) && is_array($aiCrudMap[$key])) {
+                    if (!in_array($aiCrudAction, $aiCrudMap[$key], true)) {
+                        return [
+                            'allowed' => false,
+                            'reason' => "User AI CRUD profile restricts '{$aiCrudAction}' on '{$config['model']}'.",
+                            'reason_code' => 'ai_crud_restricted',
+                            'required_permission' => $permKey,
+                            'role_name' => $roleName,
+                        ];
+                    }
+                    break;
+                }
             }
         }
 
-        if (!$aiAllowed) {
-            return ['allowed' => false, 'reason' => "User AI CRUD profile does not allow '{$aiCrudAction}' on '{$config['model']}'."];
+        return [
+            'allowed' => true,
+            'reason' => null,
+            'reason_code' => null,
+            'required_permission' => $permKey,
+            'role_name' => $roleName,
+        ];
+    }
+
+    private function resolvePermissionKeyForTable(string $table, array $config, string $operation): ?string
+    {
+        if (isset(self::SUPER_ADMIN_REQUIRED_PERMISSIONS[$table])) {
+            return self::SUPER_ADMIN_REQUIRED_PERMISSIONS[$table];
         }
 
-        // 2. Check Role RBAC module permission
-        $permKey = $config['permission_exact'] ?? null;
-        if (!$permKey && !empty($config['permission_module'])) {
+        if (!empty($config['permission_exact'])) {
+            return $config['permission_exact'];
+        }
+
+        if (!empty($config['permission_module'])) {
             $rbacSuffix = match ($operation) {
                 'insert' => 'create',
                 'update' => 'edit',
                 'delete' => 'delete',
                 default => 'view',
             };
-            $permKey = "{$config['permission_module']}.{$rbacSuffix}";
+            return "{$config['permission_module']}.{$rbacSuffix}";
         }
 
-        if ($permKey && !$user->hasPermission($permKey)) {
-            return ['allowed' => false, 'reason' => "Role permission '{$permKey}' is required for this operation."];
-        }
-
-        return ['allowed' => true, 'reason' => null];
+        return null;
     }
 
     /**
-     * Validate a proposed CRUD action before displaying confirmation or executing it.
+     * Validate a proposed CRUD action thoroughly (RBAC, column types, enums, FK targets,
+     * unique indexes, and table business rules) before displaying confirmation or executing it.
      *
-     * @return array{valid: bool, error: ?string, normalized: array}
+     * @return array{
+     *   valid: bool,
+     *   error: ?string,
+     *   reason_code?: ?string,
+     *   permission_denied?: bool,
+     *   required_permission?: ?string,
+     *   role_name?: ?string,
+     *   normalized: array
+     * }
      */
     public function validateCrudProposal(User $user, array $action): array
     {
@@ -1598,47 +1911,86 @@ class AiDatabaseService
         };
 
         if ($op === '') {
-            return ['valid' => false, 'error' => 'Unsupported CRUD action type. Expected insert, update, or delete.', 'normalized' => []];
+            return ['valid' => false, 'error' => 'Unsupported CRUD action type. Expected insert, update, or delete.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
 
         $table = $this->resolveTableName((string) ($action['table'] ?? $action['model'] ?? ''));
         if ($table === '' || !Schema::hasTable($table)) {
-            return ['valid' => false, 'error' => "Target table '{$table}' does not exist.", 'normalized' => []];
+            return ['valid' => false, 'error' => "Target table '{$table}' does not exist.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
 
         $auth = $this->canUserExecuteCrud($user, $table, $op);
         if (!$auth['allowed']) {
-            return ['valid' => false, 'error' => $auth['reason'], 'normalized' => []];
+            $fallbackCfg = $this->resolveTableConfig($table, $user)
+                ?? self::TABLE_REGISTRY[$table]
+                ?? ['model' => str_replace(' ', '', ucwords(str_replace('_', ' ', rtrim($table, 's'))))];
+
+            return [
+                'valid' => false,
+                'error' => $auth['reason'],
+                'reason_code' => $auth['reason_code'],
+                'permission_denied' => true,
+                'required_permission' => $auth['required_permission'],
+                'role_name' => $auth['role_name'],
+                'normalized' => [
+                    'action' => $op,
+                    'table' => $table,
+                    'config' => $fallbackCfg,
+                ],
+            ];
         }
 
-        $columns = $this->getTableColumns($table);
+        $schema = $this->getSchemaMetadata();
+        $schemaTables = $schema['tables'] ?? [];
+        $columns = $schemaTables[$table]['columns'] ?? [];
         if (empty($columns)) {
-            return ['valid' => false, 'error' => "Unable to inspect columns for table '{$table}'.", 'normalized' => []];
+            return ['valid' => false, 'error' => "Unable to inspect columns for table '{$table}'.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
 
         $config = $this->resolveTableConfig($table, $user);
+        $fkCache = [];
 
         if ($op === 'insert') {
             $records = $action['records'] ?? (isset($action['data']) && is_array($action['data']) ? [$action['data']] : []);
             if (!is_array($records) || empty($records)) {
-                return ['valid' => false, 'error' => 'Insert action requires at least one record in records or data.', 'normalized' => []];
+                return ['valid' => false, 'error' => 'Insert action requires at least one record in records or data.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
             }
 
             $sanitizedRecords = [];
             foreach ($records as $idx => $row) {
                 if (!is_array($row)) {
-                    return ['valid' => false, 'error' => "Record at index {$idx} must be an associative array.", 'normalized' => []];
+                    return ['valid' => false, 'error' => "Record at index {$idx} must be an associative array.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
                 }
-                $prepared = $this->prepareRowData($table, $columns, $config, $row, $user, true);
+                $prepared = $this->prepareRowData($table, $columns, $config, $row, $user, true, $schemaTables);
                 if (!$prepared['valid']) {
-                    return ['valid' => false, 'error' => "Record #{$idx}: {$prepared['error']}", 'normalized' => []];
+                    return ['valid' => false, 'error' => "Record #{$idx}: {$prepared['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
                 }
+
+                $fkCheck = $this->validateForeignKeysForRow($table, $prepared['data'], $schemaTables, $fkCache);
+                if (!$fkCheck['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx}: {$fkCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $uniqCheck = $this->validateUniqueConstraints($table, $prepared['data'], $schemaTables, null, $sanitizedRecords);
+                if (!$uniqCheck['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx}: {$uniqCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $bizCheck = $this->validateTableBusinessRules($table, 'insert', $prepared['data'], [], $schemaTables);
+                if (!$bizCheck['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx}: {$bizCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
                 $sanitizedRecords[] = $prepared['data'];
             }
 
             return [
                 'valid' => true,
                 'error' => null,
+                'reason_code' => null,
+                'permission_denied' => false,
+                'required_permission' => $auth['required_permission'],
+                'role_name' => $auth['role_name'],
                 'normalized' => [
                     'action' => 'insert',
                     'table' => $table,
@@ -1653,25 +2005,44 @@ class AiDatabaseService
         // UPDATE or DELETE require explicit WHERE conditions or id/ids
         $where = $this->extractWhereConditions($action, $columns);
         if (empty($where)) {
-            return ['valid' => false, 'error' => ucfirst($op) . ' requires an explicit non-empty where clause or id/ids filter.', 'normalized' => []];
+            return ['valid' => false, 'error' => ucfirst($op) . ' requires an explicit non-empty where clause or id/ids filter.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
 
         $updateData = [];
         if ($op === 'update') {
             $rawData = $action['data'] ?? ($action['values'] ?? []);
             if (!is_array($rawData) || empty($rawData)) {
-                return ['valid' => false, 'error' => 'Update action requires non-empty data fields.', 'normalized' => []];
+                return ['valid' => false, 'error' => 'Update action requires non-empty data fields.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
             }
-            $prepared = $this->prepareRowData($table, $columns, $config, $rawData, $user, false);
+            $prepared = $this->prepareRowData($table, $columns, $config, $rawData, $user, false, $schemaTables);
             if (!$prepared['valid']) {
-                return ['valid' => false, 'error' => $prepared['error'], 'normalized' => []];
+                return ['valid' => false, 'error' => $prepared['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
             }
             $updateData = $prepared['data'];
+
+            $fkCheck = $this->validateForeignKeysForRow($table, $updateData, $schemaTables, $fkCache);
+            if (!$fkCheck['valid']) {
+                return ['valid' => false, 'error' => $fkCheck['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+            }
+
+            $uniqCheck = $this->validateUniqueConstraints($table, $updateData, $schemaTables, $where, []);
+            if (!$uniqCheck['valid']) {
+                return ['valid' => false, 'error' => $uniqCheck['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+            }
+        }
+
+        $bizCheck = $this->validateTableBusinessRules($table, $op, $updateData, $where, $schemaTables);
+        if (!$bizCheck['valid']) {
+            return ['valid' => false, 'error' => $bizCheck['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
 
         return [
             'valid' => true,
             'error' => null,
+            'reason_code' => null,
+            'permission_denied' => false,
+            'required_permission' => $auth['required_permission'],
+            'role_name' => $auth['role_name'],
             'normalized' => [
                 'action' => $op,
                 'table' => $table,
@@ -1701,23 +2072,33 @@ class AiDatabaseService
      *   summary_fields: array<string, mixed>,
      *   title: string,
      *   message: string,
-     *   error?: string
+     *   error?: string,
+     *   reason_code?: ?string,
+     *   permission_denied?: bool,
+     *   required_permission?: ?string,
+     *   role_name?: ?string
      * }
      */
     public function executeCrudAction(User $user, array $action): array
     {
         $validation = $this->validateCrudProposal($user, $action);
         if (!$validation['valid']) {
+            $isDenied = (bool) ($validation['permission_denied'] ?? false);
             return [
                 'success' => false,
-                'action' => (string) ($action['action'] ?? $action['type'] ?? $action['operation'] ?? $action['intent'] ?? 'unknown'),
-                'table' => (string) ($action['table'] ?? ''),
+                'action' => (string) ($validation['normalized']['action'] ?? $action['action'] ?? $action['type'] ?? $action['operation'] ?? $action['intent'] ?? 'unknown'),
+                'table' => (string) ($validation['normalized']['table'] ?? $action['table'] ?? ''),
+                'model' => $validation['normalized']['config']['model'] ?? null,
                 'affected_count' => 0,
                 'record_id' => null,
                 'summary_fields' => [],
-                'title' => 'AI Action Rejected',
+                'title' => $isDenied ? 'Permission Denied' : 'AI Action Rejected',
                 'message' => $validation['error'] ?? 'Validation failed.',
                 'error' => $validation['error'] ?? 'Validation failed.',
+                'reason_code' => $validation['reason_code'] ?? 'validation_error',
+                'permission_denied' => $isDenied,
+                'required_permission' => $validation['required_permission'] ?? null,
+                'role_name' => $validation['role_name'] ?? ($user->role?->name ?? 'No Role'),
             ];
         }
 
@@ -1901,6 +2282,8 @@ class AiDatabaseService
                 'error' => $e->getMessage(),
             ]);
 
+            $friendly = $this->formatDatabaseExceptionMessage($e, $table);
+
             return [
                 'success' => false,
                 'action' => $op,
@@ -1910,8 +2293,10 @@ class AiDatabaseService
                 'record_id' => null,
                 'summary_fields' => [],
                 'title' => "{$modelName} {$op} failed",
-                'message' => $e->getMessage(),
-                'error' => $e->getMessage(),
+                'message' => $friendly,
+                'error' => $friendly,
+                'reason_code' => 'database_error',
+                'permission_denied' => false,
             ];
         }
     }
@@ -2103,7 +2488,8 @@ class AiDatabaseService
         array $config,
         array $rawRow,
         User $user,
-        bool $isInsert
+        bool $isInsert,
+        array $schemaTables = []
     ): array {
         $clean = [];
         $jsonCols = $config['json_columns'] ?? [];
@@ -2122,17 +2508,23 @@ class AiDatabaseService
                 $val = Hash::make($val);
             }
 
+            $colMeta = $columns[$col];
+
+            // Normalize JSON / array fields before scalar type validation
             if (is_array($val) || in_array($col, $jsonCols, true)) {
                 if (is_array($val)) {
                     $val = json_encode($val, JSON_UNESCAPED_UNICODE);
                 } elseif (is_string($val) && $val !== '' && !str_starts_with(trim($val), '[') && !str_starts_with(trim($val), '{')) {
-                    // Wrap scalar string into JSON array when column expects array (e.g. tracking numbers)
                     if (str_contains($col, 'tracking_number') || str_contains($col, '_ids')) {
                         $val = json_encode([$val], JSON_UNESCAPED_UNICODE);
                     }
                 }
-            } elseif (is_bool($val)) {
-                $val = $val ? 1 : 0;
+            } else {
+                $normalized = $this->normalizeAndValidateColumnValue($table, $col, $val, $colMeta);
+                if (!$normalized['valid']) {
+                    return ['valid' => false, 'error' => $normalized['error'], 'data' => []];
+                }
+                $val = $normalized['value'];
             }
 
             $clean[$col] = $val;
@@ -2150,6 +2542,12 @@ class AiDatabaseService
             }
             if (isset($columns['updated_at']) && !array_key_exists('updated_at', $clean)) {
                 $clean['updated_at'] = $now;
+            }
+
+            // Auto-derive fortnight_activities.fortnight_period from date (days 1-15 => Q1, 16-end => Q2) when omitted
+            if ($table === 'fortnight_activities' && (!array_key_exists('fortnight_period', $clean) || $clean['fortnight_period'] === null || $clean['fortnight_period'] === '') && !empty($clean['date'])) {
+                $day = (int) date('j', strtotime((string) $clean['date']));
+                $clean['fortnight_period'] = $day <= 15 ? 'Q1' : 'Q2';
             }
 
             // Verify non-nullable columns without defaults are supplied
@@ -2172,6 +2570,438 @@ class AiDatabaseService
         }
 
         return ['valid' => true, 'error' => null, 'data' => $clean];
+    }
+
+    /**
+     * Validate and normalize a single column value against live schema metadata
+     * (ENUM literals + aliases, booleans, ints/unsigned, decimals, dates/datetimes, varchar length, NOT NULL).
+     *
+     * @return array{valid: bool, value: mixed, error: ?string}
+     */
+    private function normalizeAndValidateColumnValue(string $table, string $col, mixed $val, array $colMeta): array
+    {
+        $nullable = (bool) ($colMeta['nullable'] ?? true);
+        $dataType = strtolower((string) ($colMeta['data_type'] ?? 'varchar'));
+        $columnType = strtolower((string) ($colMeta['column_type'] ?? $dataType));
+        $enumValues = $colMeta['enum_values'] ?? null;
+        $maxLength = $colMeta['max_length'] ?? null;
+        $isUnsigned = (bool) ($colMeta['unsigned'] ?? false) || str_ends_with($col, '_id');
+
+        if ($val === null || (is_string($val) && trim($val) === '' && !in_array($dataType, ['varchar', 'char', 'text', 'longtext', 'mediumtext'], true))) {
+            if (!$nullable) {
+                return ['valid' => false, 'value' => null, 'error' => "Column '{$table}.{$col}' cannot be null or empty."];
+            }
+            return ['valid' => true, 'value' => null, 'error' => null];
+        }
+
+        if (!empty($enumValues) && is_array($enumValues)) {
+            return $this->normalizeEnumValue($table, $col, $val, $enumValues);
+        }
+
+        $isBoolean = $dataType === 'boolean'
+            || $dataType === 'bool'
+            || str_starts_with($columnType, 'tinyint(1)')
+            || preg_match('/^(is|has|can|enable|allow)_/', $col);
+
+        if ($isBoolean) {
+            if (is_bool($val)) {
+                return ['valid' => true, 'value' => $val ? 1 : 0, 'error' => null];
+            }
+            if (is_int($val) && ($val === 0 || $val === 1)) {
+                return ['valid' => true, 'value' => $val, 'error' => null];
+            }
+            $boolStr = strtolower(trim((string) $val));
+            if (in_array($boolStr, ['1', 'true', 'yes', 'oui', 'si'], true)) {
+                return ['valid' => true, 'value' => 1, 'error' => null];
+            }
+            if (in_array($boolStr, ['0', 'false', 'no', 'non'], true)) {
+                return ['valid' => true, 'value' => 0, 'error' => null];
+            }
+            return ['valid' => false, 'value' => $val, 'error' => "Invalid boolean value '" . (string) $val . "' for '{$table}.{$col}'."];
+        }
+
+        if (in_array($dataType, ['bigint', 'int', 'integer', 'mediumint', 'smallint', 'tinyint'], true)) {
+            if (is_bool($val) || is_array($val) || !is_numeric($val) || (string) (int) $val !== trim((string) $val) && (float) $val != (int) $val) {
+                return ['valid' => false, 'value' => $val, 'error' => "Column '{$table}.{$col}' expects an integer; got '" . (is_scalar($val) ? (string) $val : gettype($val)) . "'."];
+            }
+            $intVal = (int) $val;
+            if ($isUnsigned && $intVal < 0) {
+                return ['valid' => false, 'value' => $val, 'error' => "Column '{$table}.{$col}' must be >= 0 (got {$intVal})."];
+            }
+            return ['valid' => true, 'value' => $intVal, 'error' => null];
+        }
+
+        if (in_array($dataType, ['decimal', 'numeric', 'float', 'double', 'real'], true)) {
+            if (is_bool($val) || is_array($val) || !is_numeric($val)) {
+                return ['valid' => false, 'value' => $val, 'error' => "Column '{$table}.{$col}' expects a numeric value; got '" . (is_scalar($val) ? (string) $val : gettype($val)) . "'."];
+            }
+            $floatVal = (float) $val;
+            if ($isUnsigned && $floatVal < 0) {
+                return ['valid' => false, 'value' => $val, 'error' => "Column '{$table}.{$col}' must be >= 0 (got {$floatVal})."];
+            }
+            if (!empty($colMeta['numeric_precision']) && isset($colMeta['numeric_scale'])) {
+                $intDigits = max(1, (int) $colMeta['numeric_precision'] - (int) $colMeta['numeric_scale']);
+                $maxAbs = pow(10, $intDigits);
+                if (abs($floatVal) >= $maxAbs) {
+                    return ['valid' => false, 'value' => $val, 'error' => "Numeric value {$floatVal} exceeds precision {$colMeta['numeric_precision']},{$colMeta['numeric_scale']} for '{$table}.{$col}'."];
+                }
+            }
+            return ['valid' => true, 'value' => $floatVal, 'error' => null];
+        }
+
+        if (in_array($dataType, ['date', 'datetime', 'timestamp'], true)) {
+            if (!is_string($val) && !is_numeric($val)) {
+                return ['valid' => false, 'value' => $val, 'error' => "Invalid date value for '{$table}.{$col}'."];
+            }
+            $rawDate = trim((string) $val);
+            if ($rawDate === '' || preg_match('/^\d+$/', $rawDate)) {
+                return ['valid' => false, 'value' => $val, 'error' => "Invalid date string '{$rawDate}' for '{$table}.{$col}' (expected YYYY-MM-DD)."];
+            }
+            try {
+                $parsed = Carbon::parse($rawDate);
+                $formatted = $dataType === 'date' ? $parsed->format('Y-m-d') : $parsed->format('Y-m-d H:i:s');
+                return ['valid' => true, 'value' => $formatted, 'error' => null];
+            } catch (Throwable) {
+                return ['valid' => false, 'value' => $val, 'error' => "Unparseable date '{$rawDate}' for '{$table}.{$col}'."];
+            }
+        }
+
+        if (is_scalar($val)) {
+            $strVal = (string) $val;
+            if ($maxLength !== null && $maxLength > 0 && mb_strlen($strVal, 'UTF-8') > $maxLength) {
+                return ['valid' => false, 'value' => $val, 'error' => "Value for '{$table}.{$col}' exceeds max length of {$maxLength} characters."];
+            }
+            return ['valid' => true, 'value' => $strVal, 'error' => null];
+        }
+
+        return ['valid' => false, 'value' => $val, 'error' => "Unsupported value type for '{$table}.{$col}'."];
+    }
+
+    /**
+     * Match ENUM literals case-insensitively plus universal/domain aliases, failing clearly otherwise.
+     *
+     * @return array{valid: bool, value: mixed, error: ?string}
+     */
+    private function normalizeEnumValue(string $table, string $col, mixed $val, array $enumValues): array
+    {
+        if (!is_scalar($val)) {
+            return ['valid' => false, 'value' => $val, 'error' => "Invalid non-scalar enum value for '{$table}.{$col}'."];
+        }
+
+        $raw = trim((string) $val);
+        foreach ($enumValues as $allowed) {
+            if (strcasecmp($allowed, $raw) === 0) {
+                return ['valid' => true, 'value' => $allowed, 'error' => null];
+            }
+        }
+
+        $key = strtolower(strtr($raw, [
+            'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e',
+            'à' => 'a', 'â' => 'a', 'î' => 'i', 'ô' => 'o', 'û' => 'u', 'ç' => 'c',
+        ]));
+
+        $aliasSets = [
+            'fortnight_period' => [
+                'Q1' => ['first', '1st', 'premiere', 'premier', '1ere', 'q1', 'p1', '1', 'first_half', 'first half', 'first fortnight', '1st fortnight', 'quinzaine 1', '1ere quinzaine', 'premiere quinzaine'],
+                'Q2' => ['second', '2nd', 'deuxieme', '2eme', 'q2', 'p2', '2', 'second_half', 'second half', 'second fortnight', '2nd fortnight', 'quinzaine 2', '2eme quinzaine', 'deuxieme quinzaine'],
+            ],
+            'sex' => [
+                'male' => ['m', 'man', 'homme', 'hombre', 'masculin', 'h'],
+                'female' => ['f', 'woman', 'femme', 'mujer', 'feminin'],
+            ],
+            'payment_type' => [
+                'cash' => ['espece', 'especes', 'liquide', 'efectivo'],
+                'check' => ['cheque', 'chèque'],
+                'bank_transfer' => ['virement', 'transfer', 'wire', 'transferencia'],
+                'bill_of_exchange' => ['effet', 'lcn', 'traite', 'lettre de change'],
+                'offset' => ['compensation', 'avoir'],
+            ],
+            'type_invoice' => [
+                'local' => ['national', 'domestic', 'maroc', 'morocco'],
+                'export' => ['international', 'foreign', 'etranger'],
+            ],
+        ];
+
+        $colAliases = $aliasSets[$col] ?? [];
+        foreach ($colAliases as $canonical => $aliases) {
+            if (in_array($canonical, $enumValues, true) && in_array($key, $aliases, true)) {
+                return ['valid' => true, 'value' => $canonical, 'error' => null];
+            }
+        }
+
+        return [
+            'valid' => false,
+            'value' => $val,
+            'error' => "Invalid value '{$raw}' for column '{$table}.{$col}'. Allowed values: ['" . implode("', '", $enumValues) . "'].",
+        ];
+    }
+
+    /**
+     * Verify every non-null FK / logical *_id column references an active non-deleted parent record.
+     *
+     * @return array{valid: bool, error: ?string}
+     */
+    private function validateForeignKeysForRow(string $table, array $rowData, array $schemaTables, array &$fkCache): array
+    {
+        $fkMap = [];
+        foreach ($schemaTables[$table]['foreign_keys'] ?? [] as $fk) {
+            $fkMap[$fk['column']] = [
+                'table' => $fk['referenced_table'],
+                'column' => $fk['referenced_column'] ?: 'id',
+            ];
+        }
+        foreach ($rowData as $col => $unused) {
+            if (!isset($fkMap[$col]) && isset(self::LOGICAL_FOREIGN_KEYS[$col])) {
+                $fkMap[$col] = self::LOGICAL_FOREIGN_KEYS[$col];
+            }
+        }
+
+        foreach ($rowData as $col => $val) {
+            if ($val === null || !isset($fkMap[$col])) {
+                continue;
+            }
+            $refTable = $fkMap[$col]['table'];
+            $refCol = $fkMap[$col]['column'];
+            if (!isset($schemaTables[$refTable])) {
+                continue;
+            }
+
+            $cacheKey = "{$refTable}.{$refCol}:{$val}";
+            if (!array_key_exists($cacheKey, $fkCache)) {
+                $query = DB::table($refTable)->where($refCol, $val);
+                if (isset($schemaTables[$refTable]['columns']['deleted_at'])) {
+                    $query->whereNull('deleted_at');
+                }
+                $fkCache[$cacheKey] = $query->exists();
+            }
+
+            if (!$fkCache[$cacheKey]) {
+                return [
+                    'valid' => false,
+                    'error' => "Foreign key reference not found: {$table}.{$col} = {$val} does not exist (or was deleted) in '{$refTable}'.",
+                ];
+            }
+        }
+
+        return ['valid' => true, 'error' => null];
+    }
+
+    /**
+     * Pre-check single and composite unique indexes against existing rows and earlier rows in the same batch.
+     *
+     * @return array{valid: bool, error: ?string}
+     */
+    private function validateUniqueConstraints(
+        string $table,
+        array $rowData,
+        array $schemaTables,
+        ?array $updateWhere = null,
+        array $priorBatchRows = []
+    ): array {
+        $uniqueIndexes = $schemaTables[$table]['unique_indexes'] ?? [];
+        if (empty($uniqueIndexes)) {
+            return ['valid' => true, 'error' => null];
+        }
+
+        $excludeIds = [];
+        if (!empty($updateWhere)) {
+            $hasSoft = isset($schemaTables[$table]['columns']['deleted_at']);
+            $excludeIds = $this->buildWhereQuery($table, $updateWhere, $hasSoft)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        foreach ($uniqueIndexes as $indexName => $indexCols) {
+            $values = [];
+            $allPresentAndNonNull = true;
+            foreach ($indexCols as $idxCol) {
+                if (!array_key_exists($idxCol, $rowData) || $rowData[$idxCol] === null) {
+                    $allPresentAndNonNull = false;
+                    break;
+                }
+                $values[$idxCol] = $rowData[$idxCol];
+            }
+
+            if (!$allPresentAndNonNull || empty($values)) {
+                continue;
+            }
+
+            // Intra-batch duplicate check
+            foreach ($priorBatchRows as $batchIdx => $prior) {
+                $same = true;
+                foreach ($values as $c => $v) {
+                    if (!array_key_exists($c, $prior) || (string) $prior[$c] !== (string) $v) {
+                        $same = false;
+                        break;
+                    }
+                }
+                if ($same) {
+                    $pairs = implode(', ', array_map(fn ($k, $v) => "{$k}='{$v}'", array_keys($values), $values));
+                    return ['valid' => false, 'error' => "Duplicate value in batch for unique constraint ({$pairs}) on '{$table}'."];
+                }
+            }
+
+            $q = DB::table($table);
+            foreach ($values as $c => $v) {
+                $q->where($c, $v);
+            }
+            if (!empty($excludeIds)) {
+                $q->whereNotIn('id', $excludeIds);
+            }
+
+            if ($q->exists()) {
+                $pairs = implode(', ', array_map(fn ($k, $v) => "{$k}='{$v}'", array_keys($values), $values));
+                return ['valid' => false, 'error' => "Duplicate entry: record with {$pairs} already exists in '{$table}'."];
+            }
+        }
+
+        return ['valid' => true, 'error' => null];
+    }
+
+    /**
+     * Validate table-specific business invariants (e.g., fortnight_activities period alignment & paid lock).
+     *
+     * @return array{valid: bool, error: ?string}
+     */
+    private function validateTableBusinessRules(
+        string $table,
+        string $operation,
+        array $rowData,
+        array $where,
+        array $schemaTables
+    ): array {
+        if ($table !== 'fortnight_activities') {
+            return ['valid' => true, 'error' => null];
+        }
+
+        $hasSoft = isset($schemaTables[$table]['columns']['deleted_at']);
+
+        if ($operation === 'insert') {
+            if (empty($rowData['section_id']) && empty($rowData['corporal_id'])) {
+                return ['valid' => false, 'error' => "fortnight_activities requires at least one of 'section_id' or 'corporal_id'."];
+            }
+
+            $dateStr = (string) ($rowData['date'] ?? '');
+            $period = (string) ($rowData['fortnight_period'] ?? '');
+            $day = (int) date('j', strtotime($dateStr));
+            $expectedPeriod = $day <= 15 ? 'Q1' : 'Q2';
+            if ($period !== '' && $period !== $expectedPeriod) {
+                return [
+                    'valid' => false,
+                    'error' => "fortnight_period '{$period}' conflicts with date '{$dateStr}' (days 1-15 must be Q1, days 16-end must be Q2).",
+                ];
+            }
+
+            $wfId = (int) ($rowData['workforce_id'] ?? 0);
+            $year = (int) date('Y', strtotime($dateStr));
+            $month = (int) date('n', strtotime($dateStr));
+            if ($this->isFortnightPeriodPaid($wfId, $year, $month, $expectedPeriod, $schemaTables)) {
+                return [
+                    'valid' => false,
+                    'error' => "Cannot insert fortnight activity: payment for workforce #{$wfId} ({$year}-" . str_pad((string) $month, 2, '0', STR_PAD_LEFT) . " {$expectedPeriod}) is already marked as paid.",
+                ];
+            }
+
+            return ['valid' => true, 'error' => null];
+        }
+
+        // UPDATE or DELETE on fortnight_activities
+        $existingRows = $this->buildWhereQuery($table, $where, $hasSoft)->get();
+        foreach ($existingRows as $existing) {
+            $oldDate = (string) $existing->date;
+            $oldDay = (int) date('j', strtotime($oldDate));
+            $oldPeriod = (string) ($existing->fortnight_period ?: ($oldDay <= 15 ? 'Q1' : 'Q2'));
+            $oldWfId = (int) $existing->workforce_id;
+            $oldYear = (int) date('Y', strtotime($oldDate));
+            $oldMonth = (int) date('n', strtotime($oldDate));
+
+            if ($this->isFortnightPeriodPaid($oldWfId, $oldYear, $oldMonth, $oldPeriod, $schemaTables)) {
+                return [
+                    'valid' => false,
+                    'error' => "Cannot {$operation} fortnight activity #{$existing->id}: payment for workforce #{$oldWfId} ({$oldYear}-" . str_pad((string) $oldMonth, 2, '0', STR_PAD_LEFT) . " {$oldPeriod}) is already paid.",
+                ];
+            }
+
+            if ($operation === 'update') {
+                $effSection = array_key_exists('section_id', $rowData) ? $rowData['section_id'] : $existing->section_id;
+                $effCorporal = array_key_exists('corporal_id', $rowData) ? $rowData['corporal_id'] : $existing->corporal_id;
+                if (empty($effSection) && empty($effCorporal)) {
+                    return ['valid' => false, 'error' => "fortnight_activities requires at least one of 'section_id' or 'corporal_id'."];
+                }
+
+                $effDate = (string) ($rowData['date'] ?? $oldDate);
+                $effDay = (int) date('j', strtotime($effDate));
+                $expectedEffPeriod = $effDay <= 15 ? 'Q1' : 'Q2';
+                $effPeriod = (string) ($rowData['fortnight_period'] ?? (array_key_exists('date', $rowData) ? $expectedEffPeriod : $oldPeriod));
+                if ($effPeriod !== $expectedEffPeriod) {
+                    return [
+                        'valid' => false,
+                        'error' => "fortnight_period '{$effPeriod}' conflicts with date '{$effDate}' (days 1-15 must be Q1, days 16-end must be Q2).",
+                    ];
+                }
+
+                $effWfId = (int) ($rowData['workforce_id'] ?? $oldWfId);
+                $effYear = (int) date('Y', strtotime($effDate));
+                $effMonth = (int) date('n', strtotime($effDate));
+                if ($this->isFortnightPeriodPaid($effWfId, $effYear, $effMonth, $expectedEffPeriod, $schemaTables)) {
+                    return [
+                        'valid' => false,
+                        'error' => "Cannot move fortnight activity to paid period: workforce #{$effWfId} ({$effYear}-" . str_pad((string) $effMonth, 2, '0', STR_PAD_LEFT) . " {$expectedEffPeriod}) is already paid.",
+                    ];
+                }
+            }
+        }
+
+        return ['valid' => true, 'error' => null];
+    }
+
+    private function isFortnightPeriodPaid(int $workforceId, int $year, int $month, string $period, array $schemaTables): bool
+    {
+        if ($workforceId <= 0 || !isset($schemaTables['workforce_fortnight_payments'])) {
+            return false;
+        }
+
+        $q = DB::table('workforce_fortnight_payments')
+            ->where('workforce_id', $workforceId)
+            ->where('year', $year)
+            ->where('month', $month)
+            ->where('fortnight_period', $period)
+            ->where('is_paid', true);
+
+        if (isset($schemaTables['workforce_fortnight_payments']['columns']['deleted_at'])) {
+            $q->whereNull('deleted_at');
+        }
+
+        return $q->exists();
+    }
+
+    private function formatDatabaseExceptionMessage(Throwable $e, string $table): string
+    {
+        $raw = $e->getMessage();
+
+        if (str_contains($raw, '1265') || stripos($raw, 'Data truncated') !== false || stripos($raw, 'CHECK constraint failed') !== false) {
+            if (preg_match("/column\s+'([^']+)'|CHECK constraint failed:\s*([a-zA-Z0-9_]+)/i", $raw, $m)) {
+                $col = $m[1] ?: $m[2];
+                return "Invalid value for column '{$table}.{$col}' (enum or data format rejected by database).";
+            }
+            return "Invalid enum or column value rejected by database for table '{$table}'.";
+        }
+
+        if (str_contains($raw, '1452') || stripos($raw, 'FOREIGN KEY constraint failed') !== false) {
+            return "Invalid foreign key reference on '{$table}': referenced parent record does not exist.";
+        }
+
+        if (str_contains($raw, '1451') || stripos($raw, 'Cannot delete or update a parent row') !== false) {
+            return "Cannot delete or modify record in '{$table}' because other records depend on it.";
+        }
+
+        if (str_contains($raw, '1062') || stripos($raw, 'Duplicate entry') !== false || stripos($raw, 'UNIQUE constraint failed') !== false) {
+            return "Duplicate entry violates a unique constraint on '{$table}'.";
+        }
+
+        if (str_contains($raw, '1048') || stripos($raw, 'cannot be null') !== false || stripos($raw, 'NOT NULL constraint failed') !== false) {
+            return "Missing required non-null value for table '{$table}'.";
+        }
+
+        return $raw;
     }
 
     private function extractWhereConditions(array $action, array $columns): array
@@ -2298,6 +3128,12 @@ class AiDatabaseService
             . 'ORDER BY TABLE_NAME, COLUMN_NAME'
         );
 
+        $uniqueRows = DB::select(
+            "SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME FROM information_schema.STATISTICS "
+            . "WHERE TABLE_SCHEMA = DATABASE() AND NON_UNIQUE = 0 AND INDEX_NAME != 'PRIMARY' "
+            . 'ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX'
+        );
+
         $tableMetaRows = DB::select(
             'SELECT TABLE_NAME, TABLE_COMMENT, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME'
         );
@@ -2310,15 +3146,23 @@ class AiDatabaseService
                 'approx_rows' => (int) ($tm->TABLE_ROWS ?? 0),
                 'columns' => [],
                 'foreign_keys' => [],
+                'unique_indexes' => [],
             ];
         }
 
         foreach ($columns as $col) {
             $tName = $col->TABLE_NAME;
             if (!isset($tables[$tName])) {
-                $tables[$tName] = ['comment' => '', 'approx_rows' => 0, 'columns' => [], 'foreign_keys' => []];
+                $tables[$tName] = [
+                    'comment' => '',
+                    'approx_rows' => 0,
+                    'columns' => [],
+                    'foreign_keys' => [],
+                    'unique_indexes' => [],
+                ];
             }
-            $tables[$tName]['columns'][$col->COLUMN_NAME] = [
+            $parsedMeta = $this->parseColumnTypeMetadata((string) $col->COLUMN_TYPE, (string) $col->DATA_TYPE);
+            $tables[$tName]['columns'][$col->COLUMN_NAME] = array_merge([
                 'name' => $col->COLUMN_NAME,
                 'column_type' => $col->COLUMN_TYPE,
                 'data_type' => $col->DATA_TYPE,
@@ -2328,7 +3172,13 @@ class AiDatabaseService
                 'is_primary' => $col->COLUMN_KEY === 'PRI',
                 'auto_increment' => str_contains(strtolower((string) $col->EXTRA), 'auto_increment'),
                 'comment' => $col->COLUMN_COMMENT ?? '',
-            ];
+            ], $parsedMeta);
+        }
+
+        foreach ($uniqueRows as $u) {
+            if (isset($tables[$u->TABLE_NAME])) {
+                $tables[$u->TABLE_NAME]['unique_indexes'][$u->INDEX_NAME][] = $u->COLUMN_NAME;
+            }
         }
 
         $allForeignKeys = [];
@@ -2357,29 +3207,65 @@ class AiDatabaseService
 
     private function inspectSqliteSchema(): array
     {
-        $tableRows = DB::select("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+        $tableRows = DB::select("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
         $tables = [];
         $allForeignKeys = [];
 
         foreach ($tableRows as $tRow) {
             $tName = $tRow->name;
+            $createSql = (string) ($tRow->sql ?? '');
+
+            // Extract enum values compiled by Laravel SQLite grammar: check ("col" in ('Q1', 'Q2'))
+            $sqliteEnums = [];
+            if ($createSql !== '' && preg_match_all('/check\s*\(\s*["`\[]?([a-zA-Z0-9_]+)["`\]]?\s+in\s*\(([^)]+)\)\s*\)/i', $createSql, $matches, PREG_SET_ORDER)) {
+                foreach ($matches as $m) {
+                    if (preg_match_all("/'((?:[^']|'')*)'/", $m[2], $valMatches)) {
+                        $sqliteEnums[$m[1]] = array_map(fn ($v) => str_replace("''", "'", $v), $valMatches[1]);
+                    }
+                }
+            }
+
             $colRows = DB::select("PRAGMA table_info(\"{$tName}\")");
             $cols = [];
             foreach ($colRows as $c) {
                 $rawType = strtolower((string) ($c->type ?? 'text'));
                 $dataType = preg_replace('/\(.*\)/', '', $rawType);
                 $isPk = (int) ($c->pk ?? 0) > 0;
-                $cols[$c->name] = [
+                $overrideEnums = $sqliteEnums[$c->name] ?? null;
+                $parsedMeta = $this->parseColumnTypeMetadata($rawType, $overrideEnums ? 'enum' : $dataType, $overrideEnums);
+                $colTypeDisplay = $overrideEnums
+                    ? "enum('" . implode("','", $overrideEnums) . "')"
+                    : $rawType;
+
+                $cols[$c->name] = array_merge([
                     'name' => $c->name,
-                    'column_type' => $rawType,
-                    'data_type' => $dataType,
+                    'column_type' => $colTypeDisplay,
+                    'data_type' => $overrideEnums ? 'enum' : $dataType,
                     'nullable' => ((int) ($c->notnull ?? 0) === 0) && !$isPk,
                     'default' => $c->dflt_value,
                     'key' => $isPk ? 'PRI' : '',
                     'is_primary' => $isPk,
                     'auto_increment' => $isPk && str_contains($rawType, 'int'),
                     'comment' => '',
-                ];
+                ], $parsedMeta);
+            }
+
+            $uniqueIndexes = [];
+            $idxRows = DB::select("PRAGMA index_list(\"{$tName}\")");
+            foreach ($idxRows as $idx) {
+                if ((int) ($idx->unique ?? 0) === 1 && ($idx->origin ?? '') !== 'pk') {
+                    $idxName = (string) $idx->name;
+                    $idxInfo = DB::select("PRAGMA index_info(\"{$idxName}\")");
+                    $idxCols = [];
+                    foreach ($idxInfo as $infoCol) {
+                        if (!empty($infoCol->name)) {
+                            $idxCols[] = (string) $infoCol->name;
+                        }
+                    }
+                    if (!empty($idxCols)) {
+                        $uniqueIndexes[$idxName] = $idxCols;
+                    }
+                }
             }
 
             $fkRows = DB::select("PRAGMA foreign_key_list(\"{$tName}\")");
@@ -2401,6 +3287,7 @@ class AiDatabaseService
                 'approx_rows' => 0,
                 'columns' => $cols,
                 'foreign_keys' => $tableFks,
+                'unique_indexes' => $uniqueIndexes,
             ];
         }
 
@@ -2413,9 +3300,56 @@ class AiDatabaseService
         ];
     }
 
+    /**
+     * Parse structured constraints (enum values, max varchar length, unsigned, decimal precision/scale)
+     * from SQL COLUMN_TYPE or SQLite type definitions.
+     *
+     * @return array{
+     *   enum_values: ?array<int, string>,
+     *   max_length: ?int,
+     *   unsigned: bool,
+     *   numeric_precision: ?int,
+     *   numeric_scale: ?int
+     * }
+     */
+    private function parseColumnTypeMetadata(string $columnType, string $dataType, ?array $overrideEnums = null): array
+    {
+        $enumValues = $overrideEnums;
+        if ($enumValues === null && preg_match('/^enum\s*\((.*)\)$/i', trim($columnType), $m)) {
+            if (preg_match_all("/'((?:\\\\.|''|[^'])*)'/", $m[1], $valMatches)) {
+                $enumValues = array_map(
+                    fn ($v) => str_replace(["''", "\\'"], ["'", "'"], $v),
+                    $valMatches[1]
+                );
+            }
+        }
+
+        $maxLength = null;
+        if (in_array(strtolower($dataType), ['varchar', 'char'], true) && preg_match('/\((\d+)\)/', $columnType, $mLen)) {
+            $maxLength = (int) $mLen[1];
+        }
+
+        $precision = null;
+        $scale = null;
+        if (in_array(strtolower($dataType), ['decimal', 'numeric'], true) && preg_match('/\((\d+)\s*,\s*(\d+)\)/', $columnType, $mDec)) {
+            $precision = (int) $mDec[1];
+            $scale = (int) $mDec[2];
+        }
+
+        $unsigned = str_contains(strtolower($columnType), 'unsigned');
+
+        return [
+            'enum_values' => $enumValues,
+            'max_length' => $maxLength,
+            'unsigned' => $unsigned,
+            'numeric_precision' => $precision,
+            'numeric_scale' => $scale,
+        ];
+    }
+
     private function schemaCacheKey(): string
     {
-        return 'ai_assistant_db_schema_v1_' . DB::getDriverName() . '_' . md5((string) DB::getDatabaseName());
+        return 'ai_assistant_db_schema_v2_' . DB::getDriverName() . '_' . md5((string) DB::getDatabaseName());
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\ModelChanged;
 use App\Models\ChatConversation;
 use App\Models\ChatMessage;
 use App\Models\User;
@@ -11,6 +12,7 @@ use App\Services\LMStudioService;
 use App\Services\MoroccanTaxService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -194,23 +196,134 @@ class AIAssistantController extends Controller
                 'success' => false,
                 'title' => 'Invalid Action Payload',
                 'message' => 'A valid action payload with table/model and operation type is required.',
+                'error' => 'A valid action payload with table/model and operation type is required.',
+                'reason_code' => 'validation_error',
+                'permission_denied' => false,
             ], 422);
         }
 
-        $result = $this->aiDb->executeCrudAction($user, $actionPayload);
         $messageId = $request->input('message_id');
+        $msg = (is_numeric($messageId) && (int) $messageId > 0)
+            ? ChatMessage::forUser($user->id)->find((int) $messageId)
+            : null;
+        $locale = $this->resolveCrudLocale(
+            $request->input('locale') ?? ($msg?->metadata['locale'] ?? null),
+            $msg?->text ?? ($actionPayload['summary'] ?? '')
+        );
 
-        if ($messageId) {
-            $msg = ChatMessage::forUser($user->id)->find($messageId);
-            if ($msg) {
-                $meta = is_array($msg->metadata) ? $msg->metadata : [];
-                $existingAction = is_array($meta['action'] ?? null) ? $meta['action'] : $actionPayload;
-                $existingAction['status'] = $result['success'] ? 'executed' : 'failed';
-                $existingAction['execution_result'] = $result;
-                $meta['action'] = $existingAction;
-                $msg->metadata = $meta;
-                $msg->save();
+        $opRaw = strtolower(trim((string) ($actionPayload['action'] ?? $actionPayload['type'] ?? $actionPayload['operation'] ?? $actionPayload['intent'] ?? '')));
+        $op = match ($opRaw) {
+            'create', 'insert', 'add' => 'insert',
+            'update', 'edit', 'modify' => 'update',
+            'delete', 'remove', 'destroy' => 'delete',
+            default => '',
+        };
+        $rawTable = strtolower(trim((string) ($actionPayload['table'] ?? '')));
+        $writeableTables = $this->aiDb->allWriteableTablesForClassification();
+
+        $result = null;
+        if ($rawTable !== '' && $op !== '' && in_array($rawTable, $writeableTables, true)) {
+            $auth = $this->aiDb->canUserExecuteCrud($user, $rawTable, $op);
+            if (!$auth['allowed']) {
+                $deniedMsg = $this->buildLocalizedPermissionDeniedMessage(
+                    $locale,
+                    $op,
+                    $rawTable,
+                    (string) ($auth['role_name'] ?? ($user->role?->name ?? 'No Role')),
+                    $auth['required_permission'] ?? null,
+                    $auth['reason'] ?? null
+                );
+
+                $result = [
+                    'success' => false,
+                    'action' => $op,
+                    'table' => $rawTable,
+                    'model' => Str::studly(Str::singular($rawTable)),
+                    'affected_count' => 0,
+                    'record_id' => null,
+                    'summary_fields' => [],
+                    'title' => 'Permission Denied',
+                    'message' => $deniedMsg,
+                    'error' => $deniedMsg,
+                    'reason_code' => $auth['reason_code'] ?? 'permission_denied',
+                    'permission_denied' => true,
+                    'required_permission' => $auth['required_permission'] ?? null,
+                    'role_name' => $auth['role_name'] ?? ($user->role?->name ?? 'No Role'),
+                ];
             }
+        }
+
+        if ($result === null) {
+            $result = $this->aiDb->executeCrudAction($user, $actionPayload);
+        }
+
+        $isPermissionDenied = !$result['success'] && (
+            (bool) ($result['permission_denied'] ?? false)
+            || in_array((string) ($result['reason_code'] ?? ''), [
+                'permission_denied',
+                'user_inactive',
+                'table_blocked',
+                'super_admin_required',
+                'table_not_whitelisted',
+                'ai_crud_restricted',
+            ], true)
+        );
+
+        if ($isPermissionDenied && !empty($result['action']) && !empty($result['table']) && ($result['permission_denied'] ?? false)) {
+            $localized = $this->buildLocalizedPermissionDeniedMessage(
+                $locale,
+                (string) $result['action'],
+                (string) $result['table'],
+                (string) ($result['role_name'] ?? ($user->role?->name ?? 'No Role')),
+                $result['required_permission'] ?? null,
+                $result['error'] ?? $result['message'] ?? null
+            );
+            $result['permission_denied'] = true;
+            $result['message'] = $localized;
+            $result['error'] = $localized;
+        }
+
+        if ($msg) {
+            $meta = is_array($msg->metadata) ? $msg->metadata : [];
+            $existingAction = is_array($meta['action'] ?? null) ? $meta['action'] : $actionPayload;
+            $errText = $result['error'] ?? $result['message'] ?? null;
+
+            if ($result['success']) {
+                $existingAction['status'] = 'executed';
+                $existingAction['executed'] = true;
+                $existingAction['valid'] = true;
+                $existingAction['requires_confirmation'] = false;
+                $existingAction['permission_denied'] = false;
+                $existingAction['reason_code'] = null;
+                $existingAction['error'] = null;
+                $existingAction['validation_error'] = null;
+            } elseif ($isPermissionDenied) {
+                $existingAction['status'] = 'unauthorized';
+                $existingAction['executed'] = false;
+                $existingAction['valid'] = false;
+                $existingAction['requires_confirmation'] = false;
+                $existingAction['permission_denied'] = true;
+                $existingAction['reason_code'] = $result['reason_code'] ?? 'permission_denied';
+                $existingAction['required_permission'] = $result['required_permission'] ?? null;
+                $existingAction['role_name'] = $result['role_name'] ?? ($user->role?->name ?? 'No Role');
+                $existingAction['error'] = $errText;
+                $existingAction['validation_error'] = $errText;
+            } else {
+                $existingAction['status'] = 'failed';
+                $existingAction['executed'] = false;
+                $existingAction['permission_denied'] = false;
+                $existingAction['reason_code'] = $result['reason_code'] ?? 'validation_error';
+                $existingAction['error'] = $errText;
+                if (($result['reason_code'] ?? '') === 'validation_error') {
+                    $existingAction['valid'] = false;
+                    $existingAction['validation_error'] = $errText;
+                }
+            }
+
+            $existingAction['execution_result'] = $result;
+            $meta['action'] = $existingAction;
+            $msg->metadata = $meta;
+            $msg->save();
         }
 
         $snackbar = [
@@ -233,14 +346,7 @@ class AIAssistantController extends Controller
         ]);
 
         if (!$result['success']) {
-            $err = strtolower((string) ($result['error'] ?? $result['message'] ?? ''));
-            $isAuthErr = str_contains($err, 'permission')
-                || str_contains($err, 'privilege')
-                || str_contains($err, 'not allow')
-                || str_contains($err, 'disabled')
-                || str_contains($err, 'protected');
-
-            return response()->json($responseBody, $isAuthErr ? 403 : 422);
+            return response()->json($responseBody, $isPermissionDenied ? 403 : 422);
         }
 
         return response()->json($responseBody, 200);
@@ -463,18 +569,174 @@ class AIAssistantController extends Controller
 
     /**
      * DELETE /api/ai/messages/{id}
+     * Delete any message owned by the current user (user or agent), detach reply references,
+     * refresh conversation timestamp, broadcast ModelChanged, and return a Rule 5 Summary Snackbar.
      */
     public function deleteMessage(Request $request, int $id): JsonResponse
     {
-        $deleted = ChatMessage::forUser($request->user()->id)
-            ->where('id', $id)
-            ->delete();
+        /** @var User $user */
+        $user = $request->user();
 
-        if ($deleted) {
-            return response()->json(['message' => 'Message deleted']);
+        $res = $this->deleteMessagesCore($user, [$id], null, false);
+        if ($res === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Message not found',
+            ], 404);
         }
 
-        return response()->json(['message' => 'Message not found'], 404);
+        return response()->json([
+            'success' => true,
+            'message' => 'Message deleted',
+            'deleted_id' => $res['deleted_ids'][0],
+            'conversation_id' => $res['conversation_ids'][0] ?? null,
+            'affected_count' => 1,
+            'snackbar' => $res['snackbar'],
+        ]);
+    }
+
+    /**
+     * POST /api/ai/messages/bulk-delete and DELETE /api/ai/messages
+     * Bulk soft-delete multiple user/agent messages owned by the authenticated user.
+     */
+    public function bulkDeleteMessages(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $data = $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => 'integer|min:1',
+            'conversation_id' => 'nullable|string|max:64',
+        ]);
+
+        $res = $this->deleteMessagesCore(
+            $user,
+            $data['ids'],
+            !empty($data['conversation_id']) ? (string) $data['conversation_id'] : null,
+            true
+        );
+
+        if ($res === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No matching messages found',
+            ], 404);
+        }
+
+        $count = $res['affected_count'];
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$count} message(s) deleted",
+            'deleted_ids' => $res['deleted_ids'],
+            'affected_count' => $count,
+            'conversation_ids' => $res['conversation_ids'],
+            'snackbar' => $res['snackbar'],
+        ]);
+    }
+
+    /**
+     * Shared transactional soft-delete helper for single & bulk AI message deletion.
+     *
+     * @param array<int, int|string> $rawIds
+     * @return array{deleted_ids: array<int, int>, affected_count: int, conversation_ids: array<int, string>, snackbar: array<string, mixed>}|null
+     */
+    private function deleteMessagesCore(User $user, array $rawIds, ?string $conversationId, bool $isBulk): ?array
+    {
+        $uniqueIds = array_values(array_unique(array_filter(array_map('intval', $rawIds), fn (int $v) => $v > 0)));
+        if (empty($uniqueIds)) {
+            return null;
+        }
+
+        $query = ChatMessage::forUser($user->id)->whereIn('id', $uniqueIds);
+        if ($conversationId !== null && $conversationId !== '') {
+            $query->where('conversation_id', $conversationId);
+        }
+
+        $matched = $query->get(['id', 'conversation_id']);
+        if ($matched->isEmpty()) {
+            return null;
+        }
+
+        $deletedIds = $matched->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $touchedConvIds = $matched->pluck('conversation_id')->filter()->unique()->values()->all();
+
+        DB::transaction(function () use ($user, $deletedIds, $touchedConvIds): void {
+            ChatMessage::forUser($user->id)
+                ->whereIn('reply_to_id', $deletedIds)
+                ->update(['reply_to_id' => null]);
+
+            ChatMessage::forUser($user->id)
+                ->whereIn('id', $deletedIds)
+                ->delete();
+
+            foreach ($touchedConvIds as $convId) {
+                $conv = ChatConversation::forUser($user->id)->find($convId);
+                if (!$conv) {
+                    continue;
+                }
+                $latest = ChatMessage::where('conversation_id', $conv->id)->latest('created_at')->first();
+                $conv->last_message_at = $latest?->created_at ?? now();
+                $conv->save();
+            }
+        });
+
+        $affectedCount = count($deletedIds);
+        $summaryFields = [
+            ['label' => 'Operation', 'value' => $isBulk ? 'BULK DELETE' : 'DELETE'],
+            ['label' => 'Affected Rows', 'value' => $affectedCount],
+        ];
+
+        $snackbar = [
+            'show' => true,
+            'action' => 'delete',
+            'broadcast_action' => 'deleted',
+            'table' => 'chat_messages',
+            'model' => 'ChatMessage',
+            'record_id' => $deletedIds[0],
+            'record_ids' => $deletedIds,
+            'affected_count' => $affectedCount,
+            'title' => 'ChatMessage deleted',
+            'message' => "{$affectedCount} ChatMessage record(s) deleted in chat_messages.",
+            'summary_fields' => $summaryFields,
+        ];
+
+        $broadcastRecordData = [
+            'action' => $isBulk ? 'bulk_delete' : 'delete',
+            'table' => 'chat_messages',
+            'conversation_id' => $touchedConvIds[0] ?? null,
+            'message_ids' => $deletedIds,
+            'affected_count' => $affectedCount,
+            'summary_fields' => $summaryFields,
+            '_via_ai' => true,
+        ];
+        if ($isBulk) {
+            $broadcastRecordData['conversation_ids'] = $touchedConvIds;
+        } else {
+            $broadcastRecordData['message_id'] = $deletedIds[0];
+        }
+
+        try {
+            broadcast(new ModelChanged(
+                'ChatMessage',
+                'deleted',
+                $deletedIds[0],
+                $user->name,
+                $broadcastRecordData,
+                $user->id,
+                'ai_prompt.view'
+            ));
+        } catch (Throwable $e) {
+            Log::warning('[AIAssistantController] ModelChanged broadcast skipped on message delete: ' . $e->getMessage());
+        }
+
+        return [
+            'deleted_ids' => $deletedIds,
+            'affected_count' => $affectedCount,
+            'conversation_ids' => $touchedConvIds,
+            'snackbar' => $snackbar,
+        ];
     }
 
     /**
@@ -514,22 +776,27 @@ class AIAssistantController extends Controller
         $thinkingLevel = (string) ($validated['thinking_level'] ?? 'high');
         $theme = (string) ($validated['theme'] ?? 'dark');
         $locale = $this->detectLanguage($question, $validated['locale'] ?? null);
-        $replyToId = !empty($validated['reply_to_id']) ? (int) $validated['reply_to_id'] : null;
+        $isTemporary = (bool) ($validated['temporary'] ?? false);
+        $clientHistory = is_array($validated['history'] ?? null) ? $validated['history'] : [];
+        $rawReplyTo = $validated['reply_to_id'] ?? null;
+        $replyToId = (!$isTemporary && is_numeric($rawReplyTo) && (int) $rawReplyTo > 0) ? (int) $rawReplyTo : null;
         $autoExecute = (bool) ($validated['auto_execute'] ?? false);
 
         $this->lmStudio->setReasoningEffort($thinkingLevel);
 
-        // 1. Resolve or create ChatConversation
+        // 1. Resolve or create ChatConversation (skipped completely in temporary chat mode)
         $conversation = null;
-        if (!empty($validated['conversation_id'])) {
-            $conversation = ChatConversation::forUser($user->id)->find((string) $validated['conversation_id']);
-        }
-        if (!$conversation) {
-            $conversation = ChatConversation::create([
-                'user_id' => $user->id,
-                'title' => Str::limit(trim(preg_replace('/\s+/', ' ', $question)), 120, '...'),
-                'last_message_at' => now(),
-            ]);
+        if (!$isTemporary) {
+            if (!empty($validated['conversation_id'])) {
+                $conversation = ChatConversation::forUser($user->id)->find((string) $validated['conversation_id']);
+            }
+            if (!$conversation) {
+                $conversation = ChatConversation::create([
+                    'user_id' => $user->id,
+                    'title' => Str::limit(trim(preg_replace('/\s+/', ' ', $question)), 120, '...'),
+                    'last_message_at' => now(),
+                ]);
+            }
         }
 
         // 2. Normalize optional Excel payload (excel_data or excel_files)
@@ -539,22 +806,25 @@ class AIAssistantController extends Controller
         );
         $excelFilename = $excelPayload['filename'] ?? null;
 
-        // 3. Persist User Message
-        $userMsg = ChatMessage::create([
-            'user_id' => $user->id,
-            'conversation_id' => $conversation->id,
-            'role' => ChatMessage::ROLE_USER,
-            'text' => $question,
-            'reply_to_id' => $replyToId,
-            'file_name' => $excelFilename,
-            'metadata' => array_filter([
-                'theme' => $theme,
-                'locale' => $locale,
-                'excel_filename' => $excelFilename,
-                'excel_row_count' => $excelPayload['rowCount'] ?? null,
-            ], fn ($v) => $v !== null),
-        ]);
-        $conversation->touchLastMessage($question);
+        // 3. Persist User Message (skipped completely in temporary chat mode)
+        $userMsg = null;
+        if (!$isTemporary && $conversation !== null) {
+            $userMsg = ChatMessage::create([
+                'user_id' => $user->id,
+                'conversation_id' => $conversation->id,
+                'role' => ChatMessage::ROLE_USER,
+                'text' => $question,
+                'reply_to_id' => $replyToId,
+                'file_name' => $excelFilename,
+                'metadata' => array_filter([
+                    'theme' => $theme,
+                    'locale' => $locale,
+                    'excel_filename' => $excelFilename,
+                    'excel_row_count' => $excelPayload['rowCount'] ?? null,
+                ], fn ($v) => $v !== null),
+            ]);
+            $conversation->touchLastMessage($question);
+        }
 
         $fiscal = $this->taxService->getCompanyFiscalContext();
         $prelimVisualIntent = $this->classifyVisualIntent($question, [], $excelPayload, null);
@@ -562,9 +832,10 @@ class AIAssistantController extends Controller
         $prelimExpectChart = $prelimVisualIntent === 'prefer_chart' && $this->hasChartableData([], $excelPayload);
 
         $metaPayload = [
-            'conversation_id' => $conversation->id,
-            'conversation_title' => $conversation->title,
-            'user_message_id' => $userMsg->id,
+            'temporary' => $isTemporary,
+            'conversation_id' => $isTemporary ? null : $conversation?->id,
+            'conversation_title' => $isTemporary ? null : $conversation?->title,
+            'user_message_id' => $isTemporary ? null : $userMsg?->id,
             'model' => $model,
             'thinking_level' => $thinkingLevel,
             'locale' => $locale,
@@ -591,12 +862,12 @@ class AIAssistantController extends Controller
             $excelStatsSummary = $this->buildExcelContextSnippet($excelPayload);
         }
 
-        // 5. Inspect user CRUD authorization and detect explicit write intent
+        // 5. Inspect user CRUD authorization and detect explicit write intent (even when $allowedCrudMap is empty)
         $allowedCrudMap = $this->aiDb->getAllowedCrudTablesForUser($user);
         $canCrud = !empty($allowedCrudMap);
         $actionProposal = null;
 
-        if ($canCrud && $this->looksLikeCrudRequest($question)) {
+        if ($this->looksLikeCrudRequest($question)) {
             $emit('stage', [
                 'stage' => 'analyzing',
                 'label' => $this->stageLabel('analyzing', $locale),
@@ -607,11 +878,29 @@ class AIAssistantController extends Controller
                 $question,
                 $allowedCrudMap,
                 $model,
-                $autoExecute
+                $autoExecute,
+                $locale
             );
 
             if ($actionProposal !== null) {
                 $emit('action', $actionProposal);
+
+                if (!empty($actionProposal['permission_denied'])) {
+                    return $this->completeUnauthorizedCrudResponse(
+                        $user,
+                        $conversation,
+                        $userMsg,
+                        $actionProposal,
+                        $fiscal,
+                        $model,
+                        $thinkingLevel,
+                        $locale,
+                        $excelFilename,
+                        $streamMode,
+                        $emit,
+                        $isTemporary
+                    );
+                }
             }
         }
 
@@ -690,9 +979,9 @@ class AIAssistantController extends Controller
 
         $messages = $this->buildLmConversationMessages(
             $systemPrompt,
-            $conversation->id,
+            $conversation?->id,
             $user->id,
-            $userMsg->id,
+            $userMsg?->id,
             $question,
             $sqlQuery,
             $sqlRows,
@@ -701,7 +990,9 @@ class AIAssistantController extends Controller
             $excelStatsSummary,
             $actionProposal,
             $locale,
-            $sqlDatasets
+            $sqlDatasets,
+            $isTemporary,
+            $clientHistory
         );
 
         // Stream tokens live (and suppress raw fenced chart-spec / action-proposal blocks from answer stream)
@@ -789,15 +1080,18 @@ class AIAssistantController extends Controller
             $emit('chart', $chartSpec);
         }
 
-        if (($actionProposal === null || !($actionProposal['valid'] ?? false)) && $extractedAction !== null && $canCrud) {
-            $candidate = $this->validateOrExecuteAction($user, $extractedAction, $autoExecute);
+        if (($actionProposal === null || !($actionProposal['valid'] ?? false)) && $extractedAction !== null) {
+            $candidate = $this->validateOrExecuteAction($user, $extractedAction, $autoExecute, $locale);
             if ($candidate !== null && (($candidate['valid'] ?? false) || $actionProposal === null)) {
                 $actionProposal = $candidate;
                 $emit('action', $actionProposal);
+                if (!empty($actionProposal['permission_denied'])) {
+                    $cleanAnswer = $this->buildLocalizedPermissionDeniedAnswer($locale, $actionProposal);
+                }
             }
         }
 
-        // 9. Persist assistant ChatMessage & emit done
+        // 9. Persist assistant ChatMessage (or assemble temporary response) & emit done
         $metadata = [
             'model' => $usedModel,
             'thinking_level' => $thinkingLevel,
@@ -807,6 +1101,7 @@ class AIAssistantController extends Controller
             'sqlDatasets' => !empty($sqlDatasets) ? $this->summarizeSqlDatasets($sqlDatasets) : [],
             'dataFound' => !empty($sqlRows) || !empty($sqlDatasets),
             'rowCount' => count($sqlRows),
+            'temporary' => $isTemporary,
             'company_city' => $fiscal['company_city'],
             'applies_tva' => (bool) $fiscal['applies_tva'],
             'default_tva_rate' => (float) $fiscal['default_tva_rate'],
@@ -822,41 +1117,26 @@ class AIAssistantController extends Controller
             'excel_filename' => $excelFilename,
         ];
 
-        $assistantMsg = ChatMessage::create([
-            'user_id' => $user->id,
-            'conversation_id' => $conversation->id,
-            'role' => ChatMessage::ROLE_AGENT,
-            'text' => $cleanAnswer !== '' ? $cleanAnswer : $rawAnswer,
-            'reasoning' => $thinkingText !== '' ? $thinkingText : null,
-            'reply_to_id' => $userMsg->id,
-            'metadata' => $metadata,
-        ]);
+        $finalAnswerText = $cleanAnswer !== '' ? $cleanAnswer : $rawAnswer;
+        $finalReasoningText = $thinkingText !== '' ? $thinkingText : null;
 
-        $conversation->touchLastMessage();
-
-        $donePayload = [
-            'conversation_id' => $conversation->id,
-            'message' => $this->formatMessage($assistantMsg),
-            'reasoning' => $assistantMsg->reasoning,
-            'thinking_time' => $thinkingTime,
-            'metadata' => $metadata,
-            'answer' => $assistantMsg->text,
-            'sqlQuery' => $sqlQuery,
-            'company_city' => $fiscal['company_city'],
-            'applies_tva' => (bool) $fiscal['applies_tva'],
-            'default_tva_rate' => (float) $fiscal['default_tva_rate'],
-            'dakhla_zero_tva' => !$fiscal['applies_tva'],
-            'fiscal_badge' => $fiscal['badge_label'],
-            'fiscal_context' => $fiscal,
-            'chart' => $chartSpec,
-            'charts' => $charts,
-            'action' => $actionProposal,
-            'model' => $usedModel,
-        ];
-
-        $emit('done', $donePayload);
-
-        return $donePayload;
+        return $this->finalizeAssistantPayload(
+            $user,
+            $conversation,
+            $userMsg,
+            $finalAnswerText,
+            $finalReasoningText,
+            $thinkingTime,
+            $metadata,
+            $sqlQuery,
+            $chartSpec,
+            $charts,
+            $actionProposal,
+            $usedModel,
+            $fiscal,
+            $isTemporary,
+            $emit
+        );
     }
 
     /**
@@ -1269,11 +1549,13 @@ class AIAssistantController extends Controller
         string $question,
         array $allowedCrudMap,
         string $model,
-        bool $autoExecute
+        bool $autoExecute,
+        string $locale = 'en'
     ): ?array {
-        $allowedTables = array_keys($allowedCrudMap);
-        $crudSchema = $this->aiDb->getSchemaForTables($this->guessRelevantTables($question, $allowedTables));
-        $crudPrompt = $this->dakhlaPrompts->buildCrudIntentSystemPrompt($crudSchema, $allowedTables);
+        $allWriteableTables = $this->aiDb->allWriteableTablesForClassification();
+        $candidateTables = $this->guessRelevantTables($question, $allWriteableTables);
+        $crudSchema = $this->aiDb->getCrudSchemaContext(array_slice($candidateTables, 0, 12));
+        $crudPrompt = $this->dakhlaPrompts->buildCrudIntentSystemPrompt($crudSchema, $candidateTables);
 
         try {
             $parsed = $this->lmStudio->chatJson($crudPrompt, $question, [
@@ -1289,15 +1571,22 @@ class AIAssistantController extends Controller
             return null;
         }
 
-        $intent = strtolower((string) ($parsed['intent'] ?? $parsed['action'] ?? $parsed['type'] ?? 'read'));
-        if (!in_array($intent, ['insert', 'update', 'delete'], true)) {
+        $rawIntent = strtolower(trim((string) ($parsed['intent'] ?? $parsed['action'] ?? $parsed['type'] ?? 'read')));
+        $normalizedIntent = match ($rawIntent) {
+            'create', 'insert', 'add' => 'insert',
+            'update', 'edit', 'modify' => 'update',
+            'delete', 'remove', 'destroy' => 'delete',
+            default => $rawIntent,
+        };
+        if (!in_array($normalizedIntent, ['insert', 'update', 'delete'], true)) {
             return null;
         }
+        $parsed['intent'] = $normalizedIntent;
 
-        return $this->validateOrExecuteAction($user, $parsed, $autoExecute);
+        return $this->validateOrExecuteAction($user, $parsed, $autoExecute, $locale);
     }
 
-    private function validateOrExecuteAction(User $user, array $rawProposal, bool $autoExecute): ?array
+    private function validateOrExecuteAction(User $user, array $rawProposal, bool $autoExecute, string $locale = 'en'): ?array
     {
         if (empty($rawProposal['action'])) {
             $rawProposal['action'] = (string) ($rawProposal['type'] ?? $rawProposal['operation'] ?? $rawProposal['intent'] ?? '');
@@ -1307,15 +1596,42 @@ class AIAssistantController extends Controller
         $norm = $validation['normalized'] ?? [];
 
         $type = $norm['action'] ?? strtolower((string) ($rawProposal['action'] ?? $rawProposal['type'] ?? $rawProposal['intent'] ?? ''));
+        $type = match ($type) {
+            'create', 'add' => 'insert',
+            'edit', 'modify' => 'update',
+            'remove', 'destroy' => 'delete',
+            default => $type,
+        };
         if (!in_array($type, ['insert', 'update', 'delete'], true)) {
             return null;
         }
 
         $table = $norm['table'] ?? (string) ($rawProposal['table'] ?? '');
         $model = $norm['config']['model'] ?? Str::studly(Str::singular($table));
-        $records = $norm['records'] ?? ($rawProposal['records'] ?? (isset($rawProposal['data']) ? [$rawProposal['data']] : []));
-        $where = $norm['where'] ?? ($rawProposal['where'] ?? []);
+        $isDenied = (bool) ($validation['permission_denied'] ?? false);
+        $roleName = (string) ($validation['role_name'] ?? ($user->role?->name ?? 'No Role'));
+        $requiredPerm = $validation['required_permission'] ?? null;
+
+        $records = $isDenied
+            ? []
+            : ($norm['records'] ?? ($rawProposal['records'] ?? (isset($rawProposal['data']) ? [$rawProposal['data']] : [])));
+        $dataPayload = $isDenied ? null : ($norm['data'] ?? ($rawProposal['data'] ?? null));
+        $where = $isDenied ? [] : ($norm['where'] ?? ($rawProposal['where'] ?? []));
         $summary = (string) ($rawProposal['summary'] ?? ucfirst($type) . " on {$table}");
+
+        $validationError = $validation['error'] ?? null;
+        if ($isDenied) {
+            $validationError = $this->buildLocalizedPermissionDeniedMessage(
+                $locale,
+                $type,
+                $table,
+                $roleName,
+                $requiredPerm,
+                $validationError
+            );
+        }
+
+        $isValid = (bool) ($validation['valid'] ?? false);
 
         $actionCard = [
             'id' => 'act_' . Str::uuid()->toString(),
@@ -1323,24 +1639,260 @@ class AIAssistantController extends Controller
             'table' => $table,
             'model' => $model,
             'records' => is_array($records) ? array_values($records) : [],
-            'data' => $norm['data'] ?? ($rawProposal['data'] ?? null),
+            'data' => $dataPayload,
             'where' => is_array($where) ? $where : [],
             'summary' => $summary,
-            'requires_confirmation' => true,
-            'valid' => (bool) ($validation['valid'] ?? false),
-            'validation_error' => $validation['error'] ?? null,
-            'status' => ($validation['valid'] ?? false) ? 'pending' : 'invalid',
-            'execution_result' => null,
+            'requires_confirmation' => $isValid,
+            'valid' => $isValid,
+            'status' => $isDenied ? 'unauthorized' : ($isValid ? 'pending' : 'invalid'),
+            'permission_denied' => $isDenied,
+            'reason_code' => $validation['reason_code'] ?? ($isValid ? null : 'validation_error'),
+            'required_permission' => $requiredPerm,
+            'role_name' => $roleName,
+            'validation_error' => $validationError,
+            'error' => $isValid ? null : $validationError,
+            'execution_result' => $isDenied ? [
+                'success' => false,
+                'reason_code' => $validation['reason_code'] ?? 'permission_denied',
+                'permission_denied' => true,
+                'required_permission' => $requiredPerm,
+                'role_name' => $roleName,
+                'message' => $validationError,
+                'error' => $validationError,
+            ] : null,
         ];
 
-        if ($autoExecute && ($validation['valid'] ?? false)) {
+        if ($autoExecute && $isValid && !$isDenied) {
             $execResult = $this->aiDb->executeCrudAction($user, $rawProposal);
             $actionCard['status'] = $execResult['success'] ? 'executed' : 'failed';
             $actionCard['requires_confirmation'] = false;
             $actionCard['execution_result'] = $execResult;
+            if (!$execResult['success']) {
+                $actionCard['error'] = $execResult['error'] ?? $execResult['message'] ?? null;
+            }
         }
 
         return $actionCard;
+    }
+
+    /**
+     * Short-circuit unauthorized CRUD attempts with a clear, polite, localized RBAC refusal,
+     * streaming SSE chunks cleanly and persisting the unauthorized action card without running SQL writes.
+     */
+    private function completeUnauthorizedCrudResponse(
+        User $user,
+        ?ChatConversation $conversation,
+        ?ChatMessage $userMsg,
+        array $actionProposal,
+        array $fiscal,
+        string $model,
+        string $thinkingLevel,
+        string $locale,
+        ?string $excelFilename,
+        bool $streamMode,
+        callable $emit,
+        bool $isTemporary = false
+    ): array {
+        $emit('stage', [
+            'stage' => 'synthesizing',
+            'label' => $this->stageLabel('synthesizing', $locale, $fiscal),
+            'company_city' => $fiscal['company_city'],
+            'applies_tva' => (bool) $fiscal['applies_tva'],
+            'fiscal_badge' => $fiscal['badge_label'],
+            'visual_intent' => 'none',
+            'expect_chart' => false,
+            'expected_chart_count' => 0,
+        ]);
+
+        $answerText = $this->buildLocalizedPermissionDeniedAnswer($locale, $actionProposal);
+        if ($streamMode) {
+            foreach (str_split($answerText, 48) as $chunk) {
+                $emit('answer', ['delta' => $chunk]);
+            }
+        }
+
+        $metadata = [
+            'model' => $model,
+            'thinking_level' => $thinkingLevel,
+            'thinking_time' => 0.0,
+            'total_time' => 0.0,
+            'sqlQuery' => null,
+            'sqlDatasets' => [],
+            'dataFound' => false,
+            'rowCount' => 0,
+            'temporary' => $isTemporary,
+            'company_city' => $fiscal['company_city'],
+            'applies_tva' => (bool) $fiscal['applies_tva'],
+            'default_tva_rate' => (float) $fiscal['default_tva_rate'],
+            'dakhla_zero_tva' => !$fiscal['applies_tva'],
+            'fiscal_badge' => $fiscal['badge_label'],
+            'fiscal_context' => $fiscal,
+            'visual_intent' => 'none',
+            'expect_chart' => false,
+            'expected_chart_count' => 0,
+            'chart' => null,
+            'charts' => [],
+            'action' => $actionProposal,
+            'excel_filename' => $excelFilename,
+        ];
+
+        return $this->finalizeAssistantPayload(
+            $user,
+            $conversation,
+            $userMsg,
+            $answerText,
+            null,
+            0.0,
+            $metadata,
+            null,
+            null,
+            [],
+            $actionProposal,
+            $model,
+            $fiscal,
+            $isTemporary,
+            $emit
+        );
+    }
+
+    /**
+     * Persist assistant message (or assemble ephemeral payload in temporary mode) and emit done.
+     */
+    private function finalizeAssistantPayload(
+        User $user,
+        ?ChatConversation $conversation,
+        ?ChatMessage $userMsg,
+        string $text,
+        ?string $reasoning,
+        float $thinkingTime,
+        array $metadata,
+        ?string $sqlQuery,
+        ?array $chartSpec,
+        array $charts,
+        ?array $actionProposal,
+        string $usedModel,
+        array $fiscal,
+        bool $isTemporary,
+        callable $emit
+    ): array {
+        $formattedMessage = null;
+        $conversationId = null;
+
+        if (!$isTemporary && $conversation !== null) {
+            $assistantMsg = ChatMessage::create([
+                'user_id' => $user->id,
+                'conversation_id' => $conversation->id,
+                'role' => ChatMessage::ROLE_AGENT,
+                'text' => $text,
+                'reasoning' => $reasoning,
+                'reply_to_id' => $userMsg?->id,
+                'metadata' => $metadata,
+            ]);
+
+            $conversation->touchLastMessage();
+            $conversationId = $conversation->id;
+            $formattedMessage = $this->formatMessage($assistantMsg);
+            $finalReasoning = $assistantMsg->reasoning;
+            $finalText = $assistantMsg->text;
+        } else {
+            $nowIso = now()->toIso8601String();
+            $formattedMessage = [
+                'id' => null,
+                'conversation_id' => null,
+                'temporary' => true,
+                'role' => ChatMessage::ROLE_AGENT,
+                'text' => $text,
+                'reasoning' => $reasoning,
+                'thinking_time' => $thinkingTime,
+                'reply_to_id' => null,
+                'reply_to' => null,
+                'file_name' => null,
+                'file_url' => null,
+                'reaction' => null,
+                'metadata' => $metadata,
+                'ts' => (int) (now()->timestamp * 1000),
+                'created_at' => $nowIso,
+            ];
+            $finalReasoning = $reasoning;
+            $finalText = $text;
+        }
+
+        $donePayload = [
+            'temporary' => $isTemporary,
+            'conversation_id' => $conversationId,
+            'message' => $formattedMessage,
+            'reasoning' => $finalReasoning,
+            'thinking_time' => $thinkingTime,
+            'metadata' => $metadata,
+            'answer' => $finalText,
+            'sqlQuery' => $sqlQuery,
+            'company_city' => $fiscal['company_city'],
+            'applies_tva' => (bool) $fiscal['applies_tva'],
+            'default_tva_rate' => (float) $fiscal['default_tva_rate'],
+            'dakhla_zero_tva' => !$fiscal['applies_tva'],
+            'fiscal_badge' => $fiscal['badge_label'],
+            'fiscal_context' => $fiscal,
+            'chart' => $chartSpec,
+            'charts' => $charts,
+            'action' => $actionProposal,
+            'model' => $usedModel,
+        ];
+
+        $emit('done', $donePayload);
+
+        return $donePayload;
+    }
+
+    private function resolveCrudLocale(?string $explicitLocale, string $fallbackText = ''): string
+    {
+        $clean = strtolower(trim((string) $explicitLocale));
+        if (in_array($clean, ['en', 'fr', 'es', 'ar'], true)) {
+            return $clean;
+        }
+        return $this->detectLanguage($fallbackText, 'en');
+    }
+
+    private function buildLocalizedPermissionDeniedMessage(
+        string $locale,
+        string $operation,
+        string $table,
+        string $roleName,
+        ?string $requiredPermission,
+        ?string $rawReason = null
+    ): string {
+        $permLabel = $requiredPermission ?: 'super_admin';
+        $roleLabel = $roleName !== '' ? $roleName : 'No Role';
+
+        if ($rawReason && str_contains($rawReason, 'protected')) {
+            return match ($locale) {
+                'fr' => "Accès refusé : la table '{$table}' est protégée et ne peut pas être modifiée.",
+                'es' => "Permiso denegado: la tabla '{$table}' está protegida y no puede modificarse.",
+                'ar' => "تم رفض الإذن: الجدول '{$table}' محمي ولا يمكن تعديله.",
+                default => "Permission denied: table '{$table}' is protected and cannot be modified.",
+            };
+        }
+
+        return match ($locale) {
+            'fr' => "Permission refusée : votre rôle « {$roleLabel} » ne dispose pas de la permission « {$permLabel} » pour effectuer une opération ({$operation}) sur « {$table} ».",
+            'es' => "Permiso denegado: su rol « {$roleLabel} » no tiene el permiso « {$permLabel} » para realizar ({$operation}) en « {$table} ».",
+            'ar' => "تم رفض الإذن: دورك « {$roleLabel} » لا يملك الصلاحية « {$permLabel} » لتنفيذ عملية ({$operation}) على « {$table} ».",
+            default => "Permission denied: your role '{$roleLabel}' does not have the '{$permLabel}' permission required to {$operation} records in '{$table}'.",
+        };
+    }
+
+    private function buildLocalizedPermissionDeniedAnswer(string $locale, array $action): string
+    {
+        $op = (string) ($action['type'] ?? 'modify');
+        $table = (string) ($action['table'] ?? 'this table');
+        $roleName = (string) ($action['role_name'] ?? 'No Role');
+        $perm = (string) ($action['required_permission'] ?? 'required permission');
+
+        return match ($locale) {
+            'fr' => "**Action refusée — Autorisation insuffisante**\n\nVous n'avez pas l'autorisation accordée sur votre rôle (**{$roleName}**) pour effectuer cette opération (`{$op}`) dans la table `{$table}`.\n\n- **Permission requise :** `{$perm}`\n- **Rôle actuel :** `{$roleName}`\n\nVeuillez contacter un administrateur afin qu'il vous accorde la permission correspondante dans la gestion des rôles.",
+            'es' => "**Acción denegada — Permiso insuficiente**\n\nNo tienes permiso otorgado en tu rol (**{$roleName}**) para realizar esta operación (`{$op}`) en la tabla `{$table}`.\n\n- **Permiso requerido:** `{$perm}`\n- **Rol actual:** `{$roleName}`\n\nPor favor, contacta a un administrador para solicitar acceso en la gestión de roles.",
+            'ar' => "**تم رفض الإجراء — صلاحية غير كافية**\n\nلا تملك الإذن الممنوح لدورك (**{$roleName}**) لتنفيذ هذه العملية (`{$op}`) على الجدول `{$table}`.\n\n- **الصلاحية المطلوبة:** `{$perm}`\n- **الدور الحالي:** `{$roleName}`\n\nيرجى التواصل مع المسؤول لمنحك الصلاحية المطلوبة في إدارة الأدوار.",
+            default => "**Action Blocked — Permission Denied**\n\nYou do not have permission granted on your role (**{$roleName}**) to {$op} records in `{$table}`.\n\n- **Missing permission:** `{$perm}`\n- **Current role:** `{$roleName}`\n\nPlease contact an administrator to request access in Role Management. No database changes were made.",
+        };
     }
 
     private function validateChatRequest(Request $request): array
@@ -1348,11 +1900,16 @@ class AIAssistantController extends Controller
         return $request->validate([
             'message' => 'required|string|max:20000',
             'conversation_id' => 'nullable|string|max:64',
+            'temporary' => 'nullable|boolean',
+            'history' => 'nullable|array|max:30',
+            'history.*.role' => 'required_with:history|string|in:user,agent,assistant,system',
+            'history.*.text' => 'nullable|string|max:6000',
+            'history.*.content' => 'nullable|string|max:6000',
             'model' => 'nullable|string|max:150',
             'thinking_level' => 'nullable|string|in:low,medium,high',
             'locale' => 'nullable|string|max:10',
             'theme' => 'nullable|string|in:light,dark',
-            'reply_to_id' => 'nullable|integer',
+            'reply_to_id' => 'nullable',
             'excel_data' => 'nullable|array',
             'excel_files' => 'nullable|array',
             'auto_execute' => 'nullable|boolean',
@@ -1415,9 +1972,9 @@ class AIAssistantController extends Controller
 
     private function buildLmConversationMessages(
         string $systemPrompt,
-        string $conversationId,
+        ?string $conversationId,
         int $userId,
-        int $currentUserMsgId,
+        ?int $currentUserMsgId,
         string $question,
         ?string $sqlQuery,
         array $sqlRows,
@@ -1426,25 +1983,46 @@ class AIAssistantController extends Controller
         ?string $excelStatsSummary,
         ?array $actionProposal,
         string $locale,
-        array $sqlDatasets = []
+        array $sqlDatasets = [],
+        bool $isTemporary = false,
+        array $clientHistory = []
     ): array {
         $messages = [
             ['role' => 'system', 'content' => $systemPrompt],
         ];
 
-        // Load up to 6 recent turns (excluding current message) for context continuity within 16k limit
-        $history = ChatMessage::forUser($userId)
-            ->forConversation($conversationId)
-            ->where('id', '<', $currentUserMsgId)
-            ->orderByDesc('id')
-            ->limit(6)
-            ->get()
-            ->reverse();
+        if ($isTemporary) {
+            foreach (array_slice($clientHistory, -8) as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $rawRole = strtolower(trim((string) ($item['role'] ?? 'user')));
+                $role = match ($rawRole) {
+                    'agent', 'assistant' => 'assistant',
+                    'system' => 'system',
+                    default => 'user',
+                };
+                $rawContent = trim((string) ($item['text'] ?? $item['content'] ?? ''));
+                if ($rawContent === '') {
+                    continue;
+                }
+                $messages[] = ['role' => $role, 'content' => Str::limit($rawContent, 1400, '...')];
+            }
+        } elseif ($conversationId !== null && $currentUserMsgId !== null) {
+            // Load up to 6 recent turns (excluding current message) for context continuity within 16k limit
+            $history = ChatMessage::forUser($userId)
+                ->forConversation($conversationId)
+                ->where('id', '<', $currentUserMsgId)
+                ->orderByDesc('id')
+                ->limit(6)
+                ->get()
+                ->reverse();
 
-        foreach ($history as $msg) {
-            $role = $msg->isFromAssistant() ? 'assistant' : 'user';
-            $content = Str::limit((string) $msg->text, 1400, '...');
-            $messages[] = ['role' => $role, 'content' => $content];
+            foreach ($history as $msg) {
+                $role = $msg->isFromAssistant() ? 'assistant' : 'user';
+                $content = Str::limit((string) $msg->text, 1400, '...');
+                $messages[] = ['role' => $role, 'content' => $content];
+            }
         }
 
         // Build enriched current turn prompt
@@ -1533,13 +2111,14 @@ class AIAssistantController extends Controller
     {
         $lower = mb_strtolower($text, 'UTF-8');
         $map = [
-            'charge|achat|frais|réception|reception|glace|emballage' => ['charges', 'detail_charges', 'charge_categories', 'detail_charge_categories', 'static_charges', 'suppliers'],
+            'charge|achat|frais|réception|reception|glace|static_?charge|record_?issue|issue' => ['charges', 'detail_charges', 'charge_categories', 'detail_charge_categories', 'static_charges', 'suppliers', 'record_issues'],
             'shipping|vente|expédition|expedition|client|export' => ['shippings', 'detail_shippings', 'shipping_categories', 'detail_shipping_categories', 'clients'],
-            'production|usine|congélation|congelation|guano|farine|rendement' => ['productions', 'detail_productions', 'production_categories', 'quality_controls', 'fish_types'],
-            'facture|invoice|paiement|payment|règlement|reglement|tva|balance|dette|créance|creance|fournisseur' => ['supplier_invoices', 'supplier_payments', 'suppliers', 'client_invoices', 'client_payments', 'clients', 'storage_invoices'],
-            'stock|warehouse|entrepôt|entrepot|frigo|chambre|inventaire|transfert|séjour|sejour' => ['warehouses', 'warehouse_balances', 'warehouse_balance_operations', 'inventories', 'warehouse_transfers', 'sejour_rates', 'fish_types', 'fish_type_waps'],
-            'ouvrier|workforce|quinzaine|fortnight|caporal|corporal|section|équipe|team|absence|salaire|cnss' => ['workforces', 'fortnight_activities', 'workforce_fortnight_payments', 'corporals', 'sections', 'teams', 'workforce_movements'],
-            'poisson|fish|espèce|espece|famille|family' => ['fish_types', 'fish_families', 'fish_type_waps', 'fisheries', 'origins', 'ships', 'trucks'],
+            'production|usine|congélation|congelation|guano|farine|rendement|quality' => ['productions', 'detail_productions', 'production_categories', 'quality_controls', 'fish_types', 'guano_production_types'],
+            'facture|invoice|paiement|payment|règlement|reglement|tva|balance|dette|créance|creance|fournisseur|storage_?invoice|bank|banque' => ['supplier_invoices', 'supplier_payments', 'suppliers', 'client_invoices', 'client_payments', 'clients', 'storage_invoices', 'banks'],
+            'stock|warehouse|entrepôt|entrepot|frigo|chambre|inventaire|inventory|transfert|order_?transfer|séjour|sejour' => ['warehouses', 'warehouse_balances', 'warehouse_balance_operations', 'inventories', 'warehouse_transfers', 'order_transfers', 'sejour_rates', 'fish_types', 'fish_type_waps', 'package_types'],
+            'ouvrier|workforce|quinzaine|fortnight|caporal|corporal|section|équipe|team|absence|salaire|cnss|movement' => ['fortnight_activities', 'workforces', 'workforce_fortnight_payments', 'corporals', 'sections', 'teams', 'workforce_movements'],
+            'poisson|fish|espèce|espece|famille|family|package|caisse|navire|ship|camion|truck' => ['fish_types', 'fish_families', 'fish_type_waps', 'fisheries', 'origins', 'ships', 'trucks', 'package_types'],
+            'role|user|utilisateur|setting|param[eè]tre|company_?setting' => ['roles', 'users', 'company_settings'],
         ];
 
         $picked = [];

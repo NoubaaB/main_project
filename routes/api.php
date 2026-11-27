@@ -315,6 +315,8 @@ Route::middleware(["auth:sanctum"])->group(
             Route::get('conversations/{id}/export', [App\Http\Controllers\AIAssistantController::class, 'exportConversation']);
             Route::delete('conversations/{id}', [App\Http\Controllers\AIAssistantController::class, 'deleteConversation']);
 
+            Route::post('messages/bulk-delete', [App\Http\Controllers\AIAssistantController::class, 'bulkDeleteMessages']);
+            Route::delete('messages', [App\Http\Controllers\AIAssistantController::class, 'bulkDeleteMessages']);
             Route::delete('messages/{id}', [App\Http\Controllers\AIAssistantController::class, 'deleteMessage']);
             Route::post('messages/{id}/react', [App\Http\Controllers\AIAssistantController::class, 'reactMessage']);
         });

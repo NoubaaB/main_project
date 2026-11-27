@@ -90,6 +90,13 @@ export const useAiAssistant = defineStore('aiAssistant', {
     nextBeforeId: null,
     loadingOlderMessages: false,
 
+    // Temporary chat & multi-select bulk deletion state
+    isTemporary: false,
+    temporaryMessages: [],
+    selectionMode: false,
+    selectedMessageIds: [],
+    bulkDeleting: false,
+
     // Models & thinking settings
     models: [...FALLBACK_MODELS],
     selectedModel: localStorage.getItem(STORAGE_MODEL_KEY) || 'qwen/qwen3.8-27b',
@@ -115,6 +122,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
     executingActionId: null,
     summarySnackbar: {
       show: false,
+      eventKind: '',
       action: '',
       table: '',
       affectedCount: 0,
@@ -124,6 +132,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
       summaryFields: [],
       isRemoteSync: false,
       userName: '',
+      isError: false,
+      isUnauthorized: false,
+      requiredPermission: '',
+      roleName: '',
       progress: 100,
     },
     _snackbarTimer: null,
@@ -153,14 +165,21 @@ export const useAiAssistant = defineStore('aiAssistant', {
       if (state.devFixtureMode !== 'live' && state.devFixturePreset) {
         return (state.devFixturePreset.messages || []).map(normalizeMessage);
       }
+      if (state.isTemporary) {
+        return state.temporaryMessages;
+      }
       return state.messages;
     },
     displayedActiveConversationId: (state) => {
       if (state.devFixtureMode !== 'live' && state.devFixturePreset) {
         return state.devFixturePreset.activeConversationId ?? null;
       }
+      if (state.isTemporary) {
+        return null;
+      }
       return state.activeConversationId;
     },
+    selectedCount: (state) => state.selectedMessageIds.length,
     activeConversation() {
       const id = this.displayedActiveConversationId;
       return this.displayedConversations.find((c) => String(c.id) === String(id)) || null;
@@ -313,6 +332,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
     async selectConversation(conversationId) {
       if (!conversationId) return;
+      this.isTemporary = false;
+      this.selectionMode = false;
+      this.selectedMessageIds = [];
+      this.replyingTo = null;
       this.activeConversationId = conversationId;
       try { localStorage.setItem(STORAGE_ACTIVE_CONV_KEY, String(conversationId)); } catch (_) {}
 
@@ -365,11 +388,104 @@ export const useAiAssistant = defineStore('aiAssistant', {
       if (this.devFixtureMode !== 'live') {
         await this.setDevFixtureMode('live');
       }
+      this.isTemporary = false;
+      this.selectionMode = false;
+      this.selectedMessageIds = [];
       this.activeConversationId = null;
       this.messages = [];
       this.replyingTo = null;
       this.streamError = null;
       try { localStorage.removeItem(STORAGE_ACTIVE_CONV_KEY); } catch (_) {}
+    },
+
+    async startTemporaryChat() {
+      if (this.isStreaming) return;
+      if (this.devFixtureMode !== 'live') {
+        await this.setDevFixtureMode('live');
+      }
+      this.isTemporary = true;
+      this.temporaryMessages = [];
+      this.selectionMode = false;
+      this.selectedMessageIds = [];
+      this.replyingTo = null;
+      this.streamError = null;
+    },
+
+    async toggleTemporaryMode(forceValue = null) {
+      if (this.isStreaming) return;
+      if (this.devFixtureMode !== 'live') {
+        await this.setDevFixtureMode('live');
+      }
+      const next = typeof forceValue === 'boolean' ? forceValue : !this.isTemporary;
+      if (next === this.isTemporary) return;
+      this.isTemporary = next;
+      this.selectionMode = false;
+      this.selectedMessageIds = [];
+      this.replyingTo = null;
+      this.streamError = null;
+    },
+
+    clearTemporaryChat() {
+      this.temporaryMessages = [];
+      this.selectionMode = false;
+      this.selectedMessageIds = [];
+      this.replyingTo = null;
+      this.streamError = null;
+    },
+
+    toggleSelectionMode(val = null) {
+      const next = typeof val === 'boolean' ? val : !this.selectionMode;
+      this.selectionMode = next;
+      if (!next) {
+        this.selectedMessageIds = [];
+      }
+    },
+
+    toggleMessageSelection(id) {
+      if (id === undefined || id === null) return;
+      const key = String(id);
+      const idx = this.selectedMessageIds.findIndex((x) => String(x) === key);
+      if (idx >= 0) {
+        this.selectedMessageIds.splice(idx, 1);
+      } else {
+        this.selectedMessageIds.push(id);
+      }
+    },
+
+    selectAllMessages() {
+      this.selectedMessageIds = this.displayedMessages
+        .filter((m) => m && !m.isThinking && !m.isStreamingAnswer)
+        .map((m) => m.id);
+    },
+
+    clearSelection() {
+      this.selectedMessageIds = [];
+    },
+
+    _clearSelectionRefsForDeleted(deletedIdSet) {
+      if (this.replyingTo && deletedIdSet.has(String(this.replyingTo.id))) {
+        this.replyingTo = null;
+      }
+      this.selectedMessageIds = this.selectedMessageIds.filter(
+        (id) => !deletedIdSet.has(String(id))
+      );
+    },
+
+    _filterListWithoutDeleted(list, deletedIdSet) {
+      return (Array.isArray(list) ? list : [])
+        .filter((m) => m && !deletedIdSet.has(String(m.id)))
+        .map((m) => {
+          const replyId = m.reply_to_id ?? m.reply_to?.id;
+          if (replyId !== undefined && replyId !== null && deletedIdSet.has(String(replyId))) {
+            return { ...m, reply_to_id: null, reply_to: null };
+          }
+          return m;
+        });
+    },
+
+    _pruneMessagesLocally(listKey, deletedIdSet) {
+      this[listKey] = this._filterListWithoutDeleted(this[listKey], deletedIdSet);
+      this._clearSelectionRefsForDeleted(deletedIdSet);
     },
 
     async deleteConversation(conversationId) {
@@ -391,7 +507,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
         this.activeConversationId = null;
         this.messages = [];
         try { localStorage.removeItem(STORAGE_ACTIVE_CONV_KEY); } catch (_) {}
-        if (this.conversations.length > 0) {
+        if (this.conversations.length > 0 && !this.isTemporary) {
           await this.selectConversation(this.conversations[0].id);
         }
       }
@@ -406,10 +522,25 @@ export const useAiAssistant = defineStore('aiAssistant', {
       this.conversations = [];
       this.messages = [];
       this.activeConversationId = null;
+      this.selectionMode = false;
+      this.selectedMessageIds = [];
       try { localStorage.removeItem(STORAGE_ACTIVE_CONV_KEY); } catch (_) {}
     },
 
     async exportConversation(conversationId) {
+      if (this.isTemporary && !conversationId) {
+        if (!this.temporaryMessages.length) return null;
+        return {
+          conversation: {
+            id: null,
+            title: 'Temporary Chat',
+            temporary: true,
+          },
+          messages: this.temporaryMessages,
+          exported_at: new Date().toISOString(),
+        };
+      }
+
       const targetId = conversationId || this.displayedActiveConversationId;
       if (!targetId) return null;
 
@@ -429,6 +560,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       if (this.devFixtureMode !== 'live') {
         await this.setDevFixtureMode('live');
       }
+      this.isTemporary = false;
       const res = await axios.post('/api/ai/conversations/import', jsonPayload);
       const conv = res.data?.conversation;
       if (conv) {
@@ -441,22 +573,164 @@ export const useAiAssistant = defineStore('aiAssistant', {
     },
 
     async deleteMessage(messageId) {
-      if (!messageId) return;
+      if (!messageId) return { ok: false };
+      const targetIdStr = String(messageId);
+      const idSet = new Set([targetIdStr]);
+
       if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
         this.devFixturePreset = {
           ...this.devFixturePreset,
-          messages: (this.devFixturePreset.messages || []).filter((m) => String(m.id) !== String(messageId)),
+          messages: this._filterListWithoutDeleted(this.devFixturePreset.messages || [], idSet),
         };
-        return;
+        this._clearSelectionRefsForDeleted(idSet);
+        this.triggerSummarySnackbar({
+          eventKind: 'msg_delete',
+          action: 'delete',
+          table: 'chat_messages',
+          affectedCount: 1,
+          recordId: /^\d+$/.test(targetIdStr) ? Number(targetIdStr) : null,
+        });
+        return { ok: true };
       }
-      await axios.delete(`/api/ai/messages/${encodeURIComponent(messageId)}`);
-      this.messages = this.messages.filter((m) => String(m.id) !== String(messageId));
+
+      const isNumeric = /^\d+$/.test(targetIdStr);
+      const listKey = this.isTemporary ? 'temporaryMessages' : 'messages';
+      let sb = null;
+
+      try {
+        if (!this.isTemporary && isNumeric) {
+          const res = await axios.delete(`/api/ai/messages/${encodeURIComponent(messageId)}`);
+          sb = res?.data?.snackbar || null;
+          const convId = res?.data?.conversation_id || this.activeConversationId;
+          if (convId) {
+            const conv = this.conversations.find((c) => String(c.id) === String(convId));
+            if (conv && conv.message_count !== undefined) {
+              conv.message_count = Math.max(0, Number(conv.message_count) - 1);
+            }
+          }
+        }
+      } catch (err) {
+        const errMsg = err?.response?.data?.message || err?.message || 'Delete failed';
+        this.triggerSummarySnackbar({
+          action: 'delete',
+          table: 'chat_messages',
+          affectedCount: 0,
+          message: errMsg,
+          isError: true,
+        });
+        return { ok: false, message: errMsg };
+      }
+
+      this._pruneMessagesLocally(listKey, idSet);
+
+      this.triggerSummarySnackbar({
+        eventKind: 'msg_delete',
+        action: sb?.action || 'delete',
+        table: sb?.table || (this.isTemporary ? 'temporary_chat' : 'chat_messages'),
+        affectedCount: sb?.affected_count ?? 1,
+        recordId: sb?.record_id ?? (isNumeric ? Number(targetIdStr) : null),
+        title: sb?.title || '',
+        message: sb?.message || '',
+        summaryFields: Array.isArray(sb?.summary_fields) ? sb.summary_fields : [],
+        isRemoteSync: false,
+      });
+
+      return { ok: true };
+    },
+
+    async bulkDeleteSelectedMessages() {
+      if (this.bulkDeleting) return { ok: false };
+      const selectedKeys = new Set(this.selectedMessageIds.map((id) => String(id)));
+      const matching = this.displayedMessages.filter(
+        (m) => m && !m.isThinking && !m.isStreamingAnswer && selectedKeys.has(String(m.id))
+      );
+      if (matching.length === 0) return { ok: false };
+
+      this.bulkDeleting = true;
+      try {
+        let sb = null;
+        let deletedCount = matching.length;
+        const numericIds = [];
+        for (const m of matching) {
+          if (/^\d+$/.test(String(m.id || ''))) {
+            numericIds.push(Number(m.id));
+          }
+        }
+
+        if (this.devFixtureMode === 'live' && !this.isTemporary && numericIds.length > 0) {
+          const res = await axios.post('/api/ai/messages/bulk-delete', {
+            ids: numericIds,
+            conversation_id: this.activeConversationId || null,
+          });
+          sb = res?.data?.snackbar || null;
+          const deletedNumeric = Array.isArray(res?.data?.deleted_ids) && res.data.deleted_ids.length > 0
+            ? res.data.deleted_ids
+            : numericIds;
+          const confirmedSet = new Set([
+            ...deletedNumeric.map((id) => String(id)),
+            ...matching.filter((m) => !/^\d+$/.test(String(m.id || ''))).map((m) => String(m.id)),
+          ]);
+          deletedCount = sb?.affected_count ?? confirmedSet.size;
+          this._pruneMessagesLocally('messages', confirmedSet);
+          const touchedConvs = Array.isArray(res?.data?.conversation_ids) && res.data.conversation_ids.length > 0
+            ? res.data.conversation_ids
+            : (this.activeConversationId ? [this.activeConversationId] : []);
+          for (const convId of touchedConvs) {
+            const conv = this.conversations.find((c) => String(c.id) === String(convId));
+            if (conv && conv.message_count !== undefined) {
+              conv.message_count = Math.max(0, Number(conv.message_count) - deletedCount);
+            }
+          }
+        } else {
+          const localSet = new Set(matching.map((m) => String(m.id)));
+          if (this.devFixtureMode !== 'live' && this.devFixturePreset) {
+            this.devFixturePreset = {
+              ...this.devFixturePreset,
+              messages: this._filterListWithoutDeleted(this.devFixturePreset.messages || [], localSet),
+            };
+            this._clearSelectionRefsForDeleted(localSet);
+          } else if (this.isTemporary) {
+            this._pruneMessagesLocally('temporaryMessages', localSet);
+          } else {
+            this._pruneMessagesLocally('messages', localSet);
+          }
+        }
+
+        this.selectedMessageIds = [];
+        this.selectionMode = false;
+
+        this.triggerSummarySnackbar({
+          eventKind: 'bulk_delete',
+          action: sb?.action || 'delete',
+          table: sb?.table || (this.isTemporary ? 'temporary_chat' : 'chat_messages'),
+          affectedCount: deletedCount,
+          recordId: sb?.record_id ?? null,
+          title: sb?.title || '',
+          message: sb?.message || '',
+          summaryFields: Array.isArray(sb?.summary_fields) ? sb.summary_fields : [],
+          isRemoteSync: false,
+        });
+
+        return { ok: true, count: deletedCount };
+      } catch (err) {
+        const errMsg = err?.response?.data?.message || err?.message || 'Bulk delete failed';
+        this.triggerSummarySnackbar({
+          action: 'delete',
+          table: 'chat_messages',
+          affectedCount: 0,
+          message: errMsg,
+          isError: true,
+        });
+        return { ok: false, message: errMsg };
+      } finally {
+        this.bulkDeleting = false;
+      }
     },
 
     async reactToMessage(messageId, reaction) {
       const list = this.devFixtureMode !== 'live' && this.devFixturePreset
         ? this.devFixturePreset.messages
-        : this.messages;
+        : (this.isTemporary ? this.temporaryMessages : this.messages);
       const target = list.find((m) => String(m.id) === String(messageId));
       if (!target) return;
 
@@ -464,7 +738,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       const prevReaction = target.reaction;
       target.reaction = nextReaction;
 
-      if (this.devFixtureMode !== 'live') return;
+      if (this.devFixtureMode !== 'live' || this.isTemporary || !/^\d+$/.test(String(messageId || ''))) return;
 
       try {
         await axios.post(`/api/ai/messages/${encodeURIComponent(messageId)}/react`, { reaction: nextReaction });
@@ -476,7 +750,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
     toggleThinkingAccordion(messageId) {
       const list = this.devFixtureMode !== 'live' && this.devFixturePreset
         ? this.devFixturePreset.messages
-        : this.messages;
+        : (this.isTemporary ? this.temporaryMessages : this.messages);
       const target = list.find((m) => String(m.id) === String(messageId));
       if (target) {
         target.thinkingExpanded = !target.thinkingExpanded;
@@ -493,7 +767,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       this.isStreaming = false;
       this.streamStage = null;
       this.streamHint = '';
-      for (const m of this.messages) {
+      for (const m of [...this.messages, ...this.temporaryMessages]) {
         if (m.isThinking || m.isStreamingAnswer || m.isSynthesizingChart) {
           m.isThinking = false;
           m.isStreamingAnswer = false;
@@ -533,6 +807,18 @@ export const useAiAssistant = defineStore('aiAssistant', {
         await this.setDevFixtureMode('live');
       }
 
+      const isTempSession = Boolean(this.isTemporary);
+      const targetMessages = isTempSession ? this.temporaryMessages : this.messages;
+      const tempHistory = isTempSession
+        ? this.temporaryMessages
+            .filter((m) => m && !m.isThinking && !m.isStreamingAnswer && String(m.text || '').trim().length > 0)
+            .slice(-10)
+            .map((m) => ({
+              role: m.role === 'user' ? 'user' : 'assistant',
+              text: String(m.text || '').slice(0, 6000),
+            }))
+        : null;
+
       this.streamError = null;
       const nowIso = new Date().toISOString();
       const tempUserId = `tmp-user-${Date.now()}`;
@@ -540,7 +826,8 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
       const userMsg = normalizeMessage({
         id: tempUserId,
-        conversation_id: this.activeConversationId,
+        conversation_id: isTempSession ? null : this.activeConversationId,
+        temporary: isTempSession,
         role: 'user',
         text: trimmed || (excelData ? excelData.filename : ''),
         file_name: excelData?.filename || null,
@@ -551,7 +838,8 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
       const assistantMsg = normalizeMessage({
         id: tempAssistantId,
-        conversation_id: this.activeConversationId,
+        conversation_id: isTempSession ? null : this.activeConversationId,
+        temporary: isTempSession,
         role: 'assistant',
         text: '',
         reasoning: '',
@@ -568,11 +856,11 @@ export const useAiAssistant = defineStore('aiAssistant', {
         metadata: {},
       });
 
-      this.messages.push(userMsg);
-      this.messages.push(assistantMsg);
+      targetMessages.push(userMsg);
+      targetMessages.push(assistantMsg);
       // Re-grab reactive proxy from Pinia array
-      const reactiveAssistant = this.messages[this.messages.length - 1];
-      const reactiveUser = this.messages[this.messages.length - 2];
+      const reactiveAssistant = targetMessages[targetMessages.length - 1];
+      const reactiveUser = targetMessages[targetMessages.length - 2];
 
       const replyToId = this.replyingTo?.id || null;
       this.replyingTo = null;
@@ -590,7 +878,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
       const fiscalCtx = companySettingsStore.fiscalContext;
       const bodyPayload = {
         message: trimmed || `Analyze attached spreadsheet: ${excelData?.filename || 'Excel'}`,
-        conversation_id: this.activeConversationId || null,
+        conversation_id: isTempSession ? null : (this.activeConversationId || null),
+        temporary: isTempSession,
+        ...(isTempSession ? { history: tempHistory } : {}),
         model: this.selectedModel,
         thinking_level: this.thinkingLevel,
         locale: mainStore.lang?.code || 'en',
@@ -598,7 +888,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
         company_city: fiscalCtx.company_city,
         applies_tva: fiscalCtx.applies_tva,
         default_tva_rate: fiscalCtx.default_tva_rate,
-        reply_to_id: typeof replyToId === 'number' || /^\d+$/.test(String(replyToId || '')) ? Number(replyToId) : null,
+        reply_to_id: !isTempSession && (typeof replyToId === 'number' || /^\d+$/.test(String(replyToId || '')))
+          ? Number(replyToId)
+          : null,
         excel_data: excelData ? {
           filename: excelData.filename,
           sheetName: excelData.sheetName,
@@ -702,7 +994,8 @@ export const useAiAssistant = defineStore('aiAssistant', {
         const type = eventName || payload.event || payload.type || 'message';
 
         if (type === 'meta') {
-          if (payload.conversation_id) {
+          const payloadIsTemp = isTempSession || Boolean(payload.temporary);
+          if (!payloadIsTemp && payload.conversation_id) {
             this.activeConversationId = payload.conversation_id;
             reactiveAssistant.conversation_id = payload.conversation_id;
             reactiveUser.conversation_id = payload.conversation_id;
@@ -725,7 +1018,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
               ...(payload.fiscal_context !== undefined ? { fiscal_context: payload.fiscal_context } : {}),
             };
           }
-          if (payload.conversation_title && this.activeConversationId) {
+          if (!payloadIsTemp && payload.conversation_title && this.activeConversationId) {
             const existing = this.conversations.find((c) => String(c.id) === String(this.activeConversationId));
             if (existing) existing.title = payload.conversation_title;
             else {
@@ -831,9 +1124,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
           reactiveAssistant.isSynthesizingChart = false;
 
           const doneMsg = payload.message && typeof payload.message === 'object' ? payload.message : payload;
+          const payloadIsTemp = isTempSession || Boolean(payload.temporary || doneMsg.temporary);
 
           if (doneMsg.id) reactiveAssistant.id = doneMsg.id;
-          if (payload.conversation_id || doneMsg.conversation_id) {
+          if (!payloadIsTemp && (payload.conversation_id || doneMsg.conversation_id)) {
             const convId = payload.conversation_id || doneMsg.conversation_id;
             this.activeConversationId = convId;
             reactiveAssistant.conversation_id = convId;
@@ -881,7 +1175,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
           }
           this.streamStage = null;
           this.streamHint = '';
-          this.fetchConversationsSilently();
+          if (!payloadIsTemp) {
+            this.fetchConversationsSilently();
+          }
           return;
         }
 
@@ -1028,22 +1324,104 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
     async executeCrudAction(messageId, actionObj) {
       if (!actionObj) return { ok: false };
+      if (actionObj.status === 'unauthorized' || actionObj.permission_denied) {
+        return {
+          ok: false,
+          unauthorized: true,
+          status: 'unauthorized',
+          message: actionObj.error || actionObj.validation_error || 'Permission denied',
+        };
+      }
       this.executingActionId = messageId || actionObj.id || 'pending';
+
+      const applyActionFailure = (errData, statusCode, fallbackMessage) => {
+        const payload = errData && typeof errData === 'object' ? errData : {};
+        const nestedErr =
+          payload.execution_result && typeof payload.execution_result === 'object'
+            ? (payload.execution_result.error || payload.execution_result.message)
+            : '';
+        const isUnauthorized =
+          statusCode === 403 ||
+          Boolean(payload.permission_denied) ||
+          payload.status === 'unauthorized' ||
+          payload.reason_code === 'permission_denied';
+        const errMessage =
+          payload.error ||
+          nestedErr ||
+          payload.message ||
+          payload.validation_error ||
+          fallbackMessage ||
+          'Execution failed';
+        const resolvedStatus = isUnauthorized
+          ? 'unauthorized'
+          : (payload.status === 'invalid' ? 'invalid' : 'failed');
+        const requiredPermission = payload.required_permission ?? actionObj.required_permission ?? null;
+        const roleName = payload.role_name ?? actionObj.role_name ?? null;
+
+        const list = this.devFixtureMode !== 'live' && this.devFixturePreset
+          ? this.devFixturePreset.messages
+          : (this.isTemporary ? this.temporaryMessages : this.messages);
+        const msg = list.find((m) => String(m.id) === String(messageId));
+        if (msg && msg.metadata?.action) {
+          msg.metadata.action = {
+            ...msg.metadata.action,
+            executed: false,
+            status: resolvedStatus,
+            error: errMessage,
+            validation_error: payload.validation_error ?? msg.metadata.action.validation_error ?? null,
+            permission_denied: isUnauthorized || Boolean(msg.metadata.action.permission_denied),
+            required_permission: requiredPermission,
+            role_name: roleName,
+            reason_code: payload.reason_code ?? msg.metadata.action.reason_code ?? null,
+            requires_confirmation: isUnauthorized ? false : msg.metadata.action.requires_confirmation,
+            execution_result: {
+              ...payload,
+              ...(payload.execution_result && typeof payload.execution_result === 'object' ? payload.execution_result : {}),
+              success: false,
+              error: errMessage,
+              message: payload.message || nestedErr || errMessage,
+            },
+          };
+        }
+
+        this.triggerSummarySnackbar({
+          action: payload.action || actionObj.type || 'update',
+          table: payload.table || actionObj.table || '',
+          affectedCount: 0,
+          recordId: null,
+          title: '',
+          message: errMessage,
+          summaryFields: [],
+          isRemoteSync: false,
+          isError: true,
+          isUnauthorized,
+          requiredPermission: requiredPermission || '',
+          roleName: roleName || '',
+        });
+
+        return { ok: false, message: errMessage, status: resolvedStatus, unauthorized: isUnauthorized };
+      };
+
       try {
         const res = await axios.post('/api/ai/actions/execute', {
           action: actionObj,
           message_id: typeof messageId === 'number' || /^\d+$/.test(String(messageId || '')) ? Number(messageId) : null,
         });
         const data = res.data || {};
+        if (data.success === false) {
+          return applyActionFailure(data, res.status, data.message || data.error);
+        }
+
         const list = this.devFixtureMode !== 'live' && this.devFixturePreset
           ? this.devFixturePreset.messages
-          : this.messages;
+          : (this.isTemporary ? this.temporaryMessages : this.messages);
         const msg = list.find((m) => String(m.id) === String(messageId));
         if (msg && msg.metadata?.action) {
           msg.metadata.action = {
             ...msg.metadata.action,
             executed: true,
             status: 'executed',
+            error: null,
             execution_result: data,
             result: data,
           };
@@ -1059,6 +1437,8 @@ export const useAiAssistant = defineStore('aiAssistant', {
           message: data.message || '',
           summaryFields: Array.isArray(data.summary_fields) ? data.summary_fields : [],
           isRemoteSync: false,
+          isError: false,
+          isUnauthorized: false,
         });
 
         // Rule 3 Real-Time Store & DataTable Sync
@@ -1081,19 +1461,11 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
         return { ok: true, data };
       } catch (err) {
-        const errMessage = err?.response?.data?.message || err?.message || 'Execution failed';
-        const list = this.devFixtureMode !== 'live' && this.devFixturePreset
-          ? this.devFixturePreset.messages
-          : this.messages;
-        const msg = list.find((m) => String(m.id) === String(messageId));
-        if (msg && msg.metadata?.action) {
-          msg.metadata.action = {
-            ...msg.metadata.action,
-            status: 'failed',
-            error: errMessage,
-          };
-        }
-        return { ok: false, message: errMessage };
+        return applyActionFailure(
+          err?.response?.data,
+          err?.response?.status,
+          err?.message
+        );
       } finally {
         this.executingActionId = null;
       }
@@ -1106,6 +1478,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       }
       this.summarySnackbar = {
         show: true,
+        eventKind: payload.eventKind || '',
         action: payload.action || 'update',
         table: payload.table || '',
         affectedCount: payload.affectedCount ?? 1,
@@ -1115,6 +1488,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
         summaryFields: payload.summaryFields || [],
         isRemoteSync: Boolean(payload.isRemoteSync),
         userName: payload.userName || '',
+        isError: Boolean(payload.isError),
+        isUnauthorized: Boolean(payload.isUnauthorized),
+        requiredPermission: payload.requiredPermission || '',
+        roleName: payload.roleName || '',
         progress: 100,
       };
       this._snackbarTimer = setInterval(() => {
@@ -1143,6 +1520,21 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
         const auth = useAuth();
         const isOwn = data.actor_id && auth.user && data.actor_id === auth.user.id;
+
+        // Multi-tab real-time sync for single / bulk message deletions
+        if (data.model === 'ChatMessage' && data.action === 'deleted') {
+          if (isOwn) {
+            const deletedIds = Array.isArray(data.record_data?.message_ids) && data.record_data.message_ids.length > 0
+              ? data.record_data.message_ids
+              : (data.record_id ? [data.record_id] : []);
+            if (deletedIds.length > 0) {
+              this._pruneMessagesLocally('messages', new Set(deletedIds.map((id) => String(id))));
+            }
+            this.fetchConversationsSilently();
+          }
+          return;
+        }
+
         // Rule 5: Inform other users when another user performs an AI CRUD broadcast
         if (!isOwn && data.model && data.model !== 'ChatMessage') {
           const isAiAction = data.permission_key === 'ai.crud' || data.from_ai || Boolean(data.record_data?._via_ai);

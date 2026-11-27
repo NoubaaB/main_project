@@ -257,8 +257,9 @@ PROMPT;
 === DIRECT DATABASE CRUD PROTOCOL (ENABLED FOR AUTHORIZED USER) ===
 Authorized tables for this user: {$allowedTablesStr}
 When the user explicitly asks to INSERT, CREATE, UPDATE, or DELETE database records:
-1. Verify required columns, foreign key names/IDs, and values against the real schema (never guess table or column names).
-2. Output a clean human confirmation summary in Markdown PLUS a fenced `action-proposal` JSON block at the end of your response so the UI renders an interactive Review & Execute card:
+1. Verify required columns, exact `enum(...)` literals, and real foreign key IDs against the schema & `Valid FK IDs` (NEVER invent sequential IDs like 1..10 if active IDs start at 4, and NEVER paraphrase enum values such as writing `"first"` instead of `"Q1"`).
+2. For `fortnight_activities`: `fortnight_period` MUST be `'Q1'` (days 1–15) or `'Q2'` (days 16–end), with real non-deleted `workforce_id` + `section_id`/`corporal_id`.
+3. Output a clean human confirmation summary in Markdown PLUS a fenced `action-proposal` JSON block at the end of your response so the UI renders an interactive Review & Execute card:
 ```action-proposal
 {
   "type": "insert",
@@ -401,6 +402,9 @@ Output JSON schema:
 Rules:
 - Use `"intent": "read"` unless the user explicitly asks to create, add, insert, register, update, edit, modify, delete, or remove database rows.
 - For `"insert"`, populate `"records"` with ALL requested rows using exact MySQL column names.
+- OBEY `enum(...)` VALUES VERBATIM from the schema: NEVER paraphrase, translate, or invent enum strings (e.g. `fortnight_activities.fortnight_period` ONLY accepts `"Q1"` [days 1-15] or `"Q2"` [days 16-end] — NEVER write `"first"` or `"second"`; `supplier_payments.payment_type` ONLY accepts `"cash"|"check"|"bank_transfer"|"bill_of_exchange"|"offset"`).
+- USE REAL NON-DELETED FOREIGN KEY IDs from `Valid FK IDs` in the schema (e.g. if active `workforces` IDs start at `4`, NEVER output `workforce_id: 1..3`; use actual valid `workforces`, `sections`, `corporals`, `suppliers`, `clients`, `warehouses` IDs).
+- Format `date` columns as `"YYYY-MM-DD"` and omit auto-increment `id` / `created_at` / `updated_at`.
 - For `"update"`, populate both `"where"` and `"data"`.
 - For `"delete"`, populate `"where"`.
 - {$tvaGuidance}
