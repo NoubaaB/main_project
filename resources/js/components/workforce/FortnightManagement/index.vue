@@ -1602,17 +1602,24 @@
             </div>
           </div>
           <div class="fnm-dd-hero-right">
-            <span class="fnm-dd-hero-badge">{{ dayDetailPeriodLabel }}</span>
             <v-btn
-              prepend-icon="mdi-plus"
+              :prepend-icon="dayDetailShowAddForm ? 'mdi-close' : 'mdi-plus'"
               size="small"
               variant="flat"
-              class="fnm-dd-add-btn font-weight-bold ml-2"
+              class="fnm-dd-add-btn font-weight-bold"
+              :class="{ 'fnm-dd-btn-cancel-mode': dayDetailShowAddForm }"
               @click="toggleDayDetailAddForm"
             >
               {{ dayDetailShowAddForm ? $t('cancel') : ($t('add_activity') || 'Add Activity') }}
             </v-btn>
-            <v-btn icon size="small" variant="text" color="white" @click="dayDetailDialog = false">
+            <v-btn
+              icon
+              size="small"
+              variant="text"
+              class="fnm-dd-close-btn"
+              :aria-label="$t('cancel') || 'Close'"
+              @click="dayDetailDialog = false"
+            >
               <v-icon size="18">mdi-close</v-icon>
             </v-btn>
           </div>
@@ -8105,11 +8112,13 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   flex-wrap: wrap;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 45%, #42A5F5 100%);
+  padding: 16px 24px;
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 50%, #1E88E5 100%);
   color: #FFFFFF;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 20px rgba(13, 71, 161, 0.2);
 }
 .fnm-dd-hero::before {
   content: '';
@@ -8117,10 +8126,22 @@ export default {
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
-  background-size: 18px 18px;
-  mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.5) 0%, transparent 80%);
-  -webkit-mask-image: linear-gradient(120deg, rgba(0, 0, 0, 0.5) 0%, transparent 80%);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px);
+  background-size: 16px 16px;
+  mask-image: linear-gradient(135deg, rgba(0, 0, 0, 0.7) 0%, transparent 80%);
+  -webkit-mask-image: linear-gradient(135deg, rgba(0, 0, 0, 0.7) 0%, transparent 80%);
+}
+.fnm-dd-hero::after {
+  content: '';
+  position: absolute;
+  top: -50%;
+  right: -10%;
+  width: 320px;
+  height: 320px;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.15) 0%, transparent 70%);
 }
 .fnm-dd-hero-left {
   position: relative;
@@ -8135,64 +8156,92 @@ export default {
   height: 44px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.32);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.3);
 }
 .fnm-dd-hero-title {
   font-size: 1.15rem;
   font-weight: 800;
-  letter-spacing: 0.2px;
+  letter-spacing: -0.01em;
   line-height: 1.25;
+  color: #FFFFFF;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 .fnm-dd-hero-subtitle {
-  font-size: 0.8rem;
-  opacity: 0.9;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
   letter-spacing: 0.2px;
-}
-.fnm-dd-hero-badge {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  letter-spacing: 0.3px;
-  white-space: nowrap;
+  margin-top: 2px;
 }
 .fnm-dd-hero-right {
   position: relative;
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
 }
 .fnm-dd-add-btn {
   background: #FFFFFF !important;
   color: #1565C0 !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
-  transition: all 0.2s ease !important;
+  font-size: 0.8125rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.4px !important;
+  border-radius: 10px !important;
+  height: 36px !important;
+  padding: 0 16px !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 0 2px 10px rgba(13, 71, 161, 0.22), 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
 }
 .fnm-dd-add-btn:hover {
   background: #F0F7FF !important;
+  color: #0D47A1 !important;
   transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(13, 71, 161, 0.35) !important;
 }
-.v-theme--dark .fnm-dd-add-btn {
-  background: rgba(15, 23, 42, 0.65) !important;
-  color: #90CAF9 !important;
-  border: 1px solid rgba(144, 202, 249, 0.45) !important;
+.fnm-dd-add-btn:active {
+  transform: translateY(0);
+}
+/* Cancel Mode on Add Button */
+.fnm-dd-add-btn.fnm-dd-btn-cancel-mode {
+  background: rgba(239, 68, 68, 0.2) !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(254, 202, 202, 0.5) !important;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 2px 10px rgba(239, 68, 68, 0.25) !important;
 }
-.v-theme--dark .fnm-dd-add-btn:hover {
-  background: rgba(30, 64, 175, 0.55) !important;
-  border-color: rgba(144, 202, 249, 0.78) !important;
+.fnm-dd-add-btn.fnm-dd-btn-cancel-mode:hover {
+  background: rgba(239, 68, 68, 0.35) !important;
+  border-color: rgba(254, 202, 202, 0.8) !important;
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.4) !important;
+}
+/* Refined Glassmorphic Close Button */
+.fnm-dd-close-btn {
+  width: 36px !important;
+  height: 36px !important;
+  min-width: 36px !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: #FFFFFF !important;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+.fnm-dd-close-btn:hover {
+  background: rgba(255, 255, 255, 0.28) !important;
+  border-color: rgba(255, 255, 255, 0.6) !important;
+  transform: rotate(90deg) scale(1.05) !important;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.3) !important;
 }
 
 /* 4 KPI Stat Cards */
@@ -8477,8 +8526,47 @@ export default {
  * DARK THEME ENHANCEMENTS FOR DAY ACTIVITIES & CALENDAR PILLS
  * ========================================================================= */
 .v-theme--dark .fnm-dd-hero {
-  background: linear-gradient(135deg, #091E42 0%, #0D47A1 48%, #1976D2 100%) !important;
-  border-bottom: 1px solid rgba(144, 202, 249, 0.22);
+  background: linear-gradient(135deg, #091E42 0%, #0D47A1 45%, #1565C0 100%) !important;
+  border-bottom: 1px solid rgba(144, 202, 249, 0.24);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+.v-theme--dark .fnm-dd-hero-icon-box {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(144, 202, 249, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.v-theme--dark .fnm-dd-add-btn {
+  background: rgba(255, 255, 255, 0.15) !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(255, 255, 255, 0.32) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15) !important;
+}
+.v-theme--dark .fnm-dd-add-btn:hover {
+  background: rgba(255, 255, 255, 0.25) !important;
+  border-color: rgba(255, 255, 255, 0.6) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 6px 20px rgba(66, 165, 245, 0.4) !important;
+}
+.v-theme--dark .fnm-dd-add-btn.fnm-dd-btn-cancel-mode {
+  background: rgba(239, 68, 68, 0.28) !important;
+  border-color: rgba(248, 113, 113, 0.6) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.35) !important;
+}
+.v-theme--dark .fnm-dd-add-btn.fnm-dd-btn-cancel-mode:hover {
+  background: rgba(239, 68, 68, 0.45) !important;
+  border-color: rgba(248, 113, 113, 0.9) !important;
+}
+.v-theme--dark .fnm-dd-close-btn {
+  background: rgba(15, 23, 42, 0.5) !important;
+  border-color: rgba(144, 202, 249, 0.3) !important;
+}
+.v-theme--dark .fnm-dd-close-btn:hover {
+  background: rgba(239, 68, 68, 0.3) !important;
+  border-color: rgba(248, 113, 113, 0.6) !important;
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.4) !important;
 }
 .v-theme--dark .fnm-dd-stats-grid {
   background: rgba(15, 23, 42, 0.55);
