@@ -459,6 +459,9 @@ export default {
           this._cachedWorkerItems = toRaw(this.charges);
           this.dispatchWorkerFilter(0);
         }
+      } else if (d.model === 'DetailCharge') {
+        // DetailCharge changes affect charge totals (weight, price) — full refetch needed
+        this.fetchCharges();
       } else if (d.model === 'SupplierInvoice') {
         this.fetchCharges();
       } else if (d.model === 'QualityControl') {

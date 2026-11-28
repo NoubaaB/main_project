@@ -239,11 +239,35 @@ class LMStudioService
             ['role' => 'user', 'content' => $userPrompt],
         ];
 
-        $result = $this->chat($messages, array_merge([
+        $mergedOptions = array_merge([
             'temperature' => 0.1,
-            'max_tokens' => 4096,
-            'reasoning_effort' => $options['reasoning_effort'] ?? 'low',
-        ], $options));
+            'max_tokens' => 8192,
+            'reasoning_effort' => $options['reasoning_effort'] ?? 'none',
+            'timeout' => max(360, $this->defaultTimeout),
+            'read_timeout' => max(360, $this->defaultTimeout),
+        ], $options);
+
+        $onProgress = is_callable($options['on_progress'] ?? null) ? $options['on_progress'] : null;
+        unset($mergedOptions['on_progress'], $mergedOptions['stream']);
+
+        $useStreaming = (bool) ($options['stream'] ?? !app()->runningUnitTests());
+        if ($useStreaming) {
+            $lastBeat = 0.0;
+            $beat = function () use ($onProgress, &$lastBeat): void {
+                if (!$onProgress) {
+                    return;
+                }
+                $now = microtime(true);
+                if ($now - $lastBeat >= 3.0) {
+                    $lastBeat = $now;
+                    $onProgress();
+                }
+            };
+
+            $result = $this->streamChat($messages, $mergedOptions, $beat, $beat);
+        } else {
+            $result = $this->chat($messages, $mergedOptions);
+        }
 
         return $this->decodeJsonObject($result['content']);
     }
@@ -658,7 +682,7 @@ class LMStudioService
 
         if (
             !$this->reasoningEffortUnsupported
-            && in_array($effort, ['low', 'medium', 'high'], true)
+            && in_array($effort, ['none', 'minimal', 'low', 'medium', 'high'], true)
             && !($options['omit_reasoning_effort'] ?? false)
         ) {
             $payload['reasoning_effort'] = $effort;

@@ -3887,5 +3887,7 @@
   "ai_sql_box_access": "Cuadro SQL IA",
   "granted_by_role": "Concedido",
   "restricted_by_role": "Oculto (Por defecto)",
-  "ai_visibility_role_hint": "Controlado por el rol asignado en la pestaña Roles (desmarcado por defecto hasta que un Super Admin lo habilite)."
+  "ai_visibility_role_hint": "Controlado por el rol asignado en la pestaña Roles (desmarcado por defecto hasta que un Super Admin lo habilite).",
+  "ai_crud_more_rows": "y {count} fila(s) más no mostradas",
+  "ai_crud_target_records": "Registros objetivo"
 }

@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Services\MoroccanTaxService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 class Charge extends Model
 {
@@ -83,33 +85,55 @@ class Charge extends Model
     }
 
     /**
-     * Recalculate total_weight, total_weight_invoice and total_price based on active detail charges.
+     * Recalculate total_weight, total_weight_invoice, total_price, tva_amount and total_ttc
+     * based on active detail charges (explicitly resetting totals to 0 when all details are removed).
      */
     public function recalculateTotals(): bool
     {
         $activeDetails = $this->detailCharges()->whereNull('deleted_at')->get();
-        if ($activeDetails->isEmpty()) {
-            return false;
-        }
 
-        $sumWeight = round((float) $activeDetails->sum('weight'), 2);
-        $sumWeightInvoice = round((float) $activeDetails->sum(function ($dc) {
+        $sumWeight = $activeDetails->isEmpty() ? 0.0 : round((float) $activeDetails->sum('weight'), 2);
+        $sumWeightInvoice = $activeDetails->isEmpty() ? 0.0 : round((float) $activeDetails->sum(function ($dc) {
             return $dc->weight_invoice !== null ? (float) $dc->weight_invoice : (float) $dc->weight;
         }), 2);
-        $sumPrice = round((float) $activeDetails->sum('total_price'), 2);
+        $sumPrice = $activeDetails->isEmpty() ? 0.0 : round((float) $activeDetails->sum('total_price'), 2);
 
         $dirty = false;
-        if (abs((float) $this->total_weight - $sumWeight) > 0.009) {
+        if ($this->total_weight === null || abs((float) $this->total_weight - $sumWeight) > 0.009) {
             $this->total_weight = $sumWeight;
             $dirty = true;
         }
-        if (abs((float) $this->total_weight_invoice - $sumWeightInvoice) > 0.009) {
-            $this->total_weight_invoice = $sumWeightInvoice;
-            $dirty = true;
+        if (Schema::hasColumn('charges', 'total_weight_invoice')) {
+            if ($this->total_weight_invoice === null || abs((float) $this->total_weight_invoice - $sumWeightInvoice) > 0.009) {
+                $this->total_weight_invoice = $sumWeightInvoice;
+                $dirty = true;
+            }
         }
-        if (abs((float) $this->total_price - $sumPrice) > 0.009) {
+        if ($this->total_price === null || abs((float) $this->total_price - $sumPrice) > 0.009) {
             $this->total_price = $sumPrice;
             $dirty = true;
+        }
+
+        if (Schema::hasColumn('charges', 'tva_amount') && Schema::hasColumn('charges', 'total_ttc')) {
+            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                $sumPrice,
+                'charge',
+                'local',
+                $this->tva_rate !== null ? (float) $this->tva_rate : null
+            );
+
+            if ($this->tva_rate === null || abs((float) $this->tva_rate - (float) $tax['tva_rate']) > 0.009) {
+                $this->tva_rate = $tax['tva_rate'];
+                $dirty = true;
+            }
+            if ($this->tva_amount === null || abs((float) $this->tva_amount - (float) $tax['tva_amount']) > 0.009) {
+                $this->tva_amount = $tax['tva_amount'];
+                $dirty = true;
+            }
+            if ($this->total_ttc === null || abs((float) $this->total_ttc - (float) $tax['total_ttc']) > 0.009) {
+                $this->total_ttc = $tax['total_ttc'];
+                $dirty = true;
+            }
         }
 
         return $dirty ? $this->save() : false;

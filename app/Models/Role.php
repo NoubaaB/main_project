@@ -32,17 +32,19 @@ class Role extends Model
 
         $perms = $this->permissions ?? [];
 
-        // Master-key patterns: <module>.manage grants all <module>.* sub-permissions
-        $masterKeyModules = ['settings', 'workforce', 'supplier_invoices', 'client_invoices', 'quality_control', 'users'];
-        foreach ($masterKeyModules as $module) {
-            if (str_starts_with($key, $module . '.') && $key !== $module . '.manage') {
-                if (in_array($module . '.manage', $perms, true)) {
-                    return true;
-                }
+        if (in_array($key, $perms, true)) {
+            return true;
+        }
+
+        // Master-key patterns: <module>.manage grants all <module>.* sub-permissions across every module
+        if (str_contains($key, '.')) {
+            $module = explode('.', $key, 2)[0];
+            if ($key !== $module . '.manage' && in_array($module . '.manage', $perms, true)) {
+                return true;
             }
         }
 
-        return in_array($key, $perms, true);
+        return false;
     }
 
     /**

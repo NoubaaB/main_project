@@ -205,6 +205,9 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                         if (fetchableStores[model]().fetchAbsences) fetchableStores[model]().fetchAbsences();
                     } catch (e) { /* ignore */ }
                 }
+                // For page-managed models (Charge, DetailCharge, Production, FortnightActivity, etc.)
+                // the mitt.emit in handleModelChange() triggers the listening pages to refetch.
+                // No Pinia-level patch needed — just let the event propagate.
                 return;
             }
 

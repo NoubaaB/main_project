@@ -1453,7 +1453,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
         this.triggerSummarySnackbar({
           action: data.action || actionObj.type || 'update',
           table: data.table || actionObj.table || '',
-          affectedCount: data.affected_count ?? actionObj.affected_count ?? 1,
+          affectedCount: data.affected_count ?? data.created_count ?? actionObj.affected_count ?? (Array.isArray(actionObj.records) ? actionObj.records.length : 1),
           recordId: data.record_id ?? null,
           title: data.title || '',
           message: data.message || '',
@@ -1635,35 +1635,64 @@ export const useAiAssistant = defineStore('aiAssistant', {
     _tableToModelName(table) {
       if (!table) return '';
       const map = {
+        // Core ERP entities
         charges: 'Charge',
+        detail_charges: 'DetailCharge',
         charge_categories: 'ChargeCategory',
         detail_charge_categories: 'DetailChargeCategory',
         productions: 'Production',
+        detail_productions: 'DetailProduction',
         production_categories: 'ProductionCategory',
         shippings: 'Shipping',
+        detail_shippings: 'DetailShipping',
         shipping_categories: 'ShippingCategory',
         warehouses: 'Warehouse',
         warehouse_balances: 'WarehouseBalance',
-        suppliers: 'Supplier',
-        clients: 'Client',
-        trucks: 'Truck',
-        ships: 'Ship',
-        fish_types: 'FishType',
-        fish_families: 'FishFamily',
-        package_types: 'PackageType',
-        guano_types: 'GuanoType',
+        warehouse_transfers: 'WarehouseTransfer',
+        order_transfers: 'OrderTransfer',
+        // Workforce / Payroll
+        fortnight_activities: 'FortnightActivity',
+        fortnight_settings: 'FortnightSetting',
+        workforce_movements: 'WorkforceMovement',
         workforces: 'Workforce',
         corporals: 'Corporal',
         sections: 'Section',
         teams: 'Team',
-        static_charges: 'StaticCharge',
-        custom_charts: 'CustomChart',
+        // Supplier / Client / Finance
+        suppliers: 'Supplier',
+        clients: 'Client',
         supplier_invoices: 'SupplierInvoice',
         supplier_payments: 'SupplierPayment',
         client_invoices: 'ClientInvoice',
         client_payments: 'ClientPayment',
+        // Reference / Catalog
+        trucks: 'Truck',
+        ships: 'Ship',
+        fish_types: 'FishType',
+        fish_families: 'FishFamily',
+        fish_process_types: 'FishProcessType',
+        package_types: 'PackageType',
+        guano_types: 'GuanoType',
+        fisheries: 'Fishery',
+        origins: 'Origin',
+        // Quality / Issues
+        quality_controls: 'QualityControl',
+        record_issues: 'RecordIssue',
+        // Settings / System
+        static_charges: 'StaticCharge',
+        custom_charts: 'CustomChart',
+        formulas: 'Formula',
+        roles: 'Role',
+        users: 'User',
+        company_settings: 'CompanySetting',
+        detail_inventory_categories: 'DetailInventoryCategory',
       };
-      const lower = String(table).toLowerCase();
+      // Normalize input: snake_case + lowercase
+      const lower = String(table)
+        // Convert camelCase to snake_case (handles typos like "fortnightActivities")
+        .replace(/([a-z])([A-Z])/g, '$1_$2')
+        .toLowerCase()
+        .replace(/\s+/g, '_');
       return map[lower] || table;
     },
 

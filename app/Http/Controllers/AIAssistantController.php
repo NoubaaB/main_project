@@ -163,6 +163,11 @@ class AIAssistantController extends Controller
 
         $validated['resolved_model'] = $modelCheck['model'];
 
+        if (!app()->runningUnitTests()) {
+            @set_time_limit(0);
+            @ini_set('max_execution_time', '0');
+        }
+
         try {
             $result = $this->runAssistantPipeline($user, $validated, false, function (): void {
                 // Non-streaming JSON response uses the final assembled payload directly.
@@ -185,6 +190,11 @@ class AIAssistantController extends Controller
      */
     public function executeAction(Request $request): JsonResponse
     {
+        if (!app()->runningUnitTests()) {
+            @set_time_limit(0);
+            @ini_set('max_execution_time', '0');
+        }
+
         /** @var User $user */
         $user = $request->user();
 
@@ -220,7 +230,12 @@ class AIAssistantController extends Controller
             'delete', 'remove', 'destroy' => 'delete',
             default => '',
         };
-        $rawTable = strtolower(trim((string) ($actionPayload['table'] ?? '')));
+        $rawTable = trim((string) ($actionPayload['table'] ?? $actionPayload['model'] ?? ''));
+        // Normalize typos/camelCase (e.g. "forntightActivities" → "fortnight_activities")
+        if ($rawTable !== '') {
+            $rawTable = $this->normalizeTableNameSafe($rawTable);
+            $actionPayload['table'] = $rawTable;
+        }
         $writeableTables = $this->aiDb->allWriteableTablesForClassification();
 
         $result = null;
@@ -322,7 +337,18 @@ class AIAssistantController extends Controller
                 }
             }
 
-            $existingAction['execution_result'] = $result;
+            $compactResult = $result;
+            if (isset($compactResult['records']) && is_array($compactResult['records']) && count($compactResult['records']) > 50) {
+                $compactResult['records'] = array_slice($compactResult['records'], 0, 50);
+            }
+            if (isset($compactResult['record_ids']) && is_array($compactResult['record_ids']) && count($compactResult['record_ids']) > 100) {
+                $compactResult['record_ids'] = array_slice($compactResult['record_ids'], 0, 100);
+            }
+            if (isset($compactResult['affected_ids']) && is_array($compactResult['affected_ids']) && count($compactResult['affected_ids']) > 100) {
+                $compactResult['affected_ids'] = array_slice($compactResult['affected_ids'], 0, 100);
+            }
+
+            $existingAction['execution_result'] = $compactResult;
             $meta['action'] = $existingAction;
             $msg->metadata = $meta;
             $msg->save();
@@ -335,8 +361,9 @@ class AIAssistantController extends Controller
             'table' => $result['table'],
             'model' => $result['model'] ?? null,
             'record_id' => $result['record_id'],
-            'record_ids' => $result['record_ids'] ?? [],
+            'record_ids' => $result['record_ids'] ?? ($result['affected_ids'] ?? []),
             'affected_count' => $result['affected_count'],
+            'affected_ids' => $result['affected_ids'] ?? ($result['record_ids'] ?? []),
             'title' => $result['title'],
             'message' => $result['message'],
             'summary_fields' => $result['summary_fields'] ?? [],
@@ -344,6 +371,7 @@ class AIAssistantController extends Controller
 
         $responseBody = array_merge($result, [
             'record_data' => $result['records'][0] ?? [],
+            'affected_ids' => $result['affected_ids'] ?? ($result['record_ids'] ?? []),
             'snackbar' => $snackbar,
         ]);
 
@@ -877,6 +905,7 @@ class AIAssistantController extends Controller
         $allowedCrudMap = $this->aiDb->getAllowedCrudTablesForUser($user);
         $canCrud = !empty($allowedCrudMap);
         $actionProposal = null;
+        $crudParseFailed = false;
 
         if ($this->looksLikeCrudRequest($question)) {
             $emit('stage', [
@@ -884,13 +913,24 @@ class AIAssistantController extends Controller
                 'label' => $this->stageLabel('analyzing', $locale),
             ]);
 
+            $onCrudProgress = $streamMode
+                ? function () use ($emit, $locale): void {
+                    $emit('stage', [
+                        'stage' => 'analyzing',
+                        'label' => $this->stageLabel('analyzing', $locale),
+                    ]);
+                }
+                : null;
+
             $actionProposal = $this->detectAndValidateCrudIntent(
                 $user,
                 $question,
                 $allowedCrudMap,
                 $model,
                 $autoExecute,
-                $locale
+                $locale,
+                $onCrudProgress,
+                $crudParseFailed
             );
 
             if ($actionProposal !== null) {
@@ -913,6 +953,59 @@ class AIAssistantController extends Controller
                     );
                 }
             }
+            if ($crudParseFailed) {
+                $errText = match ($locale) {
+                    'fr' => 'Impossible d\'analyser l\'opération CRUD demandée (délai dépassé ou erreur du modèle IA). Aucune modification n\'a été effectuée dans la base de données. Veuillez réessayer ou réduire le nombre de lignes.',
+                    'es' => 'No se pudo analizar la operación CRUD solicitada (tiempo agotado o error del modelo IA). No se realizaron cambios en la base de datos. Inténtalo de nuevo o reduce el número de filas.',
+                    'ar' => 'تعذر تحليل عملية قاعدة البيانات المطلوبة (انتهت المهلة أو حدث خطأ في نموذج الذكاء الاصطناعي). لم يتم إجراء أي تغييرات.',
+                    default => 'Unable to parse the requested database write operation (AI model timeout or invalid response). No database changes were made. Please retry or reduce the batch size.',
+                };
+                if ($streamMode) {
+                    $emit('answer', ['delta' => $errText]);
+                }
+
+                return $this->finalizeAssistantPayload(
+                    $user,
+                    $conversation,
+                    $userMsg,
+                    $errText,
+                    null,
+                    0.0,
+                    [
+                        'model' => $model,
+                        'thinking_level' => $thinkingLevel,
+                        'thinking_time' => 0.0,
+                        'total_time' => 0.0,
+                        'sqlQuery' => null,
+                        'sqlDatasets' => [],
+                        'dataFound' => false,
+                        'rowCount' => 0,
+                        'temporary' => $isTemporary,
+                        'crud_parse_failed' => true,
+                        'company_city' => $fiscal['company_city'],
+                        'applies_tva' => (bool) $fiscal['applies_tva'],
+                        'default_tva_rate' => (float) $fiscal['default_tva_rate'],
+                        'dakhla_zero_tva' => !$fiscal['applies_tva'],
+                        'fiscal_badge' => $fiscal['badge_label'],
+                        'fiscal_context' => $fiscal,
+                        'visual_intent' => 'none',
+                        'expect_chart' => false,
+                        'expected_chart_count' => 0,
+                        'chart' => null,
+                        'charts' => [],
+                        'action' => null,
+                        'excel_filename' => $excelFilename,
+                    ],
+                    null,
+                    null,
+                    [],
+                    null,
+                    $model,
+                    $fiscal,
+                    $isTemporary,
+                    $emit
+                );
+            }
         }
 
         // 6. Generate & Execute verified MySQL SELECT query (single or multi-query decomposition)
@@ -925,7 +1018,7 @@ class AIAssistantController extends Controller
             ? $requestedChartCount
             : $this->detectRequestedChartCount($question, 'auto');
 
-        $needsDatabase = $this->shouldQueryDatabase($question, $excelPayload !== null, $actionProposal !== null);
+        $needsDatabase = !$crudParseFailed && $this->shouldQueryDatabase($question, $excelPayload !== null, $actionProposal !== null);
         if ($needsDatabase) {
             $emit('stage', [
                 'stage' => 'querying',
@@ -970,10 +1063,12 @@ class AIAssistantController extends Controller
             'expected_chart_count' => $expectedChartCount,
         ]);
 
+        $synthesisMaxSchemaTables = ($actionProposal !== null && $sqlQuery === null) ? 3 : 14;
         $synthesisSchema = $this->selectCompactSynthesisSchema(
             $question,
             $sqlQuery,
-            $canCrud ? array_keys($allowedCrudMap) : []
+            $canCrud ? array_keys($allowedCrudMap) : [],
+            $synthesisMaxSchemaTables
         );
 
         $systemPrompt = $this->dakhlaPrompts->buildChatSystemPrompt([
@@ -1013,7 +1108,9 @@ class AIAssistantController extends Controller
         $thinkingTime = 0.0;
         $totalTime = 0.0;
         $usedModel = $model;
-        $synthesisMaxTokens = $requestedChartCount >= 2 ? 8192 : 4096;
+        $synthesisMaxTokens = ($actionProposal !== null && !$expectChart)
+            ? 1024
+            : ($requestedChartCount >= 2 ? 8192 : 4096);
 
         if ($streamMode) {
             $streamResult = $this->streamWithStructuredBlockFilter(
@@ -1564,19 +1661,29 @@ class AIAssistantController extends Controller
         array $allowedCrudMap,
         string $model,
         bool $autoExecute,
-        string $locale = 'en'
+        string $locale = 'en',
+        ?callable $onProgress = null,
+        bool &$parseFailed = false
     ): ?array {
+        $parseFailed = false;
         $allWriteableTables = $this->aiDb->allWriteableTablesForClassification();
         $candidateTables = $this->guessRelevantTables($question, $allWriteableTables);
-        $crudSchema = $this->aiDb->getCrudSchemaContext(array_slice($candidateTables, 0, 12));
-        $crudPrompt = $this->dakhlaPrompts->buildCrudIntentSystemPrompt($crudSchema, $candidateTables);
+        // Keep schema context compact (max 5 focused tables) so LM Studio prefill & generation stay fast
+        $crudSchema = $this->aiDb->getCrudSchemaContext(array_slice($candidateTables, 0, 5));
+        // Pass ALL writable tables as authorized list so LLM never rejects valid ERP tables
+        $crudPrompt = $this->dakhlaPrompts->buildCrudIntentSystemPrompt($crudSchema, $allWriteableTables);
 
         try {
-            $parsed = $this->lmStudio->chatJson($crudPrompt, $question, [
+            $options = [
                 'model' => $model,
-                'reasoning_effort' => 'low',
-            ]);
+                'reasoning_effort' => 'none',
+            ];
+            if ($onProgress !== null) {
+                $options['on_progress'] = $onProgress;
+            }
+            $parsed = $this->lmStudio->chatJson($crudPrompt, $question, $options);
         } catch (Throwable $e) {
+            $parseFailed = true;
             Log::warning('[AIAssistantController] CRUD intent parse skipped: ' . $e->getMessage());
             return null;
         }
@@ -1597,6 +1704,15 @@ class AIAssistantController extends Controller
         }
         $parsed['intent'] = $normalizedIntent;
 
+        // Normalize the LLM's returned table name (handles typos/camelCase like "forntightActivities")
+        if (!empty($parsed['table'])) {
+            $parsed['table'] = $this->normalizeTableNameSafe((string) $parsed['table']);
+        }
+        // Also normalize target_table / model aliases
+        if (!empty($parsed['target_table'])) {
+            $parsed['target_table'] = $this->normalizeTableNameSafe((string) $parsed['target_table']);
+        }
+
         return $this->validateOrExecuteAction($user, $parsed, $autoExecute, $locale);
     }
 
@@ -1604,6 +1720,14 @@ class AIAssistantController extends Controller
     {
         if (empty($rawProposal['action'])) {
             $rawProposal['action'] = (string) ($rawProposal['type'] ?? $rawProposal['operation'] ?? $rawProposal['intent'] ?? '');
+        }
+
+        // Normalize table/model typos and camelCase before validation
+        if (!empty($rawProposal['table'])) {
+            $rawProposal['table'] = $this->normalizeTableNameSafe((string) $rawProposal['table']);
+        }
+        if (!empty($rawProposal['target_table'])) {
+            $rawProposal['target_table'] = $this->normalizeTableNameSafe((string) $rawProposal['target_table']);
         }
 
         $validation = $this->aiDb->validateCrudProposal($user, $rawProposal);
@@ -1653,6 +1777,7 @@ class AIAssistantController extends Controller
             'table' => $table,
             'model' => $model,
             'records' => is_array($records) ? array_values($records) : [],
+            'affected_count' => $norm['affected_count'] ?? (is_array($records) ? count($records) : null),
             'data' => $dataPayload,
             'where' => is_array($where) ? $where : [],
             'summary' => $summary,
@@ -2098,17 +2223,21 @@ class AIAssistantController extends Controller
         }
 
         if ($actionProposal !== null) {
+            $allRecords = is_array($actionProposal['records'] ?? null) ? $actionProposal['records'] : [];
+            $affectedCount = $actionProposal['affected_count'] ?? count($allRecords);
             $actionJson = json_encode([
                 'type' => $actionProposal['type'],
                 'table' => $actionProposal['table'],
                 'status' => $actionProposal['status'],
                 'summary' => $actionProposal['summary'],
-                'records' => $actionProposal['records'],
+                'affected_count' => $affectedCount,
+                'total_records' => count($allRecords),
+                'records_preview' => array_slice($allRecords, 0, 5),
                 'where' => $actionProposal['where'],
                 'validation_error' => $actionProposal['validation_error'],
                 'execution_result' => $actionProposal['execution_result'],
-            ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-            $parts[] = "=== DATABASE CRUD OPERATION CONTEXT ===\n{$actionJson}\nExplain this clearly in your answer. Do NOT emit a duplicate action-proposal block unless correcting invalid fields.";
+            ], JSON_UNESCAPED_UNICODE);
+            $parts[] = "=== DATABASE CRUD OPERATION CONTEXT ===\n{$actionJson}\nKeep your explanation brief (2–4 concise bullets: table, exact affected_count/target count, validation/approval status, and remind user to click Confirm in the action card). When affected_count > 100, state the exact matched count cleanly (NEVER tell the user there is a 100-record safety limit). Do NOT repeat every row in a markdown table since the Action Card already previews them. Do NOT emit a duplicate action-proposal block unless correcting invalid fields.";
         }
 
         $messages[] = [
@@ -2122,37 +2251,74 @@ class AIAssistantController extends Controller
     /**
      * Keep synthesis schema compact so total prompt stays comfortably under 16k tokens.
      */
-    private function selectCompactSynthesisSchema(string $question, ?string $sqlQuery, array $allowedTables): string
+    private function selectCompactSynthesisSchema(string $question, ?string $sqlQuery, array $allowedTables, int $maxTables = 14): string
     {
         $relevant = $this->guessRelevantTables($question . ' ' . ($sqlQuery ?? ''), $allowedTables);
-        return $this->aiDb->getSchemaForTables(array_slice($relevant, 0, 14));
+        return $this->aiDb->getSchemaForTables(array_slice($relevant, 0, max(1, $maxTables)));
     }
 
     private function guessRelevantTables(string $text, array $fallbackTables = []): array
     {
         $lower = mb_strtolower($text, 'UTF-8');
+
+        // Normalize camelCase / snake_case tokens for fuzzy alias matching
+        $normalized = preg_replace_callback('/([a-z])([A-Z])/', fn ($m) => $m[1] . '_' . strtolower($m[2]), $text);
+        $lowerNorm = mb_strtolower($normalized ?? $lower, 'UTF-8');
+
         $map = [
-            'charge|achat|frais|réception|reception|glace|static_?charge|record_?issue|issue' => ['charges', 'detail_charges', 'charge_categories', 'detail_charge_categories', 'static_charges', 'suppliers', 'record_issues'],
+            // Charges / purchases / static charges — also catch "charge article" / "detail charge"
+            'charge|achat|frais|réception|reception|glace|static_?charge|record_?issue|issue|charge.*article|article.*charge|detail_?charge|ligne.*charge' => ['charges', 'detail_charges', 'charge_categories', 'detail_charge_categories', 'static_charges', 'suppliers', 'record_issues'],
+            // Shippings / sales
             'shipping|vente|expédition|expedition|client|export' => ['shippings', 'detail_shippings', 'shipping_categories', 'detail_shipping_categories', 'clients'],
-            'production|usine|congélation|congelation|guano|farine|rendement|quality' => ['productions', 'detail_productions', 'production_categories', 'quality_controls', 'fish_types', 'guano_production_types'],
+            // Productions / quality / guano
+            'production|usine|congélation|congelation|guano|farine|rendement|quality|guano_production' => ['productions', 'detail_productions', 'production_categories', 'quality_controls', 'fish_types', 'guano_production_types'],
+            // Invoices / payments / banking
             'facture|invoice|paiement|payment|règlement|reglement|tva|balance|dette|créance|creance|fournisseur|storage_?invoice|bank|banque' => ['supplier_invoices', 'supplier_payments', 'suppliers', 'client_invoices', 'client_payments', 'clients', 'storage_invoices', 'banks'],
+            // Warehouses / stock / inventory / transfers
             'stock|warehouse|entrepôt|entrepot|frigo|chambre|inventaire|inventory|transfert|order_?transfer|séjour|sejour' => ['warehouses', 'warehouse_balances', 'warehouse_balance_operations', 'inventories', 'warehouse_transfers', 'order_transfers', 'sejour_rates', 'fish_types', 'fish_type_waps', 'package_types'],
-            'ouvrier|workforce|quinzaine|fortnight|caporal|corporal|section|équipe|team|absence|salaire|cnss|movement' => ['fortnight_activities', 'workforces', 'workforce_fortnight_payments', 'corporals', 'sections', 'teams', 'workforce_movements'],
+            // Workforce / fortnight — catch typos like "forntightActivities", "fornight", "quinzaine", "quincena", "pointage"
+            'ouvrier|workforce|quinzaine|quincena|forn?tight|fornight|activit|pointage|caporal|corporal|section|équipe|team|absence|salaire|cnss|movement|fortnight_?setting' => ['fortnight_activities', 'workforces', 'workforce_fortnight_payments', 'corporals', 'sections', 'teams', 'workforce_movements', 'fortnight_settings'],
+            // Fish / species / packaging
             'poisson|fish|espèce|espece|famille|family|package|caisse|navire|ship|camion|truck' => ['fish_types', 'fish_families', 'fish_type_waps', 'fisheries', 'origins', 'ships', 'trucks', 'package_types'],
+            // Roles / users / settings
             'role|user|utilisateur|setting|param[eè]tre|company_?setting' => ['roles', 'users', 'company_settings'],
         ];
 
         $picked = [];
         foreach ($map as $pattern => $tables) {
-            if (preg_match('/(' . $pattern . ')/ui', $lower)) {
+            if (preg_match('/(' . $pattern . ')/ui', $lower) || preg_match('/(' . $pattern . ')/ui', $lowerNorm)) {
                 $picked = array_merge($picked, $tables);
             }
         }
 
+        // Fuzzy token matching against fallback/writable tables to catch remaining typos
+        if (empty($picked) && !empty($fallbackTables)) {
+            $tokens = preg_split('/[\s_\-]+/', $lowerNorm) ?: [];
+            $tokens = array_filter($tokens, fn (string $t): bool => mb_strlen($t, 'UTF-8') >= 3);
+            foreach ($fallbackTables as $tbl) {
+                $tblLower = strtolower($tbl);
+                foreach ($tokens as $tok) {
+                    if (str_contains($tblLower, $tok) || str_contains($tok, $tblLower)) {
+                        $picked[] = $tbl;
+                        break;
+                    }
+                }
+            }
+        }
+
         if (empty($picked)) {
+            // Broad cross-module fallback covering all major tables
             $picked = !empty($fallbackTables)
-                ? array_slice($fallbackTables, 0, 10)
-                : ['charges', 'shippings', 'productions', 'supplier_invoices', 'client_invoices', 'warehouses', 'warehouse_balances', 'workforces', 'static_charges'];
+                ? array_slice($fallbackTables, 0, 20)
+                : [
+                    'charges', 'detail_charges', 'charge_categories', 'detail_charge_categories', 'static_charges',
+                    'shippings', 'detail_shippings',
+                    'productions', 'detail_productions', 'quality_controls',
+                    'supplier_invoices', 'client_invoices',
+                    'warehouses', 'warehouse_balances',
+                    'fortnight_activities', 'workforces', 'corporals', 'sections', 'fortnight_settings',
+                    'order_transfers',
+                ];
         }
 
         return array_values(array_unique($picked));
@@ -2190,7 +2356,11 @@ class AIAssistantController extends Controller
     private function looksLikeCrudRequest(string $question): bool
     {
         return (bool) preg_match(
-            '/\b(insert|create|add|register|store|update|edit|modify|change|set|delete|remove|drop|ajouter|ajoute|créer|crée|cree|insérer|insere|enregistrer|modifier|modifie|mettre à jour|supprimer|supprime|effacer|crear|añadir|insertar|actualizar|modificar|eliminar|borrar|أضف|انشئ|عدل|حدث|احذف)\b/ui',
+            '/\b(insert|create|add|register|store|update|edit|modify|change|set|delete|remove|drop|bulk|batch|several|multiple|mass|'
+            . 'ajouter|ajoute|créer|crée|cree|insérer|insere|enregistrer|modifier|modifie|mettre\s*à\s*jour|'
+            . 'supprimer|supprime|effacer|enlever|retirer|plusieurs|'
+            . 'crear|añadir|anadir|insertar|actualizar|modificar|eliminar|borrar|quitar|varios|'
+            . 'أضف|انشئ|عدل|حدث|احذف)\b/ui',
             $question
         );
     }
@@ -3167,6 +3337,51 @@ class AIAssistantController extends Controller
         ];
 
         return $labels[$stage][$locale] ?? $labels[$stage]['en'] ?? ucfirst($stage);
+    }
+
+    /**
+     * Normalize a table name from LLM output: resolve typos/camelCase using AiDatabaseService::resolveTableName()
+     * when it is public, or fall back to local alias + snake_case conversion.
+     * This ensures forward compatibility as @db-crud-engineer makes resolveTableName() public.
+     */
+    private function normalizeTableNameSafe(string $raw): string
+    {
+        if ($raw === '') {
+            return $raw;
+        }
+        // Delegate to the service if resolveTableName is public
+        try {
+            return $this->aiDb->resolveTableName($raw);
+        } catch (\Throwable) {
+            // Fall through to local normalization
+        }
+
+        // Local alias map for common typos/aliases
+        $aliases = [
+            'forntightactivities' => 'fortnight_activities',
+            'fornightactivities' => 'fortnight_activities',
+            'fortnightactivities' => 'fortnight_activities',
+            'fortnight' => 'fortnight_activities',
+            'quinzaine' => 'fortnight_activities',
+            'quincena' => 'fortnight_activities',
+            'pointage' => 'fortnight_activities',
+            'chargearticle' => 'detail_charges',
+            'detail_charge' => 'detail_charges',
+            'detailcharge' => 'detail_charges',
+            'lignecharge' => 'detail_charges',
+            'guanotypes' => 'guano_production_types',
+            'guano_types' => 'guano_production_types',
+            'bank_names' => 'banks',
+            'banknames' => 'banks',
+        ];
+
+        // camelCase → snake_case
+        $snake = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $raw));
+        $clean = str_replace([' ', '-'], '_', $snake);
+        $clean = (string) preg_replace('/_+/', '_', $clean);
+        $clean = trim($clean, '_');
+
+        return $aliases[$clean] ?? $clean;
     }
 
     private function formatConversation(ChatConversation $c): array

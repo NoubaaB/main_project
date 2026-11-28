@@ -135,6 +135,8 @@ const keysToCheck = [
   'ai_crud_executed_title',
   'ai_crud_record_id',
   'ai_crud_realtime_synced',
+  'ai_crud_more_rows',
+  'ai_crud_target_records',
   'operation',
   'executed',
   'pending',

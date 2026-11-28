@@ -7,6 +7,8 @@ use App\Models\AuditLog;
 use App\Models\Charge;
 use App\Models\Notification;
 use App\Models\User;
+use App\Models\WarehouseBalance;
+use App\Models\WarehouseBalanceOperation;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +22,16 @@ class AiDatabaseService
     public const SCHEMA_CACHE_TTL_SECONDS = 1800;
 
     public const DEFAULT_MAX_SELECT_ROWS = 200;
+
+    private const SAMPLE_RECORDS_LIMIT = 50;
+
+    private const SAMPLE_IDS_LIMIT = 200;
+
+    private const BULK_CHUNK_SIZE = 500;
+
+    private const AUDIT_INDIVIDUAL_THRESHOLD = 25;
+
+    private const AUDIT_CHUNK_THRESHOLD = 500;
 
     /**
      * Framework/security tables completely hidden from AI schema exposure and CRUD.
@@ -425,6 +437,11 @@ class AiDatabaseService
             'model' => 'FortnightActivity',
             'permission_module' => 'workforce',
             'permission_exact' => 'workforce.fortnight',
+            'permission_alternatives_by_op' => [
+                'insert' => ['workforce.create'],
+                'update' => ['workforce.edit'],
+                'delete' => ['workforce.delete'],
+            ],
             'ai_keys' => ['FortnightActivity', 'Activity'],
             'json_columns' => [],
             'summary_columns' => ['id', 'workforce_id', 'date', 'fortnight_period', 'section_id', 'corporal_id', 'price'],
@@ -456,6 +473,11 @@ class AiDatabaseService
         'suppliers' => [
             'model' => 'Supplier',
             'permission_module' => 'charges',
+            'permission_alternatives_by_op' => [
+                'insert' => ['supplier_invoices.create'],
+                'update' => ['supplier_invoices.edit'],
+                'delete' => ['supplier_invoices.delete'],
+            ],
             'ai_keys' => ['Supplier'],
             'json_columns' => [],
             'summary_columns' => ['id', 'name', 'ice', 'phone', 'city', 'plafond_amount', 'active_status'],
@@ -463,6 +485,11 @@ class AiDatabaseService
         'clients' => [
             'model' => 'Client',
             'permission_module' => 'shippings',
+            'permission_alternatives_by_op' => [
+                'insert' => ['client_invoices.create'],
+                'update' => ['client_invoices.edit'],
+                'delete' => ['client_invoices.delete'],
+            ],
             'ai_keys' => ['Client'],
             'json_columns' => [],
             'summary_columns' => ['id', 'name', 'ice', 'phone', 'city', 'country', 'plafond_amount', 'active_status'],
@@ -639,11 +666,7 @@ class AiDatabaseService
     {
         $cacheKey = $this->schemaCacheKey();
 
-        if ($forceRefresh) {
-            Cache::forget($cacheKey);
-        }
-
-        return Cache::remember($cacheKey, self::SCHEMA_CACHE_TTL_SECONDS, function () {
+        $computeSchema = function (): array {
             $driver = DB::getDriverName();
 
             if (in_array($driver, ['mysql', 'mariadb'], true)) {
@@ -661,12 +684,27 @@ class AiDatabaseService
                 'foreign_keys' => [],
                 'relationships' => $this->getEloquentRelationshipsMap(),
             ];
-        });
+        };
+
+        try {
+            if ($forceRefresh) {
+                Cache::forget($cacheKey);
+            }
+
+            return Cache::remember($cacheKey, self::SCHEMA_CACHE_TTL_SECONDS, $computeSchema);
+        } catch (Throwable $e) {
+            Log::warning('[AiDatabaseService] Schema cache unavailable, computing live: ' . $e->getMessage());
+            return $computeSchema();
+        }
     }
 
     public function clearSchemaCache(): void
     {
-        Cache::forget($this->schemaCacheKey());
+        try {
+            Cache::forget($this->schemaCacheKey());
+        } catch (Throwable $e) {
+            Log::warning('[AiDatabaseService] Schema cache clear skipped: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -1752,6 +1790,10 @@ class AiDatabaseService
     {
         $roleName = $user->role?->name ?? 'No Role';
         $op = strtolower(trim($operation));
+        $resolved = $this->resolveTableName($table);
+        if ($resolved !== '') {
+            $table = $resolved;
+        }
 
         if (!$user->is_active) {
             return [
@@ -1805,9 +1847,23 @@ class AiDatabaseService
             ];
         }
 
-        // 1. Strict Role RBAC check (mandatory even if legacy allowed_ai_crud has entries)
+        // Strict Role RBAC check (/admin/users Role permissions authoritatively govern AI CRUD).
+        // Legacy users.allowed_ai_crud has a stale 9-model SQL default and no /admin/users UI,
+        // so it must never block or bypass permissions assigned to the user's Role.
         $permKey = $this->resolvePermissionKeyForTable($table, $config, $op);
-        if (!$user->role || ($permKey && !$user->hasPermission($permKey))) {
+        $hasPrimaryPermission = $user->role && (!$permKey || $user->hasPermission($permKey));
+        $hasAlternativePermission = false;
+
+        if (!$hasPrimaryPermission && $user->role && !empty($config['permission_alternatives_by_op'][$op])) {
+            foreach ($config['permission_alternatives_by_op'][$op] as $altKey) {
+                if ($user->hasPermission($altKey)) {
+                    $hasAlternativePermission = true;
+                    break;
+                }
+            }
+        }
+
+        if (!$hasPrimaryPermission && !$hasAlternativePermission) {
             return [
                 'allowed' => false,
                 'reason' => "Permission denied: role '{$roleName}' does not have '{$permKey}' permission to {$op} in '{$table}'.",
@@ -1815,43 +1871,6 @@ class AiDatabaseService
                 'required_permission' => $permKey,
                 'role_name' => $roleName,
             ];
-        }
-
-        // 2. Per-user allowed_ai_crud restriction override (null = governed directly by Role RBAC)
-        if (is_array($user->allowed_ai_crud)) {
-            $aiCrudMap = $user->allowed_ai_crud;
-            if ($aiCrudMap === []) {
-                return [
-                    'allowed' => false,
-                    'reason' => "User AI CRUD profile disables AI database writes on '{$config['model']}'.",
-                    'reason_code' => 'ai_crud_restricted',
-                    'required_permission' => $permKey,
-                    'role_name' => $roleName,
-                ];
-            }
-
-            $aiCrudAction = match ($op) {
-                'insert' => 'create',
-                'update' => 'update',
-                'delete' => 'delete',
-                default => $op,
-            };
-
-            $candidateKeys = array_merge($config['ai_keys'] ?? [], [$config['model'], $table, '*']);
-            foreach ($candidateKeys as $key) {
-                if (array_key_exists($key, $aiCrudMap) && is_array($aiCrudMap[$key])) {
-                    if (!in_array($aiCrudAction, $aiCrudMap[$key], true)) {
-                        return [
-                            'allowed' => false,
-                            'reason' => "User AI CRUD profile restricts '{$aiCrudAction}' on '{$config['model']}'.",
-                            'reason_code' => 'ai_crud_restricted',
-                            'required_permission' => $permKey,
-                            'role_name' => $roleName,
-                        ];
-                    }
-                    break;
-                }
-            }
         }
 
         return [
@@ -1888,7 +1907,7 @@ class AiDatabaseService
 
     /**
      * Validate a proposed CRUD action thoroughly (RBAC, column types, enums, FK targets,
-     * unique indexes, and table business rules) before displaying confirmation or executing it.
+     * unique indexes, bulk limits, and table business rules) before displaying confirmation or executing it.
      *
      * @return array{
      *   valid: bool,
@@ -1914,7 +1933,7 @@ class AiDatabaseService
             return ['valid' => false, 'error' => 'Unsupported CRUD action type. Expected insert, update, or delete.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
 
-        $table = $this->resolveTableName((string) ($action['table'] ?? $action['model'] ?? ''));
+        $table = $this->resolveTableName((string) ($action['table'] ?? $action['target_table'] ?? $action['model'] ?? ''));
         if ($table === '' || !Schema::hasTable($table)) {
             return ['valid' => false, 'error' => "Target table '{$table}' does not exist.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
@@ -1951,12 +1970,19 @@ class AiDatabaseService
         $fkCache = [];
 
         if ($op === 'insert') {
-            $records = $action['records'] ?? (isset($action['data']) && is_array($action['data']) ? [$action['data']] : []);
-            if (!is_array($records) || empty($records)) {
+            $records = [];
+            if (!empty($action['records']) && is_array($action['records'])) {
+                $records = array_is_list($action['records']) ? $action['records'] : [$action['records']];
+            } elseif (isset($action['data']) && is_array($action['data']) && !empty($action['data'])) {
+                $records = array_is_list($action['data']) ? $action['data'] : [$action['data']];
+            }
+
+            if (empty($records)) {
                 return ['valid' => false, 'error' => 'Insert action requires at least one record in records or data.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
             }
 
             $sanitizedRecords = [];
+            $seenUniqueHashes = [];
             foreach ($records as $idx => $row) {
                 if (!is_array($row)) {
                     return ['valid' => false, 'error' => "Record at index {$idx} must be an associative array.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
@@ -1971,7 +1997,7 @@ class AiDatabaseService
                     return ['valid' => false, 'error' => "Record #{$idx}: {$fkCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
                 }
 
-                $uniqCheck = $this->validateUniqueConstraints($table, $prepared['data'], $schemaTables, null, $sanitizedRecords);
+                $uniqCheck = $this->validateUniqueConstraints($table, $prepared['data'], $schemaTables, null, $seenUniqueHashes);
                 if (!$uniqCheck['valid']) {
                     return ['valid' => false, 'error' => "Record #{$idx}: {$uniqCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
                 }
@@ -1997,16 +2023,101 @@ class AiDatabaseService
                     'config' => $config,
                     'columns' => $columns,
                     'records' => $sanitizedRecords,
+                    'affected_count' => count($sanitizedRecords),
                     'where' => [],
                 ],
             ];
         }
 
-        // UPDATE or DELETE require explicit WHERE conditions or id/ids
-        $where = $this->extractWhereConditions($action, $columns);
+        // Per-record bulk UPDATE: records: [{id: 1, ...}, {id: 2, ...}]
+        if ($op === 'update' && !empty($action['records']) && is_array($action['records']) && empty($action['data']) && empty($action['values'])) {
+            if (!isset($columns['id'])) {
+                return ['valid' => false, 'error' => "Per-record bulk update requires an 'id' column on '{$table}'.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+            }
+
+            $rawRecords = array_is_list($action['records']) ? $action['records'] : [$action['records']];
+            $updates = [];
+            $previewRecords = [];
+            $seenUniqueHashes = [];
+            $allUpdateIds = [];
+
+            foreach ($rawRecords as $idx => $row) {
+                if (!is_array($row) || !isset($row['id']) || !is_numeric($row['id']) || (int) $row['id'] <= 0) {
+                    return ['valid' => false, 'error' => "Record #{$idx}: per-record update requires a positive numeric 'id'.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $recId = (int) $row['id'];
+                $fields = $row;
+                unset($fields['id'], $fields['created_at'], $fields['updated_at'], $fields['deleted_at']);
+                if (empty($fields)) {
+                    return ['valid' => false, 'error' => "Record #{$idx} (id={$recId}): no updatable columns provided.", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $prepared = $this->prepareRowData($table, $columns, $config, $fields, $user, false, $schemaTables);
+                if (!$prepared['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx} (id={$recId}): {$prepared['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $fkCheck = $this->validateForeignKeysForRow($table, $prepared['data'], $schemaTables, $fkCache);
+                if (!$fkCheck['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx} (id={$recId}): {$fkCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $recWhere = ['id' => $recId];
+                $uniqCheck = $this->validateUniqueConstraints($table, $prepared['data'], $schemaTables, $recWhere, $seenUniqueHashes);
+                if (!$uniqCheck['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx} (id={$recId}): {$uniqCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $bizCheck = $this->validateTableBusinessRules($table, 'update', $prepared['data'], $recWhere, $schemaTables);
+                if (!$bizCheck['valid']) {
+                    return ['valid' => false, 'error' => "Record #{$idx} (id={$recId}): {$bizCheck['error']}", 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+                }
+
+                $updates[] = ['id' => $recId, 'data' => $prepared['data']];
+                if (count($previewRecords) < self::SAMPLE_RECORDS_LIMIT) {
+                    $previewRecords[] = array_merge(['id' => $recId], $prepared['data']);
+                }
+                if (count($allUpdateIds) < self::SAMPLE_IDS_LIMIT) {
+                    $allUpdateIds[] = $recId;
+                }
+            }
+
+            return [
+                'valid' => true,
+                'error' => null,
+                'reason_code' => null,
+                'permission_denied' => false,
+                'required_permission' => $auth['required_permission'],
+                'role_name' => $auth['role_name'],
+                'normalized' => [
+                    'action' => 'update',
+                    'mode' => 'per_record',
+                    'table' => $table,
+                    'config' => $config,
+                    'columns' => $columns,
+                    'data' => [],
+                    'updates' => $updates,
+                    'records' => $previewRecords,
+                    'affected_count' => count($updates),
+                    'where' => ['id' => array_values(array_unique($allUpdateIds))],
+                    'force' => (bool) ($action['force'] ?? false),
+                ],
+            ];
+        }
+
+        // Uniform UPDATE or DELETE require strict validated WHERE conditions or id/ids (or explicit all:true opt-in)
+        $parsedWhere = $this->parseWhereConditions($action, $columns, $op);
+        if (!$parsedWhere['valid']) {
+            return ['valid' => false, 'error' => $parsedWhere['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
+        }
+        $where = $parsedWhere['where'];
         if (empty($where)) {
             return ['valid' => false, 'error' => ucfirst($op) . ' requires an explicit non-empty where clause or id/ids filter.', 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
         }
+
+        $hasSoft = isset($columns['deleted_at']);
+        $matchCount = $this->buildWhereQuery($table, $where, $hasSoft)->count();
 
         $updateData = [];
         if ($op === 'update') {
@@ -2025,7 +2136,8 @@ class AiDatabaseService
                 return ['valid' => false, 'error' => $fkCheck['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
             }
 
-            $uniqCheck = $this->validateUniqueConstraints($table, $updateData, $schemaTables, $where, []);
+            $dummyUniqueHashes = [];
+            $uniqCheck = $this->validateUniqueConstraints($table, $updateData, $schemaTables, $where, $dummyUniqueHashes);
             if (!$uniqCheck['valid']) {
                 return ['valid' => false, 'error' => $uniqCheck['error'], 'reason_code' => 'validation_error', 'permission_denied' => false, 'normalized' => []];
             }
@@ -2045,19 +2157,21 @@ class AiDatabaseService
             'role_name' => $auth['role_name'],
             'normalized' => [
                 'action' => $op,
+                'mode' => 'uniform',
                 'table' => $table,
                 'config' => $config,
                 'columns' => $columns,
                 'data' => $updateData,
                 'where' => $where,
+                'affected_count' => $matchCount,
                 'force' => (bool) ($action['force'] ?? false),
             ],
         ];
     }
 
     /**
-     * Execute direct insert/update/delete inside a DB transaction, dispatch ModelChanged +
-     * AuditLog + Notification + Cache invalidation, and return a Rule 5 Summary Snackbar payload.
+     * Execute direct insert/update/delete inside a DB transaction (scalable to unlimited rows),
+     * dispatch ModelChanged + AuditLog + Notification + Cache invalidation, and return a Rule 5 Summary Snackbar payload.
      *
      * @return array{
      *   success: bool,
@@ -2081,6 +2195,8 @@ class AiDatabaseService
      */
     public function executeCrudAction(User $user, array $action): array
     {
+        @set_time_limit(0);
+
         $validation = $this->validateCrudProposal($user, $action);
         if (!$validation['valid']) {
             $isDenied = (bool) ($validation['permission_denied'] ?? false);
@@ -2110,120 +2226,378 @@ class AiDatabaseService
         $modelName = $config['model'];
         $hasSoftDeletes = isset($columns['deleted_at']);
         $hasUpdatedAt = isset($columns['updated_at']);
+        $hasIdCol = isset($columns['id']);
 
         try {
-            $txResult = DB::transaction(function () use ($op, $table, $norm, $columns, $hasSoftDeletes, $hasUpdatedAt, $user) {
-                $affectedIds = [];
+            $txResult = DB::transaction(function () use ($op, $table, $norm, $columns, $hasSoftDeletes, $hasUpdatedAt, $hasIdCol, $user) {
+                $affectedCount = 0;
+                $sampleIds = [];
+                $auditIds = [];
                 $oldRecordsById = [];
                 $newRecordsById = [];
+                $recalculatedCharges = [];
+                $warehouseTouched = false;
+                $precomputedTotals = null;
                 $now = Carbon::now();
 
                 if ($op === 'insert') {
-                    foreach ($norm['records'] as $row) {
-                        $id = (int) DB::table($table)->insertGetId($row);
-                        $affectedIds[] = $id;
-                        $fresh = (array) DB::table($table)->where('id', $id)->first();
-                        $newRecordsById[$id] = $this->sanitizeRecordForBroadcast($fresh);
+                    $records = $norm['records'];
+                    $affectedCount = count($records);
+                    $precomputedTotals = $this->computeRowArrayTotals($records);
+
+                    if ($affectedCount <= 100) {
+                        foreach ($records as $idx => $row) {
+                            $id = (int) DB::table($table)->insertGetId($row);
+                            $auditIds[] = $id;
+                            if (count($sampleIds) < self::SAMPLE_IDS_LIMIT) {
+                                $sampleIds[] = $id;
+                            }
+                            if ($idx < self::SAMPLE_RECORDS_LIMIT) {
+                                $fresh = (array) DB::table($table)->where('id', $id)->first();
+                                $newRecordsById[$id] = $this->sanitizeRecordForBroadcast($fresh);
+                            }
+                        }
+                    } else {
+                        $preMaxId = $hasIdCol ? (int) (DB::table($table)->max('id') ?? 0) : 0;
+                        foreach (array_chunk($records, self::BULK_CHUNK_SIZE) as $chunk) {
+                            DB::table($table)->insert($chunk);
+                        }
+                        if ($hasIdCol) {
+                            $sampleRows = DB::table($table)
+                                ->where('id', '>', $preMaxId)
+                                ->orderBy('id', 'asc')
+                                ->limit(self::SAMPLE_IDS_LIMIT)
+                                ->get();
+                            foreach ($sampleRows as $idx => $sRow) {
+                                $sArr = (array) $sRow;
+                                $sid = (int) ($sArr['id'] ?? 0);
+                                if ($sid > 0) {
+                                    $sampleIds[] = $sid;
+                                    if ($affectedCount <= self::AUDIT_CHUNK_THRESHOLD) {
+                                        $auditIds[] = $sid;
+                                    }
+                                    if ($idx < self::SAMPLE_RECORDS_LIMIT) {
+                                        $newRecordsById[$sid] = $this->sanitizeRecordForBroadcast($sArr);
+                                    }
+                                }
+                            }
+                            if ($affectedCount > self::AUDIT_INDIVIDUAL_THRESHOLD && $affectedCount <= self::AUDIT_CHUNK_THRESHOLD && count($auditIds) < $affectedCount) {
+                                $auditIds = DB::table($table)
+                                    ->where('id', '>', $preMaxId)
+                                    ->orderBy('id', 'asc')
+                                    ->limit($affectedCount)
+                                    ->pluck('id')
+                                    ->map(fn ($id) => (int) $id)
+                                    ->all();
+                            }
+                        }
                     }
+
+                    if ($table === 'detail_charges' && $affectedCount > 0) {
+                        $touchedChargeIds = [];
+                        foreach ($records as $r) {
+                            if (!empty($r['charge_id'])) {
+                                $touchedChargeIds[(int) $r['charge_id']] = true;
+                            }
+                        }
+                        $recalculatedCharges = $this->recalculateParentCharges(array_keys($touchedChargeIds));
+                    }
+
                     $broadcastAction = 'created';
                 } elseif ($op === 'update') {
-                    $query = $this->buildWhereQuery($table, $norm['where'], $hasSoftDeletes);
-                    $existingRows = $query->get();
+                    if (($norm['mode'] ?? 'uniform') === 'per_record') {
+                        $updates = $norm['updates'] ?? [];
+                        $touchedChargeIds = [];
+                        $totalAmount = 0.0;
+                        $totalWeight = 0.0;
+                        $hasAmount = false;
+                        $hasWeight = false;
 
-                    foreach ($existingRows as $row) {
-                        $rowArr = (array) $row;
-                        $id = (int) ($rowArr['id'] ?? 0);
-                        if ($id > 0) {
-                            $affectedIds[] = $id;
-                            $oldRecordsById[$id] = $this->sanitizeRecordForBroadcast($rowArr);
+                        foreach ($updates as $item) {
+                            $recId = (int) $item['id'];
+                            $recQuery = DB::table($table)->where('id', $recId);
+                            if ($hasSoftDeletes) {
+                                $recQuery->whereNull('deleted_at');
+                            }
+                            $existing = $recQuery->first();
+                            if (!$existing) {
+                                continue;
+                            }
+                            $rowArr = (array) $existing;
+                            $affectedCount++;
+
+                            if ($affectedCount <= self::AUDIT_CHUNK_THRESHOLD) {
+                                $auditIds[] = $recId;
+                            }
+                            if (count($sampleIds) < self::SAMPLE_IDS_LIMIT) {
+                                $sampleIds[] = $recId;
+                            }
+                            if (count($oldRecordsById) < self::SAMPLE_RECORDS_LIMIT) {
+                                $oldRecordsById[$recId] = $this->sanitizeRecordForBroadcast($rowArr);
+                            }
+
+                            $payload = $item['data'];
+                            if ($table === 'detail_charges') {
+                                $payload = $this->applyDetailChargeCalculationsForUpdate($payload, $rowArr);
+                                if (!empty($rowArr['charge_id'])) {
+                                    $touchedChargeIds[(int) $rowArr['charge_id']] = true;
+                                }
+                                if (!empty($payload['charge_id'])) {
+                                    $touchedChargeIds[(int) $payload['charge_id']] = true;
+                                }
+                            }
+                            if ($hasUpdatedAt) {
+                                $payload['updated_at'] = $now;
+                            }
+                            DB::table($table)->where('id', $recId)->update($payload);
+
+                            $uArr = (array) DB::table($table)->where('id', $recId)->first();
+                            $this->accumulateRowTotals($uArr, $totalAmount, $totalWeight, $hasAmount, $hasWeight);
+                            if (count($newRecordsById) < self::SAMPLE_RECORDS_LIMIT) {
+                                $newRecordsById[$recId] = $this->sanitizeRecordForBroadcast($uArr);
+                            }
                         }
-                    }
 
-                    if (!empty($affectedIds)) {
-                        $payload = $norm['data'];
-                        if ($hasUpdatedAt) {
-                            $payload['updated_at'] = $now;
+                        $precomputedTotals = $this->formatAccumulatedTotals($totalAmount, $totalWeight, $hasAmount, $hasWeight);
+                        if ($table === 'detail_charges' && !empty($touchedChargeIds)) {
+                            $recalculatedCharges = $this->recalculateParentCharges(array_keys($touchedChargeIds));
                         }
-                        DB::table($table)->whereIn('id', $affectedIds)->update($payload);
+                    } else {
+                        $baseQuery = $this->buildWhereQuery($table, $norm['where'], $hasSoftDeletes);
+                        $affectedCount = (clone $baseQuery)->count();
 
-                        $updatedRows = DB::table($table)->whereIn('id', $affectedIds)->get();
-                        foreach ($updatedRows as $uRow) {
-                            $uArr = (array) $uRow;
-                            $id = (int) ($uArr['id'] ?? 0);
-                            if ($id > 0) {
-                                $newRecordsById[$id] = $this->sanitizeRecordForBroadcast($uArr);
+                        if ($affectedCount > 0) {
+                            $touchedChargeIds = [];
+                            if ($table === 'detail_charges') {
+                                $touchedChargeIds = (clone $baseQuery)
+                                    ->whereNotNull('charge_id')
+                                    ->distinct()
+                                    ->pluck('charge_id')
+                                    ->map(fn ($id) => (int) $id)
+                                    ->all();
+                                if (!empty($norm['data']['charge_id'])) {
+                                    $touchedChargeIds[] = (int) $norm['data']['charge_id'];
+                                    $touchedChargeIds = array_values(array_unique($touchedChargeIds));
+                                }
+                            }
+
+                            $captureLimit = $affectedCount <= self::AUDIT_INDIVIDUAL_THRESHOLD
+                                ? self::AUDIT_INDIVIDUAL_THRESHOLD
+                                : self::SAMPLE_RECORDS_LIMIT;
+
+                            $sampleRows = (clone $baseQuery)
+                                ->when($hasIdCol, fn ($q) => $q->orderBy('id', 'asc'))
+                                ->limit(self::SAMPLE_IDS_LIMIT)
+                                ->get();
+                            foreach ($sampleRows as $idx => $sRow) {
+                                $sArr = (array) $sRow;
+                                $sid = (int) ($sArr['id'] ?? 0);
+                                if ($sid > 0) {
+                                    $sampleIds[] = $sid;
+                                }
+                                $recKey = $sid > 0 ? $sid : $idx;
+                                if (count($oldRecordsById) < $captureLimit) {
+                                    $oldRecordsById[$recKey] = $this->sanitizeRecordForBroadcast($sArr);
+                                }
+                            }
+
+                            if ($affectedCount <= self::AUDIT_CHUNK_THRESHOLD && $hasIdCol) {
+                                if ($affectedCount <= self::SAMPLE_IDS_LIMIT) {
+                                    $auditIds = $sampleIds;
+                                } else {
+                                    $auditIds = (clone $baseQuery)->orderBy('id', 'asc')->pluck('id')->map(fn ($id) => (int) $id)->all();
+                                }
+                            }
+
+                            $payload = $norm['data'];
+                            if ($hasUpdatedAt) {
+                                $payload['updated_at'] = $now;
+                            }
+
+                            $needsDetailChargePerRowCalc = $table === 'detail_charges'
+                                && !(array_key_exists('total_price', $payload) && $payload['total_price'] !== null && (float) $payload['total_price'] != 0.0)
+                                && (array_key_exists('weight', $payload) || array_key_exists('unit_price', $payload) || array_key_exists('nbr_box', $payload));
+
+                            if ($needsDetailChargePerRowCalc && $hasIdCol) {
+                                (clone $baseQuery)->orderBy('id', 'asc')->chunkById(self::BULK_CHUNK_SIZE, function ($chunk) use ($table, $norm, $hasUpdatedAt, $now) {
+                                    foreach ($chunk as $row) {
+                                        $rowArr = (array) $row;
+                                        $id = (int) ($rowArr['id'] ?? 0);
+                                        if ($id <= 0) {
+                                            continue;
+                                        }
+                                        $rowPayload = $this->applyDetailChargeCalculationsForUpdate($norm['data'], $rowArr);
+                                        if ($hasUpdatedAt) {
+                                            $rowPayload['updated_at'] = $now;
+                                        }
+                                        DB::table($table)->where('id', $id)->update($rowPayload);
+                                    }
+                                });
+                            } else {
+                                (clone $baseQuery)->update($payload);
+                            }
+
+                            $afterQuery = $this->buildWhereQuery($table, $norm['where'], $hasSoftDeletes);
+                            $precomputedTotals = $this->computeSqlTotalsForQuery(clone $afterQuery, $columns);
+
+                            if (!empty($sampleIds)) {
+                                $updatedSampleRows = DB::table($table)
+                                    ->whereIn('id', array_slice($sampleIds, 0, $captureLimit))
+                                    ->orderBy('id', 'asc')
+                                    ->get();
+                                foreach ($updatedSampleRows as $uRow) {
+                                    $uArr = (array) $uRow;
+                                    $sid = (int) ($uArr['id'] ?? 0);
+                                    if ($sid > 0) {
+                                        $newRecordsById[$sid] = $this->sanitizeRecordForBroadcast($uArr);
+                                    }
+                                }
+                            } else {
+                                $updatedSampleRows = (clone $afterQuery)->limit($captureLimit)->get();
+                                foreach ($updatedSampleRows as $idx => $uRow) {
+                                    $newRecordsById[$idx] = $this->sanitizeRecordForBroadcast((array) $uRow);
+                                }
+                            }
+
+                            if ($table === 'detail_charges' && !empty($touchedChargeIds)) {
+                                $recalculatedCharges = $this->recalculateParentCharges($touchedChargeIds);
                             }
                         }
                     }
                     $broadcastAction = 'updated';
                 } else { // delete
-                    if ($table === 'users' && isset($norm['where']['id']) && (int) $norm['where']['id'] === (int) $user->id) {
-                        throw new \RuntimeException('You cannot delete your own user account.');
-                    }
+                    $baseQuery = $this->buildWhereQuery($table, $norm['where'], $hasSoftDeletes);
+                    $affectedCount = (clone $baseQuery)->count();
 
-                    $query = $this->buildWhereQuery($table, $norm['where'], $hasSoftDeletes);
-                    $existingRows = $query->get();
-
-                    foreach ($existingRows as $row) {
-                        $rowArr = (array) $row;
-                        $id = (int) ($rowArr['id'] ?? 0);
-                        if ($id > 0) {
-                            $affectedIds[] = $id;
-                            $oldRecordsById[$id] = $this->sanitizeRecordForBroadcast($rowArr);
+                    if ($affectedCount > 0) {
+                        if ($table === 'users' && $hasIdCol && (clone $baseQuery)->where('id', $user->id)->exists()) {
+                            throw new \RuntimeException('You cannot delete your own user account.');
                         }
-                    }
 
-                    if (!empty($affectedIds)) {
-                        if ($hasSoftDeletes && !($norm['force'] && $user->isSuperAdmin())) {
+                        $precomputedTotals = $this->computeSqlTotalsForQuery(clone $baseQuery, $columns);
+
+                        $captureLimit = $affectedCount <= self::AUDIT_INDIVIDUAL_THRESHOLD
+                            ? self::AUDIT_INDIVIDUAL_THRESHOLD
+                            : self::SAMPLE_RECORDS_LIMIT;
+
+                        $sampleRows = (clone $baseQuery)
+                            ->when($hasIdCol, fn ($q) => $q->orderBy('id', 'asc'))
+                            ->limit(self::SAMPLE_IDS_LIMIT)
+                            ->get();
+                        foreach ($sampleRows as $idx => $sRow) {
+                            $sArr = (array) $sRow;
+                            $sid = (int) ($sArr['id'] ?? 0);
+                            if ($sid > 0) {
+                                $sampleIds[] = $sid;
+                            }
+                            $recKey = $sid > 0 ? $sid : $idx;
+                            if (count($oldRecordsById) < $captureLimit) {
+                                $oldRecordsById[$recKey] = $this->sanitizeRecordForBroadcast($sArr);
+                            }
+                        }
+
+                        if ($affectedCount <= self::AUDIT_CHUNK_THRESHOLD && $hasIdCol) {
+                            if ($affectedCount <= self::SAMPLE_IDS_LIMIT) {
+                                $auditIds = $sampleIds;
+                            } else {
+                                $auditIds = (clone $baseQuery)->orderBy('id', 'asc')->pluck('id')->map(fn ($id) => (int) $id)->all();
+                            }
+                        }
+
+                        $forceDelete = (bool) ($norm['force'] && $user->isSuperAdmin());
+                        $touchedChargeIds = [];
+
+                        if ($table === 'charges' && $hasIdCol) {
+                            (clone $baseQuery)->select(['id'])->orderBy('id', 'asc')->chunkById(self::BULK_CHUNK_SIZE, function ($chargeChunk) use (&$warehouseTouched, $forceDelete, $now) {
+                                $chunkChargeIds = $chargeChunk->pluck('id')->map(fn ($id) => (int) $id)->all();
+                                if (empty($chunkChargeIds)) {
+                                    return;
+                                }
+                                DB::table('detail_charges')
+                                    ->select(['id'])
+                                    ->whereIn('charge_id', $chunkChargeIds)
+                                    ->whereNull('deleted_at')
+                                    ->orderBy('id', 'asc')
+                                    ->chunkById(self::BULK_CHUNK_SIZE, function ($dcChunk) use (&$warehouseTouched, $forceDelete, $now) {
+                                        $dcIds = $dcChunk->pluck('id')->map(fn ($id) => (int) $id)->all();
+                                        if (empty($dcIds)) {
+                                            return;
+                                        }
+                                        if ($this->reverseDetailChargeWarehouseOperations($dcIds)) {
+                                            $warehouseTouched = true;
+                                        }
+                                        if ($forceDelete) {
+                                            DB::table('detail_charges')->whereIn('id', $dcIds)->delete();
+                                        } else {
+                                            DB::table('detail_charges')->whereIn('id', $dcIds)->update(['deleted_at' => $now, 'updated_at' => $now]);
+                                        }
+                                    });
+                            });
+                        } elseif ($table === 'detail_charges') {
+                            $touchedChargeIds = (clone $baseQuery)
+                                ->whereNotNull('charge_id')
+                                ->distinct()
+                                ->pluck('charge_id')
+                                ->map(fn ($id) => (int) $id)
+                                ->all();
+
+                            if ($hasIdCol) {
+                                (clone $baseQuery)->select(['id'])->orderBy('id', 'asc')->chunkById(self::BULK_CHUNK_SIZE, function ($dcChunk) use (&$warehouseTouched) {
+                                    $dcIds = $dcChunk->pluck('id')->map(fn ($id) => (int) $id)->all();
+                                    if (!empty($dcIds) && $this->reverseDetailChargeWarehouseOperations($dcIds)) {
+                                        $warehouseTouched = true;
+                                    }
+                                });
+                            }
+                        }
+
+                        if ($hasSoftDeletes && !$forceDelete) {
                             $softPayload = ['deleted_at' => $now];
                             if ($hasUpdatedAt) {
                                 $softPayload['updated_at'] = $now;
                             }
-                            DB::table($table)->whereIn('id', $affectedIds)->update($softPayload);
+                            (clone $baseQuery)->update($softPayload);
                         } else {
-                            DB::table($table)->whereIn('id', $affectedIds)->delete();
+                            (clone $baseQuery)->delete();
+                        }
+
+                        if ($table === 'detail_charges' && !empty($touchedChargeIds)) {
+                            $recalculatedCharges = $this->recalculateParentCharges($touchedChargeIds);
                         }
                     }
                     $broadcastAction = 'deleted';
                 }
 
-                // Trigger parent Charge total recalculation when detail_charges is mutated
-                if ($table === 'detail_charges') {
-                    $chargeIds = [];
-                    foreach (array_merge($newRecordsById, $oldRecordsById) as $r) {
-                        if (!empty($r['charge_id'])) {
-                            $chargeIds[(int) $r['charge_id']] = true;
-                        }
-                    }
-                    foreach (array_keys($chargeIds) as $chargeId) {
-                        $charge = Charge::find($chargeId);
-                        $charge?->recalculateTotals();
-                    }
-                }
-
                 return [
                     'broadcast_action' => $broadcastAction,
-                    'affected_ids' => $affectedIds,
+                    'affected_count' => $affectedCount,
+                    'sample_ids' => array_slice($sampleIds, 0, self::SAMPLE_IDS_LIMIT),
+                    'audit_ids' => $auditIds,
                     'old_records' => $oldRecordsById,
                     'new_records' => $newRecordsById,
+                    'recalculated_charges' => $recalculatedCharges,
+                    'warehouse_touched' => $warehouseTouched,
+                    'precomputed_totals' => $precomputedTotals,
                 ];
             });
 
-            $affectedIds = $txResult['affected_ids'];
-            $affectedCount = count($affectedIds);
+            $affectedCount = (int) $txResult['affected_count'];
+            $sampleIds = $txResult['sample_ids'];
             $broadcastAction = $txResult['broadcast_action'];
-            $primaryId = $affectedIds[0] ?? null;
+            $primaryId = $sampleIds[0] ?? null;
 
             $recordsList = $broadcastAction === 'deleted'
                 ? array_values($txResult['old_records'])
                 : array_values($txResult['new_records']);
+            $recordsList = array_slice($recordsList, 0, self::SAMPLE_RECORDS_LIMIT);
 
             $summaryFields = $this->buildRule5SummaryFields(
                 $table,
                 $config,
                 $recordsList,
                 $op,
-                $affectedCount
+                $affectedCount,
+                $txResult['precomputed_totals'] ?? null
             );
 
             $verb = match ($op) {
@@ -2242,13 +2616,48 @@ class AiDatabaseService
                     $user,
                     $modelName,
                     $broadcastAction,
-                    $affectedIds,
+                    $sampleIds,
+                    $txResult['audit_ids'],
                     $txResult['old_records'],
                     $txResult['new_records'],
                     $affectedCount,
                     $message,
-                    $summaryFields
+                    $summaryFields,
+                    $norm['where'] ?? []
                 );
+
+                // Sync parent Charge totals and WarehouseBalance caches cleanly without duplicate snackbar popups
+                foreach (array_slice($txResult['recalculated_charges'] ?? [], 0, self::SAMPLE_RECORDS_LIMIT, true) as $parentChargeId => $parentChargeData) {
+                    try {
+                        broadcast(new ModelChanged(
+                            'Charge',
+                            'updated',
+                            (int) $parentChargeId,
+                            $user->name ?? 'System',
+                            array_merge($parentChargeData, ['_via_ai' => false, 'parent_recalculated' => true]),
+                            $user->id,
+                            'charges.view'
+                        ))->toOthers();
+                    } catch (Throwable $e) {
+                        Log::warning('[AiDatabaseService] Parent Charge broadcast skipped: ' . $e->getMessage());
+                    }
+                }
+
+                if (!empty($txResult['warehouse_touched'])) {
+                    try {
+                        broadcast(new ModelChanged(
+                            'WarehouseBalance',
+                            'updated',
+                            (int) ($primaryId ?? 0),
+                            $user->name ?? 'System',
+                            ['_via_ai' => false, 'source_table' => $table, 'affected_ids' => array_slice($sampleIds, 0, 50)],
+                            $user->id,
+                            'warehouses.view'
+                        ))->toOthers();
+                    } catch (Throwable $e) {
+                        Log::warning('[AiDatabaseService] WarehouseBalance broadcast skipped: ' . $e->getMessage());
+                    }
+                }
             }
 
             try {
@@ -2268,7 +2677,7 @@ class AiDatabaseService
                 'model' => $modelName,
                 'affected_count' => $affectedCount,
                 'record_id' => $primaryId,
-                'record_ids' => $affectedIds,
+                'record_ids' => $sampleIds,
                 'records' => $recordsList,
                 'summary_fields' => $summaryFields,
                 'title' => $title,
@@ -2302,82 +2711,209 @@ class AiDatabaseService
     }
 
     /**
-     * Dispatch ModelChanged WebSocket events, AuditLog entries, and Notification records
-     * consistent with App\Traits\BroadcastsModelChanges.
+     * Dispatch ModelChanged WebSocket events, AuditLog entries, and Notification records.
+     * Preserves per-row behavior up to 25 rows and scales cleanly to bulk summaries above 25 rows.
      */
     private function dispatchChangeNotificationsAndAudit(
         User $actor,
         string $modelName,
         string $broadcastAction,
-        array $affectedIds,
+        array $sampleIds,
+        array $auditIds,
         array $oldRecordsById,
         array $newRecordsById,
         int $affectedCount = 1,
         string $summaryText = '',
-        array $summaryFields = []
+        array $summaryFields = [],
+        array $whereFilter = []
     ): void {
         $permissionMap = Notification::permissionMap();
         $permissionKey = $permissionMap[$modelName] ?? '';
         $actorName = $actor->name ?? 'System';
         $actorId = $actor->id;
 
-        foreach (array_values($affectedIds) as $idx => $recordId) {
-            $oldData = $oldRecordsById[$recordId] ?? [];
-            $newData = $newRecordsById[$recordId] ?? [];
-            $payloadData = $broadcastAction === 'deleted' ? [] : $newData;
-
-            // Inject AI Rule 5 metadata on broadcast payload (primary record triggers remote Summary Snackbar once)
-            $broadcastRecordData = array_merge($payloadData, [
-                '_via_ai' => ($idx === 0),
-                'affected_count' => $affectedCount,
-                'summary' => $summaryText,
-                'summary_fields' => $summaryFields,
-            ]);
-
+        // Pre-fetch eligible users ONCE instead of per-row
+        $eligibleUsers = [];
+        if ($permissionKey !== '') {
             try {
-                broadcast(new ModelChanged(
-                    $modelName,
-                    $broadcastAction,
-                    (int) $recordId,
-                    $actorName,
-                    $broadcastRecordData,
-                    $actorId,
-                    $permissionKey
-                ))->toOthers();
+                $eligibleUsers = User::where('is_active', true)
+                    ->where('id', '!=', $actorId)
+                    ->with('role')
+                    ->get()
+                    ->filter(fn (User $u) => $u->hasPermission($permissionKey))
+                    ->values()
+                    ->all();
             } catch (Throwable $e) {
-                Log::warning('[AiDatabaseService] ModelChanged broadcast skipped: ' . $e->getMessage());
+                Log::warning('[AiDatabaseService] Failed loading notification recipients: ' . $e->getMessage());
+            }
+        }
+
+        // Small operations (<= 25 rows): preserve exact per-row ModelChanged + AuditLog + Notification behavior
+        if ($affectedCount <= self::AUDIT_INDIVIDUAL_THRESHOLD && !empty($auditIds)) {
+            foreach (array_values($auditIds) as $idx => $recordId) {
+                $oldData = $oldRecordsById[$recordId] ?? [];
+                $newData = $newRecordsById[$recordId] ?? [];
+                $payloadData = $broadcastAction === 'deleted' ? [] : $newData;
+
+                $broadcastRecordData = array_merge($payloadData, [
+                    '_via_ai' => ($idx === 0),
+                    'affected_count' => $affectedCount,
+                    'summary' => $summaryText,
+                    'summary_fields' => $summaryFields,
+                ]);
+
+                try {
+                    broadcast(new ModelChanged(
+                        $modelName,
+                        $broadcastAction,
+                        (int) $recordId,
+                        $actorName,
+                        $broadcastRecordData,
+                        $actorId,
+                        $permissionKey
+                    ))->toOthers();
+                } catch (Throwable $e) {
+                    Log::warning('[AiDatabaseService] ModelChanged broadcast skipped: ' . $e->getMessage());
+                }
+
+                try {
+                    AuditLog::create([
+                        'user_id' => $actorId,
+                        'user_name' => $actorName,
+                        'auditable_type' => $modelName,
+                        'auditable_id' => (int) $recordId,
+                        'action' => $broadcastAction,
+                        'old_values' => $broadcastAction === 'created' ? null : $oldData,
+                        'new_values' => $broadcastAction === 'deleted' ? null : $newData,
+                        'created_at' => now(),
+                    ]);
+                } catch (Throwable $e) {
+                    Log::warning('[AiDatabaseService] AuditLog creation failed: ' . $e->getMessage());
+                }
+
+                if ($permissionKey !== '' && !empty($eligibleUsers)) {
+                    $this->insertNotificationsForUsers(
+                        $eligibleUsers,
+                        $modelName,
+                        $broadcastAction,
+                        (int) $recordId,
+                        $payloadData ?: $oldData,
+                        $actorName,
+                        $actorId,
+                        $permissionKey
+                    );
+                }
             }
 
-            try {
+            return;
+        }
+
+        // Bulk operations (> 25 rows): 1 summary WebSocket event + chunked or summary AuditLog + 1 Notification per user
+        $bulkIds = array_slice(array_values(array_map('intval', $sampleIds)), 0, 100);
+        $primaryId = (int) ($bulkIds[0] ?? 0);
+        $sampleRecord = $broadcastAction === 'deleted'
+            ? (reset($oldRecordsById) ?: [])
+            : (reset($newRecordsById) ?: []);
+
+        $summaryBroadcastData = array_merge(
+            $broadcastAction === 'deleted' ? [] : (is_array($sampleRecord) ? $sampleRecord : []),
+            [
+                '_via_ai' => true,
+                'is_bulk' => true,
+                'affected_count' => $affectedCount,
+                'bulk_ids' => $bulkIds,
+                'summary' => $summaryText,
+                'summary_fields' => $summaryFields,
+            ]
+        );
+
+        try {
+            broadcast(new ModelChanged(
+                $modelName,
+                $broadcastAction,
+                $primaryId,
+                $actorName,
+                $summaryBroadcastData,
+                $actorId,
+                $permissionKey
+            ))->toOthers();
+        } catch (Throwable $e) {
+            Log::warning('[AiDatabaseService] Bulk ModelChanged broadcast skipped: ' . $e->getMessage());
+        }
+
+        try {
+            $now = now();
+            if ($affectedCount <= self::AUDIT_CHUNK_THRESHOLD && count($auditIds) === $affectedCount) {
+                $bulkAuditMeta = json_encode(['bulk_operation' => true, 'affected_count' => $affectedCount, 'filter' => $whereFilter], JSON_UNESCAPED_UNICODE);
+                $auditRows = [];
+                foreach ($auditIds as $recordId) {
+                    $auditRows[] = [
+                        'user_id' => $actorId,
+                        'user_name' => $actorName,
+                        'auditable_type' => $modelName,
+                        'auditable_id' => (int) $recordId,
+                        'action' => $broadcastAction,
+                        'old_values' => $broadcastAction === 'created'
+                            ? null
+                            : (isset($oldRecordsById[$recordId]) ? json_encode($oldRecordsById[$recordId], JSON_UNESCAPED_UNICODE) : $bulkAuditMeta),
+                        'new_values' => $broadcastAction === 'deleted'
+                            ? null
+                            : (isset($newRecordsById[$recordId]) ? json_encode($newRecordsById[$recordId], JSON_UNESCAPED_UNICODE) : $bulkAuditMeta),
+                        'created_at' => $now,
+                    ];
+                }
+                foreach (array_chunk($auditRows, self::BULK_CHUNK_SIZE) as $chunk) {
+                    AuditLog::insert($chunk);
+                }
+            } else {
+                $summaryMeta = [
+                    'bulk_operation' => true,
+                    'affected_count' => $affectedCount,
+                    'filter' => $whereFilter,
+                    'sample_ids' => $bulkIds,
+                    'summary_fields' => $summaryFields,
+                ];
                 AuditLog::create([
                     'user_id' => $actorId,
                     'user_name' => $actorName,
                     'auditable_type' => $modelName,
-                    'auditable_id' => (int) $recordId,
+                    'auditable_id' => $primaryId,
                     'action' => $broadcastAction,
-                    'old_values' => $broadcastAction === 'created' ? null : $oldData,
-                    'new_values' => $broadcastAction === 'deleted' ? null : $newData,
-                    'created_at' => now(),
+                    'old_values' => $broadcastAction === 'created' ? null : $summaryMeta,
+                    'new_values' => $broadcastAction === 'deleted' ? null : $summaryMeta,
+                    'created_at' => $now,
                 ]);
-            } catch (Throwable $e) {
-                Log::warning('[AiDatabaseService] AuditLog creation failed: ' . $e->getMessage());
             }
+        } catch (Throwable $e) {
+            Log::warning('[AiDatabaseService] Bulk AuditLog creation failed: ' . $e->getMessage());
+        }
 
-            if ($permissionKey !== '') {
-                $this->createNotificationsForEligibleUsers(
-                    $modelName,
-                    $broadcastAction,
-                    (int) $recordId,
-                    $payloadData ?: $oldData,
-                    $actorName,
-                    $actorId,
-                    $permissionKey
-                );
-            }
+        if ($permissionKey !== '' && !empty($eligibleUsers)) {
+            $notifPayload = [
+                'affected_count' => $affectedCount,
+                'summary' => $summaryText,
+                'total_weight' => $summaryFields['total_weight_kg'] ?? ($sampleRecord['total_weight'] ?? ($sampleRecord['weight'] ?? null)),
+                'total_price' => $summaryFields['total_amount_dh'] ?? ($sampleRecord['total_price'] ?? ($sampleRecord['amount'] ?? null)),
+                'date' => $sampleRecord['date'] ?? null,
+            ];
+            $this->insertNotificationsForUsers(
+                $eligibleUsers,
+                $modelName,
+                $broadcastAction,
+                $primaryId,
+                $notifPayload,
+                $actorName,
+                $actorId,
+                $permissionKey
+            );
         }
     }
 
-    private function createNotificationsForEligibleUsers(
+    /**
+     * @param array<int, User> $eligibleUsers
+     */
+    private function insertNotificationsForUsers(
+        array $eligibleUsers,
         string $model,
         string $action,
         int $recordId,
@@ -2386,6 +2922,10 @@ class AiDatabaseService
         int $actorId,
         string $permissionKey
     ): void {
+        if (empty($eligibleUsers)) {
+            return;
+        }
+
         try {
             $snapshot = array_filter([
                 'date' => $data['date'] ?? null,
@@ -2393,25 +2933,20 @@ class AiDatabaseService
                     ?? ($data['reception_tracking_number'] ?? ($data['shipping_tracking_number'] ?? null)),
                 'weight' => $data['total_weight'] ?? ($data['weight'] ?? null),
                 'price' => $data['total_price'] ?? ($data['amount'] ?? ($data['total_amount'] ?? null)),
+                'affected_count' => $data['affected_count'] ?? null,
+                'summary' => $data['summary'] ?? null,
             ], fn ($v) => $v !== null && $v !== '');
-
-            $users = User::where('is_active', true)
-                ->where('id', '!=', $actorId)
-                ->with('role')
-                ->get();
 
             $notifications = [];
             $now = now();
-            foreach ($users as $eligible) {
-                if (!$eligible->hasPermission($permissionKey)) {
-                    continue;
-                }
+            $encodedSnapshot = json_encode($snapshot, JSON_UNESCAPED_UNICODE);
+            foreach ($eligibleUsers as $eligible) {
                 $notifications[] = [
                     'user_id' => $eligible->id,
                     'type' => $model,
                     'action' => $action,
                     'record_id' => $recordId,
-                    'data' => json_encode($snapshot),
+                    'data' => $encodedSnapshot,
                     'actor_name' => $actorName,
                     'actor_id' => $actorId,
                     'permission_key' => $permissionKey,
@@ -2434,7 +2969,8 @@ class AiDatabaseService
         array $config,
         array $records,
         string $op,
-        int $affectedCount
+        int $affectedCount,
+        ?array $precomputedTotals = null
     ): array {
         $summary = [
             'table' => $table,
@@ -2450,36 +2986,124 @@ class AiDatabaseService
             }
         }
 
-        // Aggregate totals when multiple rows are inserted/updated/deleted
+        $totals = $precomputedTotals ?? $this->computeRowArrayTotals($records);
+        if (isset($totals['total_amount_dh'])) {
+            $summary['total_amount_dh'] = $totals['total_amount_dh'];
+        }
+        if (isset($totals['total_weight_kg'])) {
+            $summary['total_weight_kg'] = $totals['total_weight_kg'];
+        }
+
+        return $summary;
+    }
+
+    private function computeRowArrayTotals(array $records): array
+    {
         $totalAmount = 0.0;
         $totalWeight = 0.0;
         $hasAmount = false;
         $hasWeight = false;
+
         foreach ($records as $r) {
-            foreach (['total_price', 'amount', 'total_amount', 'price'] as $amtCol) {
-                if (isset($r[$amtCol]) && is_numeric($r[$amtCol])) {
-                    $totalAmount += (float) $r[$amtCol];
-                    $hasAmount = true;
-                    break;
-                }
-            }
-            foreach (['total_weight', 'weight', 'remaining_weight'] as $wtCol) {
-                if (isset($r[$wtCol]) && is_numeric($r[$wtCol])) {
-                    $totalWeight += (float) $r[$wtCol];
-                    $hasWeight = true;
-                    break;
-                }
+            if (is_array($r)) {
+                $this->accumulateRowTotals($r, $totalAmount, $totalWeight, $hasAmount, $hasWeight);
             }
         }
 
+        return $this->formatAccumulatedTotals($totalAmount, $totalWeight, $hasAmount, $hasWeight);
+    }
+
+    private function accumulateRowTotals(array $r, float &$totalAmount, float &$totalWeight, bool &$hasAmount, bool &$hasWeight): void
+    {
+        foreach (['total_price', 'amount', 'total_amount', 'price'] as $amtCol) {
+            if (isset($r[$amtCol]) && is_numeric($r[$amtCol])) {
+                $totalAmount += (float) $r[$amtCol];
+                $hasAmount = true;
+                break;
+            }
+        }
+        foreach (['total_weight', 'weight', 'remaining_weight'] as $wtCol) {
+            if (isset($r[$wtCol]) && is_numeric($r[$wtCol])) {
+                $totalWeight += (float) $r[$wtCol];
+                $hasWeight = true;
+                break;
+            }
+        }
+    }
+
+    private function formatAccumulatedTotals(float $totalAmount, float $totalWeight, bool $hasAmount, bool $hasWeight): array
+    {
+        $out = [];
         if ($hasAmount) {
-            $summary['total_amount_dh'] = round($totalAmount, 2);
+            $out['total_amount_dh'] = round($totalAmount, 2);
         }
         if ($hasWeight) {
-            $summary['total_weight_kg'] = round($totalWeight, 2);
+            $out['total_weight_kg'] = round($totalWeight, 2);
+        }
+        return $out;
+    }
+
+    private function computeSqlTotalsForQuery($query, array $columns): array
+    {
+        $amtCol = null;
+        foreach (['total_price', 'amount', 'total_amount', 'price'] as $candidate) {
+            if (isset($columns[$candidate])) {
+                $amtCol = $candidate;
+                break;
+            }
         }
 
-        return $summary;
+        $wtCol = null;
+        foreach (['total_weight', 'weight', 'remaining_weight'] as $candidate) {
+            if (isset($columns[$candidate])) {
+                $wtCol = $candidate;
+                break;
+            }
+        }
+
+        if ($amtCol === null && $wtCol === null) {
+            return [];
+        }
+
+        $selects = [];
+        if ($amtCol !== null) {
+            $selects[] = "SUM({$amtCol}) as __sum_amount";
+        }
+        if ($wtCol !== null) {
+            $selects[] = "SUM({$wtCol}) as __sum_weight";
+        }
+
+        $row = (array) $query->selectRaw(implode(', ', $selects))->first();
+        $out = [];
+        if ($amtCol !== null && isset($row['__sum_amount']) && is_numeric($row['__sum_amount'])) {
+            $out['total_amount_dh'] = round((float) $row['__sum_amount'], 2);
+        }
+        if ($wtCol !== null && isset($row['__sum_weight']) && is_numeric($row['__sum_weight'])) {
+            $out['total_weight_kg'] = round((float) $row['__sum_weight'], 2);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<int, int> $chargeIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function recalculateParentCharges(array $chargeIds): array
+    {
+        $recalculated = [];
+        $uniqueIds = array_values(array_unique(array_filter(array_map('intval', $chargeIds), fn ($id) => $id > 0)));
+        foreach (array_chunk($uniqueIds, self::BULK_CHUNK_SIZE) as $chunk) {
+            $charges = Charge::whereIn('id', $chunk)->get();
+            foreach ($charges as $charge) {
+                $charge->recalculateTotals();
+                $freshCharge = $charge->fresh();
+                if ($freshCharge) {
+                    $recalculated[(int) $charge->id] = $this->sanitizeRecordForBroadcast($freshCharge->toArray());
+                }
+            }
+        }
+        return $recalculated;
     }
 
     private function prepareRowData(
@@ -2548,6 +3172,11 @@ class AiDatabaseService
             if ($table === 'fortnight_activities' && (!array_key_exists('fortnight_period', $clean) || $clean['fortnight_period'] === null || $clean['fortnight_period'] === '') && !empty($clean['date'])) {
                 $day = (int) date('j', strtotime((string) $clean['date']));
                 $clean['fortnight_period'] = $day <= 15 ? 'Q1' : 'Q2';
+            }
+
+            // Mirror DetailCharge::booted() auto-calculations when inserting detail_charges directly
+            if ($table === 'detail_charges') {
+                $clean = $this->applyDetailChargeCalculationsForInsert($clean);
             }
 
             // Verify non-nullable columns without defaults are supplied
@@ -2787,7 +3416,7 @@ class AiDatabaseService
     }
 
     /**
-     * Pre-check single and composite unique indexes against existing rows and earlier rows in the same batch.
+     * Pre-check single and composite unique indexes against existing rows and earlier rows in the same batch (O(1) hash lookup).
      *
      * @return array{valid: bool, error: ?string}
      */
@@ -2796,7 +3425,7 @@ class AiDatabaseService
         array $rowData,
         array $schemaTables,
         ?array $updateWhere = null,
-        array $priorBatchRows = []
+        array &$seenUniqueHashes = []
     ): array {
         $uniqueIndexes = $schemaTables[$table]['unique_indexes'] ?? [];
         if (empty($uniqueIndexes)) {
@@ -2804,9 +3433,13 @@ class AiDatabaseService
         }
 
         $excludeIds = [];
+        $hasSoft = isset($schemaTables[$table]['columns']['deleted_at']);
         if (!empty($updateWhere)) {
-            $hasSoft = isset($schemaTables[$table]['columns']['deleted_at']);
-            $excludeIds = $this->buildWhereQuery($table, $updateWhere, $hasSoft)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $excludeIds = $this->buildWhereQuery($table, $updateWhere, $hasSoft)
+                ->limit(self::BULK_CHUNK_SIZE + 1)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
         }
 
         foreach ($uniqueIndexes as $indexName => $indexCols) {
@@ -2824,27 +3457,35 @@ class AiDatabaseService
                 continue;
             }
 
-            // Intra-batch duplicate check
-            foreach ($priorBatchRows as $batchIdx => $prior) {
-                $same = true;
-                foreach ($values as $c => $v) {
-                    if (!array_key_exists($c, $prior) || (string) $prior[$c] !== (string) $v) {
-                        $same = false;
-                        break;
-                    }
-                }
-                if ($same) {
-                    $pairs = implode(', ', array_map(fn ($k, $v) => "{$k}='{$v}'", array_keys($values), $values));
-                    return ['valid' => false, 'error' => "Duplicate value in batch for unique constraint ({$pairs}) on '{$table}'."];
-                }
+            // O(1) intra-batch duplicate check via associative hash map
+            $hashKey = $indexName . "\0" . implode("\0", array_map(
+                fn ($k, $v) => $k . '=' . (string) $v,
+                array_keys($values),
+                $values
+            ));
+            if (isset($seenUniqueHashes[$hashKey])) {
+                $pairs = implode(', ', array_map(fn ($k, $v) => "{$k}='{$v}'", array_keys($values), $values));
+                return ['valid' => false, 'error' => "Duplicate value in batch for unique constraint ({$pairs}) on '{$table}'."];
             }
+            $seenUniqueHashes[$hashKey] = true;
 
             $q = DB::table($table);
             foreach ($values as $c => $v) {
                 $q->where($c, $v);
             }
-            if (!empty($excludeIds)) {
+            if (!empty($excludeIds) && count($excludeIds) <= self::BULK_CHUNK_SIZE) {
                 $q->whereNotIn('id', $excludeIds);
+            } elseif (!empty($excludeIds)) {
+                // Fallback when update filter matches more rows: verify matched ID is not outside update filter
+                $existingId = $q->value('id');
+                if ($existingId !== null) {
+                    $inFilter = $this->buildWhereQuery($table, $updateWhere, $hasSoft)->where('id', $existingId)->exists();
+                    if (!$inFilter) {
+                        $pairs = implode(', ', array_map(fn ($k, $v) => "{$k}='{$v}'", array_keys($values), $values));
+                        return ['valid' => false, 'error' => "Duplicate entry: record with {$pairs} already exists in '{$table}'."];
+                    }
+                }
+                continue;
             }
 
             if ($q->exists()) {
@@ -2857,7 +3498,8 @@ class AiDatabaseService
     }
 
     /**
-     * Validate table-specific business invariants (e.g., fortnight_activities period alignment & paid lock).
+     * Validate table-specific business invariants (e.g., fortnight_activities period alignment & paid lock,
+     * and invoiced Charge / DetailCharge immutability) using streaming cursor() / distinct queries (< 1 MB RAM).
      *
      * @return array{valid: bool, error: ?string}
      */
@@ -2868,11 +3510,65 @@ class AiDatabaseService
         array $where,
         array $schemaTables
     ): array {
-        if ($table !== 'fortnight_activities') {
+        $hasSoft = isset($schemaTables[$table]['columns']['deleted_at']);
+
+        if ($table === 'charges' && in_array($operation, ['update', 'delete'], true)) {
+            $lockedCharge = $this->buildWhereQuery('charges', $where, $hasSoft)
+                ->whereNotNull('invoice_id')
+                ->first();
+            if ($lockedCharge) {
+                return [
+                    'valid' => false,
+                    'error' => "Cannot {$operation} charge #{$lockedCharge->id}: it is linked to supplier invoice #{$lockedCharge->invoice_id} and cannot be modified.",
+                ];
+            }
             return ['valid' => true, 'error' => null];
         }
 
-        $hasSoft = isset($schemaTables[$table]['columns']['deleted_at']);
+        if ($table === 'detail_charges') {
+            if ($operation === 'insert') {
+                $chargeId = (int) ($rowData['charge_id'] ?? 0);
+                if ($chargeId > 0) {
+                    $parent = DB::table('charges')->where('id', $chargeId)->whereNull('deleted_at')->first();
+                    if ($parent && $parent->invoice_id !== null) {
+                        return [
+                            'valid' => false,
+                            'error' => "Cannot insert detail_charge: parent charge #{$parent->id} is linked to supplier invoice #{$parent->invoice_id} and cannot be modified.",
+                        ];
+                    }
+                }
+                return ['valid' => true, 'error' => null];
+            }
+
+            $chargeIds = $this->buildWhereQuery('detail_charges', $where, $hasSoft)
+                ->whereNotNull('charge_id')
+                ->distinct()
+                ->pluck('charge_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            if ($operation === 'update' && !empty($rowData['charge_id'])) {
+                $chargeIds[] = (int) $rowData['charge_id'];
+                $chargeIds = array_values(array_unique($chargeIds));
+            }
+            foreach (array_chunk($chargeIds, self::BULK_CHUNK_SIZE) as $chunk) {
+                $lockedParent = DB::table('charges')
+                    ->whereIn('id', $chunk)
+                    ->whereNull('deleted_at')
+                    ->whereNotNull('invoice_id')
+                    ->first();
+                if ($lockedParent) {
+                    return [
+                        'valid' => false,
+                        'error' => "Cannot {$operation} detail_charge: parent charge #{$lockedParent->id} is linked to supplier invoice #{$lockedParent->invoice_id} and cannot be modified.",
+                    ];
+                }
+            }
+            return ['valid' => true, 'error' => null];
+        }
+
+        if ($table !== 'fortnight_activities') {
+            return ['valid' => true, 'error' => null];
+        }
 
         if ($operation === 'insert') {
             if (empty($rowData['section_id']) && empty($rowData['corporal_id'])) {
@@ -2903,9 +3599,39 @@ class AiDatabaseService
             return ['valid' => true, 'error' => null];
         }
 
-        // UPDATE or DELETE on fortnight_activities
-        $existingRows = $this->buildWhereQuery($table, $where, $hasSoft)->get();
-        foreach ($existingRows as $existing) {
+        // Preload paid periods map ONCE in O(1) query so validating 175,000+ rows stays fast & < 1 MB RAM
+        $paidPeriodsMap = $this->loadPaidFortnightPeriodsMap($schemaTables);
+
+        if ($operation === 'delete') {
+            if (empty($paidPeriodsMap)) {
+                return ['valid' => true, 'error' => null];
+            }
+
+            foreach ($this->buildWhereQuery($table, $where, $hasSoft)
+                ->select(['id', 'workforce_id', 'date', 'fortnight_period'])
+                ->cursor() as $existing) {
+                $oldDate = (string) $existing->date;
+                $oldDay = (int) date('j', strtotime($oldDate));
+                $oldPeriod = (string) ($existing->fortnight_period ?: ($oldDay <= 15 ? 'Q1' : 'Q2'));
+                $oldWfId = (int) $existing->workforce_id;
+                $oldYear = (int) date('Y', strtotime($oldDate));
+                $oldMonth = (int) date('n', strtotime($oldDate));
+
+                if (isset($paidPeriodsMap["{$oldWfId}:{$oldYear}:{$oldMonth}:{$oldPeriod}"])) {
+                    return [
+                        'valid' => false,
+                        'error' => "Cannot {$operation} fortnight activity #{$existing->id}: payment for workforce #{$oldWfId} ({$oldYear}-" . str_pad((string) $oldMonth, 2, '0', STR_PAD_LEFT) . " {$oldPeriod}) is already paid.",
+                    ];
+                }
+            }
+
+            return ['valid' => true, 'error' => null];
+        }
+
+        // UPDATE on fortnight_activities via lazy cursor()
+        foreach ($this->buildWhereQuery($table, $where, $hasSoft)
+            ->select(['id', 'workforce_id', 'date', 'fortnight_period', 'section_id', 'corporal_id'])
+            ->cursor() as $existing) {
             $oldDate = (string) $existing->date;
             $oldDay = (int) date('j', strtotime($oldDate));
             $oldPeriod = (string) ($existing->fortnight_period ?: ($oldDay <= 15 ? 'Q1' : 'Q2'));
@@ -2913,44 +3639,156 @@ class AiDatabaseService
             $oldYear = (int) date('Y', strtotime($oldDate));
             $oldMonth = (int) date('n', strtotime($oldDate));
 
-            if ($this->isFortnightPeriodPaid($oldWfId, $oldYear, $oldMonth, $oldPeriod, $schemaTables)) {
+            if (isset($paidPeriodsMap["{$oldWfId}:{$oldYear}:{$oldMonth}:{$oldPeriod}"])) {
                 return [
                     'valid' => false,
                     'error' => "Cannot {$operation} fortnight activity #{$existing->id}: payment for workforce #{$oldWfId} ({$oldYear}-" . str_pad((string) $oldMonth, 2, '0', STR_PAD_LEFT) . " {$oldPeriod}) is already paid.",
                 ];
             }
 
-            if ($operation === 'update') {
-                $effSection = array_key_exists('section_id', $rowData) ? $rowData['section_id'] : $existing->section_id;
-                $effCorporal = array_key_exists('corporal_id', $rowData) ? $rowData['corporal_id'] : $existing->corporal_id;
-                if (empty($effSection) && empty($effCorporal)) {
-                    return ['valid' => false, 'error' => "fortnight_activities requires at least one of 'section_id' or 'corporal_id'."];
-                }
+            $effSection = array_key_exists('section_id', $rowData) ? $rowData['section_id'] : $existing->section_id;
+            $effCorporal = array_key_exists('corporal_id', $rowData) ? $rowData['corporal_id'] : $existing->corporal_id;
+            if (empty($effSection) && empty($effCorporal)) {
+                return ['valid' => false, 'error' => "fortnight_activities requires at least one of 'section_id' or 'corporal_id'."];
+            }
 
-                $effDate = (string) ($rowData['date'] ?? $oldDate);
-                $effDay = (int) date('j', strtotime($effDate));
-                $expectedEffPeriod = $effDay <= 15 ? 'Q1' : 'Q2';
-                $effPeriod = (string) ($rowData['fortnight_period'] ?? (array_key_exists('date', $rowData) ? $expectedEffPeriod : $oldPeriod));
-                if ($effPeriod !== $expectedEffPeriod) {
-                    return [
-                        'valid' => false,
-                        'error' => "fortnight_period '{$effPeriod}' conflicts with date '{$effDate}' (days 1-15 must be Q1, days 16-end must be Q2).",
-                    ];
-                }
+            $effDate = (string) ($rowData['date'] ?? $oldDate);
+            $effDay = (int) date('j', strtotime($effDate));
+            $expectedEffPeriod = $effDay <= 15 ? 'Q1' : 'Q2';
+            $effPeriod = (string) ($rowData['fortnight_period'] ?? (array_key_exists('date', $rowData) ? $expectedEffPeriod : $oldPeriod));
+            if ($effPeriod !== $expectedEffPeriod) {
+                return [
+                    'valid' => false,
+                    'error' => "fortnight_period '{$effPeriod}' conflicts with date '{$effDate}' (days 1-15 must be Q1, days 16-end must be Q2).",
+                ];
+            }
 
-                $effWfId = (int) ($rowData['workforce_id'] ?? $oldWfId);
-                $effYear = (int) date('Y', strtotime($effDate));
-                $effMonth = (int) date('n', strtotime($effDate));
-                if ($this->isFortnightPeriodPaid($effWfId, $effYear, $effMonth, $expectedEffPeriod, $schemaTables)) {
-                    return [
-                        'valid' => false,
-                        'error' => "Cannot move fortnight activity to paid period: workforce #{$effWfId} ({$effYear}-" . str_pad((string) $effMonth, 2, '0', STR_PAD_LEFT) . " {$expectedEffPeriod}) is already paid.",
-                    ];
-                }
+            $effWfId = (int) ($rowData['workforce_id'] ?? $oldWfId);
+            $effYear = (int) date('Y', strtotime($effDate));
+            $effMonth = (int) date('n', strtotime($effDate));
+            if (isset($paidPeriodsMap["{$effWfId}:{$effYear}:{$effMonth}:{$expectedEffPeriod}"])) {
+                return [
+                    'valid' => false,
+                    'error' => "Cannot move fortnight activity to paid period: workforce #{$effWfId} ({$effYear}-" . str_pad((string) $effMonth, 2, '0', STR_PAD_LEFT) . " {$expectedEffPeriod}) is already paid.",
+                ];
             }
         }
 
         return ['valid' => true, 'error' => null];
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function loadPaidFortnightPeriodsMap(array $schemaTables): array
+    {
+        if (!isset($schemaTables['workforce_fortnight_payments'])) {
+            return [];
+        }
+
+        $q = DB::table('workforce_fortnight_payments')
+            ->select(['workforce_id', 'year', 'month', 'fortnight_period'])
+            ->where('is_paid', true);
+
+        if (isset($schemaTables['workforce_fortnight_payments']['columns']['deleted_at'])) {
+            $q->whereNull('deleted_at');
+        }
+
+        $map = [];
+        foreach ($q->cursor() as $row) {
+            $map["{$row->workforce_id}:{$row->year}:{$row->month}:{$row->fortnight_period}"] = true;
+        }
+
+        return $map;
+    }
+
+    /**
+     * Mirror DetailCharge::booted() auto-calculations on insert (total_price, unit_price, weight_invoice).
+     */
+    private function applyDetailChargeCalculationsForInsert(array $clean): array
+    {
+        $w = isset($clean['weight']) ? (float) $clean['weight'] : 0.0;
+        $up = isset($clean['unit_price']) ? (float) $clean['unit_price'] : 0.0;
+        $nbr = isset($clean['nbr_box']) ? (float) $clean['nbr_box'] : 0.0;
+        $tp = isset($clean['total_price']) ? (float) $clean['total_price'] : 0.0;
+
+        if ($w > 0 && $up > 0 && (!array_key_exists('total_price', $clean) || $clean['total_price'] === null || $tp == 0.0)) {
+            $clean['total_price'] = round($w * $up, 2);
+        } elseif ($nbr > 0 && $up > 0 && $w == 0.0 && (!array_key_exists('total_price', $clean) || $clean['total_price'] === null || $tp == 0.0)) {
+            $clean['total_price'] = round($nbr * $up, 2);
+        } elseif ($w > 0 && $tp > 0 && (!array_key_exists('unit_price', $clean) || $clean['unit_price'] === null || $up == 0.0)) {
+            $clean['unit_price'] = round($tp / $w, 2);
+        }
+
+        if ((!array_key_exists('weight_invoice', $clean) || $clean['weight_invoice'] === null || $clean['weight_invoice'] === '') && $w > 0) {
+            $clean['weight_invoice'] = $clean['weight'];
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Recompute detail_charges total_price / unit_price / weight_invoice on partial updates when omitted.
+     */
+    private function applyDetailChargeCalculationsForUpdate(array $payload, array $existingRow): array
+    {
+        $w = array_key_exists('weight', $payload) ? (float) ($payload['weight'] ?? 0) : (float) ($existingRow['weight'] ?? 0);
+        $up = array_key_exists('unit_price', $payload) ? (float) ($payload['unit_price'] ?? 0) : (float) ($existingRow['unit_price'] ?? 0);
+        $nbr = array_key_exists('nbr_box', $payload) ? (float) ($payload['nbr_box'] ?? 0) : (float) ($existingRow['nbr_box'] ?? 0);
+        $hasExplicitTotal = array_key_exists('total_price', $payload) && $payload['total_price'] !== null && (float) $payload['total_price'] != 0.0;
+
+        if (!$hasExplicitTotal && (array_key_exists('weight', $payload) || array_key_exists('unit_price', $payload) || array_key_exists('nbr_box', $payload))) {
+            if ($w > 0 && $up > 0) {
+                $payload['total_price'] = round($w * $up, 2);
+            } elseif ($nbr > 0 && $up > 0 && $w == 0.0) {
+                $payload['total_price'] = round($nbr * $up, 2);
+            }
+        } elseif ($hasExplicitTotal && !array_key_exists('unit_price', $payload) && $w > 0) {
+            $tp = (float) $payload['total_price'];
+            if ($tp > 0) {
+                $payload['unit_price'] = round($tp / $w, 2);
+            }
+        }
+
+        if (array_key_exists('weight', $payload) && !array_key_exists('weight_invoice', $payload) && $w > 0) {
+            $payload['weight_invoice'] = $payload['weight'];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Reverse WarehouseBalance and WarehouseBalanceOperation records linked to deleted DetailCharge IDs.
+     */
+    private function reverseDetailChargeWarehouseOperations(array $detailChargeIds): bool
+    {
+        if (empty($detailChargeIds)) {
+            return false;
+        }
+
+        $touched = false;
+
+        $balances = WarehouseBalance::where('source_type', 'DetailCharge')
+            ->whereIn('source_id', $detailChargeIds)
+            ->get();
+        foreach ($balances as $balance) {
+            $balance->delete();
+            $touched = true;
+        }
+
+        $ops = WarehouseBalanceOperation::where('source_type', 'DetailCharge')
+            ->whereIn('source_id', $detailChargeIds)
+            ->get();
+        foreach ($ops as $op) {
+            $balance = $op->warehouseBalance;
+            $op->delete();
+            if ($balance) {
+                $balance->recalculateRemaining();
+            }
+            $touched = true;
+        }
+
+        return $touched;
     }
 
     private function isFortnightPeriodPaid(int $workforceId, int $year, int $month, string $period, array $schemaTables): bool
@@ -3004,27 +3842,299 @@ class AiDatabaseService
         return $raw;
     }
 
-    private function extractWhereConditions(array $action, array $columns): array
+    /**
+     * Strictly parse and validate WHERE conditions (supporting $-prefixed operators, range/alias operators,
+     * YYYY-MM date shorthand, explicit all:true opt-in, and failing on unknown columns or operators).
+     *
+     * @return array{valid: bool, where: array<string, mixed>, error: ?string}
+     */
+    private function parseWhereConditions(array $action, array $columns, string $operation = 'update'): array
     {
         $where = [];
+        $explicitAll = ($action['all'] ?? false) === true;
 
-        if (!empty($action['where']) && is_array($action['where'])) {
+        if (array_key_exists('where', $action) && $action['where'] !== null && $action['where'] !== []) {
+            if (!is_array($action['where'])) {
+                return ['valid' => false, 'where' => [], 'error' => 'Invalid where clause: expected an object of column filters.'];
+            }
+
             foreach ($action['where'] as $col => $val) {
-                if (isset($columns[$col])) {
-                    $where[$col] = $val;
+                $colStr = (string) $col;
+                if (in_array(strtolower($colStr), ['all', '__all'], true)) {
+                    if ($val === true || $val === 1 || $val === 'true') {
+                        $explicitAll = true;
+                        continue;
+                    }
+                    if ($val === false || $val === 0 || $val === 'false') {
+                        continue;
+                    }
+                    return ['valid' => false, 'where' => [], 'error' => "Invalid boolean value for whole-table flag 'all' in where filter."];
                 }
+
+                if (!isset($columns[$colStr])) {
+                    return ['valid' => false, 'where' => [], 'error' => "Unknown column '{$colStr}' in where filter. Use actual schema column names only."];
+                }
+
+                $normalized = $this->normalizeWhereConditionValue($colStr, $val, $columns[$colStr]);
+                if (!$normalized['valid']) {
+                    return ['valid' => false, 'where' => [], 'error' => $normalized['error']];
+                }
+                $where[$colStr] = $normalized['value'];
             }
         }
 
-        if (isset($action['id']) && is_numeric($action['id']) && isset($columns['id'])) {
-            $where['id'] = (int) $action['id'];
+        if (isset($action['id'])) {
+            if (!isset($columns['id'])) {
+                return ['valid' => false, 'where' => [], 'error' => "Column 'id' does not exist on this table."];
+            }
+            if (is_numeric($action['id'])) {
+                $where['id'] = (int) $action['id'];
+            } elseif (is_string($action['id']) && str_contains($action['id'], ',')) {
+                $parsed = $this->parseIdList($action['id']);
+                if (empty($parsed)) {
+                    return ['valid' => false, 'where' => [], 'error' => "Invalid comma-separated id list '{$action['id']}'."];
+                }
+                $where['id'] = $parsed;
+            }
         }
 
-        if (!empty($action['ids']) && is_array($action['ids']) && isset($columns['id'])) {
-            $where['id'] = array_values(array_map('intval', $action['ids']));
+        if (!empty($action['ids'])) {
+            if (!isset($columns['id'])) {
+                return ['valid' => false, 'where' => [], 'error' => "Column 'id' does not exist on this table."];
+            }
+            $parsed = $this->parseIdList($action['ids']);
+            if (empty($parsed)) {
+                return ['valid' => false, 'where' => [], 'error' => 'Invalid ids filter: expected positive numeric IDs.'];
+            }
+            $where['id'] = $parsed;
         }
 
-        return $where;
+        if ($operation === 'delete' && empty($where) && !empty($action['records']) && is_array($action['records']) && isset($columns['id'])) {
+            $recIds = [];
+            foreach ($action['records'] as $rec) {
+                if (is_array($rec) && isset($rec['id']) && is_numeric($rec['id']) && (int) $rec['id'] > 0) {
+                    $recIds[] = (int) $rec['id'];
+                } elseif (is_numeric($rec) && (int) $rec > 0) {
+                    $recIds[] = (int) $rec;
+                }
+            }
+            $recIds = array_values(array_unique($recIds));
+            if (!empty($recIds)) {
+                $where['id'] = $recIds;
+            }
+        }
+
+        if (empty($where)) {
+            if ($explicitAll) {
+                return ['valid' => true, 'where' => ['__all' => true], 'error' => null];
+            }
+            return ['valid' => false, 'where' => [], 'error' => ucfirst($operation) . ' requires an explicit non-empty where clause or id/ids filter.'];
+        }
+
+        return ['valid' => true, 'where' => $where, 'error' => null];
+    }
+
+    /**
+     * @return array{valid: bool, value: mixed, error: ?string}
+     */
+    private function normalizeWhereConditionValue(string $col, mixed $val, array $colMeta = []): array
+    {
+        $isIdCol = $col === 'id' || str_ends_with($col, '_id');
+        $dataType = strtolower((string) ($colMeta['data_type'] ?? 'varchar'));
+        $isDateCol = in_array($dataType, ['date', 'datetime', 'timestamp'], true);
+        $isDateTimeCol = in_array($dataType, ['datetime', 'timestamp'], true);
+
+        if ($val === null) {
+            return ['valid' => true, 'value' => null, 'error' => null];
+        }
+
+        // Expand YYYY-MM scalar shorthand on date/datetime/timestamp columns to full month bounds
+        if ($isDateCol && is_string($val) && preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', trim($val), $m)) {
+            $start = "{$m[1]}-{$m[2]}-01";
+            $endDay = date('t', strtotime($start));
+            $end = "{$m[1]}-{$m[2]}-{$endDay}";
+            if ($isDateTimeCol) {
+                $start .= ' 00:00:00';
+                $end .= ' 23:59:59';
+            }
+            return [
+                'valid' => true,
+                'value' => [
+                    '__ops' => [
+                        ['op' => '>=', 'value' => $start],
+                        ['op' => '<=', 'value' => $end],
+                    ],
+                ],
+                'error' => null,
+            ];
+        }
+
+        if (is_string($val) && $isIdCol && str_contains($val, ',')) {
+            $parsed = $this->parseIdList($val);
+            if (empty($parsed)) {
+                return ['valid' => false, 'value' => null, 'error' => "Invalid comma-separated ID list for '{$col}'."];
+            }
+            return ['valid' => true, 'value' => $parsed, 'error' => null];
+        }
+
+        if (!is_array($val)) {
+            return ['valid' => true, 'value' => ($isIdCol && is_numeric($val)) ? (int) $val : $val, 'error' => null];
+        }
+
+        // Plain list e.g. [1, 2, 3]
+        if (array_is_list($val)) {
+            if (empty($val)) {
+                return ['valid' => false, 'value' => null, 'error' => "Empty list filter for column '{$col}'."];
+            }
+            if ($isIdCol) {
+                $parsed = $this->parseIdList($val);
+                if (empty($parsed)) {
+                    return ['valid' => false, 'value' => null, 'error' => "Invalid numeric ID list for '{$col}'."];
+                }
+                return ['valid' => true, 'value' => $parsed, 'error' => null];
+            }
+            return ['valid' => true, 'value' => array_values($val), 'error' => null];
+        }
+
+        // Idempotent round-trip support when Confirm & Execute sends back normalized ['__ops' => [...]]
+        if (count($val) === 1 && array_key_exists('__ops', $val) && is_array($val['__ops'])) {
+            $revalidatedOps = [];
+            foreach ($val['__ops'] as $entry) {
+                if (!is_array($entry) || !isset($entry['op'])) {
+                    return [
+                        'valid' => false,
+                        'value' => null,
+                        'error' => "Malformed normalized operator entry for column '{$col}'.",
+                    ];
+                }
+                $revalidated = $this->normalizeWhereConditionValue($col, [(string) $entry['op'] => $entry['value'] ?? null], $colMeta);
+                if (!$revalidated['valid']) {
+                    return $revalidated;
+                }
+                $normVal = $revalidated['value'];
+                if (is_array($normVal) && array_key_exists('__ops', $normVal)) {
+                    foreach ($normVal['__ops'] as $subOp) {
+                        $revalidatedOps[] = $subOp;
+                    }
+                } elseif (is_array($normVal)) {
+                    $revalidatedOps[] = ['op' => 'in', 'value' => $normVal];
+                }
+            }
+            if (empty($revalidatedOps)) {
+                return ['valid' => false, 'value' => null, 'error' => "Empty operator filter for column '{$col}'."];
+            }
+            return ['valid' => true, 'value' => ['__ops' => $revalidatedOps], 'error' => null];
+        }
+
+        // Operator map e.g. {"$gte": "2026-11-01", "$lte": "2026-11-30"}, {"between": [...]}, {"in": [...]}
+        $ops = [];
+        foreach ($val as $rawOpKey => $opVal) {
+            $stripped = ltrim(strtolower(trim((string) $rawOpKey)), '$');
+            $normKey = str_replace(['-', ' '], '_', $stripped);
+
+            $canonOp = match ($normKey) {
+                '>=', 'gte', 'min', 'from', 'start' => '>=',
+                '<=', 'lte', 'max', 'to', 'end' => '<=',
+                '>', 'gt' => '>',
+                '<', 'lt' => '<',
+                '=', 'eq' => '=',
+                '!=', '<>', 'ne', 'neq' => '!=',
+                'in' => 'in',
+                'nin', 'not_in' => 'not_in',
+                'between' => 'between',
+                'not_between' => 'not_between',
+                'like' => 'like',
+                'contains' => 'contains',
+                'not_like' => 'not_like',
+                'is_null', 'null' => 'is_null',
+                'is_not_null', 'not_null' => 'is_not_null',
+                default => '',
+            };
+
+            if ($canonOp === '') {
+                return [
+                    'valid' => false,
+                    'value' => null,
+                    'error' => "Unsupported operator '{$rawOpKey}' in where filter for column '{$col}'.",
+                ];
+            }
+
+            if ($canonOp === 'in' || $canonOp === 'not_in') {
+                $list = $isIdCol
+                    ? $this->parseIdList($opVal)
+                    : (is_array($opVal)
+                        ? array_values($opVal)
+                        : array_values(array_filter(array_map('trim', explode(',', (string) $opVal)), fn ($x) => $x !== '')));
+                if (empty($list)) {
+                    return [
+                        'valid' => false,
+                        'value' => null,
+                        'error' => "Operator '{$rawOpKey}' for column '{$col}' requires a non-empty list of values.",
+                    ];
+                }
+                if ($canonOp === 'in' && count($val) === 1) {
+                    return ['valid' => true, 'value' => $list, 'error' => null];
+                }
+                $ops[] = ['op' => $canonOp, 'value' => $list];
+                continue;
+            }
+
+            if ($canonOp === 'between' || $canonOp === 'not_between') {
+                $bounds = is_array($opVal)
+                    ? array_values($opVal)
+                    : array_map('trim', explode(',', (string) $opVal));
+                if (count($bounds) !== 2 || !is_scalar($bounds[0]) || !is_scalar($bounds[1]) || (string) $bounds[0] === '' || (string) $bounds[1] === '') {
+                    return [
+                        'valid' => false,
+                        'value' => null,
+                        'error' => "Operator '{$rawOpKey}' for column '{$col}' requires exactly 2 boundary values.",
+                    ];
+                }
+                if ($isDateTimeCol && is_string($bounds[1]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($bounds[1]))) {
+                    $bounds[1] = trim($bounds[1]) . ' 23:59:59';
+                }
+                $ops[] = ['op' => $canonOp, 'value' => [$bounds[0], $bounds[1]]];
+                continue;
+            }
+
+            if ($canonOp === 'contains') {
+                $pattern = (string) $opVal;
+                if (!str_contains($pattern, '%')) {
+                    $pattern = '%' . $pattern . '%';
+                }
+                $ops[] = ['op' => 'like', 'value' => $pattern];
+                continue;
+            }
+
+            if ($canonOp === '<=' && $isDateTimeCol && is_string($opVal) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($opVal))) {
+                $opVal = trim($opVal) . ' 23:59:59';
+            }
+
+            $ops[] = ['op' => $canonOp, 'value' => $opVal];
+        }
+
+        if (empty($ops)) {
+            return ['valid' => false, 'value' => null, 'error' => "Empty operator filter for column '{$col}'."];
+        }
+
+        return ['valid' => true, 'value' => ['__ops' => $ops], 'error' => null];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function parseIdList(mixed $raw): array
+    {
+        $items = is_array($raw) ? $raw : explode(',', (string) $raw);
+        $ids = [];
+        foreach ($items as $item) {
+            $trimmed = is_scalar($item) ? trim((string) $item) : '';
+            if ($trimmed !== '' && is_numeric($trimmed) && (int) $trimmed > 0) {
+                $ids[] = (int) $trimmed;
+            }
+        }
+
+        return array_values(array_unique($ids));
     }
 
     private function buildWhereQuery(string $table, array $where, bool $hasSoftDeletes)
@@ -3035,8 +4145,75 @@ class AiDatabaseService
         }
 
         foreach ($where as $col => $val) {
-            if (is_array($val)) {
-                $query->whereIn($col, $val);
+            if ($col === '__all') {
+                continue;
+            }
+
+            if (is_array($val) && array_key_exists('__ops', $val)) {
+                foreach ($val['__ops'] as $entry) {
+                    $op = $entry['op'] ?? '';
+                    $opVal = $entry['value'] ?? null;
+                    switch ($op) {
+                        case 'in':
+                            if (empty($opVal) || !is_array($opVal)) {
+                                $query->whereRaw('1 = 0');
+                            } else {
+                                $query->whereIn($col, $opVal);
+                            }
+                            break;
+                        case 'not_in':
+                            if (!empty($opVal) && is_array($opVal)) {
+                                $query->whereNotIn($col, $opVal);
+                            }
+                            break;
+                        case 'between':
+                            $query->whereBetween($col, [$opVal[0], $opVal[1]]);
+                            break;
+                        case 'not_between':
+                            $query->whereNotBetween($col, [$opVal[0], $opVal[1]]);
+                            break;
+                        case 'is_null':
+                            ($opVal === false || $opVal === 0 || $opVal === 'false')
+                                ? $query->whereNotNull($col)
+                                : $query->whereNull($col);
+                            break;
+                        case 'is_not_null':
+                            ($opVal === false || $opVal === 0 || $opVal === 'false')
+                                ? $query->whereNull($col)
+                                : $query->whereNotNull($col);
+                            break;
+                        case '=':
+                            $opVal === null ? $query->whereNull($col) : $query->where($col, '=', $opVal);
+                            break;
+                        case '!=':
+                            $opVal === null ? $query->whereNotNull($col) : $query->where($col, '!=', $opVal);
+                            break;
+                        case '>':
+                            $query->where($col, '>', $opVal);
+                            break;
+                        case '>=':
+                            $query->where($col, '>=', $opVal);
+                            break;
+                        case '<':
+                            $query->where($col, '<', $opVal);
+                            break;
+                        case '<=':
+                            $query->where($col, '<=', $opVal);
+                            break;
+                        case 'like':
+                            $query->where($col, 'like', (string) $opVal);
+                            break;
+                        case 'not_like':
+                            $query->where($col, 'not like', (string) $opVal);
+                            break;
+                    }
+                }
+            } elseif (is_array($val)) {
+                if (empty($val)) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->whereIn($col, array_values($val));
+                }
             } elseif ($val === null) {
                 $query->whereNull($col);
             } else {
@@ -3055,16 +4232,95 @@ class AiDatabaseService
         return $row;
     }
 
-    private function resolveTableName(string $tableOrModel): string
+    /**
+     * Resolve exact table names, Laravel Model class names, camelCase/PascalCase names,
+     * plural/singular forms, domain ERP aliases, and bounded typos (levenshtein <= 3)
+     * into a canonical database table name.
+     */
+    public function resolveTableName(string $tableOrModel): string
     {
-        $input = trim($tableOrModel);
+        $input = trim($tableOrModel, " \t\n\r\0\x0B`'\"");
         if ($input === '') {
             return '';
         }
 
-        $lower = strtolower($input);
-        if (isset(self::TABLE_REGISTRY[$lower]) || in_array($lower, self::SUPER_ADMIN_ONLY_TABLES, true) || Schema::hasTable($lower)) {
-            return $lower;
+        // Strip Eloquent namespace prefix if supplied (e.g. App\Models\DetailCharge)
+        if (str_contains($input, '\\')) {
+            $parts = explode('\\', $input);
+            $input = trim((string) end($parts));
+        }
+
+        $normalizedSep = strtolower(preg_replace('/[\s\-]+/', '_', $input) ?? $input);
+        $normalizedSep = preg_replace('/_+/', '_', trim($normalizedSep, '_')) ?? $normalizedSep;
+
+        if (isset(self::TABLE_REGISTRY[$normalizedSep]) || in_array($normalizedSep, self::SUPER_ADMIN_ONLY_TABLES, true) || in_array($normalizedSep, self::BLOCKED_TABLES, true) || Schema::hasTable($normalizedSep)) {
+            return $normalizedSep;
+        }
+
+        $domainAliases = [
+            'charge_article' => 'detail_charges',
+            'charge_articles' => 'detail_charges',
+            'article_charge' => 'detail_charges',
+            'articles_charge' => 'detail_charges',
+            'charge_line' => 'detail_charges',
+            'charge_lines' => 'detail_charges',
+            'detail_charge' => 'detail_charges',
+            'details_charge' => 'detail_charges',
+            'detailcharge' => 'detail_charges',
+            'detailcharges' => 'detail_charges',
+            'production_article' => 'detail_productions',
+            'production_articles' => 'detail_productions',
+            'article_production' => 'detail_productions',
+            'detail_production' => 'detail_productions',
+            'detailproduction' => 'detail_productions',
+            'shipping_article' => 'detail_shippings',
+            'shipping_articles' => 'detail_shippings',
+            'article_shipping' => 'detail_shippings',
+            'detail_shipping' => 'detail_shippings',
+            'detailshipping' => 'detail_shippings',
+            'inventory_article' => 'detail_inventories',
+            'inventory_articles' => 'detail_inventories',
+            'detail_inventory' => 'detail_inventories',
+            'detail_warehouse_transfer' => 'detail_warehouse_transfers',
+            'transfer_article' => 'detail_warehouse_transfers',
+            'forntight_activities' => 'fortnight_activities',
+            'fornight_activities' => 'fortnight_activities',
+            'fortnight_activity' => 'fortnight_activities',
+            'forntight_activity' => 'fortnight_activities',
+            'fornight_activity' => 'fortnight_activities',
+            'fortnight' => 'fortnight_activities',
+            'fortnights' => 'fortnight_activities',
+            'quinzaine' => 'fortnight_activities',
+            'quinzaines' => 'fortnight_activities',
+            'quincena' => 'fortnight_activities',
+            'quincenas' => 'fortnight_activities',
+            'pointage' => 'fortnight_activities',
+            'pointages' => 'fortnight_activities',
+            'guano_production_types' => 'guano_types',
+            'guano_production_type' => 'guano_types',
+            'guano' => 'guano_types',
+            'banks' => 'bank_names',
+            'bank' => 'bank_names',
+            'workers' => 'workforces',
+            'worker' => 'workforces',
+            'employees' => 'workforces',
+            'employee' => 'workforces',
+            'ouvriers' => 'workforces',
+            'ouvrier' => 'workforces',
+            'caporal' => 'corporals',
+            'caporaux' => 'corporals',
+            'wire_transfer' => 'order_transfers',
+            'wire_transfers' => 'order_transfers',
+            'virement' => 'order_transfers',
+            'virements' => 'order_transfers',
+            'fixed_charge' => 'static_charges',
+            'fixed_charges' => 'static_charges',
+            'stock_balance' => 'warehouse_balances',
+            'stock_balances' => 'warehouse_balances',
+        ];
+
+        if (isset($domainAliases[$normalizedSep])) {
+            return $domainAliases[$normalizedSep];
         }
 
         // Map PascalCase/camelCase model names (e.g. Charge, SupplierInvoice, StaticCharge) -> table name
@@ -3074,14 +4330,79 @@ class AiDatabaseService
             }
         }
 
-        $snake = strtolower(preg_replace('/(?<!^)[A-Z]/', '_$0', $input));
-        foreach ([$snake, $snake . 's', $snake . 'es'] as $candidate) {
-            if (Schema::hasTable($candidate)) {
+        // Convert camelCase/PascalCase to snake_case (e.g. forntightActivities -> forntight_activities)
+        $snakeRaw = preg_replace('/(?<!^)[A-Z]/', '_$0', preg_replace('/[\s\-]+/', '_', $input) ?? $input) ?? $input;
+        $snake = strtolower(preg_replace('/_+/', '_', trim($snakeRaw, '_')) ?? $snakeRaw);
+
+        if (isset($domainAliases[$snake])) {
+            return $domainAliases[$snake];
+        }
+
+        $candidates = [$snake, $snake . 's', $snake . 'es'];
+        if (str_ends_with($snake, 'y') && strlen($snake) > 1) {
+            $candidates[] = substr($snake, 0, -1) . 'ies';
+        }
+        if (str_ends_with($snake, 'ies') && strlen($snake) > 3) {
+            $candidates[] = substr($snake, 0, -3) . 'y';
+        }
+        if (str_ends_with($snake, 's') && strlen($snake) > 1) {
+            $candidates[] = substr($snake, 0, -1);
+        }
+
+        foreach (array_unique($candidates) as $candidate) {
+            if (isset($domainAliases[$candidate])) {
+                return $domainAliases[$candidate];
+            }
+            if (isset(self::TABLE_REGISTRY[$candidate]) || in_array($candidate, self::SUPER_ADMIN_ONLY_TABLES, true) || Schema::hasTable($candidate)) {
                 return $candidate;
             }
         }
 
-        return $lower;
+        // Bounded fuzzy matching (levenshtein <= 3) against known writeable + super-admin tables
+        $probeLen = strlen($snake);
+        if ($probeLen >= 4) {
+            $maxDist = $probeLen >= 9 ? 3 : ($probeLen >= 6 ? 2 : 1);
+            $knownTables = array_values(array_unique(array_merge(
+                array_keys(self::TABLE_REGISTRY),
+                self::SUPER_ADMIN_ONLY_TABLES
+            )));
+            $probeVariants = array_values(array_unique(array_filter([
+                $snake,
+                $snake . 's',
+                str_ends_with($snake, 'y') ? substr($snake, 0, -1) . 'ies' : null,
+            ])));
+
+            $bestDist = $maxDist + 1;
+            $bestMatches = [];
+
+            foreach ($knownTables as $known) {
+                $minTableDist = $maxDist + 1;
+                foreach ($probeVariants as $probe) {
+                    if (abs(strlen($probe) - strlen($known)) > $maxDist) {
+                        continue;
+                    }
+                    $dist = levenshtein($probe, $known);
+                    if ($dist < $minTableDist) {
+                        $minTableDist = $dist;
+                    }
+                }
+
+                if ($minTableDist <= $maxDist) {
+                    if ($minTableDist < $bestDist) {
+                        $bestDist = $minTableDist;
+                        $bestMatches = [$known];
+                    } elseif ($minTableDist === $bestDist) {
+                        $bestMatches[] = $known;
+                    }
+                }
+            }
+
+            if (count($bestMatches) === 1) {
+                return $bestMatches[0];
+            }
+        }
+
+        return $snake !== '' ? $snake : $normalizedSep;
     }
 
     private function resolveTableConfig(string $table, User $user): ?array

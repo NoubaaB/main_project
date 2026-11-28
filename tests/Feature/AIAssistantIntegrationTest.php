@@ -8,12 +8,15 @@ use App\Models\ChatConversation;
 use App\Models\ChatMessage;
 use App\Models\CompanySetting;
 use App\Models\Corporal;
+use App\Models\DetailCharge;
+use App\Models\DetailChargeCategory;
 use App\Models\FortnightActivity;
 use App\Models\OrderTransfer;
 use App\Models\Role;
 use App\Models\Section;
 use App\Models\StaticCharge;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Models\Workforce;
 use App\Services\AiDatabaseService;
@@ -2428,4 +2431,614 @@ test('manages ai.view_thinking and ai.view_sql permissions dynamically via RoleC
         ->assertOk()
         ->assertJsonPath('user.can_view_ai_thinking', true)
         ->assertJsonPath('user.can_view_ai_sql', true);
+});
+
+test('normalizes camelCase typo forntightActivities to fortnight_activities for 10-row bulk insert and enforces workforce permission grants and denials', function () {
+    $aiDb = app(AiDatabaseService::class);
+    expect($aiDb->resolveTableName('forntightActivities'))->toBe('fortnight_activities');
+
+    $w1 = Workforce::create(['full_name' => 'Worker Typo A', 'matricule' => 'WT-01', 'sex' => 'male', 'daily_price' => 150.00]);
+    $w2 = Workforce::create(['full_name' => 'Worker Typo B', 'matricule' => 'WT-02', 'sex' => 'female', 'daily_price' => 160.00]);
+    $section = Section::create(['name' => 'Conditionnement Typo', 'daily_price' => 150.00]);
+
+    $rows = [];
+    for ($day = 1; $day <= 5; $day++) {
+        $date = sprintf('2026-11-%02d', $day);
+        $rows[] = ['workforce_id' => $w1->id, 'section_id' => $section->id, 'date' => $date, 'fortnight_period' => 'Q1', 'price' => 150.00];
+        $rows[] = ['workforce_id' => $w2->id, 'section_id' => $section->id, 'date' => $date, 'fortnight_period' => 'Q1', 'price' => 160.00];
+    }
+
+    // 1. User authorized via workforce.create executes stream proposal with camelCase typo table cleanly
+    Event::fake([ModelChanged::class]);
+    $wfCreateRole = Role::create([
+        'name' => 'Workforce Creator',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'workforce.view', 'workforce.create'],
+    ]);
+    $wfUser = User::factory()->create(['role_id' => $wfCreateRole->id, 'is_active' => true]);
+    Sanctum::actingAs($wfUser);
+
+    bindMockedLmStudio([
+        makeModelsResponse(),
+        makeChatCompletionJson(json_encode([
+            'intent' => 'insert',
+            'table' => 'forntightActivities',
+            'summary' => 'Insert 10 fortnight activity records',
+            'records' => $rows,
+        ])),
+        new PsrResponse(200, ['Content-Type' => 'text/event-stream'], buildSseStreamBody([
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => ['content' => 'Ready to insert 10 rows into fortnight_activities.']]]],
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => new stdClass(), 'finish_reason' => 'stop']]],
+        ])),
+    ]);
+
+    $stream = $this->post('/api/ai/chat/stream', [
+        'message' => 'create forntightActivities dummy data for 10 records and insert it to database',
+        'locale' => 'en',
+    ]);
+    $stream->assertStatus(200);
+    $events = parseSseOutput($stream->streamedContent());
+    $action = collect($events)->firstWhere('event', 'action');
+
+    expect($action['data']['valid'])->toBeTrue();
+    expect($action['data']['table'])->toBe('fortnight_activities');
+    expect($action['data']['records'])->toHaveCount(10);
+
+    $exec = $this->postJson('/api/ai/actions/execute', [
+        'action' => $action['data'],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('table', 'fortnight_activities')
+        ->assertJsonPath('affected_count', 10)
+        ->assertJsonPath('snackbar.affected_count', 10);
+
+    expect($exec->json('affected_ids'))->toHaveCount(10);
+    expect(FortnightActivity::count())->toBe(10);
+    Event::assertDispatched(ModelChanged::class, fn (ModelChanged $e) => $e->model === 'FortnightActivity' && $e->action === 'created');
+
+    // 2. Non-write role (workforce.view only) is denied 403 even on workforce.fortnight/forntightActivities
+    $readOnlyRole = Role::create([
+        'name' => 'Workforce Reader',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'workforce.view'],
+    ]);
+    $readOnlyUser = User::factory()->create(['role_id' => $readOnlyRole->id, 'is_active' => true]);
+    Sanctum::actingAs($readOnlyUser);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'insert',
+            'table' => 'forntightActivities',
+            'records' => [['workforce_id' => $w1->id, 'section_id' => $section->id, 'date' => '2026-11-16', 'fortnight_period' => 'Q2', 'price' => 150.00]],
+        ],
+    ])->assertStatus(403)
+        ->assertJsonPath('success', false)
+        ->assertJsonPath('permission_denied', true)
+        ->assertJsonPath('required_permission', 'workforce.fortnight')
+        ->assertJsonPath('role_name', 'Workforce Reader');
+});
+
+test('enforces /admin/users Role RBAC over stale users.allowed_ai_crud for charges and detail_charges aliases including recalculateTotals reset to zero', function () {
+    $cat = ChargeCategory::create(['name' => 'Poisson Achat RBAC', 'is_allow_negative' => false]);
+    $detailCat = DetailChargeCategory::create([
+        'name_fr' => 'Matiere Premiere RBAC',
+        'name_en' => 'Raw Material RBAC',
+        'name_es' => 'Materia Prima RBAC',
+        'charge_category_id' => $cat->id,
+    ]);
+    $sup = Supplier::create(['name' => 'Fournisseur RBAC']);
+
+    $role = Role::create([
+        'name' => 'Charges Manager',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit', 'charges.delete'],
+    ]);
+
+    // Explicitly populate legacy stale 9-model users.allowed_ai_crud WITHOUT DetailCharge or Charge write
+    $user = User::factory()->create([
+        'role_id' => $role->id,
+        'is_active' => true,
+        'allowed_ai_crud' => [
+            'Charge' => ['view'],
+            'Shipping' => ['view'],
+            'Production' => ['view'],
+            'Warehouse' => ['view'],
+            'Workforce' => ['view'],
+            'Supplier' => ['view'],
+            'Client' => ['view'],
+            'Truck' => ['view'],
+            'Ship' => ['view'],
+        ],
+    ]);
+    Sanctum::actingAs($user);
+
+    // 1. Create Charge via Role RBAC (charges.create)
+    $chargeExec = $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'insert',
+            'table' => 'charges',
+            'records' => [[
+                'date' => '2026-11-22',
+                'charge_category_id' => $cat->id,
+                'supplier_id' => $sup->id,
+                'total_price' => 0,
+                'total_weight' => 0,
+            ]],
+        ],
+    ])->assertOk()->assertJsonPath('success', true);
+    $chargeId = (int) $chargeExec->json('record_id');
+
+    // 2. Insert 2 DetailCharges using natural alias "charge article" -> recalculates parent Charge totals
+    $dcInsert = $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'insert',
+            'table' => 'charge article',
+            'records' => [
+                ['charge_id' => $chargeId, 'detail_charge_category_id' => $detailCat->id, 'article_description' => 'Sardine Lot A', 'weight' => 100.00, 'unit_price' => 12.00],
+                ['charge_id' => $chargeId, 'detail_charge_category_id' => $detailCat->id, 'article_description' => 'Maquereau Lot B', 'weight' => 50.00, 'unit_price' => 20.00],
+            ],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('table', 'detail_charges')
+        ->assertJsonPath('affected_count', 2);
+
+    $dcIds = $dcInsert->json('affected_ids');
+    expect($dcIds)->toHaveCount(2);
+
+    $chargeAfterInsert = Charge::find($chargeId)->fresh();
+    expect((float) $chargeAfterInsert->total_weight)->toBe(150.00);
+    expect((float) $chargeAfterInsert->total_price)->toBe(2200.00);
+
+    // 3. Per-record bulk update on detail_charges + parent Charge recalculates
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'detail_charges',
+            'records' => [
+                ['id' => $dcIds[0], 'weight' => 120.00, 'unit_price' => 10.00],
+                ['id' => $dcIds[1], 'weight' => 80.00, 'unit_price' => 15.00],
+            ],
+        ],
+    ])->assertOk()->assertJsonPath('affected_count', 2);
+
+    $chargeAfterUpdate = Charge::find($chargeId)->fresh();
+    expect((float) $chargeAfterUpdate->total_weight)->toBe(200.00);
+    expect((float) $chargeAfterUpdate->total_price)->toBe(2400.00);
+
+    // 4. Delete ALL articles on that Charge -> Charge::recalculateTotals() resets totals cleanly to 0.00
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'delete',
+            'table' => 'charge article',
+            'where' => ['charge_id' => $chargeId],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('table', 'detail_charges')
+        ->assertJsonPath('affected_count', 2);
+
+    expect(DetailCharge::where('charge_id', $chargeId)->count())->toBe(0);
+    $chargeAfterZero = Charge::find($chargeId)->fresh();
+    expect((float) $chargeAfterZero->total_weight)->toBe(0.0);
+    expect((float) $chargeAfterZero->total_price)->toBe(0.0);
+    expect((float) $chargeAfterZero->tva_amount)->toBe(0.0);
+    expect((float) $chargeAfterZero->total_ttc)->toBe(0.0);
+
+    // 5. Delete the charge itself via charges.delete
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'charges', 'id' => $chargeId],
+    ])->assertOk()->assertJsonPath('affected_count', 1);
+    expect(Charge::find($chargeId))->toBeNull();
+});
+
+test('denies charge and detail_charge mutations with 403 when role grants only charges.view', function () {
+    $cat = ChargeCategory::create(['name' => 'Cat View Only', 'is_allow_negative' => false]);
+    $sup = Supplier::create(['name' => 'Sup View Only']);
+    $charge = Charge::create([
+        'date' => '2026-11-22',
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $sup->id,
+        'total_price' => 500,
+        'total_weight' => 50,
+    ]);
+
+    $viewOnlyRole = Role::create([
+        'name' => 'Charges Observer',
+        'is_super_admin' => false,
+        'permissions' => ['ai_prompt.view', 'charges.view'],
+    ]);
+    $observer = User::factory()->create(['role_id' => $viewOnlyRole->id, 'is_active' => true]);
+    Sanctum::actingAs($observer);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'insert',
+            'table' => 'charges',
+            'records' => [['date' => '2026-11-22', 'charge_category_id' => $cat->id, 'supplier_id' => $sup->id, 'total_price' => 100, 'total_weight' => 10]],
+        ],
+    ])->assertStatus(403)
+        ->assertJsonPath('permission_denied', true)
+        ->assertJsonPath('required_permission', 'charges.create')
+        ->assertJsonPath('role_name', 'Charges Observer');
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'charges',
+            'where' => ['id' => $charge->id],
+            'data' => ['description' => 'Blocked edit'],
+        ],
+    ])->assertStatus(403)
+        ->assertJsonPath('permission_denied', true)
+        ->assertJsonPath('required_permission', 'charges.edit')
+        ->assertJsonPath('role_name', 'Charges Observer');
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'delete',
+            'table' => 'detail_charges',
+            'where' => ['charge_id' => $charge->id],
+        ],
+    ])->assertStatus(403)
+        ->assertJsonPath('permission_denied', true)
+        ->assertJsonPath('required_permission', 'charges.delete')
+        ->assertJsonPath('role_name', 'Charges Observer');
+});
+
+test('supports bulk insert, uniform and per-row update, four bulk delete selectors, invoiced charge immutability, and ModelChanged snackbar payloads', function () {
+    Event::fake([ModelChanged::class]);
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    // 1. Bulk insert 10 rows + ModelChanged + snackbar assertions
+    $bulkRows = [];
+    for ($i = 1; $i <= 10; $i++) {
+        $bulkRows[] = [
+            'name_fr' => "Charge Fixe {$i}",
+            'name_en' => "Static Charge {$i}",
+            'amount' => 100.00 * $i,
+            'date_range_type' => 'ongoing',
+            'is_active' => true,
+        ];
+    }
+
+    $insRes = $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'insert', 'table' => 'static_charges', 'records' => $bulkRows],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('affected_count', 10)
+        ->assertJsonPath('snackbar.action', 'insert')
+        ->assertJsonPath('snackbar.affected_count', 10)
+        ->assertJsonPath('snackbar.table', 'static_charges');
+
+    $ids = $insRes->json('affected_ids');
+    expect($ids)->toHaveCount(10);
+    Event::assertDispatched(ModelChanged::class, fn (ModelChanged $e) => $e->model === 'StaticCharge' && $e->action === 'created' && ($e->recordData['affected_count'] ?? 0) === 10);
+
+    // 2. Uniform update via ids list
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'static_charges',
+            'ids' => [$ids[0], $ids[1]],
+            'data' => ['amount' => 777.00],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('affected_count', 2)
+        ->assertJsonPath('snackbar.affected_count', 2);
+
+    expect((float) StaticCharge::find($ids[0])->amount)->toBe(777.0);
+    expect((float) StaticCharge::find($ids[1])->amount)->toBe(777.0);
+
+    // 3. Per-record bulk update via records: [{id, ...}]
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'static_charges',
+            'records' => [
+                ['id' => $ids[2], 'amount' => 888.00],
+                ['id' => $ids[3], 'amount' => 999.00],
+            ],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('affected_count', 2)
+        ->assertJsonPath('snackbar.affected_count', 2);
+
+    expect((float) StaticCharge::find($ids[2])->amount)->toBe(888.0);
+    expect((float) StaticCharge::find($ids[3])->amount)->toBe(999.0);
+
+    // 4. Bulk delete via all 4 selector styles (ids array, where.id array, comma string, records[].id)
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'ids' => [$ids[0], $ids[1]]],
+    ])->assertOk()->assertJsonPath('affected_count', 2)->assertJsonPath('snackbar.affected_count', 2);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'where' => ['id' => [$ids[2], $ids[3]]]],
+    ])->assertOk()->assertJsonPath('affected_count', 2)->assertJsonPath('snackbar.affected_count', 2);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'where' => ['id' => "{$ids[4]},{$ids[5]}"]],
+    ])->assertOk()->assertJsonPath('affected_count', 2)->assertJsonPath('snackbar.affected_count', 2);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'records' => [['id' => $ids[6]], ['id' => $ids[7]]]],
+    ])->assertOk()->assertJsonPath('affected_count', 2)->assertJsonPath('snackbar.affected_count', 2);
+
+    expect(StaticCharge::whereIn('id', array_slice($ids, 0, 8))->count())->toBe(0);
+    Event::assertDispatched(ModelChanged::class, fn (ModelChanged $e) => $e->model === 'StaticCharge' && $e->action === 'deleted' && ($e->recordData['affected_count'] ?? 0) === 2);
+
+    // 5. Invoiced charge and its child detail_charges are immutable (422)
+    $cat = ChargeCategory::create(['name' => 'Cat Invoiced', 'is_allow_negative' => false]);
+    $detailCat = DetailChargeCategory::create(['name_fr' => 'Art Facture', 'charge_category_id' => $cat->id]);
+    $sup = Supplier::create(['name' => 'Sup Invoiced']);
+    $inv = SupplierInvoice::create([
+        'date' => '2026-11-22',
+        'supplier_id' => $sup->id,
+        'tracking_numbers' => ['FAC-INV-LOCK'],
+        'total_price' => 1000,
+        'total_weight' => 100,
+    ]);
+    $lockedCharge = Charge::create([
+        'date' => '2026-11-22',
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $sup->id,
+        'invoice_id' => $inv->id,
+        'total_price' => 1000,
+        'total_weight' => 100,
+    ]);
+    $lockedDetail = DetailCharge::create([
+        'charge_id' => $lockedCharge->id,
+        'detail_charge_category_id' => $detailCat->id,
+        'weight' => 100,
+        'unit_price' => 10,
+        'total_price' => 1000,
+    ]);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'update', 'table' => 'charges', 'where' => ['id' => $lockedCharge->id], 'data' => ['description' => 'Should fail']],
+    ])->assertStatus(422)->assertJsonPath('success', false);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'charges', 'id' => $lockedCharge->id],
+    ])->assertStatus(422)->assertJsonPath('success', false);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'detail_charges', 'id' => $lockedDetail->id],
+    ])->assertStatus(422)->assertJsonPath('success', false);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'insert', 'table' => 'detail_charges', 'records' => [['charge_id' => $lockedCharge->id, 'detail_charge_category_id' => $detailCat->id, 'weight' => 10, 'unit_price' => 10]]],
+    ])->assertStatus(422)->assertJsonPath('success', false);
+});
+
+test('supports unlimited >100 row bulk insert, uniform update, per-row update, and delete with accurate ModelChanged AuditLog and snackbar', function () {
+    Event::fake([ModelChanged::class]);
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    // 1. Bulk insert 150 rows (> legacy 100-row limit)
+    $bulkRows = [];
+    for ($i = 1; $i <= 150; $i++) {
+        $bulkRows[] = [
+            'name_fr' => "Charge Illimitée {$i}",
+            'name_en' => "Unlimited Charge {$i}",
+            'amount' => 100.00 + $i,
+            'date_range_type' => 'ongoing',
+            'is_active' => true,
+        ];
+    }
+
+    $insRes = $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'insert', 'table' => 'static_charges', 'records' => $bulkRows],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('affected_count', 150)
+        ->assertJsonPath('snackbar.affected_count', 150)
+        ->assertJsonPath('snackbar.table', 'static_charges');
+
+    $ids = $insRes->json('affected_ids');
+    expect($ids)->toHaveCount(150);
+    expect(StaticCharge::count())->toBe(150);
+    expect(AuditLog::where('auditable_type', 'StaticCharge')->where('action', 'created')->count())->toBe(150);
+    Event::assertDispatched(ModelChanged::class, function (ModelChanged $e): bool {
+        return $e->model === 'StaticCharge'
+            && $e->action === 'created'
+            && ($e->recordData['is_bulk'] ?? false) === true
+            && ($e->recordData['affected_count'] ?? 0) === 150;
+    });
+
+    // 2. Uniform bulk update across all 150 rows via where $in
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'static_charges',
+            'where' => ['id' => ['$in' => $ids]],
+            'data' => ['amount' => 750.00],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('affected_count', 150)
+        ->assertJsonPath('snackbar.affected_count', 150);
+
+    expect(StaticCharge::where('amount', 750.00)->count())->toBe(150);
+    expect(AuditLog::where('auditable_type', 'StaticCharge')->where('action', 'updated')->count())->toBe(150);
+    Event::assertDispatched(ModelChanged::class, fn (ModelChanged $e) => $e->model === 'StaticCharge' && $e->action === 'updated' && ($e->recordData['affected_count'] ?? 0) === 150);
+
+    // 3. Per-record update across 120 rows
+    $perRowUpdates = [];
+    for ($i = 0; $i < 120; $i++) {
+        $perRowUpdates[] = ['id' => $ids[$i], 'amount' => 900.00 + $i];
+    }
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'static_charges',
+            'records' => $perRowUpdates,
+        ],
+    ])->assertOk()
+        ->assertJsonPath('affected_count', 120)
+        ->assertJsonPath('snackbar.affected_count', 120);
+
+    expect((float) StaticCharge::find($ids[0])->amount)->toBe(900.0);
+    expect((float) StaticCharge::find($ids[119])->amount)->toBe(1019.0);
+    expect((float) StaticCharge::find($ids[149])->amount)->toBe(750.0);
+
+    // 4. Bulk delete all 150 rows
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'delete',
+            'table' => 'static_charges',
+            'where' => ['id' => ['in' => $ids]],
+        ],
+    ])->assertOk()
+        ->assertJsonPath('affected_count', 150)
+        ->assertJsonPath('snackbar.affected_count', 150);
+
+    expect(StaticCharge::count())->toBe(0);
+    expect(AuditLog::where('auditable_type', 'StaticCharge')->where('action', 'deleted')->count())->toBe(150);
+    Event::assertDispatched(ModelChanged::class, fn (ModelChanged $e) => $e->model === 'StaticCharge' && $e->action === 'deleted' && ($e->recordData['affected_count'] ?? 0) === 150);
+});
+
+test('supports $gte/$lte, between, from/to, and YYYY-MM date filters on fortnight_activities without touching adjacent months and round-trips Confirm', function () {
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $worker = Workforce::create(['full_name' => 'Filter Worker', 'matricule' => 'FW-01', 'sex' => 'male', 'daily_price' => 150.00]);
+    $section = Section::create(['name' => 'Filter Section', 'daily_price' => 150.00]);
+
+    // Seed Oct (2), Nov (18), Dec (2)
+    foreach (['2026-10-05', '2026-10-20'] as $d) {
+        FortnightActivity::create(['workforce_id' => $worker->id, 'section_id' => $section->id, 'date' => $d, 'fortnight_period' => (int) date('j', strtotime($d)) <= 15 ? 'Q1' : 'Q2', 'price' => 150.00]);
+    }
+    for ($day = 1; $day <= 18; $day++) {
+        $d = sprintf('2026-11-%02d', $day);
+        FortnightActivity::create(['workforce_id' => $worker->id, 'section_id' => $section->id, 'date' => $d, 'fortnight_period' => $day <= 15 ? 'Q1' : 'Q2', 'price' => 150.00]);
+    }
+    foreach (['2026-12-03', '2026-12-19'] as $d) {
+        FortnightActivity::create(['workforce_id' => $worker->id, 'section_id' => $section->id, 'date' => $d, 'fortnight_period' => (int) date('j', strtotime($d)) <= 15 ? 'Q1' : 'Q2', 'price' => 150.00]);
+    }
+    expect(FortnightActivity::count())->toBe(22);
+
+    // 1. Stream proposal with Mongo-style $gte/$lte -> pending action reports exact affected_count = 18 BEFORE Confirm
+    bindMockedLmStudio([
+        makeModelsResponse(),
+        makeChatCompletionJson(json_encode([
+            'intent' => 'delete',
+            'table' => 'fortnight_activities',
+            'summary' => 'Delete all November 2026 fortnight activities',
+            'where' => ['date' => ['$gte' => '2026-11-01', '$lte' => '2026-11-30']],
+        ])),
+        new PsrResponse(200, ['Content-Type' => 'text/event-stream'], buildSseStreamBody([
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => ['content' => 'Ready to delete 18 records from fortnight_activities for 2026-11.']]]],
+            ['model' => 'qwen/qwen3.8-27b', 'choices' => [['index' => 0, 'delta' => new stdClass(), 'finish_reason' => 'stop']]],
+        ])),
+    ]);
+
+    $stream = $this->post('/api/ai/chat/stream', [
+        'message' => 'delete all fortnight activities in year 2026 month 11 the whole month',
+        'locale' => 'en',
+    ]);
+    $stream->assertStatus(200);
+    $events = parseSseOutput($stream->streamedContent());
+    $action = collect($events)->firstWhere('event', 'action');
+
+    expect($action['data']['valid'])->toBeTrue();
+    expect($action['data']['affected_count'])->toBe(18);
+    expect($action['data']['where']['date']['__ops'])->toHaveCount(2);
+
+    // Confirm round-trip sends normalized __ops card back to /api/ai/actions/execute
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => $action['data'],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('affected_count', 18)
+        ->assertJsonPath('snackbar.affected_count', 18);
+
+    expect(FortnightActivity::whereBetween('date', ['2026-11-01', '2026-11-30'])->count())->toBe(0);
+    expect(FortnightActivity::whereBetween('date', ['2026-10-01', '2026-10-31'])->count())->toBe(2);
+    expect(FortnightActivity::whereBetween('date', ['2026-12-01', '2026-12-31'])->count())->toBe(2);
+
+    // 2. Test between, from/to, and YYYY-MM shorthand isolation
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'fortnight_activities',
+            'where' => ['date' => ['between' => ['2026-10-01', '2026-10-31']]],
+            'data' => ['price' => 175.00],
+        ],
+    ])->assertOk()->assertJsonPath('affected_count', 2);
+    expect((float) FortnightActivity::whereDate('date', '2026-10-05')->value('price'))->toBe(175.0);
+    expect((float) FortnightActivity::whereDate('date', '2026-12-03')->value('price'))->toBe(150.0);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'delete',
+            'table' => 'fortnight_activities',
+            'where' => ['date' => ['from' => '2026-10-01', 'to' => '2026-10-31']],
+        ],
+    ])->assertOk()->assertJsonPath('affected_count', 2);
+    expect(FortnightActivity::whereBetween('date', ['2026-10-01', '2026-10-31'])->count())->toBe(0);
+    expect(FortnightActivity::whereBetween('date', ['2026-12-01', '2026-12-31'])->count())->toBe(2);
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'delete',
+            'table' => 'fortnight_activities',
+            'where' => ['date' => '2026-12'],
+        ],
+    ])->assertOk()->assertJsonPath('affected_count', 2);
+    expect(FortnightActivity::count())->toBe(0);
+});
+
+test('rejects unknown where columns, fake SQL-expression keys, unknown operators, and empty where with 422 while allowing explicit all:true and id>0', function () {
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $s1 = StaticCharge::create(['name_fr' => 'Safe A', 'name_en' => 'Safe A', 'amount' => 100, 'date_range_type' => 'ongoing', 'is_active' => true]);
+    $s2 = StaticCharge::create(['name_fr' => 'Safe B', 'name_en' => 'Safe B', 'amount' => 200, 'date_range_type' => 'ongoing', 'is_active' => true]);
+
+    // 1. Unknown/fake SQL expression column in where -> 422, 0 rows deleted
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'where' => ['MONTH(created_at)' => 11]],
+    ])->assertStatus(422)->assertJsonPath('reason_code', 'validation_error');
+
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'fortnight_activities', 'where' => ['month' => 11]],
+    ])->assertStatus(422)->assertJsonPath('reason_code', 'validation_error');
+
+    // 2. Unknown operator -> 422
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'fortnight_activities', 'where' => ['date' => ['$bogus' => '2026-11']]],
+    ])->assertStatus(422)->assertJsonPath('reason_code', 'validation_error');
+
+    // 3. Empty where -> 422
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'where' => []],
+    ])->assertStatus(422)->assertJsonPath('reason_code', 'validation_error');
+
+    expect(StaticCharge::count())->toBe(2);
+
+    // 4. Explicit where: {"id": {">": 0}} updates cleanly
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => [
+            'type' => 'update',
+            'table' => 'static_charges',
+            'where' => ['id' => ['>' => 0]],
+            'data' => ['amount' => 333.00],
+        ],
+    ])->assertOk()->assertJsonPath('affected_count', 2);
+    expect((float) StaticCharge::find($s1->id)->amount)->toBe(333.0);
+    expect((float) StaticCharge::find($s2->id)->amount)->toBe(333.0);
+
+    // 5. Explicit where: {"all": true} + normalized {"__all": true} round-trip succeeds
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'where' => ['__all' => true]],
+    ])->assertOk()->assertJsonPath('affected_count', 2);
+
+    StaticCharge::create(['name_fr' => 'Safe C', 'name_en' => 'Safe C', 'amount' => 120, 'date_range_type' => 'ongoing', 'is_active' => true]);
+    $this->postJson('/api/ai/actions/execute', [
+        'action' => ['type' => 'delete', 'table' => 'static_charges', 'where' => ['all' => true]],
+    ])->assertOk()->assertJsonPath('affected_count', 1);
+
+    expect(StaticCharge::count())->toBe(0);
 });

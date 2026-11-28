@@ -57,7 +57,7 @@
     <v-card-text class="pa-4 pb-10">
       <v-row v-show="viewMode === 'all' || viewMode === 'calendar'">
         <!-- ============= LEFT PANEL ============= -->
-        <v-col cols="12" md="5" lg="4" xl="3">
+        <v-col cols="12" md="4" lg="3" xl="2">
           <v-card elevation="0" class="rounded-2xl border pa-4 fnm-panel-card bg-surface">
             <div class="d-flex align-center justify-space-between ga-2 flex-wrap mb-3">
               <div class="d-flex align-center ga-2" style="min-width: 0;">
@@ -459,7 +459,7 @@
         </v-col>
 
         <!-- ============= RIGHT PANEL - CALENDAR ============= -->
-        <v-col cols="12" md="7" lg="8" xl="9" class="fnm-cal-col">
+        <v-col cols="12" md="8" lg="9" xl="10" class="fnm-cal-col">
           <v-card elevation="0" class="rounded-2xl border fnm-cal-card bg-surface">
             <!-- Calendar Header -->
             <div class="fnm-cal-header">
@@ -6239,7 +6239,7 @@ export default {
 
 /* Calendar Cells */
 .fnm-cal-cell {
-  min-height: 94px;
+  min-height: 120px;
   border-right: 1px solid rgba(var(--v-border-color), .06);
   border-bottom: 1px solid rgba(var(--v-border-color), .06);
   padding: 5px 6px;

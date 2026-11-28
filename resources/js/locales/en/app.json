@@ -3980,5 +3980,7 @@
   "ai_sql_box_access": "AI SQL Box",
   "granted_by_role": "Granted",
   "restricted_by_role": "Hidden (Default)",
-  "ai_visibility_role_hint": "Controlled by the assigned role in Roles tab (unchecked by default until enabled by Super Admin)."
+  "ai_visibility_role_hint": "Controlled by the assigned role in Roles tab (unchecked by default until enabled by Super Admin).",
+  "ai_crud_more_rows": "and {count} more rows not shown",
+  "ai_crud_target_records": "Target Records"
 }

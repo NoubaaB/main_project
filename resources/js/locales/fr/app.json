@@ -3980,5 +3980,7 @@
   "ai_sql_box_access": "Boîte SQL IA",
   "granted_by_role": "Accordé",
   "restricted_by_role": "Masqué (Par défaut)",
-  "ai_visibility_role_hint": "Contrôlé par le rôle attribué dans l'onglet Rôles (décoché par défaut jusqu'à activation par le Super Admin)."
+  "ai_visibility_role_hint": "Contrôlé par le rôle attribué dans l'onglet Rôles (décoché par défaut jusqu'à activation par le Super Admin).",
+  "ai_crud_more_rows": "et {count} ligne(s) supplémentaire(s) non affichée(s)",
+  "ai_crud_target_records": "Enregistrements cibles"
 }

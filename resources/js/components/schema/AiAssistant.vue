@@ -1142,8 +1142,35 @@
                               {{ msg.metadata.action.summary }}
                             </div>
 
+                            <!-- WHERE Filter Summary -->
+                            <div
+                              v-if="formatActionWhereFilter(msg.metadata.action.where)"
+                              class="d-flex align-center ga-2 flex-wrap mb-2 px-2 py-1 rounded-lg border ai-crud-where-box"
+                            >
+                              <v-icon size="14" color="#42A5F5" class="flex-shrink-0">mdi-filter-outline</v-icon>
+                              <span class="text-caption font-weight-bold text-charge flex-shrink-0">{{ $t('filter') }}:</span>
+                              <span class="text-caption ai-wrap-anywhere tabular-nums" dir="auto">
+                                {{ formatActionWhereFilter(msg.metadata.action.where) }}
+                              </span>
+                            </div>
+
+                            <!-- Target Records Count Badge (always shown before execution when > 0) -->
+                            <div
+                              v-if="getActionTargetCount(msg.metadata.action) > 0 && !isActionExecuted(msg.metadata.action)"
+                              class="d-flex align-center ga-1 mb-2"
+                            >
+                              <v-icon size="14" color="#42A5F5">mdi-counter</v-icon>
+                              <span class="text-caption text-medium-emphasis">{{ $t('ai_crud_target_records') }}:</span>
+                              <strong class="text-caption tabular-nums text-charge ml-1">
+                                {{ formatInt(getActionTargetCount(msg.metadata.action)) }}
+                              </strong>
+                            </div>
+
                             <!-- Preview Records Table -->
-                            <div v-if="getActionPreviewRows(msg.metadata.action).length > 0" class="mb-3">
+                            <div
+                              v-if="getActionPreviewRows(msg.metadata.action).length > 0 && getActionPreviewCols(msg.metadata.action).length > 0"
+                              class="mb-3"
+                            >
                               <v-table density="compact" class="rounded-lg border ai-crud-table">
                                 <thead>
                                   <tr>
@@ -1158,7 +1185,7 @@
                                 </thead>
                                 <tbody>
                                   <tr
-                                    v-for="(row, rIdx) in getActionPreviewRows(msg.metadata.action).slice(0, 15)"
+                                    v-for="(row, rIdx) in getActionPreviewRows(msg.metadata.action).slice(0, 5)"
                                     :key="'ac-r-' + rIdx"
                                   >
                                     <td
@@ -1172,6 +1199,16 @@
                                   </tr>
                                 </tbody>
                               </v-table>
+                              <!-- "N more rows not shown" notice for bulk operations -->
+                              <div
+                                v-if="Array.isArray(msg.metadata.action.records) && msg.metadata.action.records.length > 0 && Math.max(getActionTargetCount(msg.metadata.action), msg.metadata.action.records.length) > 5"
+                                class="text-caption text-medium-emphasis mt-1 d-flex align-center ga-1"
+                              >
+                                <v-icon size="13" color="#42A5F5">mdi-dots-horizontal-circle-outline</v-icon>
+                                <span class="tabular-nums">
+                                  {{ $t('ai_crud_more_rows', { count: formatInt(Math.max(getActionTargetCount(msg.metadata.action), msg.metadata.action.records.length) - 5) }) }}
+                                </span>
+                              </div>
                             </div>
 
                             <!-- Execution Result Summary -->
@@ -1184,8 +1221,14 @@
                                 <span class="font-weight-bold ai-wrap-anywhere">
                                   {{ (msg.metadata.action.execution_result || msg.metadata.action.result)?.message || $t('ai_action_success') }}
                                 </span>
-                                <span v-if="(msg.metadata.action.execution_result || msg.metadata.action.result)?.affected_count !== undefined" class="tabular-nums">
-                                  ({{ formatAffectedRows((msg.metadata.action.execution_result || msg.metadata.action.result).affected_count) }})
+                                <span
+                                  v-if="((msg.metadata.action.execution_result || msg.metadata.action.result)?.affected_count ?? (msg.metadata.action.execution_result || msg.metadata.action.result)?.created_count) !== undefined"
+                                  class="tabular-nums"
+                                >
+                                  ({{ formatAffectedRows(
+                                    (msg.metadata.action.execution_result || msg.metadata.action.result)?.affected_count ??
+                                    (msg.metadata.action.execution_result || msg.metadata.action.result)?.created_count
+                                  ) }})
                                 </span>
                                 <span v-if="(msg.metadata.action.execution_result || msg.metadata.action.result)?.record_id" class="tabular-nums">
                                   #{{ (msg.metadata.action.execution_result || msg.metadata.action.result).record_id }}
@@ -3638,11 +3681,62 @@ export default {
       if (this.isActionFailed(action)) return this.$t('failed');
       return this.$t('pending');
     },
+    getActionTargetCount(action) {
+      if (!action || typeof action !== 'object') return 0;
+      const count = action.affected_count ?? action.records_count ?? action.created_count;
+      if (count !== undefined && count !== null && Number.isFinite(Number(count))) {
+        return Number(count);
+      }
+      if (Array.isArray(action.records)) return action.records.length;
+      if (action.data && typeof action.data === 'object') return 1;
+      return 0;
+    },
+    _formatWhereCondValue(cond) {
+      if (cond !== null && typeof cond === 'object' && !Array.isArray(cond)) {
+        if (Array.isArray(cond.__ops)) {
+          return cond.__ops.map((entry) => {
+            if (!entry || typeof entry !== 'object') return String(entry);
+            const cleanOp = String(entry.op || '').replace(/^\$/, '');
+            const val = entry.value;
+            if ((cleanOp === 'between' || cleanOp === 'not_between') && Array.isArray(val) && val.length >= 2) {
+              return `${cleanOp} ${val[0]} .. ${val[1]}`;
+            }
+            const formattedVal = Array.isArray(val) ? `[${val.join(', ')}]` : (val ?? '');
+            return cleanOp ? `${cleanOp} ${formattedVal}`.trim() : String(formattedVal);
+          }).join(', ');
+        }
+        return Object.entries(cond).map(([op, val]) => {
+          const cleanOp = String(op).replace(/^\$/, '');
+          if ((cleanOp === 'between' || cleanOp === 'not_between') && Array.isArray(val) && val.length >= 2) {
+            return `${cleanOp} ${val[0]} .. ${val[1]}`;
+          }
+          const formattedVal = Array.isArray(val) ? `[${val.join(', ')}]` : String(val);
+          return `${cleanOp} ${formattedVal}`;
+        }).join(', ');
+      }
+      return Array.isArray(cond) ? `[${cond.join(', ')}]` : String(cond);
+    },
+    formatActionWhereFilter(where) {
+      if (!where || typeof where !== 'object' || Array.isArray(where)) return '';
+      const entries = Object.entries(where);
+      if (!entries.length) return '';
+      return entries.map(([col, cond]) => {
+        const displayCol = col === '__all' ? 'all' : col;
+        return `${displayCol}: ${this._formatWhereCondValue(cond)}`;
+      }).join(' · ');
+    },
     getActionPreviewRows(action) {
       if (!action) return [];
       if (Array.isArray(action.records) && action.records.length > 0) return action.records;
-      if (action.data && typeof action.data === 'object') return [action.data];
-      if (action.where && typeof action.where === 'object') return [action.where];
+      if (action.data && typeof action.data === 'object' && Object.keys(action.data).length > 0) return [action.data];
+      if (!this.formatActionWhereFilter(action.where) && action.where && typeof action.where === 'object' && Object.keys(action.where).length > 0) {
+        const cleanRow = {};
+        for (const [col, cond] of Object.entries(action.where)) {
+          const displayCol = col === '__all' ? 'all' : col;
+          cleanRow[displayCol] = this._formatWhereCondValue(cond);
+        }
+        return [cleanRow];
+      }
       return [];
     },
     getActionPreviewCols(action) {
@@ -4729,6 +4823,11 @@ export default {
 .ai-crud-card {
   border-color: rgba(66, 165, 245, 0.35) !important;
   background: rgba(66, 165, 245, 0.04);
+}
+
+.ai-crud-where-box {
+  border-color: rgba(66, 165, 245, 0.24) !important;
+  background: rgba(66, 165, 245, 0.06);
 }
 
 .ai-crud-meta-chip {

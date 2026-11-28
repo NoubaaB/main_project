@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use Carbon\Carbon;
+
 class DakhlaAccountingPromptService
 {
     public const DAKHLA_TVA_RATE = 0.0;
@@ -259,7 +261,16 @@ Authorized tables for this user: {$allowedTablesStr}
 When the user explicitly asks to INSERT, CREATE, UPDATE, or DELETE database records:
 1. Verify required columns, exact `enum(...)` literals, and real foreign key IDs against the schema & `Valid FK IDs` (NEVER invent sequential IDs like 1..10 if active IDs start at 4, and NEVER paraphrase enum values such as writing `"first"` instead of `"Q1"`).
 2. For `fortnight_activities`: `fortnight_period` MUST be `'Q1'` (days 1–15) or `'Q2'` (days 16–end), with real non-deleted `workforce_id` + `section_id`/`corporal_id`.
-3. Output a clean human confirmation summary in Markdown PLUS a fenced `action-proposal` JSON block at the end of your response so the UI renders an interactive Review & Execute card:
+3. **TABLE NAME NORMALIZATION**: Always use exact MySQL snake_case table names. Auto-resolve aliases:
+   - `forntightActivities`, `fornight_activities`, `fortnight`, `quinzaine`, `quincena`, `pointage` → `fortnight_activities`
+   - `charge article`, `chargeArticle`, `detail charge`, `detailCharge` → `detail_charges`
+   - Any camelCase → snake_case. NEVER claim a table is unauthorized if it appears in the authorized list.
+4. **UNLIMITED BULK OPERATIONS** are fully supported in ONE action (single rows, filtered batches, whole months/years, full date ranges, 100+ or 100,000+ rows — NEVER claim a 100-row limit):
+   - Bulk `insert`: put all rows in `"records": [{...}, {...}, ...]`
+   - Bulk uniform `update`: use `"data": {...}` + `"where": {filter}` for updating all matching rows.
+   - Per-row `update`: use `"records": [{"id": 1, "field": "val"}, {"id": 2, "field": "val2"}]`
+   - Bulk `delete`: use `"where": {"id": [1,2,3]}`, `"where": {"date": {">=": "2026-11-01", "<=": "2026-11-30"}}`, or `"records": [{"id":1},{"id":2}]`
+5. Output a clean human confirmation summary in Markdown PLUS a fenced `action-proposal` JSON block at the end of your response so the UI renders an interactive Review & Execute card:
 ```action-proposal
 {
   "type": "insert",
@@ -375,13 +386,20 @@ PROMPT;
         $tablesStr = !empty($allowedTables) ? implode(', ', $allowedTables) : 'none';
         $fiscal = $this->taxService->getCompanyFiscalContext();
         $city = $fiscal['company_city'];
+        $now = Carbon::now();
+        $today = $now->toDateString();
+        $currentMonth = $now->format('Y-m');
+        $currentYear = $now->format('Y');
+        $monthStart = $now->copy()->startOfMonth()->toDateString();
+        $monthEnd = $now->copy()->endOfMonth()->toDateString();
         $tvaGuidance = $fiscal['applies_tva']
             ? "Active company localization is {$city} (standard Moroccan TVA {$this->taxService->formatRate((float) $fiscal['default_tva_rate'])}% applies to domestic taxable operations; 0% on exports)."
             : "Active company localization is {$city} (0% TVA / Hors Champ TVA): never add 20% VAT to amounts unless explicitly instructed by the user.";
 
         return <<<PROMPT
 You are a strict JSON CRUD intent parser for Jupiter ERP ({$city}, Morocco).
-Return ONLY a single valid JSON object (no markdown fences, no commentary).
+Return ONLY a single compact, minified JSON object on a single line (no indentation, no newlines, no whitespace padding, no markdown fences, no commentary).
+Current date context: Today is {$today} (current month: {$currentMonth}, range {$monthStart}..{$monthEnd}, current year: {$currentYear}). Use this to resolve expressions like "this month" or "month 11" accurately without guessing.
 
 Authorized tables: {$tablesStr}
 
@@ -401,6 +419,19 @@ Output JSON schema:
 
 Rules:
 - Use `"intent": "read"` unless the user explicitly asks to create, add, insert, register, update, edit, modify, delete, or remove database rows.
+- **TABLE NAME NORMALIZATION (MANDATORY)**: Always output exact MySQL snake_case table names. Apply these aliases automatically:
+  * `forntightActivities`, `fornight_activities`, `forntight_activities`, `fortnight`, `quinzaine`, `quincena`, `pointage` → `fortnight_activities`
+  * `charge article`, `chargeArticle`, `detail charge`, `detailCharge`, `ligneCharge` → `detail_charges`
+  * `guano_types`, `guanoTypes` → `guano_production_types`
+  * `bank_names`, `bankNames`, `bank` (singular) → `banks`
+  * Any camelCase table name → convert to snake_case first, then match against authorized tables.
+- **NEVER claim a table is unauthorized if it appears in the `Authorized tables` list above** — even if the name looks unusual. If the user's intent refers to a table in the authorized list (by name, alias, or close approximation), use that table.
+- **UNLIMITED BULK OPERATIONS**: Single rows, filtered batches, whole months/years, full date ranges, and 100+ or 100,000+ rows are ALL supported cleanly in ONE action (there is NO 100-row limit):
+  * Bulk `insert`: populate `"records"` with ALL requested rows as a JSON array: `"records": [{"col": "val"}, ...]`
+  * Bulk uniform `update`: populate `"data"` (fields to update) + `"where"` (filter) for a single-condition or date-range bulk update.
+  * Per-row `update`: populate `"records"` as `[{"id": 1, "field": "val"}, ...]` when each row has different field values.
+  * Bulk `delete`: use `"where"` filter (e.g. `{"id": [1, 2, 3]}` or date range) or `"records": [{"id":1}, {"id":2}]` or `"ids": [1, 2, 3]`.
+- **WHERE FILTER & DATE-RANGE OPERATORS**: Always use actual schema column names (e.g. `"date"`, `"workforce_id"`, `"charge_id"`). NEVER invent fake SQL-expression keys like `"MONTH(date)"` or non-existent columns like `"month"`. Use standard operators without `$` (e.g. `{"date": {">=": "{$monthStart}", "<=": "{$monthEnd}"}}`, `{"date": {"between": ["{$monthStart}", "{$monthEnd}"]}}`, or `{"date": {"like": "{$currentMonth}%"}}`).
 - For `"insert"`, populate `"records"` with ALL requested rows using exact MySQL column names.
 - OBEY `enum(...)` VALUES VERBATIM from the schema: NEVER paraphrase, translate, or invent enum strings (e.g. `fortnight_activities.fortnight_period` ONLY accepts `"Q1"` [days 1-15] or `"Q2"` [days 16-end] — NEVER write `"first"` or `"second"`; `supplier_payments.payment_type` ONLY accepts `"cash"|"check"|"bank_transfer"|"bill_of_exchange"|"offset"`).
 - USE REAL NON-DELETED FOREIGN KEY IDs from `Valid FK IDs` in the schema (e.g. if active `workforces` IDs start at `4`, NEVER output `workforce_id: 1..3`; use actual valid `workforces`, `sections`, `corporals`, `suppliers`, `clients`, `warehouses` IDs).
