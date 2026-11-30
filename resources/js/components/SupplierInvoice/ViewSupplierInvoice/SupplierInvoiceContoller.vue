@@ -56,9 +56,23 @@
                 color="#E65100"
                 prepend-icon="mdi-palette-swatch-outline"
                 @click="layoutCustomizerOpen = true"
-                class="font-weight-bold text-none customize-btn"
+                class="font-weight-bold text-none customize-btn mb-2"
             >
                 {{ $t('customize_invoice_layout') }}
+            </v-btn>
+            <v-btn
+                v-if="canCreatePaymentOrder"
+                rounded="lg"
+                block
+                variant="flat"
+                color="#E65100"
+                prepend-icon="mdi-bank-transfer-out"
+                :loading="loadingRawInvoices"
+                :disabled="!viewedInvoiceIds.length"
+                @click="openPaymentOrderDialog"
+                class="font-weight-bold text-none text-white"
+            >
+                {{ $t('create_payment_order') }}
             </v-btn>
         </div>
 
@@ -272,15 +286,24 @@
             v-model="layoutCustomizerOpen"
             invoiceType="supplier"
         />
+
+        <!-- Create Payment Order Dialog -->
+        <PaymentOrderDialog
+            v-model="paymentOrderDialogOpen"
+            :initial-invoices="rawViewedInvoices"
+        />
     </v-card>
 </template>
 
 <script>
+import axios from 'axios';
+import { useAuth } from '@/stores/Auth';
 import { useSupplierInvoice } from '@/stores/SupplierInvoice';
 import print from 'vue3-print-nb';
 import * as XLSX from 'xlsx';
 import InvoiceLayoutCustomizer from '@/components/shared/InvoiceLayoutCustomizer.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import PaymentOrderDialog from '../PaymentOrder/PaymentOrderDialog.vue';
 import moment from 'moment';
 import _ from 'lodash';
 
@@ -290,10 +313,14 @@ export default {
     components: {
         InvoiceLayoutCustomizer,
         SegmentedPillToggle,
+        PaymentOrderDialog,
     },
     data() {
         return {
             layoutCustomizerOpen: false,
+            paymentOrderDialogOpen: false,
+            rawViewedInvoices: [],
+            loadingRawInvoices: false,
             printInvoice: {
                 id: "invoice",
                 closeCallback: (vue) => {
@@ -306,9 +333,28 @@ export default {
     },
     mounted() {
         this.supplierInvoice.initHeaders();
+        this.fetchRawViewedInvoices();
     },
     computed: {
+        auth: () => useAuth(),
         supplierInvoice: () => useSupplierInvoice(),
+        canCreatePaymentOrder() {
+            return this.auth.hasPermission('supplier_invoices.create')
+                || this.auth.hasPermission('supplier_invoices.settlement');
+        },
+        viewedInvoiceIds() {
+            let ids = this.$route.query.ids;
+            if (!ids) return [];
+            if (typeof ids === 'string') {
+                try {
+                    const parsed = JSON.parse(ids);
+                    if (Array.isArray(parsed)) return parsed.map(Number).filter(Boolean);
+                } catch (e) { /* ignore */ }
+                return ids.replace(/[\[\]\s]/g, '').split(',').map(Number).filter(Boolean);
+            }
+            if (Array.isArray(ids)) return ids.map(Number).filter(Boolean);
+            return Number(ids) > 0 ? [Number(ids)] : [];
+        },
         displayMode: {
             get() { return this.supplierInvoice.display_mode; },
             set(val) { this.supplierInvoice.setDisplayMode(val); }
@@ -343,6 +389,33 @@ export default {
         },
     },
     methods: {
+        async fetchRawViewedInvoices() {
+            const ids = this.viewedInvoiceIds;
+            if (!ids.length) {
+                this.rawViewedInvoices = [];
+                return;
+            }
+            this.loadingRawInvoices = true;
+            try {
+                const res = await axios.get('/api/supplier_invoice/supplier-invoices-by-ids', {
+                    params: { ids },
+                });
+                this.rawViewedInvoices = res.data?.supplier_invoices || [];
+            } catch (e) {
+                console.error('[SupplierInvoiceContoller] fetchRawViewedInvoices error:', e);
+                if (Array.isArray(this.supplierInvoice.items) && this.supplierInvoice.items.length) {
+                    this.rawViewedInvoices = this.supplierInvoice.items;
+                }
+            } finally {
+                this.loadingRawInvoices = false;
+            }
+        },
+        async openPaymentOrderDialog() {
+            if (!this.rawViewedInvoices.length && this.viewedInvoiceIds.length) {
+                await this.fetchRawViewedInvoices();
+            }
+            this.paymentOrderDialogOpen = true;
+        },
         toPDF: function () {
             this.supplierInvoice.is_show = !this.supplierInvoice.is_show;
         },
@@ -542,6 +615,9 @@ export default {
         },
     },
     watch: {
+        '$route.query.ids'() {
+            this.fetchRawViewedInvoices();
+        },
         groupByKeys: {
             handler() {
                 this.groupedItems();

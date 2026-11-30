@@ -3,6 +3,7 @@ import axios from 'axios';
 import { gqlGetShippings } from '@/services/appGraphql.js';
 import { useMain } from '@/stores/Main';
 import { useCompanySettings } from '@/stores/CompanySettings';
+import { useClient } from '@/stores/Client';
 import { useShippingCategory } from '@/stores/ShippingCategory';
 import { useFishFamily } from '@/stores/FishFamily';
 import { useFishType } from '@/stores/FishType';
@@ -46,7 +47,7 @@ export default {
       invForm: { date: null, type_invoice: 'local', trackingNumbers: [], trackingInput: '', incoterm: null, currency: null, total_gross_weight: null, intermediary_company: '', intermediary_address: '', intermediary_country: '', destination_company: '', destination_address: '', destination_country: '', shipment_country: '', tax_percentage: 0, export_details: [] },
       invTaxOverridden: false,
       invChecking: false,
-      summarySnackbar: { show: false, title: '', tracking: '', client: '', weight: '', subtotalHt: '', tvaRate: 0, tvaAmount: '', totalTtc: '', currency: '', isError: false },
+      summarySnackbar: { show: false, title: '', tracking: '', client: '', weight: '', subtotalHt: '', tvaRate: 0, tvaAmount: '', totalTtc: '', currency: '', dueDate: '', isError: false },
       snackbarProgress: 100,
       snackbarTimer: null,
       deleteDialog: false, deleting: false, deleteId: null, deleteBulk: false,
@@ -66,6 +67,7 @@ export default {
   computed: {
     main() { return useMain() },
     csStore() { return useCompanySettings() },
+    clientStore() { return useClient() },
     currentLang() { return useMain().lang?.code || 'en' },
     currentCurrency() { return useMain().currency || 'Dh' },
     isDarkTheme() { return Boolean(useMain().is_dark) },
@@ -285,6 +287,25 @@ export default {
     invSelectedTvaAmount() { return Number(((this.invSelectedSubtotalHt * this.effectiveInvTvaRate) / 100).toFixed(2)) },
     invSelectedTotalTtc() { return Number((this.invSelectedSubtotalHt + this.invSelectedTvaAmount).toFixed(2)) },
     invoiceClients() { const s = new Set(); this.uninvoicedSelectedShippings.forEach(c => { if (c.client?.name) s.add(c.client.name) }); return [...s] },
+    invClientObj() {
+      const first = this.uninvoicedSelectedShippings[0] || this.selectedShippings[0];
+      if (!first) return null;
+      const cid = first.client_id;
+      return (this.clientStore.list || []).find(c => Number(c.id) === Number(cid)) || first.client || null;
+    },
+    invClientDelayDays() {
+      const val = this.invClientObj?.payment_delay_days;
+      return val !== null && val !== undefined && val !== '' ? Number(val) : null;
+    },
+    invComputedDueDate() {
+      if (this.invClientDelayDays === null) return null;
+      const baseStr = this.invForm.date ? this.fmtDate(this.invForm.date) : this.fmtDate(new Date());
+      if (!baseStr) return null;
+      const d = new Date(`${baseStr}T00:00:00`);
+      if (isNaN(d)) return null;
+      d.setDate(d.getDate() + this.invClientDelayDays);
+      return this.fmtDate(d);
+    },
     canSetupInvoice() {
       if (!this.uninvoicedSelectedShippings.length) return false;
       const ids = this.uninvoicedSelectedShippings.map(c => c.client_id).filter(Boolean);
@@ -596,9 +617,9 @@ export default {
       this.invTaxOverridden = false;
       this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
     },
-    showSummarySnackbar({ isError = false, title = '', tracking = '', client = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', currency = '' }) {
+    showSummarySnackbar({ isError = false, title = '', tracking = '', client = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', currency = '', dueDate = '' }) {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
-      this.summarySnackbar = { show: true, isError, title, tracking, client, weight, subtotalHt, tvaRate, tvaAmount, totalTtc, currency: currency || this.main.currency };
+      this.summarySnackbar = { show: true, isError, title, tracking, client, weight, subtotalHt, tvaRate, tvaAmount, totalTtc, currency: currency || this.main.currency, dueDate };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);
@@ -672,8 +693,14 @@ export default {
         if (payload.type_invoice === 'export') {
           Object.assign(payload, { incoterm: this.invForm.incoterm, currency: this.invForm.currency, total_gross_weight: this.invForm.total_gross_weight, intermediary_company: this.invForm.intermediary_company, intermediary_address: this.invForm.intermediary_address, intermediary_country: this.invForm.intermediary_country, destination_company: this.invForm.destination_company, destination_address: this.invForm.destination_address, destination_country: this.invForm.destination_country, shipment_country: this.invForm.shipment_country, tax_percentage: this.effectiveInvTvaRate, tva_rate: this.effectiveInvTvaRate, export_details: this.invForm.export_details });
         }
-        await axios.post('/api/client_invoice', payload);
-        this.showSummarySnackbar({ title: this.$t('invoice_created_successfully'), ...snap });
+        const res = await axios.post('/api/client_invoice', payload);
+        const created = res.data?.client_invoice || null;
+        const resolvedDue = created?.effective_due_date || created?.due_date || this.invComputedDueDate;
+        this.showSummarySnackbar({
+          title: this.$t('invoice_created_successfully'),
+          ...snap,
+          dueDate: resolvedDue ? this.main.formateDate(resolvedDue) : '',
+        });
         this.invForm = this.resetInvForm(); this.showInvoice = false; this.fetchShippings();
       } catch (e) {
         console.error(e);

@@ -29,7 +29,17 @@ class CheckPermission
             return $next($request);
         }
 
-        if (!$user->hasPermission($permission)) {
+        // Support pipe-separated OR-permissions (e.g. "supplier_invoices.create|supplier_invoices.settlement")
+        $permissions = array_values(array_filter(array_map('trim', explode('|', $permission))));
+        $authorized = false;
+        foreach ($permissions as $perm) {
+            if ($user->hasPermission($perm)) {
+                $authorized = true;
+                break;
+            }
+        }
+
+        if (!$authorized) {
             return response()->json([
                 'message' => 'You do not have permission to perform this action.',
                 'required_permission' => $permission,

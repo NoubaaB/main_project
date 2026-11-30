@@ -12,7 +12,10 @@ export const MODULE_DEFINITIONS = [
     icon: 'mdi-file-document-multiple',
     routes: [
       { name: 'list_supplier_invoice', titleKey: 'list_supplier_invoice', fallbackTitle: 'Invoices List', icon: 'mdi-file-document-multiple' },
+      { name: 'supplier_payment_orders', titleKey: 'supplier_payment_orders', fallbackTitle: 'Payment Orders', icon: 'mdi-bank-transfer-out' },
       { name: 'supplier_settlement', titleKey: 'supplier_settlement', fallbackTitle: 'Supplier Settlement', icon: 'mdi-cash-register' },
+      { name: 'view_supplier_invoice', titleKey: 'view_supplier_invoice', fallbackTitle: 'View Supplier Invoice', icon: 'mdi-file-document-outline', hiddenFromSiblings: true },
+      { name: 'view_supplier_payment_order', titleKey: 'view_supplier_payment_order', fallbackTitle: 'View Payment Order', icon: 'mdi-file-sign', hiddenFromSiblings: true },
     ]
   },
   {
@@ -188,7 +191,7 @@ export function getRouteMetadata(route) {
       const section = translate(mod.sectionKey, mod.fallbackSection);
       const title = translate(match.titleKey, match.fallbackTitle);
       const siblings = mod.routes
-        .filter(r => r.name !== routeName)
+        .filter(r => r.name !== routeName && !r.hiddenFromSiblings)
         .map(r => ({
           name: r.name,
           title: translate(r.titleKey, r.fallbackTitle),

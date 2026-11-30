@@ -39,8 +39,13 @@ trait BroadcastsModelChanges
                 $model, $action, $recordId, $userName, $recordData, $userId, $permissionKey
             ))->toOthers();
 
-            // Invalidate master data cache on any model change
+            // Invalidate master data cache on any model change (both default & file stores)
             \Illuminate\Support\Facades\Cache::forget('auth_bootstrap_data');
+            try {
+                \Illuminate\Support\Facades\Cache::store('file')->forget('auth_bootstrap_data');
+            } catch (\Throwable $ce) {
+                // Ignore if file cache store is unavailable
+            }
 
             // Persist notifications for all eligible users (only for tracked modules)
             if ($permissionKey) {
@@ -162,8 +167,56 @@ trait BroadcastsModelChanges
 
             case 'SupplierInvoice':
             case 'ClientInvoice':
-                if (isset($data['tracking_number'])) $snapshot['tracking'] = $data['tracking_number'];
+                if (isset($data['tracking_number'])) {
+                    $snapshot['tracking'] = $data['tracking_number'];
+                } elseif (!empty($data['tracking_numbers'])) {
+                    $tns = $data['tracking_numbers'];
+                    $snapshot['tracking'] = is_array($tns) ? implode(', ', $tns) : (string) $tns;
+                }
                 if (isset($data['total_price'])) $snapshot['price'] = $data['total_price'];
+                if (isset($data['total_ttc']) && (float) $data['total_ttc'] > 0) $snapshot['total_ttc'] = $data['total_ttc'];
+                if (isset($data['due_date'])) $snapshot['due_date'] = $data['due_date'];
+                if (isset($data['supplier']['name'])) $snapshot['supplier'] = $data['supplier']['name'];
+                if (isset($data['client']['name'])) $snapshot['client'] = $data['client']['name'];
+                break;
+
+            case 'SupplierPaymentOrder':
+                if (isset($data['order_number'])) $snapshot['tracking'] = $data['order_number'];
+                if (isset($data['order_number'])) $snapshot['order_number'] = $data['order_number'];
+                if (isset($data['total_amount'])) $snapshot['price'] = $data['total_amount'];
+                if (isset($data['total_amount'])) $snapshot['total_amount'] = $data['total_amount'];
+                if (isset($data['currency'])) $snapshot['currency'] = $data['currency'];
+                if (isset($data['status'])) $snapshot['status'] = $data['status'];
+                if (isset($data['execution_date'])) $snapshot['execution_date'] = $data['execution_date'];
+                if (isset($data['beneficiary_name'])) $snapshot['supplier'] = $data['beneficiary_name'];
+                if (isset($data['beneficiary_name'])) $snapshot['beneficiary_name'] = $data['beneficiary_name'];
+                break;
+
+            case 'SupplierInvoiceDue':
+            case 'ClientInvoiceDue':
+                if (isset($data['invoice_number'])) $snapshot['tracking'] = $data['invoice_number'];
+                if (isset($data['tracking'])) $snapshot['tracking'] = $data['tracking'];
+                if (isset($data['remaining_amount'])) $snapshot['price'] = $data['remaining_amount'];
+                if (isset($data['remaining_amount'])) $snapshot['remaining_amount'] = $data['remaining_amount'];
+                if (isset($data['effective_total_amount'])) $snapshot['effective_total_amount'] = $data['effective_total_amount'];
+                if (isset($data['paid_amount'])) $snapshot['paid_amount'] = $data['paid_amount'];
+                if (isset($data['effective_due_date'])) $snapshot['due_date'] = $data['effective_due_date'];
+                if (isset($data['due_date'])) $snapshot['due_date'] = $data['due_date'];
+                if (isset($data['settlement_status'])) $snapshot['settlement_status'] = $data['settlement_status'];
+                if (isset($data['days_overdue'])) $snapshot['days_overdue'] = $data['days_overdue'];
+                if (isset($data['partner_name'])) $snapshot['partner_name'] = $data['partner_name'];
+                if (isset($data['partner_rib'])) $snapshot['partner_rib'] = $data['partner_rib'];
+                if (isset($data['supplier'])) $snapshot['supplier'] = $data['supplier'];
+                if (isset($data['client'])) $snapshot['client'] = $data['client'];
+                break;
+
+            case 'Supplier':
+            case 'Client':
+                if (isset($data['name'])) $snapshot['name'] = $data['name'];
+                if (isset($data['ice'])) $snapshot['ice'] = $data['ice'];
+                if (isset($data['rib'])) $snapshot['rib'] = $data['rib'];
+                if (isset($data['bank_name'])) $snapshot['bank_name'] = $data['bank_name'];
+                if (array_key_exists('payment_delay_days', $data)) $snapshot['payment_delay_days'] = $data['payment_delay_days'];
                 break;
 
             case 'WarehouseTransfer':
@@ -230,7 +283,8 @@ trait BroadcastsModelChanges
                     'detail_productions', 'detail_inventories', 'detail_warehouse_transfers',
                     'charge_category', 'shipping_category', 'production_category', 'supplier',
                     'trucks', 'fishery', 'ship', 'origin', 'production', 'supplier_invoice',
-                    'client', 'warehouse', 'stockable', 'package_type', 'category'];
+                    'client', 'warehouse', 'stockable', 'package_type', 'category',
+                    'invoice_items', 'invoices', 'creator', 'payment_orders'];
 
         $changedOld = [];
         $changedNew = [];
@@ -257,7 +311,7 @@ trait BroadcastsModelChanges
                     'charge_category', 'shipping_category', 'production_category',
                     'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production',
                     'supplier_invoice', 'client', 'warehouse', 'stockable', 'package_type',
-                    'category', 'deleted_at'];
+                    'category', 'deleted_at', 'invoice_items', 'invoices', 'creator', 'payment_orders'];
 
         return array_diff_key($data, array_flip($ignore));
     }

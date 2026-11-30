@@ -1022,10 +1022,42 @@
             <v-col cols="12" sm="6" md="3"><v-combobox v-model="invForm.trackingNumbers" :label="$t('invoice_tracking_number')" variant="outlined" density="compact" rounded color="#00897B" class="text-prod" hide-details multiple chips closable-chips :loading="invChecking" prepend-inner-icon="mdi-barcode" @update:model-value="onTrackingUpdate"></v-combobox></v-col>
           </v-row>
           <div class="d-flex align-center justify-space-between mt-3 flex-wrap ga-2">
-            <div class="d-flex ga-4 text-body-2 flex-wrap"><span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(uninvoicedSelectedProductions.reduce((s,c)=>s+Number(c.total_weight||0),0)) }} Kg</span><span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(uninvoicedSelectedProductions.reduce((s,c)=>s+Number(c.total_price||0),0)) }} {{ main.currency }}</span></div>
-            <div class="d-flex ga-2">
+            <div class="d-flex align-center ga-4 text-body-2 flex-wrap">
+              <span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(uninvoicedSelectedProductions.reduce((s,c)=>s+Number(c.total_weight||0),0)) }} Kg</span>
+              <span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(uninvoicedSelectedProductions.reduce((s,c)=>s+Number(c.total_price||0),0)) }} {{ main.currency }}</span>
+              <v-chip
+                v-if="invPartnerDelayDays !== null"
+                size="x-small"
+                :color="invForm.invoiceKind === 'supplier' ? '#E65100' : '#00838F'"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-calendar-clock</v-icon>
+                {{ $t('payment_terms') }}: {{ invPartnerDelayDays }} {{ $t('days_short') }} &bull; {{ $t('due_date') }}: {{ main.formateDate(invComputedDueDate) }}
+              </v-chip>
+              <v-chip
+                v-else
+                size="x-small"
+                color="grey"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="12">mdi-calendar-blank-outline</v-icon>
+                {{ $t('payment_terms') }}: {{ $t('no_delay') }}
+              </v-chip>
+            </div>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-checkbox
+                v-if="invForm.invoiceKind === 'supplier' && canCreatePaymentOrder"
+                v-model="invForm.openPaymentOrderAfterSave"
+                :label="$t('create_payment_order_after_save')"
+                color="#E65100"
+                density="compact"
+                hide-details
+                class="mr-1"
+              />
               <v-btn color="error" variant="outlined" rounded size="small" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
-              <v-btn color="#00897B" variant="flat" rounded size="small" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
+              <v-btn color="#00897B" variant="flat" rounded size="small" class="text-white" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
             </div>
           </div>
         </div>
@@ -1472,29 +1504,93 @@
 </v-card>
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Production" :auditable-id="auditLogRecordId" module-color="#00897B" />
 <RecordIssueDialog v-model="issueDialogOpen" record-type="Production" :record-id="issueDialogRecordId" module-color="#00897B" @issue-changed="fetchProductions" />
+<PaymentOrderDialog v-model="paymentOrderDialogOpen" :initial-invoices="paymentOrderInitialInvoices" @saved="fetchProductions" />
 
 <!-- Summary Snackbar with Countdown Progress Bar (Rule 5 & AddCharge style) -->
 <v-snackbar
   v-model="summarySnackbar.show"
-  :timeout="6000"
+  :timeout="8000"
   location="top right"
   color="surface"
   rounded="lg"
   elevation="12"
-  min-width="340"
-  max-width="420"
-  @update:modelValue="val => { if (!val) clearInterval(snackbarTimer); }"
+  min-width="360"
+  max-width="430"
+  @update:modelValue="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
 >
   <v-progress-linear :model-value="snackbarProgress" color="#00897B" height="3" class="mb-2" rounded></v-progress-linear>
-  <div class="d-flex align-center mb-1">
-    <v-icon :color="summarySnackbar.color || 'success'" class="mr-2">
-      {{ summarySnackbar.color === 'error' ? 'mdi-alert-circle' : (summarySnackbar.color === 'info' ? 'mdi-information' : 'mdi-check-circle') }}
+  <div class="d-flex align-center mb-2">
+    <v-icon :color="summarySnackbar.isError ? 'error' : (summarySnackbar.color || 'success')" class="mr-2">
+      {{ summarySnackbar.isError || summarySnackbar.color === 'error' ? 'mdi-alert-circle' : (summarySnackbar.color === 'info' ? 'mdi-information' : 'mdi-check-circle') }}
     </v-icon>
-    <span class="text-subtitle-2 font-weight-bold">{{ summarySnackbar.title }}</span>
+    <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
   </div>
-  <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis ms-7">
+  <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis ms-7 mb-1">
     {{ summarySnackbar.detail }}
   </div>
+  <template v-if="summarySnackbar.tracking || summarySnackbar.subtotalHt">
+    <v-divider class="mb-2" />
+    <div class="d-flex flex-column ga-1 text-body-2">
+      <div v-if="summarySnackbar.tracking">
+        <v-icon size="14" color="#00897B" class="mr-1">mdi-barcode</v-icon>
+        <span class="text-medium-emphasis">{{ $t('invoice_tracking_number') }}:</span>
+        <strong>{{ summarySnackbar.tracking }}</strong>
+      </div>
+      <div v-if="summarySnackbar.partner">
+        <v-icon size="14" color="#00897B" class="mr-1">mdi-account</v-icon>
+        <span class="text-medium-emphasis">{{ summarySnackbar.partnerLabel || $t('supplier') }}:</span>
+        <strong>{{ summarySnackbar.partner }}</strong>
+      </div>
+      <div v-if="summarySnackbar.weight">
+        <v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon>
+        <span class="text-medium-emphasis">{{ $t('invoice_weight') }}:</span>
+        <strong>{{ summarySnackbar.weight }} Kg</strong>
+      </div>
+      <template v-if="summarySnackbar.tvaRate > 0">
+        <div>
+          <v-icon size="14" color="#00897B" class="mr-1">mdi-cash</v-icon>
+          <span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span>
+          <strong>{{ summarySnackbar.subtotalHt }} {{ main.currency }}</strong>
+        </div>
+        <div>
+          <v-icon size="14" color="#00897B" class="mr-1">mdi-percent-outline</v-icon>
+          <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span>
+          <strong class="text-teal">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
+        </div>
+        <div>
+          <v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon>
+          <span class="text-medium-emphasis">{{ $t('total_ttc') }}:</span>
+          <strong class="text-success">{{ summarySnackbar.totalTtc }} {{ main.currency }}</strong>
+        </div>
+      </template>
+      <div v-else-if="summarySnackbar.subtotalHt" class="d-flex align-center justify-space-between ga-2">
+        <div>
+          <v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon>
+          <span class="text-medium-emphasis">{{ $t('total_price') }}:</span>
+          <strong class="text-success">{{ summarySnackbar.subtotalHt }} {{ main.currency }}</strong>
+        </div>
+        <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
+      </div>
+      <div v-if="summarySnackbar.dueDate">
+        <v-icon size="14" color="#E65100" class="mr-1">mdi-calendar-clock</v-icon>
+        <span class="text-medium-emphasis">{{ $t('due_date') }}:</span>
+        <strong style="color: #E65100;">{{ summarySnackbar.dueDate }}</strong>
+      </div>
+      <div v-if="summarySnackbar.createdSupplierInvoice && canCreatePaymentOrder" class="mt-2">
+        <v-btn
+          size="x-small"
+          color="#E65100"
+          variant="flat"
+          rounded
+          class="text-white font-weight-bold"
+          prepend-icon="mdi-bank-transfer-out"
+          @click="openPaymentOrderForCreatedInvoice(summarySnackbar.createdSupplierInvoice)"
+        >
+          {{ $t('create_payment_order') }}
+        </v-btn>
+      </div>
+    </div>
+  </template>
   <template #actions>
     <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false"></v-btn>
   </template>
@@ -1510,11 +1606,12 @@ import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
+import PaymentOrderDialog from '@/components/SupplierInvoice/PaymentOrder/PaymentOrderDialog.vue';
 import { useAuth } from '@/stores/Auth';
 export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin],
-  components:{...script.components,AddProduction,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager},
+  components:{...script.components,AddProduction,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog},
   data(){
     return {
       ...script.data.call(this),

@@ -65,7 +65,7 @@
       >
         <template v-slot:loading>
           <tr v-for="r in 6" :key="'supp-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 6" :key="'supp-c-' + c" class="pa-3 text-center">
+            <td v-for="c in 8" :key="'supp-c-' + c" class="pa-3 text-center">
               <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
             </td>
           </tr>
@@ -151,6 +151,93 @@
           </div>
         </template>
 
+        <!-- Bank / RIB Identity -->
+        <template v-slot:[`item.bank_rib`]="{ item }">
+          <div v-if="item.rib || item.bank_name || item.iban || item.bank_agency" class="d-flex flex-column ga-1 py-1">
+            <div v-if="item.bank_name || item.bank_agency" class="d-flex align-center ga-1 text-caption">
+              <v-icon size="13" color="#E65100">mdi-bank-outline</v-icon>
+              <span class="font-weight-bold text-truncate" style="max-width: 160px;">{{ item.bank_name || '-' }}</span>
+              <span v-if="item.bank_agency" class="text-medium-emphasis text-truncate" style="max-width: 100px;">({{ item.bank_agency }})</span>
+            </div>
+            <div v-if="item.rib" class="d-flex align-center ga-1">
+              <v-tooltip :text="$t('copy_rib')" location="top">
+                <template #activator="{ props }">
+                  <v-chip
+                    v-bind="props"
+                    size="x-small"
+                    color="#E65100"
+                    variant="tonal"
+                    class="font-weight-bold font-monospace cursor-pointer"
+                    @click.stop="copyToClipboard(item.rib, $t('rib'))"
+                  >
+                    <span class="rib-chip-text">{{ formatRib(item.rib) }}</span>
+                    <v-icon end size="11">mdi-content-copy</v-icon>
+                  </v-chip>
+                </template>
+              </v-tooltip>
+            </div>
+            <div v-else-if="item.iban" class="d-flex align-center ga-1">
+              <v-tooltip :text="$t('copy_reference')" location="top">
+                <template #activator="{ props }">
+                  <v-chip
+                    v-bind="props"
+                    size="x-small"
+                    color="#E65100"
+                    variant="tonal"
+                    class="font-weight-bold font-monospace cursor-pointer"
+                    @click.stop="copyToClipboard(item.iban, $t('iban'))"
+                  >
+                    <span>{{ item.iban }}</span>
+                    <v-icon end size="11">mdi-content-copy</v-icon>
+                  </v-chip>
+                </template>
+              </v-tooltip>
+            </div>
+            <div v-else class="d-flex align-center">
+              <v-chip size="x-small" variant="tonal" color="warning" class="font-weight-medium">
+                <v-icon start size="11">mdi-alert-circle-outline</v-icon>
+                {{ $t('rib_missing') }}
+              </v-chip>
+            </div>
+          </div>
+          <v-chip
+            v-else
+            size="x-small"
+            variant="tonal"
+            color="warning"
+            class="font-weight-medium cursor-pointer"
+            @click="openDialog(item)"
+          >
+            <v-icon start size="11">mdi-bank-off-outline</v-icon>
+            {{ $t('rib_missing') }}
+          </v-chip>
+        </template>
+
+        <!-- Payment Delay -->
+        <template v-slot:[`item.payment_delay_days`]="{ item }">
+          <v-chip
+            v-if="item.payment_delay_days === 0 || item.payment_delay_days === '0'"
+            size="x-small"
+            color="success"
+            variant="tonal"
+            class="font-weight-bold"
+          >
+            <v-icon start size="11">mdi-cash-fast</v-icon>
+            {{ $t('immediate') }}
+          </v-chip>
+          <v-chip
+            v-else-if="item.payment_delay_days !== null && item.payment_delay_days !== undefined && Number(item.payment_delay_days) > 0"
+            size="x-small"
+            color="#E65100"
+            variant="tonal"
+            class="font-weight-bold fnm-currency-num"
+          >
+            <v-icon start size="11">mdi-calendar-clock-outline</v-icon>
+            {{ $t('delay_days_short', { days: item.payment_delay_days }) }}
+          </v-chip>
+          <span v-else class="text-caption text-medium-emphasis">-</span>
+        </template>
+
         <!-- Plafond Configuration Status -->
         <template v-slot:[`item.plafond`]="{ item }">
           <div v-if="item.enable_plafond" class="d-flex flex-column ga-1 py-1">
@@ -221,7 +308,7 @@
     </v-card-text>
 
     <!-- Edit/Add Dialog -->
-    <v-dialog v-model="dialog" max-width="680" persistent scrollable>
+    <v-dialog v-model="dialog" max-width="760" persistent scrollable>
       <v-card class="rounded-xl overflow-hidden param-dialog-card" elevation="24">
         <!-- Dialog Header -->
         <div class="param-dialog-header" style="background: linear-gradient(135deg, #E65100 0%, #F57C00 40%, #FFB74D 100%);">
@@ -407,7 +494,248 @@
 
             <v-divider class="my-4" color="#E65100" style="opacity: 0.2;"></v-divider>
 
-            <!-- Section 2: Plafond Configuration (Supplier Debt Limit) -->
+            <!-- Section 2: Banking / RIB Identity Statement -->
+            <div class="pa-4 rounded-xl border mb-4" style="background: rgba(230, 81, 0, 0.04); border-color: rgba(230, 81, 0, 0.2) !important;">
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <div class="d-flex align-center ga-2">
+                  <v-icon size="22" color="#E65100">mdi-bank-outline</v-icon>
+                  <div>
+                    <span class="text-subtitle-2 font-weight-bold text-supplier">{{ $t('banking_rib_statement') }}</span>
+                    <div class="text-caption text-medium-emphasis">{{ $t('banking_rib_statement_desc') }}</div>
+                  </div>
+                </div>
+                <v-chip
+                  size="x-small"
+                  :color="ribDigitCount === 24 ? 'success' : (form.rib ? '#E65100' : 'grey')"
+                  variant="tonal"
+                  class="font-weight-bold fnm-currency-num"
+                >
+                  <v-icon start size="12">{{ ribDigitCount === 24 ? 'mdi-check-decagram' : 'mdi-numeric' }}</v-icon>
+                  {{ form.rib ? `${ribDigitCount}/24 ${$t('digits')}` : $t('rib_24_digits_short') }}
+                </v-chip>
+              </div>
+
+              <v-row dense>
+                <!-- Bank Name Combobox -->
+                <v-col cols="12" sm="6">
+                  <v-combobox
+                    v-model="form.bank_name"
+                    :items="bankNameOptions"
+                    :label="$t('bank_name')"
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-bank-outline"
+                    :loading="bankNameStore.loading"
+                    hide-details="auto"
+                    class="mb-3"
+                  ></v-combobox>
+                </v-col>
+
+                <!-- Bank Agency -->
+                <v-col cols="12" sm="6">
+                  <v-text-field
+                    v-model="form.bank_agency"
+                    :label="$t('bank_agency')"
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-source-branch"
+                    hide-details="auto"
+                    class="mb-3"
+                  ></v-text-field>
+                </v-col>
+
+                <!-- Bank Account Holder -->
+                <v-col cols="12">
+                  <v-text-field
+                    v-model="form.bank_account_holder"
+                    :label="$t('bank_account_holder')"
+                    :placeholder="form.name || ''"
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-account-card-outline"
+                    hide-details="auto"
+                    class="mb-3"
+                  >
+                    <template v-if="!form.bank_account_holder && form.name" #append-inner>
+                      <v-tooltip :text="$t('use_partner_name')" location="top">
+                        <template #activator="{ props }">
+                          <v-btn
+                            v-bind="props"
+                            icon="mdi-account-arrow-left-outline"
+                            size="x-small"
+                            variant="text"
+                            color="#E65100"
+                            @click.stop="form.bank_account_holder = form.name"
+                          ></v-btn>
+                        </template>
+                      </v-tooltip>
+                    </template>
+                  </v-text-field>
+                </v-col>
+
+                <!-- RIB (24 digits hint + quick copy) -->
+                <v-col cols="12">
+                  <v-text-field
+                    v-model="form.rib"
+                    :label="$t('rib_label')"
+                    :hint="$t('rib_24_digits_hint')"
+                    persistent-hint
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-credit-card-outline"
+                    hide-details="auto"
+                    class="mb-3"
+                  >
+                    <template #append-inner>
+                      <div class="d-flex align-center ga-1">
+                        <v-chip
+                          v-if="form.rib"
+                          size="x-small"
+                          :color="ribDigitCount === 24 ? 'success' : '#E65100'"
+                          variant="tonal"
+                          class="font-weight-bold fnm-currency-num"
+                        >
+                          {{ ribDigitCount }}/24
+                        </v-chip>
+                        <v-tooltip v-if="form.rib" :text="$t('copy_rib')" location="top">
+                          <template #activator="{ props }">
+                            <v-btn
+                              v-bind="props"
+                              icon="mdi-content-copy"
+                              size="x-small"
+                              variant="text"
+                              color="#E65100"
+                              @click.stop="copyToClipboard(form.rib, $t('rib'))"
+                            ></v-btn>
+                          </template>
+                        </v-tooltip>
+                      </div>
+                    </template>
+                  </v-text-field>
+                </v-col>
+
+                <!-- IBAN -->
+                <v-col cols="12" sm="7">
+                  <v-text-field
+                    v-model="form.iban"
+                    :label="$t('iban')"
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-earth"
+                    hide-details="auto"
+                    class="mb-2"
+                  ></v-text-field>
+                </v-col>
+
+                <!-- SWIFT / BIC -->
+                <v-col cols="12" sm="5">
+                  <v-text-field
+                    v-model="form.swift_code"
+                    :label="$t('swift_code')"
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-bank-transfer"
+                    hide-details="auto"
+                    class="mb-2"
+                  ></v-text-field>
+                </v-col>
+              </v-row>
+            </div>
+
+            <!-- Section 3: Payment Delay / Conditions de règlement -->
+            <div class="pa-4 rounded-xl border mb-4" style="background: rgba(230, 81, 0, 0.04); border-color: rgba(230, 81, 0, 0.2) !important;">
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <div class="d-flex align-center ga-2">
+                  <v-icon size="22" color="#E65100">mdi-calendar-clock-outline</v-icon>
+                  <div>
+                    <span class="text-subtitle-2 font-weight-bold text-supplier">{{ $t('payment_delay_terms') }}</span>
+                    <div class="text-caption text-medium-emphasis">{{ $t('payment_delay_terms_desc') }}</div>
+                  </div>
+                </div>
+                <v-chip
+                  size="x-small"
+                  :color="parsedPaymentDelay === 0 ? 'success' : (parsedPaymentDelay !== null ? '#E65100' : 'grey')"
+                  variant="tonal"
+                  class="font-weight-bold fnm-currency-num"
+                >
+                  {{ parsedPaymentDelay === 0 ? $t('immediate') : (parsedPaymentDelay !== null ? $t('delay_days_short', { days: parsedPaymentDelay }) : $t('not_configured')) }}
+                </v-chip>
+              </div>
+
+              <v-row dense align="center">
+                <v-col cols="12" sm="5">
+                  <v-text-field
+                    v-model="form.payment_delay_days"
+                    :label="$t('payment_delay_days')"
+                    type="number"
+                    min="0"
+                    step="1"
+                    :suffix="$t('days_unit')"
+                    variant="outlined"
+                    density="compact"
+                    rounded
+                    clearable
+                    color="#E65100"
+                    prepend-inner-icon="mdi-clock-outline"
+                    :rules="paymentDelayRules"
+                    hide-details="auto"
+                    class="mb-2"
+                  ></v-text-field>
+                </v-col>
+                <v-col cols="12" sm="7">
+                  <div class="d-flex align-center flex-wrap ga-1 mb-2 pl-sm-2">
+                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('payment_delay_presets') }}:</span>
+                    <v-chip
+                      v-for="preset in paymentDelayPresets"
+                      :key="'sup-delay-' + preset"
+                      size="small"
+                      :color="parsedPaymentDelay === preset ? '#E65100' : '#E65100'"
+                      :variant="parsedPaymentDelay === preset ? 'flat' : 'tonal'"
+                      :class="['font-weight-bold cursor-pointer', { 'text-white': parsedPaymentDelay === preset }]"
+                      @click="toggleDelayPreset(preset)"
+                    >
+                      {{ preset === 0 ? $t('immediate_0d') : $t('delay_days_short', { days: preset }) }}
+                    </v-chip>
+                  </div>
+                </v-col>
+                <v-col cols="12">
+                  <v-alert
+                    density="compact"
+                    variant="tonal"
+                    color="#E65100"
+                    class="rounded-lg text-caption"
+                    icon="mdi-calendar-check-outline"
+                  >
+                    <span v-if="parsedPaymentDelay !== null">
+                      {{ $t('payment_delay_preview_configured', { days: parsedPaymentDelay, sample_date: previewDueDateSample }) }}
+                    </span>
+                    <span v-else>
+                      {{ $t('payment_delay_preview_none') }}
+                    </span>
+                  </v-alert>
+                </v-col>
+              </v-row>
+            </div>
+
+            <!-- Section 4: Plafond Configuration (Supplier Debt Limit) -->
             <div class="pa-4 rounded-xl border mb-2" style="background: rgba(230, 81, 0, 0.04); border-color: rgba(230, 81, 0, 0.2) !important;">
               <div class="d-flex align-center justify-space-between mb-3">
                 <div class="d-flex align-center ga-2">
@@ -592,6 +920,7 @@
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
 import { useSupplier } from '@/stores/Supplier';
+import { useBankName } from '@/stores/BankName';
 
 export default {
   name: 'SupplierManagement',
@@ -606,6 +935,7 @@ export default {
       deleteTarget: null,
       deleting: false,
       columnFilters: {},
+      paymentDelayPresets: [0, 15, 30, 45, 60, 90],
       form: {
         name: '',
         ice: '',
@@ -617,6 +947,13 @@ export default {
         website: '',
         description: '',
         active_status: true,
+        bank_name: '',
+        bank_agency: '',
+        bank_account_holder: '',
+        rib: '',
+        iban: '',
+        swift_code: '',
+        payment_delay_days: null,
         enable_plafond: false,
         plafond_amount: null,
         block_on_plafond: false,
@@ -631,11 +968,37 @@ export default {
   computed: {
     main() { return useMain(); },
     supplierStore() { return useSupplier(); },
+    bankNameStore() { return useBankName(); },
+    bankNameOptions() {
+      return (this.bankNameStore.list || []).map(b => b.name).filter(Boolean);
+    },
+    ribDigitCount() {
+      return String(this.form.rib || '').replace(/\s+/g, '').replace(/[^0-9]/g, '').length;
+    },
+    parsedPaymentDelay() {
+      const raw = this.form.payment_delay_days;
+      if (raw === null || raw === undefined || raw === '') return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+    },
+    previewDueDateSample() {
+      const days = this.parsedPaymentDelay ?? 0;
+      const d = new Date();
+      d.setDate(d.getDate() + days);
+      return this.main.formateDate(d);
+    },
+    paymentDelayRules() {
+      return [
+        v => (v === null || v === undefined || v === '') || (Number.isInteger(Number(v)) && Number(v) >= 0) || this.$t('must_be_non_negative'),
+      ];
+    },
     headers() {
       return [
         { title: this.$t('supplier'), key: 'name', align: 'start' },
         { title: this.$t('contact'), key: 'phone', align: 'start' },
         { title: this.$t('city'), key: 'city', align: 'start' },
+        { title: this.$t('bank_rib'), key: 'bank_rib', align: 'start', sortable: false },
+        { title: this.$t('payment_delay'), key: 'payment_delay_days', align: 'center' },
         { title: this.$t('debt_plafond'), key: 'plafond', align: 'center', sortable: false },
         { title: this.$t('status'), key: 'active_status', align: 'center' },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
@@ -663,6 +1026,10 @@ export default {
             val = item.active_status !== false ? this.$t('active') : this.$t('inactive');
           } else if (key === 'plafond') {
             val = item.enable_plafond ? (item.plafond_mode === 'yearly' ? this.$t('yearly') : this.$t('monthly')) : this.$t('disabled');
+          } else if (key === 'bank_rib') {
+            val = this.getBankFilterValue(item);
+          } else if (key === 'payment_delay_days') {
+            val = this.getPaymentDelayFilterValue(item);
           } else {
             val = String(item[key] || '');
           }
@@ -678,6 +1045,7 @@ export default {
   },
   mounted() {
     this.fetchItems();
+    this.bankNameStore.fetchAll();
     mitt.on('model-changed', this._onMC);
   },
   beforeUnmount() {
@@ -687,6 +1055,33 @@ export default {
   methods: {
     _onMC(d) {
       if (d.model === 'Supplier') this.fetchItems();
+      if (d.model === 'BankName') this.bankNameStore.fetchAll();
+    },
+    formatRib(val) {
+      const clean = String(val || '').replace(/\s+/g, '');
+      if (!clean) return '';
+      if (/^\d{24}$/.test(clean)) {
+        return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6, 22)} ${clean.slice(22, 24)}`;
+      }
+      return String(val).trim();
+    },
+    getBankFilterValue(item) {
+      if (!item.rib && !item.bank_name && !item.iban && !item.bank_agency) {
+        return this.$t('rib_missing');
+      }
+      return [item.bank_name, item.rib ? this.formatRib(item.rib) : item.iban].filter(Boolean).join(' • ') || item.bank_agency || '-';
+    },
+    getPaymentDelayFilterValue(item) {
+      if (item.payment_delay_days === 0 || item.payment_delay_days === '0') {
+        return this.$t('immediate');
+      }
+      if (item.payment_delay_days !== null && item.payment_delay_days !== undefined && Number(item.payment_delay_days) > 0) {
+        return this.$t('delay_days_short', { days: item.payment_delay_days });
+      }
+      return '-';
+    },
+    toggleDelayPreset(preset) {
+      this.form.payment_delay_days = this.parsedPaymentDelay === preset ? null : preset;
     },
     formatCurrency(val) {
       if (val === null || val === undefined || isNaN(val)) return '-';
@@ -700,6 +1095,10 @@ export default {
           v = item.active_status !== false ? this.$t('active') : this.$t('inactive');
         } else if (key === 'plafond') {
           v = item.enable_plafond ? (item.plafond_mode === 'yearly' ? this.$t('yearly') : this.$t('monthly')) : this.$t('disabled');
+        } else if (key === 'bank_rib') {
+          v = this.getBankFilterValue(item);
+        } else if (key === 'payment_delay_days') {
+          v = this.getPaymentDelayFilterValue(item);
         } else {
           v = item[key];
         }
@@ -749,6 +1148,13 @@ export default {
           website: item.website || '',
           description: item.description || '',
           active_status: item.active_status !== false,
+          bank_name: item.bank_name || '',
+          bank_agency: item.bank_agency || '',
+          bank_account_holder: item.bank_account_holder || '',
+          rib: item.rib || '',
+          iban: item.iban || '',
+          swift_code: item.swift_code || '',
+          payment_delay_days: item.payment_delay_days !== null && item.payment_delay_days !== undefined ? Number(item.payment_delay_days) : null,
           enable_plafond: !!item.enable_plafond,
           plafond_amount: item.plafond_amount !== null && item.plafond_amount !== undefined ? Number(item.plafond_amount) : null,
           block_on_plafond: !!item.block_on_plafond,
@@ -767,6 +1173,13 @@ export default {
           website: '',
           description: '',
           active_status: true,
+          bank_name: '',
+          bank_agency: '',
+          bank_account_holder: '',
+          rib: '',
+          iban: '',
+          swift_code: '',
+          payment_delay_days: null,
           enable_plafond: false,
           plafond_amount: null,
           block_on_plafond: false,
@@ -776,20 +1189,48 @@ export default {
       }
       this.dialog = true;
     },
+    buildSaveSummaryDetail() {
+      const bankStr = typeof this.form.bank_name === 'object' && this.form.bank_name !== null
+        ? (this.form.bank_name.value || this.form.bank_name.title || '')
+        : (this.form.bank_name || '');
+      const delayStr = this.parsedPaymentDelay === 0
+        ? this.$t('immediate')
+        : (this.parsedPaymentDelay !== null ? this.$t('delay_days_short', { days: this.parsedPaymentDelay }) : '');
+      return [this.form.name, bankStr, this.form.rib ? this.formatRib(this.form.rib) : '', delayStr]
+        .filter(Boolean)
+        .join(' • ');
+    },
     async save() {
       if (!this.form.name) return;
+      if (this.$refs.formRef) {
+        const { valid } = await this.$refs.formRef.validate();
+        if (!valid) return;
+      }
       if (this.form.enable_plafond && (!this.form.plafond_amount || Number(this.form.plafond_amount) <= 0)) {
         this.triggerSummarySnackbar(this.$t('validation_error'), this.$t('plafond_amount_required'), 'error');
         return;
       }
+      const bankNameStr = typeof this.form.bank_name === 'object' && this.form.bank_name !== null
+        ? String(this.form.bank_name.value || this.form.bank_name.title || '').trim()
+        : String(this.form.bank_name || '').trim();
+      const payload = {
+        ...this.form,
+        bank_name: bankNameStr || null,
+        bank_agency: String(this.form.bank_agency || '').trim() || null,
+        bank_account_holder: String(this.form.bank_account_holder || '').trim() || null,
+        rib: String(this.form.rib || '').trim() || null,
+        iban: String(this.form.iban || '').trim().toUpperCase() || null,
+        swift_code: String(this.form.swift_code || '').trim().toUpperCase() || null,
+        payment_delay_days: this.parsedPaymentDelay,
+      };
       this.saving = true;
       try {
         if (this.editing) {
-          await this.supplierStore.updateSupplier(this.editing.id, this.form);
-          this.triggerSummarySnackbar(this.$t('supplier_updated'), this.form.name, '#E65100');
+          await this.supplierStore.updateSupplier(this.editing.id, payload);
+          this.triggerSummarySnackbar(this.$t('supplier_updated'), this.buildSaveSummaryDetail(), '#E65100');
         } else {
-          await this.supplierStore.createSupplier(this.form);
-          this.triggerSummarySnackbar(this.$t('supplier_created'), this.form.name, '#E65100');
+          await this.supplierStore.createSupplier(payload);
+          this.triggerSummarySnackbar(this.$t('supplier_created'), this.buildSaveSummaryDetail(), '#E65100');
         }
         this.dialog = false;
         this.fetchItems();
@@ -824,13 +1265,14 @@ export default {
       this.deleteDialog = false;
       this.deleting = false;
     },
-    copyToClipboard(text) {
+    copyToClipboard(text, label = null) {
       if (!text) return;
+      const title = label ? `${this.$t('copy_reference')} (${label})` : this.$t('copy_reference');
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(String(text)).then(() => {
-          this.triggerSummarySnackbar(this.$t('copy_reference'), this.$t('copy_success'), '#E65100');
+          this.triggerSummarySnackbar(title, this.$t('copy_success'), '#E65100');
         }).catch(() => {
-          this.triggerSummarySnackbar(this.$t('copy_reference'), String(text), '#E65100');
+          this.triggerSummarySnackbar(title, String(text), '#E65100');
         });
       }
     },
@@ -912,5 +1354,7 @@ export default {
 .param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
 .param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
 .param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
+.rib-chip-text { letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
+.font-monospace { font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important; }
 </style>
 

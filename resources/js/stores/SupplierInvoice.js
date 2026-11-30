@@ -1,7 +1,17 @@
 import axios from "axios";
 import { defineStore } from "pinia";
+import moment from "moment";
 import i18n from '@/plugins/i18n';
 import { useMain } from "./Main";
+
+function resolveEffectiveDueDate(dateVal, explicitDueDate, delayDays) {
+    if (explicitDueDate) return String(explicitDueDate).slice(0, 10);
+    if (!dateVal || delayDays === null || delayDays === undefined || delayDays === '') return null;
+    const n = Number(delayDays);
+    if (!Number.isFinite(n) || n < 0) return null;
+    const m = moment(String(dateVal).slice(0, 10), 'YYYY-MM-DD', true);
+    return m.isValid() ? m.add(Math.floor(n), 'days').format('YYYY-MM-DD') : null;
+}
 
 export const useSupplierInvoice = defineStore("supplierInvoice", {
     state: () => {
@@ -139,7 +149,8 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                 let res = await axios.get(this.api_url + '/supplier-invoices-by-ids', {
                     params: { ids }
                 });
-                let data = this.formatedSupplierInvoiceData(res.data.supplier_invoices);
+                let data = this.formatedSupplierInvoiceData(res.data.supplier_invoices || []);
+                this.items = data;
                 // Initialize headers if not set yet
                 if (!this._headers.length) this.initHeaders();
                 return data;
@@ -245,31 +256,67 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                 });
 
                 // =======================================================
-                //  Supplier names & addresses
+                //  Supplier names, addresses & banking / settlement metadata
                 // =======================================================
                 const supplierSet = new Set();
                 (supplier_invoice.charges || []).forEach(c => {
+                    if (c.supplier?.name) supplierSet.add(c.supplier.name);
                     (c.suppliers || []).forEach(s => supplierSet.add(s.name));
                 });
                 (supplier_invoice.productions || []).forEach(p => {
+                    if (p.supplier?.name) supplierSet.add(p.supplier.name);
                     (p.suppliers || []).forEach(s => supplierSet.add(s.name));
                 });
 
                 const addressSet = new Set();
                 (supplier_invoice.charges || []).forEach(c => {
+                    if (c.supplier?.address) addressSet.add(c.supplier.address);
                     (c.suppliers || []).forEach(s => {
                         if (s.address) addressSet.add(s.address);
                     });
                 });
                 (supplier_invoice.productions || []).forEach(p => {
+                    if (p.supplier?.address) addressSet.add(p.supplier.address);
                     (p.suppliers || []).forEach(s => {
                         if (s.address) addressSet.add(s.address);
                     });
                 });
 
+                const resolvedSupplier = supplier_invoice.supplier
+                    || supplier_invoice.charges?.[0]?.supplier
+                    || supplier_invoice.productions?.[0]?.supplier
+                    || null;
+                const rawDelay = supplier_invoice.effective_payment_delay_days
+                    ?? supplier_invoice.payment_delay_days
+                    ?? resolvedSupplier?.payment_delay_days;
+                const effectiveDelayDays = rawDelay !== null && rawDelay !== undefined && rawDelay !== ''
+                    ? Number(rawDelay)
+                    : null;
+                const explicitDue = supplier_invoice.effective_due_date || supplier_invoice.due_date || null;
+                const effectiveDueDate = resolveEffectiveDueDate(supplier_invoice.date, explicitDue, effectiveDelayDays);
+                const effectiveTotalAmount = supplier_invoice.effective_total_amount !== undefined && supplier_invoice.effective_total_amount !== null
+                    ? Number(supplier_invoice.effective_total_amount)
+                    : Number(supplier_invoice.total_ttc ?? supplier_invoice.total_price ?? 0);
+
                 return {
                     id: supplier_invoice.id,
+                    supplier_id: supplier_invoice.supplier_id ?? resolvedSupplier?.id ?? null,
                     date: supplier_invoice.date,
+                    due_date: supplier_invoice.due_date ? String(supplier_invoice.due_date).slice(0, 10) : null,
+                    payment_delay_days: supplier_invoice.payment_delay_days ?? resolvedSupplier?.payment_delay_days ?? null,
+                    effective_payment_delay_days: effectiveDelayDays,
+                    effective_due_date: effectiveDueDate,
+                    effective_total_amount: effectiveTotalAmount,
+                    paid_amount: Number(supplier_invoice.paid_amount ?? 0),
+                    remaining_amount: supplier_invoice.remaining_amount !== undefined && supplier_invoice.remaining_amount !== null
+                        ? Number(supplier_invoice.remaining_amount)
+                        : null,
+                    settlement_status: supplier_invoice.settlement_status || null,
+                    days_overdue: Number(supplier_invoice.days_overdue ?? 0),
+                    days_until_due: supplier_invoice.days_until_due !== undefined && supplier_invoice.days_until_due !== null
+                        ? Number(supplier_invoice.days_until_due)
+                        : null,
+                    payment_orders_count: Number(supplier_invoice.payment_orders_count ?? 0),
                     // Both item arrays stored; SupplierInvoice.vue picks the right one
                     detail_items: [...detailChargeItems, ...detailProductionItems],
                     charge_items: [...chargeParentItems, ...productionParentItems],
@@ -286,10 +333,17 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                         ? Number(supplier_invoice.total_ttc)
                         : null,
                     tracking_numbers: (supplier_invoice.tracking_numbers || []).toString(),
-                    address: supplier_invoice.supplier?.address || [...addressSet],
-                    supplier: supplier_invoice.supplier,
-                    supplier_name: supplier_invoice.supplier?.name || [...supplierSet].join(', '),
-                    supplier_ids: supplier_invoice.supplier?.name || [...supplierSet].join(', '),
+                    address: resolvedSupplier?.address || [...addressSet],
+                    supplier: resolvedSupplier,
+                    bank_name: resolvedSupplier?.bank_name || '',
+                    bank_agency: resolvedSupplier?.bank_agency || '',
+                    bank_account_holder: resolvedSupplier?.bank_account_holder || '',
+                    rib: resolvedSupplier?.rib || '',
+                    iban: resolvedSupplier?.iban || '',
+                    swift_code: resolvedSupplier?.swift_code || '',
+                    supplier_payment_delay_days: resolvedSupplier?.payment_delay_days ?? null,
+                    supplier_name: resolvedSupplier?.name || [...supplierSet].join(', '),
+                    supplier_ids: resolvedSupplier?.name || [...supplierSet].join(', '),
                 };
             });
         },

@@ -45,60 +45,100 @@
             <!-- TITLE / META GRID -->
             <div class="title-wrap">
                 <div class="meta-grid-card">
-                    <!-- Left: Supplier / Partner Information -->
-                    <div class="meta-entity-section">
-                        <div class="meta-header-row">
-                            <span class="meta-role-pill" :style="{ backgroundColor: invoicePrimaryColor + '18', color: invoicePrimaryColor }">
-                                <v-icon size="11" class="mr-1">mdi-truck-delivery-outline</v-icon>
-                                {{ $t('supplier') }}
-                            </span>
-                            <span class="meta-entity-name" :title="supplierDisplayName">
-                                {{ supplierDisplayName }}
-                            </span>
+                    <div class="meta-grid-main">
+                        <!-- Left: Supplier / Partner Information -->
+                        <div class="meta-entity-section">
+                            <div class="meta-header-row">
+                                <span class="meta-role-pill" :style="{ backgroundColor: invoicePrimaryColor + '18', color: invoicePrimaryColor }">
+                                    <v-icon size="11" class="mr-1">mdi-truck-delivery-outline</v-icon>
+                                    {{ $t('supplier') }}
+                                </span>
+                                <span class="meta-entity-name" :title="supplierDisplayName">
+                                    {{ supplierDisplayName }}
+                                </span>
+                            </div>
+
+                            <div class="meta-detail-row" v-if="supplierAddressFormatted">
+                                <v-icon size="12" class="meta-detail-icon">mdi-map-marker-outline</v-icon>
+                                <span class="meta-detail-text">{{ supplierAddressFormatted }}</span>
+                            </div>
+
+                            <div class="meta-subdetail-row">
+                                <span v-if="supplier_invoice_detail.ice" class="meta-tag-item">
+                                    <strong class="meta-tag-key">ICE:</strong> {{ supplier_invoice_detail.ice }}
+                                </span>
+                                <span v-if="supplier_invoice_detail.ice && supplier_invoice_detail.phone" class="meta-dot-divider">•</span>
+                                <span v-if="supplier_invoice_detail.phone" class="meta-tag-item">
+                                    <v-icon size="11" class="meta-mini-icon">mdi-phone-outline</v-icon> {{ supplier_invoice_detail.phone }}
+                                </span>
+                                <span v-if="companyNameFormatted" class="meta-counterparty-box">
+                                    <span class="meta-counterparty-label">{{ $t('billed_to') }}:</span>
+                                    <span class="meta-counterparty-value">{{ companyNameFormatted }}</span>
+                                </span>
+                            </div>
                         </div>
 
-                        <div class="meta-detail-row" v-if="supplierAddressFormatted">
-                            <v-icon size="12" class="meta-detail-icon">mdi-map-marker-outline</v-icon>
-                            <span class="meta-detail-text">{{ supplierAddressFormatted }}</span>
-                        </div>
+                        <!-- Right: Invoice Tracking, Date, Due Date, and QR / Seal -->
+                        <div class="meta-ref-section">
+                            <div class="meta-ref-stack">
+                                <div class="meta-ref-pill" :style="{ backgroundColor: invoiceSecondaryColor }">
+                                    <div class="meta-ref-pill-left">
+                                        <span class="meta-ref-label">{{ $t('invoice_n°') }}</span>
+                                        <strong class="meta-ref-value">{{ supplier_invoice_detail.tracking_numbers }}</strong>
+                                    </div>
+                                    <div class="meta-ref-pill-divider"></div>
+                                    <div class="meta-ref-pill-right">
+                                        <v-icon size="13" color="#ffffff" class="mr-1">mdi-calendar-month-outline</v-icon>
+                                        <span class="meta-ref-date">{{ main.formateDate(supplier_invoice_detail.date) }}</span>
+                                    </div>
+                                </div>
+                                <div v-if="formattedDueDate || paymentTermsLabel" class="meta-due-pill" :style="{ borderColor: invoicePrimaryColor + '35' }">
+                                    <v-icon size="11" :color="invoicePrimaryColor">mdi-calendar-clock-outline</v-icon>
+                                    <span v-if="formattedDueDate">
+                                        {{ $t('due_date') }}: <strong>{{ formattedDueDate }}</strong>
+                                    </span>
+                                    <span v-if="formattedDueDate && paymentTermsLabel" class="meta-dot-divider">•</span>
+                                    <span v-if="paymentTermsLabel" class="meta-terms-badge" :style="{ color: invoicePrimaryColor }">
+                                        {{ paymentTermsLabel }}
+                                    </span>
+                                </div>
+                            </div>
 
-                        <div class="meta-subdetail-row">
-                            <span v-if="supplier_invoice_detail.ice" class="meta-tag-item">
-                                <strong class="meta-tag-key">ICE:</strong> {{ supplier_invoice_detail.ice }}
-                            </span>
-                            <span v-if="supplier_invoice_detail.ice && supplier_invoice_detail.phone" class="meta-dot-divider">•</span>
-                            <span v-if="supplier_invoice_detail.phone" class="meta-tag-item">
-                                <v-icon size="11" class="meta-mini-icon">mdi-phone-outline</v-icon> {{ supplier_invoice_detail.phone }}
-                            </span>
-                            <span v-if="companyNameFormatted" class="meta-counterparty-box">
-                                <span class="meta-counterparty-label">{{ $t('billed_to') }}:</span>
-                                <span class="meta-counterparty-value">{{ companyNameFormatted }}</span>
-                            </span>
+                            <!-- Clean QR code frame or official security badge -->
+                            <div class="meta-qr-container" v-if="supplierInvoice.allow_qr_code">
+                                <div class="meta-qr-frame" v-html="qr_code_generate"></div>
+                            </div>
+                            <div class="meta-official-seal" v-else :style="{ borderColor: invoicePrimaryColor + '35' }">
+                                <v-icon size="14" :color="invoicePrimaryColor" class="mr-1">mdi-shield-check-outline</v-icon>
+                                <span class="meta-seal-text" :style="{ color: invoicePrimaryColor }">{{ $t('official_document') }}</span>
+                            </div>
                         </div>
                     </div>
 
-                    <!-- Right: Invoice Tracking, Date, and QR / Seal -->
-                    <div class="meta-ref-section">
-                        <div class="meta-ref-pill" :style="{ backgroundColor: invoiceSecondaryColor }">
-                            <div class="meta-ref-pill-left">
-                                <span class="meta-ref-label">{{ $t('invoice_n°') }}</span>
-                                <strong class="meta-ref-value">{{ supplier_invoice_detail.tracking_numbers }}</strong>
-                            </div>
-                            <div class="meta-ref-pill-divider"></div>
-                            <div class="meta-ref-pill-right">
-                                <v-icon size="13" color="#ffffff" class="mr-1">mdi-calendar-month-outline</v-icon>
-                                <span class="meta-ref-date">{{ main.formateDate(supplier_invoice_detail.date) }}</span>
-                            </div>
-                        </div>
-
-                        <!-- Clean QR code frame or official security badge -->
-                        <div class="meta-qr-container" v-if="supplierInvoice.allow_qr_code">
-                            <div class="meta-qr-frame" v-html="qr_code_generate"></div>
-                        </div>
-                        <div class="meta-official-seal" v-else :style="{ borderColor: invoicePrimaryColor + '35' }">
-                            <v-icon size="14" :color="invoicePrimaryColor" class="mr-1">mdi-shield-check-outline</v-icon>
-                            <span class="meta-seal-text" :style="{ color: invoicePrimaryColor }">{{ $t('official_document') }}</span>
-                        </div>
+                    <!-- Slim Supplier Bank Identity Statement (RIB / Bank / Agency / Holder / IBAN / SWIFT) -->
+                    <div v-if="hasSupplierBankInfo" class="meta-bank-strip" :style="{ borderTopColor: invoicePrimaryColor + '28' }">
+                        <span class="meta-bank-pill" :style="{ backgroundColor: invoicePrimaryColor + '12', color: invoicePrimaryColor }">
+                            <v-icon size="10" class="mr-1">mdi-bank-outline</v-icon>
+                            {{ $t('supplier_bank_rib') }}
+                        </span>
+                        <span v-if="supplier_invoice_detail.bank_name" class="meta-bank-item">
+                            <strong>{{ $t('bank') }}:</strong> {{ supplier_invoice_detail.bank_name }}
+                        </span>
+                        <span v-if="supplier_invoice_detail.bank_agency" class="meta-bank-item">
+                            <strong>{{ $t('agency') }}:</strong> {{ supplier_invoice_detail.bank_agency }}
+                        </span>
+                        <span v-if="supplier_invoice_detail.bank_account_holder" class="meta-bank-item">
+                            <strong>{{ $t('account_holder') }}:</strong> {{ supplier_invoice_detail.bank_account_holder }}
+                        </span>
+                        <span v-if="supplier_invoice_detail.rib" class="meta-bank-item meta-bank-rib">
+                            <strong>RIB:</strong> {{ formatRib(supplier_invoice_detail.rib) }}
+                        </span>
+                        <span v-if="supplier_invoice_detail.iban" class="meta-bank-item meta-bank-rib">
+                            <strong>IBAN:</strong> {{ supplier_invoice_detail.iban }}
+                        </span>
+                        <span v-if="supplier_invoice_detail.swift_code" class="meta-bank-item">
+                            <strong>SWIFT:</strong> {{ supplier_invoice_detail.swift_code }}
+                        </span>
                     </div>
                 </div>
             </div>
@@ -442,6 +482,23 @@
             companyNameFormatted: function () {
                 return this.company_settings?.settings?.company_name || '';
             },
+            hasSupplierBankInfo: function () {
+                const d = this.supplier_invoice_detail || {};
+                return Boolean(d.rib || d.bank_name || d.bank_agency || d.bank_account_holder || d.iban || d.swift_code);
+            },
+            formattedDueDate: function () {
+                const raw = this.supplier_invoice_detail?.effective_due_date || this.supplier_invoice_detail?.due_date;
+                if (!raw) return '';
+                return this.main.formateDate(raw);
+            },
+            paymentTermsLabel: function () {
+                const days = this.supplier_invoice_detail?.effective_payment_delay_days ?? this.supplier_invoice_detail?.payment_delay_days;
+                if (days === null || days === undefined || days === '') return '';
+                const n = Number(days);
+                if (!Number.isFinite(n)) return '';
+                if (n === 0) return this.$t('immediate');
+                return this.$t('payment_terms_net_days', { days: n });
+            },
             companyBackgroundWatermark: function () {
                 const cs = this.company_settings?.settings || {};
                 if (cs.logo_invoice_body_url) return cs.logo_invoice_body_url;
@@ -682,6 +739,14 @@
             },
 
             // utility
+            formatRib(val) {
+                const clean = String(val || '').replace(/\s+/g, '');
+                if (!clean) return '';
+                if (/^\d{24}$/.test(clean)) {
+                    return `${clean.slice(0, 3)} ${clean.slice(3, 6)} ${clean.slice(6, 22)} ${clean.slice(22, 24)}`;
+                }
+                return String(val).trim();
+            },
             resetColumnOrder() {
                 this.columnOrder = (this.supplierInvoice.getHeaders || []).filter(h => h.visible !== false).map(h => h.key);
             }
@@ -692,7 +757,7 @@
 
 <style scoped >
     .invoice-middle-body {
-        padding: 12px 18px;
+        padding: 9px 18px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -713,7 +778,7 @@
 
     .title-wrap {
         width: 100%;
-        margin-bottom: 10px;
+        margin-bottom: 7px;
         position: relative;
         box-sizing: border-box;
         flex-shrink: 0;
@@ -805,16 +870,86 @@
 
     .meta-grid-card {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        padding: 8px 14px;
+        flex-direction: column;
+        gap: 5px;
+        padding: 6px 12px;
         background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
         border: 1px solid #e2e8f0;
         border-left: 5px solid var(--invoice-primary-color, #01579B);
         border-radius: 8px;
         box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
         box-sizing: border-box;
+    }
+
+    .meta-grid-main {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        width: 100%;
+    }
+
+    .meta-ref-stack {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 3px;
+    }
+
+    .meta-due-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 7px;
+        border-radius: 4px;
+        border: 1px solid;
+        background: #f8fafc;
+        color: #1e293b;
+        font-size: 9px;
+        line-height: 1.25;
+        white-space: nowrap;
+    }
+
+    .meta-terms-badge {
+        font-weight: 700;
+    }
+
+    .meta-bank-strip {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        padding-top: 4px;
+        border-top: 1px dashed;
+        font-size: 9px;
+        color: #334155;
+        line-height: 1.25;
+    }
+
+    .meta-bank-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-size: 8.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        flex-shrink: 0;
+    }
+
+    .meta-bank-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        color: #334155;
+    }
+
+    .meta-bank-rib {
+        font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
+        font-weight: 700;
+        color: #0f172a;
+        font-variant-numeric: tabular-nums;
     }
 
     .meta-entity-section {
@@ -1125,13 +1260,13 @@ table.invoice-table tbody tr.invoice-data-row:hover td {
 table.invoice-table tbody td {
     border-bottom: 1px solid #e2e8f0;
     vertical-align: middle;
-    height: 21px;
+    height: 18px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: #334155;
     box-sizing: border-box;
-    line-height: 1.25;
+    line-height: 1.2;
 }
 
 .col-index {
@@ -1151,9 +1286,9 @@ table.invoice-table tbody td {
 /* Empty filler rows */
 table.invoice-table tbody tr.invoice-empty-row td {
     border-bottom: 1px solid #e2e8f0;
-    height: 21px;
+    height: 18px;
     box-sizing: border-box;
-    line-height: 1.25;
+    line-height: 1.2;
 }
 
 /* Summary Card matching Live Preview */
@@ -1274,5 +1409,31 @@ table.invoice-table tbody tr.invoice-empty-row td {
     justify-content: flex-end;
     margin-top: 4px;
     flex-shrink: 0;
+}
+
+@media print {
+    .invoice-wrap,
+    .invoice-wrap * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+    .invoice-wrap {
+        border: none !important;
+        box-shadow: none !important;
+        page-break-after: always;
+        break-after: page;
+    }
+    .invoice-wrap:last-child {
+        page-break-after: auto;
+        break-after: auto;
+    }
+    .meta-grid-card,
+    .meta-due-pill,
+    .meta-bank-strip,
+    .words-pill,
+    .totals-pill-ht,
+    .totals-pill-tva {
+        border-color: #cbd5e1 !important;
+    }
 }
 </style>

@@ -46,6 +46,15 @@ export default {
     moduleColor() { return '#00838F'; },
     datePickerColor() { return 'cyan'; },
     datePresetOptions() { return getDatePresetOptions(this.$t); },
+    overdueCount() {
+      return this.colFilteredItems.filter(i => i._settlement_status === 'overdue').length;
+    },
+    dueTodayCount() {
+      return this.colFilteredItems.filter(i => i._settlement_status === 'due_today').length;
+    },
+    totalRemainingAmount() {
+      return this.colFilteredItems.reduce((s, i) => s + Number(i._remaining_amount || 0), 0);
+    },
     selectedSet() { return new Set(this.selected); },
     selectAll: {
       get() {
@@ -70,6 +79,8 @@ export default {
       return [
         { title: '', key: 'expand', sortable: false, width: 40, fixed: true },
         { title: this.$t('date'), key: 'date', align: 'center' },
+        { title: this.$t('due_date'), key: '_due_date', align: 'center' },
+        { title: this.$t('settlement_status'), key: '_settlement_status', align: 'center' },
         { title: this.$t('client_invoice_number_short'), key: '_tracking_numbers', align: 'center' },
         { title: this.$t('invoice_type'), key: '_type_invoice', align: 'center' },
         { title: this.$t('clients'), key: '_clients', align: 'center' },
@@ -102,13 +113,53 @@ export default {
       return res;
     },
     mappedInvoices() {
+      const todayStr = this.today;
       return (this.invoices || []).map(inv => {
         const clientName = inv.client?.name || '-';
+        const dueDate = inv.effective_due_date || inv.due_date || null;
+        const effectiveTotal = Number(inv.effective_total_amount ?? inv.total_ttc ?? inv.total_price ?? 0);
+        const paidAmount = Number(inv.paid_amount ?? 0);
+        const remainingAmount = inv.remaining_amount !== undefined && inv.remaining_amount !== null
+          ? Number(inv.remaining_amount)
+          : Math.max(0, Number((effectiveTotal - paidAmount).toFixed(2)));
+
+        let settlementStatus = inv.settlement_status;
+        let daysOverdue = Number(inv.days_overdue ?? 0);
+        let daysUntilDue = Number(inv.days_until_due ?? 0);
+
+        if (!settlementStatus) {
+          if (effectiveTotal > 0 && remainingAmount <= 0.01) {
+            settlementStatus = 'settled';
+          } else if (paidAmount > 0 && remainingAmount > 0.01) {
+            settlementStatus = 'partial';
+          } else if (dueDate) {
+            const dStr = String(dueDate).slice(0, 10);
+            if (dStr < todayStr) {
+              settlementStatus = 'overdue';
+              daysOverdue = Math.max(1, Math.round((new Date(todayStr) - new Date(dStr)) / 86400000));
+            } else if (dStr === todayStr) {
+              settlementStatus = 'due_today';
+            } else {
+              settlementStatus = 'upcoming';
+              daysUntilDue = Math.max(1, Math.round((new Date(dStr) - new Date(todayStr)) / 86400000));
+            }
+          } else {
+            settlementStatus = 'no_delay';
+          }
+        }
+
         return {
           ...inv,
           _tracking_numbers: (inv.tracking_numbers || []).join(', ') || '-',
           _clients: clientName,
           _type_invoice: inv.type_invoice || 'local',
+          _due_date: dueDate ? String(dueDate).slice(0, 10) : null,
+          _settlement_status: settlementStatus,
+          _effective_total: effectiveTotal,
+          _paid_amount: paidAmount,
+          _remaining_amount: remainingAmount,
+          _days_overdue: daysOverdue,
+          _days_until_due: daysUntilDue,
         };
       });
     },
@@ -194,11 +245,18 @@ export default {
   activated() { this.fetchInvoices(); },
   beforeUnmount() { mitt.off('model-changed', this.onMC); },
   methods: {
-    onMC(d) { if (d && d.model === 'ClientInvoice') this.fetchInvoices(); },
+    onMC(d) {
+      if (d && (d.model === 'ClientInvoice' || d.model === 'ClientPayment')) {
+        this.fetchInvoices();
+      }
+    },
     onDatePresetChange(preset) {
       if (!preset) return;
       const range = getDatePresetRange(preset);
-      if (range && range.length === 2) {
+      if (range && range.start && range.end) {
+        this.dateRange = [range.start, range.end];
+        this.fetchInvoices();
+      } else if (Array.isArray(range) && range.length === 2) {
         this.dateRange = [range[0], range[1]];
         this.fetchInvoices();
       }
@@ -236,6 +294,8 @@ export default {
     cellText(key, item) {
       if (!item) return '-';
       if (key === 'date') return this.main.formateDate(item.date);
+      if (key === '_due_date') return item._due_date ? this.main.formateDate(item._due_date) : '-';
+      if (key === '_settlement_status') return this.$t(item._settlement_status || 'no_delay');
       const v = item[key];
       return v == null ? '-' : String(v);
     },
@@ -312,6 +372,34 @@ export default {
     viewSelected() {
       if (!this.selected.length) return;
       this.$router.push({ name: 'view_client_invoice', query: { ids: this.selected } });
+    },
+    settlementStatusColor(status) {
+      switch (status) {
+        case 'settled': return 'success';
+        case 'overdue': return 'error';
+        case 'due_today': return 'warning';
+        case 'partial': return '#F57C00';
+        case 'upcoming': return '#00838F';
+        default: return 'grey';
+      }
+    },
+    settlementStatusLabel(item) {
+      const s = item?._settlement_status || 'no_delay';
+      if (s === 'overdue' && item?._days_overdue > 0) {
+        return `${this.$t('overdue')} +${item._days_overdue}${this.$t('days_short')}`;
+      }
+      return this.$t(s);
+    },
+    toggleOverdueFilter() {
+      const target = this.$t('overdue');
+      const cur = this.colFilters._settlement_status || [];
+      if (cur.length === 1 && cur[0] === target) {
+        const next = { ...this.colFilters };
+        delete next._settlement_status;
+        this.colFilters = next;
+      } else {
+        this.colFilters = { ...this.colFilters, _settlement_status: [target] };
+      }
     },
     confirmDelete(id) { this.deleteId = id; this.deleteBulk = false; this.deleteDialog = true; },
     confirmBulkDelete() { this.deleteBulk = true; this.deleteDialog = true; },

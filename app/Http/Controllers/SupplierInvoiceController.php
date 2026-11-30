@@ -4,9 +4,12 @@ namespace App\Http\Controllers;
 
 use Carbon\Carbon;
 use App\Models\Charge;
+use App\Models\Notification;
 use App\Models\Production;
+use App\Models\Supplier;
 use Illuminate\Http\Request;
 use App\Models\SupplierInvoice;
+use App\Services\InvoiceSettlementService;
 use App\Services\MoroccanTaxService;
 use Illuminate\Support\Facades\DB;
 use App\Traits\BroadcastsModelChanges;
@@ -24,8 +27,7 @@ class SupplierInvoiceController extends Controller
         $date_start = request()->query('date_start');
         $date_end = request()->query('date_end');
 
-        $supplier_invoices = SupplierInvoice::whereBetween('date', [$date_start, $date_end])
-            ->with([
+        $query = SupplierInvoice::with([
                 'charges.supplier',
                 'charges.trucks',
                 'charges.chargeCategory',
@@ -38,8 +40,14 @@ class SupplierInvoiceController extends Controller
                 'productions.detailProductions.stockable',
                 'supplier',
             ])
-            ->orderBy('date', 'desc')
-            ->get();
+            ->orderBy('date', 'desc');
+
+        if ($date_start && $date_end) {
+            $query->whereBetween('date', [$date_start, $date_end]);
+        }
+
+        $supplier_invoices = $query->get();
+        app(InvoiceSettlementService::class)->enrichSupplierInvoices($supplier_invoices);
 
         return response()->json(['supplier_invoices' => $supplier_invoices], 200);
     }
@@ -60,6 +68,8 @@ class SupplierInvoiceController extends Controller
             'production_ids.*' => 'exists:productions,id',
             'tax_percentage' => 'nullable|numeric|min:0|max:100',
             'tva_rate' => 'nullable|numeric|min:0|max:100',
+            'due_date' => 'nullable|date',
+            'payment_delay_days' => 'nullable|integer|min:0|max:3650',
         ]);
 
         $charge_ids = $data['charge_ids'] ?? [];
@@ -100,8 +110,18 @@ class SupplierInvoiceController extends Controller
             $explicitRate !== null ? (float) $explicitRate : null
         );
 
+        $supplier = Supplier::find($data['supplier_id']);
+        $delayDays = array_key_exists('payment_delay_days', $data) && $data['payment_delay_days'] !== null
+            ? (int) $data['payment_delay_days']
+            : ($supplier && $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null);
+        $dueDate = !empty($data['due_date'])
+            ? Carbon::parse($data['due_date'])->toDateString()
+            : ($delayDays !== null ? Carbon::parse($data['date'])->addDays($delayDays)->toDateString() : null);
+
         $supplier_invoice = SupplierInvoice::create([
             'date' => $data['date'],
+            'due_date' => $dueDate,
+            'payment_delay_days' => $delayDays,
             'tracking_numbers' => $data['tracking_numbers'],
             'type_invoice' => $typeInvoice,
             'total_price' => $total_price,
@@ -115,6 +135,8 @@ class SupplierInvoiceController extends Controller
             'tva_amount' => $tax['tva_amount'],
             'subtotal_ht' => $tax['subtotal_ht'],
             'total_ttc' => $tax['total_ttc'],
+            'due_date' => $dueDate,
+            'payment_delay_days' => $delayDays,
         ])->save();
 
         // Link charges to this invoice
@@ -141,12 +163,14 @@ class SupplierInvoiceController extends Controller
             'charges.fishery',
             'charges.ship',
             'charges.origin',
-            'charges.detailCharges',
+            'charges.detailCharges.stockable',
             'productions.productionCategory',
             'productions.supplier',
-            'productions.detailProductions',
+            'productions.detailProductions.stockable',
             'supplier',
         ]);
+
+        app(InvoiceSettlementService::class)->enrichSupplierInvoice($supplier_invoice);
 
         $this->broadcastChange('SupplierInvoice', 'created', $supplier_invoice->id, $supplier_invoice->toArray());
 
@@ -166,6 +190,7 @@ class SupplierInvoiceController extends Controller
         $invoices = SupplierInvoice::whereIn('id', $ids)->get();
         $deleted_tracking_numbers = [];
 
+        $deletedIds = [];
         foreach ($invoices as $invoice) {
             // Unlink charges
             Charge::where('invoice_id', $invoice->id)->update(['invoice_id' => null]);
@@ -174,8 +199,16 @@ class SupplierInvoiceController extends Controller
 
             $deleted_tracking_numbers = array_merge($deleted_tracking_numbers, $invoice->tracking_numbers ?? []);
             $invoiceId = $invoice->id;
+            $deletedIds[] = $invoiceId;
             $invoice->delete();
             $this->broadcastChange('SupplierInvoice', 'deleted', $invoiceId);
+        }
+
+        if (!empty($deletedIds)) {
+            Notification::where('type', 'SupplierInvoiceDue')
+                ->whereIn('record_id', $deletedIds)
+                ->whereNull('read_at')
+                ->update(['read_at' => now()]);
         }
 
         return response()->json([
@@ -214,6 +247,8 @@ class SupplierInvoiceController extends Controller
                 'supplier',
             ])
             ->get();
+
+        app(InvoiceSettlementService::class)->enrichSupplierInvoices($supplier_invoices);
 
         return response()->json(['supplier_invoices' => $supplier_invoices], 200);
     }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ClientPayment;
 use App\Models\ClientInvoice;
 use App\Models\ClientFiscalYearClosing;
+use App\Services\InvoiceSettlementService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +56,7 @@ class ClientPaymentController extends Controller
         $payment = ClientPayment::create($data);
         $payment->load('clientInvoice', 'client');
 
+        app(InvoiceSettlementService::class)->resolveSettledNotifications();
         $this->broadcastChange('ClientPayment', 'created', $payment->id, $payment->toArray());
 
         return response()->json(['payment' => $payment], 201);
@@ -84,10 +86,12 @@ class ClientPaymentController extends Controller
             return response()->json(['message' => 'Fiscal year is closed. Cannot edit payments.'], 403);
         }
 
+        $oldData = $clientPayment->toArray();
         $clientPayment->update($data);
         $clientPayment->load('clientInvoice', 'client');
 
-        $this->broadcastChange('ClientPayment', 'updated', $clientPayment->id, $clientPayment->toArray());
+        app(InvoiceSettlementService::class)->resolveSettledNotifications();
+        $this->broadcastChange('ClientPayment', 'updated', $clientPayment->id, $clientPayment->toArray(), $oldData);
 
         return response()->json(['payment' => $clientPayment]);
     }
@@ -112,6 +116,8 @@ class ClientPaymentController extends Controller
         }
 
         ClientPayment::whereIn('id', $ids)->delete();
+
+        app(InvoiceSettlementService::class)->resolveSettledNotifications();
 
         foreach ($ids as $id) {
             $this->broadcastChange('ClientPayment', 'deleted', (int) $id);

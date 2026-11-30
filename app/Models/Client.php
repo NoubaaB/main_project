@@ -19,6 +19,7 @@ class Client extends Model
         'block_on_plafond' => 'boolean',
         'active_status' => 'boolean',
         'plafond_amount' => 'float',
+        'payment_delay_days' => 'integer',
     ];
 
     public function shippings(): HasMany

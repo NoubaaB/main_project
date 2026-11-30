@@ -199,19 +199,115 @@
         <!-- Section: Contact -->
         <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center"><v-icon size="18" color="#546E7A" class="mr-1">mdi-phone</v-icon>{{ $t('contact_info') }}</div>
         <v-row dense>
-          <v-col cols="12" md="3"><v-text-field v-model="form.phone_number" :label="$t('phone_number')" prepend-inner-icon="mdi-phone" density="compact" variant="outlined" rounded="lg" color="#546E7A" hide-details></v-text-field></v-col>
-          <v-col cols="12" md="3"><v-text-field v-model="form.fax_number" :label="$t('fax_number')" prepend-inner-icon="mdi-fax" density="compact" variant="outlined" rounded="lg" color="#546E7A" hide-details></v-text-field></v-col>
-          <v-col cols="12" md="3"><v-text-field v-model="form.email" :label="$t('email')" type="email" prepend-inner-icon="mdi-email-outline" density="compact" variant="outlined" rounded="lg" color="#546E7A" hide-details></v-text-field></v-col>
-          <v-col cols="12" md="3"><v-text-field v-model="form.swift_code" :label="$t('swift_code')" prepend-inner-icon="mdi-bank-transfer" density="compact" variant="outlined" rounded="lg" color="#546E7A" hide-details></v-text-field></v-col>
+          <v-col cols="12" md="4"><v-text-field v-model="form.phone_number" :label="$t('phone_number')" prepend-inner-icon="mdi-phone" density="compact" variant="outlined" rounded clearable color="#546E7A" hide-details="auto" class="mb-2"></v-text-field></v-col>
+          <v-col cols="12" md="4"><v-text-field v-model="form.fax_number" :label="$t('fax_number')" prepend-inner-icon="mdi-fax" density="compact" variant="outlined" rounded clearable color="#546E7A" hide-details="auto" class="mb-2"></v-text-field></v-col>
+          <v-col cols="12" md="4"><v-text-field v-model="form.email" :label="$t('email')" type="email" prepend-inner-icon="mdi-email-outline" density="compact" variant="outlined" rounded clearable color="#546E7A" hide-details="auto" class="mb-2"></v-text-field></v-col>
         </v-row>
 
         <v-divider class="my-4"></v-divider>
 
         <!-- Section: Banking -->
-        <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center"><v-icon size="18" color="#546E7A" class="mr-1">mdi-bank</v-icon>{{ $t('banking_info') }}</div>
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+          <div class="text-subtitle-2 font-weight-bold d-flex align-center">
+            <v-icon size="18" color="#546E7A" class="mr-1">mdi-bank</v-icon>
+            {{ $t('banking_info') }}
+          </div>
+          <v-chip
+            size="x-small"
+            :color="ribDigitCount === 24 ? 'success' : (form.bank_account_number ? '#546E7A' : 'grey')"
+            variant="tonal"
+            class="font-weight-bold"
+          >
+            <v-icon start size="12">{{ ribDigitCount === 24 ? 'mdi-check-decagram' : 'mdi-credit-card-outline' }}</v-icon>
+            {{ form.bank_account_number ? `${ribDigitCount}/24 ${$t('digits')}` : $t('rib_24_digits_short') }}
+          </v-chip>
+        </div>
         <v-row dense>
-          <v-col cols="12" md="6"><v-text-field v-model="form.bank_name" :label="$t('bank_name')" prepend-inner-icon="mdi-bank" density="compact" variant="outlined" rounded="lg" color="#546E7A" hide-details></v-text-field></v-col>
-          <v-col cols="12" md="6"><v-text-field v-model="form.bank_account_number" :label="$t('bank_account_number')" prepend-inner-icon="mdi-credit-card-outline" density="compact" variant="outlined" rounded="lg" color="#546E7A" hide-details></v-text-field></v-col>
+          <v-col cols="12" md="6">
+            <v-combobox
+              v-model="form.bank_name"
+              :items="bankNameOptions"
+              :label="$t('bank_name')"
+              prepend-inner-icon="mdi-bank"
+              density="compact"
+              variant="outlined"
+              rounded
+              clearable
+              color="#546E7A"
+              :loading="bankNameStore.loading"
+              hide-details="auto"
+              class="mb-2"
+            ></v-combobox>
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="form.bank_agency"
+              :label="$t('bank_agency')"
+              prepend-inner-icon="mdi-source-branch"
+              density="compact"
+              variant="outlined"
+              rounded
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="form.bank_account_number"
+              :label="$t('bank_account_number_rib')"
+              :hint="$t('rib_24_digits_hint')"
+              persistent-hint
+              prepend-inner-icon="mdi-credit-card-outline"
+              density="compact"
+              variant="outlined"
+              rounded
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            >
+              <template v-if="form.bank_account_number" #append-inner>
+                <v-chip
+                  size="x-small"
+                  :color="ribDigitCount === 24 ? 'success' : '#546E7A'"
+                  variant="tonal"
+                  class="font-weight-bold mr-1"
+                >
+                  {{ ribDigitCount }}/24
+                </v-chip>
+              </template>
+            </v-text-field>
+          </v-col>
+          <v-col cols="12" md="3">
+            <v-text-field
+              v-model="form.iban"
+              :label="$t('iban')"
+              prepend-inner-icon="mdi-earth"
+              density="compact"
+              variant="outlined"
+              rounded
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" md="3">
+            <v-text-field
+              v-model="form.swift_code"
+              :label="$t('swift_code')"
+              prepend-inner-icon="mdi-bank-transfer"
+              density="compact"
+              variant="outlined"
+              rounded
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
         </v-row>
 
         <v-divider class="my-4"></v-divider>
@@ -458,6 +554,7 @@
 <script>
 import axios from 'axios';
 import { useCompanySettings, buildFiscalContext } from '@/stores/CompanySettings';
+import { useBankName } from '@/stores/BankName';
 
 export default {
   name: 'CompanySettingsPage',
@@ -477,7 +574,9 @@ export default {
         fax_number: '',
         email: '',
         bank_name: '',
+        bank_agency: '',
         bank_account_number: '',
+        iban: '',
         capital: '',
         ice: '',
         rc: '',
@@ -491,11 +590,18 @@ export default {
       snackTimer: null,
       genderOptions: [{ title: this.$t('male'), value: 'male' }, { title: this.$t('female'), value: 'female' }],
       csStore: useCompanySettings(),
+      bankNameStore: useBankName(),
       dragOver: { logo_invoice: false, logo_invoice_body: false, invoice_header_image: false },
       uploading: { logo_invoice: false, logo_invoice_body: false, invoice_header_image: false },
     };
   },
   computed: {
+    bankNameOptions() {
+      return (this.bankNameStore.list || []).map(b => b.name).filter(Boolean);
+    },
+    ribDigitCount() {
+      return String(this.form.bank_account_number || '').replace(/\s+/g, '').replace(/[^0-9]/g, '').length;
+    },
     normalizedMoroccanCities() {
       return (this.csStore.moroccanCities || [])
         .map(item => ({
@@ -531,7 +637,10 @@ export default {
       },
     },
   },
-  mounted() { this.loadFromStore(); },
+  mounted() {
+    this.loadFromStore();
+    this.bankNameStore.fetchAll();
+  },
   beforeUnmount() { if (this.snackTimer) clearInterval(this.snackTimer); },
   methods: {
     onCityChange(val) {
@@ -593,12 +702,17 @@ export default {
       this.snack.msg = '';
       this.snack.color = 'success';
       this.snack.icon = 'mdi-check-circle';
-      this.snack.details = [
+      const details = [
         { icon: 'mdi-city-variant-outline', label: this.$t('company_city'), value: fc.company_city, color: '#546E7A' },
         { icon: 'mdi-scale-balance', label: this.$t('tva_regime'), value: this.regimeDisplayLabel(fc.regime_mode), color: '#546E7A' },
         { icon: 'mdi-percent-outline', label: this.$t('tva_rate'), value: `${fc.default_tva_rate}%`, color: fc.applies_tva ? '#546E7A' : 'success', valueClass: fc.applies_tva ? '' : 'text-success' },
         { icon: 'mdi-shield-check-outline', label: this.$t('badge'), value: badgeText, color: fc.applies_tva ? '#546E7A' : 'success', valueClass: fc.applies_tva ? '' : 'text-success' },
       ];
+      const bankSummary = [this.form.bank_name, this.form.bank_agency, this.form.bank_account_number].filter(Boolean).join(' • ');
+      if (bankSummary) {
+        details.push({ icon: 'mdi-bank-outline', label: this.$t('banking_info'), value: bankSummary, color: '#546E7A' });
+      }
+      this.snack.details = details;
       this.startSnackbarCountdown(8000);
     },
     closeSnackbar() {
@@ -653,8 +767,16 @@ export default {
           ? (this.form.company_city.city || this.form.company_city.name || '')
           : String(this.form.company_city || '').trim();
         const originStr = String(this.form.company_origin || '').trim() || cityStr;
+        const bankNameStr = typeof this.form.bank_name === 'object' && this.form.bank_name !== null
+          ? String(this.form.bank_name.value || this.form.bank_name.title || '').trim()
+          : String(this.form.bank_name || '').trim();
         const payload = {
           ...this.form,
+          bank_name: bankNameStr,
+          bank_agency: String(this.form.bank_agency || '').trim(),
+          bank_account_number: String(this.form.bank_account_number || '').trim(),
+          iban: String(this.form.iban || '').trim().toUpperCase(),
+          swift_code: String(this.form.swift_code || '').trim().toUpperCase(),
           company_city: cityStr,
           company_origin: originStr,
           company_tva_regime: this.form.company_tva_regime || 'auto',

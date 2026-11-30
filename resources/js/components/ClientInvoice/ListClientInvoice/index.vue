@@ -25,6 +25,26 @@
         <span class="lc-kpi-val">{{ main.formatDisplayNumber(totalPrice) }}</span>
         <span class="lc-kpi-lbl">{{ main.currency }}</span>
       </div>
+      <div
+        v-if="overdueCount > 0"
+        class="lc-hero-kpi"
+        style="background: rgba(220, 38, 38, 0.72); cursor: pointer;"
+        :title="$t('filter_overdue_invoices')"
+        @click="toggleOverdueFilter"
+      >
+        <v-icon size="14" color="white" class="mr-1">mdi-alert-circle-outline</v-icon>
+        <span class="lc-kpi-val">{{ overdueCount }}</span>
+        <span class="lc-kpi-lbl">{{ $t('overdue') }}</span>
+      </div>
+      <div
+        v-if="dueTodayCount > 0"
+        class="lc-hero-kpi"
+        style="background: rgba(217, 119, 6, 0.72);"
+      >
+        <v-icon size="14" color="white" class="mr-1">mdi-clock-alert-outline</v-icon>
+        <span class="lc-kpi-val">{{ dueTodayCount }}</span>
+        <span class="lc-kpi-lbl">{{ $t('due_today') }}</span>
+      </div>
     </div>
     <div class="lc-hero-actions">
       <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices" :loading="loading">{{ $t('refresh') }}</v-btn>
@@ -160,6 +180,7 @@
             <div class="d-flex flex-column ga-1">
               <div class="d-flex align-center ga-1"><v-icon size="14" color="#00838F">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_weight') }}:</span><b style="color:#00838F" class="text-caption fnm-currency-num">{{ main.formatDisplayNumber(totalWeight) }} Kg</b></div>
               <div class="d-flex align-center ga-1"><v-icon size="14" color="deep-orange">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_price') }}:</span><b class="text-deep-orange text-caption fnm-currency-num">{{ main.formatDisplayNumber(totalPrice) }} {{ main.currency }}</b></div>
+              <div v-if="totalRemainingAmount > 0" class="d-flex align-center ga-1"><v-icon size="14" color="error">mdi-cash-clock</v-icon><span class="text-caption font-weight-bold">{{ $t('remaining_amount') }}:</span><b class="text-error text-caption fnm-currency-num">{{ main.formatDisplayNumber(totalRemainingAmount) }} {{ main.currency }}</b></div>
             </div>
           </template>
         </div>
@@ -201,6 +222,10 @@
         <div class="d-flex align-center flex-wrap ga-2">
           <v-chip size="small" variant="tonal" color="#00838F" class="font-weight-medium">
             {{ colFilteredItems.length }} / {{ invoices.length }} {{ $t('records') }}
+          </v-chip>
+          <v-chip v-if="totalRemainingAmount > 0" size="small" variant="tonal" color="#00838F" class="font-weight-bold fnm-currency-num">
+            <v-icon start size="13">mdi-cash-clock</v-icon>
+            {{ $t('remaining_amount') }}: {{ main.formatDisplayNumber(totalRemainingAmount) }} {{ main.currency }}
           </v-chip>
 
           <v-divider vertical class="mx-1 my-1" style="height: 22px;"></v-divider>
@@ -651,6 +676,22 @@
                   <td v-for="h in headers" :key="h.key" class="lc-td" :class="{'lc-col-pin': isPinned(h.key) || h.fixed, 'lc-td-actions': h.key === 'actions'}" :style="headerPinStyles[h.key]">
                     <template v-if="h.key==='expand'"><v-btn icon variant="text" size="24" @click="toggleExpand(item.id)"><v-icon size="16">{{ expanded[item.id]?'mdi-chevron-up':'mdi-chevron-down' }}</v-icon></v-btn></template>
                     <template v-else-if="h.key==='date'">{{ main.formateDate(item.date) }}</template>
+                    <template v-else-if="h.key==='_due_date'">
+                      <span v-if="item._due_date" class="fnm-currency-num" :class="item._settlement_status === 'overdue' ? 'text-error font-weight-bold' : (item._settlement_status === 'due_today' ? 'text-warning font-weight-bold' : '')">
+                        {{ main.formateDate(item._due_date) }}
+                      </span>
+                      <span v-else class="text-grey">-</span>
+                    </template>
+                    <template v-else-if="h.key==='_settlement_status'">
+                      <v-chip
+                        size="x-small"
+                        :color="settlementStatusColor(item._settlement_status)"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ settlementStatusLabel(item) }}
+                      </v-chip>
+                    </template>
                     <template v-else-if="h.key==='_tracking_numbers'"><div class="d-flex flex-wrap ga-1 justify-center"><v-chip v-for="tn in (item.tracking_numbers||[])" :key="tn" size="x-small" color="#00838F" variant="tonal" class="fnm-currency-num">{{ tn }}</v-chip><span v-if="!(item.tracking_numbers||[]).length" class="text-grey">-</span></div></template>
                     <template v-else-if="h.key==='_type_invoice'"><v-chip size="x-small" :color="item._type_invoice==='export'?'purple':'#00838F'" variant="tonal" class="font-weight-medium text-capitalize">{{ item._type_invoice }}</v-chip></template>
                     <template v-else-if="h.key==='_clients'">{{ item._clients }}</template>

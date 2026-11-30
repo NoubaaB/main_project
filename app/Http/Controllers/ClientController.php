@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Client;
+use App\Services\InvoiceSettlementService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -36,6 +37,13 @@ class ClientController extends Controller
             'name' => 'required|string|max:100|min:2|unique:clients,name',
             'phone' => 'nullable|string|max:20',
             'ice' => 'nullable|string|max:50',
+            'bank_name' => 'nullable|string|max:120',
+            'bank_agency' => 'nullable|string|max:120',
+            'bank_account_holder' => 'nullable|string|max:150',
+            'rib' => 'nullable|string|max:60',
+            'iban' => 'nullable|string|max:60',
+            'swift_code' => 'nullable|string|max:30',
+            'payment_delay_days' => 'nullable|integer|min:0|max:3650',
             'email' => 'nullable|email|max:50',
             'address' => 'nullable|string|max:100',
             'city' => 'nullable|string|max:50',
@@ -76,6 +84,13 @@ class ClientController extends Controller
             'name' => 'required|string|max:100|min:2|unique:clients,name,' . $client->id,
             'phone' => 'nullable|string|max:20',
             'ice' => 'nullable|string|max:50',
+            'bank_name' => 'nullable|string|max:120',
+            'bank_agency' => 'nullable|string|max:120',
+            'bank_account_holder' => 'nullable|string|max:150',
+            'rib' => 'nullable|string|max:60',
+            'iban' => 'nullable|string|max:60',
+            'swift_code' => 'nullable|string|max:30',
+            'payment_delay_days' => 'nullable|integer|min:0|max:3650',
             'email' => 'nullable|email|max:50',
             'address' => 'nullable|string|max:100',
             'city' => 'nullable|string|max:50',
@@ -91,8 +106,17 @@ class ClientController extends Controller
             'plafond_blocking_scope' => 'nullable|string|in:past_unpaid,current_month_only',
         ]);
 
+        $oldData = $client->toArray();
+        $oldDelay = $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null;
+
         $client->update($validated);
-        $this->broadcastChange('Client', 'updated', $client->id, $client->toArray());
+
+        $newDelay = $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null;
+        if (array_key_exists('payment_delay_days', $validated) && $oldDelay !== $newDelay) {
+            app(InvoiceSettlementService::class)->syncDueDatesForPartner('client', $client);
+        }
+
+        $this->broadcastChange('Client', 'updated', $client->id, $client->toArray(), $oldData);
 
         return response()->json(['client' => $client]);
     }

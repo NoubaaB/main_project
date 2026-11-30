@@ -41,6 +41,8 @@ class CompanySettingController extends Controller
         $request->validate([
             'company_tva_regime' => 'nullable|string|in:auto,exempt_zero,standard_tva',
             'company_tva_rate' => 'nullable|numeric|min:0|max:100',
+            'bank_agency' => 'nullable|string|max:120',
+            'iban' => 'nullable|string|max:60',
         ]);
 
         $allowed = [
@@ -48,7 +50,7 @@ class CompanySettingController extends Controller
             'company_city', 'company_origin', 'company_address', 'adress',
             'company_tva_regime', 'company_tva_rate',
             'swift_code', 'phone_number', 'tel', 'fax_number', 'fax', 'email',
-            'bank_name', 'name_bank', 'bank_account_number', 'num_compte', 'capital',
+            'bank_name', 'name_bank', 'bank_agency', 'bank_account_number', 'num_compte', 'iban', 'capital',
             'ice', 'rc', 'cnss', 'tva_number', 'tva', 'itp', 'name',
         ];
 
@@ -122,6 +124,11 @@ class CompanySettingController extends Controller
         }
         if (empty($settings['bank_account_number']) && !empty($settings['num_compte'])) {
             $settings['bank_account_number'] = $settings['num_compte'];
+        }
+        $settings['bank_agency'] = $settings['bank_agency'] ?? '';
+        $settings['iban'] = $settings['iban'] ?? '';
+        if (empty($settings['rib']) && !empty($settings['bank_account_number'])) {
+            $settings['rib'] = $settings['bank_account_number'];
         }
         if (empty($settings['tva_number']) && !empty($settings['tva'])) {
             $settings['tva_number'] = $settings['tva'];

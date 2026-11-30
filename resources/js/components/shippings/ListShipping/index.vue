@@ -1047,6 +1047,26 @@
                   {{ invForm.type_invoice === 'export' ? $t('export_zero_tva_note') : $t('ht_equals_net') }}
                 </v-chip>
               </template>
+              <v-chip
+                v-if="invClientDelayDays !== null"
+                size="x-small"
+                color="#00838F"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-calendar-clock</v-icon>
+                {{ $t('payment_terms') }}: {{ invClientDelayDays }} {{ $t('days_short') }} &bull; {{ $t('due_date') }}: {{ main.formateDate(invComputedDueDate) }}
+              </v-chip>
+              <v-chip
+                v-else
+                size="x-small"
+                color="grey"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="12">mdi-calendar-blank-outline</v-icon>
+                {{ $t('payment_terms') }}: {{ $t('no_delay') }}
+              </v-chip>
             </div>
             <div class="d-flex ga-2">
               <v-btn color="error" variant="outlined" rounded size="small" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
@@ -1551,6 +1571,11 @@
         <strong class="text-success">{{ summarySnackbar.subtotalHt }} {{ summarySnackbar.currency || main.currency }}</strong>
       </div>
       <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
+    </div>
+    <div v-if="summarySnackbar.dueDate">
+      <v-icon size="14" color="#00838F" class="mr-1">mdi-calendar-clock</v-icon>
+      <span class="text-medium-emphasis">{{ $t('due_date') }}:</span>
+      <strong style="color: #00838F;">{{ summarySnackbar.dueDate }}</strong>
     </div>
   </div>
   <template #actions>

@@ -58,11 +58,40 @@
         const totalTtc = rawTotalTtc !== undefined && rawTotalTtc !== null && rawTotalTtc !== ''
           ? Number(rawTotalTtc)
           : Number((subtotalHt + tvaAmount).toFixed(2));
+        const rawDelay = this.client_invoice_data.effective_payment_delay_days
+          ?? this.client_invoice_data.payment_delay_days
+          ?? inv.effective_payment_delay_days
+          ?? inv.payment_delay_days
+          ?? client.payment_delay_days;
+        const effectiveDelayDays = rawDelay !== null && rawDelay !== undefined && rawDelay !== ''
+          ? Number(rawDelay)
+          : null;
+        const effectiveDueDate = this.client_invoice_data.effective_due_date
+          || this.client_invoice_data.due_date
+          || inv.effective_due_date
+          || inv.due_date
+          || null;
 
         return {
           id: this.client_invoice_data.id,
+          client_id: this.client_invoice_data.client_id ?? client.id ?? inv.client_id ?? null,
+          client: client,
           invoice: this.client_invoice_data.invoice,
           date: this.client_invoice_data.date,
+          due_date: this.client_invoice_data.due_date || inv.due_date || null,
+          payment_delay_days: this.client_invoice_data.payment_delay_days ?? inv.payment_delay_days ?? client.payment_delay_days ?? null,
+          effective_due_date: effectiveDueDate,
+          effective_payment_delay_days: effectiveDelayDays,
+          paid_amount: Number(this.client_invoice_data.paid_amount ?? inv.paid_amount ?? 0),
+          remaining_amount: (this.client_invoice_data.remaining_amount ?? inv.remaining_amount) !== undefined && (this.client_invoice_data.remaining_amount ?? inv.remaining_amount) !== null
+            ? Number(this.client_invoice_data.remaining_amount ?? inv.remaining_amount)
+            : null,
+          settlement_status: this.client_invoice_data.settlement_status || inv.settlement_status || null,
+          days_overdue: Number(this.client_invoice_data.days_overdue ?? inv.days_overdue ?? 0),
+          days_until_due: (this.client_invoice_data.days_until_due ?? inv.days_until_due) !== undefined && (this.client_invoice_data.days_until_due ?? inv.days_until_due) !== null
+            ? Number(this.client_invoice_data.days_until_due ?? inv.days_until_due)
+            : null,
+          payment_orders_count: Number(this.client_invoice_data.payment_orders_count ?? 0),
           tracking_numbers: this.client_invoice_data.tracking_numbers ? this.client_invoice_data.tracking_numbers.toString() : '',
           client_name: client.name || this.client_invoice_data.client_name || '',
           address: fullAddress,
@@ -71,6 +100,12 @@
           ice: client.ice || '',
           phone: client.phone || '',
           email: client.email || '',
+          bank_name: client.bank_name || this.client_invoice_data.bank_name || '',
+          bank_agency: client.bank_agency || this.client_invoice_data.bank_agency || '',
+          bank_account_holder: client.bank_account_holder || this.client_invoice_data.bank_account_holder || '',
+          rib: client.rib || this.client_invoice_data.rib || '',
+          iban: client.iban || this.client_invoice_data.iban || '',
+          swift_code: client.swift_code || this.client_invoice_data.swift_code || '',
           total_price: this.client_invoice_data.total_price,
           total_weight: this.client_invoice_data.total_weight,
           // TVA / Fiscal fields

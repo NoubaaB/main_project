@@ -964,8 +964,37 @@
                   {{ invForm.type_invoice === 'export' ? $t('export_zero_tva_note') : $t('ht_equals_net') }}
                 </v-chip>
               </template>
+              <v-chip
+                v-if="invSupplierDelayDays !== null"
+                size="x-small"
+                color="#E65100"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-calendar-clock</v-icon>
+                {{ $t('payment_terms') }}: {{ invSupplierDelayDays }} {{ $t('days_short') }} &bull; {{ $t('due_date') }}: {{ main.formateDate(invComputedDueDate) }}
+              </v-chip>
+              <v-chip
+                v-else
+                size="x-small"
+                color="grey"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="12">mdi-calendar-blank-outline</v-icon>
+                {{ $t('payment_terms') }}: {{ $t('no_delay') }}
+              </v-chip>
             </div>
-            <div class="d-flex ga-2">
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-checkbox
+                v-if="canCreatePaymentOrder"
+                v-model="invForm.openPaymentOrderAfterSave"
+                :label="$t('create_payment_order_after_save')"
+                color="#E65100"
+                density="compact"
+                hide-details
+                class="mr-1"
+              />
               <v-btn color="error" variant="outlined" rounded size="small" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
               <v-btn color="#00897B" variant="flat" rounded size="small" class="text-white" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
             </div>
@@ -1450,6 +1479,8 @@
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Charge" :auditable-id="auditLogRecordId" module-color="#42A5F5" />
 <!-- Record Issue Dialog -->
 <RecordIssueDialog v-model="issueDialogOpen" record-type="Charge" :record-id="issueDialogRecordId" module-color="#42A5F5" @issue-changed="fetchCharges" />
+<!-- Payment Order Dialog (from newly created Supplier Invoice) -->
+<PaymentOrderDialog v-model="paymentOrderDialogOpen" :initial-invoices="paymentOrderInitialInvoices" @saved="fetchCharges" />
 
 <!-- Summary Snackbar (Rule 5) -->
 <v-snackbar
@@ -1510,6 +1541,24 @@
       </div>
       <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">{{ $t('ht_equals_net') }}</v-chip>
     </div>
+    <div v-if="summarySnackbar.dueDate">
+      <v-icon size="14" color="#E65100" class="mr-1">mdi-calendar-clock</v-icon>
+      <span class="text-medium-emphasis">{{ $t('due_date') }}:</span>
+      <strong style="color: #E65100;">{{ summarySnackbar.dueDate }}</strong>
+    </div>
+    <div v-if="summarySnackbar.createdSupplierInvoice && canCreatePaymentOrder" class="mt-2">
+      <v-btn
+        size="x-small"
+        color="#E65100"
+        variant="flat"
+        rounded
+        class="text-white font-weight-bold"
+        prepend-icon="mdi-bank-transfer-out"
+        @click="openPaymentOrderForCreatedInvoice(summarySnackbar.createdSupplierInvoice)"
+      >
+        {{ $t('create_payment_order') }}
+      </v-btn>
+    </div>
   </div>
   <template #actions>
     <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false" />
@@ -1527,11 +1576,12 @@ import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
+import PaymentOrderDialog from '@/components/SupplierInvoice/PaymentOrder/PaymentOrderDialog.vue';
 import { useAuth } from '@/stores/Auth';
 export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin],
-  components:{...script.components,AddCharge,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager},
+  components:{...script.components,AddCharge,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog},
   data(){return{...script.data.call(this),activeTab:0,qcDialogOpen:false,qcDialogCharge:null,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,chargeTabs:[{value:0,label:'list_charge',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('charges.create')?[{value:1,label:'add_charge',icon:'mdi-sticker-plus-outline'}]:[])]}},
   computed:{...script.computed,auth(){return useAuth()}},
   methods:{...script.methods,openQcDialog(item){this.qcDialogCharge=item;this.qcDialogOpen=true},onQcSaved(){this.fetchCharges()},onQcDeleted(){this.fetchCharges()},openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true}},

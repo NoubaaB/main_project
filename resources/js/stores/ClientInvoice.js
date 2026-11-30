@@ -1,7 +1,17 @@
 import axios from "axios";
 import { defineStore } from "pinia";
+import moment from "moment";
 import i18n from '@/plugins/i18n';
 import { useMain } from "./Main";
+
+function resolveEffectiveDueDate(dateVal, explicitDueDate, delayDays) {
+    if (explicitDueDate) return String(explicitDueDate).slice(0, 10);
+    if (!dateVal || delayDays === null || delayDays === undefined || delayDays === '') return null;
+    const n = Number(delayDays);
+    if (!Number.isFinite(n) || n < 0) return null;
+    const m = moment(String(dateVal).slice(0, 10), 'YYYY-MM-DD', true);
+    return m.isValid() ? m.add(Math.floor(n), 'days').format('YYYY-MM-DD') : null;
+}
 
 export const useClientInvoice = defineStore("clientInvoice", {
     state: () => {
@@ -117,6 +127,7 @@ export const useClientInvoice = defineStore("clientInvoice", {
                 const invoices = res.data.client_invoices || [];
                 this.use_export_layout = invoices.some(inv => inv.type_invoice === 'export');
                 let data = this.formatedClientInvoiceData(invoices);
+                this.items = data;
                 // Initialize headers if not set yet
                 if (!this._headers.length) this.initHeaders();
                 return data;
@@ -228,14 +239,45 @@ export const useClientInvoice = defineStore("clientInvoice", {
                 });
 
                 // =======================================================
-                //  Client names & addresses
+                //  Client names, addresses & banking / settlement metadata
                 // =======================================================
-                const clientName = client_invoice.client?.name || '';
-                const clientAddress = client_invoice.client?.address || '';
+                const resolvedClient = client_invoice.client
+                    || client_invoice.shippings?.[0]?.client
+                    || client_invoice.productions?.[0]?.client
+                    || null;
+                const clientName = resolvedClient?.name || '';
+                const clientAddress = resolvedClient?.address || '';
+                const rawDelay = client_invoice.effective_payment_delay_days
+                    ?? client_invoice.payment_delay_days
+                    ?? resolvedClient?.payment_delay_days;
+                const effectiveDelayDays = rawDelay !== null && rawDelay !== undefined && rawDelay !== ''
+                    ? Number(rawDelay)
+                    : null;
+                const explicitDue = client_invoice.effective_due_date || client_invoice.due_date || null;
+                const effectiveDueDate = resolveEffectiveDueDate(client_invoice.date, explicitDue, effectiveDelayDays);
+                const effectiveTotalAmount = client_invoice.effective_total_amount !== undefined && client_invoice.effective_total_amount !== null
+                    ? Number(client_invoice.effective_total_amount)
+                    : Number(client_invoice.total_ttc ?? client_invoice.total_price ?? 0);
 
                 return {
                     id: client_invoice.id,
+                    client_id: client_invoice.client_id ?? resolvedClient?.id ?? null,
                     date: client_invoice.date,
+                    due_date: client_invoice.due_date ? String(client_invoice.due_date).slice(0, 10) : null,
+                    payment_delay_days: client_invoice.payment_delay_days ?? resolvedClient?.payment_delay_days ?? null,
+                    effective_payment_delay_days: effectiveDelayDays,
+                    effective_due_date: effectiveDueDate,
+                    effective_total_amount: effectiveTotalAmount,
+                    paid_amount: Number(client_invoice.paid_amount ?? 0),
+                    remaining_amount: client_invoice.remaining_amount !== undefined && client_invoice.remaining_amount !== null
+                        ? Number(client_invoice.remaining_amount)
+                        : null,
+                    settlement_status: client_invoice.settlement_status || null,
+                    days_overdue: Number(client_invoice.days_overdue ?? 0),
+                    days_until_due: client_invoice.days_until_due !== undefined && client_invoice.days_until_due !== null
+                        ? Number(client_invoice.days_until_due)
+                        : null,
+                    payment_orders_count: Number(client_invoice.payment_orders_count ?? 0),
                     // Both item arrays stored; ClientInvoice.vue picks the right one
                     detail_items: [...detailShippingItems, ...detailProductionItems],
                     shipping_items: [...shippingParentItems, ...productionParentItems],
@@ -254,7 +296,14 @@ export const useClientInvoice = defineStore("clientInvoice", {
                     tracking_numbers: (client_invoice.tracking_numbers || []).toString(),
                     address: clientAddress ? [clientAddress] : [],
                     client_name: clientName,
-                    client: client_invoice.client,
+                    client: resolvedClient,
+                    bank_name: resolvedClient?.bank_name || '',
+                    bank_agency: resolvedClient?.bank_agency || '',
+                    bank_account_holder: resolvedClient?.bank_account_holder || '',
+                    rib: resolvedClient?.rib || '',
+                    iban: resolvedClient?.iban || '',
+                    swift_code: resolvedClient?.swift_code || '',
+                    client_payment_delay_days: resolvedClient?.payment_delay_days ?? null,
                     invoice: client_invoice.type_invoice == "export" ? client_invoice : null
                 };
             });

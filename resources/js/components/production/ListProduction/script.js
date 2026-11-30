@@ -1,7 +1,10 @@
 import { toRaw } from 'vue';
 import axios from 'axios';
 import { gqlGetProductions, gqlGetProductionAnalytics } from '@/services/appGraphql.js';
+import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
+import { useSupplier } from '@/stores/Supplier';
+import { useClient } from '@/stores/Client';
 import { useProductionCategory } from '@/stores/ProductionCategory';
 import { useFishFamily } from '@/stores/FishFamily';
 import { useFishType } from '@/stores/FishType';
@@ -41,8 +44,10 @@ export default {
         warehouses: []
       },
       workerAdvOptions: null,
-      invForm: { date: null, type_invoice: 'local', invoiceKind: 'supplier', trackingNumbers: [], trackingInput: '' },
+      invForm: { date: null, type_invoice: 'local', invoiceKind: 'supplier', trackingNumbers: [], trackingInput: '', openPaymentOrderAfterSave: false },
       invChecking: false,
+      paymentOrderDialogOpen: false,
+      paymentOrderInitialInvoices: [],
       deleteDialog: false, deleting: false, deleteId: null, deleteBulk: false,
       filterMenus: {},
       columnOrder: null, dragCol: null, dragOverCol: null,
@@ -60,7 +65,23 @@ export default {
       workerSecondaryPackagingStats: null,
       isWorkerFiltering: false,
       recalculatingPackaging: false,
-      summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
+      summarySnackbar: {
+        show: false,
+        title: '',
+        detail: '',
+        color: 'success',
+        isError: false,
+        tracking: '',
+        partnerLabel: '',
+        partner: '',
+        weight: '',
+        subtotalHt: '',
+        tvaRate: 0,
+        tvaAmount: '',
+        totalTtc: '',
+        dueDate: '',
+        createdSupplierInvoice: null,
+      },
       snackbarProgress: 100,
       snackbarTimer: null,
       secPackDisplayMode: (typeof localStorage !== 'undefined' && localStorage.getItem('jupiter_sec_pack_display_mode')) || 'price',
@@ -68,6 +89,12 @@ export default {
   },
   computed: {
     main() { return useMain() },
+    canCreatePaymentOrder() {
+      const auth = useAuth();
+      return auth.hasPermission('supplier_invoices.create') || auth.hasPermission('supplier_invoices.settlement');
+    },
+    supplierStore() { return useSupplier() },
+    clientStore() { return useClient() },
     currentLang() { return useMain().lang?.code || 'en' },
     currentCurrency() { return useMain().currency || 'Dh' },
     isDarkTheme() { return Boolean(useMain().is_dark) },
@@ -464,6 +491,29 @@ export default {
     selectedProductions() { return this.productions.filter(c => this.selectedSet.has(c.id)) },
     uninvoicedSelectedProductions() { return this.selectedProductions.filter(c => !c._is_invoiced) },
     invoiceSuppliers() { const s = new Set(); this.uninvoicedSelectedProductions.forEach(c => { if (c.supplier?.name) s.add(c.supplier.name); if (c.client?.name) s.add(c.client.name) }); return [...s] },
+    invPartnerObj() {
+      const first = this.uninvoicedSelectedProductions[0];
+      if (!first) return null;
+      if (this.invForm.invoiceKind === 'supplier') {
+        const sid = first.supplier_id;
+        return (this.supplierStore.list || []).find(s => Number(s.id) === Number(sid)) || first.supplier || null;
+      }
+      const cid = first.client_id;
+      return (this.clientStore.list || []).find(c => Number(c.id) === Number(cid)) || first.client || null;
+    },
+    invPartnerDelayDays() {
+      const val = this.invPartnerObj?.payment_delay_days;
+      return val !== null && val !== undefined && val !== '' ? Number(val) : null;
+    },
+    invComputedDueDate() {
+      if (this.invPartnerDelayDays === null) return null;
+      const baseStr = this.invForm.date ? this.fmtDate(this.invForm.date) : this.fmtDate(new Date());
+      if (!baseStr) return null;
+      const d = new Date(`${baseStr}T00:00:00`);
+      if (isNaN(d)) return null;
+      d.setDate(d.getDate() + this.invPartnerDelayDays);
+      return this.fmtDate(d);
+    },
     canSetupInvoice() {
       if (!this.uninvoicedSelectedProductions.length) return false;
       // For supplier invoices, all must have the same supplier_id
@@ -879,20 +929,94 @@ export default {
     async submitInvoice() {
       const uninvoicedIds = this.uninvoicedSelectedProductions.map(c => c.id);
       if (!uninvoicedIds.length || !this.invForm.trackingNumbers.length) return;
+      const totWeight = this.uninvoicedSelectedProductions.reduce((s, c) => s + Number(c.total_weight || 0), 0);
+      const totPrice = this.uninvoicedSelectedProductions.reduce((s, c) => s + Number(c.total_price || 0), 0);
+      const previewDue = this.invComputedDueDate;
+      const openPoAfterSave = Boolean(this.invForm.openPaymentOrderAfterSave);
+      const trackingStr = this.invForm.trackingNumbers.join(', ');
+      const partnerStr = this.invoiceSuppliers.join(', ');
+
       if (this.invForm.invoiceKind === 'supplier') {
         const supplierId = this.uninvoicedSelectedProductions[0]?.supplier_id;
         try {
-          await axios.post('/api/supplier_invoice', { date: this.fmtDate(this.invForm.date) || this.fmtDate(new Date()), tracking_numbers: this.invForm.trackingNumbers, production_ids: uninvoicedIds, supplier_id: supplierId, type_invoice: this.invForm.type_invoice || 'local' });
-          this.main.add_snackbar({ show: true, message: this.$t('invoice_created_successfully'), color: 'success' });
-          this.cancelInvoice(); this.fetchProductions();
-        } catch (e) { console.error(e); this.main.add_snackbar({ show: true, message: this.$t('error'), color: 'error' }) }
+          const res = await axios.post('/api/supplier_invoice', {
+            date: this.fmtDate(this.invForm.date) || this.fmtDate(new Date()),
+            tracking_numbers: this.invForm.trackingNumbers,
+            production_ids: uninvoicedIds,
+            supplier_id: supplierId,
+            type_invoice: this.invForm.type_invoice || 'local',
+          });
+          const created = res.data?.supplier_invoice || null;
+          const tvaRate = Number(created?.tax_percentage ?? created?.tva_rate ?? 0);
+          const subHt = Number(created?.subtotal_ht ?? created?.total_price ?? totPrice);
+          const tvaAmt = Number(created?.tva_amount ?? 0);
+          const totTtc = Number(created?.total_ttc ?? (subHt + tvaAmt));
+          const resolvedDue = created?.effective_due_date || created?.due_date || previewDue;
+
+          this.showInvoiceSummarySnackbar({
+            title: this.$t('invoice_created_successfully'),
+            tracking: trackingStr,
+            partnerLabel: this.$t('supplier'),
+            partner: partnerStr,
+            weight: this.main.formatDisplayNumber(created?.total_weight ?? totWeight),
+            subtotalHt: this.main.formatDisplayNumber(subHt),
+            tvaRate,
+            tvaAmount: this.main.formatDisplayNumber(tvaAmt),
+            totalTtc: this.main.formatDisplayNumber(totTtc),
+            dueDate: resolvedDue ? this.main.formateDate(resolvedDue) : '',
+            createdSupplierInvoice: created,
+          });
+          this.cancelInvoice();
+          this.fetchProductions();
+          if (openPoAfterSave && created) {
+            this.openPaymentOrderForCreatedInvoice(created);
+          }
+        } catch (e) {
+          console.error(e);
+          this.showInvoiceSummarySnackbar({
+            isError: true,
+            title: e.response?.data?.message || this.$t('error'),
+          });
+        }
       } else {
         const clientId = this.uninvoicedSelectedProductions[0]?.client_id;
         try {
-          await axios.post('/api/client_invoice', { date: this.fmtDate(this.invForm.date) || this.fmtDate(new Date()), type_invoice: this.invForm.type_invoice || 'local', tracking_numbers: this.invForm.trackingNumbers, production_ids: uninvoicedIds, client_id: clientId });
-          this.main.add_snackbar({ show: true, message: this.$t('invoice_created_successfully'), color: 'success' });
-          this.cancelInvoice(); this.fetchProductions();
-        } catch (e) { console.error(e); this.main.add_snackbar({ show: true, message: this.$t('error'), color: 'error' }) }
+          const res = await axios.post('/api/client_invoice', {
+            date: this.fmtDate(this.invForm.date) || this.fmtDate(new Date()),
+            type_invoice: this.invForm.type_invoice || 'local',
+            tracking_numbers: this.invForm.trackingNumbers,
+            production_ids: uninvoicedIds,
+            client_id: clientId,
+          });
+          const created = res.data?.client_invoice || null;
+          const tvaRate = Number(created?.tax_percentage ?? created?.tva_rate ?? 0);
+          const subHt = Number(created?.subtotal_ht ?? created?.total_price ?? totPrice);
+          const tvaAmt = Number(created?.tva_amount ?? 0);
+          const totTtc = Number(created?.total_ttc ?? (subHt + tvaAmt));
+          const resolvedDue = created?.effective_due_date || created?.due_date || previewDue;
+
+          this.showInvoiceSummarySnackbar({
+            title: this.$t('invoice_created_successfully'),
+            tracking: trackingStr,
+            partnerLabel: this.$t('client'),
+            partner: partnerStr,
+            weight: this.main.formatDisplayNumber(created?.total_weight ?? totWeight),
+            subtotalHt: this.main.formatDisplayNumber(subHt),
+            tvaRate,
+            tvaAmount: this.main.formatDisplayNumber(tvaAmt),
+            totalTtc: this.main.formatDisplayNumber(totTtc),
+            dueDate: resolvedDue ? this.main.formateDate(resolvedDue) : '',
+            createdSupplierInvoice: null,
+          });
+          this.cancelInvoice();
+          this.fetchProductions();
+        } catch (e) {
+          console.error(e);
+          this.showInvoiceSummarySnackbar({
+            isError: true,
+            title: e.response?.data?.message || this.$t('error'),
+          });
+        }
       }
     },
     clearAllFilters() {
@@ -902,11 +1026,58 @@ export default {
       this.dispatchWorkerFilter(0);
       if (this.resetTableScroll) this.resetTableScroll();
     },
-    cancelInvoice() { this.selected = []; this.invForm = { date: null, type_invoice: 'local', trackingNumbers: [], trackingInput: '', invoiceKind: 'supplier' }; this.showInvoice = false; },
+    cancelInvoice() { this.selected = []; this.invForm = { date: null, type_invoice: 'local', invoiceKind: 'supplier', trackingNumbers: [], trackingInput: '', openPaymentOrderAfterSave: false }; this.showInvoice = false; },
+    openPaymentOrderForCreatedInvoice(inv) {
+      if (!inv || !this.canCreatePaymentOrder) return;
+      this.paymentOrderInitialInvoices = [inv];
+      this.paymentOrderDialogOpen = true;
+      this.summarySnackbar.show = false;
+    },
     exportExcel() { const data = this.colFilteredItems.map(c => { const row = {}; this.headers.filter(h => h.key !== 'actions' && h.key !== 'expand').forEach(h => { row[h.title] = this.cellText(h.key, c) }); return row }); const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Productions'); XLSX.writeFile(wb, `productions_${this.today}.xlsx`) },
+    showInvoiceSummarySnackbar({ isError = false, title = '', tracking = '', partnerLabel = '', partner = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', dueDate = '', createdSupplierInvoice = null }) {
+      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      this.summarySnackbar = {
+        show: true,
+        isError,
+        color: isError ? 'error' : 'success',
+        title,
+        detail: '',
+        tracking,
+        partnerLabel,
+        partner,
+        weight,
+        subtotalHt,
+        tvaRate,
+        tvaAmount,
+        totalTtc,
+        dueDate,
+        createdSupplierInvoice,
+      };
+      this.snackbarProgress = 100;
+      this.snackbarTimer = setInterval(() => {
+        this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);
+        if (this.snackbarProgress <= 0) clearInterval(this.snackbarTimer);
+      }, 100);
+    },
     triggerSummarySnackbar(title, detail = '', color = 'success') {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
-      this.summarySnackbar = { show: true, title, detail, color };
+      this.summarySnackbar = {
+        show: true,
+        title,
+        detail,
+        color,
+        isError: color === 'error',
+        tracking: '',
+        partnerLabel: '',
+        partner: '',
+        weight: '',
+        subtotalHt: '',
+        tvaRate: 0,
+        tvaAmount: '',
+        totalTtc: '',
+        dueDate: '',
+        createdSupplierInvoice: null,
+      };
       this.snackbarProgress = 100;
       const duration = 5000;
       const interval = 50;

@@ -310,6 +310,28 @@ const routes = [
                                 component: () => import("@/components/SupplierInvoice/ListSupplierInvoice/index.vue")
                             },
                             {
+                                path: "payment_orders",
+                                name: "supplier_payment_orders",
+                                component: () => import("@/components/SupplierInvoice/ListSupplierInvoice/index.vue"),
+                                beforeEnter: (to, from, next) => {
+                                    if (!useAuth().hasPermission('supplier_invoices.view')) {
+                                        return next({ name: 'list_supplier_invoice' });
+                                    }
+                                    if (to.query.tab !== 'payment_orders') {
+                                        return next({ name: 'supplier_payment_orders', query: { ...to.query, tab: 'payment_orders' }, replace: true });
+                                    }
+                                    return next();
+                                }
+                            },
+                            {
+                                path: "payment_orders/view",
+                                name: "view_supplier_payment_order",
+                                component: () => import("@/components/SupplierInvoice/PaymentOrder/ViewPaymentOrder.vue"),
+                                beforeEnter: (to, from, next) => {
+                                    useAuth().hasPermission('supplier_invoices.view') ? next() : next({ name: 'list_supplier_invoice' });
+                                }
+                            },
+                            {
                                 path: "supplier_settlement",
                                 name: "supplier_settlement",
                                 component: () => import("@/components/SupplierPayment/SupplierSettlement/index.vue"),
@@ -633,6 +655,14 @@ const routes = [
                     {
                         path: '/production/add_production',
                         redirect: '/production/add',
+                    },
+                    {
+                        path: '/list_supplier_invoice',
+                        redirect: '/supplier_invoice/list_supplier_invoice',
+                    },
+                    {
+                        path: '/list_client_invoice',
+                        redirect: '/client_invoice/list_client_invoice',
                     },
                 ]
             },

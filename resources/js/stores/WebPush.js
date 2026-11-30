@@ -385,21 +385,60 @@ export const useWebPush = defineStore('webPush', () => {
     const actor = eventData.user_name || 'A user';
     const data = eventData.record_data || {};
 
-    let details = '';
-    if (data.tracking) details += `Ref: ${data.tracking} `;
-    if (data.reception_tracking_number) {
+    const detailParts = [];
+    if (data.order_number) {
+      detailParts.push(`Ref: ${data.order_number}`);
+    } else if (data.invoice_number) {
+      detailParts.push(`Ref: ${data.invoice_number}`);
+    } else if (data.tracking) {
+      detailParts.push(`Ref: ${data.tracking}`);
+    } else if (data.reception_tracking_number) {
       const trk = Array.isArray(data.reception_tracking_number) ? data.reception_tracking_number.join(', ') : data.reception_tracking_number;
-      details += `Ref: ${trk} `;
-    }
-    if (data.weight || data.total_weight) {
-      details += `• ${data.weight || data.total_weight} kg `;
-    }
-    if (data.price || data.total_price) {
-      details += `• ${data.price || data.total_price} MAD `;
+      detailParts.push(`Ref: ${trk}`);
+    } else if (Array.isArray(data.tracking_numbers) && data.tracking_numbers.length) {
+      detailParts.push(`Ref: ${data.tracking_numbers.join(', ')}`);
+    } else if (data.tracking_number) {
+      detailParts.push(`Ref: ${data.tracking_number}`);
     }
 
-    const title = `Jupiter ERP • ${model} ${action}`;
-    const body = `${actor} ${action} a ${model} record ${details}`.trim();
+    if (data.weight || data.total_weight) {
+      detailParts.push(`${data.weight || data.total_weight} kg`);
+    }
+
+    const currency = data.currency || 'MAD';
+    if (data.remaining_amount !== undefined && data.remaining_amount !== null && Number(data.remaining_amount) > 0) {
+      detailParts.push(`${Number(data.remaining_amount).toFixed(2)} ${currency}`);
+    } else if (data.total_amount) {
+      detailParts.push(`${Number(data.total_amount).toFixed(2)} ${currency}`);
+    } else if (data.total_ttc && Number(data.total_ttc) > 0) {
+      detailParts.push(`${Number(data.total_ttc).toFixed(2)} ${currency}`);
+    } else if (data.price || data.total_price) {
+      detailParts.push(`${Number(data.price ?? data.total_price).toFixed(2)} ${currency}`);
+    }
+
+    const partnerName =
+      data.beneficiary_name ||
+      data.partner_name ||
+      (typeof data.supplier === 'object' ? data.supplier?.name : data.supplier) ||
+      (typeof data.client === 'object' ? data.client?.name : data.client);
+    if (partnerName) {
+      detailParts.push(partnerName);
+    }
+
+    const detailStr = detailParts.length ? ` (${detailParts.join(' • ')})` : '';
+
+    let title;
+    let body;
+    if (model === 'SupplierInvoiceDue' || model === 'ClientInvoiceDue') {
+      const daysOverdue = Number(data.days_overdue ?? 0);
+      const statusLabel = daysOverdue > 0 ? `Overdue +${daysOverdue}d` : 'Due Today';
+      const kindLabel = model === 'SupplierInvoiceDue' ? 'Supplier Invoice Due' : 'Client Invoice Due';
+      title = `Jupiter ERP • ${kindLabel} (${statusLabel})`;
+      body = `Settlement required${detailStr}`;
+    } else {
+      title = `Jupiter ERP • ${model} ${action}`;
+      body = `${actor} ${action} a ${model} record${detailStr}`.trim();
+    }
 
     // Map to url
     const urlMap = {
@@ -408,8 +447,11 @@ export const useWebPush = defineStore('webPush', () => {
       Shipping: `/view_shipping/${eventData.record_id}`,
       Inventory: `/edit_inventory/${eventData.record_id}`,
       WarehouseTransfer: `/edit_warehouse_transfer/${eventData.record_id}`,
-      SupplierInvoice: '/list_supplier_invoice',
-      ClientInvoice: '/list_client_invoice',
+      SupplierInvoice: '/supplier_invoice/list_supplier_invoice',
+      SupplierInvoiceDue: '/supplier_invoice/list_supplier_invoice',
+      SupplierPaymentOrder: '/supplier_invoice/payment_orders',
+      ClientInvoice: '/client_invoice/list_client_invoice',
+      ClientInvoiceDue: '/client_invoice/list_client_invoice',
       StorageInvoice: '/storage_invoices',
       OrderTransfer: '/order_transfers_page',
       FortnightActivity: '/fortnight_management',

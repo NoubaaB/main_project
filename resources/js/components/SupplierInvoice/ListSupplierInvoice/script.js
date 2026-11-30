@@ -15,6 +15,7 @@ export default {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
     return {
+      activeTab: 'invoices',
       invoices: [],
       loading: false,
       selected: [],
@@ -35,6 +36,8 @@ export default {
       dragOverCol: null,
       colWidths: {},
       chartMode: 'daily',
+      paymentOrderDialogOpen: false,
+      paymentOrderInitialInvoices: [],
     };
   },
   computed: {
@@ -46,6 +49,28 @@ export default {
     moduleColor() { return '#E65100'; },
     datePickerColor() { return 'orange'; },
     datePresetOptions() { return getDatePresetOptions(this.$t); },
+    tabItems() {
+      return [
+        { value: 'invoices', label: this.$t('supplier_invoices'), icon: 'mdi-file-document-multiple-outline' },
+        { value: 'payment_orders', label: this.$t('payment_orders'), icon: 'mdi-bank-transfer-out' },
+      ];
+    },
+    canCreatePaymentOrder() {
+      return this.auth.hasPermission('supplier_invoices.create')
+        || this.auth.hasPermission('supplier_invoices.settlement');
+    },
+    selectedInvoiceObjects() {
+      return this.mappedInvoices.filter(inv => this.selectedSet.has(inv.id));
+    },
+    overdueCount() {
+      return this.colFilteredItems.filter(i => i._settlement_status === 'overdue').length;
+    },
+    dueTodayCount() {
+      return this.colFilteredItems.filter(i => i._settlement_status === 'due_today').length;
+    },
+    totalRemainingAmount() {
+      return this.colFilteredItems.reduce((s, i) => s + Number(i._remaining_amount || 0), 0);
+    },
     selectedSet() { return new Set(this.selected); },
     selectAll: {
       get() {
@@ -70,6 +95,8 @@ export default {
       return [
         { title: '', key: 'expand', sortable: false, width: 40, fixed: true },
         { title: this.$t('date'), key: 'date', align: 'center' },
+        { title: this.$t('due_date'), key: '_due_date', align: 'center' },
+        { title: this.$t('settlement_status'), key: '_settlement_status', align: 'center' },
         { title: this.$t('supplier_invoice_number_short'), key: '_tracking_numbers', align: 'center' },
         { title: this.$t('suppliers'), key: '_suppliers', align: 'center' },
         { title: this.$t('total_weight'), key: 'total_weight', align: 'center' },
@@ -101,14 +128,57 @@ export default {
       return res;
     },
     mappedInvoices() {
+      const todayStr = this.today;
       return (this.invoices || []).map(inv => {
         const suppliers = new Set();
+        if (inv.supplier?.name) suppliers.add(inv.supplier.name);
         (inv.charges || []).forEach(c => (c.suppliers || []).forEach(s => suppliers.add(s.name)));
         (inv.productions || []).forEach(p => (p.suppliers || []).forEach(s => suppliers.add(s.name)));
+
+        const dueDate = inv.effective_due_date || inv.due_date || null;
+        const effectiveTotal = Number(inv.effective_total_amount ?? inv.total_ttc ?? inv.total_price ?? 0);
+        const paidAmount = Number(inv.paid_amount ?? 0);
+        const remainingAmount = inv.remaining_amount !== undefined && inv.remaining_amount !== null
+          ? Number(inv.remaining_amount)
+          : Math.max(0, Number((effectiveTotal - paidAmount).toFixed(2)));
+
+        let settlementStatus = inv.settlement_status;
+        let daysOverdue = Number(inv.days_overdue ?? 0);
+        let daysUntilDue = Number(inv.days_until_due ?? 0);
+
+        if (!settlementStatus) {
+          if (effectiveTotal > 0 && remainingAmount <= 0.01) {
+            settlementStatus = 'settled';
+          } else if (paidAmount > 0 && remainingAmount > 0.01) {
+            settlementStatus = 'partial';
+          } else if (dueDate) {
+            const dStr = String(dueDate).slice(0, 10);
+            if (dStr < todayStr) {
+              settlementStatus = 'overdue';
+              daysOverdue = Math.max(1, Math.round((new Date(todayStr) - new Date(dStr)) / 86400000));
+            } else if (dStr === todayStr) {
+              settlementStatus = 'due_today';
+            } else {
+              settlementStatus = 'upcoming';
+              daysUntilDue = Math.max(1, Math.round((new Date(dStr) - new Date(todayStr)) / 86400000));
+            }
+          } else {
+            settlementStatus = 'no_delay';
+          }
+        }
+
         return {
           ...inv,
           _tracking_numbers: (inv.tracking_numbers || []).join(', ') || '-',
           _suppliers: [...suppliers].join(', ') || '-',
+          _due_date: dueDate ? String(dueDate).slice(0, 10) : null,
+          _settlement_status: settlementStatus,
+          _effective_total: effectiveTotal,
+          _paid_amount: paidAmount,
+          _remaining_amount: remainingAmount,
+          _days_overdue: daysOverdue,
+          _days_until_due: daysUntilDue,
+          _payment_orders_count: Number(inv.payment_orders_count ?? 0),
         };
       });
     },
@@ -191,19 +261,79 @@ export default {
       };
     },
   },
+  watch: {
+    '$route.query': {
+      deep: true,
+      handler() {
+        this.syncRouteState();
+      },
+    },
+  },
   mounted() {
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
+    this.syncRouteState();
     this.fetchInvoices();
     mitt.on('model-changed', this.onMC);
   },
-  activated() { this.fetchInvoices(); },
+  activated() {
+    this.syncRouteState();
+    this.fetchInvoices();
+  },
   beforeUnmount() { mitt.off('model-changed', this.onMC); },
   methods: {
-    onMC(d) { if (d && d.model === 'SupplierInvoice') this.fetchInvoices(); },
+    syncRouteState() {
+      if (this.$route.query.tab === 'payment_orders' || this.$route.name === 'supplier_payment_orders') {
+        this.activeTab = 'payment_orders';
+      } else {
+        this.activeTab = 'invoices';
+      }
+      if (this.$route.query.createPaymentOrderFor) {
+        const raw = this.$route.query.createPaymentOrderFor;
+        this.handleCreatePaymentOrderQuery(raw);
+      }
+    },
+    onMainTabChange(val) {
+      this.activeTab = val;
+      const nextQuery = { ...this.$route.query };
+      if (val === 'payment_orders') {
+        nextQuery.tab = 'payment_orders';
+      } else {
+        delete nextQuery.tab;
+      }
+      this.$router.replace({ name: 'list_supplier_invoice', query: nextQuery }).catch(() => {});
+    },
+    async handleCreatePaymentOrderQuery(rawIds) {
+      if (!this.canCreatePaymentOrder) return;
+      const ids = Array.isArray(rawIds)
+        ? rawIds.map(v => Number(v)).filter(Boolean)
+        : String(rawIds).replace(/[\[\]\s]/g, '').split(',').map(v => Number(v)).filter(Boolean);
+      if (!ids.length) return;
+      try {
+        const res = await axios.get('/api/supplier_invoice/supplier-invoices-by-ids', { params: { ids } });
+        const invs = res.data?.supplier_invoices || [];
+        if (invs.length) {
+          this.openPaymentOrderForInvoices(invs);
+        }
+      } catch (e) {
+        const fallback = this.mappedInvoices.filter(i => ids.includes(i.id));
+        if (fallback.length) this.openPaymentOrderForInvoices(fallback);
+      }
+      const nextQuery = { ...this.$route.query };
+      delete nextQuery.createPaymentOrderFor;
+      this.$router.replace({ query: nextQuery }).catch(() => {});
+    },
+    onMC(d) {
+      if (d && (d.model === 'SupplierInvoice' || d.model === 'SupplierPaymentOrder' || d.model === 'SupplierPayment')) {
+        this.fetchInvoices();
+      }
+    },
     onDatePresetChange(preset) {
       if (!preset) return;
       const range = getDatePresetRange(preset);
-      if (range && range.length === 2) {
+      if (range && range.start && range.end) {
+        this.dateRange = [range.start, range.end];
+        this.fetchInvoices();
+      } else if (Array.isArray(range) && range.length === 2) {
         this.dateRange = [range[0], range[1]];
         this.fetchInvoices();
       }
@@ -241,6 +371,8 @@ export default {
     cellText(key, item) {
       if (!item) return '-';
       if (key === 'date') return this.main.formateDate(item.date);
+      if (key === '_due_date') return item._due_date ? this.main.formateDate(item._due_date) : '-';
+      if (key === '_settlement_status') return this.$t(item._settlement_status || 'no_delay');
       const v = item[key];
       return v == null ? '-' : String(v);
     },
@@ -318,6 +450,48 @@ export default {
       if (!this.selected.length) return;
       this.$router.push({ name: 'view_supplier_invoice', query: { ids: this.selected } });
     },
+    openPaymentOrderForSelected() {
+      if (!this.selectedInvoiceObjects.length) return;
+      this.openPaymentOrderForInvoices(this.selectedInvoiceObjects);
+    },
+    openPaymentOrderForInvoices(invoices) {
+      this.paymentOrderInitialInvoices = Array.isArray(invoices) ? invoices : [invoices];
+      this.paymentOrderDialogOpen = true;
+    },
+    onPaymentOrderSaved() {
+      this.fetchInvoices();
+      if (this.$refs.paymentOrdersTabRef?.fetchOrders) {
+        this.$refs.paymentOrdersTabRef.fetchOrders();
+      }
+    },
+    settlementStatusColor(status) {
+      switch (status) {
+        case 'settled': return 'success';
+        case 'overdue': return 'error';
+        case 'due_today': return 'warning';
+        case 'partial': return '#F57C00';
+        case 'upcoming': return '#E65100';
+        default: return 'grey';
+      }
+    },
+    settlementStatusLabel(item) {
+      const s = item?._settlement_status || 'no_delay';
+      if (s === 'overdue' && item?._days_overdue > 0) {
+        return `${this.$t('overdue')} +${item._days_overdue}${this.$t('days_short')}`;
+      }
+      return this.$t(s);
+    },
+    toggleOverdueFilter() {
+      const target = this.$t('overdue');
+      const cur = this.colFilters._settlement_status || [];
+      if (cur.length === 1 && cur[0] === target) {
+        const next = { ...this.colFilters };
+        delete next._settlement_status;
+        this.colFilters = next;
+      } else {
+        this.colFilters = { ...this.colFilters, _settlement_status: [target] };
+      }
+    },
     confirmDelete(id) { this.deleteId = id; this.deleteBulk = false; this.deleteDialog = true; },
     confirmBulkDelete() { this.deleteBulk = true; this.deleteDialog = true; },
     async execDelete() {
@@ -369,6 +543,15 @@ export default {
           action: () => this.$router.push({ name: 'view_supplier_invoice', query: { ids: [item.id] } })
         }
       ];
+
+      if (this.canCreatePaymentOrder) {
+        commonItems.push({
+          title: this.$t('create_payment_order'),
+          icon: 'mdi-bank-transfer-out',
+          color: '#E65100',
+          action: () => this.openPaymentOrderForInvoices([item])
+        });
+      }
 
       if (typeof this.exportTableToExcel === 'function') {
         commonItems.push({

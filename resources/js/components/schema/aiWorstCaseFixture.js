@@ -313,6 +313,362 @@ function buildTwelveSeriesChart() {
   };
 }
 
+function buildDemo2026KpisUiBlock() {
+  const kpiCards = [
+    { label: 'Total Charges (HT)', value: 7845200, formatted: '7,845,200.00 DH', delta: '+8.4% YoY', icon: 'mdi-cash-multiple', color: '#42A5F5' },
+    { label: 'Production Volume', value: 1482500, formatted: '1,482,500 Kg', delta: '+12.1% YoY', icon: 'mdi-fish', color: '#00897B' },
+    { label: 'Export Shipments', value: 11240000, formatted: '11,240,000.00 DH', delta: '+15.6% YoY', icon: 'mdi-ferry', color: '#4643a0' },
+    { label: 'Dakhla TVA Applied', value: 0, formatted: '0.00 DH (0% TVA)', delta: 'Zone Franche', icon: 'mdi-shield-check-outline', color: '#10B981' },
+  ];
+  const categoryRows = [
+    { category: 'Poisson Frais (PCGM 611)', amount: 4680000, weight: 985000, share: 59.7 },
+    { category: 'Main-d\'œuvre Quinzaine (617)', amount: 1425200, weight: 0, share: 18.2 },
+    { category: 'Glace & Emballage (612)', amount: 980000, weight: 312000, share: 12.5 },
+    { category: 'Transport Frigorifique (614)', amount: 760000, weight: 185500, share: 9.6 },
+  ];
+  return {
+    id: 'ui-demo-2026-kpis',
+    title: 'Dakhla 2026 Yearly KPIs Executive Dashboard (0% TVA)',
+    subtitle: 'Interactive Vue 3 + Vuetify 3 + ApexCharts summary · HT = Net',
+    icon: 'mdi-view-dashboard-variant-outline',
+    synthesized: false,
+    state: {
+      activeTab: 'overview',
+      selectedPeriod: '2026',
+      kpiCards,
+      categoryRows,
+    },
+    charts: {
+      yearlyKpiTrend: {
+        type: 'area',
+        height: 265,
+        title: '2026 Monthly Charges vs Export Revenue (DH · 0% TVA)',
+        unit: 'DH',
+        value_format: 'currency',
+        categories: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+        series: [
+          { name: 'Export Shipments (DH)', data: [720000, 765000, 810000, 845000, 890000, 940000, 985000, 1020000, 1015000, 1050000, 1085000, 1115000] },
+          { name: 'Operational Charges HT (DH)', data: [510000, 540000, 585000, 602000, 635000, 668000, 690000, 712000, 698000, 725000, 738000, 742200] },
+        ],
+      },
+      categoryAllocation: {
+        type: 'donut',
+        height: 250,
+        title: '2026 Cost Share by PCGM Category (DH)',
+        unit: 'DH',
+        value_format: 'currency',
+        categories: ['Poisson Frais', 'Main-d\'œuvre', 'Glace & Emballage', 'Transport Frigo'],
+        series: [{ name: 'Montant HT (DH)', data: [4680000, 1425200, 980000, 760000] }],
+      },
+    },
+    template: `
+      <div class="ai-kpi-dashboard">
+        <v-row dense class="mb-3">
+          <v-col
+            v-for="(kpi, idx) in state.kpiCards"
+            :key="'dkpi-' + idx"
+            cols="12"
+            sm="6"
+            md="3"
+          >
+            <v-card variant="tonal" :color="kpi.color" rounded="xl" class="pa-3 h-100 border">
+              <div class="d-flex align-center justify-space-between ga-2 mb-1">
+                <span class="text-caption font-weight-bold text-medium-emphasis">{{ kpi.label }}</span>
+                <v-avatar size="28" :color="kpi.color" variant="flat">
+                  <v-icon size="16" color="white">{{ kpi.icon }}</v-icon>
+                </v-avatar>
+              </div>
+              <div class="text-subtitle-1 font-weight-bold tabular-nums">{{ kpi.formatted }}</div>
+              <v-chip size="x-small" :color="kpi.color" variant="tonal" class="mt-1 font-weight-bold">
+                {{ kpi.delta }}
+              </v-chip>
+            </v-card>
+          </v-col>
+        </v-row>
+
+        <v-tabs v-model="state.activeTab" color="#42A5F5" density="compact" class="mb-2 border-b">
+          <v-tab value="overview" class="text-none">
+            <v-icon start size="16">mdi-chart-areaspline</v-icon>
+            2026 Monthly KPIs
+          </v-tab>
+          <v-tab value="breakdown" class="text-none">
+            <v-icon start size="16">mdi-chart-donut</v-icon>
+            Category Breakdown
+          </v-tab>
+          <v-tab value="actions" class="text-none">
+            <v-icon start size="16">mdi-lightning-bolt-outline</v-icon>
+            ERP Shortcuts
+          </v-tab>
+        </v-tabs>
+
+        <v-window v-model="state.activeTab">
+          <v-window-item value="overview">
+            <v-card variant="outlined" rounded="xl" class="pa-3">
+              <div class="d-flex align-center justify-space-between ga-2 mb-2 flex-wrap">
+                <span class="text-caption font-weight-bold text-charge">{{ charts.yearlyKpiTrend.title }}</span>
+                <v-chip size="x-small" color="#42A5F5" variant="tonal">{{ fiscalBadge || 'Dakhla · 0% TVA' }}</v-chip>
+              </div>
+              <apexchart
+                :type="charts.yearlyKpiTrend.type"
+                :height="charts.yearlyKpiTrend.height || 260"
+                :options="chartOptions(charts.yearlyKpiTrend)"
+                :series="charts.yearlyKpiTrend.series"
+              />
+            </v-card>
+          </v-window-item>
+
+          <v-window-item value="breakdown">
+            <v-row dense>
+              <v-col cols="12" md="5">
+                <v-card variant="outlined" rounded="xl" class="pa-3 h-100">
+                  <apexchart
+                    :type="charts.categoryAllocation.type"
+                    :height="charts.categoryAllocation.height || 250"
+                    :options="chartOptions(charts.categoryAllocation)"
+                    :series="charts.categoryAllocation.series"
+                  />
+                </v-card>
+              </v-col>
+              <v-col cols="12" md="7">
+                <v-card variant="outlined" rounded="xl" class="pa-2 h-100">
+                  <v-table density="compact">
+                    <thead>
+                      <tr>
+                        <th class="text-caption font-weight-bold">Category</th>
+                        <th class="text-caption font-weight-bold text-end">Amount HT</th>
+                        <th class="text-caption font-weight-bold text-end">Share</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(row, rIdx) in state.categoryRows" :key="'cat-r-' + rIdx">
+                        <td class="text-caption font-weight-medium">{{ row.category }}</td>
+                        <td class="text-caption text-end tabular-nums">{{ formatCurrency(row.amount, 'DH') }}</td>
+                        <td class="text-caption text-end tabular-nums">
+                          <v-chip size="x-small" color="#42A5F5" variant="tonal">{{ formatPercent(row.share) }}</v-chip>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </v-table>
+                </v-card>
+              </v-col>
+            </v-row>
+          </v-window-item>
+
+          <v-window-item value="actions">
+            <v-card variant="outlined" rounded="xl" class="pa-3">
+              <div class="text-caption text-medium-emphasis mb-3">
+                Jump straight to ERP modules, export 2026 KPIs, or trigger a deeper AI breakdown:
+              </div>
+              <div class="d-flex flex-wrap ga-2">
+                <v-btn
+                  size="small"
+                  color="#42A5F5"
+                  variant="flat"
+                  rounded="lg"
+                  class="text-white text-none font-weight-bold"
+                  prepend-icon="mdi-receipt-text-outline"
+                  @click="navigateTo('/charges/list_charge')"
+                >
+                  Open Charges Ledger
+                </v-btn>
+                <v-btn
+                  size="small"
+                  color="#00897B"
+                  variant="tonal"
+                  rounded="lg"
+                  class="text-none font-weight-bold"
+                  prepend-icon="mdi-factory"
+                  @click="navigateTo('/production/list')"
+                >
+                  Production Lots
+                </v-btn>
+                <v-btn
+                  size="small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  rounded="lg"
+                  class="text-none font-weight-bold"
+                  prepend-icon="mdi-robot-outline"
+                  @click="askFollowUp('Break down Q4 2026 supplier charges by fish species (0% TVA)')"
+                >
+                  Analyze Q4 by Species
+                </v-btn>
+                <v-btn
+                  size="small"
+                  color="#42A5F5"
+                  variant="outlined"
+                  rounded="lg"
+                  class="text-none font-weight-bold"
+                  prepend-icon="mdi-content-copy"
+                  @click="copyText('2026 KPIs: Charges 7,845,200 DH | Production 1,482,500 Kg | Exports 11,240,000 DH (0% TVA)', '2026 KPI Summary')"
+                >
+                  Copy KPI Summary
+                </v-btn>
+                <v-btn
+                  size="small"
+                  color="#42A5F5"
+                  variant="outlined"
+                  rounded="lg"
+                  class="text-none font-weight-bold"
+                  prepend-icon="mdi-download"
+                  @click="exportCsv(['Category', 'Amount HT (DH)', 'Weight (Kg)', 'Share (%)'], state.categoryRows.map(r => [r.category, r.amount, r.weight, r.share]), 'dakhla_2026_kpis')"
+                >
+                  Export CSV
+                </v-btn>
+              </div>
+            </v-card>
+          </v-window-item>
+        </v-window>
+      </div>
+    `,
+    styles: `
+      .ai-kpi-dashboard {
+        width: 100%;
+        min-width: 0;
+      }
+      .text-charge {
+        color: #42A5F5;
+      }
+    `,
+  };
+}
+
+function buildWorstCaseUiBlock() {
+  const worstKpis = [
+    { label: 'Max Charge (Aleksandra Wiśniewska-Kowalczyk)', value: '12,345,678.90 DH', icon: 'mdi-cash-multiple', color: '#42A5F5' },
+    { label: 'Credit Note Adjustment', value: '-42.50 DH', icon: 'mdi-cash-minus', color: '#EF4444' },
+    { label: 'Dakhla 0% TVA (نور الهدى عبد الرحمن)', value: '0.00 DH', icon: 'mdi-shield-check-outline', color: '#10B981' },
+    { label: 'Cold Room Load (👩‍💻 Priya)', value: '142%', icon: 'mdi-snowflake-alert', color: '#8B5CF6' },
+  ];
+  const worstRows = [
+    { supplier: 'Aleksandra Wiśniewska-Kowalczyk', email: 'bartholomew.fitzgerald@northwind-industries-holdings.example.com', amount: 12345678.9, status: 'Active' },
+    { supplier: 'Đặng Thị Ngọc Hân', email: 'first.last+billing-notifications@example.com', amount: -42.5, status: 'Credit' },
+    { supplier: 'نور الهدى عبد الرحمن', email: 'ops@sub.department.region.example.co.uk', amount: 0.3, status: 'Verified 0% TVA' },
+    { supplier: '王秀英 · J', email: 'a@b.co', amount: 0, status: 'Zero Activity' },
+  ];
+  return {
+    id: 'ui-worst-case-stress',
+    title: 'Paramètres de confidentialité et de sécurité — Worst-Case Vue UI Stress Test (0% TVA)',
+    subtitle: 'Benachrichtigungseinstellungen · Multi-script LTR/RTL · Light & Dark adaptive',
+    icon: 'mdi-vuejs',
+    synthesized: false,
+    state: {
+      activeTab: 'kpis',
+      worstKpis,
+      worstRows,
+    },
+    charts: {
+      yearlyStressChart: {
+        type: 'bar',
+        height: 255,
+        title: '2026 Extreme Variance KPIs (DH · 0% TVA)',
+        unit: 'DH',
+        value_format: 'currency',
+        categories: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+        series: [
+          { name: 'Aleksandra Wiśniewska-Kowalczyk', data: [420000, 510000, 0, 620000, 740000, 890000, 910000, 1020000, 1140000, 1280000, 1450000, 12345678.9] },
+          { name: 'Credit Adjustments (-42.50 DH)', data: [12000, 15000, 0.3, 18000, 21000, -42.5, 24000, 28000, 31000, 35000, 39000, 44000] },
+        ],
+      },
+    },
+    template: `
+      <div class="ai-worst-ui">
+        <v-row dense class="mb-3">
+          <v-col v-for="(item, idx) in state.worstKpis" :key="'wk-' + idx" cols="12" sm="6">
+            <v-card variant="tonal" :color="item.color" rounded="xl" class="pa-3 h-100 border">
+              <div class="d-flex align-start justify-space-between ga-2">
+                <div style="min-width: 0; flex: 1 1 auto;">
+                  <div class="text-caption font-weight-bold text-medium-emphasis ai-wrap-anywhere" dir="auto">{{ item.label }}</div>
+                  <div class="text-subtitle-2 font-weight-bold tabular-nums mt-1 ai-wrap-anywhere">{{ item.value }}</div>
+                </div>
+                <v-icon size="20" :color="item.color" class="flex-shrink-0">{{ item.icon }}</v-icon>
+              </div>
+            </v-card>
+          </v-col>
+        </v-row>
+
+        <v-tabs v-model="state.activeTab" color="#42A5F5" density="compact" class="mb-2 border-b">
+          <v-tab value="kpis" class="text-none">
+            <v-icon start size="15">mdi-chart-bar</v-icon>
+            Yearly KPI Stress
+          </v-tab>
+          <v-tab value="ledger" class="text-none">
+            <v-icon start size="15">mdi-table-alert</v-icon>
+            Long Email & RTL Grid
+          </v-tab>
+        </v-tabs>
+
+        <v-window v-model="state.activeTab">
+          <v-window-item value="kpis">
+            <v-card variant="outlined" rounded="xl" class="pa-3">
+              <apexchart
+                :type="charts.yearlyStressChart.type"
+                :height="charts.yearlyStressChart.height || 255"
+                :options="chartOptions(charts.yearlyStressChart)"
+                :series="charts.yearlyStressChart.series"
+              />
+              <div class="d-flex flex-wrap ga-2 mt-3">
+                <v-btn
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="flat"
+                  rounded="lg"
+                  class="text-white text-none font-weight-bold"
+                  prepend-icon="mdi-open-in-new"
+                  @click="navigateTo('/charges/list_charge')"
+                >
+                  Navigate Charges
+                </v-btn>
+                <v-btn
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  rounded="lg"
+                  class="text-none font-weight-bold"
+                  prepend-icon="mdi-refresh"
+                  @click="askFollowUp('Verify 0% TVA balance for Aleksandra Wiśniewska-Kowalczyk')"
+                >
+                  Follow-up Check
+                </v-btn>
+              </div>
+            </v-card>
+          </v-window-item>
+          <v-window-item value="ledger">
+            <v-card variant="outlined" rounded="xl" class="pa-2">
+              <v-table density="compact">
+                <thead>
+                  <tr>
+                    <th class="text-caption font-weight-bold">Supplier</th>
+                    <th class="text-caption font-weight-bold">Email</th>
+                    <th class="text-caption font-weight-bold text-end">Amount (HT)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(r, rIdx) in state.worstRows" :key="'wr-' + rIdx">
+                    <td class="text-caption ai-wrap-anywhere" dir="auto">{{ r.supplier }}</td>
+                    <td class="text-caption ai-wrap-anywhere">{{ r.email }}</td>
+                    <td class="text-caption text-end tabular-nums text-no-wrap">{{ formatCurrency(r.amount, 'DH') }}</td>
+                  </tr>
+                </tbody>
+              </v-table>
+            </v-card>
+          </v-window-item>
+        </v-window>
+      </div>
+    `,
+    styles: `
+      .ai-worst-ui {
+        width: 100%;
+        min-width: 0;
+      }
+      .ai-wrap-anywhere {
+        overflow-wrap: anywhere;
+        word-break: normal;
+      }
+    `,
+  };
+}
+
 function buildThousandDatasetRows(total = 1284) {
   const names = [
     'Pêcheries du Sud Dakhla',
@@ -359,7 +715,7 @@ export const demo = {
       summary: 'Breakdown of PCGM Classe 61 operational charges without TVA.',
       last_message_at: '2026-11-25T11:30:00Z',
       updated_at: '2026-11-25T11:30:00Z',
-      message_count: 2,
+      message_count: 4,
       owner_name: 'Karim Benali',
       owner_email: 'karim.benali@villamar.example.com',
     },
@@ -520,6 +876,50 @@ export const demo = {
           status: 'pending',
           execution_result: null,
         },
+      },
+    },
+    {
+      id: 103,
+      conversation_id: 'conv-demo-1',
+      role: 'user',
+      text: 'Build an interactive 2026 KPIs Dashboard (Vue + ApexCharts) showing charges, production tonnage, exports, and quick navigation actions (0% TVA).',
+      reasoning: null,
+      thinking_time: null,
+      reply_to_id: null,
+      reply_to: null,
+      file_name: null,
+      reaction: null,
+      created_at: '2026-11-25T11:30:05Z',
+      author_name: 'Karim Benali',
+      author_email: 'karim.benali@villamar.example.com',
+      metadata: { dakhla_zero_tva: true },
+    },
+    {
+      id: 104,
+      conversation_id: 'conv-demo-1',
+      role: 'agent',
+      text: 'Here is your interactive **2026 Dakhla KPIs Executive Dashboard** (**0% TVA · HT = Net**) built with native Vuetify 3 KPI cards, tabs, ERP shortcut actions, and ApexCharts trends.',
+      reasoning: 'Detected vue_dashboard intent. Synthesized native Vue 3 + Vuetify 3 + ApexCharts UI block with 2026 KPI cards, monthly trend, category breakdown, and ERP action shortcuts.',
+      thinking_time: 2.1,
+      reply_to_id: 103,
+      reply_to: {
+        id: 103,
+        author_name: 'Karim Benali',
+        text: 'Build an interactive 2026 KPIs Dashboard (Vue + ApexCharts)...',
+      },
+      file_name: null,
+      reaction: 'love',
+      created_at: '2026-11-25T11:30:09Z',
+      author_name: 'Qwen 3.8 ERP AI',
+      author_email: 'ai@villamar.example.com',
+      metadata: {
+        model: 'qwen/qwen3.8-27b',
+        thinking_level: 'high',
+        thinking_time: 2.1,
+        dakhla_zero_tva: true,
+        ui_intent: 'vue_dashboard',
+        suppress_duplicate_charts: true,
+        ui_blocks: [buildDemo2026KpisUiBlock()],
       },
     },
   ],
@@ -767,6 +1167,34 @@ export const worstCase = {
             },
           },
         },
+      },
+    },
+    {
+      id: 9004,
+      conversation_id: 'conv-worst-1',
+      role: 'agent',
+      text: 'Interactive **Vue 3 + Vuetify 3 + ApexCharts** stress fixture (**0% TVA**) verifying long labels, RTL Arabic, extreme currency variances, and Light/Dark theme contrast.',
+      reasoning: 'Worst-case UI block stress test for AiVueRenderer and aiVueCompiler.',
+      thinking_time: 4.2,
+      reply_to_id: 9001,
+      reply_to: {
+        id: 9001,
+        author_name: 'Aleksandra Wiśniewska-Kowalczyk',
+        text: 'Audit extreme amounts & multi-script entities...',
+      },
+      file_name: null,
+      reaction: null,
+      created_at: '2026-11-25T12:05:00Z',
+      author_name: 'Qwen 3.8 ERP AI',
+      author_email: 'ai@villamar.example.com',
+      metadata: {
+        model: 'qwen/qwen3.8-27b',
+        thinking_level: 'high',
+        thinking_time: 4.2,
+        dakhla_zero_tva: true,
+        ui_intent: 'vue_dashboard',
+        suppress_duplicate_charts: true,
+        ui_blocks: [buildWorstCaseUiBlock()],
       },
     },
   ],

@@ -21,6 +21,7 @@ class Supplier extends Model
         'block_on_plafond' => 'boolean',
         'active_status' => 'boolean',
         'plafond_amount' => 'float',
+        'payment_delay_days' => 'integer',
     ];
 
     public function charges(): HasMany
@@ -45,5 +46,10 @@ class Supplier extends Model
     public function supplierPayments(): HasMany
     {
         return $this->hasMany(SupplierPayment::class);
+    }
+
+    public function paymentOrders(): HasMany
+    {
+        return $this->hasMany(SupplierPaymentOrder::class);
     }
 }

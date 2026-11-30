@@ -9,7 +9,7 @@
       </div>
     </div>
     <!-- Live KPI Badges -->
-    <div class="d-flex align-center ga-2 flex-wrap">
+    <div v-if="activeTab === 'invoices'" class="d-flex align-center ga-2 flex-wrap">
       <div class="lc-hero-kpi">
         <v-icon size="14" color="white" class="mr-1">mdi-counter</v-icon>
         <span class="lc-kpi-val">{{ colFilteredItems.length }}</span>
@@ -25,15 +25,67 @@
         <span class="lc-kpi-val">{{ main.formatDisplayNumber(totalPrice) }}</span>
         <span class="lc-kpi-lbl">{{ main.currency }}</span>
       </div>
+      <div
+        v-if="overdueCount > 0"
+        class="lc-hero-kpi"
+        style="background: rgba(220, 38, 38, 0.72); cursor: pointer;"
+        :title="$t('filter_overdue_invoices')"
+        @click="toggleOverdueFilter"
+      >
+        <v-icon size="14" color="white" class="mr-1">mdi-alert-circle-outline</v-icon>
+        <span class="lc-kpi-val">{{ overdueCount }}</span>
+        <span class="lc-kpi-lbl">{{ $t('overdue') }}</span>
+      </div>
+      <div
+        v-if="dueTodayCount > 0"
+        class="lc-hero-kpi"
+        style="background: rgba(217, 119, 6, 0.72);"
+      >
+        <v-icon size="14" color="white" class="mr-1">mdi-clock-alert-outline</v-icon>
+        <span class="lc-kpi-val">{{ dueTodayCount }}</span>
+        <span class="lc-kpi-lbl">{{ $t('due_today') }}</span>
+      </div>
     </div>
-    <div class="lc-hero-actions">
+    <div v-if="activeTab === 'invoices'" class="lc-hero-actions flex-wrap">
       <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices" :loading="loading">{{ $t('refresh') }}</v-btn>
+      <v-btn
+        v-if="selected.length && canCreatePaymentOrder"
+        variant="flat"
+        color="white"
+        rounded
+        size="small"
+        style="color: #E65100;"
+        class="font-weight-bold"
+        prepend-icon="mdi-bank-transfer-out"
+        @click="openPaymentOrderForSelected"
+      >
+        {{ $t('create_payment_order') }} ({{ selected.length }})
+      </v-btn>
       <v-btn v-if="selected.length" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-eye" @click="viewSelected">{{ $t('view_invoices') }} ({{ selected.length }})</v-btn>
       <v-btn v-if="selected.length && auth.hasPermission('supplier_invoices.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
     </div>
   </div></div>
 
-  <v-card-text class="pa-4">
+  <!-- Top Segmented Pill Toggle: Supplier Invoices vs Payment Orders -->
+  <div class="d-flex align-center justify-space-between flex-wrap ga-2 px-4 pt-3">
+    <SegmentedPillToggle
+      :model-value="activeTab"
+      :items="tabItems"
+      color="#E65100"
+      size="small"
+      @update:model-value="onMainTabChange"
+    />
+    <v-chip v-if="activeTab === 'invoices' && totalRemainingAmount > 0" size="small" color="#E65100" variant="tonal" class="font-weight-bold fnm-currency-num">
+      <v-icon start size="14">mdi-cash-clock</v-icon>
+      {{ $t('remaining_amount') }}: {{ main.formatDisplayNumber(totalRemainingAmount) }} {{ main.currency }}
+    </v-chip>
+  </div>
+
+  <v-card-text v-if="activeTab === 'payment_orders'" class="pa-4">
+    <PaymentOrderListTab ref="paymentOrdersTabRef" />
+  </v-card-text>
+
+  <v-card-text v-else class="pa-4">
     <!-- Analytics Row: Calendar | Chart | Statistics -->
     <v-row dense class="mb-3">
       <!-- Calendar (left) -->
@@ -160,6 +212,7 @@
             <div class="d-flex flex-column ga-1">
               <div class="d-flex align-center ga-1"><v-icon size="14" color="#E65100">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_weight') }}:</span><b style="color:#E65100" class="text-caption fnm-currency-num">{{ main.formatDisplayNumber(totalWeight) }} Kg</b></div>
               <div class="d-flex align-center ga-1"><v-icon size="14" color="deep-orange">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_price') }}:</span><b class="text-deep-orange text-caption fnm-currency-num">{{ main.formatDisplayNumber(totalPrice) }} {{ main.currency }}</b></div>
+              <div v-if="totalRemainingAmount > 0" class="d-flex align-center ga-1"><v-icon size="14" color="error">mdi-cash-clock</v-icon><span class="text-caption font-weight-bold">{{ $t('remaining_amount') }}:</span><b class="text-error text-caption fnm-currency-num">{{ main.formatDisplayNumber(totalRemainingAmount) }} {{ main.currency }}</b></div>
             </div>
           </template>
         </div>
@@ -183,6 +236,19 @@
             :placeholder="$t('search_records_placeholder') || 'Search invoices...'"
             style="min-width: 200px; max-width: 280px;"
           ></v-text-field>
+
+          <v-btn
+            v-if="selected.length && canCreatePaymentOrder"
+            variant="flat"
+            color="#E65100"
+            rounded="lg"
+            size="small"
+            class="text-white font-weight-bold"
+            prepend-icon="mdi-bank-transfer-out"
+            @click="openPaymentOrderForSelected"
+          >
+            {{ $t('create_payment_order') }} ({{ selected.length }})
+          </v-btn>
 
           <v-btn
             v-if="Object.values(colFilters).some(f=>f&&f.length)"
@@ -456,6 +522,20 @@
               </v-list>
             </v-menu>
 
+            <!-- Create Payment Order -->
+            <v-btn
+              v-if="selected.length && canCreatePaymentOrder"
+              variant="flat"
+              color="#E65100"
+              rounded="lg"
+              size="small"
+              class="text-white font-weight-bold"
+              prepend-icon="mdi-bank-transfer-out"
+              @click="openPaymentOrderForSelected"
+            >
+              {{ $t('create_payment_order') }} ({{ selected.length }})
+            </v-btn>
+
             <!-- Bulk Delete -->
             <v-btn
               v-if="selected.length && auth.hasPermission('supplier_invoices.delete')"
@@ -651,6 +731,22 @@
                   <td v-for="h in headers" :key="h.key" class="lc-td" :class="{'lc-col-pin': isPinned(h.key) || h.fixed, 'lc-td-actions': h.key === 'actions'}" :style="headerPinStyles[h.key]">
                     <template v-if="h.key==='expand'"><v-btn icon variant="text" size="24" @click="toggleExpand(item.id)"><v-icon size="16">{{ expanded[item.id]?'mdi-chevron-up':'mdi-chevron-down' }}</v-icon></v-btn></template>
                     <template v-else-if="h.key==='date'">{{ main.formateDate(item.date) }}</template>
+                    <template v-else-if="h.key==='_due_date'">
+                      <span v-if="item._due_date" class="fnm-currency-num" :class="item._settlement_status === 'overdue' ? 'text-error font-weight-bold' : (item._settlement_status === 'due_today' ? 'text-warning font-weight-bold' : '')">
+                        {{ main.formateDate(item._due_date) }}
+                      </span>
+                      <span v-else class="text-grey">-</span>
+                    </template>
+                    <template v-else-if="h.key==='_settlement_status'">
+                      <v-chip
+                        size="x-small"
+                        :color="settlementStatusColor(item._settlement_status)"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ settlementStatusLabel(item) }}
+                      </v-chip>
+                    </template>
                     <template v-else-if="h.key==='_tracking_numbers'"><div class="d-flex flex-wrap ga-1 justify-center"><v-chip v-for="tn in (item.tracking_numbers||[])" :key="tn" size="x-small" color="#E65100" variant="tonal" class="fnm-currency-num">{{ tn }}</v-chip><span v-if="!(item.tracking_numbers||[]).length" class="text-grey">-</span></div></template>
                     <template v-else-if="h.key==='_suppliers'">
                       <div class="d-flex align-center ga-1 justify-center">
@@ -739,6 +835,13 @@
     </v-card>
   </v-dialog>
 
+  <!-- Payment Order Dialog -->
+  <PaymentOrderDialog
+    v-model="paymentOrderDialogOpen"
+    :initial-invoices="paymentOrderInitialInvoices"
+    @saved="onPaymentOrderSaved"
+  />
+
   <!-- Summary Snackbar -->
   <v-snackbar v-for="(sb, i) in main.snackbars" :key="i" v-model="sb.show" :color="sb.color" :timeout="3000" location="bottom right">{{ sb.message }}</v-snackbar>
 </v-card>
@@ -749,6 +852,8 @@ import script from './script.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
+import PaymentOrderDialog from '../PaymentOrder/PaymentOrderDialog.vue';
+import PaymentOrderListTab from '../PaymentOrder/PaymentOrderListTab.vue';
 
 export default {
   ...script,
@@ -757,6 +862,8 @@ export default {
     SegmentedPillToggle,
     TableColumnFilter,
     TableColumnManager,
+    PaymentOrderDialog,
+    PaymentOrderListTab,
   },
 };
 </script>

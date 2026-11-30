@@ -700,6 +700,243 @@
             </v-card>
           </v-menu>
 
+          <!-- Due Settlement Alerts Menu Button (SystemBar) -->
+          <v-menu
+            transition="scale-transition"
+            :close-on-content-click="false"
+            v-if="auth.is_auth && canViewDueAlerts"
+            v-model="dueAlertsMenuOpen"
+            offset="8"
+          >
+            <template v-slot:activator="{ props }">
+              <v-btn
+                v-bind="props"
+                icon
+                variant="text"
+                size="32"
+                :class="['dock-btn', dueInvoices.summary.total_count > 0 ? 'di-dock-active' : 'text-medium-emphasis']"
+                :style="dueInvoices.summary.total_count > 0 ? { color: '#E65100' } : {}"
+                id="systembar-due-alerts-btn"
+              >
+                <v-badge
+                  v-if="dueInvoices.summary.total_count > 0"
+                  :content="dueInvoices.summary.total_count > 99 ? '99+' : dueInvoices.summary.total_count"
+                  :color="hasOverdueInvoices ? 'error' : '#E65100'"
+                  location="bottom end"
+                  offset-x="2"
+                  offset-y="2"
+                >
+                  <v-icon size="18" :class="{ 'ri-alert-icon-shake': dueInvoices.summary.total_count > 0 }">mdi-calendar-alert</v-icon>
+                </v-badge>
+                <v-icon v-else size="18">mdi-calendar-check-outline</v-icon>
+                <v-tooltip activator="parent" location="bottom">
+                  {{ dueInvoices.summary.total_count > 0
+                    ? $t('due_invoices_dock_tooltip', { count: dueInvoices.summary.total_count })
+                    : $t('no_due_invoices') }}
+                </v-tooltip>
+              </v-btn>
+            </template>
+
+            <v-card
+              class="dock-panel due-alerts-panel"
+              :class="main.is_dark ? 'panel-dark' : 'panel-light'"
+              min-width="400"
+              max-width="460"
+              rounded="xl"
+              elevation="16"
+            >
+              <!-- Panel Header -->
+              <div class="dock-panel-header d-flex align-center justify-space-between pa-3 border-b">
+                <div class="d-flex align-center ga-2">
+                  <v-icon size="20" color="#E65100">mdi-calendar-alert</v-icon>
+                  <span class="text-subtitle-2 font-weight-bold">{{ $t('due_invoices_title') }}</span>
+                  <v-chip
+                    v-if="dueInvoices.summary.total_count > 0"
+                    size="x-small"
+                    :color="hasOverdueInvoices ? 'error' : '#E65100'"
+                    variant="flat"
+                    class="font-weight-bold text-white"
+                  >
+                    {{ dueInvoices.summary.total_count }}
+                  </v-chip>
+                </div>
+                <div class="d-flex align-center ga-1">
+                  <v-btn
+                    icon
+                    variant="text"
+                    size="x-small"
+                    color="#E65100"
+                    :loading="dueInvoices.checking"
+                    @click="dueInvoices.triggerManualCheck()"
+                    :title="$t('check_due_alerts')"
+                  >
+                    <v-icon size="16">mdi-bell-check-outline</v-icon>
+                  </v-btn>
+                  <v-btn
+                    variant="text"
+                    size="x-small"
+                    color="#E65100"
+                    class="text-none font-weight-bold"
+                    @click="openFullDueInvoicesDialog('all')"
+                  >
+                    <v-icon size="14" class="mr-1">mdi-open-in-new</v-icon>
+                    {{ $t('view_all') }}
+                  </v-btn>
+                </div>
+              </div>
+
+              <!-- Module Breakdown Strip -->
+              <div
+                v-if="dueInvoices.summary.total_count > 0"
+                class="px-3 py-2 d-flex align-center flex-wrap ga-1.5 border-b"
+                style="background: rgba(128, 128, 128, 0.04);"
+              >
+                <v-chip
+                  v-if="dueInvoices.summary.supplier_count > 0"
+                  size="x-small"
+                  style="background: rgba(230, 81, 0, 0.14); color: #E65100; font-weight: 700;"
+                  variant="flat"
+                  class="cursor-pointer"
+                  @click="openFullDueInvoicesDialog('supplier')"
+                >
+                  <v-icon start size="12">mdi-file-document-outline</v-icon>
+                  {{ dueInvoices.summary.supplier_count }} {{ $t('supplier_invoices') }}
+                  • {{ main.formatDisplayNumber(dueInvoices.summary.supplier_total_remaining) }} {{ main.currency }}
+                </v-chip>
+                <v-chip
+                  v-if="dueInvoices.summary.client_count > 0"
+                  size="x-small"
+                  style="background: rgba(0, 131, 143, 0.14); color: #00838F; font-weight: 700;"
+                  variant="flat"
+                  class="cursor-pointer"
+                  @click="openFullDueInvoicesDialog('client')"
+                >
+                  <v-icon start size="12">mdi-receipt-text-outline</v-icon>
+                  {{ dueInvoices.summary.client_count }} {{ $t('client_invoices') }}
+                  • {{ main.formatDisplayNumber(dueInvoices.summary.client_total_remaining) }} {{ main.currency }}
+                </v-chip>
+              </div>
+
+              <!-- Quick Due Invoices List -->
+              <div class="issues-dropdown-list pa-2" style="max-height: 380px; overflow-y: auto;">
+                <div v-if="dueInvoices.allDueInvoices.length > 0">
+                  <div
+                    v-for="inv in dueInvoices.allDueInvoices.slice(0, 10)"
+                    :key="'sys-due-' + inv.kind + '-' + inv.id"
+                    class="issues-dropdown-item pa-2.5 rounded-lg mb-2 border transition-swing"
+                    :style="{ borderLeft: `4px solid ${inv.kind === 'supplier' ? '#E65100' : '#00838F'} !important` }"
+                  >
+                    <div class="d-flex align-center justify-space-between ga-2 mb-1">
+                      <div class="d-flex align-center ga-1.5 min-w-0">
+                        <v-icon size="14" :color="inv.kind === 'supplier' ? '#E65100' : '#00838F'">
+                          {{ inv.kind === 'supplier' ? 'mdi-file-document-outline' : 'mdi-receipt-text-outline' }}
+                        </v-icon>
+                        <span class="text-caption font-weight-bold text-high-emphasis text-truncate">
+                          {{ inv.trackingNumbers }}
+                        </span>
+                      </div>
+                      <v-chip
+                        size="x-small"
+                        :color="inv.daysOverdue > 0 ? 'error' : 'warning'"
+                        variant="tonal"
+                        class="font-weight-bold flex-shrink-0"
+                      >
+                        {{ inv.daysOverdue > 0 ? $t('overdue_days', { days: inv.daysOverdue }) : $t('due_today') }}
+                      </v-chip>
+                    </div>
+
+                    <div class="text-caption text-medium-emphasis d-flex align-center flex-wrap ga-2 mb-1">
+                      <span class="font-weight-medium text-high-emphasis">{{ inv.partnerName }}</span>
+                      <span v-if="inv.dueDate">• {{ main.formateDate(inv.dueDate) }}</span>
+                      <v-chip
+                        v-if="inv.rib"
+                        size="x-small"
+                        color="teal"
+                        variant="tonal"
+                        class="font-weight-medium"
+                      >
+                        RIB
+                      </v-chip>
+                      <v-chip
+                        v-else
+                        size="x-small"
+                        color="warning"
+                        variant="tonal"
+                        class="font-weight-medium"
+                      >
+                        {{ $t('rib_missing') }}
+                      </v-chip>
+                    </div>
+
+                    <div class="d-flex align-center justify-space-between pt-1">
+                      <span
+                        class="text-caption font-weight-bold"
+                        :style="{ color: inv.kind === 'supplier' ? '#E65100' : '#00838F' }"
+                      >
+                        {{ main.formatDisplayNumber(inv.remainingAmount) }} {{ main.currency }}
+                      </span>
+
+                      <div class="d-flex align-center ga-1">
+                        <v-btn
+                          size="x-small"
+                          variant="text"
+                          :color="inv.kind === 'supplier' ? '#E65100' : '#00838F'"
+                          class="text-none"
+                          @click="navigateToDueInvoice(inv)"
+                        >
+                          {{ $t('view_invoice') }}
+                        </v-btn>
+                        <v-btn
+                          v-if="inv.kind === 'supplier' && (auth.hasPermission('supplier_invoices.create') || auth.hasPermission('supplier_invoices.settlement'))"
+                          size="x-small"
+                          variant="tonal"
+                          color="#F57C00"
+                          class="text-none font-weight-bold"
+                          @click="createPaymentOrderFromDropdown(inv)"
+                        >
+                          {{ $t('payment_order_short') }}
+                        </v-btn>
+                        <v-btn
+                          v-if="canSettleDueInvoice(inv)"
+                          size="x-small"
+                          variant="flat"
+                          :color="inv.kind === 'supplier' ? '#E65100' : '#00838F'"
+                          class="text-none font-weight-bold text-white"
+                          @click="settleDueInvoiceFromDropdown(inv)"
+                        >
+                          {{ $t('settle') }}
+                        </v-btn>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Empty State -->
+                <div v-else class="text-center py-6 text-medium-emphasis">
+                  <v-icon size="36" color="success" class="mb-2">mdi-check-decagram-outline</v-icon>
+                  <div class="text-caption font-weight-bold">{{ $t('no_due_invoices') }}</div>
+                  <div class="text-caption text-disabled mt-0.5">{{ $t('no_due_invoices_desc') }}</div>
+                </div>
+              </div>
+
+              <!-- Footer -->
+              <div class="pa-2.5 border-t d-flex justify-center" style="background: rgba(128, 128, 128, 0.03);">
+                <v-btn
+                  block
+                  variant="tonal"
+                  color="#E65100"
+                  size="small"
+                  rounded="lg"
+                  prepend-icon="mdi-calendar-check-outline"
+                  class="text-none font-weight-bold"
+                  @click="openFullDueInvoicesDialog('all')"
+                >
+                  {{ $t('view_due_invoices') }} ({{ dueInvoices.summary.total_count }})
+                </v-btn>
+              </div>
+            </v-card>
+          </v-menu>
+
           <!-- Notification Bell Menu -->
           <v-menu
             transition="scale-transition"
@@ -857,13 +1094,64 @@
                   </div>
                   <div class="notif-item-body">
                     <div class="notif-item-title">
-                      <strong>{{ notif.actor_name }}</strong>
+                      <strong>{{ notif.actor_name || $t('system') }}</strong>
                       {{ getNotifActionText(notif.action) }}
                       <v-chip size="x-small" :color="notifCenter.getColorForModule(notif.type)" variant="tonal" class="ml-1">{{ $t(notifCenter.getI18nKeyForModule(notif.type)) }}</v-chip>
                     </div>
+                    <div
+                      v-if="hasRichNotifDetails(notif)"
+                      class="notif-item-details d-flex align-center flex-wrap ga-1.5 mt-1"
+                    >
+                      <span v-if="getNotifRef(notif)" class="notif-detail-pill">
+                        <v-icon size="11" class="mr-0.5">mdi-file-document-outline</v-icon>{{ getNotifRef(notif) }}
+                      </span>
+                      <span v-if="getNotifPartner(notif)" class="notif-detail-pill">
+                        <v-icon size="11" class="mr-0.5">mdi-domain</v-icon>{{ getNotifPartner(notif) }}
+                      </span>
+                      <span
+                        v-if="getNotifAmount(notif) !== null"
+                        class="notif-detail-pill font-weight-bold"
+                        :style="{ color: notifCenter.getColorForModule(notif.type) }"
+                      >
+                        {{ main.formatDisplayNumber(getNotifAmount(notif)) }} {{ notif.data?.currency || main.currency }}
+                      </span>
+                      <v-chip
+                        v-if="notif.data && notif.data.days_overdue > 0"
+                        size="x-small"
+                        color="error"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('overdue_days', { days: notif.data.days_overdue }) }}
+                      </v-chip>
+                      <v-chip
+                        v-else-if="notif.type === 'SupplierInvoiceDue' || notif.type === 'ClientInvoiceDue'"
+                        size="x-small"
+                        color="warning"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('due_today') }}
+                      </v-chip>
+                      <v-chip
+                        v-if="notif.type === 'SupplierPaymentOrder' && notif.data && notif.data.status"
+                        size="x-small"
+                        color="#E65100"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('payment_order_status_' + notif.data.status) }}
+                      </v-chip>
+                    </div>
                     <div class="notif-item-meta">
-                      <span v-if="notif.data && notif.data.tracking" class="mr-2">
+                      <span v-if="notif.data && notif.data.due_date" class="mr-2">
+                        <v-icon size="10" class="mr-1">mdi-calendar-clock</v-icon>{{ main.formateDate(notif.data.due_date) }}
+                      </span>
+                      <span v-else-if="notif.data && notif.data.tracking" class="mr-2">
                         <v-icon size="10" class="mr-1">mdi-barcode</v-icon>{{ notif.data.tracking }}
+                      </span>
+                      <span v-if="notif.data && (notif.data.partner_rib || notif.data.beneficiary_rib)" class="mr-2">
+                        <v-icon size="10" class="mr-1">mdi-bank-outline</v-icon>{{ notif.data.partner_rib || notif.data.beneficiary_rib }}
                       </span>
                       <span class="notif-time">
                         <v-icon size="10" class="mr-1">mdi-clock-outline</v-icon>
@@ -1070,6 +1358,7 @@ import { usePwa } from '@/stores/pwa';
 import { useNavigationHistory } from '@/stores/NavigationHistory';
 import { useWebPush } from '@/stores/WebPush';
 import { useRecordIssues } from '@/stores/RecordIssues';
+import { useDueInvoices } from '@/stores/DueInvoices';
 import { getRouteMetadata } from '@/utils/routeMetadata';
 import annyang from 'annyang';
 import CommandPalette from '@/components/schema/CommandPalette.vue';
@@ -1086,6 +1375,7 @@ export default {
       aboutDialogOpen: false,
       notifMenuOpen: false,
       issuesMenuOpen: false,
+      dueAlertsMenuOpen: false,
       commandPaletteOpen: false,
       historyTab: 'recents',
       historySearchQuery: '',
@@ -1097,7 +1387,20 @@ export default {
     auth() { return useAuth(); },
     _online() { return useOnlineUsers(); },
     recordIssues() { return useRecordIssues(); },
+    dueInvoices() { return useDueInvoices(); },
     notifCenter() { return useNotificationCenter(); },
+    canViewDueAlerts() {
+      return (
+        this.auth.hasPermission('supplier_invoices.view') ||
+        this.auth.hasPermission('supplier_invoices.settlement') ||
+        this.auth.hasPermission('client_invoices.view') ||
+        this.auth.hasPermission('client_invoices.settlement')
+      );
+    },
+    hasOverdueInvoices() {
+      const s = this.dueInvoices.summary || {};
+      return (s.supplier_overdue_count || 0) + (s.client_overdue_count || 0) > 0;
+    },
     webPush() { return useWebPush(); },
     pwa() { return usePwa(); },
     navHistory() {
@@ -1233,9 +1536,47 @@ export default {
       const map = {
         created: this.$t('created').toLowerCase(),
         updated: this.$t('updated').toLowerCase(),
-        deleted: this.$t('deleted').toLowerCase()
+        deleted: this.$t('deleted').toLowerCase(),
+        overdue: this.$t('overdue').toLowerCase(),
+        due_today: this.$t('due_today').toLowerCase(),
+        sent_to_bank: this.$t('payment_order_status_sent_to_bank').toLowerCase(),
+        executed: this.$t('payment_order_status_executed').toLowerCase(),
+        approved: this.$t('payment_order_status_approved').toLowerCase(),
+        cancelled: this.$t('payment_order_status_cancelled').toLowerCase(),
       };
       return map[action] || action;
+    },
+    hasRichNotifDetails(notif) {
+      const d = notif?.data;
+      if (!d || typeof d !== 'object') return false;
+      return Boolean(
+        this.getNotifRef(notif) ||
+        this.getNotifPartner(notif) ||
+        this.getNotifAmount(notif) !== null ||
+        notif.type === 'SupplierInvoiceDue' ||
+        notif.type === 'ClientInvoiceDue' ||
+        notif.type === 'SupplierPaymentOrder'
+      );
+    },
+    getNotifRef(notif) {
+      const d = notif?.data || {};
+      if (d.order_number) return d.order_number;
+      if (d.tracking) return d.tracking;
+      if (d.tracking_number) return d.tracking_number;
+      if (Array.isArray(d.tracking_numbers) && d.tracking_numbers.length) {
+        return d.tracking_numbers.join(', ');
+      }
+      if (d.invoice_reference) return d.invoice_reference;
+      return '';
+    },
+    getNotifPartner(notif) {
+      const d = notif?.data || {};
+      return d.partner_name || d.beneficiary_name || d.supplier_name || d.client_name || d.supplier || '';
+    },
+    getNotifAmount(notif) {
+      const d = notif?.data || {};
+      const val = d.remaining_amount ?? d.total_amount ?? d.total_ttc ?? d.price ?? d.total_price ?? null;
+      return val !== null && val !== undefined && val !== '' ? Number(val) : null;
     },
     onNotifClick(notif) {
       if (!notif.read_at) {
@@ -1298,6 +1639,41 @@ export default {
     resolveIssueFromDropdown(issue) {
       this.issuesMenuOpen = false;
       this.recordIssues.promptResolve(issue);
+    },
+    openFullDueInvoicesDialog(tab = 'all') {
+      this.dueAlertsMenuOpen = false;
+      this.dueInvoices.openDialog(tab);
+    },
+    canSettleDueInvoice(inv) {
+      return inv.kind === 'supplier'
+        ? this.auth.hasPermission('supplier_invoices.settlement')
+        : this.auth.hasPermission('client_invoices.settlement');
+    },
+    navigateToDueInvoice(inv) {
+      this.dueAlertsMenuOpen = false;
+      const routeName = inv.kind === 'supplier' ? 'view_supplier_invoice' : 'view_client_invoice';
+      this.$router.push({ name: routeName, query: { ids: [inv.id] } }).catch(() => {});
+    },
+    createPaymentOrderFromDropdown(inv) {
+      this.dueAlertsMenuOpen = false;
+      this.$router.push({
+        name: 'list_supplier_invoice',
+        query: { createPaymentOrderFor: inv.id },
+      }).catch(() => {});
+    },
+    settleDueInvoiceFromDropdown(inv) {
+      this.dueAlertsMenuOpen = false;
+      if (inv.kind === 'supplier') {
+        this.$router.push({
+          name: 'supplier_settlement',
+          query: inv.partnerId ? { supplier_id: inv.partnerId, invoice_id: inv.id } : {},
+        }).catch(() => {});
+      } else {
+        this.$router.push({
+          name: 'client_settlement',
+          query: inv.partnerId ? { client_id: inv.partnerId, invoice_id: inv.id } : {},
+        }).catch(() => {});
+      }
     }
   },
   watch: {
@@ -1310,13 +1686,15 @@ export default {
         if (isAuth) {
           // Connect WebSocket (idempotent — OnlineUsers.connect() guards _connected)
           this._online.connect();
-          // Init notification center, web push, and record issues for the new session
+          // Init notification center, web push, record issues, and due settlement alerts for the new session
           try { this.notifCenter.init(); } catch (_) {}
           try { this.webPush.init(); } catch (_) {}
           try { this.recordIssues.checkOnAppAccess(); } catch (_) {}
+          try { this.dueInvoices.checkOnAppAccess(); } catch (_) {}
         } else {
           // Disconnect Echo when logged out (also fires on cold load before auth resolves)
           this._online.disconnect();
+          try { this.dueInvoices.resetOnLogout(); } catch (_) {}
         }
       }
     }
@@ -2128,6 +2506,20 @@ export default {
 .notif-item-title {
   font-size: 12px;
   line-height: 1.4;
+}
+
+.notif-item-details {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.notif-detail-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.08);
+  font-size: 10.5px;
 }
 
 .notif-item-meta {

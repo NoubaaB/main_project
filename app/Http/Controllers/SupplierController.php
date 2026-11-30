@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Supplier;
+use App\Services\InvoiceSettlementService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -36,6 +37,13 @@ class SupplierController extends Controller
             'name' => 'required|string|max:100|min:2|unique:suppliers,name',
             'phone' => 'nullable|string|max:20',
             'ice' => 'nullable|string|max:50',
+            'bank_name' => 'nullable|string|max:120',
+            'bank_agency' => 'nullable|string|max:120',
+            'bank_account_holder' => 'nullable|string|max:150',
+            'rib' => 'nullable|string|max:60',
+            'iban' => 'nullable|string|max:60',
+            'swift_code' => 'nullable|string|max:30',
+            'payment_delay_days' => 'nullable|integer|min:0|max:3650',
             'email' => 'nullable|email|max:50',
             'address' => 'nullable|string|max:100',
             'city' => 'nullable|string|max:50',
@@ -76,6 +84,13 @@ class SupplierController extends Controller
             'name' => 'required|string|max:100|min:2|unique:suppliers,name,' . $supplier->id,
             'phone' => 'nullable|string|max:20',
             'ice' => 'nullable|string|max:50',
+            'bank_name' => 'nullable|string|max:120',
+            'bank_agency' => 'nullable|string|max:120',
+            'bank_account_holder' => 'nullable|string|max:150',
+            'rib' => 'nullable|string|max:60',
+            'iban' => 'nullable|string|max:60',
+            'swift_code' => 'nullable|string|max:30',
+            'payment_delay_days' => 'nullable|integer|min:0|max:3650',
             'email' => 'nullable|email|max:50',
             'address' => 'nullable|string|max:100',
             'city' => 'nullable|string|max:50',
@@ -91,8 +106,17 @@ class SupplierController extends Controller
             'plafond_blocking_scope' => 'nullable|string|in:past_unpaid,current_month_only',
         ]);
 
+        $oldData = $supplier->toArray();
+        $oldDelay = $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null;
+
         $supplier->update($validated);
-        $this->broadcastChange('Supplier', 'updated', $supplier->id, $supplier->toArray());
+
+        $newDelay = $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null;
+        if (array_key_exists('payment_delay_days', $validated) && $oldDelay !== $newDelay) {
+            app(InvoiceSettlementService::class)->syncDueDatesForPartner('supplier', $supplier);
+        }
+
+        $this->broadcastChange('Supplier', 'updated', $supplier->id, $supplier->toArray(), $oldData);
 
         return response()->json(['supplier' => $supplier]);
     }

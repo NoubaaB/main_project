@@ -7,6 +7,7 @@ use App\Models\ChatConversation;
 use App\Models\ChatMessage;
 use App\Models\User;
 use App\Services\AiDatabaseService;
+use App\Services\AiFrontendUiSkillService;
 use App\Services\DakhlaAccountingPromptService;
 use App\Services\LMStudioService;
 use App\Services\MoroccanTaxService;
@@ -20,12 +21,16 @@ use Throwable;
 
 class AIAssistantController extends Controller
 {
+    private AiFrontendUiSkillService $uiSkill;
+
     public function __construct(
         private LMStudioService $lmStudio,
         private AiDatabaseService $aiDb,
         private DakhlaAccountingPromptService $dakhlaPrompts,
-        private MoroccanTaxService $taxService
+        private MoroccanTaxService $taxService,
+        ?AiFrontendUiSkillService $uiSkill = null
     ) {
+        $this->uiSkill = $uiSkill ?? app(AiFrontendUiSkillService::class);
     }
 
     /**
@@ -865,6 +870,8 @@ class AIAssistantController extends Controller
         $canViewThinking = $user->canViewAIThinking();
         $canViewSql = $user->canViewAISql();
         $prelimVisualIntent = $this->classifyVisualIntent($question, [], $excelPayload, null);
+        $prelimUiIntent = $this->uiSkill->detectUiDashboardIntent($question, $prelimVisualIntent, [], []);
+        $prelimExpectUi = $prelimUiIntent === 'vue_dashboard';
         $requestedChartCount = $this->detectRequestedChartCount($question, $prelimVisualIntent);
         $prelimExpectChart = $prelimVisualIntent === 'prefer_chart' && $this->hasChartableData([], $excelPayload);
 
@@ -887,6 +894,9 @@ class AIAssistantController extends Controller
             'visual_intent' => $prelimVisualIntent,
             'expect_chart' => $prelimExpectChart,
             'expected_chart_count' => $prelimExpectChart ? max(1, $requestedChartCount) : 0,
+            'ui_intent' => $prelimUiIntent,
+            'expect_ui' => $prelimExpectUi,
+            'expected_ui_count' => $prelimExpectUi ? 1 : 0,
         ];
         $emit('meta', $metaPayload);
 
@@ -991,6 +1001,11 @@ class AIAssistantController extends Controller
                         'visual_intent' => 'none',
                         'expect_chart' => false,
                         'expected_chart_count' => 0,
+                        'ui_intent' => 'none',
+                        'expect_ui' => false,
+                        'expected_ui_count' => 0,
+                        'ui_blocks' => [],
+                        'suppress_duplicate_charts' => false,
                         'chart' => null,
                         'charts' => [],
                         'action' => null,
@@ -1047,6 +1062,8 @@ class AIAssistantController extends Controller
         }
 
         $visualIntent = $this->classifyVisualIntent($question, $sqlRows, $excelPayload, $actionProposal, $sqlQuery, $sqlDatasets);
+        $uiIntent = $this->uiSkill->detectUiDashboardIntent($question, $visualIntent, $sqlRows, $sqlDatasets);
+        $expectUi = ($uiIntent === 'vue_dashboard');
         $requestedChartCount = $this->detectRequestedChartCount($question, $visualIntent);
         $expectChart = $this->computeExpectChart($visualIntent, $question, $sqlQuery, $sqlRows, $excelPayload, $sqlDatasets);
         $expectedChartCount = $expectChart ? max(1, $requestedChartCount) : 0;
@@ -1061,6 +1078,9 @@ class AIAssistantController extends Controller
             'visual_intent' => $visualIntent,
             'expect_chart' => $expectChart,
             'expected_chart_count' => $expectedChartCount,
+            'ui_intent' => $uiIntent,
+            'expect_ui' => $expectUi,
+            'expected_ui_count' => $expectUi ? 1 : 0,
         ]);
 
         $synthesisMaxSchemaTables = ($actionProposal !== null && $sqlQuery === null) ? 3 : 14;
@@ -1071,6 +1091,16 @@ class AIAssistantController extends Controller
             $synthesisMaxSchemaTables
         );
 
+        $uiSkillPrompt = $uiIntent !== 'none'
+            ? $this->uiSkill->buildFrontendArchitectSkillPrompt([
+                'ui_intent' => $uiIntent,
+                'theme' => $theme,
+                'locale' => $locale,
+                'fiscal_context' => $fiscal,
+                'has_data' => !empty($sqlRows) || !empty($sqlDatasets) || $excelPayload !== null,
+            ])
+            : '';
+
         $systemPrompt = $this->dakhlaPrompts->buildChatSystemPrompt([
             'language' => $locale,
             'theme' => $theme,
@@ -1080,6 +1110,8 @@ class AIAssistantController extends Controller
             'has_excel' => $excelPayload !== null,
             'visual_intent' => $visualIntent,
             'expected_chart_count' => $expectedChartCount,
+            'ui_intent' => $uiIntent,
+            'ui_skill_prompt' => $uiSkillPrompt,
             'fiscal_context' => $fiscal,
         ]);
 
@@ -1101,16 +1133,16 @@ class AIAssistantController extends Controller
             $clientHistory
         );
 
-        // Stream tokens live (and suppress raw fenced chart-spec / action-proposal blocks from answer stream)
+        // Stream tokens live (and suppress raw fenced chart-spec / action-proposal / vue-ui blocks from answer stream)
         $chartSpec = null;
         $rawAnswer = '';
         $thinkingText = '';
         $thinkingTime = 0.0;
         $totalTime = 0.0;
         $usedModel = $model;
-        $synthesisMaxTokens = ($actionProposal !== null && !$expectChart)
+        $synthesisMaxTokens = ($actionProposal !== null && !$expectChart && $uiIntent === 'none')
             ? 1024
-            : ($requestedChartCount >= 2 ? 8192 : 4096);
+            : (($uiIntent === 'vue_dashboard' || $requestedChartCount >= 2) ? 8192 : ($uiIntent === 'vue_widget' ? 6144 : 4096));
 
         if ($streamMode) {
             $streamResult = $this->streamWithStructuredBlockFilter(
@@ -1132,6 +1164,14 @@ class AIAssistantController extends Controller
                 },
                 function (string $answerDelta) use ($emit): void {
                     $emit('answer', ['delta' => $answerDelta]);
+                },
+                function () use ($emit, $locale, $fiscal, $uiIntent): void {
+                    $emit('stage', [
+                        'stage' => 'synthesizing_ui',
+                        'label' => $this->stageLabel('synthesizing_ui', $locale, $fiscal),
+                        'ui_intent' => $uiIntent,
+                        'expect_ui' => true,
+                    ]);
                 }
             );
 
@@ -1155,8 +1195,18 @@ class AIAssistantController extends Controller
             $usedModel = $syncResult['model'];
         }
 
-        // 8. Extract ALL fenced chart-spec / action-proposal blocks emitted by LM Studio
-        [$cleanAnswer, $extractedCharts, $extractedAction] = $this->extractStructuredBlocks($rawAnswer);
+        // 8. Extract ALL fenced vue-ui / chart-spec / action-proposal blocks emitted by LM Studio
+        [$cleanAfterUi, $extractedUiBlocks] = $this->uiSkill->extractUiBlocks($rawAnswer, $fiscal);
+        [$cleanAnswer, $extractedCharts, $extractedAction] = $this->extractStructuredBlocks($cleanAfterUi);
+
+        $uiBlocks = ($uiIntent !== 'none') ? $extractedUiBlocks : [];
+        $uiAlreadyHasCharts = false;
+        foreach ($uiBlocks as $blk) {
+            if (!empty($blk['charts']) || !empty($blk['has_charts'])) {
+                $uiAlreadyHasCharts = true;
+                break;
+            }
+        }
 
         $charts = [];
         if ($visualIntent !== 'none') {
@@ -1167,7 +1217,7 @@ class AIAssistantController extends Controller
                 }
             }
 
-            if (empty($charts) && $expectChart && count($sqlDatasets) >= 2) {
+            if (empty($charts) && !$uiAlreadyHasCharts && $expectChart && count($sqlDatasets) >= 2) {
                 $charts = $this->autoSynthesizeMultiCharts(
                     $question,
                     $sqlDatasets,
@@ -1177,7 +1227,7 @@ class AIAssistantController extends Controller
                 );
             }
 
-            if (empty($charts) && $this->shouldAutoSynthesizeChart($question, $sqlRows, $excelPayload, $visualIntent, $sqlQuery, $sqlDatasets)) {
+            if (empty($charts) && !$uiAlreadyHasCharts && $this->shouldAutoSynthesizeChart($question, $sqlRows, $excelPayload, $visualIntent, $sqlQuery, $sqlDatasets)) {
                 $fallbackChart = $this->autoSynthesizeChart($question, $sqlRows, $excelPayload, $locale, $fiscal);
                 if ($fallbackChart !== null && !$this->isDegenerateChartSpec($fallbackChart)) {
                     $charts[] = $fallbackChart;
@@ -1185,10 +1235,47 @@ class AIAssistantController extends Controller
             }
         }
 
+        // Deterministic Vue+Vuetify+ApexCharts KPI Dashboard fallback when LM emitted 0 vue-ui blocks on dashboard intent
+        if (
+            $uiIntent === 'vue_dashboard'
+            && empty($uiBlocks)
+            && (!empty($charts) || !empty($sqlDatasets) || !empty($sqlRows) || $excelPayload !== null)
+        ) {
+            $synthesizedUi = $this->uiSkill->synthesizeDashboardUiFromData(
+                $question,
+                $sqlRows,
+                $sqlDatasets,
+                $charts,
+                $excelPayload,
+                $locale,
+                $fiscal
+            );
+            if ($synthesizedUi !== null) {
+                $uiBlocks[] = $synthesizedUi;
+            }
+        }
+
+        $hasEmbeddedUiCharts = false;
+        foreach ($uiBlocks as $blk) {
+            if (!empty($blk['charts']) || !empty($blk['has_charts'])) {
+                $hasEmbeddedUiCharts = true;
+                break;
+            }
+        }
+        $suppressDuplicateCharts = !empty($uiBlocks) && $hasEmbeddedUiCharts;
+
         $chartSpec = $charts[0] ?? null;
         if (!empty($charts)) {
             $emit('charts', ['charts' => $charts]);
             $emit('chart', $chartSpec);
+        }
+
+        if (!empty($uiBlocks)) {
+            $emit('ui_blocks', [
+                'ui_blocks' => $uiBlocks,
+                'ui_intent' => $uiIntent,
+                'suppress_duplicate_charts' => $suppressDuplicateCharts,
+            ]);
         }
 
         if (($actionProposal === null || !($actionProposal['valid'] ?? false)) && $extractedAction !== null) {
@@ -1222,6 +1309,11 @@ class AIAssistantController extends Controller
             'visual_intent' => $visualIntent,
             'expect_chart' => $expectChart,
             'expected_chart_count' => $expectedChartCount,
+            'ui_intent' => $uiIntent,
+            'expect_ui' => $expectUi,
+            'expected_ui_count' => $expectUi ? max(1, count($uiBlocks)) : 0,
+            'ui_blocks' => $uiBlocks,
+            'suppress_duplicate_charts' => $suppressDuplicateCharts,
             'chart' => $chartSpec,
             'charts' => $charts,
             'action' => $actionProposal,
@@ -1252,26 +1344,32 @@ class AIAssistantController extends Controller
 
     /**
      * Stream via LMStudioService while intercepting ```chart-spec ... ```, ```action-proposal ... ```,
-     * and structured ```json / bare ``` chart/action JSON blocks so raw JSON does not pollute
-     * the live Markdown answer stream.
+     * ```vue-ui / ```ui-layout / ```vuetify / runnable ```vue UI blocks, and structured ```json / bare ```
+     * chart/action JSON blocks so raw code/JSON does not pollute the live Markdown answer stream.
      */
     private function streamWithStructuredBlockFilter(
         array $messages,
         array $options,
         callable $onThinking,
-        callable $onAnswer
+        callable $onAnswer,
+        ?callable $onUiFenceStart = null
     ): array {
         $rawCollected = '';
         $pending = '';
-        // null | 'strict' (chart-spec / action-proposal) | 'inspect' (```json or bare ```\n{)
+        // null | 'strict' | 'strict_ui' | 'inspect' | 'inspect_vue'
         $fenceMode = null;
         $fenceHeader = '';
         $fenceBody = '';
+        $uiNotifiedInFence = false;
 
         $flushVisible = function (string $text) use ($onAnswer): void {
             if ($text !== '') {
                 $onAnswer($text);
             }
+        };
+
+        $looksLikeVueUiBody = static function (string $body): bool {
+            return (bool) preg_match('/<(?:template\b|v-[a-z0-9-]+|apexchart\b)/i', $body);
         };
 
         $result = $this->lmStudio->streamChat(
@@ -1284,13 +1382,24 @@ class AIAssistantController extends Controller
                 &$fenceMode,
                 &$fenceHeader,
                 &$fenceBody,
-                $flushVisible
+                &$uiNotifiedInFence,
+                $flushVisible,
+                $looksLikeVueUiBody,
+                $onUiFenceStart
             ): void {
                 $rawCollected .= $delta;
                 $pending .= $delta;
 
                 while ($pending !== '') {
                     if ($fenceMode !== null) {
+                        if ($fenceMode === 'inspect_vue' && $looksLikeVueUiBody($fenceBody . $pending)) {
+                            $fenceMode = 'strict_ui';
+                            if (!$uiNotifiedInFence && $onUiFenceStart !== null) {
+                                $uiNotifiedInFence = true;
+                                $onUiFenceStart();
+                            }
+                        }
+
                         $closePos = strpos($pending, '```');
                         if ($closePos !== false) {
                             $fenceBody .= substr($pending, 0, $closePos);
@@ -1306,6 +1415,16 @@ class AIAssistantController extends Controller
                                 } else {
                                     $pending = ltrim($pending, "\r\n");
                                 }
+                            } elseif ($fenceMode === 'inspect_vue') {
+                                if ($looksLikeVueUiBody($fenceBody)) {
+                                    if (!$uiNotifiedInFence && $onUiFenceStart !== null) {
+                                        $uiNotifiedInFence = true;
+                                        $onUiFenceStart();
+                                    }
+                                    $pending = ltrim($pending, "\r\n");
+                                } else {
+                                    $flushVisible($fenceHeader . $fenceBody . '```');
+                                }
                             } else {
                                 $pending = ltrim($pending, "\r\n");
                             }
@@ -1313,6 +1432,7 @@ class AIAssistantController extends Controller
                             $fenceMode = null;
                             $fenceHeader = '';
                             $fenceBody = '';
+                            $uiNotifiedInFence = false;
                             continue;
                         }
 
@@ -1323,53 +1443,34 @@ class AIAssistantController extends Controller
                         }
 
                         // Safety valve: if an inspectable fence exceeds 64KB without closing, flush it as normal code
-                        if ($fenceMode === 'inspect' && strlen($fenceBody) > 65536) {
+                        if (in_array($fenceMode, ['inspect', 'inspect_vue'], true) && strlen($fenceBody) > 65536) {
                             $flushVisible($fenceHeader . $fenceBody . $pending);
                             $fenceMode = null;
                             $fenceHeader = '';
                             $fenceBody = '';
                             $pending = '';
+                            $uiNotifiedInFence = false;
                         }
                         break;
                     }
 
-                    // 1. Strict structured fences: ```chart-spec or ```action-proposal
-                    if (preg_match('/```(?:chart-spec|action-proposal)\b/i', $pending, $m, PREG_OFFSET_CAPTURE)) {
-                        $offset = $m[0][1];
-                        $flushVisible(substr($pending, 0, $offset));
-                        $fenceMode = 'strict';
-                        $fenceHeader = $m[0][0];
+                    $candidate = $this->findNextFenceCandidate($pending);
+                    if ($candidate !== null) {
+                        $flushVisible(substr($pending, 0, $candidate['offset']));
+                        $fenceMode = $candidate['mode'];
+                        $fenceHeader = $candidate['header'];
                         $fenceBody = '';
-                        $pending = substr($pending, $offset + strlen($m[0][0]));
-                        continue;
-                    }
+                        $uiNotifiedInFence = false;
+                        $pending = substr($pending, $candidate['consume_end']);
 
-                    // 2. ```json fence (wait until closing ``` to determine whether it is chart/action JSON)
-                    if (preg_match('/```json\b/i', $pending, $m, PREG_OFFSET_CAPTURE)) {
-                        $offset = $m[0][1];
-                        $flushVisible(substr($pending, 0, $offset));
-                        $fenceMode = 'inspect';
-                        $fenceHeader = $m[0][0];
-                        $fenceBody = '';
-                        $pending = substr($pending, $offset + strlen($m[0][0]));
-                        continue;
-                    }
-
-                    // 3. Bare ``` fence: inspect only when the first non-whitespace char inside is '{' or '['
-                    if (preg_match('/```(?=[ \t]*\r?\n[ \t]*\S)/', $pending, $m, PREG_OFFSET_CAPTURE)) {
-                        $offset = $m[0][1];
-                        $afterTicks = substr($pending, $offset + 3);
-                        if (preg_match('/^[ \t]*\r?\n[ \t]*[\{\[]/', $afterTicks)) {
-                            $flushVisible(substr($pending, 0, $offset));
-                            $fenceMode = 'inspect';
-                            $fenceHeader = '```';
-                            $fenceBody = '';
-                            $pending = $afterTicks;
-                            continue;
+                        if ($fenceMode === 'strict_ui' && $onUiFenceStart !== null) {
+                            $uiNotifiedInFence = true;
+                            $onUiFenceStart();
                         }
+                        continue;
                     }
 
-                    // Hold back trailing partial fence opener across chunk boundaries (e.g. ```, ```chart-, ```json, ```\n  )
+                    // Hold back trailing partial fence opener across chunk boundaries (e.g. ```, ```chart-, ```vue, ```json, ```\n  )
                     if (preg_match('/`{1,3}(?:[a-z-]*|[ \t]*\r?\n?[ \t]*)$/i', $pending, $tailMatch, PREG_OFFSET_CAPTURE)) {
                         $tailOffset = $tailMatch[0][1];
                         $tail = $tailMatch[0][0];
@@ -1395,6 +1496,11 @@ class AIAssistantController extends Controller
             if (!$isStructured) {
                 $flushVisible($fenceHeader . $remainingBody);
             }
+        } elseif ($fenceMode === 'inspect_vue') {
+            $remainingBody = $fenceBody . $pending;
+            if (!preg_match('/<(?:template\b|v-[a-z0-9-]+|apexchart\b)/i', $remainingBody)) {
+                $flushVisible($fenceHeader . $remainingBody);
+            }
         } elseif ($fenceMode === null && $pending !== '') {
             $flushVisible($pending);
         }
@@ -1404,12 +1510,75 @@ class AIAssistantController extends Controller
     }
 
     /**
+     * Find the earliest structured markdown fence opener in $pending.
+     *
+     * @return array{offset: int, mode: string, header: string, consume_end: int}|null
+     */
+    private function findNextFenceCandidate(string $pending): ?array
+    {
+        $candidates = [];
+
+        if (preg_match('/```(?:chart-spec|action-proposal)\b/i', $pending, $m, PREG_OFFSET_CAPTURE)) {
+            $candidates[] = [
+                'offset' => (int) $m[0][1],
+                'mode' => 'strict',
+                'header' => $m[0][0],
+                'consume_end' => (int) $m[0][1] + strlen($m[0][0]),
+            ];
+        }
+
+        if (preg_match('/```(?:vue-ui|ui-layout|vuetify)\b/i', $pending, $m, PREG_OFFSET_CAPTURE)) {
+            $candidates[] = [
+                'offset' => (int) $m[0][1],
+                'mode' => 'strict_ui',
+                'header' => $m[0][0],
+                'consume_end' => (int) $m[0][1] + strlen($m[0][0]),
+            ];
+        }
+
+        if (preg_match('/```vue(?=[ \t]*(?:\r?\n|<))/i', $pending, $m, PREG_OFFSET_CAPTURE)) {
+            $candidates[] = [
+                'offset' => (int) $m[0][1],
+                'mode' => 'inspect_vue',
+                'header' => $m[0][0],
+                'consume_end' => (int) $m[0][1] + strlen($m[0][0]),
+            ];
+        }
+
+        if (preg_match('/```json\b/i', $pending, $m, PREG_OFFSET_CAPTURE)) {
+            $candidates[] = [
+                'offset' => (int) $m[0][1],
+                'mode' => 'inspect',
+                'header' => $m[0][0],
+                'consume_end' => (int) $m[0][1] + strlen($m[0][0]),
+            ];
+        }
+
+        if (preg_match('/```(?=[ \t]*\r?\n[ \t]*[\{\[])/', $pending, $m, PREG_OFFSET_CAPTURE)) {
+            $candidates[] = [
+                'offset' => (int) $m[0][1],
+                'mode' => 'inspect',
+                'header' => '```',
+                'consume_end' => (int) $m[0][1] + 3,
+            ];
+        }
+
+        if (empty($candidates)) {
+            return null;
+        }
+
+        usort($candidates, fn (array $a, array $b): int => $a['offset'] <=> $b['offset']);
+
+        return $candidates[0];
+    }
+
+    /**
      * Determine whether multi-query SQL decomposition should split a multi-chart/dashboard
      * request into 2-4 crisp independent queries rather than one giant UNION query.
      */
     private function shouldUseMultiQuerySql(string $question, int $requestedChartCount): bool
     {
-        if ($requestedChartCount >= 2) {
+        if ($requestedChartCount >= 2 || $this->uiSkill->isExplicitUiDashboardRequest($question)) {
             return true;
         }
 
@@ -1869,6 +2038,11 @@ class AIAssistantController extends Controller
             'visual_intent' => 'none',
             'expect_chart' => false,
             'expected_chart_count' => 0,
+            'ui_intent' => 'none',
+            'expect_ui' => false,
+            'expected_ui_count' => 0,
+            'ui_blocks' => [],
+            'suppress_duplicate_charts' => false,
             'chart' => null,
             'charts' => [],
             'action' => $actionProposal,
@@ -1978,6 +2152,9 @@ class AIAssistantController extends Controller
             'dakhla_zero_tva' => !$fiscal['applies_tva'],
             'fiscal_badge' => $fiscal['badge_label'],
             'fiscal_context' => $fiscal,
+            'ui_intent' => $outMetadata['ui_intent'] ?? 'none',
+            'ui_blocks' => $outMetadata['ui_blocks'] ?? [],
+            'suppress_duplicate_charts' => (bool) ($outMetadata['suppress_duplicate_charts'] ?? false),
             'chart' => $chartSpec,
             'charts' => $charts,
             'action' => $actionProposal,
@@ -2355,14 +2532,7 @@ class AIAssistantController extends Controller
 
     private function looksLikeCrudRequest(string $question): bool
     {
-        return (bool) preg_match(
-            '/\b(insert|create|add|register|store|update|edit|modify|change|set|delete|remove|drop|bulk|batch|several|multiple|mass|'
-            . 'ajouter|ajoute|créer|crée|cree|insérer|insere|enregistrer|modifier|modifie|mettre\s*à\s*jour|'
-            . 'supprimer|supprime|effacer|enlever|retirer|plusieurs|'
-            . 'crear|añadir|anadir|insertar|actualizar|modificar|eliminar|borrar|quitar|varios|'
-            . 'أضف|انشئ|عدل|حدث|احذف)\b/ui',
-            $question
-        );
+        return $this->uiSkill->looksLikeCrudMutation($question);
     }
 
     /**
@@ -2686,10 +2856,7 @@ class AIAssistantController extends Controller
         $lower = mb_strtolower($question, 'UTF-8');
 
         // 1. Explicit text-only / no-chart request overrides everything
-        if (preg_match(
-            '/\b(no\s+charts?|without\s+(?:a\s+)?charts?|no\s+graphs?|without\s+(?:a\s+)?graphs?|text\s+only|only\s+text|just\s+text|plain\s+text|no\s+visuals?|sans\s+graphiques?|pas\s+de\s+graphiques?|aucun\s+graphique|en\s+texte|seulement\s+texte|texte\s+uniquement|solo\s+texto|sin\s+gr[aá]ficos?|sin\s+diagramas?|بدون\s*رسم|نص\s*فقط|بدون\s*مخطط)\b/ui',
-            $lower
-        )) {
+        if ($this->uiSkill->isExplicitTextOnlyOrNoUiRequest($question)) {
             return 'none';
         }
 
@@ -2702,15 +2869,17 @@ class AIAssistantController extends Controller
         $hasMultiDatasets = !empty($sqlDatasets);
         $excelRows = $hasExcel ? ($excelPayload['rows'] ?? ($excelPayload['sampleRows'] ?? [])) : [];
         $hasChartKeyword = $this->hasVisualAnalyticsKeyword($lower);
+        $isExplicitUiDashboard = $this->uiSkill->isExplicitUiDashboardRequest($question);
 
-        // 3. Conversational / definition / accounting rule question with no data rows (unless user explicitly asks for a visual comparison)
-        if (count($sqlRows) === 0 && !$hasMultiDatasets && !$hasExcel && !$hasChartKeyword) {
+        // 3. Conversational / definition / accounting rule question with no data rows (unless user explicitly asks for a visual comparison or UI layout)
+        if (count($sqlRows) === 0 && !$hasMultiDatasets && !$hasExcel && !$hasChartKeyword && !$isExplicitUiDashboard) {
             return 'none';
         }
 
         // Scalar 1-row SQL result without multi-datasets or Excel cannot produce meaningful multi-category visuals
+        // UNLESS user explicitly requested an executive KPI dashboard / interactive Vue UI layout
         if (count($sqlRows) === 1 && !$hasMultiDatasets && !$hasExcel) {
-            return 'none';
+            return $isExplicitUiDashboard ? 'prefer_chart' : 'none';
         }
 
         // 4. Plain non-aggregated entity / directory lookup (even with >= 2 rows)
@@ -2722,7 +2891,7 @@ class AIAssistantController extends Controller
             '/\b(list|lister|liste|show|afficher|affiche|find|trouver|what\s+is|who\s+is|email|phone|t[eé]l[eé]phone|address|adresse|name|nom|status|statut|active|actif|warehouses?|entrep[oô]ts?|suppliers?|fournisseurs?|clients?|workers?|ouvriers?|corporals?|caporaux|sections?|categories|cat[eé]gories|ships?|trucks?|navires?|camions?)\b/ui',
             $lower
         );
-        if ($isDirectoryLookup && !$hasChartKeyword && !$isSqlAggregated && !$hasMultiDatasets && count($excelRows) < 2) {
+        if ($isDirectoryLookup && !$hasChartKeyword && !$isExplicitUiDashboard && !$isSqlAggregated && !$hasMultiDatasets && count($excelRows) < 2) {
             return 'none';
         }
 
@@ -3333,6 +3502,12 @@ class AIAssistantController extends Controller
                 'fr' => "Synthèse comptable {$city} et graphiques...",
                 'es' => "Sintetizando respuesta contable {$city} y gráficos...",
                 'ar' => 'إعداد التحليل المحاسبي والرسوم البيانية...',
+            ],
+            'synthesizing_ui' => [
+                'en' => 'Building interactive Vue & Vuetify UI...',
+                'fr' => 'Création de l\'interface interactive Vue & Vuetify...',
+                'es' => 'Construyendo interfaz interactiva Vue & Vuetify...',
+                'ar' => 'جاري إنشاء واجهة Vue و Vuetify التفاعلية...',
             ],
         ];
 

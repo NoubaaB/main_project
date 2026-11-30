@@ -33,6 +33,95 @@ function hasDataParamInUrl() {
   return new URLSearchParams(window.location.search).has('data');
 }
 
+function normalizeUiBlock(rawBlock, fallbackIdx = 0) {
+  if (!rawBlock) return null;
+  if (typeof rawBlock === 'string') {
+    const trimmed = rawBlock.trim();
+    if (!trimmed) return null;
+    return {
+      id: `ui-block-${fallbackIdx + 1}`,
+      title: '',
+      subtitle: '',
+      icon: 'mdi-vuejs',
+      template: trimmed,
+      sfc: trimmed,
+      source: trimmed,
+      state: {},
+      charts: {},
+      styles: '',
+    };
+  }
+  if (typeof rawBlock !== 'object') return null;
+
+  const hasExplicitId = rawBlock.id !== undefined && rawBlock.id !== null && String(rawBlock.id).trim() !== '';
+  const template = typeof rawBlock.template === 'string'
+    ? rawBlock.template
+    : (typeof rawBlock.sfc === 'string' ? rawBlock.sfc : (typeof rawBlock.code === 'string' ? rawBlock.code : ''));
+  const state = rawBlock.state && typeof rawBlock.state === 'object' && !Array.isArray(rawBlock.state)
+    ? rawBlock.state
+    : {};
+  const charts = rawBlock.charts && typeof rawBlock.charts === 'object' && !Array.isArray(rawBlock.charts)
+    ? rawBlock.charts
+    : {};
+  const styles = typeof rawBlock.styles === 'string'
+    ? rawBlock.styles
+    : (typeof rawBlock.style === 'string' ? rawBlock.style : '');
+
+  return {
+    ...rawBlock,
+    id: hasExplicitId ? String(rawBlock.id).trim() : `ui-block-${fallbackIdx + 1}`,
+    title: typeof rawBlock.title === 'string' ? rawBlock.title : '',
+    subtitle: typeof rawBlock.subtitle === 'string' ? rawBlock.subtitle : '',
+    icon: typeof rawBlock.icon === 'string' && rawBlock.icon.trim() ? rawBlock.icon.trim() : 'mdi-vuejs',
+    template,
+    state,
+    charts,
+    styles,
+  };
+}
+
+function mergeUiBlocks(existingList = [], incomingList = []) {
+  const result = [];
+  const entries = [
+    ...(Array.isArray(existingList) ? existingList : []),
+    ...(Array.isArray(incomingList) ? incomingList : []),
+  ];
+
+  for (const raw of entries) {
+    const hasExplicitId = Boolean(
+      raw && typeof raw === 'object' && raw.id !== undefined && raw.id !== null && String(raw.id).trim() !== ''
+    );
+    const norm = normalizeUiBlock(raw, result.length);
+    if (!norm) continue;
+
+    const normTitle = norm.title.trim().toLowerCase();
+    const normTpl = norm.template.trim();
+
+    let matchIdx = -1;
+    if (hasExplicitId) {
+      matchIdx = result.findIndex((item) => String(item.id || '').trim() === norm.id);
+    }
+    if (matchIdx === -1 && normTitle) {
+      matchIdx = result.findIndex((item) => String(item.title || '').trim().toLowerCase() === normTitle);
+    }
+    if (matchIdx === -1 && !normTitle && normTpl) {
+      matchIdx = result.findIndex((item) => !String(item.title || '').trim() && String(item.template || '').trim() === normTpl);
+    }
+
+    if (matchIdx >= 0) {
+      result[matchIdx] = {
+        ...result[matchIdx],
+        ...norm,
+        id: hasExplicitId ? norm.id : (result[matchIdx].id || norm.id),
+      };
+    } else {
+      result.push(norm);
+    }
+  }
+
+  return result;
+}
+
 function normalizeMessage(raw) {
   if (!raw || typeof raw !== 'object') return raw;
   let metadata = raw.metadata;
@@ -56,6 +145,28 @@ function normalizeMessage(raw) {
     };
   }
 
+  const rawUiCandidates = Array.isArray(metadata.ui_blocks) && metadata.ui_blocks.length > 0
+    ? metadata.ui_blocks
+    : (Array.isArray(metadata.vue_ui) && metadata.vue_ui.length > 0
+      ? metadata.vue_ui
+      : (metadata.vue_ui && (typeof metadata.vue_ui === 'object' || typeof metadata.vue_ui === 'string')
+        ? [metadata.vue_ui]
+        : (metadata.ui_block && (typeof metadata.ui_block === 'object' || typeof metadata.ui_block === 'string')
+          ? [metadata.ui_block]
+          : [])));
+  const normalizedUiBlocks = mergeUiBlocks([], rawUiCandidates);
+  if (normalizedUiBlocks.length > 0) {
+    metadata = {
+      ...metadata,
+      ui_blocks: normalizedUiBlocks,
+    };
+  } else if (Array.isArray(metadata.ui_blocks)) {
+    metadata = {
+      ...metadata,
+      ui_blocks: [],
+    };
+  }
+
   return {
     ...raw,
     id: raw.id ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -67,6 +178,8 @@ function normalizeMessage(raw) {
     isStreamingAnswer: Boolean(raw.isStreamingAnswer),
     isSynthesizingChart: Boolean(raw.isSynthesizingChart),
     expectedChartCount: Number(raw.expectedChartCount ?? metadata.expected_chart_count ?? 0),
+    isSynthesizingUi: Boolean(raw.isSynthesizingUi),
+    expectedUiCount: Number(raw.expectedUiCount ?? metadata.expected_ui_count ?? 0),
     thinkingExpanded: raw.thinkingExpanded !== undefined ? Boolean(raw.thinkingExpanded) : false,
     thinkingUserToggled: Boolean(raw.thinkingUserToggled),
     thinkingStartedAt: raw.thinkingStartedAt || null,
@@ -126,6 +239,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       action: '',
       table: '',
       affectedCount: 0,
+      hideAffectedCount: false,
       recordId: null,
       title: '',
       message: '',
@@ -136,6 +250,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       isUnauthorized: false,
       requiredPermission: '',
       roleName: '',
+      accentColor: '#42A5F5',
       progress: 100,
     },
     _snackbarTimer: null,
@@ -454,7 +569,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
     selectAllMessages() {
       this.selectedMessageIds = this.displayedMessages
-        .filter((m) => m && !m.isThinking && !m.isStreamingAnswer)
+        .filter((m) => m && !m.isThinking && !m.isStreamingAnswer && !m.isSynthesizingUi)
         .map((m) => m.id);
     },
 
@@ -642,7 +757,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       if (this.bulkDeleting) return { ok: false };
       const selectedKeys = new Set(this.selectedMessageIds.map((id) => String(id)));
       const matching = this.displayedMessages.filter(
-        (m) => m && !m.isThinking && !m.isStreamingAnswer && selectedKeys.has(String(m.id))
+        (m) => m && !m.isThinking && !m.isStreamingAnswer && !m.isSynthesizingUi && selectedKeys.has(String(m.id))
       );
       if (matching.length === 0) return { ok: false };
 
@@ -768,10 +883,11 @@ export const useAiAssistant = defineStore('aiAssistant', {
       this.streamStage = null;
       this.streamHint = '';
       for (const m of [...this.messages, ...this.temporaryMessages]) {
-        if (m.isThinking || m.isStreamingAnswer || m.isSynthesizingChart) {
+        if (m.isThinking || m.isStreamingAnswer || m.isSynthesizingChart || m.isSynthesizingUi) {
           m.isThinking = false;
           m.isStreamingAnswer = false;
           m.isSynthesizingChart = false;
+          m.isSynthesizingUi = false;
         }
       }
     },
@@ -798,7 +914,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
       }
     },
 
-    async sendMessage({ text, excelData = null }) {
+    async sendMessage(payloadOrText) {
+      const { text, excelData = null } = typeof payloadOrText === 'string'
+        ? { text: payloadOrText, excelData: null }
+        : (payloadOrText && typeof payloadOrText === 'object' ? payloadOrText : {});
       const trimmed = String(text || '').trim();
       if (!trimmed && !excelData) return;
       if (this.isStreaming) return;
@@ -848,6 +967,8 @@ export const useAiAssistant = defineStore('aiAssistant', {
         isStreamingAnswer: false,
         isSynthesizingChart: false,
         expectedChartCount: 0,
+        isSynthesizingUi: false,
+        expectedUiCount: 0,
         thinkingExpanded: true, // Open while reasoning tokens stream in
         thinkingUserToggled: false,
         thinkingStartedAt: Date.now(),
@@ -1007,7 +1128,17 @@ export const useAiAssistant = defineStore('aiAssistant', {
           if (payload.expected_chart_count !== undefined) {
             reactiveAssistant.expectedChartCount = Number(payload.expected_chart_count || 0);
           }
-          if (payload.company_city !== undefined || payload.fiscal_badge !== undefined || payload.fiscal_context !== undefined) {
+          if (payload.expected_ui_count !== undefined) {
+            reactiveAssistant.expectedUiCount = Number(payload.expected_ui_count || 0);
+          }
+          if (
+            payload.company_city !== undefined ||
+            payload.fiscal_badge !== undefined ||
+            payload.fiscal_context !== undefined ||
+            payload.ui_intent !== undefined ||
+            payload.expect_ui !== undefined ||
+            payload.expected_ui_count !== undefined
+          ) {
             reactiveAssistant.metadata = {
               ...reactiveAssistant.metadata,
               ...(payload.company_city !== undefined ? { company_city: payload.company_city } : {}),
@@ -1016,6 +1147,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
               ...(payload.dakhla_zero_tva !== undefined ? { dakhla_zero_tva: payload.dakhla_zero_tva } : {}),
               ...(payload.fiscal_badge !== undefined ? { fiscal_badge: payload.fiscal_badge } : {}),
               ...(payload.fiscal_context !== undefined ? { fiscal_context: payload.fiscal_context } : {}),
+              ...(payload.ui_intent !== undefined ? { ui_intent: payload.ui_intent } : {}),
+              ...(payload.expect_ui !== undefined ? { expect_ui: Boolean(payload.expect_ui) } : {}),
+              ...(payload.expected_ui_count !== undefined ? { expected_ui_count: Number(payload.expected_ui_count || 0) } : {}),
             };
           }
           if (!payloadIsTemp && payload.conversation_title && this.activeConversationId) {
@@ -1039,14 +1173,38 @@ export const useAiAssistant = defineStore('aiAssistant', {
           if (payload.expected_chart_count !== undefined) {
             reactiveAssistant.expectedChartCount = Number(payload.expected_chart_count || 0);
           }
-          if (payload.stage === 'synthesizing') {
+          if (payload.expected_ui_count !== undefined) {
+            reactiveAssistant.expectedUiCount = Number(payload.expected_ui_count || 0);
+          }
+          if (payload.ui_intent !== undefined || payload.expect_ui !== undefined) {
+            reactiveAssistant.metadata = {
+              ...reactiveAssistant.metadata,
+              ...(payload.ui_intent !== undefined ? { ui_intent: payload.ui_intent } : {}),
+              ...(payload.expect_ui !== undefined ? { expect_ui: Boolean(payload.expect_ui) } : {}),
+            };
+          }
+
+          const alreadyHasUi = Array.isArray(reactiveAssistant.metadata.ui_blocks) && reactiveAssistant.metadata.ui_blocks.length > 0;
+          if (payload.stage === 'synthesizing_ui') {
+            reactiveAssistant.isSynthesizingUi = payload.expect_ui === false ? false : !alreadyHasUi;
+          } else if (payload.stage === 'synthesizing') {
             const alreadyHasChart = Boolean(
               reactiveAssistant.metadata.chart ||
               (Array.isArray(reactiveAssistant.metadata.charts) && reactiveAssistant.metadata.charts.length > 0)
             );
             reactiveAssistant.isSynthesizingChart = Boolean(payload.expect_chart && !alreadyHasChart);
-          } else if (payload.expect_chart === false) {
-            reactiveAssistant.isSynthesizingChart = false;
+            if (payload.expect_ui) {
+              reactiveAssistant.isSynthesizingUi = !alreadyHasUi;
+            } else if (payload.expect_ui === false) {
+              reactiveAssistant.isSynthesizingUi = false;
+            }
+          } else {
+            if (payload.expect_chart === false) {
+              reactiveAssistant.isSynthesizingChart = false;
+            }
+            if (payload.expect_ui === false) {
+              reactiveAssistant.isSynthesizingUi = false;
+            }
           }
           return;
         }
@@ -1115,6 +1273,40 @@ export const useAiAssistant = defineStore('aiAssistant', {
           return;
         }
 
+        if (type === 'ui_blocks') {
+          const list = Array.isArray(payload.ui_blocks)
+            ? payload.ui_blocks
+            : (Array.isArray(payload.blocks)
+              ? payload.blocks
+              : (Array.isArray(payload) ? payload : []));
+          reactiveAssistant.isSynthesizingUi = false;
+          if (list.length > 0) {
+            const mergedUi = mergeUiBlocks(reactiveAssistant.metadata.ui_blocks, list);
+            reactiveAssistant.metadata = {
+              ...reactiveAssistant.metadata,
+              ui_blocks: mergedUi,
+              ...(payload.ui_intent !== undefined ? { ui_intent: payload.ui_intent } : {}),
+              ...(payload.suppress_duplicate_charts !== undefined
+                ? { suppress_duplicate_charts: Boolean(payload.suppress_duplicate_charts) }
+                : {}),
+            };
+          }
+          return;
+        }
+
+        if (type === 'ui_block') {
+          const singleBlock = payload.ui_block || payload.block || payload;
+          reactiveAssistant.isSynthesizingUi = false;
+          if (singleBlock && (typeof singleBlock === 'object' || typeof singleBlock === 'string')) {
+            const mergedUi = mergeUiBlocks(reactiveAssistant.metadata.ui_blocks, [singleBlock]);
+            reactiveAssistant.metadata = {
+              ...reactiveAssistant.metadata,
+              ui_blocks: mergedUi,
+            };
+          }
+          return;
+        }
+
         if (type === 'action') {
           reactiveAssistant.metadata = {
             ...reactiveAssistant.metadata,
@@ -1128,6 +1320,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
           reactiveAssistant.isThinking = false;
           reactiveAssistant.isStreamingAnswer = false;
           reactiveAssistant.isSynthesizingChart = false;
+          reactiveAssistant.isSynthesizingUi = false;
 
           const doneMsg = payload.message && typeof payload.message === 'object' ? payload.message : payload;
           const payloadIsTemp = isTempSession || Boolean(payload.temporary || doneMsg.temporary);
@@ -1191,6 +1384,28 @@ export const useAiAssistant = defineStore('aiAssistant', {
             mergedMeta.charts = doneCharts;
             mergedMeta.chart = mergedMeta.chart || payload.chart || doneCharts[0];
           }
+
+          const doneUiCandidates = [
+            ...(Array.isArray(reactiveAssistant.metadata?.ui_blocks) ? reactiveAssistant.metadata.ui_blocks : []),
+            ...(Array.isArray(mergedMeta.ui_blocks) ? mergedMeta.ui_blocks : []),
+            ...(Array.isArray(doneMsg.ui_blocks) ? doneMsg.ui_blocks : []),
+            ...(Array.isArray(payload.ui_blocks) ? payload.ui_blocks : []),
+            ...(Array.isArray(mergedMeta.vue_ui) ? mergedMeta.vue_ui : (mergedMeta.vue_ui ? [mergedMeta.vue_ui] : [])),
+            ...(Array.isArray(payload.vue_ui) ? payload.vue_ui : (payload.vue_ui ? [payload.vue_ui] : [])),
+          ];
+          const doneUiBlocks = mergeUiBlocks([], doneUiCandidates);
+          if (doneUiBlocks.length > 0) {
+            mergedMeta.ui_blocks = doneUiBlocks;
+          }
+          const doneUiIntent = payload.ui_intent ?? doneMsg.ui_intent ?? mergedMeta.ui_intent;
+          if (doneUiIntent !== undefined) {
+            mergedMeta.ui_intent = doneUiIntent;
+          }
+          const doneSuppress = payload.suppress_duplicate_charts ?? doneMsg.suppress_duplicate_charts ?? mergedMeta.suppress_duplicate_charts;
+          if (doneSuppress !== undefined) {
+            mergedMeta.suppress_duplicate_charts = Boolean(doneSuppress);
+          }
+
           reactiveAssistant.metadata = mergedMeta;
           if (!reactiveAssistant.thinkingUserToggled) {
             reactiveAssistant.thinkingExpanded = false;
@@ -1215,6 +1430,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
           reactiveAssistant.isThinking = false;
           reactiveAssistant.isStreamingAnswer = false;
           reactiveAssistant.isSynthesizingChart = false;
+          reactiveAssistant.isSynthesizingUi = false;
           this._stopThinkingTicker();
         }
       };
@@ -1305,6 +1521,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
           reactiveAssistant.isThinking = false;
           reactiveAssistant.isStreamingAnswer = false;
           reactiveAssistant.isSynthesizingChart = false;
+          reactiveAssistant.isSynthesizingUi = false;
           reactiveAssistant.metadata = {
             ...reactiveAssistant.metadata,
             aborted: true,
@@ -1327,6 +1544,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
         reactiveAssistant.isThinking = false;
         reactiveAssistant.isStreamingAnswer = false;
         reactiveAssistant.isSynthesizingChart = false;
+        reactiveAssistant.isSynthesizingUi = false;
         this.isStreaming = false;
         this.streamStage = null;
         this.streamHint = '';
@@ -1493,27 +1711,42 @@ export const useAiAssistant = defineStore('aiAssistant', {
       }
     },
 
-    triggerSummarySnackbar(payload) {
+    triggerSummarySnackbar(payload = {}) {
       if (this._snackbarTimer) {
         clearInterval(this._snackbarTimer);
         this._snackbarTimer = null;
       }
+      const hasExplicitAffected = payload.affectedCount !== undefined && payload.affectedCount !== null;
+      const isCrudOrDelete = Boolean(
+        payload.table ||
+        payload.eventKind === 'bulk_delete' ||
+        payload.eventKind === 'msg_delete' ||
+        hasExplicitAffected
+      );
+      const hideAffectedCount = Boolean(payload.hideAffectedCount) || payload.affectedCount === null || !isCrudOrDelete;
+      const isError = Boolean(payload.isError) || payload.color === 'error';
+      const isUnauthorized = Boolean(payload.isUnauthorized) || payload.color === 'warning';
+      const accentColor = payload.accentColor
+        || (payload.color && payload.color !== 'error' && payload.color !== 'warning' && payload.color !== 'success' ? payload.color : '#42A5F5');
+
       this.summarySnackbar = {
         show: true,
         eventKind: payload.eventKind || '',
-        action: payload.action || 'update',
+        action: payload.action !== undefined ? payload.action : (payload.table ? 'update' : ''),
         table: payload.table || '',
-        affectedCount: payload.affectedCount ?? 1,
+        affectedCount: payload.affectedCount ?? (payload.table ? 1 : 0),
+        hideAffectedCount,
         recordId: payload.recordId ?? null,
         title: payload.title || '',
-        message: payload.message || '',
+        message: payload.message || payload.detail || '',
         summaryFields: payload.summaryFields || [],
         isRemoteSync: Boolean(payload.isRemoteSync),
         userName: payload.userName || '',
-        isError: Boolean(payload.isError),
-        isUnauthorized: Boolean(payload.isUnauthorized),
+        isError,
+        isUnauthorized,
         requiredPermission: payload.requiredPermission || '',
         roleName: payload.roleName || '',
+        accentColor,
         progress: 100,
       };
       this._snackbarTimer = setInterval(() => {

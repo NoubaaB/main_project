@@ -36,6 +36,10 @@ import { useNotificationCenter } from '@/stores/NotificationCenter';
 import { useWorkforceMovement } from '@/stores/WorkforceMovement';
 import { useWebPush } from '@/stores/WebPush';
 import { useRecordIssues } from '@/stores/RecordIssues';
+import { useSupplierPaymentOrder } from '@/stores/SupplierPaymentOrder';
+import { useSupplierInvoice } from '@/stores/SupplierInvoice';
+import { useClientInvoice } from '@/stores/ClientInvoice';
+import { useDueInvoices } from '@/stores/DueInvoices';
 
 export const useOnlineUsers = defineStore('OnlineUsers', {
     state: () => ({
@@ -163,6 +167,30 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 }
             }
 
+            // Due Invoices & Payment Order real-time handling
+            const dueAlertModels = [
+                'SupplierInvoiceDue',
+                'ClientInvoiceDue',
+                'SupplierInvoice',
+                'ClientInvoice',
+                'SupplierPayment',
+                'ClientPayment',
+                'SupplierPaymentOrder',
+            ];
+            if (
+                dueAlertModels.includes(data.model) ||
+                ((data.model === 'Supplier' || data.model === 'Client') &&
+                    data.record_data &&
+                    data.record_data.payment_delay_days !== undefined)
+            ) {
+                try {
+                    const dueInvoices = useDueInvoices();
+                    dueInvoices.handleRealtimeEvent(data);
+                } catch (e) {
+                    console.warn('[DueInvoices] Failed to handle realtime event:', e);
+                }
+            }
+
             // Emit event for DataTable-based pages (Charge, Sell, etc.) to re-fetch
             mitt.emit('model-changed', data);
         },
@@ -198,11 +226,14 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     'Workforce': () => useWorkforce(),
                     'Team': () => useTeam(),
                     'WorkforceMovement': () => useWorkforceMovement(),
+                    'SupplierPaymentOrder': () => useSupplierPaymentOrder(),
                 };
                 if (fetchableStores[model]) {
                     try {
-                        if (fetchableStores[model]().fetch) fetchableStores[model]().fetch();
-                        if (fetchableStores[model]().fetchAbsences) fetchableStores[model]().fetchAbsences();
+                        const st = fetchableStores[model]();
+                        if (st.fetch) st.fetch();
+                        if (st.fetchAbsences) st.fetchAbsences();
+                        if (st.fetchOrders) st.fetchOrders();
                     } catch (e) { /* ignore */ }
                 }
                 // For page-managed models (Charge, DetailCharge, Production, FortnightActivity, etc.)
@@ -272,6 +303,112 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     scStore.handleWsUpdate({ action, id: record_id, data: record_data });
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update StaticCharge:', e);
+                }
+                return;
+            }
+
+            // SupplierPaymentOrder real-time list sync (Rule 3)
+            if (model === 'SupplierPaymentOrder') {
+                try {
+                    const poStore = useSupplierPaymentOrder();
+                    if (typeof poStore.handleWsUpdate === 'function') {
+                        poStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                    } else {
+                        const patchArray = (arr) => {
+                            if (!Array.isArray(arr)) return arr;
+                            if (action === 'created' && record_data) {
+                                if (!arr.find(item => item.id === record_id)) {
+                                    arr.unshift(record_data);
+                                }
+                                return arr;
+                            }
+                            if (action === 'updated' && record_data) {
+                                const idx = arr.findIndex(item => item.id === record_id);
+                                if (idx !== -1) arr[idx] = { ...arr[idx], ...record_data };
+                                return arr;
+                            }
+                            if (action === 'deleted') {
+                                return arr.filter(item => item.id !== record_id);
+                            }
+                            return arr;
+                        };
+                        if (Array.isArray(poStore.orders)) poStore.orders = patchArray(poStore.orders);
+                        if (Array.isArray(poStore.list)) poStore.list = patchArray(poStore.list);
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update SupplierPaymentOrder:', e);
+                }
+                return;
+            }
+
+            // SupplierInvoice real-time cache sync (Rule 3)
+            if (model === 'SupplierInvoice') {
+                try {
+                    const siStore = useSupplierInvoice();
+                    if (typeof siStore.handleWsUpdate === 'function') {
+                        siStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                    } else {
+                        const patchInvoices = (arr) => {
+                            if (!Array.isArray(arr)) return arr;
+                            if (action === 'created' && record_data) {
+                                if (!arr.find(item => item.id === record_id)) arr.unshift(record_data);
+                                return arr;
+                            }
+                            if (action === 'updated' && record_data) {
+                                const idx = arr.findIndex(item => item.id === record_id);
+                                if (idx !== -1) arr[idx] = { ...arr[idx], ...record_data };
+                                return arr;
+                            }
+                            if (action === 'deleted') {
+                                return arr.filter(item => item.id !== record_id);
+                            }
+                            return arr;
+                        };
+                        if (Array.isArray(siStore.supplier_invoice_fetch_items)) {
+                            siStore.supplier_invoice_fetch_items = patchInvoices(siStore.supplier_invoice_fetch_items);
+                        }
+                        if (Array.isArray(siStore.list)) {
+                            siStore.list = patchInvoices(siStore.list);
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update SupplierInvoice:', e);
+                }
+                return;
+            }
+
+            // ClientInvoice real-time cache sync (Rule 3)
+            if (model === 'ClientInvoice') {
+                try {
+                    const ciStore = useClientInvoice();
+                    if (typeof ciStore.handleWsUpdate === 'function') {
+                        ciStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                    } else {
+                        const patchInvoices = (arr) => {
+                            if (!Array.isArray(arr)) return arr;
+                            if (action === 'created' && record_data) {
+                                if (!arr.find(item => item.id === record_id)) arr.unshift(record_data);
+                                return arr;
+                            }
+                            if (action === 'updated' && record_data) {
+                                const idx = arr.findIndex(item => item.id === record_id);
+                                if (idx !== -1) arr[idx] = { ...arr[idx], ...record_data };
+                                return arr;
+                            }
+                            if (action === 'deleted') {
+                                return arr.filter(item => item.id !== record_id);
+                            }
+                            return arr;
+                        };
+                        if (Array.isArray(ciStore.client_invoice_fetch_items)) {
+                            ciStore.client_invoice_fetch_items = patchInvoices(ciStore.client_invoice_fetch_items);
+                        }
+                        if (Array.isArray(ciStore.list)) {
+                            ciStore.list = patchInvoices(ciStore.list);
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update ClientInvoice:', e);
                 }
                 return;
             }

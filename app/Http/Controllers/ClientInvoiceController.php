@@ -2,11 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use App\Models\Client;
+use App\Models\Notification;
 use App\Models\Shipping;
 use App\Models\Production;
 use App\Models\ClientInvoice;
 use App\Models\ClientFiscalYearClosing;
+use App\Services\InvoiceSettlementService;
 use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Support\Facades\DB;
@@ -19,8 +23,8 @@ class ClientInvoiceController extends Controller
     {
         $date_start = $request->query('date_start');
         $date_end = $request->query('date_end');
-        $client_invoices = ClientInvoice::whereBetween('date', [$date_start, $date_end])
-            ->with([
+
+        $query = ClientInvoice::with([
                 'client',
                 'shippings.client',
                 'shippings.trucks',
@@ -30,8 +34,15 @@ class ClientInvoiceController extends Controller
                 'productions.productionCategory',
                 'productions.detailProductions.stockable',
             ])
-            ->orderBy('date', 'desc')
-            ->get();
+            ->orderBy('date', 'desc');
+
+        if ($date_start && $date_end) {
+            $query->whereBetween('date', [$date_start, $date_end]);
+        }
+
+        $client_invoices = $query->get();
+        app(InvoiceSettlementService::class)->enrichClientInvoices($client_invoices);
+
         return response()->json(['client_invoices' => $client_invoices], 200);
     }
 
@@ -59,6 +70,8 @@ class ClientInvoiceController extends Controller
             'shipment_country' => 'nullable|string|max:255',
             'tax_percentage' => 'nullable|numeric|min:0|max:100',
             'tva_rate' => 'nullable|numeric|min:0|max:100',
+            'due_date' => 'nullable|date',
+            'payment_delay_days' => 'nullable|integer|min:0|max:3650',
             'export_details' => 'nullable|array',
             'export_details.*.description' => 'nullable|string',
             'export_details.*.container_or_truck_id' => 'nullable|string',
@@ -105,8 +118,18 @@ class ClientInvoiceController extends Controller
             $explicitRate !== null ? (float) $explicitRate : null
         );
 
+        $client = Client::find($data['client_id']);
+        $delayDays = array_key_exists('payment_delay_days', $data) && $data['payment_delay_days'] !== null
+            ? (int) $data['payment_delay_days']
+            : ($client && $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null);
+        $dueDate = !empty($data['due_date'])
+            ? Carbon::parse($data['due_date'])->toDateString()
+            : ($delayDays !== null ? Carbon::parse($data['date'])->addDays($delayDays)->toDateString() : null);
+
         $invoiceData = [
             'date' => $data['date'],
+            'due_date' => $dueDate,
+            'payment_delay_days' => $delayDays,
             'type_invoice' => $typeInvoice,
             'total_price' => $total_price,
             'total_weight' => $total_weight,
@@ -155,7 +178,18 @@ class ClientInvoiceController extends Controller
                 ->update(['client_invoice_id' => $client_invoice->id]);
         }
 
-        $client_invoice->load('client', 'shippings', 'productions');
+        $client_invoice->load([
+            'client',
+            'shippings.client',
+            'shippings.trucks',
+            'shippings.shippingCategory',
+            'shippings.detailShippings.stockable',
+            'productions.client',
+            'productions.productionCategory',
+            'productions.detailProductions.stockable',
+        ]);
+        app(InvoiceSettlementService::class)->enrichClientInvoice($client_invoice);
+
         $this->broadcastChange('ClientInvoice', 'created', $client_invoice->id, $client_invoice->toArray());
 
         return response()->json(['client_invoice' => $client_invoice], 200);
@@ -167,6 +201,7 @@ class ClientInvoiceController extends Controller
         $invoices = ClientInvoice::whereIn('id', $data['ids'])->get();
         $deleted_tracking_numbers = [];
 
+        $deletedIds = [];
         foreach ($invoices as $invoice) {
             // Unlink shippings
             Shipping::where('invoice_id', $invoice->id)->update(['invoice_id' => null]);
@@ -174,8 +209,16 @@ class ClientInvoiceController extends Controller
             Production::where('client_invoice_id', $invoice->id)->update(['client_invoice_id' => null]);
 
             $deleted_tracking_numbers = array_merge($deleted_tracking_numbers, $invoice->tracking_numbers ?? []);
+            $deletedIds[] = $invoice->id;
             $invoice->delete();
             $this->broadcastChange('ClientInvoice', 'deleted', $invoice->id);
+        }
+
+        if (!empty($deletedIds)) {
+            Notification::where('type', 'ClientInvoiceDue')
+                ->whereIn('record_id', $deletedIds)
+                ->whereNull('read_at')
+                ->update(['read_at' => now()]);
         }
 
         return response()->json([
@@ -309,6 +352,8 @@ class ClientInvoiceController extends Controller
                 'productions.detailProductions.stockable',
             ])
             ->get();
+
+        app(InvoiceSettlementService::class)->enrichClientInvoices($client_invoices);
 
         return response()->json(['client_invoices' => $client_invoices], 200);
     }

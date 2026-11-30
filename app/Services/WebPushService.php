@@ -159,7 +159,11 @@ class WebPushService
 
         // Determine specific details
         $details = [];
-        if (!empty($recordData['tracking'])) {
+        if (!empty($recordData['order_number'])) {
+            $details[] = 'Ref: ' . $recordData['order_number'];
+        } elseif (!empty($recordData['invoice_number'])) {
+            $details[] = 'Ref: ' . $recordData['invoice_number'];
+        } elseif (!empty($recordData['tracking'])) {
             $details[] = 'Ref: ' . $recordData['tracking'];
         } elseif (!empty($recordData['reception_tracking_number'])) {
             $val = is_array($recordData['reception_tracking_number'])
@@ -185,15 +189,28 @@ class WebPushService
             $details[] = number_format((float)$w, 2) . ' kg';
         }
 
-        if (!empty($recordData['price']) || !empty($recordData['total_price'])) {
+        $currency = $recordData['currency'] ?? 'MAD';
+        if (isset($recordData['remaining_amount']) && (float)$recordData['remaining_amount'] > 0) {
+            $details[] = number_format((float)$recordData['remaining_amount'], 2) . " {$currency}";
+        } elseif (!empty($recordData['total_amount'])) {
+            $details[] = number_format((float)$recordData['total_amount'], 2) . " {$currency}";
+        } elseif (!empty($recordData['price']) || !empty($recordData['total_price'])) {
             $p = $recordData['price'] ?? $recordData['total_price'];
-            $details[] = number_format((float)$p, 2) . ' MAD';
+            $details[] = number_format((float)$p, 2) . " {$currency}";
         }
 
         if (!empty($recordData['supplier'])) {
-            $details[] = 'Supplier: ' . $recordData['supplier'];
-        } elseif (!empty($recordData['supplier']['name'])) {
-            $details[] = 'Supplier: ' . $recordData['supplier']['name'];
+            $supName = is_array($recordData['supplier']) ? ($recordData['supplier']['name'] ?? '') : $recordData['supplier'];
+            if ($supName !== '') {
+                $details[] = 'Supplier: ' . $supName;
+            }
+        } elseif (!empty($recordData['client'])) {
+            $cliName = is_array($recordData['client']) ? ($recordData['client']['name'] ?? '') : $recordData['client'];
+            if ($cliName !== '') {
+                $details[] = 'Client: ' . $cliName;
+            }
+        } elseif (!empty($recordData['partner_name'])) {
+            $details[] = $recordData['partner_name'];
         }
 
         if (!empty($recordData['category'])) {
@@ -202,8 +219,16 @@ class WebPushService
 
         $detailStr = !empty($details) ? ' (' . implode(' • ', $details) . ')' : '';
 
-        $title = "Jupiter ERP • {$model} {$actionPast}";
-        $body  = "{$actorName} {$actionPast} a {$model} record{$detailStr}";
+        if ($model === 'SupplierInvoiceDue' || $model === 'ClientInvoiceDue') {
+            $daysOverdue = (int) ($recordData['days_overdue'] ?? 0);
+            $statusLabel = $daysOverdue > 0 ? "Overdue +{$daysOverdue}d" : 'Due Today';
+            $kindLabel = $model === 'SupplierInvoiceDue' ? 'Supplier Invoice Due' : 'Client Invoice Due';
+            $title = "Jupiter ERP • {$kindLabel} ({$statusLabel})";
+            $body  = "Settlement required{$detailStr}";
+        } else {
+            $title = "Jupiter ERP • {$model} {$actionPast}";
+            $body  = "{$actorName} {$actionPast} a {$model} record{$detailStr}";
+        }
 
         // Determine front-end navigation URL
         $url = $this->determineTargetUrl($model, $recordId);
@@ -237,8 +262,11 @@ class WebPushService
             'Shipping'          => "/view_shipping/{$recordId}",
             'Inventory'         => "/edit_inventory/{$recordId}",
             'WarehouseTransfer' => "/edit_warehouse_transfer/{$recordId}",
-            'SupplierInvoice'   => "/list_supplier_invoice",
-            'ClientInvoice'     => "/list_client_invoice",
+            'SupplierInvoice'      => "/list_supplier_invoice",
+            'SupplierInvoiceDue'   => "/list_supplier_invoice",
+            'SupplierPaymentOrder' => "/supplier_invoice/payment_orders",
+            'ClientInvoice'        => "/list_client_invoice",
+            'ClientInvoiceDue'     => "/list_client_invoice",
             'StorageInvoice'    => "/storage_invoices",
             'OrderTransfer'     => "/order_transfers_page",
             'FortnightActivity' => "/fortnight_management",

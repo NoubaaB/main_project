@@ -17,12 +17,18 @@ class ClientInvoice extends Model
 
     protected $casts = [
         'date' => 'date',
+        'due_date' => 'date:Y-m-d',
+        'payment_delay_days' => 'integer',
         'tracking_numbers' => 'array',
         'total_price' => 'decimal:2',
+        'tva_amount' => 'decimal:2',
+        'subtotal_ht' => 'decimal:2',
+        'total_ttc' => 'decimal:2',
         'total_weight' => 'decimal:2',
         'export_details' => 'array',
         'total_gross_weight' => 'decimal:2',
         'tax_percentage' => 'decimal:2',
+        'print_counter' => 'integer',
     ];
 
     protected $appends = ['shipping_ids', 'production_ids'];

@@ -8,6 +8,8 @@
     <!-- unresolved issues snackbars & dialog -->
     <UnresolvedIssuesSnackbar v-if="auth.is_auth"/>
     <UnresolvedIssuesDialog v-if="auth.is_auth"/>
+    <!-- due invoice settlement alerts & dialog -->
+    <DueInvoicesSnackbar v-if="auth.is_auth"/>
     <!-- navigation drawer start -->
     <NavigationDrawer v-if="auth.is_auth && !main.is_aiq_fullscreen"/>
     <!-- navigation drawer end -->
@@ -64,6 +66,7 @@
   import SystemBar from "@/components/schema/SystemBar.vue" ;
   import UnresolvedIssuesSnackbar from "@/components/shared/UnresolvedIssuesSnackbar.vue";
   import UnresolvedIssuesDialog from "@/components/shared/UnresolvedIssuesDialog.vue";
+  import DueInvoicesSnackbar from "@/components/shared/DueInvoicesSnackbar.vue";
   import  { useAuth } from "@/stores/Auth";
   import {useMain} from "@/stores/Main";
   import pinia from "@/stores";
@@ -76,7 +79,8 @@
         NavigationDrawer,
         SystemBar,
         UnresolvedIssuesSnackbar,
-        UnresolvedIssuesDialog
+        UnresolvedIssuesDialog,
+        DueInvoicesSnackbar
       },
       data() {
         return {

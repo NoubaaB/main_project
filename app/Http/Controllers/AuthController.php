@@ -284,6 +284,17 @@ class AuthController extends Controller implements HasMiddleware
         if (empty($company_settings['company_address']) && !empty($company_settings['adress'])) {
             $company_settings['company_address'] = $company_settings['adress'];
         }
+        if (empty($company_settings['bank_name']) && !empty($company_settings['name_bank'])) {
+            $company_settings['bank_name'] = $company_settings['name_bank'];
+        }
+        if (empty($company_settings['bank_account_number']) && !empty($company_settings['num_compte'])) {
+            $company_settings['bank_account_number'] = $company_settings['num_compte'];
+        }
+        $company_settings['bank_agency'] = $company_settings['bank_agency'] ?? '';
+        $company_settings['iban'] = $company_settings['iban'] ?? '';
+        if (empty($company_settings['rib']) && !empty($company_settings['bank_account_number'])) {
+            $company_settings['rib'] = $company_settings['bank_account_number'];
+        }
         $taxService = app(\App\Services\MoroccanTaxService::class);
         $fiscalContext = $taxService->getCompanyFiscalContext($company_settings);
         if (empty($company_settings['company_city'])) {

@@ -13,58 +13,70 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
 
   /* ── Module → Route mapping for clickable notifications ── */
   const routeMap = {
-    Charge:             { name: 'view_charge',              paramKey: 'id' },
-    Production:         { name: 'view_production',          paramKey: 'id' },
-    Shipping:           { name: 'view_shipping',            paramKey: 'id' },
-    Inventory:          { name: 'edit_inventory',            paramKey: 'id' },
-    WarehouseTransfer:  { name: 'edit_warehouse_transfer',   paramKey: 'id' },
-    SupplierInvoice:    { name: 'list_supplier_invoice',     paramKey: null },
-    ClientInvoice:      { name: 'list_client_invoice',       paramKey: null },
-    StorageInvoice:     { name: 'storage_invoices',          paramKey: null },
-    OrderTransfer:      { name: 'order_transfers_page',      paramKey: null },
-    FortnightActivity:  { name: 'fortnight_management',      paramKey: null },
+    Charge:               { name: 'view_charge',              paramKey: 'id' },
+    Production:           { name: 'view_production',          paramKey: 'id' },
+    Shipping:             { name: 'view_shipping',            paramKey: 'id' },
+    Inventory:            { name: 'edit_inventory',           paramKey: 'id' },
+    WarehouseTransfer:    { name: 'edit_warehouse_transfer',  paramKey: 'id' },
+    SupplierInvoice:      { name: 'list_supplier_invoice',    paramKey: null },
+    ClientInvoice:        { name: 'list_client_invoice',      paramKey: null },
+    SupplierInvoiceDue:   { name: 'list_supplier_invoice',    paramKey: null },
+    ClientInvoiceDue:     { name: 'list_client_invoice',      paramKey: null },
+    SupplierPaymentOrder: { name: 'supplier_payment_orders',  paramKey: null, query: { tab: 'payment_orders' } },
+    StorageInvoice:       { name: 'storage_invoices',         paramKey: null },
+    OrderTransfer:        { name: 'order_transfers_page',     paramKey: null },
+    FortnightActivity:    { name: 'fortnight_management',     paramKey: null },
   };
 
   /* ── Module → Color mapping from claude.md design system ── */
   const colorMap = {
-    Charge:             '#42A5F5',
-    Production:         '#00897B',
-    Shipping:           '#FB8C00',
-    Inventory:          '#8D6E63',
-    WarehouseTransfer:  '#78909C',
-    SupplierInvoice:    '#5C6BC0',
-    ClientInvoice:      '#26A69A',
-    StorageInvoice:     '#7E57C2',
-    OrderTransfer:      '#EF5350',
-    FortnightActivity:  '#66BB6A',
+    Charge:               '#42A5F5',
+    Production:           '#00897B',
+    Shipping:             '#FB8C00',
+    Inventory:            '#8D6E63',
+    WarehouseTransfer:    '#78909C',
+    SupplierInvoice:      '#E65100',
+    ClientInvoice:        '#00838F',
+    SupplierInvoiceDue:   '#E65100',
+    ClientInvoiceDue:     '#00838F',
+    SupplierPaymentOrder: '#F57C00',
+    StorageInvoice:       '#7E57C2',
+    OrderTransfer:        '#EF5350',
+    FortnightActivity:    '#66BB6A',
   };
 
   /* ── Module → Icon mapping ── */
   const iconMap = {
-    Charge:             'mdi-truck-delivery-outline',
-    Production:         'mdi-factory',
-    Shipping:           'mdi-package-variant-closed',
-    Inventory:          'mdi-clipboard-check-outline',
-    WarehouseTransfer:  'mdi-swap-horizontal',
-    SupplierInvoice:    'mdi-file-document-outline',
-    ClientInvoice:      'mdi-receipt-text-outline',
-    StorageInvoice:     'mdi-warehouse',
-    OrderTransfer:      'mdi-transfer',
-    FortnightActivity:  'mdi-account-hard-hat',
+    Charge:               'mdi-truck-delivery-outline',
+    Production:           'mdi-factory',
+    Shipping:             'mdi-package-variant-closed',
+    Inventory:            'mdi-clipboard-check-outline',
+    WarehouseTransfer:    'mdi-swap-horizontal',
+    SupplierInvoice:      'mdi-file-document-outline',
+    ClientInvoice:        'mdi-receipt-text-outline',
+    SupplierInvoiceDue:   'mdi-calendar-alert',
+    ClientInvoiceDue:     'mdi-calendar-clock',
+    SupplierPaymentOrder: 'mdi-bank-transfer-out',
+    StorageInvoice:       'mdi-warehouse',
+    OrderTransfer:        'mdi-transfer',
+    FortnightActivity:    'mdi-account-hard-hat',
   };
 
   /* ── Module → i18n key mapping ── */
   const i18nKeyMap = {
-    Charge:             'notification_charge',
-    Production:         'notification_production',
-    Shipping:           'notification_shipping',
-    Inventory:          'notification_inventory',
-    WarehouseTransfer:  'notification_warehouse_transfer',
-    SupplierInvoice:    'notification_supplier_invoice',
-    ClientInvoice:      'notification_client_invoice',
-    StorageInvoice:     'notification_storage_invoice',
-    OrderTransfer:      'notification_order_transfer',
-    FortnightActivity:  'notification_fortnight_activity',
+    Charge:               'notification_charge',
+    Production:           'notification_production',
+    Shipping:             'notification_shipping',
+    Inventory:            'notification_inventory',
+    WarehouseTransfer:    'notification_warehouse_transfer',
+    SupplierInvoice:      'notification_supplier_invoice',
+    ClientInvoice:        'notification_client_invoice',
+    SupplierInvoiceDue:   'notification_supplier_invoice_due',
+    ClientInvoiceDue:     'notification_client_invoice_due',
+    SupplierPaymentOrder: 'notification_supplier_payment_order',
+    StorageInvoice:       'notification_storage_invoice',
+    OrderTransfer:        'notification_order_transfer',
+    FortnightActivity:    'notification_fortnight_activity',
   };
 
   /* ── Actions ─────────────────────────────────── */
@@ -168,7 +180,14 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     const route = routeMap[notification.type];
     if (!route) return null;
     if (route.paramKey && notification.record_id) {
-      return { name: route.name, params: { [route.paramKey]: notification.record_id } };
+      return {
+        name: route.name,
+        params: { [route.paramKey]: notification.record_id },
+        ...(route.query ? { query: route.query } : {}),
+      };
+    }
+    if (route.query) {
+      return { name: route.name, query: route.query };
     }
     return { name: route.name };
   }

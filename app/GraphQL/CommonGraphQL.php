@@ -37,6 +37,16 @@ type Supplier {
     name: String
     phone: String
     email: String
+    ice: String
+    address: String
+    city: String
+    bank_name: String
+    bank_agency: String
+    bank_account_holder: String
+    rib: String
+    iban: String
+    swift_code: String
+    payment_delay_days: Int
     balance: Float
 }
 
@@ -45,6 +55,16 @@ type Client {
     name: String
     phone: String
     email: String
+    ice: String
+    address: String
+    city: String
+    bank_name: String
+    bank_agency: String
+    bank_account_holder: String
+    rib: String
+    iban: String
+    swift_code: String
+    payment_delay_days: Int
     balance: Float
 }
 

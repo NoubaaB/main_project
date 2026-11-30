@@ -54,8 +54,8 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         client_id
         supplier_invoice_id
         client_invoice_id
-        supplier { id name }
-        client { id name }
+        supplier { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
+        client { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
         charge { id date reception_tracking_number }
         supplier_invoice { id date tracking_numbers }
         client_invoice { id date tracking_numbers }
@@ -125,7 +125,7 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         charge_category_id
         charge_category { id name name_fr name_en name_es is_production description }
         supplier_id
-        supplier { id name phone email balance }
+        supplier { id name phone email balance ice address city bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
         fishery_id
         fishery { id name name_fr name_en name_es }
         ship_id
@@ -184,7 +184,7 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
         shipping_category_id
         shipping_category { id name name_fr name_en name_es description }
         client_id
-        client { id name phone email balance }
+        client { id name phone email balance ice address city bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
         origin_id
         origin { id name name_fr name_en name_es }
         invoice_id
@@ -233,14 +233,46 @@ export async function gqlGetSupplierInvoices({ date_start = null, date_end = nul
         type_invoice
         tracking_numbers
         supplier_id
-        supplier { id name phone email }
+        supplier {
+          id
+          name
+          phone
+          email
+          ice
+          address
+          city
+          bank_name
+          bank_agency
+          bank_account_holder
+          rib
+          iban
+          swift_code
+          payment_delay_days
+        }
         total_price
+        total_weight
+        tax_percentage
+        tva_amount
+        subtotal_ht
+        total_ttc
+        print_counter
+        due_date
+        payment_delay_days
+        effective_payment_delay_days
+        effective_due_date
+        effective_total_amount
+        paid_amount
+        remaining_amount
+        settlement_status
+        days_overdue
+        days_until_due
+        payment_orders_count
         charges {
           id
           date
           reception_tracking_number
           charge_category { id name name_fr name_en name_es }
-          supplier { id name }
+          supplier { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
           fishery { id name name_fr name_en name_es }
           ship { id name name_fr name_en name_es }
           origin { id name name_fr name_en name_es }
@@ -252,7 +284,7 @@ export async function gqlGetSupplierInvoices({ date_start = null, date_end = nul
           date
           production_tracking_number
           production_category { id name name_fr name_en name_es }
-          supplier { id name }
+          supplier { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
           total_weight
           total_price
         }
@@ -387,16 +419,48 @@ export async function gqlGetClientInvoices({ date_start = null, date_end = null 
         type_invoice
         tracking_numbers
         client_id
-        client { id name phone email }
+        client {
+          id
+          name
+          phone
+          email
+          ice
+          address
+          city
+          bank_name
+          bank_agency
+          bank_account_holder
+          rib
+          iban
+          swift_code
+          payment_delay_days
+        }
         total_price
+        total_weight
+        tax_percentage
+        tva_amount
+        subtotal_ht
+        total_ttc
+        print_counter
         incoterm
         currency
+        due_date
+        payment_delay_days
+        effective_payment_delay_days
+        effective_due_date
+        effective_total_amount
+        paid_amount
+        remaining_amount
+        settlement_status
+        days_overdue
+        days_until_due
+        payment_orders_count
         shippings {
           id
           date
           shipping_tracking_number
           shipping_category { id name name_fr name_en name_es }
-          client { id name }
+          client { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
           detail_shippings { weight unit_price total_price }
         }
         productions {
@@ -404,7 +468,7 @@ export async function gqlGetClientInvoices({ date_start = null, date_end = null 
           date
           production_tracking_number
           production_category { id name name_fr name_en name_es }
-          client { id name }
+          client { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
           total_weight
           total_price
         }

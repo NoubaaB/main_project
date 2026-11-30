@@ -998,14 +998,14 @@
 
                           <!-- 3. Sanitized Markdown / HTML Answer Prose -->
                           <v-card
-                            v-if="msg.text || msg.isStreamingAnswer"
+                            v-if="hasVisibleProse(msg) || (msg.isStreamingAnswer && !msg.isSynthesizingUi)"
                             class="rounded-xl border pa-3 pa-sm-4 ai-answer-card"
                             elevation="0"
                           >
                             <div
                               class="ai-markdown-prose text-body-2 ai-wrap-anywhere"
                               dir="auto"
-                              v-html="renderSafeMarkdown(msg.text)"
+                              v-html="renderSafeMarkdown(msg.text, msg)"
                             ></div>
                             <span v-if="msg.isStreamingAnswer" class="ai-streaming-cursor"></span>
                           </v-card>
@@ -1055,8 +1055,35 @@
                             </v-expand-transition>
                           </div>
 
+                          <!-- 4b. Generative Native Vue 3 + Vuetify 3 + ApexCharts UI Blocks -->
+                          <div
+                            v-if="msg.isSynthesizingUi || getMessageUiBlocks(msg).length"
+                            class="ai-vue-blocks-wrap d-flex flex-column ga-3"
+                          >
+                            <template v-if="getMessageUiBlocks(msg).length">
+                              <AiVueRenderer
+                                v-for="(uiBlock, uIdx) in getMessageUiBlocks(msg)"
+                                :key="'ui-block-' + msg.id + '-' + (uiBlock.id || uIdx)"
+                                :block="uiBlock"
+                                :loading="false"
+                                :fiscal-badge="msg.metadata?.fiscal_badge || fiscalContext.badge_label"
+                                @follow-up="handleUiFollowUp"
+                                @navigate="handleUiNavigate"
+                                @notify="triggerSummarySnackbar"
+                              />
+                            </template>
+                            <template v-else>
+                              <AiVueRenderer
+                                v-for="skIdx in Math.min(Math.max(1, Number(msg.expectedUiCount || 1)), 2)"
+                                :key="'ui-skel-' + msg.id + '-' + skIdx"
+                                :loading="true"
+                                :fiscal-badge="msg.metadata?.fiscal_badge || fiscalContext.badge_label"
+                              />
+                            </template>
+                          </div>
+
                           <!-- 5. Multi-Chart ApexCharts + KPI Grid Renderer (or Synthesizing Skeletons) -->
-                          <div v-if="msg.isSynthesizingChart || getMessageCharts(msg).length" class="ai-charts-block">
+                          <div v-if="shouldShowMessageCharts(msg)" class="ai-charts-block">
                             <div v-if="getMessageCharts(msg).length > 1" class="d-flex align-center ga-2 mb-2">
                               <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
                                 <v-icon start size="12">mdi-chart-multiple</v-icon>
@@ -1569,6 +1596,35 @@
 
             <!-- Composer Footer (Rule 1 AddCharge Input Style) -->
             <div class="ai-composer border-t pa-3 flex-shrink-0">
+              <div
+                v-if="!store.selectionMode"
+                class="ai-starter-chips d-flex align-center ga-1 pb-2 overflow-x-auto"
+              >
+                <v-chip
+                  size="x-small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="font-weight-bold flex-shrink-0 cursor-pointer"
+                  prepend-icon="mdi-vuejs"
+                  :disabled="store.isStreaming"
+                  @click="sendStarterPrompt($t('ai_quick_prompt_vue_kpis'))"
+                >
+                  {{ $t('ai_quick_prompt_vue_kpis_chip') }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="font-weight-medium flex-shrink-0 cursor-pointer"
+                  prepend-icon="mdi-chart-areaspline"
+                  :disabled="store.isStreaming"
+                  @click="sendStarterPrompt($t('quick_prompt_charges'))"
+                >
+                  {{ $t('financial_analytics') }}
+                </v-chip>
+              </div>
               <div class="d-flex align-end ga-2">
                 <v-btn
                   icon
@@ -1930,7 +1986,7 @@
     >
       <v-progress-linear
         :model-value="store.summarySnackbar.progress"
-        :color="store.summarySnackbar.isUnauthorized ? 'warning' : (store.summarySnackbar.isError ? 'error' : '#42A5F5')"
+        :color="store.summarySnackbar.isUnauthorized ? 'warning' : (store.summarySnackbar.isError ? 'error' : (store.summarySnackbar.accentColor || '#42A5F5'))"
         height="3"
         class="mb-2"
         rounded
@@ -1963,7 +2019,7 @@
           <span class="text-medium-emphasis">{{ $t('ai_crud_record_id') }}:</span>
           <strong class="ml-1 tabular-nums">#{{ store.summarySnackbar.recordId }}</strong>
         </div>
-        <div v-if="!store.summarySnackbar.isError">
+        <div v-if="!store.summarySnackbar.isError && !store.summarySnackbar.hideAffectedCount && store.summarySnackbar.affectedCount !== null && store.summarySnackbar.affectedCount !== undefined">
           <v-icon size="14" color="#42A5F5" class="mr-1">mdi-counter</v-icon>
           <span class="text-medium-emphasis">{{ $t('affected_rows') }}:</span>
           <strong class="ml-1 tabular-nums text-charge">{{ formatInt(store.summarySnackbar.affectedCount) }}</strong>
@@ -2022,6 +2078,7 @@ import { useCompanySettings } from '@/stores/CompanySettings';
 import { useAiAssistant } from '@/stores/aiAssistant';
 import { useAiExcelWorker } from '@/composables/useAiExcelWorker';
 import AiChartRenderer from '@/components/schema/AiChartRenderer.vue';
+import AiVueRenderer from '@/components/schema/AiVueRenderer.vue';
 
 const FAB_CORNER_KEY = 'jupiter_ai_fab_corner';
 const FAB_SIZE = 56;
@@ -2038,6 +2095,7 @@ export default {
   name: 'AiAssistant',
   components: {
     AiChartRenderer,
+    AiVueRenderer,
   },
   setup() {
     const excelWorker = useAiExcelWorker();
@@ -2284,7 +2342,7 @@ export default {
     },
     selectableMessages() {
       return (this.displayedMessages || []).filter(
-        (m) => m && !m.isThinking && !m.isStreamingAnswer
+        (m) => m && !m.isThinking && !m.isStreamingAnswer && !m.isSynthesizingUi
       );
     },
     areAllSelectableSelected() {
@@ -2311,6 +2369,12 @@ export default {
       const fc = this.fiscalContext;
       const isDakhlaDefault = !fc.applies_tva && String(fc.company_city || '').toLowerCase() === 'dakhla';
       return [
+        {
+          icon: 'mdi-vuejs',
+          titleKey: 'ai_quick_prompt_vue_kpis_title',
+          descKey: 'ai_quick_prompt_vue_kpis_desc',
+          promptKey: 'ai_quick_prompt_vue_kpis',
+        },
         {
           icon: 'mdi-chart-box-outline',
           titleKey: 'financial_analytics',
@@ -3249,6 +3313,11 @@ export default {
       this.draftMessage = this.$t(qp.promptKey);
       this.handleSend();
     },
+    async sendStarterPrompt(promptText) {
+      const clean = String(promptText || '').trim();
+      if (!clean || this.store.isStreaming) return;
+      await this.store.sendMessage(clean);
+    },
     onSelectConversation(id) {
       this.visibleMessageCount = 60;
       this.store.selectConversation(id);
@@ -3319,12 +3388,14 @@ export default {
     },
     getStageLabel(stage) {
       if (stage === 'querying') return this.$t('ai_stage_querying');
+      if (stage === 'synthesizing_ui') return this.$t('ai_stage_synthesizing_ui');
       if (stage === 'synthesizing') return this.$t('ai_stage_synthesizing');
       if (stage === 'analyzing_excel') return this.$t('ai_stage_analyzing_excel');
       return this.$t('ai_stage_reasoning');
     },
     getStageHint(stage) {
       if (stage === 'querying') return this.$t('ai_hint_querying');
+      if (stage === 'synthesizing_ui') return this.$t('ai_hint_synthesizing_ui');
       if (stage === 'synthesizing') return this.$t('ai_hint_synthesizing');
       if (stage === 'analyzing_excel') return this.$t('ai_hint_analyzing_excel');
       return this.$t('ai_hint_reasoning');
@@ -3341,6 +3412,121 @@ export default {
         return [msg.metadata.chart];
       }
       return [];
+    },
+    getMessageUiBlocks(msg) {
+      if (!msg?.metadata) return [];
+      if (Array.isArray(msg.metadata.ui_blocks) && msg.metadata.ui_blocks.length > 0) {
+        return msg.metadata.ui_blocks.filter((b) => b && (typeof b === 'object' || typeof b === 'string'));
+      }
+      if (Array.isArray(msg.metadata.vue_ui) && msg.metadata.vue_ui.length > 0) {
+        return msg.metadata.vue_ui.filter((b) => b && (typeof b === 'object' || typeof b === 'string'));
+      }
+      if (msg.metadata.vue_ui && (typeof msg.metadata.vue_ui === 'object' || typeof msg.metadata.vue_ui === 'string')) {
+        return [msg.metadata.vue_ui];
+      }
+      return [];
+    },
+    shouldShowMessageCharts(msg) {
+      if (!msg) return false;
+      const uiBlocks = this.getMessageUiBlocks(msg);
+      if (uiBlocks.length > 0 && msg.metadata?.suppress_duplicate_charts) {
+        return false;
+      }
+      const charts = this.getMessageCharts(msg);
+      if (
+        msg.isSynthesizingUi &&
+        charts.length === 0 &&
+        ['vue_dashboard', 'vue_widget'].includes(String(msg.metadata?.ui_intent || '').toLowerCase())
+      ) {
+        return false;
+      }
+      return Boolean(msg.isSynthesizingChart || charts.length);
+    },
+    hasVisibleProse(msg) {
+      if (!msg?.text) return false;
+      const html = this.renderSafeMarkdown(msg.text, msg);
+      return html.replace(/<[^>]+>/g, '').trim().length > 0;
+    },
+    async handleUiFollowUp(prompt) {
+      const clean = typeof prompt === 'string'
+        ? prompt.trim()
+        : String(prompt?.prompt || prompt?.text || '').trim();
+      if (!clean || this.store.isStreaming) return;
+      await this.store.sendMessage(clean);
+    },
+    async handleUiNavigate(target) {
+      if (!target || !this.$router) return;
+      const raw = typeof target === 'object' ? (target.path || target.route || target.name || '') : String(target);
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+
+      let resolvedLocation = null;
+      if (typeof target === 'object' && (target.name || target.path)) {
+        resolvedLocation = target;
+      } else if (clean.startsWith('/')) {
+        resolvedLocation = clean;
+      } else if (typeof this.$router.hasRoute === 'function' && this.$router.hasRoute(clean)) {
+        resolvedLocation = { name: clean };
+      } else {
+        resolvedLocation = `/${clean.replace(/^\/+/, '')}`;
+      }
+
+      let finalPath = typeof resolvedLocation === 'string' ? resolvedLocation : clean;
+      try {
+        const resolved = this.$router.resolve(resolvedLocation);
+        if (resolved?.name === 'NotFound') {
+          this.triggerSummarySnackbar({
+            eventKind: 'ui_action',
+            action: 'navigate',
+            title: this.$t('ai_snackbar_error_title'),
+            detail: this.$t('ai_ui_invalid_route', { route: clean }),
+            isError: true,
+            hideAffectedCount: true,
+          });
+          return;
+        }
+        if (resolved?.fullPath) finalPath = resolved.fullPath;
+        await this.$router.push(resolvedLocation);
+        this.store.closeDialog();
+        this.triggerSummarySnackbar({
+          eventKind: 'ui_action',
+          action: 'navigate',
+          title: this.$t('ai_ui_navigated_title'),
+          detail: this.$t('ai_ui_navigated_desc', { route: finalPath }),
+          color: '#42A5F5',
+          accentColor: '#42A5F5',
+          hideAffectedCount: true,
+        });
+      } catch (err) {
+        this.triggerSummarySnackbar({
+          eventKind: 'ui_action',
+          action: 'navigate',
+          title: this.$t('ai_snackbar_error_title'),
+          detail: err?.message || this.$t('an_error_occurred'),
+          isError: true,
+          hideAffectedCount: true,
+        });
+      }
+    },
+    triggerSummarySnackbar(payload = {}) {
+      const normalized = payload && typeof payload === 'object'
+        ? payload
+        : { title: String(payload || ''), color: '#42A5F5' };
+      this.store.triggerSummarySnackbar({
+        eventKind: normalized.eventKind || 'ui_action',
+        action: normalized.action !== undefined ? normalized.action : '',
+        table: normalized.table || '',
+        affectedCount: normalized.affectedCount !== undefined ? normalized.affectedCount : null,
+        hideAffectedCount: normalized.hideAffectedCount ?? (normalized.affectedCount === undefined || normalized.affectedCount === null),
+        recordId: normalized.recordId ?? null,
+        title: normalized.title || '',
+        message: normalized.message || normalized.detail || '',
+        detail: normalized.detail || '',
+        color: normalized.color || '#42A5F5',
+        accentColor: normalized.accentColor || '#42A5F5',
+        isError: Boolean(normalized.isError) || normalized.color === 'error',
+        isUnauthorized: Boolean(normalized.isUnauthorized) || normalized.color === 'warning',
+      });
     },
     getChartLayoutClass(chartObj, list, idx) {
       if (!Array.isArray(list) || list.length <= 1) return 'is-full';
@@ -3374,17 +3560,39 @@ export default {
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&#39;');
     },
-    renderSafeMarkdown(rawText) {
+    renderSafeMarkdown(rawText, msgOrOpts = null) {
       const source = String(rawText ?? '');
       if (!source) return '';
 
-      // 1. Strip any unclosed trailing structured block while still streaming, then extract fenced code blocks safely
+      const uiBlocksCount = msgOrOpts && typeof msgOrOpts === 'object'
+        ? (Array.isArray(msgOrOpts.uiBlocks) ? msgOrOpts.uiBlocks.length : this.getMessageUiBlocks(msgOrOpts).length)
+        : 0;
+      const isUiContext = Boolean(
+        msgOrOpts &&
+        typeof msgOrOpts === 'object' &&
+        (
+          uiBlocksCount > 0 ||
+          msgOrOpts.isSynthesizingUi ||
+          msgOrOpts.hasUiBlocks ||
+          ['vue_dashboard', 'vue_widget'].includes(String(msgOrOpts.metadata?.ui_intent || '').toLowerCase())
+        )
+      );
+      const containsVueTemplateMarkup = (codeStr) => /<template\b|<v-[a-z]/i.test(String(codeStr || ''));
+      const looksLikeRunnableJupiterUi = (codeStr) =>
+        /<script\s+type\s*=\s*["']application\/json["']|\bchartOptions\s*\(|\bnavigateTo\s*\(|\baskFollowUp\s*\(/i.test(String(codeStr || ''));
+
+      // 1. Extract closed fenced code blocks safely, stripping structured chart/action/runnable UI fences
       const codeBlocks = [];
-      let cleanedSource = source.replace(/```(?:chart-spec|action-proposal)\b[\s\S]*$/i, (m) => (m.includes('```', 3) ? m : ''));
-      let text = cleanedSource.replace(/```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```/g, (_, lang, code) => {
+      let text = source.replace(/```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*?)```/g, (_, lang, code) => {
         const lowerLang = String(lang || '').toLowerCase();
         const trimmedCode = String(code || '').trim();
-        if (lowerLang === 'chart-spec' || lowerLang === 'action-proposal') {
+        if (lowerLang === 'chart-spec' || lowerLang === 'action-proposal' || lowerLang === 'vue-ui') {
+          return '';
+        }
+        if ((lowerLang === 'ui-layout' || lowerLang === 'vuetify') && containsVueTemplateMarkup(trimmedCode)) {
+          return '';
+        }
+        if (lowerLang === 'vue' && containsVueTemplateMarkup(trimmedCode) && (isUiContext || looksLikeRunnableJupiterUi(trimmedCode))) {
           return '';
         }
         if ((lowerLang === 'json' || lowerLang === '') && ((trimmedCode.startsWith('{') && trimmedCode.endsWith('}')) || (trimmedCode.startsWith('[') && trimmedCode.endsWith(']')))) {
@@ -3397,7 +3605,8 @@ export default {
               const isMultiChart = Array.isArray(parsed.charts) && parsed.charts.length > 0;
               const isChartSpec = Boolean((parsed.series || parsed.data) && (parsed.type || parsed.categories));
               const isActionSpec = Boolean(parsed.table && (parsed.type || parsed.action || parsed.intent));
-              if (isMultiChart || isChartSpec || isActionSpec) {
+              const isUiSpec = Boolean(parsed.template && (parsed.state || parsed.charts));
+              if (isMultiChart || isChartSpec || isActionSpec || (isUiContext && isUiSpec)) {
                 return '';
               }
             }
@@ -3407,6 +3616,14 @@ export default {
         codeBlocks.push(`<pre class="ai-md-pre"><code class="language-${this.escapeHtmlRaw(lang)}">${this.escapeHtmlRaw(code.trimEnd())}</code></pre>`);
         return `\u0000CODEBLOCK_${idx}\u0000`;
       });
+
+      // 1b. Strip any unclosed trailing structured/UI block while streaming
+      text = text
+        .replace(/```(?:chart-spec|action-proposal|vue-ui)\b[\s\S]*$/i, '')
+        .replace(/```(?:ui-layout|vuetify)\b[\s\S]*$/i, (m) => (containsVueTemplateMarkup(m) ? '' : m))
+        .replace(/```vue\b[\s\S]*$/i, (m) =>
+          (containsVueTemplateMarkup(m) && (isUiContext || looksLikeRunnableJupiterUi(m)) ? '' : m)
+        );
 
       // 2. Escape ALL raw HTML so script tags and &amp; render literally as text
       text = this.escapeHtmlRaw(text);
@@ -3804,11 +4021,11 @@ export default {
     },
     isMessageInFlight(msg) {
       if (!this.store.isStreaming || !msg) return false;
-      if (msg.isThinking || msg.isStreamingAnswer || msg.isSynthesizingChart) return true;
+      if (msg.isThinking || msg.isStreamingAnswer || msg.isSynthesizingChart || msg.isSynthesizingUi) return true;
       const msgs = this.displayedMessages;
       const last = msgs[msgs.length - 1];
       const prev = msgs[msgs.length - 2];
-      if (last && (last.isThinking || last.isStreamingAnswer || last.isSynthesizingChart)) {
+      if (last && (last.isThinking || last.isStreamingAnswer || last.isSynthesizingChart || last.isSynthesizingUi)) {
         return String(msg.id) === String(last.id) || (prev && String(msg.id) === String(prev.id));
       }
       return false;
@@ -3943,6 +4160,7 @@ export default {
       if (v === 'insert' || v === 'create' || v === 'created') return this.$t('ai_snackbar_title_insert');
       if (v === 'delete' || v === 'deleted') return this.$t('ai_snackbar_title_delete');
       if (v === 'update' || v === 'updated') return this.$t('ai_snackbar_title_update');
+      if (v === 'navigate') return this.$t('ai_ui_navigated_title');
       return this.$t('ai_crud_executed_title');
     },
     formatMessageTime(iso) {
@@ -4895,9 +5113,17 @@ export default {
   background: rgba(16, 185, 129, 0.07);
 }
 
-.ai-charts-block {
+.ai-charts-block,
+.ai-vue-blocks-wrap {
   width: 100%;
   min-width: 0;
+}
+
+.ai-starter-chips {
+  scrollbar-width: none;
+}
+.ai-starter-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .ai-charts-grid {

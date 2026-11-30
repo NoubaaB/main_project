@@ -815,6 +815,7 @@ export default {
               color: '#E65100',
               children: [
                 ['mdi-file-document-multiple', this.$t('list_supplier_invoice'), 'list_supplier_invoice', 'supplier_invoices.view', '#E65100'],
+                ['mdi-bank-transfer-out', this.$t('supplier_payment_orders'), 'supplier_payment_orders', 'supplier_invoices.view', '#F57C00'],
                 ['mdi-cash-register', this.$t('supplier_settlement'), 'supplier_settlement', 'supplier_invoices.settlement', '#F57C00'],
               ]
             },
@@ -1111,12 +1112,15 @@ export default {
       if (this.$route.name === routeName) {
         if (routeName === 'list_charge' && this.$route.query.tab === 'add') return false;
         if (routeName === 'list_shipping' && this.$route.query.tab === 'add') return false;
+        if (routeName === 'list_supplier_invoice' && this.$route.query.tab === 'payment_orders') return false;
         return true;
       }
       if (routeName === 'add_charge' && (this.$route.name === 'list_charge' && this.$route.query.tab === 'add')) return true;
       if (routeName === 'add_shipping' && (this.$route.name === 'list_shipping' && this.$route.query.tab === 'add')) return true;
+      if (routeName === 'supplier_payment_orders' && ((this.$route.name === 'list_supplier_invoice' && this.$route.query.tab === 'payment_orders') || this.$route.name === 'view_supplier_payment_order')) return true;
       if (routeName === 'list_charge' && (this.$route.name === 'view_charge' || this.$route.name === 'edit_charge')) return true;
       if (routeName === 'list_shipping' && (this.$route.name === 'view_shipping' || this.$route.name === 'edit_shipping')) return true;
+      if (routeName === 'list_supplier_invoice' && this.$route.name === 'view_supplier_invoice') return true;
       return false;
     },
 

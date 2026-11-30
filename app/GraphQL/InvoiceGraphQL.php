@@ -4,6 +4,7 @@ namespace App\GraphQL;
 
 use App\Models\ClientInvoice;
 use App\Models\SupplierInvoice;
+use App\Services\InvoiceSettlementService;
 
 class InvoiceGraphQL
 {
@@ -20,11 +21,28 @@ extend type Query {
 type SupplierInvoice {
     id: ID!
     date: String
+    due_date: String
+    payment_delay_days: Int
+    effective_payment_delay_days: Int
+    effective_due_date: String
+    effective_total_amount: Float
+    paid_amount: Float
+    remaining_amount: Float
+    settlement_status: String
+    days_overdue: Int
+    days_until_due: Int
+    payment_orders_count: Int
     type_invoice: String
     tracking_numbers: [String]
     supplier_id: Int
     supplier: Supplier
     total_price: Float
+    total_weight: Float
+    tax_percentage: Float
+    tva_amount: Float
+    subtotal_ht: Float
+    total_ttc: Float
+    print_counter: Int
     charges: [Charge]
     productions: [Production]
     created_at: String
@@ -34,11 +52,28 @@ type SupplierInvoice {
 type ClientInvoice {
     id: ID!
     date: String
+    due_date: String
+    payment_delay_days: Int
+    effective_payment_delay_days: Int
+    effective_due_date: String
+    effective_total_amount: Float
+    paid_amount: Float
+    remaining_amount: Float
+    settlement_status: String
+    days_overdue: Int
+    days_until_due: Int
+    payment_orders_count: Int
     type_invoice: String
     tracking_numbers: [String]
     client_id: Int
     client: Client
     total_price: Float
+    total_weight: Float
+    tax_percentage: Float
+    tva_amount: Float
+    subtotal_ht: Float
+    total_ttc: Float
+    print_counter: Int
     incoterm: String
     currency: String
     shippings: [Shipping]
@@ -60,8 +95,10 @@ GQL;
                     'charges.fishery',
                     'charges.ship',
                     'charges.origin',
+                    'charges.detailCharges.stockable',
                     'productions.productionCategory',
                     'productions.supplier',
+                    'productions.detailProductions.stockable',
                     'supplier',
                 ])->orderBy('date', 'desc');
 
@@ -69,7 +106,10 @@ GQL;
                     $query->whereBetween('date', [$args['date_start'], $args['date_end']]);
                 }
 
-                return $query->get()->toArray();
+                $invoices = $query->get();
+                app(InvoiceSettlementService::class)->enrichSupplierInvoices($invoices);
+
+                return $invoices->toArray();
             },
             'supplierInvoice' => function ($root, array $args, $context) {
                 $inv = SupplierInvoice::with([
@@ -79,38 +119,61 @@ GQL;
                     'charges.fishery',
                     'charges.ship',
                     'charges.origin',
+                    'charges.detailCharges.stockable',
                     'productions.productionCategory',
                     'productions.supplier',
+                    'productions.detailProductions.stockable',
                     'supplier',
                 ])->find($args['id'] ?? null);
 
-                return $inv ? $inv->toArray() : null;
+                if (!$inv) {
+                    return null;
+                }
+
+                app(InvoiceSettlementService::class)->enrichSupplierInvoice($inv);
+
+                return $inv->toArray();
             },
             'clientInvoices' => function ($root, array $args, $context) {
                 $query = ClientInvoice::with([
                     'client',
                     'shippings.client',
+                    'shippings.trucks',
                     'shippings.shippingCategory',
+                    'shippings.detailShippings.stockable',
                     'productions.client',
                     'productions.productionCategory',
+                    'productions.detailProductions.stockable',
                 ])->orderBy('date', 'desc');
 
                 if (!empty($args['date_start']) && !empty($args['date_end'])) {
                     $query->whereBetween('date', [$args['date_start'], $args['date_end']]);
                 }
 
-                return $query->get()->toArray();
+                $invoices = $query->get();
+                app(InvoiceSettlementService::class)->enrichClientInvoices($invoices);
+
+                return $invoices->toArray();
             },
             'clientInvoice' => function ($root, array $args, $context) {
                 $inv = ClientInvoice::with([
                     'client',
                     'shippings.client',
+                    'shippings.trucks',
                     'shippings.shippingCategory',
+                    'shippings.detailShippings.stockable',
                     'productions.client',
                     'productions.productionCategory',
+                    'productions.detailProductions.stockable',
                 ])->find($args['id'] ?? null);
 
-                return $inv ? $inv->toArray() : null;
+                if (!$inv) {
+                    return null;
+                }
+
+                app(InvoiceSettlementService::class)->enrichClientInvoice($inv);
+
+                return $inv->toArray();
             },
         ];
     }

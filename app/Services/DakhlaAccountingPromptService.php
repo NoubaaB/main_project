@@ -243,6 +243,10 @@ PROMPT;
         $visualIntentRaw = strtolower(trim((string) ($options['visual_intent'] ?? 'auto')));
         $visualIntent = in_array($visualIntentRaw, ['none', 'prefer_chart', 'auto'], true) ? $visualIntentRaw : 'auto';
         $expectedChartCount = max(0, (int) ($options['expected_chart_count'] ?? 0));
+        $uiIntentRaw = strtolower(trim((string) ($options['ui_intent'] ?? 'none')));
+        $uiIntent = in_array($uiIntentRaw, ['vue_dashboard', 'vue_widget', 'none'], true) ? $uiIntentRaw : 'none';
+        $uiSkillPrompt = trim((string) ($options['ui_skill_prompt'] ?? ''));
+        $uiSkillSection = ($uiIntent !== 'none' && $uiSkillPrompt !== '') ? "\n\n{$uiSkillPrompt}" : '';
 
         $fiscal = $options['fiscal_context'] ?? $this->taxService->getCompanyFiscalContext();
         $city = $fiscal['company_city'];
@@ -368,7 +372,7 @@ Language rule: {$langInstruction}
 2. NEVER invent figures, percentages, or records. If a query returned 0 rows, state clearly that no matching records were found and explain the filter used.
 3. Present clear executive takeaways first, followed by clean Markdown tables (with right-aligned numbers formatted in `DH` / `MAD` and `KG`).
 
-{$visualizationSection}
+{$visualizationSection}{$uiSkillSection}
 
 {$crudSection}
 
