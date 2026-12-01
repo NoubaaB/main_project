@@ -312,27 +312,13 @@ class SupplierPaymentOrderController extends Controller
      */
     public function updateStatus(Request $request, SupplierPaymentOrder $supplierPaymentOrder)
     {
-        $data = $request->validate([
-            'status' => 'required|string|in:draft,issued,sent_to_bank,executed,cancelled',
-            'execution_date' => 'nullable|date',
-            'approved_by' => 'nullable|string|max:150',
-            'record_supplier_payment' => 'nullable|boolean',
-        ]);
-
+        $data = $this->validateStatusPayload($request, false);
         $recordPayment = $request->boolean('record_supplier_payment') && $data['status'] === 'executed';
-        $paymentDate = !empty($data['execution_date'])
-            ? Carbon::parse($data['execution_date'])->toDateString()
-            : ($supplierPaymentOrder->execution_date
-                ? Carbon::parse($supplierPaymentOrder->execution_date)->toDateString()
-                : ($supplierPaymentOrder->date ? Carbon::parse($supplierPaymentOrder->date)->toDateString() : Carbon::today()->toDateString()));
+        $paymentDate = $this->resolveOrderPaymentDate($supplierPaymentOrder, $data['execution_date'] ?? null);
 
         if ($recordPayment) {
-            $year = date('Y', strtotime($paymentDate));
-            $closing = FiscalYearClosing::where('year', $year)->where('is_closed', true)->first();
-            if ($closing) {
-                return response()->json([
-                    'message' => "Fiscal year {$year} is closed. Cannot record supplier payments.",
-                ], 403);
+            if ($closedResponse = $this->ensureOpenFiscalYearForPaymentDate($paymentDate)) {
+                return $closedResponse;
             }
         }
 
@@ -340,70 +326,10 @@ class SupplierPaymentOrderController extends Controller
         $createdPayments = [];
 
         DB::transaction(function () use ($supplierPaymentOrder, $data, $recordPayment, $paymentDate, &$createdPayments) {
-            $update = ['status' => $data['status']];
-            if (!empty($data['execution_date'])) {
-                $update['execution_date'] = $data['execution_date'];
-            } elseif ($data['status'] === 'executed' && !$supplierPaymentOrder->execution_date) {
-                $update['execution_date'] = $paymentDate;
-            }
-            if (array_key_exists('approved_by', $data)) {
-                $update['approved_by'] = $data['approved_by'];
-            }
-
-            $supplierPaymentOrder->update($update);
-
-            if ($recordPayment) {
-                $supplierPaymentOrder->loadMissing('invoiceItems');
-                $paymentType = match ($supplierPaymentOrder->payment_method) {
-                    'cheque' => 'check',
-                    'effet_commerce' => 'bill_of_exchange',
-                    default => 'bank_transfer',
-                };
-
-                foreach ($supplierPaymentOrder->invoiceItems as $item) {
-                    $amount = round((float) $item->allocated_amount, 2);
-                    if ($amount <= 0) {
-                        continue;
-                    }
-
-                    $alreadyExists = SupplierPayment::where('supplier_invoice_id', $item->supplier_invoice_id)
-                        ->where('reference', $supplierPaymentOrder->order_number)
-                        ->exists();
-
-                    if ($alreadyExists) {
-                        continue;
-                    }
-
-                    $inv = SupplierInvoice::find($item->supplier_invoice_id);
-                    $sid = $supplierPaymentOrder->supplier_id ?: $inv?->supplier_id;
-                    if (!$sid) {
-                        continue;
-                    }
-
-                    $createdPayments[] = SupplierPayment::create([
-                        'date' => $paymentDate,
-                        'supplier_invoice_id' => $item->supplier_invoice_id,
-                        'supplier_id' => $sid,
-                        'payment_type' => $paymentType,
-                        'amount' => $amount,
-                        'reference' => $supplierPaymentOrder->order_number,
-                        'bank_name' => $supplierPaymentOrder->payer_bank_name ?: $supplierPaymentOrder->beneficiary_bank_name,
-                        'due_date' => $item->invoice_due_date ? Carbon::parse($item->invoice_due_date)->toDateString() : null,
-                        'notes' => "Ordre de paiement {$supplierPaymentOrder->order_number}"
-                            . ($item->invoice_reference ? " — Facture {$item->invoice_reference}" : ''),
-                    ]);
-                }
-            }
+            $createdPayments = $this->applyStatusUpdate($supplierPaymentOrder, $data, $recordPayment, $paymentDate);
         });
 
-        foreach ($createdPayments as $payment) {
-            $payment->load('supplierInvoice', 'supplier');
-            $this->broadcastChange('SupplierPayment', 'created', $payment->id, $payment->toArray());
-        }
-
-        if (!empty($createdPayments)) {
-            app(InvoiceSettlementService::class)->resolveSettledNotifications();
-        }
+        $this->dispatchStatusSideEffects($createdPayments);
 
         $supplierPaymentOrder->load(self::ORDER_RELATIONS);
         $this->broadcastChange('SupplierPaymentOrder', 'updated', $supplierPaymentOrder->id, $supplierPaymentOrder->toArray(), $oldData);
@@ -412,6 +338,217 @@ class SupplierPaymentOrderController extends Controller
             'payment_order' => $supplierPaymentOrder,
             'created_payments' => $createdPayments,
         ], 200);
+    }
+
+    /**
+     * Bulk update status for multiple selected payment orders in one atomic transaction.
+     */
+    public function bulkUpdateStatus(Request $request)
+    {
+        $data = $this->validateStatusPayload($request, true);
+        $ids = array_values(array_unique(array_map('intval', $data['ids'])));
+        $recordPayment = $request->boolean('record_supplier_payment') && $data['status'] === 'executed';
+
+        $orders = SupplierPaymentOrder::with('invoiceItems')
+            ->whereIn('id', $ids)
+            ->get()
+            ->sortBy(fn (SupplierPaymentOrder $order) => array_search($order->id, $ids, true))
+            ->values();
+
+        if ($orders->isEmpty()) {
+            return response()->json(['message' => 'No payment orders found'], 404);
+        }
+
+        $paymentDates = [];
+        foreach ($orders as $order) {
+            $paymentDate = $this->resolveOrderPaymentDate($order, $data['execution_date'] ?? null);
+            $paymentDates[$order->id] = $paymentDate;
+            if ($recordPayment) {
+                if ($closedResponse = $this->ensureOpenFiscalYearForPaymentDate($paymentDate)) {
+                    return $closedResponse;
+                }
+            }
+        }
+
+        $oldDataById = [];
+        foreach ($orders as $order) {
+            $oldDataById[$order->id] = $order->toArray();
+        }
+
+        $createdPayments = [];
+
+        DB::transaction(function () use ($orders, $data, $recordPayment, $paymentDates, &$createdPayments) {
+            foreach ($orders as $order) {
+                $payments = $this->applyStatusUpdate(
+                    $order,
+                    $data,
+                    $recordPayment,
+                    $paymentDates[$order->id]
+                );
+                if (!empty($payments)) {
+                    array_push($createdPayments, ...$payments);
+                }
+            }
+        });
+
+        $this->dispatchStatusSideEffects($createdPayments);
+
+        $orders->load(self::ORDER_RELATIONS);
+        foreach ($orders as $order) {
+            $this->broadcastChange(
+                'SupplierPaymentOrder',
+                'updated',
+                $order->id,
+                $order->toArray(),
+                $oldDataById[$order->id] ?? []
+            );
+        }
+
+        return response()->json([
+            'payment_orders' => $orders,
+            'count' => $orders->count(),
+            'status' => $data['status'],
+            'created_payments' => $createdPayments,
+        ], 200);
+    }
+
+    /**
+     * Validate single or bulk status transition request payload.
+     */
+    private function validateStatusPayload(Request $request, bool $bulk): array
+    {
+        $rules = [
+            'status' => 'required|string|in:draft,issued,sent_to_bank,executed,cancelled',
+            'execution_date' => 'nullable|date',
+            'approved_by' => 'nullable|string|max:150',
+            'record_supplier_payment' => 'nullable|boolean',
+        ];
+
+        if ($bulk) {
+            $rules['ids'] = 'required|array|min:1';
+            $rules['ids.*'] = 'integer|distinct|exists:supplier_payment_orders,id';
+        }
+
+        return $request->validate($rules);
+    }
+
+    /**
+     * Resolve effective payment date for status updates and optional settlement creation.
+     */
+    private function resolveOrderPaymentDate(SupplierPaymentOrder $order, ?string $explicitExecutionDate): string
+    {
+        if (!empty($explicitExecutionDate)) {
+            return Carbon::parse($explicitExecutionDate)->toDateString();
+        }
+
+        if ($order->execution_date) {
+            return Carbon::parse($order->execution_date)->toDateString();
+        }
+
+        return $order->date
+            ? Carbon::parse($order->date)->toDateString()
+            : Carbon::today()->toDateString();
+    }
+
+    /**
+     * Ensure the fiscal year for the given payment date is not closed.
+     */
+    private function ensureOpenFiscalYearForPaymentDate(string $paymentDate): ?\Illuminate\Http\JsonResponse
+    {
+        $year = date('Y', strtotime($paymentDate));
+        $closing = FiscalYearClosing::where('year', $year)->where('is_closed', true)->first();
+        if ($closing) {
+            return response()->json([
+                'message' => "Fiscal year {$year} is closed. Cannot record supplier payments.",
+            ], 403);
+        }
+
+        return null;
+    }
+
+    /**
+     * Apply a status update to one payment order and optionally create idempotent SupplierPayment rows.
+     */
+    private function applyStatusUpdate(
+        SupplierPaymentOrder $order,
+        array $data,
+        bool $recordPayment,
+        string $paymentDate
+    ): array {
+        $update = ['status' => $data['status']];
+        if (!empty($data['execution_date'])) {
+            $update['execution_date'] = $data['execution_date'];
+        } elseif ($data['status'] === 'executed' && !$order->execution_date) {
+            $update['execution_date'] = $paymentDate;
+        }
+        if (array_key_exists('approved_by', $data)) {
+            $update['approved_by'] = $data['approved_by'];
+        }
+
+        $order->update($update);
+
+        if (!$recordPayment) {
+            return [];
+        }
+
+        $order->loadMissing('invoiceItems');
+        $paymentType = match ($order->payment_method) {
+            'cheque' => 'check',
+            'effet_commerce' => 'bill_of_exchange',
+            default => 'bank_transfer',
+        };
+
+        $created = [];
+        foreach ($order->invoiceItems as $item) {
+            $amount = round((float) $item->allocated_amount, 2);
+            if ($amount <= 0) {
+                continue;
+            }
+
+            $alreadyExists = SupplierPayment::where('supplier_invoice_id', $item->supplier_invoice_id)
+                ->where('reference', $order->order_number)
+                ->exists();
+
+            if ($alreadyExists) {
+                continue;
+            }
+
+            $inv = SupplierInvoice::find($item->supplier_invoice_id);
+            $sid = $order->supplier_id ?: $inv?->supplier_id;
+            if (!$sid) {
+                continue;
+            }
+
+            $created[] = SupplierPayment::create([
+                'date' => $paymentDate,
+                'supplier_invoice_id' => $item->supplier_invoice_id,
+                'supplier_id' => $sid,
+                'payment_type' => $paymentType,
+                'amount' => $amount,
+                'reference' => $order->order_number,
+                'bank_name' => $order->payer_bank_name ?: $order->beneficiary_bank_name,
+                'due_date' => $item->invoice_due_date ? Carbon::parse($item->invoice_due_date)->toDateString() : null,
+                'notes' => "Ordre de paiement {$order->order_number}"
+                    . ($item->invoice_reference ? " — Facture {$item->invoice_reference}" : ''),
+            ]);
+        }
+
+        return $created;
+    }
+
+    /**
+     * Broadcast newly created supplier payments and resolve settled due-invoice notifications.
+     */
+    private function dispatchStatusSideEffects(array $createdPayments): void
+    {
+        foreach ($createdPayments as $payment) {
+            $payment->load('supplierInvoice', 'supplier');
+            $this->broadcastChange('SupplierPayment', 'created', $payment->id, $payment->toArray());
+        }
+
+        if (!empty($createdPayments)) {
+            app(InvoiceSettlementService::class)->resolveSettledNotifications();
+        }
     }
 
     /**

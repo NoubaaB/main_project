@@ -318,7 +318,7 @@
                     <template #prepend>
                       <v-icon size="16" color="#42A5F5">{{ canSwitchModel ? 'mdi-brain' : 'mdi-lock-outline' }}</v-icon>
                     </template>
-                    <v-list-item-title class="text-caption">{{ m.name || m.id }}</v-list-item-title>
+                    <v-list-item-title class="text-caption">{{ formatSafeModelName(m.name || m.id) }}</v-list-item-title>
                   </v-list-item>
                   <v-divider class="my-1" />
                   <v-list-subheader class="text-caption">{{ $t('thinking_level') }}</v-list-subheader>
@@ -565,7 +565,7 @@
                   <v-icon size="13" color="success" class="flex-shrink-0">mdi-sync</v-icon>
                   <span class="text-medium-emphasis text-truncate">
                     {{ $t('realtime_sync_active') }}
-                    <template v-if="store.lastSyncedModel"> • {{ store.lastSyncedModel }}</template>
+                    <template v-if="store.lastSyncedModel"> • {{ formatSafeModelName(store.lastSyncedModel) }}</template>
                   </span>
                 </template>
               </div>
@@ -1596,35 +1596,6 @@
 
             <!-- Composer Footer (Rule 1 AddCharge Input Style) -->
             <div class="ai-composer border-t pa-3 flex-shrink-0">
-              <div
-                v-if="!store.selectionMode"
-                class="ai-starter-chips d-flex align-center ga-1 pb-2 overflow-x-auto"
-              >
-                <v-chip
-                  size="x-small"
-                  variant="tonal"
-                  color="#42A5F5"
-                  rounded="pill"
-                  class="font-weight-bold flex-shrink-0 cursor-pointer"
-                  prepend-icon="mdi-vuejs"
-                  :disabled="store.isStreaming"
-                  @click="sendStarterPrompt($t('ai_quick_prompt_vue_kpis'))"
-                >
-                  {{ $t('ai_quick_prompt_vue_kpis_chip') }}
-                </v-chip>
-                <v-chip
-                  size="x-small"
-                  variant="tonal"
-                  color="#42A5F5"
-                  rounded="pill"
-                  class="font-weight-medium flex-shrink-0 cursor-pointer"
-                  prepend-icon="mdi-chart-areaspline"
-                  :disabled="store.isStreaming"
-                  @click="sendStarterPrompt($t('quick_prompt_charges'))"
-                >
-                  {{ $t('financial_analytics') }}
-                </v-chip>
-              </div>
               <div class="d-flex align-end ga-2">
                 <v-btn
                   icon
@@ -2370,7 +2341,7 @@ export default {
       const isDakhlaDefault = !fc.applies_tva && String(fc.company_city || '').toLowerCase() === 'dakhla';
       return [
         {
-          icon: 'mdi-vuejs',
+          icon: 'mdi-view-dashboard-outline',
           titleKey: 'ai_quick_prompt_vue_kpis_title',
           descKey: 'ai_quick_prompt_vue_kpis_desc',
           promptKey: 'ai_quick_prompt_vue_kpis',
@@ -3313,11 +3284,6 @@ export default {
       this.draftMessage = this.$t(qp.promptKey);
       this.handleSend();
     },
-    async sendStarterPrompt(promptText) {
-      const clean = String(promptText || '').trim();
-      if (!clean || this.store.isStreaming) return;
-      await this.store.sendMessage(clean);
-    },
     onSelectConversation(id) {
       this.visibleMessageCount = 60;
       this.store.selectConversation(id);
@@ -3385,6 +3351,13 @@ export default {
       const fin = Number(msg.thinking_time ?? msg.thinkingLiveSeconds ?? 0);
       if (!Number.isFinite(fin)) return '0';
       return fin < 10 && fin % 1 !== 0 ? fin.toFixed(1) : Math.round(fin * 10) / 10;
+    },
+    formatSafeModelName(rawName) {
+      const clean = String(rawName || '').trim();
+      if (!clean || /(?:qwen|lm\s*studio|lmstudio|ollama|openai|anthropic|llama|mistral|gemma|deepseek|gpt|claude|gemini|huggingface|gguf|mlx|vllm|\bvue\b|\blaravel\b|\bmysql\b|\bphp\b|\/)/i.test(clean)) {
+        return 'Jupiter AI Assistant';
+      }
+      return clean;
     },
     getStageLabel(stage) {
       if (stage === 'querying') return this.$t('ai_stage_querying');
@@ -5117,13 +5090,6 @@ export default {
 .ai-vue-blocks-wrap {
   width: 100%;
   min-width: 0;
-}
-
-.ai-starter-chips {
-  scrollbar-width: none;
-}
-.ai-starter-chips::-webkit-scrollbar {
-  display: none;
 }
 
 .ai-charts-grid {

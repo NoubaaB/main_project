@@ -529,10 +529,10 @@ export default {
   overflow-x: auto;
 }
 .po-sidebar-col {
-  width: 400px;
-  max-width: 420px;
+  width: 433px;
+  max-width: 428px;
   min-width: 340px;
-  flex: 0 0 400px;
+  flex: 0 0 418px;
   padding: 0;
   position: sticky !important;
   top: 70px !important;

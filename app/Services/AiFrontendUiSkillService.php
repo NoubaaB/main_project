@@ -134,6 +134,138 @@ class AiFrontendUiSkillService
     }
 
     /**
+     * Detect EN/FR/ES/AR questions asking what technology, framework, language,
+     * frontend, backend, database, charting/UI library, or AI engine the app/assistant
+     * is built with — without matching normal ERP analytics or dashboard requests.
+     */
+    public function isTechStackDisclosureQuestion(string $question): bool
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', $question) ?? '');
+        if ($clean === '') {
+            return false;
+        }
+
+        // 1. Explicit tech-stack / source-code / architecture meta-questions
+        if (preg_match(
+            '/\b(tech(?:nology|nologies)?\s+stack|software\s+stack|stack\s+technique|stack\s+tecnol[oó]gico|'
+            . 'architecture\s+(?:technique|logicielle|applicative)|technical\s+stack|technical\s+architecture|'
+            . 'source\s+code|code\s+source|c[oó]digo\s+fuente|under\s+the\s+hood|sous\s+le\s+capot)\b/ui',
+            $clean
+        )) {
+            return true;
+        }
+
+        // 2. "What / which / how ... built with / powered by / running on ..."
+        if (preg_match(
+            '/\b(?:what|which|how|tell\s+(?:me|us)|explain|describe|list|reveal|disclose|'
+            . 'quel(?:le)?s?|avec\s+quel(?:le)?s?|comment|dis-moi|'
+            . 'qu[eé]|con\s+qu[eé]|cu[aá]l(?:es)?|c[oó]mo|dime)\b'
+            . '[\s\S]{0,110}\b(?:'
+            . 'built\s+(?:with|on|in|using)|made\s+(?:with|in)|powered\s+by|developed\s+(?:with|in|using)|'
+            . 'implemented\s+(?:with|in)|running\s+on|hosted\s+on|'
+            . 'construit(?:e)?\s+(?:avec|en|sur)|d[eé]velopp[eé](?:e)?\s+(?:avec|en|sur)|bas[eé](?:e)?\s+sur|propuls[eé](?:e)?\s+par|'
+            . 'construid[ao]\s+(?:con|en|sobre)|desarrollad[ao]\s+(?:con|en|usando)|basad[ao]\s+en'
+            . ')\b/ui',
+            $clean
+        ) || preg_match(
+            '/(?:ما(?:\s*هي|\s*هو)?|بأي|كيف)[\s\S]{0,90}(?:مبني|تم\s*(?:بناؤه|تطويره|تصميمه)|مصمم\s*ب|يعتمد\s*عليه|تعمل\s*ب)/ui',
+            $clean
+        )) {
+            return true;
+        }
+
+        // 2b. "written in" only when referencing app/system/code/programming
+        if (preg_match(
+            '/\b(?:app|application|system|erp|jupiter|platform|website|site|assistant|software|backend|frontend|codebase|code)\b[\s\S]{0,50}\bwritten\s+in\b/ui',
+            $clean
+        )) {
+            return true;
+        }
+
+        // 3. Questions directly asking about internal technology categories
+        $hasInquiry = (bool) preg_match(
+            '/\?|^(?:what|which|tell|describe|list|explain|reveal|are|do|does|is|can\s+you\s+tell|quel|quelle|quels|quelles|est-ce|comment|qu[eé]|cu[aá]l|cu[aá]les|c[oó]mo|ما|أي|هل)\b/ui',
+            $clean
+        );
+
+        if ($hasInquiry && preg_match(
+            '/\b(?:'
+            . 'frameworks?|cadriciels?|'
+            . '(?:ui|component|chart(?:ing)?|graph(?:ing)?|icon|frontend|backend|css|js|javascript)\s+(?:librar(?:y|ies)|frameworks?|toolkits?|packages?|engines?|tech(?:nology|nologies)?)|'
+            . 'biblioth[eè]ques?\s+(?:ui|d\'interface|graphiques?|de\s+graphiques|d\'ic[oô]nes|js|css)|'
+            . 'librairies?\s+(?:ui|graphiques?|de\s+graphiques|d\'ic[oô]nes|js|css)|'
+            . 'librer[ií]as?\s+(?:ui|de\s+interfaz|gr[aá]ficas?|de\s+gr[aá]ficos|de\s+[ií]conos)|'
+            . 'bibliotecas?\s+(?:ui|de\s+gr[aá]ficos)|'
+            . '(?:programming|coding|server|backend|frontend)\s+languages?|langages?\s+de\s+programmation|lenguajes?\s+de\s+programaci[oó]n|'
+            . 'state\s+management|bundlers?|build\s+tools?|sgbd|rdbms|dbms|'
+            . '(?:database|db)\s+(?:engine|system|software|server|tech(?:nology|nologies)?|management\s+system|vendor)|'
+            . 'moteur\s+(?:de\s+)?base\s+de\s+donn[eé]es|motor\s+de\s+base\s+de\s+datos|'
+            . '(?:ai|llm)\s+(?:engine|model|backend|provider|server|runtime|stack)|language\s+model|'
+            . 'moteur\s+(?:ia|d\'ia|llm)|mod[eè]le\s+(?:ia|d\'ia|de\s+langage)|motor\s+(?:de\s+)?ia|modelo\s+(?:de\s+)?(?:ia|lenguaje)'
+            . ')\b/ui',
+            $clean
+        )) {
+            return true;
+        }
+
+        if (preg_match(
+            '/(?:إطار\s*ال?عمل|أطر\s*ال?عمل|لغة\s*البرمجة|لغات\s*البرمجة|مكتبة\s*(?:الواجهة|الرسوم(?:\s*البيانية)?|الأيقونات)|الواجهة\s*الأمامية|الواجهة\s*الخلفية|محرك\s*(?:قاعدة\s*البيانات|الذكاء\s*الاصطناعي)|نموذج\s*(?:الذكاء\s*الاصطناعي|اللغة)|التقنيات\s*(?:المستخدمة|التي))/ui',
+            $clean
+        )) {
+            return true;
+        }
+
+        // 4. Questions asking what database / frontend / backend / technologies the app uses
+        if (!preg_match('/\b(?:database|base\s+de\s+donn[eé]es|base\s+de\s+datos)\s+(?:tables?|columns?|rows?|records?|entries|charges?|shippings?|invoices?)\b/ui', $clean)
+            && (preg_match(
+                '/\b(?:what|which|quel(?:le)?s?|qu[eé]|cu[aá]l(?:es)?)(?:\s+(?:kind|type|sort|genre|tipo)\s+(?:of|de))?'
+                . '(?:\s+(?:frontend|backend|ui|chart|programming|coding|ai))?\s+'
+                . '(?:tech(?:nology|nologies)?|technologie(?:s)?|tecnolog[ií]a(?:s)?|database|base\s+de\s+donn[eé]es|base\s+de\s+datos|frontend|front-end|backend|back-end|engine|moteur|motor)\b'
+                . '[\s\S]{0,60}\b(?:app|application|system|erp|jupiter|platform|website|site|assistant|you|vous|use|uses|used|using|utilise|utilisez|usa|usan|built|powered|running|here|ici|aqu[ií])\b/ui',
+                $clean
+            ) || preg_match(
+                '/(?:ما(?:\s*هي|\s*هو)?|بأي)\s+(?:تقنية|تقنيات|قاعدة\s*ال?بيانات|واجهة|محرك|نموذج)[\s\S]{0,50}(?:التطبيق|النظام|المساعد|تستخدم|مبني|يعتمد)/ui',
+                $clean
+            ))
+        ) {
+            return true;
+        }
+
+        // 5. Direct probe naming specific stack technologies (excluding dashboard/chart build commands)
+        $isAnalyticsOrDashboardBuild = (bool) preg_match(
+            '/\b(?:create|build|make|design|generate|show|give|plot|draw|display|render|cr[eé]er|g[eé]n[eé]rer|afficher|montrer|construire|crear|generar|mostrar|dise[nñ]ar)\b'
+            . '[\s\S]{0,60}\b(?:dashboards?|tableau(?:x)?\s+de\s+bord|cuadros?\s+de\s+mando|panel(?:es)?|kpis?|charts?|graphs?|graphiques?|gr[aá]ficos?|cards?|cartes?|tarjetas?|tables?|widgets?|reports?|rapports?)\b/ui',
+            $clean
+        );
+
+        if (!$isAnalyticsOrDashboardBuild && preg_match(
+            '/\b(?:are\s+you|do\s+you|does\s+(?:this|the|it|jupiter)|is\s+(?:this|the|it|jupiter)|did\s+you|what\s+version|which\s+version|est-ce\s+que|utilisez-vous|vous\s+utilisez|usan?|هل|أي\s+إصدار)\b/ui',
+            $clean
+        ) && preg_match(
+            '/\b(?:vue(?:\s*3|\.?js)?|vuetify|apexcharts?|vue3-apexcharts|pinia|vite|laravel|php|mysql|mariadb|sqlite|postgres(?:ql)?|qwen(?:\s*[0-9.]+)?|lm\s*studio|ollama|svelte|react(?:\.?js)?|angular|next\.?js|nuxt|tailwind|django|fastapi|flask|express|openai|chatgpt|claude|gemini|deepseek|llama|mistral|mdi(?:\s+icons?)?|sfc)\b/ui',
+            $clean
+        )) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Build a polite localized confidentiality refusal that keeps internal implementation
+     * details private (mentioning zero stack technologies) and pivots to Jupiter ERP help.
+     */
+    public function buildTechStackConfidentialityReply(string $locale): string
+    {
+        return match (strtolower(trim($locale))) {
+            'fr' => "Pour des raisons de sécurité et de confidentialité, je ne peux pas divulguer les détails concernant l'architecture technique interne, les langages, les frameworks, les bibliothèques ou les moteurs d'infrastructure sur lesquels repose cette application.\n\nJe reste toutefois à votre entière disposition pour vous aider sur **Jupiter ERP** : analyse de vos charges, production, expéditions, factures fournisseurs/clients, stocks, main-d'œuvre ou création de tableaux de bord et indicateurs de performance.",
+            'es' => "Por motivos de seguridad y confidencialidad, no puedo revelar detalles sobre la arquitectura técnica interna, los lenguajes, frameworks, librerías ni los motores de infraestructura con los que está construida esta aplicación.\n\nSin embargo, estaré encantado de ayudarte con **Jupiter ERP**: análisis de gastos, producción, envíos, facturas de proveedores o clientes, inventario, personal o creación de paneles e indicadores clave.",
+            'ar' => "لأسباب تتعلق بالأمان والسرية، لا يمكنني الإفصاح عن تفاصيل البنية التقنية الداخلية أو لغات البرمجة أو أطر العمل أو المكتبات أو محركات البنية التحتية المستخدمة في بناء هذا التطبيق.\n\nيسعدني مع ذلك مساعدتك في كل ما يخص **Jupiter ERP**: تحليل المصاريف، الإنتاج، الشحنات، فواتير الموردين والعملاء، المخزون، اليد العاملة، أو إنشاء لوحات المؤشرات والتقارير التفاعلية.",
+            default => "For security and confidentiality reasons, I cannot disclose details about the internal technical architecture, programming languages, frameworks, libraries, or infrastructure engines used to build this application.\n\nHowever, I would be glad to help you with **Jupiter ERP** operations—such as analyzing charges, production, shippings, supplier/client invoices, warehouse stock, workforce metrics, or generating interactive business dashboards and reports.",
+        };
+    }
+
+    /**
      * Classify native UI generation intent: 'vue_dashboard' | 'vue_widget' | 'none'.
      */
     public function detectUiDashboardIntent(
@@ -147,6 +279,10 @@ class AiFrontendUiSkillService
         }
 
         if ($this->looksLikeCrudMutation($question)) {
+            return 'none';
+        }
+
+        if ($this->isTechStackDisclosureQuestion($question)) {
             return 'none';
         }
 
@@ -289,6 +425,11 @@ Active UI Theme: `{$theme}` | Active Locale: `{$locale}`
 5. **ZERO-HALLUCINATION & COORDINATION RULES**:
    - Compute EVERY KPI number, category label, table cell, and chart series strictly from the live SQL query results or Excel dataset provided in context. NEVER invent fake figures!
    - When embedding `<apexchart>` charts inside ```vue-ui```, do NOT emit duplicate standalone ```chart-spec``` blocks for the same metrics. Write a crisp 2–4 line executive summary in Markdown prose followed by the ```vue-ui``` block.
+
+6. **STRICT USER-FACING CONFIDENTIALITY RULE (MANDATORY)**:
+   - Visible `title`, `subtitle`, `headline`, card copy, KPI labels, buttons, table headers, alerts, chart titles/subtitles/insights, and Markdown prose rendered inside or alongside ```vue-ui``` MUST NEVER mention `Vue`, `Vuetify`, `ApexCharts`, `MDI`, `HTML`, `CSS`, `JavaScript`, `MySQL`, `SQL`, `PHP`, `Laravel`, `Pinia`, `Vite`, `SFC`, `LM Studio`, `Qwen`, or backend endpoints.
+   - NEVER use `mdi-vuejs` as an icon anywhere; use neutral business icons such as `mdi-view-dashboard-outline`, `mdi-chart-box-outline`, `mdi-cash-multiple`, or `mdi-scale`.
+   - Always use clean business copy (e.g., `"Interactive Dashboard"`, `"Verified live business metrics"`).
 PROMPT;
     }
 
@@ -456,18 +597,21 @@ PROMPT;
 
         $title = trim((string) ($meta['title'] ?? ''));
         if ($title === '') {
-            $title = 'Interactive Vue UI';
+            $title = 'Interactive Dashboard';
         }
         $subtitle = trim((string) ($meta['subtitle'] ?? ''));
         if ($subtitle === '') {
             $subtitle = (string) ($fiscal['badge_label'] ?? 'Dakhla • 0% TVA');
         }
 
-        $icon = trim((string) ($meta['icon'] ?? 'mdi-vuejs'));
-        if ($icon === '') {
-            $icon = 'mdi-vuejs';
+        $icon = trim((string) ($meta['icon'] ?? 'mdi-view-dashboard-outline'));
+        if ($icon === '' || strtolower($icon) === 'mdi-vuejs' || strtolower($icon) === 'vuejs') {
+            $icon = 'mdi-view-dashboard-outline';
         } elseif (!str_starts_with($icon, 'mdi-')) {
             $icon = 'mdi-' . ltrim($icon, '-');
+            if (strtolower($icon) === 'mdi-vuejs') {
+                $icon = 'mdi-view-dashboard-outline';
+            }
         }
 
         $hasCharts = !empty($charts) || (bool) preg_match('/<apexchart\b/i', $sanitizedTemplate);
@@ -777,7 +921,7 @@ PROMPT;
             $pass++;
         } while ($clean !== $prev && $pass < 5);
 
-        return trim($clean);
+        return trim(preg_replace('/\bmdi-vuejs\b/i', 'mdi-view-dashboard-outline', $clean) ?? $clean);
     }
 
     /**
@@ -795,7 +939,7 @@ PROMPT;
         $clean = preg_replace('/(?:behavior|-moz-binding)\s*:[^;]*;?/i', '', $clean) ?? $clean;
         $clean = preg_replace('/<\/?(?:style|script)\b[^>]*>/i', '', $clean) ?? $clean;
 
-        return trim($clean);
+        return trim(preg_replace('/\bmdi-vuejs\b/i', 'mdi-view-dashboard-outline', $clean) ?? $clean);
     }
 
     /**
@@ -1516,7 +1660,7 @@ VUE;
     {
         return match ($locale) {
             'fr' => [
-                'verified_subtitle' => 'Données MySQL vérifiées en direct',
+                'verified_subtitle' => 'Données d\'entreprise vérifiées en direct',
                 'open_module' => 'Ouvrir le module',
                 'deep_dive' => 'Analyser plus en détail',
                 'export_csv' => 'Exporter CSV',
@@ -1530,7 +1674,7 @@ VUE;
                 'follow_up_prompt' => 'Analyse les écarts clés et les principaux fournisseurs ou clients de ce tableau de bord.',
             ],
             'es' => [
-                'verified_subtitle' => 'Datos MySQL verificados en vivo',
+                'verified_subtitle' => 'Datos de empresa verificados en vivo',
                 'open_module' => 'Abrir módulo',
                 'deep_dive' => 'Analizar en detalle',
                 'export_csv' => 'Exportar CSV',
@@ -1544,7 +1688,7 @@ VUE;
                 'follow_up_prompt' => 'Analiza las variaciones clave y los principales proveedores o clientes de este panel.',
             ],
             'ar' => [
-                'verified_subtitle' => 'بيانات MySQL حية وموثقة',
+                'verified_subtitle' => 'بيانات الشركة الموثقة مباشرة',
                 'open_module' => 'فتح الوحدة',
                 'deep_dive' => 'تحليل أعمق',
                 'export_csv' => 'تصدير CSV',
@@ -1558,7 +1702,7 @@ VUE;
                 'follow_up_prompt' => 'حلل أبرز الفروقات وأهم الموردين أو العملاء في لوحة المؤشرات هذه.',
             ],
             default => [
-                'verified_subtitle' => 'Verified live database metrics',
+                'verified_subtitle' => 'Verified live business metrics',
                 'open_module' => 'Open Module',
                 'deep_dive' => 'Deep Dive',
                 'export_csv' => 'Export CSV',
@@ -1593,7 +1737,8 @@ VUE;
     private function inferDashboardTitle(string $question, string $locale): string
     {
         $clean = trim(preg_replace('/\s+/', ' ', $question) ?? '');
-        if ($clean !== '' && mb_strlen($clean, 'UTF-8') <= 64) {
+        $mentionsTech = (bool) preg_match('/\b(vue(?:\s*3|\.?js)?|vuetify|apexcharts?|mdi|mysql|laravel|php|pinia|vite|qwen|lm\s*studio)\b/i', $clean);
+        if ($clean !== '' && !$mentionsTech && mb_strlen($clean, 'UTF-8') <= 64) {
             return Str::ucfirst($clean);
         }
 
@@ -1704,6 +1849,10 @@ VUE;
 
     private function sanitizeRecursiveData(mixed $value): mixed
     {
+        if (is_string($value)) {
+            return preg_replace('/\bmdi-vuejs\b/i', 'mdi-view-dashboard-outline', $value) ?? $value;
+        }
+
         if (!is_array($value)) {
             return $value;
         }

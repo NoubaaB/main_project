@@ -14,8 +14,6 @@
           <v-skeleton-loader type="text" width="34%" class="app-skel-cell" />
         </div>
         <div class="d-flex align-center ga-2">
-          <v-skeleton-loader type="button" width="126" height="28" class="app-skel-cell" />
-          <v-skeleton-loader type="button" width="32" height="28" class="app-skel-cell" />
           <v-skeleton-loader type="button" width="32" height="28" class="app-skel-cell" />
         </div>
       </div>
@@ -44,7 +42,7 @@
       <v-skeleton-loader type="image" height="250" class="rounded-xl app-skel-transparent" />
     </template>
 
-    <!-- Loaded Interactive Vue UI Block -->
+    <!-- Loaded Interactive UI Block -->
     <template v-else-if="hasBlockContent">
       <!-- Header Toolbar -->
       <div class="d-flex align-start justify-space-between ga-2 mb-3 flex-wrap">
@@ -106,39 +104,8 @@
           </div>
         </div>
 
-        <!-- Preview / Code Toggle + Copy + Fullscreen -->
+        <!-- Fullscreen -->
         <div class="d-flex align-center ga-1 flex-wrap ai-vue-controls flex-shrink-0">
-          <v-btn-toggle
-            v-model="viewMode"
-            mandatory
-            density="compact"
-            variant="outlined"
-            color="#42A5F5"
-            rounded="lg"
-            divided
-          >
-            <v-btn value="preview" size="x-small" class="text-none px-2">
-              <v-icon size="14" start>mdi-eye-outline</v-icon>
-              <span>{{ $t('ai_vue_preview_tab') }}</span>
-            </v-btn>
-            <v-btn value="code" size="x-small" class="text-none px-2">
-              <v-icon size="14" start>mdi-code-tags</v-icon>
-              <span>{{ $t('ai_vue_code_tab') }}</span>
-            </v-btn>
-          </v-btn-toggle>
-
-          <v-btn
-            icon
-            size="x-small"
-            variant="tonal"
-            color="#42A5F5"
-            rounded="lg"
-            :title="$t('ai_vue_copy_code')"
-            @click="copySourceCode"
-          >
-            <v-icon size="15">mdi-content-copy</v-icon>
-          </v-btn>
-
           <v-btn
             icon
             size="x-small"
@@ -153,12 +120,12 @@
         </div>
       </div>
 
-      <!-- Preview Mode -->
-      <div v-if="viewMode === 'preview'" class="ai-vue-preview-container">
+      <!-- Interactive Preview -->
+      <div class="ai-vue-preview-container">
         <!-- Injected Sanitized Scoped CSS -->
         <component :is="'style'" v-if="compiledResult.scopedCss">{{ compiledResult.scopedCss }}</component>
 
-        <!-- Error Boundary Fallback (Compile Error or Runtime Error) -->
+        <!-- Error Boundary Fallback (Clean Neutral Alert — No Raw Code Dump) -->
         <v-alert
           v-if="activeRenderError"
           type="warning"
@@ -169,58 +136,15 @@
           icon="mdi-alert-outline"
           class="mb-2"
         >
-          <div class="d-flex align-center justify-space-between ga-2 flex-wrap">
-            <div style="min-width: 0; flex: 1 1 200px;">
-              <div class="text-caption font-weight-bold mb-1">
-                {{ $t('ai_vue_render_fallback_title') }}
-              </div>
-              <div class="text-caption ai-wrap-anywhere" dir="ltr">
-                {{ activeRenderError }}
-              </div>
-            </div>
-            <v-btn
-              size="x-small"
-              color="#42A5F5"
-              variant="tonal"
-              rounded="lg"
-              class="text-none font-weight-bold"
-              prepend-icon="mdi-code-tags"
-              @click="viewMode = 'code'"
-            >
-              {{ $t('ai_vue_view_code') }}
-            </v-btn>
+          <div class="text-caption font-weight-bold">
+            {{ $t('ai_vue_render_fallback_title') }}
           </div>
         </v-alert>
 
-        <!-- Native Live Vue 3 + Vuetify 3 + ApexCharts Render -->
+        <!-- Live Interactive Render -->
         <div v-else class="ai-vue-preview-stage" :dir="isRtl ? 'rtl' : 'ltr'">
           <component :is="compiledResult.component" :key="compiledResult.renderKey" />
         </div>
-      </div>
-
-      <!-- Code Mode -->
-      <div v-else class="ai-vue-code-wrap rounded-xl border">
-        <div class="d-flex align-center justify-space-between ga-2 px-3 py-2 border-b ai-vue-code-toolbar">
-          <div class="d-flex align-center ga-2">
-            <v-icon size="15" color="#42A5F5">mdi-vuejs</v-icon>
-            <span class="text-caption font-weight-bold ai-vue-accent-text">Vue 3 SFC</span>
-            <v-chip size="x-small" color="#42A5F5" variant="tonal" class="tabular-nums font-weight-bold">
-              {{ codeLineCount }} L
-            </v-chip>
-          </div>
-          <v-btn
-            size="x-small"
-            variant="tonal"
-            color="#42A5F5"
-            rounded="lg"
-            class="text-none font-weight-bold"
-            prepend-icon="mdi-content-copy"
-            @click="copySourceCode"
-          >
-            {{ $t('ai_vue_copy_code') }}
-          </v-btn>
-        </div>
-        <pre class="ai-vue-code-pre text-caption pa-3" dir="ltr"><code>{{ displaySourceCode }}</code></pre>
       </div>
     </template>
 
@@ -262,38 +186,6 @@
             </div>
 
             <div class="d-flex align-center ga-2 flex-shrink-0">
-              <v-btn-toggle
-                v-model="viewMode"
-                mandatory
-                density="compact"
-                variant="outlined"
-                color="white"
-                rounded="lg"
-                divided
-                class="ai-vue-fs-toggle"
-              >
-                <v-btn value="preview" size="x-small" class="text-none px-2 text-white">
-                  <v-icon size="14" start>mdi-eye-outline</v-icon>
-                  <span>{{ $t('ai_vue_preview_tab') }}</span>
-                </v-btn>
-                <v-btn value="code" size="x-small" class="text-none px-2 text-white">
-                  <v-icon size="14" start>mdi-code-tags</v-icon>
-                  <span>{{ $t('ai_vue_code_tab') }}</span>
-                </v-btn>
-              </v-btn-toggle>
-
-              <v-btn
-                size="small"
-                variant="tonal"
-                color="white"
-                rounded="lg"
-                class="text-none font-weight-bold"
-                prepend-icon="mdi-content-copy"
-                @click="copySourceCode"
-              >
-                <span class="d-none d-sm-inline">{{ $t('ai_vue_copy_code') }}</span>
-              </v-btn>
-
               <v-btn
                 icon
                 size="small"
@@ -309,27 +201,20 @@
         </div>
 
         <v-card-text class="pa-4 pa-sm-6 flex-grow-1 overflow-y-auto">
-          <template v-if="viewMode === 'preview'">
-            <component :is="'style'" v-if="compiledResult.scopedCss">{{ compiledResult.scopedCss }}</component>
-            <v-alert
-              v-if="activeRenderError"
-              type="warning"
-              variant="tonal"
-              density="comfortable"
-              rounded="lg"
-              border="start"
-              icon="mdi-alert-outline"
-            >
-              <div class="font-weight-bold mb-1">{{ $t('ai_vue_render_fallback_title') }}</div>
-              <div class="text-caption ai-wrap-anywhere" dir="ltr">{{ activeRenderError }}</div>
-            </v-alert>
-            <div v-else class="ai-vue-preview-stage">
-              <component :is="compiledResult.component" :key="'fs-' + compiledResult.renderKey" />
-            </div>
-          </template>
-
-          <div v-else class="ai-vue-code-wrap rounded-xl border">
-            <pre class="ai-vue-code-pre text-caption pa-4" dir="ltr"><code>{{ displaySourceCode }}</code></pre>
+          <component :is="'style'" v-if="compiledResult.scopedCss">{{ compiledResult.scopedCss }}</component>
+          <v-alert
+            v-if="activeRenderError"
+            type="warning"
+            variant="tonal"
+            density="comfortable"
+            rounded="lg"
+            border="start"
+            icon="mdi-alert-outline"
+          >
+            <div class="font-weight-bold">{{ $t('ai_vue_render_fallback_title') }}</div>
+          </v-alert>
+          <div v-else class="ai-vue-preview-stage">
+            <component :is="compiledResult.component" :key="'fs-' + compiledResult.renderKey" />
           </div>
         </v-card-text>
       </v-card>
@@ -418,7 +303,6 @@ const { t } = useI18n();
 const main = useMain();
 const instance = getCurrentInstance();
 
-const viewMode = ref('preview');
 const fullscreenDialog = ref(false);
 const runtimeError = ref('');
 
@@ -499,7 +383,7 @@ const compiledResult = computed(() => {
       scopedCss: '',
       scopeClass: '',
       sourceCode: '',
-      parsed: { title: '', subtitle: '', icon: 'mdi-vuejs', synthesized: false },
+      parsed: { title: '', subtitle: '', icon: 'mdi-view-dashboard-outline', synthesized: false },
       warnings: [],
       renderKey: 'ai-vue-empty',
     };
@@ -523,7 +407,6 @@ watch(
   () => props.block,
   () => {
     runtimeError.value = '';
-    viewMode.value = 'preview';
   }
 );
 
@@ -543,51 +426,14 @@ const hasBlockContent = computed(() => Boolean(props.block && (compiledResult.va
 const resolvedTitle = computed(() => compiledResult.value.parsed?.title || (typeof props.block === 'object' ? props.block?.title : '') || '');
 const resolvedSubtitle = computed(() => compiledResult.value.parsed?.subtitle || (typeof props.block === 'object' ? props.block?.subtitle : '') || '');
 const resolvedIcon = computed(() => {
-  const raw = compiledResult.value.parsed?.icon || (typeof props.block === 'object' ? props.block?.icon : '') || 'mdi-vuejs';
-  return /^mdi-[a-z0-9-]+$/i.test(String(raw).trim()) ? String(raw).trim() : 'mdi-vuejs';
+  const raw = compiledResult.value.parsed?.icon || (typeof props.block === 'object' ? props.block?.icon : '') || 'mdi-view-dashboard-outline';
+  const trimmed = String(raw).trim();
+  if (!/^mdi-[a-z0-9-]+$/i.test(trimmed) || trimmed.toLowerCase() === 'mdi-vuejs') {
+    return 'mdi-view-dashboard-outline';
+  }
+  return trimmed;
 });
 const resolvedFiscalBadge = computed(() => props.fiscalBadge || compiledResult.value.parsed?.fiscalBadge || '');
-
-const displaySourceCode = computed(() => {
-  return compiledResult.value.sourceCode || compiledResult.value.sanitizedTemplate || '';
-});
-
-const codeLineCount = computed(() => {
-  if (!displaySourceCode.value) return 0;
-  return displaySourceCode.value.split('\n').length;
-});
-
-async function copySourceCode() {
-  const text = displaySourceCode.value;
-  if (!text) return;
-  let copied = false;
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      copied = true;
-    }
-  } catch (_) {}
-  if (!copied && typeof document !== 'undefined') {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      copied = document.execCommand('copy');
-      document.body.removeChild(ta);
-    } catch (_) {}
-  }
-  if (copied) {
-    handleHostNotify({
-      title: t('ai_vue_copy_code'),
-      detail: t('ai_vue_code_copied'),
-      color: '#42A5F5',
-    });
-  }
-}
 </script>
 
 <style scoped>
@@ -621,39 +467,13 @@ async function copySourceCode() {
   overflow-x: auto;
 }
 
-/* Uniform AddCharge-style input harmony inside dynamically compiled Vue UI */
+/* Uniform AddCharge-style input harmony inside dynamic interactive UI */
 .ai-vue-preview-stage :deep(.v-field--variant-outlined) {
   border-radius: 24px;
 }
 
 .ai-vue-preview-stage :deep(.v-table) {
   background: transparent;
-}
-
-.ai-vue-code-wrap {
-  border-color: rgba(var(--v-border-color), var(--v-border-opacity)) !important;
-  background: rgba(15, 23, 42, 0.035);
-  overflow: hidden;
-}
-
-.v-theme--dark .ai-vue-code-wrap {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.ai-vue-code-toolbar {
-  border-color: rgba(var(--v-border-color), var(--v-border-opacity)) !important;
-  background: rgba(66, 165, 245, 0.06);
-}
-
-.ai-vue-code-pre {
-  margin: 0;
-  font-family: 'JetBrains Mono', 'Roboto Mono', monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  max-height: 420px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .ai-vue-fs-hero {
@@ -671,10 +491,6 @@ async function copySourceCode() {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.ai-vue-fs-toggle {
-  border-color: rgba(255, 255, 255, 0.4) !important;
 }
 
 .ai-vue-skel-kpi-grid {

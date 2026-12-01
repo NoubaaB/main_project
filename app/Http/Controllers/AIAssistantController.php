@@ -56,10 +56,10 @@ class AIAssistantController extends Controller
                 : $user->getDefaultAIModel();
             $filtered[] = [
                 'id' => $fallbackId,
-                'name' => $fallbackId,
-                'tag' => 'Assigned Default',
-                'provider' => 'lmstudio',
-                'owned_by' => 'local',
+                'name' => 'Jupiter AI Assistant',
+                'tag' => 'Default',
+                'provider' => 'internal',
+                'owned_by' => 'jupiter',
                 'is_default' => true,
                 'is_embedding' => false,
                 'supports_reasoning' => true,
@@ -68,8 +68,26 @@ class AIAssistantController extends Controller
 
         $defaultModel = $this->resolveAuthorizedModel($user, null, array_column($filtered, 'id'))['model'];
 
+        $extraModelNumber = 1;
+        $sanitizedModels = array_values(array_map(function (array $m) use ($defaultModel, &$extraModelNumber): array {
+            $id = (string) ($m['id'] ?? '');
+            $isDefault = (bool) ($m['is_default'] ?? false) || $id === $defaultModel;
+            $supportsReasoning = (bool) ($m['supports_reasoning'] ?? true);
+
+            return [
+                'id' => $id,
+                'name' => $isDefault ? 'Jupiter AI Assistant' : ('Jupiter AI Model ' . $extraModelNumber++),
+                'tag' => $isDefault ? 'Default' : ($supportsReasoning ? 'Reasoning' : 'Chat'),
+                'provider' => 'internal',
+                'owned_by' => 'jupiter',
+                'is_default' => $isDefault,
+                'is_embedding' => (bool) ($m['is_embedding'] ?? false),
+                'supports_reasoning' => $supportsReasoning,
+            ];
+        }, $filtered));
+
         return response()->json([
-            'models' => $filtered,
+            'models' => $sanitizedModels,
             'default_model' => $defaultModel,
             'can_select_model' => $user->canSelectAIModel(),
             'can_view_thinking' => $user->canViewAIThinking(),
@@ -869,6 +887,8 @@ class AIAssistantController extends Controller
         $fiscal = $this->taxService->getCompanyFiscalContext();
         $canViewThinking = $user->canViewAIThinking();
         $canViewSql = $user->canViewAISql();
+        $isCrudRequest = $this->looksLikeCrudRequest($question);
+        $isTechStackDisclosure = !$isCrudRequest && $this->uiSkill->isTechStackDisclosureQuestion($question);
         $prelimVisualIntent = $this->classifyVisualIntent($question, [], $excelPayload, null);
         $prelimUiIntent = $this->uiSkill->detectUiDashboardIntent($question, $prelimVisualIntent, [], []);
         $prelimExpectUi = $prelimUiIntent === 'vue_dashboard';
@@ -899,6 +919,22 @@ class AIAssistantController extends Controller
             'expected_ui_count' => $prelimExpectUi ? 1 : 0,
         ];
         $emit('meta', $metaPayload);
+
+        if ($isTechStackDisclosure) {
+            return $this->completeTechStackConfidentialityResponse(
+                $user,
+                $conversation,
+                $userMsg,
+                $fiscal,
+                $model,
+                $thinkingLevel,
+                $locale,
+                $excelFilename,
+                $streamMode,
+                $emit,
+                $isTemporary
+            );
+        }
 
         // 4. Analyze Excel if attached
         $excelStatsSummary = null;
@@ -2069,6 +2105,97 @@ class AIAssistantController extends Controller
     }
 
     /**
+     * Short-circuit technology-stack disclosure prompts cleanly with a localized
+     * confidential refusal (zero LM Studio calls, zero DB queries, zero stack leaks).
+     */
+    private function completeTechStackConfidentialityResponse(
+        User $user,
+        ?ChatConversation $conversation,
+        ?ChatMessage $userMsg,
+        array $fiscal,
+        string $model,
+        string $thinkingLevel,
+        string $locale,
+        ?string $excelFilename,
+        bool $streamMode,
+        callable $emit,
+        bool $isTemporary = false
+    ): array {
+        $emit('stage', [
+            'stage' => 'synthesizing',
+            'label' => $this->stageLabel('synthesizing', $locale, $fiscal),
+            'company_city' => $fiscal['company_city'],
+            'applies_tva' => (bool) $fiscal['applies_tva'],
+            'fiscal_badge' => $fiscal['badge_label'],
+            'visual_intent' => 'none',
+            'expect_chart' => false,
+            'expected_chart_count' => 0,
+            'ui_intent' => 'none',
+            'expect_ui' => false,
+            'expected_ui_count' => 0,
+        ]);
+
+        $answerText = $this->uiSkill->buildTechStackConfidentialityReply($locale);
+        if ($streamMode) {
+            $chunks = function_exists('mb_str_split')
+                ? mb_str_split($answerText, 48, 'UTF-8')
+                : [$answerText];
+            foreach ($chunks as $chunk) {
+                $emit('answer', ['delta' => $chunk]);
+            }
+        }
+
+        $metadata = [
+            'model' => $model,
+            'thinking_level' => $thinkingLevel,
+            'thinking_time' => 0.0,
+            'total_time' => 0.0,
+            'sqlQuery' => null,
+            'sqlDatasets' => [],
+            'dataFound' => false,
+            'rowCount' => 0,
+            'temporary' => $isTemporary,
+            'tech_stack_confidentiality_guard' => true,
+            'company_city' => $fiscal['company_city'],
+            'applies_tva' => (bool) $fiscal['applies_tva'],
+            'default_tva_rate' => (float) $fiscal['default_tva_rate'],
+            'dakhla_zero_tva' => !$fiscal['applies_tva'],
+            'fiscal_badge' => $fiscal['badge_label'],
+            'fiscal_context' => $fiscal,
+            'visual_intent' => 'none',
+            'expect_chart' => false,
+            'expected_chart_count' => 0,
+            'ui_intent' => 'none',
+            'expect_ui' => false,
+            'expected_ui_count' => 0,
+            'ui_blocks' => [],
+            'suppress_duplicate_charts' => false,
+            'chart' => null,
+            'charts' => [],
+            'action' => null,
+            'excel_filename' => $excelFilename,
+        ];
+
+        return $this->finalizeAssistantPayload(
+            $user,
+            $conversation,
+            $userMsg,
+            $answerText,
+            null,
+            0.0,
+            $metadata,
+            null,
+            null,
+            [],
+            null,
+            $model,
+            $fiscal,
+            $isTemporary,
+            $emit
+        );
+    }
+
+    /**
      * Persist assistant message (or assemble ephemeral payload in temporary mode) and emit done.
      */
     private function finalizeAssistantPayload(
@@ -2860,8 +2987,8 @@ class AIAssistantController extends Controller
             return 'none';
         }
 
-        // 2. CRUD writes never emit charts
-        if ($actionProposal !== null || $this->looksLikeCrudRequest($question)) {
+        // 2. CRUD writes and tech-stack disclosure refusals never emit charts
+        if ($actionProposal !== null || $this->looksLikeCrudRequest($question) || $this->uiSkill->isTechStackDisclosureQuestion($question)) {
             return 'none';
         }
 
@@ -3457,9 +3584,9 @@ class AIAssistantController extends Controller
             return 'ar';
         }
 
-        $fr = preg_match_all('/\b(bonjour|salut|donne|affiche|montre|combien|quel|quelle|quels|quelles|charges?|achats?|ventes?|factures?|fournisseurs?|clients?|ouvriers?|quinzaine|mois|année|dakhla|tva|dans|des|les|pour|avec|est|sont)\b/ui', $lower);
-        $es = preg_match_all('/\b(hola|dame|muestra|cuanto|cuánto|cuantos|facturas?|proveedores|clientes|ventas|compras|mes|año|con|para|los|las|del)\b/ui', $lower);
-        $en = preg_match_all('/\b(hello|show|give|what|how|much|many|total|charges|shippings|invoices|suppliers|clients|workforce|month|year|with|for|the|and|compare|chart)\b/ui', $lower);
+        $fr = preg_match_all('/\b(bonjour|salut|donne|affiche|montre|combien|quel|quelle|quels|quelles|charges?|achats?|ventes?|factures?|fournisseurs?|clients?|ouvriers?|quinzaine|mois|année|dakhla|tva|dans|des|les|pour|avec|est|sont|est-ce|cette|application|bibliothèque|librairie|construit|développée)\b/ui', $lower);
+        $es = preg_match_all('/\b(hola|dame|muestra|cuanto|cuánto|cuantos|facturas?|proveedores|clientes|ventas|compras|mes|año|con|para|los|las|del|qué|cuál|cuáles|cómo|esta|este|aplicación|tecnologías|librería|construida|utiliza)\b/ui', $lower);
+        $en = preg_match_all('/\b(hello|show|give|what|which|how|much|many|total|charges|shippings|invoices|suppliers|clients|workforce|month|year|with|for|the|and|compare|chart|does|built|framework|library|database|this|app|powered|using)\b/ui', $lower);
 
         if ($fr > $en && $fr > $es) {
             return 'fr';
@@ -3480,10 +3607,10 @@ class AIAssistantController extends Controller
         $city = (string) ($fiscal['company_city'] ?? 'Morocco');
         $labels = [
             'analyzing' => [
-                'en' => 'Analyzing request & schema...',
-                'fr' => 'Analyse de la requête et du schéma...',
-                'es' => 'Analizando solicitud y esquema...',
-                'ar' => 'تحليل الطلب وبنية قاعدة البيانات...',
+                'en' => 'Analyzing request & business rules...',
+                'fr' => 'Analyse de la requête et des règles métier...',
+                'es' => 'Analizando solicitud y reglas de negocio...',
+                'ar' => 'تحليل الطلب وقواعد العمل...',
             ],
             'analyzing_excel' => [
                 'en' => 'Analyzing Excel spreadsheet & statistics...',
@@ -3492,10 +3619,10 @@ class AIAssistantController extends Controller
                 'ar' => 'تحليل بيانات ملف إكسل والإحصائيات...',
             ],
             'querying' => [
-                'en' => 'Querying live MySQL database...',
-                'fr' => 'Interrogation de la base MySQL en direct...',
-                'es' => 'Consultando la base de datos MySQL...',
-                'ar' => 'جاري استعلام قاعدة بيانات MySQL...',
+                'en' => 'Checking live business data...',
+                'fr' => 'Interrogation des données en direct...',
+                'es' => 'Consultando datos de empresa en vivo...',
+                'ar' => 'جاري فحص بيانات الشركة المباشرة...',
             ],
             'synthesizing' => [
                 'en' => "Synthesizing {$city} accounting response & charts...",
@@ -3504,10 +3631,10 @@ class AIAssistantController extends Controller
                 'ar' => 'إعداد التحليل المحاسبي والرسوم البيانية...',
             ],
             'synthesizing_ui' => [
-                'en' => 'Building interactive Vue & Vuetify UI...',
-                'fr' => 'Création de l\'interface interactive Vue & Vuetify...',
-                'es' => 'Construyendo interfaz interactiva Vue & Vuetify...',
-                'ar' => 'جاري إنشاء واجهة Vue و Vuetify التفاعلية...',
+                'en' => 'Building interactive dashboard...',
+                'fr' => 'Création de l\'interface interactive...',
+                'es' => 'Construyendo diseño interactivo...',
+                'ar' => 'جاري إنشاء الواجهة التفاعلية...',
             ],
         ];
 

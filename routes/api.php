@@ -248,6 +248,7 @@ Route::middleware(["auth:sanctum"])->group(
         // Supplier Payment Orders (Ordres de Paiement / Virement Fournisseurs)
         Route::get("supplier-payment-orders/next-number", [App\Http\Controllers\SupplierPaymentOrderController::class, "nextOrderNumber"])->middleware('check.permission:supplier_invoices.view|supplier_invoices.settlement|supplier_invoices.create');
         Route::get("supplier-payment-orders/by-ids", [App\Http\Controllers\SupplierPaymentOrderController::class, "byIds"])->middleware('check.permission:supplier_invoices.view|supplier_invoices.settlement|supplier_invoices.create');
+        Route::match(["patch", "post"], "supplier-payment-orders/bulk-status", [App\Http\Controllers\SupplierPaymentOrderController::class, "bulkUpdateStatus"])->middleware('check.permission:supplier_invoices.edit|supplier_invoices.create|supplier_invoices.settlement');
         Route::get("supplier-payment-orders", [App\Http\Controllers\SupplierPaymentOrderController::class, "index"])->middleware('check.permission:supplier_invoices.view|supplier_invoices.settlement|supplier_invoices.create');
         Route::get("supplier-payment-orders/{supplierPaymentOrder}", [App\Http\Controllers\SupplierPaymentOrderController::class, "show"])->middleware('check.permission:supplier_invoices.view|supplier_invoices.settlement|supplier_invoices.create');
         Route::post("supplier-payment-orders/batch", [App\Http\Controllers\SupplierPaymentOrderController::class, "batchStore"])->middleware('check.permission:supplier_invoices.create|supplier_invoices.settlement');

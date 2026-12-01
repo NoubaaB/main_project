@@ -10,15 +10,59 @@ const STORAGE_MODEL_KEY = 'jupiter_ai_selected_model';
 const STORAGE_THINKING_LEVEL_KEY = 'jupiter_ai_thinking_level';
 const STORAGE_ACTIVE_CONV_KEY = 'jupiter_ai_active_conv_id';
 
+const TECH_MODEL_RE = /(?:qwen|lm\s*studio|lmstudio|ollama|openai|anthropic|llama|mistral|gemma|deepseek|gpt|claude|gemini|huggingface|gguf|mlx|vllm|\bvue\b|\blaravel\b|\bmysql\b|\bphp\b|\/)/i;
+
 const FALLBACK_MODELS = [
   {
     id: 'qwen/qwen3.8-27b',
-    name: 'Qwen 3.8 27B (LM Studio)',
-    tag: 'Local Reasoning',
-    provider: 'lmstudio',
+    name: 'Jupiter AI Assistant',
+    tag: 'Default',
+    provider: 'internal',
+    owned_by: 'jupiter',
     thinking_supported: true,
   },
 ];
+
+function sanitizeModelDisplayName(rawName, idx = 0, total = 1) {
+  const clean = String(rawName || '').trim();
+  if (!clean || TECH_MODEL_RE.test(clean)) {
+    return total > 1 ? `Jupiter AI Model ${idx + 1}` : 'Jupiter AI Assistant';
+  }
+  return clean;
+}
+
+function sanitizeModelTag(rawTag) {
+  const clean = String(rawTag || '').trim();
+  if (!clean || TECH_MODEL_RE.test(clean)) {
+    if (/reason|think/i.test(clean)) return 'Reasoning';
+    if (/fast|flash|lite|mini/i.test(clean)) return 'Fast';
+    return 'Default';
+  }
+  return clean;
+}
+
+function sanitizeModelEntry(rawModel, idx = 0, total = 1) {
+  if (typeof rawModel === 'string') {
+    return {
+      id: rawModel,
+      name: total > 1 ? `Jupiter AI Model ${idx + 1}` : 'Jupiter AI Assistant',
+      tag: 'Default',
+      provider: 'internal',
+      owned_by: 'jupiter',
+      thinking_supported: true,
+    };
+  }
+  if (!rawModel || typeof rawModel !== 'object') {
+    return { ...FALLBACK_MODELS[0] };
+  }
+  return {
+    ...rawModel,
+    name: sanitizeModelDisplayName(rawModel.name || rawModel.id, idx, total),
+    tag: sanitizeModelTag(rawModel.tag),
+    provider: 'internal',
+    owned_by: 'jupiter',
+  };
+}
 
 function getInitialDataParam() {
   if (typeof window === 'undefined') return 'live';
@@ -42,7 +86,7 @@ function normalizeUiBlock(rawBlock, fallbackIdx = 0) {
       id: `ui-block-${fallbackIdx + 1}`,
       title: '',
       subtitle: '',
-      icon: 'mdi-vuejs',
+      icon: 'mdi-view-dashboard-outline',
       template: trimmed,
       sfc: trimmed,
       source: trimmed,
@@ -67,12 +111,17 @@ function normalizeUiBlock(rawBlock, fallbackIdx = 0) {
     ? rawBlock.styles
     : (typeof rawBlock.style === 'string' ? rawBlock.style : '');
 
+  const rawIcon = typeof rawBlock.icon === 'string' && rawBlock.icon.trim()
+    ? rawBlock.icon.trim()
+    : 'mdi-view-dashboard-outline';
+  const safeIcon = rawIcon.toLowerCase() === 'mdi-vuejs' ? 'mdi-view-dashboard-outline' : rawIcon;
+
   return {
     ...rawBlock,
     id: hasExplicitId ? String(rawBlock.id).trim() : `ui-block-${fallbackIdx + 1}`,
     title: typeof rawBlock.title === 'string' ? rawBlock.title : '',
     subtitle: typeof rawBlock.subtitle === 'string' ? rawBlock.subtitle : '',
-    icon: typeof rawBlock.icon === 'string' && rawBlock.icon.trim() ? rawBlock.icon.trim() : 'mdi-vuejs',
+    icon: safeIcon,
     template,
     state,
     charts,
@@ -398,7 +447,8 @@ export const useAiAssistant = defineStore('aiAssistant', {
       try {
         const res = await axios.get('/api/ai/models');
         const data = res.data || {};
-        const list = Array.isArray(data.models) && data.models.length ? data.models : [...FALLBACK_MODELS];
+        const rawList = Array.isArray(data.models) && data.models.length ? data.models : [...FALLBACK_MODELS];
+        const list = rawList.map((m, idx) => sanitizeModelEntry(m, idx, rawList.length));
         this.models = list;
         if (data.can_select_model !== undefined || data.can_select !== undefined) {
           this.canSelectModel = Boolean(data.can_select_model ?? data.can_select);
@@ -415,7 +465,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
         }
       } catch (_) {
         this.lmstudioOnline = false;
-        if (!this.models.length) this.models = [...FALLBACK_MODELS];
+        this.models = this.models.length
+          ? this.models.map((m, idx) => sanitizeModelEntry(m, idx, this.models.length))
+          : [...FALLBACK_MODELS];
       } finally {
         this.loadingModels = false;
       }
@@ -1779,7 +1831,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
       this._wsHandler = async (data) => {
         if (!data) return;
         this.lastSyncedAt = new Date().toISOString();
-        this.lastSyncedModel = data.model || null;
+        const rawSyncedModel = data.model || null;
+        this.lastSyncedModel = rawSyncedModel && TECH_MODEL_RE.test(String(rawSyncedModel))
+          ? 'Jupiter AI Assistant'
+          : rawSyncedModel;
 
         const auth = useAuth();
         const isOwn = data.actor_id && auth.user && data.actor_id === auth.user.id;

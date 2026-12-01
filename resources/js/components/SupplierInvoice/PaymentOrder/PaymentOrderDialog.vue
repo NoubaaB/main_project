@@ -94,10 +94,17 @@
               </div>
               <v-row dense>
                 <v-col cols="12" sm="6" md="3">
-                  <DatePicker v-model="batchDateModel" :is-dark="main.is_dark" :locale="main.lang?.short || 'en'" mode="date" color="orange">
-                    <template #default="{ togglePopover, inputValue }">
+                  <v-menu
+                    v-model="batchDateMenu"
+                    :close-on-content-click="false"
+                    location="bottom start"
+                    offset="4"
+                    :z-index="3000"
+                  >
+                    <template #activator="{ props: menuProps }">
                       <v-text-field
-                        :model-value="inputValue"
+                        v-bind="menuProps"
+                        :model-value="formattedBatchDate"
                         :label="$t('issue_date')"
                         variant="outlined"
                         density="compact"
@@ -106,16 +113,36 @@
                         hide-details="auto"
                         readonly
                         prepend-inner-icon="mdi-calendar"
-                        @click="togglePopover"
+                        class="po-date-field"
                       />
                     </template>
-                  </DatePicker>
+                    <v-card class="po-datepicker-menu-card rounded-xl border" elevation="12">
+                      <DatePicker
+                        v-model="batchDateModel"
+                        :is-dark="main.is_dark"
+                        :locale="main.lang?.short || 'en'"
+                        mode="date"
+                        color="orange"
+                        is-required
+                        expanded
+                        borderless
+                        @dayclick="onCalendarDayClick('batchDateMenu', $event)"
+                      />
+                    </v-card>
+                  </v-menu>
                 </v-col>
                 <v-col cols="12" sm="6" md="3">
-                  <DatePicker v-model="batchExecDateModel" :is-dark="main.is_dark" :locale="main.lang?.short || 'en'" mode="date" color="orange">
-                    <template #default="{ togglePopover, inputValue }">
+                  <v-menu
+                    v-model="batchExecDateMenu"
+                    :close-on-content-click="false"
+                    location="bottom start"
+                    offset="4"
+                    :z-index="3000"
+                  >
+                    <template #activator="{ props: menuProps }">
                       <v-text-field
-                        :model-value="inputValue"
+                        v-bind="menuProps"
+                        :model-value="formattedBatchExecDate"
                         :label="$t('execution_date')"
                         variant="outlined"
                         density="compact"
@@ -125,11 +152,24 @@
                         hide-details="auto"
                         readonly
                         prepend-inner-icon="mdi-calendar-clock"
-                        @click="togglePopover"
-                        @click:clear="batchDefaults.execution_date = ''"
+                        class="po-date-field"
+                        @click:clear="e => clearDateField('batchDefaults', 'execution_date', 'batchExecDateMenu', e)"
                       />
                     </template>
-                  </DatePicker>
+                    <v-card class="po-datepicker-menu-card rounded-xl border" elevation="12">
+                      <DatePicker
+                        v-model="batchExecDateModel"
+                        :is-dark="main.is_dark"
+                        :locale="main.lang?.short || 'en'"
+                        mode="date"
+                        color="orange"
+                        is-required
+                        expanded
+                        borderless
+                        @dayclick="onCalendarDayClick('batchExecDateMenu', $event)"
+                      />
+                    </v-card>
+                  </v-menu>
                 </v-col>
                 <v-col cols="12" sm="4" md="2">
                   <v-select
@@ -322,10 +362,17 @@
                 </v-col>
 
                 <v-col cols="12" sm="6" md="3">
-                  <DatePicker v-model="issueDateModel" :is-dark="main.is_dark" :locale="main.lang?.short || 'en'" mode="date" color="orange">
-                    <template #default="{ togglePopover, inputValue }">
+                  <v-menu
+                    v-model="issueDateMenu"
+                    :close-on-content-click="false"
+                    location="bottom start"
+                    offset="4"
+                    :z-index="3000"
+                  >
+                    <template #activator="{ props: menuProps }">
                       <v-text-field
-                        :model-value="inputValue"
+                        v-bind="menuProps"
+                        :model-value="formattedIssueDate"
                         :label="$t('issue_date')"
                         variant="outlined"
                         density="compact"
@@ -334,17 +381,37 @@
                         hide-details="auto"
                         readonly
                         prepend-inner-icon="mdi-calendar"
-                        @click="togglePopover"
+                        class="po-date-field"
                       />
                     </template>
-                  </DatePicker>
+                    <v-card class="po-datepicker-menu-card rounded-xl border" elevation="12">
+                      <DatePicker
+                        v-model="issueDateModel"
+                        :is-dark="main.is_dark"
+                        :locale="main.lang?.short || 'en'"
+                        mode="date"
+                        color="orange"
+                        is-required
+                        expanded
+                        borderless
+                        @dayclick="onCalendarDayClick('issueDateMenu', $event)"
+                      />
+                    </v-card>
+                  </v-menu>
                 </v-col>
 
                 <v-col cols="12" sm="6" md="3">
-                  <DatePicker v-model="executionDateModel" :is-dark="main.is_dark" :locale="main.lang?.short || 'en'" mode="date" color="orange">
-                    <template #default="{ togglePopover, inputValue }">
+                  <v-menu
+                    v-model="executionDateMenu"
+                    :close-on-content-click="false"
+                    location="bottom start"
+                    offset="4"
+                    :z-index="3000"
+                  >
+                    <template #activator="{ props: menuProps }">
                       <v-text-field
-                        :model-value="inputValue"
+                        v-bind="menuProps"
+                        :model-value="formattedExecutionDate"
                         :label="$t('execution_date')"
                         variant="outlined"
                         density="compact"
@@ -354,11 +421,24 @@
                         hide-details="auto"
                         readonly
                         prepend-inner-icon="mdi-calendar-clock"
-                        @click="togglePopover"
-                        @click:clear="form.execution_date = ''"
+                        class="po-date-field"
+                        @click:clear="e => clearDateField('form', 'execution_date', 'executionDateMenu', e)"
                       />
                     </template>
-                  </DatePicker>
+                    <v-card class="po-datepicker-menu-card rounded-xl border" elevation="12">
+                      <DatePicker
+                        v-model="executionDateModel"
+                        :is-dark="main.is_dark"
+                        :locale="main.lang?.short || 'en'"
+                        mode="date"
+                        color="orange"
+                        is-required
+                        expanded
+                        borderless
+                        @dayclick="onCalendarDayClick('executionDateMenu', $event)"
+                      />
+                    </v-card>
+                  </v-menu>
                 </v-col>
 
                 <v-col cols="12" sm="6" md="3">
@@ -1047,6 +1127,7 @@
 import axios from 'axios';
 import writtenNumber from 'written-number';
 import { DatePicker } from 'v-calendar';
+import 'v-calendar/style.css';
 import { useMain } from '@/stores/Main';
 import { useSupplier } from '@/stores/Supplier';
 import { useCompanySettings } from '@/stores/CompanySettings';
@@ -1065,6 +1146,7 @@ export default {
   },
   emits: ['update:modelValue', 'saved'],
   data() {
+    const todayIso = this.toIsoDate(new Date());
     return {
       initializing: false,
       saving: false,
@@ -1074,10 +1156,14 @@ export default {
       supplierInvoicesList: [],
       loadingSupplierInvoices: false,
       invoiceToAddId: null,
+      issueDateMenu: false,
+      executionDateMenu: false,
+      batchDateMenu: false,
+      batchExecDateMenu: false,
       form: this.createEmptyForm(),
       batchDefaults: {
-        date: new Date().toISOString().slice(0, 10),
-        execution_date: new Date().toISOString().slice(0, 10),
+        date: todayIso,
+        execution_date: todayIso,
         payment_method: 'virement_bancaire',
         currency: 'MAD',
         charge_bearer: 'SHA',
@@ -1188,7 +1274,10 @@ export default {
     },
     issueDateModel: {
       get() { return this.form.date ? new Date(`${this.form.date.slice(0, 10)}T00:00:00`) : null; },
-      set(val) { this.form.date = this.toIsoDate(val); },
+      set(val) {
+        const iso = this.toIsoDate(val);
+        if (iso) this.form.date = iso;
+      },
     },
     executionDateModel: {
       get() { return this.form.execution_date ? new Date(`${this.form.execution_date.slice(0, 10)}T00:00:00`) : null; },
@@ -1196,17 +1285,34 @@ export default {
     },
     batchDateModel: {
       get() { return this.batchDefaults.date ? new Date(`${this.batchDefaults.date.slice(0, 10)}T00:00:00`) : null; },
-      set(val) { this.batchDefaults.date = this.toIsoDate(val); },
+      set(val) {
+        const iso = this.toIsoDate(val);
+        if (iso) this.batchDefaults.date = iso;
+      },
     },
     batchExecDateModel: {
       get() { return this.batchDefaults.execution_date ? new Date(`${this.batchDefaults.execution_date.slice(0, 10)}T00:00:00`) : null; },
       set(val) { this.batchDefaults.execution_date = this.toIsoDate(val); },
+    },
+    formattedIssueDate() {
+      return this.formatDateDisplay(this.form.date);
+    },
+    formattedExecutionDate() {
+      return this.formatDateDisplay(this.form.execution_date);
+    },
+    formattedBatchDate() {
+      return this.formatDateDisplay(this.batchDefaults.date);
+    },
+    formattedBatchExecDate() {
+      return this.formatDateDisplay(this.batchDefaults.execution_date);
     },
   },
   watch: {
     modelValue(open) {
       if (open) {
         this.initDialog();
+      } else {
+        this.closeDateMenus();
       }
     },
   },
@@ -1215,7 +1321,7 @@ export default {
   },
   methods: {
     createEmptyForm() {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = this.toIsoDate(new Date());
       return {
         order_number: '',
         date: today,
@@ -1258,6 +1364,32 @@ export default {
         return `${y}-${m}-${d}`;
       }
       return '';
+    },
+    formatDateDisplay(iso) {
+      if (!iso) return '';
+      return this.main?.formateDate ? this.main.formateDate(iso) : String(iso).slice(0, 10);
+    },
+    closeDateMenus() {
+      this.issueDateMenu = false;
+      this.executionDateMenu = false;
+      this.batchDateMenu = false;
+      this.batchExecDateMenu = false;
+    },
+    onCalendarDayClick(menuKey, day) {
+      if (day && day.isDisabled) return;
+      this[menuKey] = false;
+    },
+    clearDateField(targetKey, fieldKey, menuKey, event) {
+      if (event && typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+      if (this[targetKey]) {
+        this[targetKey][fieldKey] = '';
+      }
+      this[menuKey] = false;
+      this.$nextTick(() => {
+        this[menuKey] = false;
+      });
     },
     currencySymbol(cur) {
       if (cur === 'EUR') return '€';
@@ -1597,6 +1729,7 @@ export default {
       return this.$t(status);
     },
     closeDialog() {
+      this.closeDateMenus();
       this.dialogOpen = false;
     },
     openSavedOrdersView(ids) {
@@ -1813,6 +1946,23 @@ export default {
 .po-section-card {
   border-color: rgba(230, 81, 0, 0.2) !important;
   background: rgba(var(--v-theme-surface), 1);
+  overflow: visible;
+}
+.po-date-field :deep(input),
+.po-date-field :deep(.v-field) {
+  cursor: pointer;
+}
+.po-datepicker-menu-card {
+  min-width: 296px;
+  max-width: 340px;
+  border-color: rgba(230, 81, 0, 0.22) !important;
+  background: rgb(var(--v-theme-surface));
+  overflow: visible !important;
+}
+.po-datepicker-menu-card :deep(.vc-container) {
+  width: 100%;
+  background: transparent;
+  border: none;
 }
 .po-section-label {
   display: flex;

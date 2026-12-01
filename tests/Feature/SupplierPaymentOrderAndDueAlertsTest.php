@@ -575,3 +575,126 @@ test('BroadcastsModelChanges clears both default and file auth_bootstrap_data ca
 
     \Illuminate\Support\Facades\File::deleteDirectory($tmpCacheDir);
 });
+
+test('bulk payment order status update transitions multiple orders atomically with settlements, fiscal-year guard, and RBAC', function () {
+    $today = Carbon::today()->toDateString();
+    $closedYear = Carbon::today()->subYear()->year;
+    $closedDate = Carbon::createFromDate($closedYear, 6, 15)->toDateString();
+
+    $supA = Supplier::create(['name' => 'Bulk Sup A', 'rib' => '007780000000000000000101', 'payment_delay_days' => 30]);
+    $supB = Supplier::create(['name' => 'Bulk Sup B', 'rib' => '007780000000000000000202', 'payment_delay_days' => 30]);
+
+    $invA = SupplierInvoice::create([
+        'date' => $today,
+        'supplier_id' => $supA->id,
+        'tracking_numbers' => ['FINV-BULK-A'],
+        'total_price' => 4200,
+    ]);
+    $invB = SupplierInvoice::create([
+        'date' => $closedDate,
+        'supplier_id' => $supB->id,
+        'tracking_numbers' => ['FINV-BULK-B'],
+        'total_price' => 3100,
+    ]);
+
+    $ordA = $this->postJson('/api/supplier-payment-orders', [
+        'date' => $today,
+        'supplier_id' => $supA->id,
+        'status' => 'draft',
+        'invoices' => [['supplier_invoice_id' => $invA->id, 'allocated_amount' => 4200]],
+    ])->assertStatus(201)->json('payment_order');
+
+    $ordB = $this->postJson('/api/supplier-payment-orders', [
+        'date' => $closedDate,
+        'supplier_id' => $supB->id,
+        'status' => 'issued',
+        'invoices' => [['supplier_invoice_id' => $invB->id, 'allocated_amount' => 3100]],
+    ])->assertStatus(201)->json('payment_order');
+
+    // Validation checks
+    $this->postJson('/api/supplier-payment-orders/bulk-status', ['ids' => [], 'status' => 'issued'])->assertStatus(422);
+    $this->postJson('/api/supplier-payment-orders/bulk-status', ['ids' => [$ordA['id']], 'status' => 'invalid_state'])->assertStatus(422);
+
+    // 1. Bulk transition both orders to sent_to_bank
+    $resBank = $this->postJson('/api/supplier-payment-orders/bulk-status', [
+        'ids' => [$ordA['id'], $ordB['id']],
+        'status' => 'sent_to_bank',
+    ])->assertStatus(200);
+
+    expect($resBank->json('count'))->toBe(2);
+    expect($resBank->json('status'))->toBe('sent_to_bank');
+    expect(collect($resBank->json('payment_orders'))->pluck('status')->all())->toBe(['sent_to_bank', 'sent_to_bank']);
+    expect(SupplierPaymentOrder::find($ordA['id'])->status)->toBe('sent_to_bank');
+    expect(SupplierPaymentOrder::find($ordB['id'])->status)->toBe('sent_to_bank');
+
+    // 2. Closed fiscal year blocks bulk executed + record_supplier_payment atomically (0 orders updated, 0 payments created)
+    $closing = FiscalYearClosing::create([
+        'year' => $closedYear,
+        'closing_date' => "{$closedYear}-12-31",
+        'is_closed' => true,
+    ]);
+
+    $this->postJson('/api/supplier-payment-orders/bulk-status', [
+        'ids' => [$ordA['id'], $ordB['id']],
+        'status' => 'executed',
+        'record_supplier_payment' => true,
+    ])->assertStatus(403);
+
+    expect(SupplierPaymentOrder::find($ordA['id'])->status)->toBe('sent_to_bank');
+    expect(SupplierPaymentOrder::find($ordB['id'])->status)->toBe('sent_to_bank');
+    expect(SupplierPayment::whereIn('reference', [$ordA['order_number'], $ordB['order_number']])->count())->toBe(0);
+
+    // Reopen closed year and execute bulk status with settlement recording
+    $closing->update(['is_closed' => false]);
+
+    $resExec = $this->patchJson('/api/supplier-payment-orders/bulk-status', [
+        'ids' => [$ordA['id'], $ordB['id']],
+        'status' => 'executed',
+        'record_supplier_payment' => true,
+    ])->assertStatus(200);
+
+    expect($resExec->json('count'))->toBe(2);
+    expect(count($resExec->json('created_payments')))->toBe(2);
+    expect(SupplierPaymentOrder::find($ordA['id'])->status)->toBe('executed');
+    expect(SupplierPaymentOrder::find($ordB['id'])->status)->toBe('executed');
+    expect(SupplierPaymentOrder::find($ordA['id'])->execution_date)->not->toBeNull();
+    expect(SupplierPayment::whereIn('reference', [$ordA['order_number'], $ordB['order_number']])->count())->toBe(2);
+
+    // Idempotent if executed again -> does not duplicate SupplierPayment rows
+    $resExecAgain = $this->postJson('/api/supplier-payment-orders/bulk-status', [
+        'ids' => [$ordA['id'], $ordB['id']],
+        'status' => 'executed',
+        'record_supplier_payment' => true,
+    ])->assertStatus(200);
+    expect(count($resExecAgain->json('created_payments')))->toBe(0);
+    expect(SupplierPayment::whereIn('reference', [$ordA['order_number'], $ordB['order_number']])->count())->toBe(2);
+
+    // 3. RBAC check: view-only gets 403, edit role gets 200
+    $viewRole = Role::create([
+        'name' => 'Bulk Status Viewer Only',
+        'is_super_admin' => false,
+        'permissions' => ['supplier_invoices.view'],
+    ]);
+    $viewUser = User::factory()->create(['role_id' => $viewRole->id, 'is_active' => true]);
+    Sanctum::actingAs($viewUser);
+
+    $this->postJson('/api/supplier-payment-orders/bulk-status', [
+        'ids' => [$ordA['id']],
+        'status' => 'issued',
+    ])->assertStatus(403);
+
+    $editRole = Role::create([
+        'name' => 'Bulk Status Editor',
+        'is_super_admin' => false,
+        'permissions' => ['supplier_invoices.view', 'supplier_invoices.edit'],
+    ]);
+    $editUser = User::factory()->create(['role_id' => $editRole->id, 'is_active' => true]);
+    Sanctum::actingAs($editUser);
+
+    $this->patchJson('/api/supplier-payment-orders/bulk-status', [
+        'ids' => [$ordA['id'], $ordB['id']],
+        'status' => 'issued',
+    ])->assertStatus(200);
+    expect(SupplierPaymentOrder::find($ordA['id'])->status)->toBe('issued');
+    expect(SupplierPaymentOrder::find($ordB['id'])->status)->toBe('issued');
+});

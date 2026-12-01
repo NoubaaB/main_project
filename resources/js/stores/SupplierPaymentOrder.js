@@ -200,6 +200,29 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
     },
 
     /**
+     * Bulk transition workflow status across multiple selected payment orders at once.
+     */
+    async bulkUpdateStatus(ids, status, recordSupplierPayment = false) {
+      const cleanIds = normalizeIds(ids);
+      if (!cleanIds.length) return null;
+      this.saving = true;
+      try {
+        const res = await axios.post(`${API_BASE}/bulk-status`, {
+          ids: cleanIds,
+          status,
+          record_supplier_payment: Boolean(recordSupplierPayment),
+        });
+        const updated = res.data?.payment_orders || [];
+        if (Array.isArray(updated)) {
+          updated.forEach(o => this._upsertOrder(o));
+        }
+        return res.data;
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    /**
      * Increment print counter for a payment order.
      */
     async incrementPrintCounter(id) {
