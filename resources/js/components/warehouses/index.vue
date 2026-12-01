@@ -11,56 +11,83 @@
           </div>
           <div>
             <div class="d-flex align-center ga-2 flex-wrap">
-              <span class="wh-hero-title">{{ tLabel('stock_par_lot', 'Stock Par N° de Suivi de Réception & Entrepôts') }}</span>
+              <span class="wh-hero-title">{{ tLabel('cold_storage_command_center', 'Cold-Storage Command Center') }}</span>
               <v-chip size="x-small" color="white" variant="outlined" class="font-weight-bold wh-live-chip">
                 <span class="wh-pulse-dot mr-1"></span>
                 {{ tLabel('live_stock_sync', 'Sync Live') }}
               </v-chip>
+              <v-chip size="x-small" color="white" variant="tonal" class="font-weight-bold">
+                <v-icon start size="12">{{ valuationRuleStatusMeta.icon }}</v-icon>
+                {{ valuationRuleStatusMeta.title }} • {{ valuationRuleStatusMeta.isHistorical ? valuationRuleStatusMeta.formattedDate : tLabel('live_today', 'Aujourd\'hui') }}
+              </v-chip>
             </div>
             <div class="text-white text-caption mt-0.5 wh-hero-sub">
-              {{ tLabel('stock_par_lot_desc', 'Centre névralgique du stock d\'usine • Gestion et traçabilité par numéro de suivi de réception') }}
+              {{ tLabel('command_center_subtitle', 'Company Stock (Article-Type WAP Valuation) vs Client & Partner Stock • Cold-Storage Séjour Control') }}
             </div>
           </div>
         </div>
 
-        <!-- Quick Hero KPI Badges (ListProduction style) -->
-        <div class="d-flex align-center ga-3 flex-wrap">
-          <template v-if="activeViewMode === 'hierarchical_stock'">
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ hierarchicalSummary.chambers_count }} / {{ hierarchicalSummary.species_count }}</span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('warehouses', 'Chambres') }} / {{ tLabel('species', 'Espèces') }}</span>
-            </div>
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(hierarchicalSummary.total_boxes) }}</span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('boxes', 'Colis / Caisses') }}</span>
-            </div>
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(hierarchicalSummary.total_weight) }} <small>Kg</small></span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('remaining_weight_label', 'Poids Total') }}</span>
-            </div>
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(hierarchicalSummary.total_valuation) }} <small>{{ main.currency }}</small></span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('total_stock_value', 'Valorisation Stock') }}</span>
-            </div>
-          </template>
-          <template v-else>
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ lotsSummary.in_stock_lots }} / {{ lotsSummary.total_lots }}</span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('active_lots', 'N° Suivi en Stock') }}</span>
-            </div>
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(lotsSummary.total_remaining_weight) }} <small>Kg</small></span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('remaining_weight_label', 'Poids Restant') }}</span>
-            </div>
-            <div class="wh-hero-kpi">
-              <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(lotsSummary.total_valuation) }} <small>{{ main.currency }}</small></span>
-              <span class="wh-hero-kpi-lbl">{{ tLabel('total_stock_value', 'Valorisation Stock') }}</span>
-            </div>
-          </template>
+        <!-- Quick Hero KPI Badges -->
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <div class="wh-hero-kpi">
+            <span class="wh-hero-kpi-val">{{ commandCenterKpis.company_chambers_count }} / {{ commandCenterKpis.third_party_chambers_count }}</span>
+            <span class="wh-hero-kpi-lbl">{{ tLabel('company', 'Société') }} / {{ tLabel('clients', 'Clients') }}</span>
+          </div>
+          <div class="wh-hero-kpi">
+            <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(commandCenterKpis.total_weight) }} <small>Kg</small></span>
+            <span class="wh-hero-kpi-lbl">{{ tLabel('remaining_weight_label', 'Poids Total') }}</span>
+          </div>
+          <div class="wh-hero-kpi">
+            <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(commandCenterKpis.company_valuation) }} <small>{{ main.currency }}</small></span>
+            <span class="wh-hero-kpi-lbl">{{ tLabel('company_stock_valuation', 'Valorisation Société') }}</span>
+          </div>
+          <div class="wh-hero-kpi">
+            <span class="wh-hero-kpi-val">{{ main.formatDisplayNumber(commandCenterKpis.total_sejour_amount) }} <small>{{ main.currency }}</small></span>
+            <span class="wh-hero-kpi-lbl">{{ tLabel('sejour_system', 'Séjour Total') }}</span>
+          </div>
         </div>
 
-        <!-- Hero Actions -->
+        <!-- Hero Actions & Quick Config Jumps -->
         <div class="wh-hero-actions d-flex align-center ga-2 flex-wrap">
+          <v-btn
+            variant="tonal"
+            color="white"
+            rounded
+            size="small"
+            prepend-icon="mdi-cash-sync"
+            @click="goToWapConfig"
+            class="font-weight-bold"
+            :title="tLabel('open_wap_config', 'Article-Type WAP Configuration')"
+          >
+            {{ tLabel('wap_config', 'PMP Config') }}
+          </v-btn>
+
+          <v-btn
+            variant="tonal"
+            color="white"
+            rounded
+            size="small"
+            prepend-icon="mdi-snowflake-alert"
+            @click="goToWarehouseSejourConfig"
+            class="font-weight-bold"
+            :title="tLabel('open_sejour_config', 'Chambers & Séjour Configuration')"
+          >
+            {{ tLabel('sejour', 'Séjour') }}
+          </v-btn>
+
+          <v-btn
+            variant="tonal"
+            color="white"
+            rounded
+            size="small"
+            prepend-icon="mdi-receipt-text-outline"
+            @click="goToStorageInvoices"
+            class="font-weight-bold d-none d-sm-inline-flex"
+            :title="tLabel('storage_invoices', 'Storage Invoices')"
+          >
+            {{ tLabel('storage_invoices', 'Factures Séjour') }}
+          </v-btn>
+
           <!-- Density Menu Toggle -->
           <v-menu location="bottom end">
             <template #activator="{ props: menuProps }">
@@ -73,7 +100,7 @@
                 class="font-weight-bold"
                 prepend-icon="mdi-view-headline"
               >
-                {{ tLabel('density_toggle', 'Densité') }}: {{ tLabel('table_density_' + (tableDensity || 'spacious'), tableDensity || 'Spacieux') }}
+                {{ tLabel('table_density_' + (tableDensity || 'spacious'), tableDensity || 'Spacieux') }}
                 <v-icon end size="14">mdi-chevron-down</v-icon>
               </v-btn>
             </template>
@@ -100,8 +127,8 @@
             rounded
             size="small"
             prepend-icon="mdi-refresh"
-            @click="refreshActiveView"
-            :loading="lotsLoading || chambersLoading || speciesLoading || journalLoading"
+            @click="refreshActiveView(true)"
+            :loading="hierarchicalLoading || lotsLoading || chambersLoading || speciesLoading || journalLoading"
             class="font-weight-bold"
           >
             {{ tLabel('refresh', 'Actualiser') }}
@@ -138,172 +165,410 @@
   </div>
 
   <v-card-text class="pa-3 pa-md-4">
-    <!-- Spacious & Practical KPI Cards Strip -->
+    <!-- ========================================================================= -->
+    <!-- EXECUTIVE 4-CARD KPI STRIP (DUAL STOCK REGIMES, VALUATION & SÉJOUR)      -->
+    <!-- ========================================================================= -->
     <v-row dense class="mb-3">
-      <!-- 1. Active Lots / Chambers Card -->
-      <v-col cols="12" sm="6" md="3">
-        <div class="wh-spacious-kpi border">
-          <div class="wh-spacious-kpi-icon" style="background: rgba(162, 30, 229, 0.12);">
-            <v-icon color="#a21ee5" size="22">{{ activeViewMode === 'hierarchical_stock' ? 'mdi-snowflake' : 'mdi-cube-outline' }}</v-icon>
+      <!-- Card 1: Cold Chambers & Ownership -->
+      <v-col cols="12" sm="6" lg="3">
+        <div class="wh-exec-kpi border h-100" style="border-top: 3px solid #a21ee5 !important;">
+          <div class="d-flex align-start justify-space-between ga-2 mb-2">
+            <div class="d-flex align-center ga-2.5 min-w-0">
+              <div class="wh-spacious-kpi-icon" style="background: rgba(162, 30, 229, 0.12);">
+                <v-icon color="#a21ee5" size="22">mdi-snowflake</v-icon>
+              </div>
+              <div class="min-w-0">
+                <div class="wh-spacious-kpi-label text-truncate">{{ tLabel('chambers_and_ownership', 'Chambers & Ownership') }}</div>
+                <div class="wh-spacious-kpi-val" style="color: #a21ee5;">
+                  {{ commandCenterKpis.occupied_chambers }}
+                  <span class="wh-unit">/ {{ commandCenterKpis.total_chambers }} {{ tLabel('chambers', 'Chambers') }}</span>
+                </div>
+              </div>
+            </div>
+            <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold flex-shrink-0">
+              {{ commandCenterKpis.capacity_pct }}%
+            </v-chip>
           </div>
-          <div class="wh-spacious-kpi-info">
-            <template v-if="activeViewMode === 'hierarchical_stock'">
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('warehouses', 'Chambres Froides') }}</span>
-                <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold px-2">
-                  {{ hierarchicalSummary.species_count }} {{ tLabel('species', 'Espèces') }}
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val" style="color: #a21ee5;">
-                {{ hierarchicalSummary.chambers_count }} <span class="wh-unit">{{ tLabel('chambers', 'Chambres') }}</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="#a21ee5" class="mr-1">mdi-fish</v-icon>
-                <span>{{ hierarchicalSummary.species_count }} {{ tLabel('species_stored', 'espèces et calibres en stock') }}</span>
-              </div>
-            </template>
-            <template v-else>
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('active_lots', 'N° de Suivi en Stock') }}</span>
-                <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold px-2">
-                  {{ lotsSummary.in_stock_lots }} / {{ lotsSummary.total_lots }}
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val" style="color: #a21ee5;">
-                {{ lotsSummary.in_stock_lots }} <span class="wh-unit">{{ tLabel('lots', 'N° de Suivi') }}</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="grey" class="mr-1">mdi-archive-arrow-down-outline</v-icon>
-                <span>{{ lotsSummary.depleted_lots }} {{ tLabel('depleted', 'épuisés') }}</span>
-              </div>
-            </template>
+
+          <v-progress-linear
+            :model-value="commandCenterKpis.capacity_pct"
+            color="#a21ee5"
+            height="6"
+            rounded
+            class="mb-2"
+          />
+
+          <div class="d-flex align-center justify-space-between flex-wrap ga-1.5">
+            <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">
+              <v-icon start size="11">mdi-factory</v-icon>
+              {{ commandCenterKpis.company_chambers_count }} {{ tLabel('company', 'Company') }}
+            </v-chip>
+            <v-chip size="x-small" color="#00838F" variant="tonal" class="font-weight-bold">
+              <v-icon start size="11">mdi-account-tie-outline</v-icon>
+              {{ commandCenterKpis.third_party_chambers_count }} {{ tLabel('client', 'Client') }}
+            </v-chip>
+            <span class="text-caption text-medium-emphasis ml-auto font-weight-medium" style="font-size: 11px !important;">
+              {{ commandCenterKpis.species_count }} {{ tLabel('species', 'Species') }}
+            </span>
           </div>
         </div>
       </v-col>
 
-      <!-- 2. Remaining Weight Card -->
-      <v-col cols="12" sm="6" md="3">
-        <div class="wh-spacious-kpi border">
-          <div class="wh-spacious-kpi-icon" style="background: rgba(0, 137, 123, 0.12);">
-            <v-icon color="#00897B" size="22">mdi-weight-kilogram</v-icon>
+      <!-- Card 2: Physical Stock (Weight & Caisses Split) -->
+      <v-col cols="12" sm="6" lg="3">
+        <div class="wh-exec-kpi border h-100" style="border-top: 3px solid #00897B !important;">
+          <div class="d-flex align-start justify-space-between ga-2 mb-2">
+            <div class="d-flex align-center ga-2.5 min-w-0">
+              <div class="wh-spacious-kpi-icon" style="background: rgba(0, 137, 123, 0.12);">
+                <v-icon color="#00897B" size="22">mdi-weight-kilogram</v-icon>
+              </div>
+              <div class="min-w-0">
+                <div class="wh-spacious-kpi-label text-truncate">{{ tLabel('physical_stock', 'Physical Stock') }}</div>
+                <div class="wh-spacious-kpi-val text-teal">
+                  {{ main.formatDisplayNumber(commandCenterKpis.total_weight) }} <span class="wh-unit">Kg</span>
+                </div>
+              </div>
+            </div>
+            <v-chip size="x-small" color="#6D4C41" variant="tonal" class="font-weight-bold flex-shrink-0">
+              {{ main.formatDisplayNumber(commandCenterKpis.total_boxes) }} {{ tLabel('boxes', 'Caisses') }}
+            </v-chip>
           </div>
-          <div class="wh-spacious-kpi-info">
-            <template v-if="activeViewMode === 'hierarchical_stock'">
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('remaining_weight_label', 'Poids Total en Stock') }}</span>
-                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold px-2">
-                  {{ hierarchicalData.is_historical ? tLabel('inventory_villamar_date', 'Historique') : tLabel('live_today', 'En Direct') }}
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val text-teal">
-                {{ main.formatDisplayNumber(hierarchicalSummary.total_weight) }} <span class="wh-unit">Kg</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="teal" class="mr-1">mdi-calendar-check</v-icon>
-                <span>{{ hierarchicalData.date || main.formateDate(new Date()) }}</span>
-              </div>
-            </template>
-            <template v-else>
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('remaining_weight_label', 'Poids en Stock') }}</span>
-                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold px-2">
-                  {{ lotsSummary.total_initial_weight > 0 ? Math.round((lotsSummary.total_remaining_weight / lotsSummary.total_initial_weight) * 100) : 0 }}%
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val text-teal">
-                {{ main.formatDisplayNumber(lotsSummary.total_remaining_weight) }} <span class="wh-unit">Kg</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="teal" class="mr-1">mdi-scale-balance</v-icon>
-                <span>{{ tLabel('initial', 'Init.') }}: {{ main.formatDisplayNumber(lotsSummary.total_initial_weight) }} Kg</span>
-              </div>
-            </template>
+
+          <!-- Dual Split Ratio Bar -->
+          <div class="wh-split-bar d-flex overflow-hidden rounded-pill mb-2" style="height: 6px; background: rgba(120,144,156,0.16);">
+            <div :style="{ width: commandCenterKpis.company_weight_pct + '%', background: '#a21ee5' }"></div>
+            <div :style="{ width: commandCenterKpis.third_party_weight_pct + '%', background: '#00838F' }"></div>
+          </div>
+
+          <div class="d-flex align-center justify-space-between flex-wrap ga-1 text-caption" style="font-size: 11px !important;">
+            <span class="font-weight-bold" style="color: #a21ee5;">
+              <v-icon size="11" color="#a21ee5" class="mr-0.5">mdi-factory</v-icon>
+              {{ main.formatDisplayNumber(commandCenterKpis.company_weight) }} Kg ({{ main.formatDisplayNumber(commandCenterKpis.company_boxes) }})
+            </span>
+            <span class="font-weight-bold" style="color: #00838F;">
+              <v-icon size="11" color="#00838F" class="mr-0.5">mdi-account-group</v-icon>
+              {{ main.formatDisplayNumber(commandCenterKpis.third_party_weight) }} Kg ({{ main.formatDisplayNumber(commandCenterKpis.third_party_boxes) }})
+            </span>
           </div>
         </div>
       </v-col>
 
-      <!-- 3. Boxes / Caisses Card -->
-      <v-col cols="12" sm="6" md="3">
-        <div class="wh-spacious-kpi border">
-          <div class="wh-spacious-kpi-icon" style="background: rgba(109, 76, 65, 0.12);">
-            <v-icon color="#6D4C41" size="22">mdi-package-variant-closed</v-icon>
+      <!-- Card 3: Company Stock Valuation (Valorisation Stock - Article-Type WAP) -->
+      <v-col cols="12" sm="6" lg="3">
+        <div class="wh-exec-kpi border h-100" style="border-top: 3px solid #FF9800 !important;">
+          <div class="d-flex align-start justify-space-between ga-2 mb-2">
+            <div class="d-flex align-center ga-2.5 min-w-0">
+              <div class="wh-spacious-kpi-icon" style="background: rgba(255, 152, 0, 0.12);">
+                <v-icon color="#FF9800" size="22">mdi-cash-multiple</v-icon>
+              </div>
+              <div class="min-w-0">
+                <div class="wh-spacious-kpi-label text-truncate">{{ tLabel('company_stock_valuation', 'Valorisation Stock Société') }}</div>
+                <div class="wh-spacious-kpi-val" style="color: #FF9800;">
+                  {{ main.formatDisplayNumber(commandCenterKpis.company_valuation) }} <span class="wh-unit">{{ main.currency }}</span>
+                </div>
+              </div>
+            </div>
+            <v-chip size="x-small" :color="valuationRuleStatusMeta.color" variant="tonal" class="font-weight-bold flex-shrink-0">
+              {{ commandCenterKpis.wap_configured_pct }}% {{ tLabel('wap', 'WAP') }}
+            </v-chip>
           </div>
-          <div class="wh-spacious-kpi-info">
-            <template v-if="activeViewMode === 'hierarchical_stock'">
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('caisses', 'Colis / Caisses') }}</span>
-                <v-chip size="x-small" color="#6D4C41" variant="tonal" class="font-weight-bold px-2">
-                  {{ tLabel('boxes', 'Caisses') }}
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val" style="color: #6D4C41;">
-                {{ main.formatDisplayNumber(hierarchicalSummary.total_boxes) }} <span class="wh-unit">{{ tLabel('boxes', 'Caisses') }}</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="#6D4C41" class="mr-1">mdi-package-variant</v-icon>
-                <span>{{ tLabel('stock_emballages_title', 'Emballages & Conditionnements') }}</span>
-              </div>
-            </template>
-            <template v-else>
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('caisses', 'Colis / Cartons') }}</span>
-                <v-chip size="x-small" color="#6D4C41" variant="tonal" class="font-weight-bold px-2">
-                  {{ tLabel('boxes', 'Colis') }}
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val" style="color: #6D4C41;">
-                {{ main.formatDisplayNumber(lotsSummary.total_initial_boxes) }} <span class="wh-unit">{{ tLabel('boxes', 'Cartons') }}</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="#6D4C41" class="mr-1">mdi-package-variant</v-icon>
-                <span>{{ tLabel('packaging_and_boxes', 'Emballages & cartons enregistrés') }}</span>
-              </div>
-            </template>
+
+          <v-progress-linear
+            :model-value="commandCenterKpis.wap_configured_pct"
+            color="#00897B"
+            bg-color="blue-grey"
+            height="6"
+            rounded
+            class="mb-2"
+          />
+
+          <div class="d-flex align-center justify-space-between flex-wrap ga-1 text-caption" style="font-size: 11px !important;">
+            <span class="font-weight-bold text-teal">
+              {{ commandCenterKpis.wap_configured_pct }}% {{ tLabel('configured_wap_short', 'PMP Config.') }}
+            </span>
+            <span class="text-medium-emphasis">
+              {{ commandCenterKpis.historical_fallback_pct }}% {{ tLabel('historical', 'Historique') }}
+            </span>
+            <span v-if="commandCenterKpis.third_party_valuation > 0" class="font-weight-bold ml-auto" style="color: #00838F;">
+              {{ tLabel('client', 'Client') }}: {{ main.formatDisplayNumber(commandCenterKpis.third_party_valuation) }}
+            </span>
           </div>
         </div>
       </v-col>
 
-      <!-- 4. Total Stock Valuation Card -->
-      <v-col cols="12" sm="6" md="3">
-        <div class="wh-spacious-kpi border">
-          <div class="wh-spacious-kpi-icon" style="background: rgba(255, 152, 0, 0.12);">
-            <v-icon color="#FF9800" size="22">mdi-cash-multiple</v-icon>
+      <!-- Card 4: Séjour System (Système de Séjour across Company & Client chambers) -->
+      <v-col cols="12" sm="6" lg="3">
+        <div class="wh-exec-kpi border h-100" style="border-top: 3px solid #00838F !important;">
+          <div class="d-flex align-start justify-space-between ga-2 mb-2">
+            <div class="d-flex align-center ga-2.5 min-w-0">
+              <div class="wh-spacious-kpi-icon" style="background: rgba(0, 131, 143, 0.12);">
+                <v-icon color="#00838F" size="22">mdi-timer-sand</v-icon>
+              </div>
+              <div class="min-w-0">
+                <div class="wh-spacious-kpi-label text-truncate">{{ tLabel('sejour_system', 'Système de Séjour') }}</div>
+                <div class="wh-spacious-kpi-val" style="color: #00838F;">
+                  {{ main.formatDisplayNumber(commandCenterKpis.total_sejour_amount) }} <span class="wh-unit">{{ main.currency }}</span>
+                </div>
+              </div>
+            </div>
+            <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold flex-shrink-0">
+              {{ commandCenterKpis.avg_stay_days }} {{ tLabel('days_short', 'j') }} {{ tLabel('avg_short', 'avg') }}
+            </v-chip>
           </div>
-          <div class="wh-spacious-kpi-info">
-            <template v-if="activeViewMode === 'hierarchical_stock'">
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('total_stock_value', 'Valorisation Stock') }}</span>
-                <v-chip size="x-small" color="#FF9800" variant="tonal" class="font-weight-bold px-2">
-                  {{ main.currency }}
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val" style="color: #FF9800;">
-                {{ main.formatDisplayNumber(hierarchicalSummary.total_valuation) }} <span class="wh-unit">{{ main.currency }}</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="#FF9800" class="mr-1">mdi-scale-balance</v-icon>
-                <span>{{ hierarchicalSummary.total_weight > 0 ? (hierarchicalSummary.total_valuation / hierarchicalSummary.total_weight).toFixed(2) : '0.00' }} {{ main.currency }}/Kg (PMP)</span>
-              </div>
-            </template>
-            <template v-else>
-              <div class="d-flex align-center justify-space-between mb-1">
-                <span class="wh-spacious-kpi-label">{{ tLabel('total_stock_value', 'Valorisation Stock') }}</span>
-                <v-chip size="x-small" color="#FF9800" variant="tonal" class="font-weight-bold px-2">
-                  WAP / PMP
-                </v-chip>
-              </div>
-              <div class="wh-spacious-kpi-val" style="color: #FF9800;">
-                {{ main.formatDisplayNumber(lotsSummary.total_valuation) }} <span class="wh-unit">{{ main.currency }}</span>
-              </div>
-              <div class="wh-spacious-kpi-sub mt-1">
-                <v-icon size="12" color="#FF9800" class="mr-1">mdi-snowflake</v-icon>
-                <span>{{ occupiedChambersCount }} {{ tLabel('occupied_chambers', 'chambres occupées') }}</span>
-              </div>
-            </template>
+
+          <div class="d-flex align-center ga-1 flex-wrap mb-1.5">
+            <v-chip size="x-small" color="#00838F" variant="tonal" class="font-weight-bold">
+              {{ commandCenterKpis.sejour_chambers_count }} {{ tLabel('sejour_active_chambers', 'Ch. Séjour') }}
+            </v-chip>
+            <v-chip v-if="commandCenterKpis.ongoing_sejour_count > 0" size="x-small" color="#00897B" variant="flat" class="font-weight-bold text-white">
+              {{ commandCenterKpis.ongoing_sejour_count }} {{ tLabel('ongoing', 'En cours') }}
+            </v-chip>
+            <v-chip v-if="commandCenterKpis.dated_sejour_count > 0" size="x-small" color="#1E88E5" variant="tonal" class="font-weight-bold">
+              {{ commandCenterKpis.dated_sejour_count }} {{ tLabel('dated_rule', 'Daté') }}
+            </v-chip>
+          </div>
+
+          <div class="d-flex align-center justify-space-between flex-wrap ga-1 text-caption" style="font-size: 11px !important;">
+            <span class="font-weight-bold" style="color: #a21ee5;">
+              {{ tLabel('company_sejour', 'Séjour Sté') }}: {{ main.formatDisplayNumber(commandCenterKpis.company_sejour_amount) }}
+            </span>
+            <span class="font-weight-bold" style="color: #00838F;">
+              {{ tLabel('client_sejour', 'Séjour Client') }}: {{ main.formatDisplayNumber(commandCenterKpis.client_sejour_amount) }}
+            </span>
           </div>
         </div>
       </v-col>
     </v-row>
+
+    <!-- ========================================================================= -->
+    <!-- GLOBAL COMMAND CENTER CONTROLS (REGIME SWITCHER, PARTNER, VALUATION RULE) -->
+    <!-- ========================================================================= -->
+    <v-card class="wh-command-bar mb-3 pa-3 rounded-2xl border" elevation="0">
+      <!-- Row 1: Stock Regime Switcher + Partner Filter + Chamber Multi-Filter + Stockable Category -->
+      <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-2.5">
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis d-none d-md-inline">
+            {{ tLabel('stock_regime', 'Régime') }}:
+          </span>
+          <SegmentedPillToggle
+            :model-value="stockRegime"
+            :items="stockRegimeToggleOptions"
+            color="#a21ee5"
+            size="small"
+            @update:modelValue="onStockRegimeChange"
+          />
+        </div>
+
+        <div class="d-flex align-center ga-2 flex-wrap flex-grow-1 justify-end">
+          <!-- Partner (Client / Supplier) Autocomplete Filter (AddCharge style) -->
+          <v-autocomplete
+            :model-value="selectedPartnerKey"
+            :items="partnerFilterOptions"
+            item-title="title"
+            item-value="key"
+            :label="tLabel('partner_filter', 'Client / Supplier')"
+            density="compact"
+            variant="outlined"
+            rounded="lg"
+            color="#a21ee5"
+            prepend-inner-icon="mdi-account-tie-outline"
+            clearable
+            hide-details
+            style="min-width: 220px; max-width: 300px;"
+            @update:modelValue="onPartnerFilterChange"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" rounded="lg">
+                <template #prepend>
+                  <v-icon :icon="item.raw.icon" :color="item.raw.color" size="18" class="mr-2" />
+                </template>
+                <template #append>
+                  <v-chip size="x-small" :color="item.raw.color" variant="tonal" class="font-weight-bold">
+                    {{ item.raw.chambersCount }} {{ tLabel('chambers_short', 'ch.') }}
+                  </v-chip>
+                </template>
+              </v-list-item>
+            </template>
+          </v-autocomplete>
+
+          <!-- Chamber Multi-Filter Autocomplete (AddCharge style) -->
+          <v-autocomplete
+            v-model="selectedWarehouseIds"
+            :items="filteredWarehouseSelectorOptions"
+            item-title="name"
+            item-value="id"
+            :label="tLabel('chambers', 'Chambers')"
+            multiple
+            chips
+            closable-chips
+            density="compact"
+            variant="outlined"
+            rounded="lg"
+            color="#a21ee5"
+            prepend-inner-icon="mdi-snowflake"
+            clearable
+            hide-details
+            style="min-width: 220px; max-width: 340px;"
+            @update:modelValue="onWarehouseChange"
+          >
+            <template #prepend-item>
+              <div class="d-flex align-center justify-space-between px-3 py-1.5 border-b">
+                <v-btn size="x-small" variant="text" color="#a21ee5" class="font-weight-bold" @click="selectAllWarehouses">
+                  {{ tLabel('select_all', 'Select All') }}
+                </v-btn>
+                <v-btn size="x-small" variant="text" color="grey" class="font-weight-bold" @click="clearAllWarehouses">
+                  {{ tLabel('clear_all', 'Clear') }}
+                </v-btn>
+              </div>
+            </template>
+          </v-autocomplete>
+
+          <!-- Stockable Category Filter (AddCharge style) -->
+          <v-select
+            :model-value="hierarchicalStockType"
+            :items="[
+              { title: tLabel('all_stocks', 'All Categories'), value: 'all' },
+              { title: tLabel('frozen_fish_stock', 'Frozen Fish'), value: 'fish' },
+              { title: tLabel('guano_stock', 'Guano & Meal'), value: 'guano' },
+              { title: tLabel('packaging_stock', 'Packaging'), value: 'emballage' }
+            ]"
+            item-title="title"
+            item-value="value"
+            :label="tLabel('article_category', 'Category')"
+            density="compact"
+            variant="outlined"
+            rounded="lg"
+            color="#a21ee5"
+            prepend-inner-icon="mdi-shape-outline"
+            hide-details
+            style="min-width: 170px; max-width: 220px;"
+            @update:modelValue="onGlobalStockTypeChange"
+          />
+        </div>
+      </div>
+
+      <!-- Row 2: Valuation Date & Rule Status Bar -->
+      <div class="d-flex align-center justify-space-between flex-wrap ga-2 pt-2.5 border-t">
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis d-flex align-center ga-1">
+            <v-icon size="15" color="#a21ee5">mdi-calendar-clock</v-icon>
+            {{ tLabel('valuation_reference_date', 'Valuation Date') }}:
+          </span>
+
+          <!-- Today Preset Pill -->
+          <v-chip
+            size="small"
+            :color="hierarchicalDatePreset === 'today' ? '#a21ee5' : 'default'"
+            :variant="hierarchicalDatePreset === 'today' ? 'flat' : 'outlined'"
+            class="cursor-pointer font-weight-bold"
+            @click="onValuationDatePresetChange('today')"
+          >
+            <v-icon start size="13">mdi-calendar-today</v-icon>
+            {{ tLabel('today', 'Today') }}
+          </v-chip>
+
+          <!-- Baseline Inventory Date Preset -->
+          <v-chip
+            size="small"
+            :color="hierarchicalDatePreset === 'inventory_20261101' ? '#a21ee5' : 'default'"
+            :variant="hierarchicalDatePreset === 'inventory_20261101' ? 'flat' : 'outlined'"
+            class="cursor-pointer font-weight-medium"
+            @click="onValuationDatePresetChange('inventory_20261101')"
+          >
+            <v-icon start size="13">mdi-history</v-icon>
+            01/11/2026
+          </v-chip>
+
+          <!-- VCalendar Custom Date Picker Menu (Capped at Today) -->
+          <v-menu v-model="valuationDateMenu" :close-on-content-click="false" location="bottom start">
+            <template #activator="{ props: calProps }">
+              <v-btn
+                v-bind="calProps"
+                size="small"
+                :variant="hierarchicalDatePreset === 'custom' ? 'flat' : 'outlined'"
+                color="#a21ee5"
+                rounded="lg"
+                prepend-icon="mdi-calendar-range"
+                class="font-weight-bold text-caption"
+              >
+                {{ hierarchicalDatePreset === 'custom' ? main.formateDate(activeValuationDate) : tLabel('custom_date', 'Custom Date') }}
+              </v-btn>
+            </template>
+            <v-card class="rounded-xl border pa-2" elevation="8">
+              <DatePicker
+                v-model="valuationDatePickerModel"
+                color="purple"
+                :is-dark="main.is_dark"
+                :max-date="maxValuationDate"
+                mode="date"
+                @update:modelValue="onValuationCalendarSelect"
+              />
+              <div class="d-flex align-center justify-space-between px-2 pb-1">
+                <v-btn size="x-small" variant="text" color="#a21ee5" class="font-weight-bold" @click="clearValuationDateToToday">
+                  {{ tLabel('clear_date_to_today', 'Reset to Today') }}
+                </v-btn>
+                <v-btn size="x-small" variant="text" color="grey" @click="valuationDateMenu = false">
+                  {{ tLabel('close', 'Close') }}
+                </v-btn>
+              </div>
+            </v-card>
+          </v-menu>
+
+          <v-btn
+            v-if="isHistoricalValuationDate"
+            icon
+            size="x-small"
+            variant="tonal"
+            color="warning"
+            :title="tLabel('clear_date_to_today', 'Reset to Today')"
+            @click="clearValuationDateToToday"
+          >
+            <v-icon size="14">mdi-close</v-icon>
+          </v-btn>
+        </div>
+
+        <!-- Valuation Rule Mode Selector & Rule Status Pill -->
+        <div class="d-flex align-center ga-2 flex-wrap ml-auto">
+          <v-select
+            :model-value="valuationMode"
+            :items="valuationModeOptions"
+            item-title="title"
+            item-value="value"
+            :label="tLabel('valuation_rule_mode', 'Valuation Rule Mode')"
+            density="compact"
+            variant="outlined"
+            rounded="lg"
+            color="#a21ee5"
+            prepend-inner-icon="mdi-calculator-variant-outline"
+            hide-details
+            style="min-width: 225px; max-width: 280px;"
+            @update:modelValue="onValuationModeChange"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" rounded="lg">
+                <template #prepend>
+                  <v-icon :icon="item.raw.icon" :color="item.raw.color" size="18" class="mr-2" />
+                </template>
+                <v-list-item-subtitle class="text-caption">{{ item.raw.subtitle }}</v-list-item-subtitle>
+              </v-list-item>
+            </template>
+          </v-select>
+
+          <v-btn
+            v-if="stockRegime !== 'all' || selectedPartnerKey || selectedWarehouseIds.length || isHistoricalValuationDate || valuationMode !== 'auto' || hierarchicalStockType !== 'all'"
+            size="small"
+            variant="tonal"
+            color="warning"
+            rounded="lg"
+            prepend-icon="mdi-filter-off"
+            class="font-weight-bold text-caption"
+            @click="resetCommandCenterFilters"
+          >
+            {{ tLabel('reset_all_filters', 'Reset Filters') }}
+          </v-btn>
+        </div>
+      </div>
+    </v-card>
 
     <!-- Navigation Switcher with SegmentedPillToggle -->
     <div class="wh-nav-bar mb-3 pa-1 rounded-xl border bg-surface d-flex align-center justify-space-between flex-wrap ga-2">
@@ -318,134 +583,35 @@
       <div class="d-flex align-center ga-2 pr-2">
         <v-chip size="small" color="#a21ee5" variant="tonal" class="font-weight-bold">
           <v-icon size="14" class="mr-1">mdi-pound</v-icon>
-          <span v-if="activeViewMode === 'hierarchical_stock'">{{ hierarchicalSummary.chambers_count }} {{ tLabel('warehouses', 'Chambres') }} • {{ hierarchicalSummary.species_count }} {{ tLabel('species', 'Espèces') }}</span>
-          <span v-else-if="activeViewMode === 'stock_par_lot'">{{ lotsPagination.total || lots.length }} {{ tLabel('lots', 'N° de Suivi') }}</span>
-          <span v-else-if="activeViewMode === 'chambers'">{{ chambersList.length }} {{ tLabel('warehouses', 'Chambres') }}</span>
-          <span v-else-if="activeViewMode === 'species'">{{ speciesList.length }} {{ tLabel('species', 'Espèces') }}</span>
-          <span v-else-if="activeViewMode === 'journal'">{{ journalTotals.total_count || journalList.length }} {{ tLabel('movements', 'Mouvements') }}</span>
-          <span v-else>{{ tLabel('analytics', 'Analytique') }}</span>
+          <span v-if="activeViewMode === 'hierarchical_stock'">{{ filteredHierarchicalChambers.length }} {{ tLabel('warehouses', 'Chambers') }} • {{ hierarchicalSummary.species_count }} {{ tLabel('species', 'Species') }}</span>
+          <span v-else-if="activeViewMode === 'stock_par_lot'">{{ lotsPagination.total || lots.length }} {{ tLabel('lots', 'Lots') }}</span>
+          <span v-else-if="activeViewMode === 'chambers'">{{ filteredChambers.length }} {{ tLabel('warehouses', 'Chambers') }}</span>
+          <span v-else-if="activeViewMode === 'species'">{{ filteredSpecies.length }} {{ tLabel('species', 'Species') }}</span>
+          <span v-else-if="activeViewMode === 'journal'">{{ journalTotals.total_count || journalList.length }} {{ tLabel('movements', 'Movements') }}</span>
+          <span v-else>{{ tLabel('analytics', 'Analytics') }}</span>
         </v-chip>
       </div>
     </div>
     <!-- ========================================================================= -->
-    <!-- VIEW 0: STOCK HIÉRARCHIQUE PAR CHAMBRE & ESPÈCE (VILLAMAR 3-LEVEL MATRIX) -->
+    <!-- VIEW 0: TWO-REGIME HIERARCHICAL STOCK MATRIX (COMMAND CENTER)             -->
     <!-- ========================================================================= -->
     <div v-if="activeViewMode === 'hierarchical_stock'" class="wh-view-container">
-      <!-- 1. Practical & Spacious Command & Filter Toolbar -->
+      <!-- 1. Hierarchical Filter & Mode Strip -->
       <v-card class="wh-filter-toolbar pa-3 pa-md-4 mb-3 rounded-2xl border" elevation="0">
-        <!-- Row 1: Search, Stock Type, Date Navigator, Mode Switcher, Actions -->
         <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
-          <!-- Search input with AddCharge style: compact, outlined, rounded-lg, color=#a21ee5 -->
+          <!-- Search input (AddCharge style) -->
           <v-text-field
             v-model="hierarchicalSearch"
             density="compact"
             variant="outlined"
             rounded="lg"
             color="#a21ee5"
-            :placeholder="tLabel('search_chambers_species_lots', 'Rechercher chambre, espèce, calibre, N° BR ou fournisseur...')"
+            :placeholder="tLabel('search_chambers_species_lots', 'Search chamber, partner, species, tracking no...')"
             prepend-inner-icon="mdi-magnify"
             clearable
             hide-details
             class="wh-search-input flex-grow-1"
-            style="min-width: 260px; max-width: 440px;"
-          ></v-text-field>
-
-          <!-- Stock Type Filter Segmented Toggle -->
-          <div class="d-flex align-center ga-1 border rounded-lg pa-1 bg-surface">
-            <v-btn
-              size="small"
-              :variant="hierarchicalStockType === 'all' ? 'flat' : 'text'"
-              :color="hierarchicalStockType === 'all' ? '#a21ee5' : 'default'"
-              rounded="md"
-              class="font-weight-medium text-caption"
-              @click="hierarchicalStockType = 'all'"
-            >
-              {{ tLabel('all_stocks', 'Tous') }}
-            </v-btn>
-            <v-btn
-              size="small"
-              :variant="hierarchicalStockType === 'fish' ? 'flat' : 'text'"
-              :color="hierarchicalStockType === 'fish' ? '#a21ee5' : 'default'"
-              rounded="md"
-              prepend-icon="mdi-fish"
-              class="font-weight-medium text-caption"
-              @click="hierarchicalStockType = 'fish'"
-            >
-              {{ tLabel('frozen_fish_stock', 'Poisson') }}
-            </v-btn>
-            <v-btn
-              size="small"
-              :variant="hierarchicalStockType === 'guano' ? 'flat' : 'text'"
-              :color="hierarchicalStockType === 'guano' ? '#a21ee5' : 'default'"
-              rounded="md"
-              prepend-icon="mdi-leaf"
-              class="font-weight-medium text-caption"
-              @click="hierarchicalStockType = 'guano'"
-            >
-              {{ tLabel('guano_stock', 'Guano') }}
-            </v-btn>
-            <v-btn
-              size="small"
-              :variant="hierarchicalStockType === 'emballage' ? 'flat' : 'text'"
-              :color="hierarchicalStockType === 'emballage' ? '#a21ee5' : 'default'"
-              rounded="md"
-              prepend-icon="mdi-package-variant"
-              class="font-weight-medium text-caption"
-              @click="hierarchicalStockType = 'emballage'"
-            >
-              {{ tLabel('packaging_stock', 'Emballage') }}
-            </v-btn>
-          </div>
-
-          <!-- Date Navigator Pill Switcher (Historical Stock Engine) -->
-          <div class="d-flex align-center ga-1 border rounded-lg pa-1 bg-surface">
-            <v-btn
-              size="small"
-              :variant="hierarchicalDatePreset === 'today' ? 'flat' : 'text'"
-              :color="hierarchicalDatePreset === 'today' ? '#a21ee5' : 'default'"
-              rounded="md"
-              prepend-icon="mdi-radioactive"
-              class="font-weight-medium text-caption"
-              @click="onHierarchicalDatePreset('today')"
-            >
-              {{ tLabel('live_today', 'Aujourd\'hui') }}
-            </v-btn>
-            <v-btn
-              size="small"
-              :variant="hierarchicalDatePreset === 'inventory_20261101' ? 'flat' : 'text'"
-              :color="hierarchicalDatePreset === 'inventory_20261101' ? '#a21ee5' : 'default'"
-              rounded="md"
-              prepend-icon="mdi-history"
-              class="font-weight-medium text-caption"
-              @click="onHierarchicalDatePreset('inventory_20261101')"
-            >
-              {{ tLabel('inventory_villamar_date', '01/11/2026') }}
-            </v-btn>
-            <v-btn
-              size="small"
-              :variant="hierarchicalDatePreset === 'custom' ? 'flat' : 'text'"
-              :color="hierarchicalDatePreset === 'custom' ? '#a21ee5' : 'default'"
-              rounded="md"
-              prepend-icon="mdi-calendar-range"
-              class="font-weight-medium text-caption"
-              @click="onHierarchicalDatePreset('custom')"
-            >
-              {{ tLabel('custom_date', 'Personnalisée') }}
-            </v-btn>
-          </div>
-
-          <!-- Custom Date Input if 'custom' is active -->
-          <v-text-field
-            v-if="hierarchicalDatePreset === 'custom'"
-            v-model="hierarchicalCustomDate"
-            type="date"
-            density="compact"
-            variant="outlined"
-            rounded="lg"
-            color="#a21ee5"
-            hide-details
-            style="width: 170px;"
-            @change="onHierarchicalCustomDateChange(hierarchicalCustomDate)"
+            style="min-width: 240px; max-width: 420px;"
           ></v-text-field>
 
           <!-- Display Mode Toggle: Table vs 2D Floorplan -->
@@ -459,7 +625,7 @@
               class="font-weight-medium text-caption"
               @click="hierarchicalDisplayMode = 'table'"
             >
-              {{ tLabel('view_mode_table', 'Tableau') }}
+              {{ tLabel('view_mode_table', 'Table') }}
             </v-btn>
             <v-btn
               size="small"
@@ -470,12 +636,26 @@
               class="font-weight-medium text-caption"
               @click="hierarchicalDisplayMode = 'floorplan'"
             >
-              {{ tLabel('view_mode_floorplan', 'Plan 2D') }}
+              {{ tLabel('view_mode_floorplan', '2D Floorplan') }}
             </v-btn>
           </div>
 
+          <!-- Group by Partner Switch (for Client / Partner Stock) -->
+          <v-btn
+            v-if="stockRegime !== 'company'"
+            size="small"
+            :variant="groupClientChambersByPartner ? 'flat' : 'outlined'"
+            color="#00838F"
+            rounded="lg"
+            prepend-icon="mdi-account-group-outline"
+            class="font-weight-bold text-caption"
+            @click="toggleGroupByPartner()"
+          >
+            {{ tLabel('group_by_partner', 'Group by Partner') }}
+          </v-btn>
+
           <!-- Right Action Buttons -->
-          <div class="d-flex align-center ga-2 ml-auto">
+          <div class="d-flex align-center ga-2 flex-wrap ml-auto">
             <!-- FEFO Priority Alert Toggle Button -->
             <v-btn
               size="small"
@@ -486,7 +666,7 @@
               @click="showFefoAlertDrawer = !showFefoAlertDrawer"
               class="font-weight-bold"
             >
-              {{ tLabel('fefo_priority_feed', 'Alertes FEFO') }} ({{ (hierarchicalData?.fefo_alerts || []).length }})
+              {{ tLabel('fefo_priority_feed', 'FEFO Alerts') }} ({{ (hierarchicalData?.fefo_alerts || []).length }})
             </v-btn>
 
             <!-- Toggle Emballage Strip Button -->
@@ -499,7 +679,7 @@
               @click="showEmballageStrip = !showEmballageStrip"
               class="font-weight-bold"
             >
-              {{ tLabel('cartons', 'Emballages') }} (5)
+              {{ tLabel('cartons', 'Packaging') }} ({{ filteredEmballages.length }})
             </v-btn>
 
             <!-- Expand / Collapse All Chambers -->
@@ -512,44 +692,16 @@
               @click="toggleExpandAllChambers"
               class="font-weight-bold"
             >
-              {{ allHierarchicalChambersExpanded ? tLabel('collapse_all_chambers', 'Replier Tout') : tLabel('expand_all_chambers', 'Déplier Tout') }}
-            </v-btn>
-
-            <!-- Excel Export Button -->
-            <v-btn
-              size="small"
-              variant="tonal"
-              color="#00897B"
-              rounded="lg"
-              prepend-icon="mdi-file-excel"
-              :loading="hierarchicalExportLoading"
-              @click="exportHierarchicalToExcel"
-              class="font-weight-bold"
-            >
-              Excel
-            </v-btn>
-
-            <!-- Refresh Button -->
-            <v-btn
-              size="small"
-              variant="outlined"
-              color="#a21ee5"
-              icon
-              :loading="hierarchicalLoading"
-              @click="fetchHierarchicalStock"
-              :title="tLabel('refresh', 'Actualiser')"
-            >
-              <v-icon size="16">mdi-refresh</v-icon>
+              {{ allHierarchicalChambersExpanded ? tLabel('collapse_all_chambers', 'Collapse All') : tLabel('expand_all_chambers', 'Expand All') }}
             </v-btn>
           </div>
         </div>
 
-        <!-- Row 2: Selected Chamber Filter Chips & FEFO Legend -->
+        <!-- Row 2: Selected Chamber Quick Filter Chips & FEFO Legend -->
         <div class="d-flex align-center justify-space-between flex-wrap ga-2 pt-2 border-t">
-          <!-- Chamber filter chips -->
           <div class="d-flex align-center ga-1.5 flex-wrap">
             <span class="text-caption font-weight-bold mr-1 text-medium-emphasis">
-              <v-icon size="14" class="mr-1">mdi-filter-variant</v-icon>{{ tLabel('chambers', 'Chambres') }}:
+              <v-icon size="14" class="mr-1">mdi-filter-variant</v-icon>{{ tLabel('chambers', 'Chambers') }}:
             </span>
             <v-chip
               size="x-small"
@@ -558,52 +710,54 @@
               class="cursor-pointer font-weight-bold"
               @click="hierarchicalSelectedChamberId = null"
             >
-              {{ tLabel('all_chambers', 'Toutes') }} ({{ (hierarchicalData?.chambers || []).length }})
+              {{ tLabel('all_chambers', 'All') }} ({{ (hierarchicalData?.chambers || []).length }})
             </v-chip>
             <v-chip
               v-for="ch in (hierarchicalData?.chambers || [])"
               :key="ch.id"
               size="x-small"
-              :color="hierarchicalSelectedChamberId === ch.id ? '#a21ee5' : 'default'"
+              :color="hierarchicalSelectedChamberId === ch.id ? getOwnershipMeta(ch).color : 'default'"
               :variant="hierarchicalSelectedChamberId === ch.id ? 'flat' : 'outlined'"
               class="cursor-pointer font-weight-medium"
               @click="selectFloorplanChamber(ch)"
             >
-              <v-icon size="12" class="mr-1" color="#a21ee5">mdi-snowflake</v-icon>
+              <v-icon size="12" class="mr-1" :color="hierarchicalSelectedChamberId === ch.id ? 'white' : getOwnershipMeta(ch).color">
+                {{ getOwnershipMeta(ch).icon }}
+              </v-icon>
               {{ ch.name }}
-              <span v-if="ch.target_temperature" class="ml-1 opacity-70">({{ ch.target_temperature }}°C)</span>
+              <span v-if="ch.partner_name" class="ml-1 opacity-75">• {{ ch.partner_name }}</span>
             </v-chip>
           </div>
 
-          <!-- FEFO Age Indicator Legend -->
+          <!-- FEFO Age Indicator Legend (100% localized) -->
           <div class="d-flex align-center ga-2 flex-wrap">
             <span class="text-caption font-weight-bold text-medium-emphasis">FEFO:</span>
             <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-medium">
-              <span class="wh-legend-dot mr-1" style="background: #00897B;"></span> &lt; 30j (Frais)
+              <span class="wh-legend-dot mr-1" style="background: #00897B;"></span> {{ tLabel('age_fresh_legend', '< 30d (Fresh)') }}
             </v-chip>
             <v-chip size="x-small" color="#1E88E5" variant="tonal" class="font-weight-medium">
-              <span class="wh-legend-dot mr-1" style="background: #1E88E5;"></span> 30-90j (Moyen)
+              <span class="wh-legend-dot mr-1" style="background: #1E88E5;"></span> {{ tLabel('age_medium_legend', '30-90d (Medium)') }}
             </v-chip>
             <v-chip size="x-small" color="#FB8C00" variant="tonal" class="font-weight-medium">
-              <span class="wh-legend-dot mr-1" style="background: #FB8C00;"></span> 90-180j (Mature)
+              <span class="wh-legend-dot mr-1" style="background: #FB8C00;"></span> {{ tLabel('age_mature_legend', '90-180d (Mature)') }}
             </v-chip>
             <v-chip size="x-small" color="#E53935" variant="tonal" class="font-weight-medium">
-              <span class="wh-legend-dot mr-1" style="background: #E53935;"></span> &gt; 180j (À Déstocker)
+              <span class="wh-legend-dot mr-1" style="background: #E53935;"></span> {{ tLabel('age_aged_legend', '> 180d (Priority)') }}
             </v-chip>
           </div>
         </div>
       </v-card>
 
-      <!-- 2. FEFO Priority Alerts Drawer / Banner -->
+      <!-- 2. FEFO Priority Alerts Drawer -->
       <v-expand-transition>
         <div v-if="showFefoAlertDrawer && fefoAlertsList.length" class="mb-4">
           <v-card class="pa-3 rounded-2xl border wh-fefo-alert-card" elevation="0">
             <div class="d-flex align-center justify-space-between mb-2">
               <div class="d-flex align-center ga-2">
                 <v-icon size="20" color="error">mdi-alert-circle-outline</v-icon>
-                <span class="font-weight-bold text-subtitle-2 text-error text-uppercase">{{ tLabel('fefo_priority_feed', 'Alertes Déstockage FEFO & Risque de Dessiccation') }}</span>
+                <span class="font-weight-bold text-subtitle-2 text-error text-uppercase">{{ tLabel('fefo_priority_feed', 'FEFO Priority Alerts') }}</span>
                 <v-chip size="x-small" color="error" variant="flat" class="font-weight-bold">
-                  {{ fefoAlertsList.length }} {{ tLabel('fefo_alerts_count', 'lots prioritaires') }}
+                  {{ fefoAlertsList.length }} {{ tLabel('fefo_alerts_count', 'priority lots') }}
                 </v-chip>
               </div>
               <v-btn size="x-small" variant="text" icon @click="showFefoAlertDrawer = false">
@@ -613,15 +767,16 @@
             <v-table density="compact" class="wh-fefo-table border rounded-xl">
               <thead>
                 <tr>
-                  <th class="text-left font-weight-bold text-caption text-uppercase">N° Suivi (BR)</th>
-                  <th class="text-left font-weight-bold text-caption text-uppercase">Âge / FEFO</th>
-                  <th class="text-left font-weight-bold text-caption text-uppercase">Chambre</th>
-                  <th class="text-left font-weight-bold text-caption text-uppercase">Espèce & Article</th>
-                  <th class="text-left font-weight-bold text-caption text-uppercase">Fournisseur</th>
-                  <th class="text-right font-weight-bold text-caption text-uppercase">Caisses</th>
-                  <th class="text-right font-weight-bold text-caption text-uppercase">Poids Restant (Kg)</th>
-                  <th class="text-right font-weight-bold text-caption text-uppercase">Valeur (DH)</th>
-                  <th class="text-center font-weight-bold text-caption text-uppercase" style="width: 144px;">Action Rapide</th>
+                  <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('lot_number', 'Tracking No.') }}</th>
+                  <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('age_fefo', 'Age / FEFO') }}</th>
+                  <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('warehouse', 'Chamber') }}</th>
+                  <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('stock_regime', 'Ownership') }}</th>
+                  <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('article_type_name', 'Species & Article') }}</th>
+                  <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('supplier', 'Supplier') }}</th>
+                  <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('boxes', 'Boxes') }}</th>
+                  <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('remaining_weight_label', 'Weight (Kg)') }}</th>
+                  <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('valuation', 'Value') }} ({{ main.currency }})</th>
+                  <th class="text-center font-weight-bold text-caption text-uppercase" style="width: 144px;">{{ tLabel('actions', 'Actions') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -629,15 +784,20 @@
                   <td class="font-weight-bold text-caption" style="color: #a21ee5;">{{ alert.reception_tracking_number }}</td>
                   <td>
                     <v-chip size="x-small" :color="alert.is_critical ? 'error' : 'warning'" variant="flat" class="font-weight-bold text-white">
-                      {{ alert.storage_age_days }}j • {{ alert.is_critical ? '> 180j (CRITIQUE)' : '90-180j' }}
+                      {{ alert.storage_age_days }}{{ tLabel('days_short', 'd') }} • {{ alert.is_critical ? tLabel('critical_tag', 'CRITICAL') : '90-180' }}
                     </v-chip>
                   </td>
                   <td class="font-weight-medium text-caption">{{ alert.chamber_name }}</td>
+                  <td>
+                    <v-chip size="x-small" :color="getOwnershipMeta(alert).color" variant="tonal" class="font-weight-bold">
+                      {{ getOwnershipMeta(alert).shortLabel }}
+                    </v-chip>
+                  </td>
                   <td class="font-weight-bold text-caption">{{ alert.species_name }}</td>
                   <td class="text-caption text-medium-emphasis">{{ alert.supplier_name }}</td>
                   <td class="text-right font-weight-bold text-caption">{{ main.formatDisplayNumber(alert.package_count) }}</td>
                   <td class="text-right font-weight-bold text-caption text-teal">{{ main.formatDisplayNumber(alert.remaining_weight) }} Kg</td>
-                  <td class="text-right font-weight-bold text-caption" style="color: #FF9800;">{{ main.formatDisplayNumber(alert.total_price) }} DH</td>
+                  <td class="text-right font-weight-bold text-caption" style="color: #FF9800;">{{ main.formatDisplayNumber(alert.total_price) }} {{ main.currency }}</td>
                   <td class="text-center">
                     <v-btn
                       size="x-small"
@@ -647,7 +807,7 @@
                       class="text-caption font-weight-bold"
                       @click="openQuickTransfer(alert, { id: alert.chamber_id, name: alert.chamber_name }, { name: alert.species_name })"
                     >
-                      Transférer
+                      {{ tLabel('transfer', 'Transfer') }}
                     </v-btn>
                   </td>
                 </tr>
@@ -665,20 +825,24 @@
               <div class="d-flex align-center ga-2">
                 <v-icon size="22" color="#a21ee5">mdi-floor-plan</v-icon>
                 <div>
-                  <div class="font-weight-bold text-subtitle-1">{{ tLabel('view_mode_floorplan', 'Plan 2D & Zones Frigorifiques de l\'Usine') }}</div>
-                  <div class="text-caption text-medium-emphasis">Représentation spatiale des chambres froides, températures cibles et taux d'occupation</div>
+                  <div class="font-weight-bold text-subtitle-1">{{ tLabel('view_mode_floorplan', '2D Cold Storage Floorplan') }}</div>
+                  <div class="text-caption text-medium-emphasis">{{ tLabel('floorplan_subtitle', 'Spatial layout of cold chambers by ownership regime, target temperature, Séjour status & occupancy') }}</div>
                 </div>
               </div>
 
-              <!-- Thermal Status Badges -->
+              <!-- Regime & Thermal Status Legend -->
               <div class="d-flex align-center ga-2 flex-wrap">
-                <v-chip size="small" color="#00897B" variant="tonal" class="font-weight-bold">
-                  <v-icon size="14" class="mr-1">mdi-check-decagram</v-icon>
-                  Chaîne du froid 100% conforme
+                <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">
+                  <v-icon start size="12">mdi-factory</v-icon>
+                  {{ tLabel('company_stock', 'Company Stock') }}
                 </v-chip>
-                <v-chip size="small" color="#1E88E5" variant="tonal" class="font-weight-bold">
-                  <v-icon size="14" class="mr-1">mdi-snowflake</v-icon>
-                  T° Moyenne: -22.4°C
+                <v-chip size="x-small" color="#00838F" variant="tonal" class="font-weight-bold">
+                  <v-icon start size="12">mdi-account-tie-outline</v-icon>
+                  {{ tLabel('client_partner_stock', 'Client / Partner') }}
+                </v-chip>
+                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                  <v-icon start size="12">mdi-timer-sand</v-icon>
+                  {{ tLabel('sejour_active', 'Séjour Active') }}
                 </v-chip>
               </div>
             </div>
@@ -686,25 +850,22 @@
             <!-- SVG 2D Vector Canvas -->
             <div class="wh-svg-floorplan-wrapper border rounded-xl pa-3 bg-surface overflow-x-auto">
               <svg viewBox="0 0 800 300" class="wh-svg-canvas" style="width: 100%; min-width: 760px; height: auto;">
-                <!-- Warehouse Outer Blueprint Perimeter -->
                 <rect x="10" y="10" width="780" height="280" rx="12" class="wh-outer-wall" />
-                
-                <!-- Inbound / Outbound Docks Banner -->
-                <line x1="240" y1="10" x2="560" y2="10" stroke="#a21ee5" stroke-width="4" stroke-dasharray="6,4" />
-                <text x="400" y="24" text-anchor="middle" font-size="10" font-weight="bold" fill="#a21ee5" letter-spacing="1.5">
-                  QUAIS DE CHARGEMENT &amp; SAS THERMIQUE D'EXPÉDITION
+
+                <line x1="220" y1="10" x2="580" y2="10" stroke="#a21ee5" stroke-width="4" stroke-dasharray="6,4" />
+                <text x="400" y="24" text-anchor="middle" font-size="10" font-weight="bold" fill="#a21ee5" letter-spacing="1.2">
+                  {{ tLabel('floorplan_loading_docks', 'COLD STORAGE DOCKS & THERMAL AIRLOCK') }}
                 </text>
 
                 <!-- Cold Chambers Rendering -->
                 <g
-                  v-for="ch in (hierarchicalData?.chambers || [])"
+                  v-for="ch in filteredHierarchicalChambers"
                   :key="'svg-ch-' + ch.id"
                   :transform="`translate(${ch.floorplan_x || 30}, ${ch.floorplan_y || 30})`"
                   class="wh-svg-room-group cursor-pointer"
                   :class="{ 'wh-svg-room-active': hierarchicalSelectedChamberId === ch.id }"
                   @click="selectFloorplanChamber(ch)"
                 >
-                  <!-- Room Outer Box -->
                   <rect
                     x="0"
                     y="0"
@@ -712,33 +873,33 @@
                     :height="ch.floorplan_height || 110"
                     rx="10"
                     class="wh-svg-room-box"
+                    :style="{ stroke: getOwnershipMeta(ch).color }"
                     :class="{ 'wh-svg-room-box-selected': hierarchicalSelectedChamberId === ch.id }"
                   />
 
-                  <!-- Room Fill Level Bar at Bottom -->
                   <rect
                     x="4"
                     :y="(ch.floorplan_height || 110) - 10"
-                    :width="Math.max(4, ((ch.floorplan_width || 170) - 8) * (ch.occupancy_percentage / 100))"
+                    :width="Math.max(4, ((ch.floorplan_width || 170) - 8) * ((ch.occupancy_percentage || 0) / 100))"
                     height="6"
                     rx="3"
-                    :fill="ch.occupancy_percentage > 85 ? '#FF9800' : '#a21ee5'"
+                    :fill="(ch.occupancy_percentage || 0) > 85 ? '#FF9800' : getOwnershipMeta(ch).color"
                   />
 
-                  <!-- Temperature Badge in Top Right -->
+                  <!-- Temperature Badge -->
                   <rect
-                    :x="(ch.floorplan_width || 170) - 62"
+                    :x="(ch.floorplan_width || 170) - 56"
                     y="6"
-                    width="56"
-                    height="18"
-                    rx="9"
-                    :fill="ch.target_temperature < -25 ? '#00695C' : '#1565C0'"
+                    width="50"
+                    height="17"
+                    rx="8.5"
+                    :fill="(ch.target_temperature || -22) < -25 ? '#00695C' : '#1565C0'"
                   />
                   <text
-                    :x="(ch.floorplan_width || 170) - 34"
-                    y="18"
+                    :x="(ch.floorplan_width || 170) - 31"
+                    y="17.5"
                     text-anchor="middle"
-                    font-size="9"
+                    font-size="8.5"
                     font-weight="bold"
                     fill="#ffffff"
                   >
@@ -746,58 +907,28 @@
                   </text>
 
                   <!-- Chamber Name -->
-                  <text
-                    x="10"
-                    y="22"
-                    font-size="11"
-                    font-weight="bold"
-                    fill="currentColor"
-                    class="wh-svg-text-title"
-                  >
+                  <text x="10" y="21" font-size="11" font-weight="bold" fill="currentColor" class="wh-svg-text-title">
                     {{ ch.name }}
                   </text>
 
-                  <!-- Room Number & Zone Type -->
-                  <text
-                    x="10"
-                    y="40"
-                    font-size="9.5"
-                    font-weight="medium"
-                    fill="#a21ee5"
-                  >
-                    {{ ch.num_chambre || 'Chambre Froide' }} • {{ ch.zone_type === 'blast_freeze' ? 'Tunnel' : 'Négatif' }}
+                  <!-- Ownership & Séjour Indicator -->
+                  <text x="10" y="38" font-size="9" font-weight="bold" :fill="getOwnershipMeta(ch).color">
+                    {{ getOwnershipMeta(ch).shortLabel }} {{ ch.has_sejour ? '• SÉJOUR' : '' }}
                   </text>
 
                   <!-- Species & Lots Count -->
-                  <text
-                    x="10"
-                    y="58"
-                    font-size="9"
-                    fill="#78909C"
-                  >
-                    {{ ch.species_count || 0 }} espèces • {{ ch.lots_count || 0 }} BRs
+                  <text x="10" y="56" font-size="9" fill="#78909C">
+                    {{ ch.species_count || 0 }} {{ tLabel('species', 'sp.') }} • {{ ch.lots_count || 0 }} {{ tLabel('lots', 'lots') }}
                   </text>
 
                   <!-- Weight Metrics -->
-                  <text
-                    x="10"
-                    y="76"
-                    font-size="11"
-                    font-weight="bold"
-                    fill="#00897B"
-                  >
+                  <text x="10" y="75" font-size="11" font-weight="bold" fill="#00897B">
                     {{ main.formatDisplayNumber(ch.total_weight) }} Kg
                   </text>
 
-                  <!-- Occupancy Percentage -->
-                  <text
-                    x="10"
-                    y="92"
-                    font-size="8.5"
-                    font-weight="bold"
-                    fill="#78909C"
-                  >
-                    Occupation: {{ ch.occupancy_percentage || 0 }}%
+                  <!-- Occupancy / Séjour -->
+                  <text x="10" y="92" font-size="8.5" font-weight="bold" fill="#78909C">
+                    {{ ch.has_sejour && ch.sejour_amount > 0 ? main.formatDisplayNumber(ch.sejour_amount) + ' ' + main.currency : (ch.occupancy_percentage || 0) + '%' }}
                   </text>
                 </g>
               </svg>
@@ -806,30 +937,28 @@
             <!-- Floorplan Inspection Bar if Chamber Selected -->
             <div v-if="selectedFloorplanChamberData" class="mt-3 pa-3 rounded-xl border bg-surface-variant-subtle d-flex align-center justify-space-between flex-wrap ga-3">
               <div class="d-flex align-center ga-3">
-                <v-icon size="24" color="#a21ee5">mdi-snowflake</v-icon>
+                <v-icon size="24" :color="getOwnershipMeta(selectedFloorplanChamberData).color">{{ getOwnershipMeta(selectedFloorplanChamberData).icon }}</v-icon>
                 <div>
-                  <div class="font-weight-bold text-subtitle-2">{{ selectedFloorplanChamberData.name }} ({{ selectedFloorplanChamberData.target_temperature }}°C)</div>
+                  <div class="font-weight-bold text-subtitle-2 d-flex align-center ga-2 flex-wrap">
+                    <span>{{ selectedFloorplanChamberData.name }} ({{ selectedFloorplanChamberData.target_temperature || -22 }}°C)</span>
+                    <v-chip size="x-small" :color="getOwnershipMeta(selectedFloorplanChamberData).color" variant="tonal" class="font-weight-bold">
+                      {{ getOwnershipMeta(selectedFloorplanChamberData).label }}
+                    </v-chip>
+                    <v-chip v-if="selectedFloorplanChamberData.has_sejour" size="x-small" :color="getSejourBadgeMeta(selectedFloorplanChamberData).color" variant="tonal" class="font-weight-bold">
+                      {{ getSejourBadgeMeta(selectedFloorplanChamberData).label }}
+                    </v-chip>
+                  </div>
                   <div class="text-caption text-medium-emphasis">
-                    {{ selectedFloorplanChamberData.species_count }} espèces • {{ main.formatDisplayNumber(selectedFloorplanChamberData.total_boxes) }} caisses • {{ main.formatDisplayNumber(selectedFloorplanChamberData.total_weight) }} Kg
+                    {{ selectedFloorplanChamberData.species_count }} {{ tLabel('species', 'species') }} • {{ main.formatDisplayNumber(selectedFloorplanChamberData.total_boxes) }} {{ tLabel('caisses', 'boxes') }} • {{ main.formatDisplayNumber(selectedFloorplanChamberData.total_weight) }} Kg
                   </div>
                 </div>
               </div>
               <div class="d-flex align-center ga-2">
-                <v-btn
-                  size="small"
-                  variant="flat"
-                  color="#a21ee5"
-                  @click="hierarchicalDisplayMode = 'table'"
-                >
-                  Voir dans le Tableau Détaillé
+                <v-btn size="small" variant="flat" color="#a21ee5" @click="hierarchicalDisplayMode = 'table'">
+                  {{ tLabel('view_in_detailed_table', 'View in Matrix') }}
                 </v-btn>
-                <v-btn
-                  size="small"
-                  variant="outlined"
-                  color="#a21ee5"
-                  @click="selectedFloorplanChamberId = null; hierarchicalSelectedChamberId = null"
-                >
-                  Désélectionner
+                <v-btn size="small" variant="outlined" color="#a21ee5" @click="selectedFloorplanChamberId = null; hierarchicalSelectedChamberId = null">
+                  {{ tLabel('clear', 'Clear') }}
                 </v-btn>
               </div>
             </div>
@@ -844,8 +973,8 @@
             <div class="d-flex align-center justify-space-between mb-2">
               <div class="d-flex align-center ga-2">
                 <v-icon size="18" color="#6D4C41">mdi-package-variant-closed</v-icon>
-                <span class="font-weight-bold text-subtitle-2 text-capitalize">{{ tLabel('stock_emballages_title', 'Stock Consommables d\'Emballage') }}</span>
-                <span class="text-caption text-medium-emphasis">({{ tLabel('stock_emballages_desc', 'Cartons, Plastiques, Feuillard, Cellophane, Palettes - Entrepôt 993') }})</span>
+                <span class="font-weight-bold text-subtitle-2 text-capitalize">{{ tLabel('stock_emballages_title', 'Packaging & Consumables Stock') }}</span>
+                <span class="text-caption text-medium-emphasis">({{ tLabel('stock_emballages_desc', 'Boxes, Plastic, Straps, Film, Pallets') }})</span>
               </div>
               <v-btn size="x-small" variant="text" icon @click="showEmballageStrip = false">
                 <v-icon size="14">mdi-close</v-icon>
@@ -886,355 +1015,707 @@
         </div>
       </v-expand-transition>
 
-      <!-- 5. Loading State -->
-      <div v-if="hierarchicalLoading" class="text-center py-12">
-        <v-progress-circular indeterminate color="#a21ee5" size="48" width="4"></v-progress-circular>
-        <div class="mt-3 text-caption font-weight-medium text-medium-emphasis">
-          {{ tLabel('loading_stock_matrix', 'Chargement de la hiérarchie du stock frigorifique...') }}
+      <!-- 5. Realistic Skeleton Loader State (vue-skeleton-loader pattern) -->
+      <div v-if="hierarchicalLoading" class="d-flex flex-column ga-3">
+        <div v-for="sk in 4" :key="'h-skel-' + sk" class="border rounded-2xl pa-4 bg-surface">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
+            <div class="d-flex align-center ga-3">
+              <div class="skel-bone" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+              <div>
+                <div class="skel-bone mb-1.5" style="width: 190px; height: 15px;"></div>
+                <div class="skel-bone" style="width: 130px; height: 11px;"></div>
+              </div>
+            </div>
+            <div class="d-flex align-center ga-3">
+              <div class="skel-bone" style="width: 80px; height: 22px; border-radius: 999px;"></div>
+              <div class="skel-bone" style="width: 96px; height: 22px; border-radius: 999px;"></div>
+              <div class="skel-bone" style="width: 110px; height: 22px; border-radius: 999px;"></div>
+            </div>
+          </div>
+          <div class="skel-bone" style="width: 100%; height: 42px; border-radius: 12px;"></div>
         </div>
       </div>
 
       <!-- 6. Empty State -->
-      <div v-else-if="!filteredHierarchicalChambers.length" class="text-center py-12 border rounded-2xl bg-surface">
+      <div v-else-if="!hierarchicalDisplayGroups.length" class="text-center py-12 border rounded-2xl bg-surface">
         <v-icon size="48" color="grey">mdi-snowflake-off</v-icon>
-        <div class="mt-2 font-weight-bold text-body-1">{{ tLabel('no_stock_data', 'Aucune chambre ou stock trouvé') }}</div>
-        <div class="text-caption text-medium-emphasis mt-1">{{ tLabel('try_adjusting_filters', 'Essayez d\'ajuster vos filtres de recherche ou de changer la date.') }}</div>
+        <div class="mt-2 font-weight-bold text-body-1">{{ tLabel('no_stock_data', 'No chamber or stock found') }}</div>
+        <div class="text-caption text-medium-emphasis mt-1 mb-4">{{ tLabel('try_adjusting_filters', 'Try adjusting filters, regime or valuation date.') }}</div>
+        <v-btn
+          size="small"
+          variant="tonal"
+          color="#a21ee5"
+          rounded="lg"
+          prepend-icon="mdi-filter-off"
+          class="font-weight-bold"
+          @click="resetCommandCenterFilters"
+        >
+          {{ tLabel('reset_all_filters', 'Reset Filters') }}
+        </v-btn>
       </div>
 
-      <!-- 7. Master 3-Level Hierarchical Accordion Matrix -->
-      <div v-else class="wh-hierarchical-matrix d-flex flex-column ga-3">
-        <!-- Level 1: Chamber Card -->
-        <div
-          v-for="chamber in filteredHierarchicalChambers"
-          :key="chamber.id"
-          class="wh-chamber-block border rounded-2xl overflow-hidden bg-surface transition-all"
-        >
-          <!-- Chamber Header Bar -->
-          <div
-            class="wh-chamber-header pa-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
-            :class="{ 'wh-chamber-header-expanded': expandedChambers[chamber.id] }"
-            @click="toggleChamber(chamber.id)"
+      <!-- 7. Two Stock Regimes -> Partner Groups -> Chambers -> Species -> Lots -->
+      <div v-else class="d-flex flex-column ga-4">
+        <div v-for="section in hierarchicalDisplayGroups" :key="section.key" class="wh-regime-section">
+          <!-- Regime Header Card (Company Stock vs Client / Partner Stock) -->
+          <v-card
+            class="wh-regime-header mb-2.5 pa-3 rounded-2xl border"
+            :style="{ borderLeft: '5px solid ' + section.color + ' !important' }"
+            elevation="0"
           >
-            <!-- Left: Toggle Chevron, Icon, Chamber Name, Badges -->
-            <div class="d-flex align-center ga-2.5">
-              <v-btn
-                icon
-                size="x-small"
-                variant="text"
-                class="wh-chamber-chevron"
-                :style="`transform: rotate(${expandedChambers[chamber.id] ? 90 : 0}deg); transition: transform 0.2s ease;`"
-              >
-                <v-icon size="18">mdi-chevron-right</v-icon>
-              </v-btn>
-
-              <div class="wh-chamber-icon-box rounded-lg pa-1.5" style="background: rgba(162, 30, 229, 0.12);">
-                <v-icon color="#a21ee5" size="20">mdi-snowflake</v-icon>
-              </div>
-
-              <div>
-                <div class="d-flex align-center ga-2 flex-wrap">
-                  <span class="font-weight-bold text-subtitle-1 text-high-emphasis">{{ chamber.name }}</span>
-                  <v-chip v-if="chamber.num_chambre" size="x-small" color="#a21ee5" variant="outlined" class="font-weight-bold">
-                    {{ chamber.num_chambre }}
-                  </v-chip>
-                  <v-chip size="x-small" :color="chamber.target_temperature < -25 ? '#00695C' : '#1565C0'" variant="flat" class="font-weight-bold text-white">
-                    {{ chamber.target_temperature ? chamber.target_temperature + '°C' : '-22°C' }}
-                  </v-chip>
-                  <v-chip size="x-small" :color="chamber.stock_type === 'guano' ? '#388E3C' : '#1E88E5'" variant="tonal" class="font-weight-bold">
-                    {{ chamber.stock_type === 'guano' ? 'Farine / Guano' : (chamber.warehouse_type === 'packaging' ? 'Emballage' : 'Poisson Congelé') }}
-                  </v-chip>
-                </div>
-                <div class="text-caption text-medium-emphasis">
-                  {{ (chamber.species || []).length }} {{ tLabel('species', 'Espèces') }} • {{ chamber.lots_count || 0 }} {{ tLabel('lots', 'Bons de Réception (BRs)') }}
-                </div>
-              </div>
-            </div>
-
-            <!-- Center/Right: Aggregated Metrics -->
-            <div class="d-flex align-center ga-4 flex-wrap ml-auto pr-2" @click.stop>
-              <!-- Boxes count -->
-              <div class="text-right">
-                <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('boxes', 'Caisses') }}</div>
-                <div class="font-weight-bold text-body-2 text-medium-emphasis">
-                  {{ main.formatDisplayNumber(chamber.total_boxes) }}
+            <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+              <div class="d-flex align-center ga-3">
+                <v-avatar size="38" :color="section.color" variant="tonal" rounded="xl">
+                  <v-icon size="22" :color="section.color">{{ section.icon }}</v-icon>
+                </v-avatar>
+                <div>
+                  <div class="d-flex align-center ga-2 flex-wrap">
+                    <span class="font-weight-bold text-subtitle-1">{{ section.title }}</span>
+                    <v-chip size="x-small" :color="section.color" variant="flat" class="font-weight-bold text-white">
+                      {{ section.chambersCount }} {{ tLabel('chambers', 'Chambers') }}
+                    </v-chip>
+                    <v-chip v-if="section.partnersCount" size="x-small" color="#00838F" variant="tonal" class="font-weight-bold">
+                      {{ section.partnersCount }} {{ tLabel('partners', 'Partners') }}
+                    </v-chip>
+                    <v-chip v-if="section.regime === 'company' && section.wap_configured_pct > 0" size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                      {{ section.wap_configured_pct }}% {{ tLabel('configured_wap_short', 'WAP Configured') }}
+                    </v-chip>
+                  </div>
+                  <div class="text-caption text-medium-emphasis">{{ section.subtitle }}</div>
                 </div>
               </div>
 
-              <!-- Total Net Weight -->
-              <div class="text-right">
-                <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('weight', 'Poids Total') }}</div>
-                <div class="font-weight-bold text-subtitle-2 text-teal">
-                  {{ main.formatDisplayNumber(chamber.total_weight) }} <small class="text-caption font-weight-regular">Kg</small>
+              <div class="d-flex align-center ga-4 flex-wrap ml-auto">
+                <div class="text-right">
+                  <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('boxes', 'Boxes') }}</div>
+                  <div class="font-weight-bold text-body-2">{{ main.formatDisplayNumber(section.total_boxes) }}</div>
                 </div>
-              </div>
-
-              <!-- Total Valuation -->
-              <div class="text-right">
-                <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('valuation', 'Valorisation') }}</div>
-                <div class="font-weight-bold text-subtitle-2" style="color: #FF9800;">
-                  {{ main.formatDisplayNumber(chamber.total_valuation) }} <small class="text-caption font-weight-regular">{{ main.currency }}</small>
+                <div class="text-right">
+                  <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('remaining_weight_label', 'Weight') }}</div>
+                  <div class="font-weight-bold text-subtitle-2 text-teal">{{ main.formatDisplayNumber(section.total_weight) }} <small>Kg</small></div>
                 </div>
-              </div>
-
-              <!-- Chamber Stock Share Progress Bar -->
-              <div class="d-flex flex-column align-end justify-center" style="min-width: 90px;">
-                <div class="d-flex align-center ga-1 text-caption font-weight-bold" style="color: #a21ee5;">
-                  <span>{{ hierarchicalSummary.total_weight > 0 ? ((chamber.total_weight / hierarchicalSummary.total_weight) * 100).toFixed(1) : 0 }}%</span>
-                  <span class="text-caption text-medium-emphasis font-weight-regular" style="font-size: 9px !important;">du total</span>
+                <div class="text-right">
+                  <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('valuation', 'Valuation') }}</div>
+                  <div class="font-weight-bold text-subtitle-2" style="color: #FF9800;">{{ main.formatDisplayNumber(section.total_valuation) }} <small>{{ main.currency }}</small></div>
                 </div>
-                <v-progress-linear
-                  :model-value="hierarchicalSummary.total_weight > 0 ? (chamber.total_weight / hierarchicalSummary.total_weight) * 100 : 0"
+                <div v-if="section.sejour_amount > 0" class="text-right">
+                  <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('sejour_amount', 'Séjour') }}</div>
+                  <div class="font-weight-bold text-subtitle-2" style="color: #00838F;">{{ main.formatDisplayNumber(section.sejour_amount) }} <small>{{ main.currency }}</small></div>
+                </div>
+                <v-btn
+                  v-if="section.regime === 'company'"
+                  size="x-small"
+                  variant="tonal"
                   color="#a21ee5"
-                  rounded
-                  height="5"
-                  class="mt-1"
-                  style="width: 80px;"
-                ></v-progress-linear>
-              </div>
-
-              <!-- Quick action to expand all species in chamber -->
-              <v-btn
-                icon
-                size="x-small"
-                variant="tonal"
-                color="#a21ee5"
-                @click="toggleExpandAllSpeciesInChamber(chamber)"
-                :title="tLabel('expand_all_species', 'Déplier/Replier toutes les espèces')"
-              >
-                <v-icon size="14">mdi-unfold-more-horizontal</v-icon>
-              </v-btn>
-            </div>
-          </div>
-
-          <!-- Level 2: Species Table (Inside Chamber) -->
-          <v-expand-transition>
-            <div v-if="expandedChambers[chamber.id]" class="wh-chamber-body border-t pa-2 pa-md-3 bg-surface-variant-subtle">
-              <div v-if="!(chamber.species && chamber.species.length)" class="text-center py-4 text-caption text-medium-emphasis">
-                {{ tLabel('no_species_in_chamber', 'Aucune espèce actuellement stockée dans cette chambre.') }}
-              </div>
-
-              <div v-else class="wh-species-container d-flex flex-column ga-2">
-                <div
-                  v-for="spec in chamber.species"
-                  :key="`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`"
-                  class="wh-species-block border rounded-xl overflow-hidden bg-surface"
+                  rounded="lg"
+                  prepend-icon="mdi-cash-sync"
+                  class="font-weight-bold"
+                  @click="goToWapConfig"
                 >
-                  <!-- Level 2: Species Row / Header -->
+                  {{ tLabel('open_wap_config', 'WAP Config') }}
+                </v-btn>
+                <v-btn
+                  v-else
+                  size="x-small"
+                  variant="tonal"
+                  color="#00838F"
+                  rounded="lg"
+                  prepend-icon="mdi-receipt-text-outline"
+                  class="font-weight-bold"
+                  @click="goToStorageInvoices"
+                >
+                  {{ tLabel('storage_invoices', 'Invoices') }}
+                </v-btn>
+              </div>
+            </div>
+          </v-card>
+
+          <!-- Subgroups (Either flat list for Company Stock or Partner-Grouped blocks for Client/Supplier Stock) -->
+          <div class="d-flex flex-column ga-3">
+            <template v-for="subgroup in section.subgroups" :key="subgroup.key">
+              <!-- Partner Group Summary Header (Multiple chambers per Client/Supplier) -->
+              <v-card
+                v-if="subgroup.partnerHeader"
+                class="wh-partner-group-card rounded-2xl border overflow-hidden"
+                :style="{ borderColor: subgroup.partnerHeader.color + '44' }"
+                elevation="0"
+              >
+                <div
+                  class="wh-partner-group-header pa-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
+                  :style="{ borderLeft: '4px solid ' + subgroup.partnerHeader.color }"
+                  @click="togglePartnerGroupExpand(subgroup.key)"
+                >
+                  <div class="d-flex align-center ga-2.5">
+                    <v-icon size="18">{{ isPartnerGroupExpanded(subgroup.key) ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
+                    <v-avatar size="32" :color="subgroup.partnerHeader.color" variant="tonal" rounded="lg">
+                      <v-icon size="18" :color="subgroup.partnerHeader.color">{{ subgroup.partnerHeader.icon }}</v-icon>
+                    </v-avatar>
+                    <div>
+                      <div class="d-flex align-center ga-2 flex-wrap">
+                        <span class="font-weight-bold text-subtitle-2">
+                          {{ subgroup.partnerHeader.partner_type === 'supplier' ? tLabel('supplier', 'Supplier') : tLabel('client', 'Client') }}:
+                          {{ subgroup.partnerHeader.partner_name }}
+                        </span>
+                        <v-chip size="x-small" :color="subgroup.partnerHeader.color" variant="tonal" class="font-weight-bold">
+                          {{ subgroup.partnerHeader.chambers_count }} {{ tLabel('chambers', 'Chambers') }}
+                        </v-chip>
+                        <v-chip v-if="subgroup.partnerHeader.sejour_chambers_count > 0" size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                          {{ subgroup.partnerHeader.sejour_chambers_count }} {{ tLabel('sejour_active', 'Séjour') }}
+                        </v-chip>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="d-flex align-center ga-4 flex-wrap ml-auto">
+                    <div class="text-right">
+                      <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">{{ tLabel('boxes', 'Boxes') }}</div>
+                      <div class="font-weight-bold text-caption">{{ main.formatDisplayNumber(subgroup.partnerHeader.total_boxes) }}</div>
+                    </div>
+                    <div class="text-right">
+                      <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">{{ tLabel('remaining_weight_label', 'Weight') }}</div>
+                      <div class="font-weight-bold text-body-2 text-teal">{{ main.formatDisplayNumber(subgroup.partnerHeader.total_weight) }} Kg</div>
+                    </div>
+                    <div class="text-right">
+                      <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">{{ tLabel('sejour_amount', 'Séjour') }}</div>
+                      <div class="font-weight-bold text-body-2" style="color: #00838F;">{{ main.formatDisplayNumber(subgroup.partnerHeader.sejour_amount) }} {{ main.currency }}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Partner Chambers inside group -->
+                <v-expand-transition>
+                  <div v-if="isPartnerGroupExpanded(subgroup.key)" class="pa-2 pa-md-3 d-flex flex-column ga-2.5 bg-surface-variant-subtle">
+                    <div
+                      v-for="chamber in subgroup.chambers"
+                      :key="chamber.id"
+                      class="wh-chamber-block border rounded-2xl overflow-hidden bg-surface transition-all"
+                    >
+                      <!-- Chamber Header -->
+                      <div
+                        class="wh-chamber-header pa-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
+                        :class="{ 'wh-chamber-header-expanded': expandedChambers[chamber.id] }"
+                        :style="{ borderLeftColor: getOwnershipMeta(chamber).color }"
+                        @click="toggleChamber(chamber.id)"
+                      >
+                        <div class="d-flex align-center ga-2.5">
+                          <v-btn icon size="x-small" variant="text" class="wh-chamber-chevron" :style="`transform: rotate(${expandedChambers[chamber.id] ? 90 : 0}deg); transition: transform 0.2s ease;`">
+                            <v-icon size="18">mdi-chevron-right</v-icon>
+                          </v-btn>
+                          <div class="wh-chamber-icon-box rounded-lg pa-1.5" :style="{ background: getOwnershipMeta(chamber).color + '18' }">
+                            <v-icon :color="getOwnershipMeta(chamber).color" size="20">{{ getOwnershipMeta(chamber).icon }}</v-icon>
+                          </div>
+                          <div>
+                            <div class="d-flex align-center ga-1.5 flex-wrap">
+                              <span class="font-weight-bold text-subtitle-1 text-high-emphasis">{{ chamber.name }}</span>
+                              <v-chip size="x-small" :color="getOwnershipMeta(chamber).color" variant="tonal" class="font-weight-bold">
+                                {{ getOwnershipMeta(chamber).label }}
+                              </v-chip>
+                              <v-chip v-if="chamber.has_sejour" size="x-small" :color="getSejourBadgeMeta(chamber).color" variant="tonal" class="font-weight-bold">
+                                <v-icon start size="11">mdi-timer-sand</v-icon>
+                                {{ getSejourBadgeMeta(chamber).label }}
+                                <span v-if="getSejourBadgeMeta(chamber).rateText" class="ml-1">({{ getSejourBadgeMeta(chamber).rateText }})</span>
+                              </v-chip>
+                              <v-chip size="x-small" :color="(chamber.target_temperature || -22) < -25 ? '#00695C' : '#1565C0'" variant="flat" class="font-weight-bold text-white">
+                                {{ chamber.target_temperature ? chamber.target_temperature + '°C' : '-22°C' }}
+                              </v-chip>
+                            </div>
+                            <div class="text-caption text-medium-emphasis">
+                              {{ (chamber.species || []).length }} {{ tLabel('species', 'Species') }} • {{ chamber.lots_count || 0 }} {{ tLabel('lots', 'Lots') }}
+                              <span v-if="chamber.avg_stay_days > 0"> • {{ tLabel('avg_days_in_stock', 'Avg Stay') }}: {{ chamber.avg_stay_days }} {{ tLabel('days_short', 'd') }}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="d-flex align-center ga-4 flex-wrap ml-auto pr-2" @click.stop>
+                          <div class="text-right">
+                            <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('boxes', 'Boxes') }}</div>
+                            <div class="font-weight-bold text-body-2">{{ main.formatDisplayNumber(chamber.total_boxes) }}</div>
+                          </div>
+                          <div class="text-right">
+                            <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('weight', 'Weight') }}</div>
+                            <div class="font-weight-bold text-subtitle-2 text-teal">{{ main.formatDisplayNumber(chamber.total_weight) }} <small>Kg</small></div>
+                          </div>
+                          <div v-if="chamber.has_sejour || chamber.sejour_amount > 0" class="text-right">
+                            <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('sejour_amount', 'Séjour') }}</div>
+                            <div class="font-weight-bold text-subtitle-2" style="color: #00838F;">{{ main.formatDisplayNumber(chamber.sejour_amount) }} <small>{{ main.currency }}</small></div>
+                          </div>
+                          <div class="text-right">
+                            <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('valuation', 'Valuation') }}</div>
+                            <div class="font-weight-bold text-subtitle-2" style="color: #FF9800;">{{ main.formatDisplayNumber(chamber.total_valuation) }} <small>{{ main.currency }}</small></div>
+                          </div>
+                          <v-btn icon size="x-small" variant="tonal" :color="getOwnershipMeta(chamber).color" @click="toggleExpandAllSpeciesInChamber(chamber)" :title="tLabel('expand_all_species', 'Expand/Collapse species')">
+                            <v-icon size="14">mdi-unfold-more-horizontal</v-icon>
+                          </v-btn>
+                        </div>
+                      </div>
+
+                      <!-- Species & Lots Inside Chamber -->
+                      <v-expand-transition>
+                        <div v-if="expandedChambers[chamber.id]" class="wh-chamber-body border-t pa-2 pa-md-3 bg-surface-variant-subtle">
+                          <div v-if="!(chamber.species && chamber.species.length)" class="text-center py-4 text-caption text-medium-emphasis">
+                            {{ tLabel('no_species_in_chamber', 'No species in this chamber.') }}
+                          </div>
+                          <div v-else class="wh-species-container d-flex flex-column ga-2">
+                            <div v-for="spec in chamber.species" :key="`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`" class="wh-species-block border rounded-xl overflow-hidden bg-surface">
+                              <div
+                                class="wh-species-header pa-2.5 px-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
+                                :class="{ 'wh-species-header-expanded': expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] }"
+                                @click="toggleSpecies(`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`)"
+                              >
+                                <div class="d-flex align-center ga-2 flex-wrap">
+                                  <v-btn icon size="x-small" variant="text" :style="`transform: rotate(${expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] ? 90 : 0}deg); transition: transform 0.2s ease;`">
+                                    <v-icon size="16">mdi-chevron-right</v-icon>
+                                  </v-btn>
+                                  <v-icon size="18" :color="spec.family_color || '#00897B'">mdi-fish</v-icon>
+                                  <span class="font-weight-bold text-body-2">{{ spec.name }}</span>
+                                  <v-chip v-if="spec.family_name" size="x-small" variant="tonal" :style="`background: ${spec.family_color || '#00897B'}18; color: ${spec.family_color || '#00897B'};`" class="font-weight-medium">
+                                    {{ spec.family_name }}
+                                  </v-chip>
+                                  <v-chip size="x-small" color="#6D4C41" variant="outlined" class="font-weight-bold">
+                                    <v-icon size="11" class="mr-1">mdi-package-variant-closed</v-icon>
+                                    {{ spec.package_name || (spec.package_size ? `${spec.package_size} Kg` : tLabel('bulk', 'Bulk')) }}
+                                  </v-chip>
+                                  <v-chip size="x-small" :color="getWapBadgeMeta(spec).color" variant="tonal" class="font-weight-bold">
+                                    <v-icon start size="11">{{ getWapBadgeMeta(spec).icon }}</v-icon>
+                                    <span v-if="spec.configured_wap !== null && spec.configured_wap !== undefined">
+                                      {{ Number(spec.configured_wap).toFixed(2) }} {{ main.currency }}/Kg •
+                                    </span>
+                                    {{ getWapBadgeMeta(spec).label }}
+                                  </v-chip>
+                                </div>
+
+                                <div class="d-flex align-center ga-3 flex-wrap ml-auto" @click.stop>
+                                  <div class="text-right" style="min-width: 68px;">
+                                    <span class="text-caption text-medium-emphasis mr-1">{{ tLabel('caisses', 'Boxes') }}:</span>
+                                    <span class="font-weight-bold text-body-2">{{ main.formatDisplayNumber(spec.total_boxes) }}</span>
+                                  </div>
+                                  <div class="text-right" style="min-width: 88px;">
+                                    <span class="text-caption text-medium-emphasis mr-1">{{ tLabel('weight', 'Weight') }}:</span>
+                                    <span class="font-weight-bold text-body-2 text-teal">{{ main.formatDisplayNumber(spec.total_weight) }} Kg</span>
+                                  </div>
+                                  <div class="text-right" style="min-width: 85px;">
+                                    <span class="text-caption text-medium-emphasis mr-1">{{ tLabel('wap', 'WAP') }}:</span>
+                                    <span class="font-weight-medium text-body-2">{{ Number(spec.avg_unit_price || 0).toFixed(2) }} {{ main.currency }}/Kg</span>
+                                  </div>
+                                  <div v-if="spec.sejour_amount > 0" class="text-right" style="min-width: 80px;">
+                                    <span class="text-caption text-medium-emphasis mr-1">{{ tLabel('sejour', 'Séjour') }}:</span>
+                                    <span class="font-weight-bold text-body-2" style="color: #00838F;">{{ main.formatDisplayNumber(spec.sejour_amount) }} {{ main.currency }}</span>
+                                  </div>
+                                  <div class="text-right" style="min-width: 90px;">
+                                    <span class="text-caption text-medium-emphasis mr-1">{{ tLabel('valuation', 'Val.') }}:</span>
+                                    <span class="font-weight-bold text-body-2" style="color: #FF9800;">{{ main.formatDisplayNumber(spec.total_valuation) }} {{ main.currency }}</span>
+                                  </div>
+                                  <v-btn size="x-small" variant="tonal" color="#a21ee5" class="text-caption font-weight-medium" @click="toggleSpecies(`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`)">
+                                    {{ expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] ? tLabel('hide_lots', 'Hide Lots') : tLabel('show_lots', 'Lot Details') }}
+                                  </v-btn>
+                                </div>
+                              </div>
+
+                              <v-expand-transition>
+                                <div v-if="expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`]" class="wh-lots-table-wrapper border-t pa-2 bg-surface-variant-subtle">
+                                  <v-table density="compact" class="wh-lots-nested-table rounded-lg border">
+                                    <thead>
+                                      <tr class="wh-lots-table-header">
+                                        <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('reception_tracking_number', 'Tracking No.') }}</th>
+                                        <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('date_entry_and_age', 'Date & FEFO Age') }}</th>
+                                        <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('supplier_boat_origin', 'Supplier / Origin / Vessel') }}</th>
+                                        <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('boxes', 'Boxes') }}</th>
+                                        <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('remaining_weight_label', 'Remaining (Kg)') }}</th>
+                                        <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('configured_wap_label', 'WAP & Rule') }}</th>
+                                        <th v-if="chamber.has_sejour" class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('sejour_amount', 'Séjour') }}</th>
+                                        <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('valuation', 'Valuation') }}</th>
+                                        <th class="text-center font-weight-bold text-caption text-uppercase" style="width: 144px; min-width: 144px;">{{ tLabel('actions', 'Actions') }}</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      <tr v-for="lot in spec.lots" :key="lot.id" class="wh-lot-row hover-bg">
+                                        <td>
+                                          <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">{{ lot.reception_tracking_number }}</v-chip>
+                                        </td>
+                                        <td>
+                                          <div class="d-flex align-center ga-1.5 flex-wrap">
+                                            <span class="text-caption font-weight-medium">{{ main.formateDate(lot.date) }}</span>
+                                            <v-chip size="x-small" :color="getAgeCategoryColor(lot.age_category)" variant="flat" class="font-weight-bold text-white px-1.5">
+                                              {{ lot.storage_age_days }}{{ tLabel('days_short', 'd') }} • {{ getAgeCategoryLabel(lot.age_category) }}
+                                            </v-chip>
+                                          </div>
+                                        </td>
+                                        <td>
+                                          <div class="text-caption">
+                                            <div class="font-weight-medium text-truncate" style="max-width: 220px;">{{ lot.supplier_name || '-' }}</div>
+                                            <div class="text-medium-emphasis text-truncate" style="font-size: 11px !important; max-width: 220px;">
+                                              {{ [lot.origin_name, lot.fishery_name].filter(x => x && x !== '-').join(' • ') || '-' }}
+                                            </div>
+                                          </div>
+                                        </td>
+                                        <td class="text-right font-weight-bold text-body-2">{{ main.formatDisplayNumber(lot.package_count) }}</td>
+                                        <td class="text-right font-weight-bold text-body-2 text-teal">{{ main.formatDisplayNumber(lot.remaining_weight) }} <small>Kg</small></td>
+                                        <td class="text-right">
+                                          <div class="d-flex flex-column align-end ga-0.5">
+                                            <span class="text-caption font-weight-bold">
+                                              {{ Number(lot.configured_wap ?? lot.unit_price ?? 0).toFixed(2) }} {{ main.currency }}/Kg
+                                            </span>
+                                            <v-chip size="x-small" :color="getWapBadgeMeta(lot).color" variant="tonal" class="font-weight-bold">
+                                              <v-icon start size="10">{{ getWapBadgeMeta(lot).icon }}</v-icon>
+                                              {{ getWapBadgeMeta(lot).label }}
+                                            </v-chip>
+                                          </div>
+                                        </td>
+                                        <td v-if="chamber.has_sejour" class="text-right">
+                                          <div class="font-weight-bold text-caption" style="color: #00838F;">
+                                            {{ main.formatDisplayNumber(lot.sejour_amount || 0) }} {{ main.currency }}
+                                          </div>
+                                          <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">
+                                            {{ lot.sejour_days || 0 }} {{ tLabel('days_short', 'd') }}
+                                          </div>
+                                        </td>
+                                        <td class="text-right font-weight-bold text-body-2" style="color: #FF9800;">
+                                          {{ main.formatDisplayNumber(lot.total_price) }} {{ main.currency }}
+                                        </td>
+                                        <td class="text-center" style="width: 144px; min-width: 144px;">
+                                          <div class="d-flex align-center justify-center ga-1.5">
+                                            <v-btn icon size="x-small" variant="tonal" color="#1E88E5" :title="tLabel('view_details', 'View Details')" @click="openLotTraceabilityDrawer(lot.reception_tracking_number)">
+                                              <v-icon size="14">mdi-eye-outline</v-icon>
+                                            </v-btn>
+                                            <v-btn icon size="x-small" variant="tonal" color="#a21ee5" :title="tLabel('transfer_to_chamber', 'Transfer Chamber')" @click="openQuickTransfer(lot, chamber, spec)">
+                                              <v-icon size="14">mdi-swap-horizontal</v-icon>
+                                            </v-btn>
+                                            <FileContextMenu :sections="getLotActionSections(lot, chamber, spec)" location="bottom end" btn-color="blue-grey" btn-variant="tonal" btn-size="x-small" icon-size="14" />
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    </tbody>
+                                  </v-table>
+                                </div>
+                              </v-expand-transition>
+                            </div>
+                          </div>
+                        </div>
+                      </v-expand-transition>
+                    </div>
+                  </div>
+                </v-expand-transition>
+              </v-card>
+
+              <!-- Flat Chambers List (Company Stock or Ungrouped Third-Party) -->
+              <template v-else>
+                <div
+                  v-for="chamber in subgroup.chambers"
+                  :key="chamber.id"
+                  class="wh-chamber-block border rounded-2xl overflow-hidden bg-surface transition-all"
+                >
+                  <!-- Chamber Header Bar -->
                   <div
-                    class="wh-species-header pa-2.5 px-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
-                    :class="{ 'wh-species-header-expanded': expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] }"
-                    @click="toggleSpecies(`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`)"
+                    class="wh-chamber-header pa-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
+                    :class="{ 'wh-chamber-header-expanded': expandedChambers[chamber.id] }"
+                    :style="{ borderLeftColor: getOwnershipMeta(chamber).color }"
+                    @click="toggleChamber(chamber.id)"
                   >
-                    <!-- Left: Species Name, Family, Caisse Conditioning -->
-                    <div class="d-flex align-center ga-2">
+                    <div class="d-flex align-center ga-2.5">
                       <v-btn
                         icon
                         size="x-small"
                         variant="text"
-                        :style="`transform: rotate(${expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] ? 90 : 0}deg); transition: transform 0.2s ease;`"
+                        class="wh-chamber-chevron"
+                        :style="`transform: rotate(${expandedChambers[chamber.id] ? 90 : 0}deg); transition: transform 0.2s ease;`"
                       >
-                        <v-icon size="16">mdi-chevron-right</v-icon>
+                        <v-icon size="18">mdi-chevron-right</v-icon>
                       </v-btn>
 
-                      <v-icon size="18" :color="spec.family_color || '#00897B'">mdi-fish</v-icon>
+                      <div class="wh-chamber-icon-box rounded-lg pa-1.5" :style="{ background: getOwnershipMeta(chamber).color + '18' }">
+                        <v-icon :color="getOwnershipMeta(chamber).color" size="20">{{ getOwnershipMeta(chamber).icon }}</v-icon>
+                      </div>
 
-                      <span class="font-weight-bold text-body-2">{{ spec.name }}</span>
-
-                      <v-chip
-                        v-if="spec.family_name"
-                        size="x-small"
-                        variant="tonal"
-                        :style="`background: ${spec.family_color || '#00897B'}18; color: ${spec.family_color || '#00897B'};`"
-                        class="font-weight-medium"
-                      >
-                        {{ spec.family_name }}
-                      </v-chip>
-
-                      <!-- Packaging Conditioning Badge (e.g. 20.00 Kg, 24.00 Kg) -->
-                      <v-chip size="x-small" color="#6D4C41" variant="outlined" class="font-weight-bold">
-                        <v-icon size="11" class="mr-1">mdi-package-variant-closed</v-icon>
-                        {{ spec.package_name || (spec.package_size ? `${spec.package_size} Kg` : 'Vrac') }}
-                      </v-chip>
-
-                      <v-chip size="x-small" color="grey" variant="tonal" class="font-weight-medium">
-                        {{ spec.lots_count }} {{ tLabel('lots', 'BRs') }}
-                      </v-chip>
+                      <div>
+                        <div class="d-flex align-center ga-2 flex-wrap">
+                          <span class="font-weight-bold text-subtitle-1 text-high-emphasis">{{ chamber.name }}</span>
+                          <v-chip size="x-small" :color="getOwnershipMeta(chamber).color" variant="tonal" class="font-weight-bold">
+                            {{ getOwnershipMeta(chamber).label }}
+                          </v-chip>
+                          <v-chip v-if="chamber.has_sejour" size="x-small" :color="getSejourBadgeMeta(chamber).color" variant="tonal" class="font-weight-bold">
+                            <v-icon start size="11">mdi-timer-sand</v-icon>
+                            {{ getSejourBadgeMeta(chamber).label }}
+                            <span v-if="getSejourBadgeMeta(chamber).rateText" class="ml-1">({{ getSejourBadgeMeta(chamber).rateText }})</span>
+                          </v-chip>
+                          <v-chip v-if="isCompanyChamber(chamber) && chamber.wap_configured_pct > 0" size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                            {{ chamber.wap_configured_pct }}% {{ tLabel('wap', 'WAP') }}
+                          </v-chip>
+                          <v-chip v-if="chamber.num_chambre" size="x-small" color="#a21ee5" variant="outlined" class="font-weight-bold">
+                            {{ chamber.num_chambre }}
+                          </v-chip>
+                          <v-chip size="x-small" :color="(chamber.target_temperature || -22) < -25 ? '#00695C' : '#1565C0'" variant="flat" class="font-weight-bold text-white">
+                            {{ chamber.target_temperature ? chamber.target_temperature + '°C' : '-22°C' }}
+                          </v-chip>
+                        </div>
+                        <div class="text-caption text-medium-emphasis">
+                          {{ (chamber.species || []).length }} {{ tLabel('species', 'Species') }} • {{ chamber.lots_count || 0 }} {{ tLabel('lots', 'Lots') }}
+                          <span v-if="chamber.avg_stay_days > 0"> • {{ tLabel('avg_days_in_stock', 'Avg Stay') }}: {{ chamber.avg_stay_days }} {{ tLabel('days_short', 'd') }}</span>
+                        </div>
+                      </div>
                     </div>
 
-                    <!-- Right: Species Stats (Boxes, Weight, Avg Price, Valuation, Chamber %) -->
-                    <div class="d-flex align-center ga-3 flex-wrap ml-auto" @click.stop>
-                      <!-- Boxes -->
-                      <div class="text-right" style="min-width: 70px;">
-                        <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">Caisses:</span>
-                        <span class="font-weight-bold text-body-2">{{ main.formatDisplayNumber(spec.total_boxes) }}</span>
+                    <!-- Center/Right: Aggregated Metrics -->
+                    <div class="d-flex align-center ga-4 flex-wrap ml-auto pr-2" @click.stop>
+                      <div class="text-right">
+                        <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('boxes', 'Boxes') }}</div>
+                        <div class="font-weight-bold text-body-2 text-medium-emphasis">
+                          {{ main.formatDisplayNumber(chamber.total_boxes) }}
+                        </div>
                       </div>
 
-                      <!-- Net Weight -->
-                      <div class="text-right" style="min-width: 90px;">
-                        <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">Poids:</span>
-                        <span class="font-weight-bold text-body-2 text-teal">{{ main.formatDisplayNumber(spec.total_weight) }} Kg</span>
+                      <div class="text-right">
+                        <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('weight', 'Weight') }}</div>
+                        <div class="font-weight-bold text-subtitle-2 text-teal">
+                          {{ main.formatDisplayNumber(chamber.total_weight) }} <small class="text-caption font-weight-regular">Kg</small>
+                        </div>
                       </div>
 
-                      <!-- Avg Unit Price (PMP) -->
-                      <div class="text-right" style="min-width: 80px;">
-                        <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">PMP:</span>
-                        <span class="font-weight-medium text-body-2">{{ Number(spec.avg_unit_price).toFixed(2) }} {{ main.currency }}/Kg</span>
+                      <div v-if="chamber.has_sejour || chamber.sejour_amount > 0" class="text-right">
+                        <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('sejour_amount', 'Séjour') }}</div>
+                        <div class="font-weight-bold text-subtitle-2" style="color: #00838F;">
+                          {{ main.formatDisplayNumber(chamber.sejour_amount) }} <small class="text-caption font-weight-regular">{{ main.currency }}</small>
+                        </div>
                       </div>
 
-                      <!-- Total Valuation -->
-                      <div class="text-right" style="min-width: 90px;">
-                        <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">Val.:</span>
-                        <span class="font-weight-bold text-body-2" style="color: #FF9800;">{{ main.formatDisplayNumber(spec.total_valuation) }} {{ main.currency }}</span>
+                      <div class="text-right">
+                        <div class="text-caption text-medium-emphasis text-uppercase" style="font-size: 10px !important;">{{ tLabel('valuation', 'Valuation') }}</div>
+                        <div class="font-weight-bold text-subtitle-2" style="color: #FF9800;">
+                          {{ main.formatDisplayNumber(chamber.total_valuation) }} <small class="text-caption font-weight-regular">{{ main.currency }}</small>
+                        </div>
                       </div>
 
-                      <!-- Percentage of Chamber -->
-                      <div class="d-flex align-center ga-1" style="min-width: 75px;">
-                        <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">
-                          {{ spec.chamber_percentage }}%
-                        </v-chip>
+                      <!-- Chamber Stock Share Progress Bar -->
+                      <div class="d-flex flex-column align-end justify-center" style="min-width: 90px;">
+                        <div class="d-flex align-center ga-1 text-caption font-weight-bold" :style="{ color: getOwnershipMeta(chamber).color }">
+                          <span>{{ hierarchicalSummary.total_weight > 0 ? ((chamber.total_weight / hierarchicalSummary.total_weight) * 100).toFixed(1) : 0 }}%</span>
+                          <span class="text-caption text-medium-emphasis font-weight-regular" style="font-size: 9px !important;">{{ tLabel('of_total_short', 'of total') }}</span>
+                        </div>
+                        <v-progress-linear
+                          :model-value="hierarchicalSummary.total_weight > 0 ? (chamber.total_weight / hierarchicalSummary.total_weight) * 100 : 0"
+                          :color="getOwnershipMeta(chamber).color"
+                          rounded
+                          height="5"
+                          class="mt-1"
+                          style="width: 80px;"
+                        ></v-progress-linear>
                       </div>
 
-                      <!-- Toggle Details Button -->
                       <v-btn
+                        icon
                         size="x-small"
                         variant="tonal"
-                        color="#a21ee5"
-                        class="text-caption font-weight-medium"
-                        @click="toggleSpecies(`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`)"
+                        :color="getOwnershipMeta(chamber).color"
+                        @click="toggleExpandAllSpeciesInChamber(chamber)"
+                        :title="tLabel('expand_all_species', 'Expand/Collapse all species')"
                       >
-                        {{ expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] ? tLabel('hide_lots', 'Masquer BRs') : tLabel('show_lots', 'Détails BRs') }}
+                        <v-icon size="14">mdi-unfold-more-horizontal</v-icon>
                       </v-btn>
                     </div>
                   </div>
 
-                  <!-- Level 3: Traceability Lots / Reception Vouchers (BR) Table -->
+                  <!-- Level 2: Species Table (Inside Chamber) -->
                   <v-expand-transition>
-                    <div
-                      v-if="expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`]"
-                      class="wh-lots-table-wrapper border-t pa-2 bg-surface-variant-subtle"
-                    >
-                      <v-table density="compact" class="wh-lots-nested-table rounded-lg border">
-                        <thead>
-                          <tr class="wh-lots-table-header">
-                            <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('reception_tracking_number', 'N° Suivi Réception (BR)') }}</th>
-                            <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('date_entry_and_age', 'Date Réception & Âge Stockage (FEFO)') }}</th>
-                            <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('supplier_boat_origin', 'Fournisseur / Origine / Bateau') }}</th>
-                            <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('boxes', 'Caisses') }}</th>
-                            <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('remaining_weight_label', 'Poids Restant (Kg)') }}</th>
-                            <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('unit_price', 'Prix Unit.') }}</th>
-                            <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('valuation', 'Valorisation') }}</th>
-                            <th class="text-center font-weight-bold text-caption text-uppercase" style="width: 144px; min-width: 144px;">{{ tLabel('actions', 'Actions') }}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr
-                            v-for="lot in spec.lots"
-                            :key="lot.id"
-                            class="wh-lot-row hover-bg"
+                    <div v-if="expandedChambers[chamber.id]" class="wh-chamber-body border-t pa-2 pa-md-3 bg-surface-variant-subtle">
+                      <div v-if="!(chamber.species && chamber.species.length)" class="text-center py-4 text-caption text-medium-emphasis">
+                        {{ tLabel('no_species_in_chamber', 'No species currently stored in this chamber.') }}
+                      </div>
+
+                      <div v-else class="wh-species-container d-flex flex-column ga-2">
+                        <div
+                          v-for="spec in chamber.species"
+                          :key="`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`"
+                          class="wh-species-block border rounded-xl overflow-hidden bg-surface"
+                        >
+                          <!-- Level 2: Species Row / Header -->
+                          <div
+                            class="wh-species-header pa-2.5 px-3 d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
+                            :class="{ 'wh-species-header-expanded': expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] }"
+                            @click="toggleSpecies(`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`)"
                           >
-                            <!-- N° Suivi Réception -->
-                            <td>
-                              <div class="d-flex align-center ga-1.5">
-                                <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">
-                                  {{ lot.reception_tracking_number }}
+                            <div class="d-flex align-center ga-2 flex-wrap">
+                              <v-btn
+                                icon
+                                size="x-small"
+                                variant="text"
+                                :style="`transform: rotate(${expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] ? 90 : 0}deg); transition: transform 0.2s ease;`"
+                              >
+                                <v-icon size="16">mdi-chevron-right</v-icon>
+                              </v-btn>
+
+                              <v-icon size="18" :color="spec.family_color || '#00897B'">mdi-fish</v-icon>
+
+                              <span class="font-weight-bold text-body-2">{{ spec.name }}</span>
+
+                              <v-chip
+                                v-if="spec.family_name"
+                                size="x-small"
+                                variant="tonal"
+                                :style="`background: ${spec.family_color || '#00897B'}18; color: ${spec.family_color || '#00897B'};`"
+                                class="font-weight-medium"
+                              >
+                                {{ spec.family_name }}
+                              </v-chip>
+
+                              <v-chip size="x-small" color="#6D4C41" variant="outlined" class="font-weight-bold">
+                                <v-icon size="11" class="mr-1">mdi-package-variant-closed</v-icon>
+                                {{ spec.package_name || (spec.package_size ? `${spec.package_size} Kg` : tLabel('bulk', 'Bulk')) }}
+                              </v-chip>
+
+                              <!-- Configured WAP & Rule Source Pill -->
+                              <v-chip size="x-small" :color="getWapBadgeMeta(spec).color" variant="tonal" class="font-weight-bold">
+                                <v-icon start size="11">{{ getWapBadgeMeta(spec).icon }}</v-icon>
+                                <span v-if="spec.configured_wap !== null && spec.configured_wap !== undefined">
+                                  {{ Number(spec.configured_wap).toFixed(2) }} {{ main.currency }}/Kg •
+                                </span>
+                                {{ getWapBadgeMeta(spec).label }}
+                                <span v-if="getWapBadgeMeta(spec).scopeLabel" class="ml-1 opacity-75">({{ getWapBadgeMeta(spec).scopeLabel }})</span>
+                              </v-chip>
+
+                              <v-chip size="x-small" color="grey" variant="tonal" class="font-weight-medium">
+                                {{ spec.lots_count }} {{ tLabel('lots', 'Lots') }}
+                              </v-chip>
+                            </div>
+
+                            <div class="d-flex align-center ga-3 flex-wrap ml-auto" @click.stop>
+                              <div class="text-right" style="min-width: 70px;">
+                                <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">{{ tLabel('caisses', 'Boxes') }}:</span>
+                                <span class="font-weight-bold text-body-2">{{ main.formatDisplayNumber(spec.total_boxes) }}</span>
+                              </div>
+
+                              <div class="text-right" style="min-width: 90px;">
+                                <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">{{ tLabel('weight', 'Weight') }}:</span>
+                                <span class="font-weight-bold text-body-2 text-teal">{{ main.formatDisplayNumber(spec.total_weight) }} Kg</span>
+                              </div>
+
+                              <div class="text-right" style="min-width: 85px;">
+                                <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">{{ tLabel('wap', 'WAP') }}:</span>
+                                <span class="font-weight-medium text-body-2">{{ Number(spec.avg_unit_price || 0).toFixed(2) }} {{ main.currency }}/Kg</span>
+                              </div>
+
+                              <div v-if="spec.sejour_amount > 0" class="text-right" style="min-width: 80px;">
+                                <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">{{ tLabel('sejour', 'Séjour') }}:</span>
+                                <span class="font-weight-bold text-body-2" style="color: #00838F;">{{ main.formatDisplayNumber(spec.sejour_amount) }} {{ main.currency }}</span>
+                              </div>
+
+                              <div class="text-right" style="min-width: 90px;">
+                                <span class="text-caption text-medium-emphasis mr-1 font-weight-regular">{{ tLabel('valuation', 'Val.') }}:</span>
+                                <span class="font-weight-bold text-body-2" style="color: #FF9800;">{{ main.formatDisplayNumber(spec.total_valuation) }} {{ main.currency }}</span>
+                              </div>
+
+                              <div class="d-flex align-center ga-1" style="min-width: 70px;">
+                                <v-chip size="x-small" :color="getOwnershipMeta(chamber).color" variant="tonal" class="font-weight-bold">
+                                  {{ spec.chamber_percentage }}%
                                 </v-chip>
                               </div>
-                            </td>
 
-                            <!-- Date Réception & Âge Stockage (FEFO) -->
-                            <td>
-                              <div class="d-flex align-center ga-2">
-                                <span class="text-caption font-weight-medium">{{ lot.date }}</span>
-                                <v-chip
-                                  size="x-small"
-                                  :color="getAgeCategoryColor(lot.age_category)"
-                                  variant="flat"
-                                  class="font-weight-bold text-white px-1.5"
-                                >
-                                  {{ lot.storage_age_days }}j • {{ getAgeCategoryLabel(lot.age_category) }}
-                                </v-chip>
-                              </div>
-                            </td>
+                              <v-btn
+                                size="x-small"
+                                variant="tonal"
+                                color="#a21ee5"
+                                class="text-caption font-weight-medium"
+                                @click="toggleSpecies(`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`)"
+                              >
+                                {{ expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`] ? tLabel('hide_lots', 'Hide Lots') : tLabel('show_lots', 'Lot Details') }}
+                              </v-btn>
+                            </div>
+                          </div>
 
-                            <!-- Fournisseur / Bateau / Origine -->
-                            <td>
-                              <div class="text-caption">
-                                <div class="font-weight-medium text-truncate" style="max-width: 250px;">
-                                  {{ lot.supplier_name || '-' }}
-                                </div>
-                                <div class="text-medium-emphasis text-truncate" style="font-size: 11px !important; max-width: 250px;">
-                                  {{ [lot.origin_name, lot.fishery_name].filter(x => x && x !== '-').join(' • ') || '-' }}
-                                </div>
-                              </div>
-                            </td>
-
-                            <!-- Caisses -->
-                            <td class="text-right font-weight-bold text-body-2">
-                              {{ main.formatDisplayNumber(lot.package_count) }}
-                            </td>
-
-                            <!-- Poids Restant -->
-                            <td class="text-right font-weight-bold text-body-2 text-teal">
-                              {{ main.formatDisplayNumber(lot.remaining_weight) }} <small class="text-caption">Kg</small>
-                            </td>
-
-                            <!-- Prix Unitaire -->
-                            <td class="text-right text-caption font-weight-medium">
-                              {{ Number(lot.unit_price).toFixed(2) }} {{ main.currency }}
-                            </td>
-
-                            <!-- Valorisation -->
-                            <td class="text-right font-weight-bold text-body-2" style="color: #FF9800;">
-                              {{ main.formatDisplayNumber(lot.total_price) }} {{ main.currency }}
-                            </td>
-
-                            <!-- Actions: 3 buttons with FileContextMenu, 144px width per user rule & images -->
-                            <td class="text-center" style="width: 144px; min-width: 144px;">
-                              <div class="d-flex align-center justify-center ga-1.5">
-                                <!-- Quick View Icon Button -->
-                                <v-btn
-                                  icon
-                                  size="x-small"
-                                  variant="tonal"
-                                  color="#1E88E5"
-                                  :title="tLabel('view_details', 'Consulter')"
-                                  @click="openLotTraceabilityDrawer(lot.reception_tracking_number)"
-                                >
-                                  <v-icon size="14">mdi-eye-outline</v-icon>
-                                </v-btn>
-
-                                <!-- In-Page Quick Inter-Chamber Transfer Button -->
-                                <v-btn
-                                  icon
-                                  size="x-small"
-                                  variant="tonal"
-                                  color="#a21ee5"
-                                  :title="tLabel('transfer_to_chamber', 'Transférer Chambre')"
-                                  @click="openQuickTransfer(lot, chamber, spec)"
-                                >
-                                  <v-icon size="14">mdi-swap-horizontal</v-icon>
-                                </v-btn>
-
-                                <!-- File Context Menu with 2 cards layout -->
-                                <FileContextMenu
-                                  :sections="getLotActionSections(lot, chamber, spec)"
-                                  location="bottom end"
-                                  btn-color="blue-grey"
-                                  btn-variant="tonal"
-                                  btn-size="x-small"
-                                  icon-size="14"
-                                />
-                              </div>
-                            </td>
-                          </tr>
-                        </tbody>
-                      </v-table>
+                          <!-- Level 3: Lots Table -->
+                          <v-expand-transition>
+                            <div
+                              v-if="expandedSpecies[`${chamber.id}_${spec.stockable_id}_${spec.package_type_id || 0}`]"
+                              class="wh-lots-table-wrapper border-t pa-2 bg-surface-variant-subtle"
+                            >
+                              <v-table density="compact" class="wh-lots-nested-table rounded-lg border">
+                                <thead>
+                                  <tr class="wh-lots-table-header">
+                                    <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('reception_tracking_number', 'Tracking No.') }}</th>
+                                    <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('date_entry_and_age', 'Date & FEFO Age') }}</th>
+                                    <th class="text-left font-weight-bold text-caption text-uppercase">{{ tLabel('supplier_boat_origin', 'Supplier / Origin / Vessel') }}</th>
+                                    <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('boxes', 'Boxes') }}</th>
+                                    <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('remaining_weight_label', 'Remaining (Kg)') }}</th>
+                                    <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('configured_wap_label', 'WAP & Rule') }}</th>
+                                    <th v-if="chamber.has_sejour" class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('sejour_amount', 'Séjour') }}</th>
+                                    <th class="text-right font-weight-bold text-caption text-uppercase">{{ tLabel('valuation', 'Valuation') }}</th>
+                                    <th class="text-center font-weight-bold text-caption text-uppercase" style="width: 144px; min-width: 144px;">{{ tLabel('actions', 'Actions') }}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  <tr v-for="lot in spec.lots" :key="lot.id" class="wh-lot-row hover-bg">
+                                    <td>
+                                      <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">
+                                        {{ lot.reception_tracking_number }}
+                                      </v-chip>
+                                    </td>
+                                    <td>
+                                      <div class="d-flex align-center ga-2 flex-wrap">
+                                        <span class="text-caption font-weight-medium">{{ main.formateDate(lot.date) }}</span>
+                                        <v-chip
+                                          size="x-small"
+                                          :color="getAgeCategoryColor(lot.age_category)"
+                                          variant="flat"
+                                          class="font-weight-bold text-white px-1.5"
+                                        >
+                                          {{ lot.storage_age_days }}{{ tLabel('days_short', 'd') }} • {{ getAgeCategoryLabel(lot.age_category) }}
+                                        </v-chip>
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <div class="text-caption">
+                                        <div class="font-weight-medium text-truncate" style="max-width: 240px;">{{ lot.supplier_name || '-' }}</div>
+                                        <div class="text-medium-emphasis text-truncate" style="font-size: 11px !important; max-width: 240px;">
+                                          {{ [lot.origin_name, lot.fishery_name].filter(x => x && x !== '-').join(' • ') || '-' }}
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td class="text-right font-weight-bold text-body-2">{{ main.formatDisplayNumber(lot.package_count) }}</td>
+                                    <td class="text-right font-weight-bold text-body-2 text-teal">{{ main.formatDisplayNumber(lot.remaining_weight) }} <small class="text-caption">Kg</small></td>
+                                    <td class="text-right">
+                                      <div class="d-flex flex-column align-end ga-0.5">
+                                        <span class="text-caption font-weight-bold">
+                                          {{ Number(lot.configured_wap ?? lot.unit_price ?? 0).toFixed(2) }} {{ main.currency }}/Kg
+                                        </span>
+                                        <v-chip size="x-small" :color="getWapBadgeMeta(lot).color" variant="tonal" class="font-weight-bold">
+                                          <v-icon start size="10">{{ getWapBadgeMeta(lot).icon }}</v-icon>
+                                          {{ getWapBadgeMeta(lot).label }}
+                                        </v-chip>
+                                      </div>
+                                    </td>
+                                    <td v-if="chamber.has_sejour" class="text-right">
+                                      <div class="font-weight-bold text-caption" style="color: #00838F;">
+                                        {{ main.formatDisplayNumber(lot.sejour_amount || 0) }} {{ main.currency }}
+                                      </div>
+                                      <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">
+                                        {{ lot.sejour_days || 0 }} {{ tLabel('days_short', 'd') }}
+                                      </div>
+                                    </td>
+                                    <td class="text-right font-weight-bold text-body-2" style="color: #FF9800;">
+                                      {{ main.formatDisplayNumber(lot.total_price) }} {{ main.currency }}
+                                    </td>
+                                    <td class="text-center" style="width: 144px; min-width: 144px;">
+                                      <div class="d-flex align-center justify-center ga-1.5">
+                                        <v-btn icon size="x-small" variant="tonal" color="#1E88E5" :title="tLabel('view_details', 'View Details')" @click="openLotTraceabilityDrawer(lot.reception_tracking_number)">
+                                          <v-icon size="14">mdi-eye-outline</v-icon>
+                                        </v-btn>
+                                        <v-btn icon size="x-small" variant="tonal" color="#a21ee5" :title="tLabel('transfer_to_chamber', 'Transfer Chamber')" @click="openQuickTransfer(lot, chamber, spec)">
+                                          <v-icon size="14">mdi-swap-horizontal</v-icon>
+                                        </v-btn>
+                                        <FileContextMenu :sections="getLotActionSections(lot, chamber, spec)" location="bottom end" btn-color="blue-grey" btn-variant="tonal" btn-size="x-small" icon-size="14" />
+                                      </div>
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </v-table>
+                            </div>
+                          </v-expand-transition>
+                        </div>
+                      </div>
                     </div>
                   </v-expand-transition>
                 </div>
-              </div>
-            </div>
-          </v-expand-transition>
+              </template>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -1247,7 +1728,7 @@
                 <v-icon color="#a21ee5" size="22">mdi-swap-horizontal</v-icon>
               </div>
               <div>
-                <div class="font-weight-bold text-subtitle-1">{{ tLabel('quick_transfer_title', 'Transfert Inter-Chambres Rapide') }}</div>
+                <div class="font-weight-bold text-subtitle-1">{{ tLabel('quick_transfer_title', 'Quick Inter-Chamber Transfer') }}</div>
                 <div class="text-caption text-medium-emphasis">{{ quickTransferForm.species_name }} • {{ quickTransferForm.tracking_number }}</div>
               </div>
             </div>
@@ -1258,33 +1739,42 @@
 
           <v-card-text class="pa-4 pt-2">
             <v-alert density="compact" color="#a21ee5" variant="tonal" rounded="lg" class="mb-3 text-caption">
-              <strong>Source:</strong> {{ quickTransferForm.from_warehouse_name }} • 
-              <strong>Disponible:</strong> {{ main.formatDisplayNumber(quickTransferForm.max_weight) }} Kg ({{ main.formatDisplayNumber(quickTransferForm.max_boxes) }} caisses)
+              <strong>{{ tLabel('source', 'Source') }}:</strong> {{ quickTransferForm.from_warehouse_name }} •
+              <strong>{{ tLabel('available', 'Available') }}:</strong> {{ main.formatDisplayNumber(quickTransferForm.max_weight) }} Kg ({{ main.formatDisplayNumber(quickTransferForm.max_boxes) }} {{ tLabel('caisses', 'boxes') }})
             </v-alert>
 
             <v-row dense>
-              <!-- Destination Chamber Selector -->
               <v-col cols="12">
-                <v-select
+                <v-autocomplete
                   v-model="quickTransferForm.to_warehouse_id"
                   :items="(allWarehouses || []).filter(w => w.id !== quickTransferForm.from_warehouse_id)"
                   item-title="name"
                   item-value="id"
-                  :label="tLabel('destination_chamber', 'Chambre de Destination')"
+                  :label="tLabel('destination_chamber', 'Destination Chamber')"
                   density="compact"
                   variant="outlined"
                   rounded="lg"
                   color="#a21ee5"
                   prepend-inner-icon="mdi-snowflake"
-                ></v-select>
+                  clearable
+                >
+                  <template #item="{ props: itemProps, item }">
+                    <v-list-item v-bind="itemProps" rounded="lg">
+                      <template #append>
+                        <v-chip size="x-small" :color="getOwnershipMeta(item.raw).color" variant="tonal" class="font-weight-bold">
+                          {{ getOwnershipMeta(item.raw).shortLabel }}
+                        </v-chip>
+                      </template>
+                    </v-list-item>
+                  </template>
+                </v-autocomplete>
               </v-col>
 
-              <!-- Transfer Date -->
               <v-col cols="12" sm="6">
                 <v-text-field
                   v-model="quickTransferForm.date"
                   type="date"
-                  :label="tLabel('date', 'Date Transfert')"
+                  :label="tLabel('date', 'Transfer Date')"
                   density="compact"
                   variant="outlined"
                   rounded="lg"
@@ -1292,12 +1782,11 @@
                 ></v-text-field>
               </v-col>
 
-              <!-- Boxes to Move -->
               <v-col cols="12" sm="6">
                 <v-text-field
                   v-model.number="quickTransferForm.nbr_box"
                   type="number"
-                  :label="tLabel('boxes_to_transfer', 'Caisses à Déplacer')"
+                  :label="tLabel('boxes_to_transfer', 'Boxes to Transfer')"
                   density="compact"
                   variant="outlined"
                   rounded="lg"
@@ -1307,13 +1796,12 @@
                 ></v-text-field>
               </v-col>
 
-              <!-- Net Weight to Move -->
               <v-col cols="12">
                 <v-text-field
                   v-model.number="quickTransferForm.weight"
                   type="number"
                   step="0.01"
-                  :label="tLabel('weight_to_transfer', 'Poids Net à Déplacer (Kg)')"
+                  :label="tLabel('weight_to_transfer', 'Net Weight to Transfer (Kg)')"
                   density="compact"
                   variant="outlined"
                   rounded="lg"
@@ -1326,13 +1814,8 @@
           </v-card-text>
 
           <v-card-actions class="pa-4 pt-0 d-flex justify-end ga-2">
-            <v-btn
-              variant="tonal"
-              color="grey"
-              rounded="lg"
-              @click="quickTransferDialog = false"
-            >
-              {{ tLabel('cancel', 'Annuler') }}
+            <v-btn variant="tonal" color="grey" rounded="lg" @click="quickTransferDialog = false">
+              {{ tLabel('cancel', 'Cancel') }}
             </v-btn>
             <v-btn
               variant="flat"
@@ -1343,7 +1826,7 @@
               :loading="quickTransferForm.loading"
               @click="submitQuickTransfer"
             >
-              {{ tLabel('confirm_transfer', 'Exécuter le Transfert') }}
+              {{ tLabel('confirm_transfer', 'Confirm Transfer') }}
             </v-btn>
           </v-card-actions>
         </v-card>
@@ -2099,17 +2582,28 @@
                         </div>
                       </template>
 
-                      <!-- 2. Lot Number & Articles Subtitle (Spacious Vertical Separation) -->
+                      <!-- 2. Lot Number & Ownership / Articles Subtitle -->
                       <template v-else-if="h.key === 'lot_number'">
                         <div class="wh-tracking-identity-cell d-flex flex-column py-1">
-                          <div
-                            class="wh-lot-id-badge cursor-pointer"
-                            @click.stop="copyTrackingNumber(lot.lot_number)"
-                            :title="tLabel('click_to_copy', 'Cliquer pour copier le N° de suivi')"
-                          >
-                            <v-icon size="14" color="#a21ee5" class="wh-lot-barcode-icon mr-1.5">mdi-barcode</v-icon>
-                            <span class="wh-lot-number">#{{ lot.lot_number }}</span>
-                            <v-icon size="13" color="#a21ee5" class="wh-copy-icon ml-1.5">mdi-content-copy</v-icon>
+                          <div class="d-flex align-center ga-1.5 flex-wrap">
+                            <div
+                              class="wh-lot-id-badge cursor-pointer"
+                              @click.stop="copyTrackingNumber(lot.lot_number)"
+                              :title="tLabel('click_to_copy', 'Click to copy tracking number')"
+                            >
+                              <v-icon size="14" color="#a21ee5" class="wh-lot-barcode-icon mr-1.5">mdi-barcode</v-icon>
+                              <span class="wh-lot-number">#{{ lot.lot_number }}</span>
+                              <v-icon size="13" color="#a21ee5" class="wh-copy-icon ml-1.5">mdi-content-copy</v-icon>
+                            </div>
+                            <v-chip
+                              v-if="lot.stock_types && lot.stock_types.length"
+                              size="x-small"
+                              :color="lot.stock_types.includes('third_party') ? '#00838F' : '#a21ee5'"
+                              variant="tonal"
+                              class="font-weight-bold"
+                            >
+                              {{ lot.stock_types.includes('third_party') ? (lot.partners?.[0] || tLabel('client', 'Client')) : tLabel('stock_type_company_short', 'Company') }}
+                            </v-chip>
                           </div>
                           <div class="wh-lot-articles-meta d-flex align-center ga-1.5 flex-wrap">
                             <span class="wh-articles-pill">
@@ -2130,6 +2624,16 @@
                                 {{ articleTypeLabel(ct) }}
                               </v-chip>
                             </div>
+                            <v-chip
+                              v-if="lot.sejour_amount > 0"
+                              size="x-small"
+                              color="#00838F"
+                              variant="tonal"
+                              class="font-weight-bold"
+                              style="font-size: 10px; height: 18px;"
+                            >
+                              {{ tLabel('sejour', 'Séjour') }}: {{ main.formatDisplayNumber(lot.sejour_amount) }} {{ main.currency }}
+                            </v-chip>
                           </div>
                         </div>
                       </template>
@@ -2387,23 +2891,34 @@
 
                                 <!-- Article name -->
                                 <td class="text-left font-weight-bold">
-                                  <div class="d-flex align-center ga-2 py-1">
+                                  <div class="d-flex align-center ga-2 py-1 flex-wrap">
                                     <v-icon size="16" :color="tColor(art.clean_type)">{{ tIcon(art.clean_type) }}</v-icon>
                                     <span class="text-body-2 font-weight-bold">{{ art.article_name }}</span>
+                                    <v-chip size="x-small" :color="getOwnershipMeta(art).color" variant="tonal" class="font-weight-bold">
+                                      {{ getOwnershipMeta(art).shortLabel }}
+                                    </v-chip>
+                                    <v-chip v-if="art.has_sejour && art.sejour_amount > 0" size="x-small" color="#00838F" variant="tonal" class="font-weight-bold">
+                                      {{ tLabel('sejour', 'Séjour') }}: {{ main.formatDisplayNumber(art.sejour_amount) }} {{ main.currency }}
+                                    </v-chip>
                                   </div>
                                 </td>
 
                                 <td class="text-center text-caption">{{ art.fish_family || '-' }}</td>
                                 <td class="text-center text-caption">{{ art.process || '-' }}</td>
                                 <td class="text-center text-caption font-weight-medium">
-                                  <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-medium">
+                                  <v-chip size="x-small" :color="getOwnershipMeta(art).color" variant="tonal" class="font-weight-medium">
                                     {{ art.warehouse_name }}
                                   </v-chip>
                                 </td>
                                 <td class="text-right text-caption font-weight-medium">{{ main.formatDisplayNumber(art.initial_weight) }} Kg</td>
                                 <td class="text-right font-weight-bold text-teal" style="font-size: 13.5px;">{{ main.formatDisplayNumber(art.remaining_weight) }} Kg</td>
                                 <td class="text-center text-caption font-weight-bold" style="color: #6D4C41;">{{ main.formatDisplayNumber(art.remaining_boxes) }}</td>
-                                <td class="text-right text-caption font-weight-bold" style="color: #a21ee5;">{{ art.wap > 0 ? main.formatDisplayNumber(art.wap) : '-' }}</td>
+                                <td class="text-right text-caption font-weight-bold" style="color: #a21ee5;">
+                                  <div>{{ (art.configured_wap || art.unit_price || art.wap) > 0 ? main.formatDisplayNumber(art.configured_wap ?? art.unit_price ?? art.wap) : '-' }}</div>
+                                  <v-chip v-if="art.wap_source" size="x-small" :color="getWapBadgeMeta(art).color" variant="tonal" class="font-weight-bold mt-0.5">
+                                    {{ getWapBadgeMeta(art).label }}
+                                  </v-chip>
+                                </td>
                                 <td class="text-right font-weight-bold text-deep-orange" style="font-size: 13px;">{{ main.formatDisplayNumber(art.total_price) }} {{ main.currency }}</td>
                                 <td class="text-center">
                                   <v-btn
@@ -2520,22 +3035,26 @@
     </div>
 
     <!-- ========================================================================= -->
-    <!-- VIEW 2: PAR CHAMBRE FRIGORIFIQUE (Cold Storage Room Grid)                 -->
+    <!-- VIEW 2: PAR CHAMBRE FRIGORIFIQUE (Two Regimes & Partner Grouped Grid)     -->
     <!-- ========================================================================= -->
     <div v-else-if="activeViewMode === 'chambers'" class="wh-view-container">
-      <!-- Stock Type Categorization Toggle (Company vs Third-Party) -->
-      <div class="wh-toolbar-card pa-2 rounded-xl border d-flex flex-wrap align-center justify-space-between ga-3 mb-3 bg-surface">
-        <div class="d-flex flex-wrap align-center ga-3">
-          <SegmentedPillToggle
-            v-model="chamberStockTypeFilter"
-            :items="[
-              { value: 'all', label: tLabel('all_warehouses', 'Toutes les Chambres'), icon: 'mdi-warehouse', badge: chambersList.length },
-              { value: 'company', label: tLabel('stock_type_company', 'Stock Société (Propre)'), icon: 'mdi-domain', badge: companyChambersCount },
-              { value: 'third_party', label: tLabel('stock_type_third_party', 'Stock Tiers (Sous-Traitance)'), icon: 'mdi-handshake-outline', badge: thirdPartyChambersCount }
-            ]"
-            color="#a21ee5"
+      <div class="wh-toolbar-card pa-2.5 rounded-xl border d-flex flex-wrap align-center justify-space-between ga-3 mb-3 bg-surface">
+        <div class="d-flex flex-wrap align-center ga-2">
+          <v-btn
+            v-if="stockRegime !== 'company'"
             size="small"
-          />
+            :variant="groupClientChambersByPartner ? 'flat' : 'outlined'"
+            color="#00838F"
+            rounded="lg"
+            prepend-icon="mdi-account-group-outline"
+            class="font-weight-bold text-caption"
+            @click="toggleGroupByPartner()"
+          >
+            {{ tLabel('group_by_partner', 'Group by Partner') }}
+          </v-btn>
+          <span class="text-subtitle-2 font-weight-bold text-medium-emphasis">
+            {{ filteredChambers.length }} {{ tLabel('warehouses', 'Cold Chambers') }} • {{ occupiedChambersCount }} {{ tLabel('occupied_chambers', 'Occupied') }}
+          </span>
         </div>
         <div class="d-flex align-center ga-2 flex-wrap">
           <v-text-field
@@ -2546,7 +3065,7 @@
             color="#a21ee5"
             hide-details
             clearable
-            :placeholder="tLabel('search_chamber', 'Filtrer par nom de chambre...')"
+            :placeholder="tLabel('search_chamber', 'Filter by chamber or partner...')"
             prepend-inner-icon="mdi-magnify"
             style="min-width: 240px; max-width: 320px;"
           />
@@ -2559,87 +3078,165 @@
             class="font-weight-bold"
             @click="openPrintDialog('chambers')"
           >
-            {{ tLabel('print', 'Imprimer') }}
+            {{ tLabel('print', 'Print') }}
           </v-btn>
         </div>
       </div>
 
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
-        <span class="text-subtitle-2 font-weight-bold text-medium-emphasis">
-          {{ filteredChambers.length }} {{ tLabel('warehouses', 'Chambres Frigorifiques') }} • {{ occupiedChambersCount }} {{ tLabel('occupied_chambers', 'Occupées') }}
-        </span>
-      </div>
-
-      <v-row dense>
-        <v-col v-for="c in filteredChambers" :key="c.id" cols="12" sm="6" md="4" lg="3">
-          <v-card
-            :class="['wh-chamber-card pa-4 rounded-2xl border h-100 cursor-pointer', { 'is-empty': c.is_empty }]"
-            elevation="0"
-            @click="drillIntoChamber(c)"
-          >
-            <div class="wh-chamber-header d-flex align-start justify-space-between mb-3 ga-2 flex-nowrap">
-              <div class="wh-chamber-identity d-flex align-center min-w-0 mr-1 flex-grow-1 overflow-hidden">
-                <div
-                  class="wh-chamber-icon flex-shrink-0 mr-3"
-                  :style="{ background: c.is_empty ? 'rgba(158, 158, 158, 0.15)' : (c.stock_type === 'third_party' ? 'rgba(245, 124, 0, 0.15)' : 'rgba(162, 30, 229, 0.15)') }"
-                >
-                  <v-icon :color="c.is_empty ? 'grey' : (c.stock_type === 'third_party' ? 'orange-darken-1' : '#a21ee5')" size="22">
-                    {{ c.stock_type === 'third_party' ? 'mdi-handshake-outline' : 'mdi-snowflake' }}
-                  </v-icon>
-                </div>
-                <div class="wh-chamber-info min-w-0 flex-grow-1 overflow-hidden">
-                  <div class="wh-chamber-name text-truncate" :title="c.name">{{ c.name }}</div>
-                  <div class="wh-chamber-sub text-truncate">{{ c.category_name || c.warehouse_type || 'Chambre Froide' }}</div>
-                  <div class="mt-1">
-                    <v-chip
-                      size="x-small"
-                      :color="c.stock_type === 'third_party' ? 'orange-darken-1' : '#a21ee5'"
-                      variant="tonal"
-                      class="font-weight-bold px-2"
-                    >
-                      <v-icon start size="11">{{ c.stock_type === 'third_party' ? 'mdi-handshake-outline' : 'mdi-domain' }}</v-icon>
-                      {{ c.stock_type === 'third_party' ? tLabel('stock_type_third_party_short', 'Tiers / Sous-Traitance') : tLabel('stock_type_company_short', 'Société (Propre)') }}
-                    </v-chip>
-                  </div>
-                </div>
-              </div>
-              <v-chip
-                size="x-small"
-                :color="c.is_empty ? 'grey' : '#00897B'"
-                variant="tonal"
-                class="wh-chamber-chip font-weight-bold px-2.5 flex-shrink-0"
-              >
-                {{ c.is_empty ? tLabel('empty', 'Vide') : c.active_lots + ' ' + (c.active_lots === 1 ? tLabel('tracking_badge_singular', 'N° Suivi') : tLabel('tracking_badge_plural', 'N° Suivi')) }}
-              </v-chip>
-            </div>
-
-            <v-divider class="my-3" color="#a21ee5" style="opacity: 0.12;" />
-
-            <div class="d-flex flex-column ga-2 text-body-2">
-              <div class="d-flex align-center justify-space-between">
-                <span class="text-medium-emphasis">{{ tLabel('remaining_weight_label', 'Poids en Stock') }}:</span>
-                <b class="font-weight-bold" :style="{ color: c.is_empty ? 'grey' : '#00897B' }">
-                  {{ main.formatDisplayNumber(c.total_weight) }} Kg
-                </b>
-              </div>
-              <div class="d-flex align-center justify-space-between">
-                <span class="text-medium-emphasis">{{ tLabel('caisses', 'Colis / Cartons') }}:</span>
-                <b class="font-weight-bold" style="color: #6D4C41;">{{ main.formatDisplayNumber(c.total_boxes) }}</b>
-              </div>
-              <div class="d-flex align-center justify-space-between">
-                <span class="text-medium-emphasis">{{ tLabel('total_stock_value', 'Valorisation') }}:</span>
-                <b class="font-weight-bold" style="color: #FF9800;">{{ main.formatDisplayNumber(c.valuation) }} {{ main.currency }}</b>
+      <!-- Chambers Skeleton Loader -->
+      <v-row v-if="chambersLoading" dense>
+        <v-col v-for="sk in 8" :key="'ch-skel-' + sk" cols="12" sm="6" md="4" lg="3">
+          <v-card class="pa-4 rounded-2xl border h-100" elevation="0">
+            <div class="d-flex align-center ga-3 mb-3">
+              <div class="skel-bone" style="width: 44px; height: 44px; border-radius: 12px;"></div>
+              <div class="flex-grow-1">
+                <div class="skel-bone mb-1.5" style="width: 75%; height: 15px;"></div>
+                <div class="skel-bone" style="width: 55%; height: 11px;"></div>
               </div>
             </div>
-
-            <div class="d-flex align-center justify-end mt-3 pt-2 border-t">
-              <v-btn size="small" variant="tonal" color="#a21ee5" rounded="lg" class="font-weight-bold" append-icon="mdi-arrow-right">
-                {{ tLabel('drill_down_chamber', 'Explorer les N° de Suivi') }}
-              </v-btn>
-            </div>
+            <div class="skel-bone mb-2" style="width: 100%; height: 13px;"></div>
+            <div class="skel-bone mb-2" style="width: 85%; height: 13px;"></div>
+            <div class="skel-bone" style="width: 65%; height: 13px;"></div>
           </v-card>
         </v-col>
       </v-row>
+
+      <div v-else-if="!chambersOverviewSections.length" class="text-center py-12 border rounded-2xl bg-surface">
+        <v-icon size="48" color="grey">mdi-snowflake-off</v-icon>
+        <div class="mt-2 font-weight-bold text-body-1">{{ tLabel('no_stock_data', 'No chambers found') }}</div>
+      </div>
+
+      <div v-else class="d-flex flex-column ga-4">
+        <div v-for="sec in chambersOverviewSections" :key="sec.key">
+          <!-- Section Regime Header -->
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2 px-1">
+            <div class="d-flex align-center ga-2">
+              <v-icon size="20" :color="sec.color">{{ sec.icon }}</v-icon>
+              <span class="font-weight-bold text-subtitle-1">{{ sec.title }}</span>
+              <v-chip size="x-small" :color="sec.color" variant="tonal" class="font-weight-bold">
+                {{ sec.chambersCount }} {{ tLabel('chambers', 'Chambers') }}
+              </v-chip>
+              <v-chip v-if="sec.partnersCount" size="x-small" color="#00838F" variant="tonal" class="font-weight-bold">
+                {{ sec.partnersCount }} {{ tLabel('partners', 'Partners') }}
+              </v-chip>
+            </div>
+            <div class="d-flex align-center ga-3 text-caption font-weight-bold">
+              <span class="text-teal">{{ main.formatDisplayNumber(sec.total_weight) }} Kg</span>
+              <span style="color: #FF9800;">{{ main.formatDisplayNumber(sec.total_valuation) }} {{ main.currency }}</span>
+              <span v-if="sec.sejour_amount > 0" style="color: #00838F;">{{ tLabel('sejour', 'Séjour') }}: {{ main.formatDisplayNumber(sec.sejour_amount) }} {{ main.currency }}</span>
+            </div>
+          </div>
+
+          <div class="d-flex flex-column ga-3">
+            <template v-for="sg in sec.subgroups" :key="sg.key">
+              <!-- Partner Group Header Banner inside Chambers Overview -->
+              <v-alert
+                v-if="sg.partnerHeader"
+                density="compact"
+                :color="sg.partnerHeader.color"
+                variant="tonal"
+                rounded="xl"
+                class="mb-0"
+              >
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                  <div class="d-flex align-center ga-2 font-weight-bold">
+                    <v-icon size="18">{{ sg.partnerHeader.icon }}</v-icon>
+                    <span>
+                      {{ sg.partnerHeader.partner_type === 'supplier' ? tLabel('supplier', 'Supplier') : tLabel('client', 'Client') }}:
+                      {{ sg.partnerHeader.partner_name }}
+                    </span>
+                    <v-chip size="x-small" :color="sg.partnerHeader.color" variant="flat" class="text-white font-weight-bold">
+                      {{ sg.partnerHeader.chambers_count }} {{ tLabel('chambers', 'Chambers') }}
+                    </v-chip>
+                  </div>
+                  <div class="d-flex align-center ga-3 text-caption font-weight-bold">
+                    <span>{{ main.formatDisplayNumber(sg.partnerHeader.total_weight) }} Kg</span>
+                    <span>{{ main.formatDisplayNumber(sg.partnerHeader.total_boxes) }} {{ tLabel('caisses', 'Boxes') }}</span>
+                    <span>{{ tLabel('sejour', 'Séjour') }}: {{ main.formatDisplayNumber(sg.partnerHeader.sejour_amount) }} {{ main.currency }}</span>
+                  </div>
+                </div>
+              </v-alert>
+
+              <v-row dense>
+                <v-col v-for="c in sg.chambers" :key="c.id" cols="12" sm="6" md="4" lg="3">
+                  <v-card
+                    :class="['wh-chamber-card pa-4 rounded-2xl border h-100 cursor-pointer', { 'is-empty': c.is_empty }]"
+                    :style="{ borderTop: '3px solid ' + getOwnershipMeta(c).color + ' !important' }"
+                    elevation="0"
+                    @click="drillIntoChamber(c)"
+                  >
+                    <div class="wh-chamber-header d-flex align-start justify-space-between mb-3 ga-2 flex-nowrap">
+                      <div class="wh-chamber-identity d-flex align-center min-w-0 mr-1 flex-grow-1 overflow-hidden">
+                        <div
+                          class="wh-chamber-icon flex-shrink-0 mr-3"
+                          :style="{ background: c.is_empty ? 'rgba(158, 158, 158, 0.15)' : getOwnershipMeta(c).color + '20' }"
+                        >
+                          <v-icon :color="c.is_empty ? 'grey' : getOwnershipMeta(c).color" size="22">
+                            {{ getOwnershipMeta(c).icon }}
+                          </v-icon>
+                        </div>
+                        <div class="wh-chamber-info min-w-0 flex-grow-1 overflow-hidden">
+                          <div class="wh-chamber-name text-truncate" :title="c.name">{{ c.name }}</div>
+                          <div class="wh-chamber-sub text-truncate">{{ c.category_name || c.warehouse_type || tLabel('cold_chamber', 'Cold Chamber') }}</div>
+                          <div class="mt-1 d-flex align-center ga-1 flex-wrap">
+                            <v-chip size="x-small" :color="getOwnershipMeta(c).color" variant="tonal" class="font-weight-bold px-2">
+                              {{ getOwnershipMeta(c).label }}
+                            </v-chip>
+                            <v-chip v-if="c.has_sejour" size="x-small" :color="getSejourBadgeMeta(c).color" variant="tonal" class="font-weight-bold px-2">
+                              {{ getSejourBadgeMeta(c).label }}
+                            </v-chip>
+                          </div>
+                        </div>
+                      </div>
+                      <v-chip
+                        size="x-small"
+                        :color="c.is_empty ? 'grey' : '#00897B'"
+                        variant="tonal"
+                        class="wh-chamber-chip font-weight-bold px-2.5 flex-shrink-0"
+                      >
+                        {{ c.is_empty ? tLabel('empty', 'Empty') : c.active_lots + ' ' + tLabel('lots', 'Lots') }}
+                      </v-chip>
+                    </div>
+
+                    <v-divider class="my-3" color="#a21ee5" style="opacity: 0.12;" />
+
+                    <div class="d-flex flex-column ga-2 text-body-2">
+                      <div class="d-flex align-center justify-space-between">
+                        <span class="text-medium-emphasis">{{ tLabel('remaining_weight_label', 'Stock Weight') }}:</span>
+                        <b class="font-weight-bold" :style="{ color: c.is_empty ? 'grey' : '#00897B' }">
+                          {{ main.formatDisplayNumber(c.total_weight) }} Kg
+                        </b>
+                      </div>
+                      <div class="d-flex align-center justify-space-between">
+                        <span class="text-medium-emphasis">{{ tLabel('caisses', 'Boxes') }}:</span>
+                        <b class="font-weight-bold" style="color: #6D4C41;">{{ main.formatDisplayNumber(c.total_boxes) }}</b>
+                      </div>
+                      <div class="d-flex align-center justify-space-between">
+                        <span class="text-medium-emphasis">{{ tLabel('total_stock_value', 'Valuation') }}:</span>
+                        <b class="font-weight-bold" style="color: #FF9800;">{{ main.formatDisplayNumber(c.valuation) }} {{ main.currency }}</b>
+                      </div>
+                      <div v-if="c.has_sejour" class="d-flex align-center justify-space-between">
+                        <span class="text-medium-emphasis">{{ tLabel('sejour_amount', 'Séjour') }} ({{ c.avg_stay_days || 0 }}{{ tLabel('days_short', 'd') }}):</span>
+                        <b class="font-weight-bold" style="color: #00838F;">{{ main.formatDisplayNumber(c.sejour_amount || 0) }} {{ main.currency }}</b>
+                      </div>
+                      <div v-if="isCompanyChamber(c) && c.wap_configured_pct > 0" class="d-flex align-center justify-space-between">
+                        <span class="text-medium-emphasis">{{ tLabel('configured_wap_short', 'WAP Configured') }}:</span>
+                        <b class="font-weight-bold text-teal">{{ c.wap_configured_pct }}%</b>
+                      </div>
+                    </div>
+
+                    <div class="d-flex align-center justify-end mt-3 pt-2 border-t">
+                      <v-btn size="small" variant="tonal" :color="getOwnershipMeta(c).color" rounded="lg" class="font-weight-bold" append-icon="mdi-arrow-right">
+                        {{ tLabel('drill_down_chamber', 'Inspect Lots') }}
+                      </v-btn>
+                    </div>
+                  </v-card>
+                </v-col>
+              </v-row>
+            </template>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- ========================================================================= -->
@@ -2849,19 +3446,44 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="sp in filteredSpecies" :key="sp.stockable_type + '_' + sp.stockable_id" class="wh-article-row">
+              <template v-if="speciesLoading">
+                <tr v-for="sk in 6" :key="'sp-skel-' + sk" class="app-skeleton-table-row">
+                  <td v-for="c in 9" :key="'sp-c-' + c" class="py-3">
+                    <div class="skel-bone" style="width: 78%; height: 14px;"></div>
+                  </td>
+                </tr>
+              </template>
+              <tr v-else v-for="sp in filteredSpecies" :key="sp.stockable_type + '_' + sp.stockable_id" class="wh-article-row">
                 <td class="text-left font-weight-bold">
                   <div class="d-flex align-center ga-2 py-1">
                     <v-icon size="18" :color="tColor(sp.stockable_type)">{{ tIcon(sp.stockable_type) }}</v-icon>
-                    <span class="text-subtitle-2 font-weight-bold">{{ sp.article_name }}</span>
+                    <div>
+                      <div class="text-subtitle-2 font-weight-bold">{{ sp.article_name }}</div>
+                      <div v-if="sp.company_weight > 0 || sp.third_party_weight > 0" class="text-caption text-medium-emphasis" style="font-size: 10.5px !important;">
+                        <span v-if="sp.company_weight > 0" style="color: #a21ee5;">{{ tLabel('company', 'Company') }}: {{ main.formatDisplayNumber(sp.company_weight) }} Kg</span>
+                        <span v-if="sp.company_weight > 0 && sp.third_party_weight > 0"> • </span>
+                        <span v-if="sp.third_party_weight > 0" style="color: #00838F;">{{ tLabel('client', 'Client') }}: {{ main.formatDisplayNumber(sp.third_party_weight) }} Kg</span>
+                      </div>
+                    </div>
                   </div>
                 </td>
                 <td class="text-center text-caption">{{ sp.family_name }}</td>
                 <td class="text-center text-caption">{{ sp.process_name }}</td>
                 <td class="text-right font-weight-bold text-teal" style="font-size: 14px;">{{ main.formatDisplayNumber(sp.total_weight) }} Kg</td>
                 <td class="text-center font-weight-bold" style="color: #6D4C41;">{{ main.formatDisplayNumber(sp.total_boxes) }}</td>
-                <td class="text-right font-weight-bold" style="color: #a21ee5;">{{ sp.wap > 0 ? main.formatDisplayNumber(sp.wap) : '-' }}</td>
-                <td class="text-right font-weight-bold text-deep-orange" style="font-size: 13.5px;">{{ main.formatDisplayNumber(sp.total_valuation) }}</td>
+                <td class="text-right font-weight-bold" style="color: #a21ee5;">
+                  <div>{{ (sp.configured_wap ?? sp.wap) > 0 ? main.formatDisplayNumber(sp.configured_wap ?? sp.wap) : '-' }}</div>
+                  <v-chip v-if="sp.wap_source" size="x-small" :color="getWapBadgeMeta(sp).color" variant="tonal" class="font-weight-bold mt-0.5">
+                    <v-icon start size="10">{{ getWapBadgeMeta(sp).icon }}</v-icon>
+                    {{ getWapBadgeMeta(sp).label }}
+                  </v-chip>
+                </td>
+                <td class="text-right font-weight-bold text-deep-orange" style="font-size: 13.5px;">
+                  <div>{{ main.formatDisplayNumber(sp.total_valuation) }}</div>
+                  <div v-if="sp.sejour_amount > 0" class="text-caption" style="color: #00838F; font-size: 10.5px !important;">
+                    {{ tLabel('sejour', 'Séjour') }}: {{ main.formatDisplayNumber(sp.sejour_amount) }} {{ main.currency }}
+                  </div>
+                </td>
                 <td class="text-left">
                   <div class="d-flex align-center ga-1 flex-wrap" style="max-width: 280px;">
                     <v-chip
@@ -5239,11 +5861,12 @@
     :initial-view="printModalTargetView"
     :lots="lots"
     :lots-summary="lotsSummary"
-    :chambers-list="chambersList"
-    :species-list="speciesList"
+    :chambers-list="filteredChambers"
+    :species-list="filteredSpecies"
     :journal-list="filteredJournalList"
     :journal-totals="journalTotals"
     :analytics-data="analyticsData"
+    :filter-context="printDialogFilterContext"
     @view-change="onPrintModalViewChange"
     @data-loaded="onPrintModalDataLoaded"
     @printed="onDocumentPrinted"
@@ -6720,5 +7343,67 @@ th.has-filter-active {
 .wh-modern-table.density-dense .wh-action-btn {
   width: 24px !important;
   height: 24px !important;
+}
+
+/* ========================================================================= */
+/* COLD-STORAGE COMMAND CENTER EXECUTIVE CARDS, REGIMES & RESPONSIVE RULES   */
+/* ========================================================================= */
+.wh-exec-kpi {
+  background: rgb(var(--v-theme-surface));
+  border-radius: 16px;
+  border-color: rgba(162, 30, 229, 0.16) !important;
+  padding: 14px 16px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.wh-exec-kpi:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(162, 30, 229, 0.1);
+}
+.wh-command-bar {
+  border-color: rgba(162, 30, 229, 0.18) !important;
+  background: rgb(var(--v-theme-surface));
+}
+.wh-regime-header {
+  background: rgb(var(--v-theme-surface));
+  border-color: rgba(162, 30, 229, 0.18) !important;
+}
+.wh-partner-group-card {
+  background: rgb(var(--v-theme-surface));
+}
+.wh-partner-group-header {
+  background: rgba(0, 131, 143, 0.04);
+  transition: background 0.15s ease;
+}
+.wh-partner-group-header:hover {
+  background: rgba(0, 131, 143, 0.09);
+}
+.wh-dark .wh-exec-kpi,
+.wh-dark .wh-command-bar,
+.wh-dark .wh-regime-header,
+:deep(.v-theme--dark) .wh-exec-kpi,
+:deep(.v-theme--dark) .wh-command-bar,
+:deep(.v-theme--dark) .wh-regime-header {
+  background: rgba(30, 41, 59, 0.9) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+.wh-dark .wh-partner-group-header,
+:deep(.v-theme--dark) .wh-partner-group-header {
+  background: rgba(0, 131, 143, 0.14) !important;
+}
+
+@media (max-width: 768px) {
+  .wh-hero {
+    padding: 14px 16px;
+  }
+  .wh-hero-title {
+    font-size: 1.08rem;
+  }
+  .wh-hero-kpi {
+    min-width: 92px;
+    padding: 5px 10px;
+  }
+  .wh-spacious-kpi-val {
+    font-size: 1.1rem;
+  }
 }
 </style>

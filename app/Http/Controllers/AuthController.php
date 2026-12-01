@@ -223,13 +223,13 @@ class AuthController extends Controller implements HasMiddleware
     function getData(): array
     {
         $loader = function (): array {
-            $suppliers = Supplier::all();
+            $suppliers = Supplier::with(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])->get();
             $ships = Ship::all();
             $fish_types = FishType::all();
             $fish_families = FishFamily::all();
             $package_types = PackageType::all();
             $guano_types = GuanoType::all();
-            $warehouses = Warehouse::with('category')->get();
+            $warehouses = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])->get();
             $warehouse_categories = WarehouseCategory::all();
             $fisheries = Fishery::all();
             $origins = Origin::all();
@@ -241,7 +241,7 @@ class AuthController extends Controller implements HasMiddleware
             $detail_production_categories = DetailProductionCategory::all();
             $detail_inventory_categories = DetailInventoryCategory::all();
             $warehouse_transfer_categories = WarehouseTransferCategory::all();
-            $clients = Client::all();
+            $clients = Client::with(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])->get();
             $formulas = Formula::all();
             $trucks = Truck::all();
             $fish_process_types = FishProcessType::all();

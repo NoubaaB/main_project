@@ -65,7 +65,7 @@
       >
         <template v-slot:loading>
           <tr v-for="r in 6" :key="'clm-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 8" :key="'clm-c-' + c" class="pa-3 text-center">
+            <td v-for="c in headers.length" :key="'clm-c-' + c" class="pa-3 text-center">
               <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
             </td>
           </tr>
@@ -149,6 +149,44 @@
               {{ item.address }}
             </div>
           </div>
+        </template>
+
+        <!-- Linked Storage Chambers -->
+        <template v-slot:[`item.warehouses`]="{ item }">
+          <div v-if="getPartnerWarehouses(item).length > 0" class="d-flex flex-wrap ga-1 py-1">
+            <v-tooltip
+              v-for="wh in getPartnerWarehouses(item)"
+              :key="'cli-wh-' + wh.id"
+              :text="$t('rename_chamber')"
+              location="top"
+            >
+              <template #activator="{ props }">
+                <v-chip
+                  v-bind="props"
+                  size="x-small"
+                  color="#00838F"
+                  variant="tonal"
+                  class="font-weight-bold cursor-pointer"
+                  @click.stop="openDialog(item, { focusChambers: true })"
+                >
+                  <v-icon start size="11">mdi-snowflake</v-icon>
+                  <span>{{ wh.name }}</span>
+                  <v-icon v-if="wh.has_sejour" end size="10" color="warning">mdi-calendar-clock</v-icon>
+                </v-chip>
+              </template>
+            </v-tooltip>
+          </div>
+          <v-chip
+            v-else
+            size="x-small"
+            variant="tonal"
+            color="grey"
+            class="font-weight-medium cursor-pointer"
+            @click.stop="openDialog(item, { focusChambers: true })"
+          >
+            <v-icon start size="11">mdi-warehouse</v-icon>
+            {{ $t('no_linked_chambers') }}
+          </v-chip>
         </template>
 
         <!-- Bank / RIB Identity -->
@@ -493,6 +531,289 @@
             </v-row>
 
             <v-divider class="my-4" color="#00838F" style="opacity: 0.2;"></v-divider>
+
+            <!-- Section 1B: Storage Chambers (Create Mode vs Edit Mode) -->
+            <div ref="chambersSectionRef" class="pa-4 rounded-xl border mb-4" style="background: rgba(0, 131, 143, 0.04); border-color: rgba(0, 131, 143, 0.25) !important;">
+              <!-- CREATE MODE: Create Storage Chamber Toggle & Setup -->
+              <template v-if="!editing">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="22" color="#00838F">mdi-warehouse</v-icon>
+                    <div>
+                      <span class="text-subtitle-2 font-weight-bold text-client">{{ $t('create_storage_chamber') }}</span>
+                      <div class="text-caption text-medium-emphasis">{{ $t('create_chamber_hint') }}</div>
+                    </div>
+                  </div>
+                  <v-switch
+                    v-model="form.create_chamber"
+                    :label="$t('create_chamber_with_client_name')"
+                    color="#00838F"
+                    hide-details
+                    density="compact"
+                    @update:model-value="onToggleCreateChamber"
+                  ></v-switch>
+                </div>
+
+                <v-expand-transition>
+                  <div v-show="form.create_chamber" class="pt-3 mt-3 border-t" style="border-color: rgba(0, 131, 143, 0.15) !important;">
+                    <v-row dense align="center">
+                      <v-col cols="12" sm="6">
+                        <v-text-field
+                          v-model="form.chamber_name"
+                          :label="$t('chamber_name') + ' *'"
+                          :placeholder="form.name || $t('chamber_name')"
+                          variant="outlined"
+                          density="compact"
+                          rounded
+                          clearable
+                          color="#00838F"
+                          prepend-inner-icon="mdi-snowflake"
+                          :rules="form.create_chamber ? [v => !!(v && String(v).trim()) || $t('is_required', { type: $t('chamber_name') })] : []"
+                          hide-details="auto"
+                          class="mb-2"
+                          @update:model-value="onChamberNameInput"
+                        >
+                          <template v-if="form.name && form.chamber_name !== form.name" #append-inner>
+                            <v-tooltip :text="$t('use_partner_name')" location="top">
+                              <template #activator="{ props }">
+                                <v-btn
+                                  v-bind="props"
+                                  icon="mdi-account-arrow-left-outline"
+                                  size="x-small"
+                                  variant="text"
+                                  color="#00838F"
+                                  @click.stop="resetChamberNameToPartner"
+                                ></v-btn>
+                              </template>
+                            </v-tooltip>
+                          </template>
+                        </v-text-field>
+                      </v-col>
+                      <v-col cols="12" sm="6">
+                        <v-autocomplete
+                          v-model="form.chamber_category_id"
+                          :items="warehouseCategories"
+                          item-title="name"
+                          item-value="id"
+                          :label="$t('chamber_category')"
+                          variant="outlined"
+                          density="compact"
+                          rounded
+                          clearable
+                          color="#00838F"
+                          prepend-inner-icon="mdi-tag-outline"
+                          :loading="warehouseStore.categoriesLoading"
+                          hide-details="auto"
+                          class="mb-2"
+                        ></v-autocomplete>
+                      </v-col>
+                      <v-col cols="12">
+                        <div class="d-flex align-center justify-space-between pa-2 px-3 rounded-lg border bg-surface">
+                          <div>
+                            <div class="text-body-2 font-weight-bold d-flex align-center ga-1">
+                              <v-icon size="16" color="warning">mdi-calendar-clock</v-icon>
+                              <span>{{ $t('chamber_has_sejour') }}</span>
+                            </div>
+                            <div class="text-caption text-medium-emphasis">{{ $t('sejour_applies_to_all_regimes_hint') }}</div>
+                          </div>
+                          <v-switch
+                            v-model="form.chamber_has_sejour"
+                            color="warning"
+                            hide-details
+                            density="compact"
+                          ></v-switch>
+                        </div>
+                      </v-col>
+                      <v-col v-if="chamberNameDuplicateWarning" cols="12" class="mt-2">
+                        <v-alert density="compact" variant="tonal" color="warning" class="rounded-lg text-caption" icon="mdi-alert-outline">
+                          {{ chamberNameDuplicateWarning }}
+                        </v-alert>
+                      </v-col>
+                    </v-row>
+                  </div>
+                </v-expand-transition>
+              </template>
+
+              <!-- EDIT MODE: Manage Existing Linked Chambers & Add New Chambers -->
+              <template v-else>
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="22" color="#00838F">mdi-warehouse</v-icon>
+                    <div>
+                      <div class="d-flex align-center ga-2">
+                        <span class="text-subtitle-2 font-weight-bold text-client">{{ $t('linked_chambers') }}</span>
+                        <v-chip size="x-small" color="#00838F" variant="tonal" class="font-weight-bold fnm-currency-num">
+                          {{ editableChambers.length }}
+                        </v-chip>
+                      </div>
+                      <div class="text-caption text-medium-emphasis">{{ $t('create_chamber_hint') }}</div>
+                    </div>
+                  </div>
+                  <v-btn
+                    size="small"
+                    color="#00838F"
+                    variant="tonal"
+                    rounded="lg"
+                    :prepend-icon="showAddChamberForm ? 'mdi-close' : 'mdi-plus'"
+                    class="font-weight-bold"
+                    @click="toggleAddChamberForm"
+                  >
+                    {{ showAddChamberForm ? $t('cancel') : $t('add_linked_chamber') }}
+                  </v-btn>
+                </div>
+
+                <!-- Existing Linked Chambers List -->
+                <div v-if="editableChambers.length > 0" class="d-flex flex-column ga-2 mb-2">
+                  <div
+                    v-for="ch in editableChambers"
+                    :key="'edit-cli-ch-' + ch.id"
+                    class="pa-3 rounded-lg border bg-surface"
+                  >
+                    <v-row dense align="center">
+                      <v-col cols="12" sm="5">
+                        <v-text-field
+                          v-model="ch.name"
+                          :label="$t('chamber_name')"
+                          variant="outlined"
+                          density="compact"
+                          rounded
+                          clearable
+                          color="#00838F"
+                          prepend-inner-icon="mdi-snowflake"
+                          hide-details="auto"
+                        ></v-text-field>
+                      </v-col>
+                      <v-col cols="12" sm="4">
+                        <v-autocomplete
+                          v-model="ch.warehouse_category_id"
+                          :items="warehouseCategories"
+                          item-title="name"
+                          item-value="id"
+                          :label="$t('chamber_category')"
+                          variant="outlined"
+                          density="compact"
+                          rounded
+                          clearable
+                          color="#00838F"
+                          prepend-inner-icon="mdi-tag-outline"
+                          hide-details="auto"
+                        ></v-autocomplete>
+                      </v-col>
+                      <v-col cols="8" sm="2">
+                        <v-switch
+                          v-model="ch.has_sejour"
+                          :label="$t('sejour')"
+                          color="warning"
+                          density="compact"
+                          hide-details
+                        ></v-switch>
+                      </v-col>
+                      <v-col cols="4" sm="1" class="d-flex justify-end">
+                        <v-tooltip :text="$t('rename_chamber')" location="top">
+                          <template #activator="{ props }">
+                            <v-btn
+                              v-bind="props"
+                              icon="mdi-content-save-outline"
+                              size="small"
+                              :variant="isChamberDirty(ch) ? 'flat' : 'tonal'"
+                              color="#00838F"
+                              :class="{ 'text-white': isChamberDirty(ch) }"
+                              :disabled="!isChamberDirty(ch) || !(ch.name && String(ch.name).trim())"
+                              :loading="ch.saving"
+                              @click="saveLinkedChamber(ch)"
+                            ></v-btn>
+                          </template>
+                        </v-tooltip>
+                      </v-col>
+                    </v-row>
+                    <div class="d-flex align-center ga-2 mt-1 flex-wrap">
+                      <v-chip size="x-small" color="#00838F" variant="tonal">
+                        {{ $t('third_party_stock') }}
+                      </v-chip>
+                      <v-chip v-if="Number(ch.total_weight || 0) > 0" size="x-small" color="success" variant="tonal" class="fnm-currency-num">
+                        {{ main.formatDisplayNumber(ch.total_weight) }} Kg
+                      </v-chip>
+                    </div>
+                  </div>
+                </div>
+                <v-alert
+                  v-else
+                  density="compact"
+                  variant="tonal"
+                  color="#00838F"
+                  class="rounded-lg text-caption mb-2"
+                  icon="mdi-warehouse"
+                >
+                  {{ $t('no_linked_chambers') }}
+                </v-alert>
+
+                <!-- Add Another Chamber Inline Form -->
+                <v-expand-transition>
+                  <div v-show="showAddChamberForm" class="pa-3 rounded-lg border bg-surface mt-2">
+                    <div class="text-caption font-weight-bold text-client mb-2 d-flex align-center ga-1">
+                      <v-icon size="15" color="#00838F">mdi-plus-circle-outline</v-icon>
+                      <span>{{ $t('add_linked_chamber') }}</span>
+                    </div>
+                    <v-row dense align="center">
+                      <v-col cols="12" sm="5">
+                        <v-text-field
+                          v-model="newChamberForm.name"
+                          :label="$t('chamber_name') + ' *'"
+                          :placeholder="(form.name || '') + ' - 2'"
+                          variant="outlined"
+                          density="compact"
+                          rounded
+                          clearable
+                          color="#00838F"
+                          prepend-inner-icon="mdi-snowflake"
+                          hide-details="auto"
+                        ></v-text-field>
+                      </v-col>
+                      <v-col cols="12" sm="4">
+                        <v-autocomplete
+                          v-model="newChamberForm.warehouse_category_id"
+                          :items="warehouseCategories"
+                          item-title="name"
+                          item-value="id"
+                          :label="$t('chamber_category')"
+                          variant="outlined"
+                          density="compact"
+                          rounded
+                          clearable
+                          color="#00838F"
+                          prepend-inner-icon="mdi-tag-outline"
+                          hide-details="auto"
+                        ></v-autocomplete>
+                      </v-col>
+                      <v-col cols="12" sm="3">
+                        <div class="d-flex align-center justify-space-between ga-2">
+                          <v-switch
+                            v-model="newChamberForm.has_sejour"
+                            :label="$t('sejour')"
+                            color="warning"
+                            density="compact"
+                            hide-details
+                          ></v-switch>
+                          <v-btn
+                            color="#00838F"
+                            variant="flat"
+                            rounded="lg"
+                            size="small"
+                            class="text-white font-weight-bold"
+                            :loading="addingChamber"
+                            :disabled="!(newChamberForm.name && newChamberForm.name.trim())"
+                            prepend-icon="mdi-plus"
+                            @click="addLinkedChamber"
+                          >
+                            {{ $t('add_chamber') }}
+                          </v-btn>
+                        </div>
+                      </v-col>
+                    </v-row>
+                  </div>
+                </v-expand-transition>
+              </template>
+            </div>
 
             <!-- Section 2: Banking / RIB Identity Statement -->
             <div class="pa-4 rounded-xl border mb-4" style="background: rgba(0, 131, 143, 0.04); border-color: rgba(0, 131, 143, 0.2) !important;">
@@ -919,7 +1240,9 @@
 <script>
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
 import { useClient } from '@/stores/Client';
+import { useWarehouse } from '@/stores/Warehouse';
 import { useBankName } from '@/stores/BankName';
 
 export default {
@@ -936,6 +1259,15 @@ export default {
       deleting: false,
       columnFilters: {},
       paymentDelayPresets: [0, 15, 30, 45, 60, 90],
+      chamberNameManuallyEdited: false,
+      editableChambers: [],
+      showAddChamberForm: false,
+      addingChamber: false,
+      newChamberForm: {
+        name: '',
+        warehouse_category_id: null,
+        has_sejour: true,
+      },
       form: {
         name: '',
         ice: '',
@@ -947,6 +1279,10 @@ export default {
         website: '',
         description: '',
         active_status: true,
+        create_chamber: false,
+        chamber_name: '',
+        chamber_category_id: null,
+        chamber_has_sejour: true,
         bank_name: '',
         bank_agency: '',
         bank_account_holder: '',
@@ -965,10 +1301,32 @@ export default {
       snackbarTimer: null,
     };
   },
+  watch: {
+    'form.name'(newVal) {
+      if (!this.editing && !this.chamberNameManuallyEdited) {
+        this.form.chamber_name = newVal || '';
+      }
+    },
+  },
   computed: {
     main() { return useMain(); },
+    auth() { return useAuth(); },
     clientStore() { return useClient(); },
+    warehouseStore() { return useWarehouse(); },
     bankNameStore() { return useBankName(); },
+    warehouseCategories() {
+      if (Array.isArray(this.auth?.warehouse_categories) && this.auth.warehouse_categories.length > 0) {
+        return this.auth.warehouse_categories;
+      }
+      return this.warehouseStore.categories || [];
+    },
+    chamberNameDuplicateWarning() {
+      if (this.editing || !this.form.create_chamber) return '';
+      const candidate = String(this.form.chamber_name || '').trim().toLowerCase();
+      if (!candidate) return '';
+      const exists = (this.warehouseStore.list || []).find(w => String(w.name || '').trim().toLowerCase() === candidate);
+      return exists ? `${this.$t('name_already_exists')}: ${exists.name}` : '';
+    },
     bankNameOptions() {
       return (this.bankNameStore.list || []).map(b => b.name).filter(Boolean);
     },
@@ -997,6 +1355,7 @@ export default {
         { title: this.$t('client'), key: 'name', align: 'start' },
         { title: this.$t('contact'), key: 'phone', align: 'start' },
         { title: this.$t('city'), key: 'city', align: 'start' },
+        { title: this.$t('linked_chambers'), key: 'warehouses', align: 'start', sortable: false },
         { title: this.$t('bank_rib'), key: 'bank_rib', align: 'start', sortable: false },
         { title: this.$t('payment_delay'), key: 'payment_delay_days', align: 'center' },
         { title: this.$t('credit_plafond'), key: 'plafond', align: 'center', sortable: false },
@@ -1021,6 +1380,17 @@ export default {
       return this.items.filter(item => {
         for (const [key, filterValues] of Object.entries(this.columnFilters)) {
           if (!filterValues || (Array.isArray(filterValues) && filterValues.length === 0)) continue;
+          if (key === 'warehouses') {
+            const whs = this.getPartnerWarehouses(item);
+            if (Array.isArray(filterValues)) {
+              if (whs.length === 0) {
+                if (!filterValues.includes(this.$t('no_linked_chambers'))) return false;
+              } else if (!whs.some(w => filterValues.includes(w.name))) {
+                return false;
+              }
+            }
+            continue;
+          }
           let val = '';
           if (key === 'active_status') {
             val = item.active_status !== false ? this.$t('active') : this.$t('inactive');
@@ -1045,6 +1415,8 @@ export default {
   },
   mounted() {
     this.fetchItems();
+    this.warehouseStore.fetchCategories();
+    this.warehouseStore.fetchWarehouses();
     this.bankNameStore.fetchAll();
     mitt.on('model-changed', this._onMC);
   },
@@ -1054,8 +1426,144 @@ export default {
   },
   methods: {
     _onMC(d) {
-      if (d.model === 'Client') this.fetchItems();
+      if (d.model === 'Client') {
+        this.fetchItems();
+        if (d.actor_id && this.auth?.user?.id && Number(d.actor_id) !== Number(this.auth.user.id)) {
+          this.triggerSummarySnackbar(
+            this.$t('ai_snackbar_updated_by', { user: d.user_name || '-' }),
+            d.record_data?.name || this.$t('client'),
+            '#00838F'
+          );
+        }
+      }
+      if (d.model === 'Warehouse') {
+        this.fetchItems();
+        if (d.actor_id && this.auth?.user?.id && Number(d.actor_id) !== Number(this.auth.user.id)) {
+          this.triggerSummarySnackbar(
+            this.$t('ai_snackbar_updated_by', { user: d.user_name || '-' }),
+            d.record_data?.name || this.$t('warehouse'),
+            '#00838F'
+          );
+        }
+      }
+      if (d.model === 'WarehouseCategory') this.warehouseStore.fetchCategories(true);
       if (d.model === 'BankName') this.bankNameStore.fetchAll();
+    },
+    getPartnerWarehouses(item) {
+      if (!item || !item.id) return [];
+      const map = new Map();
+      (this.warehouseStore.list || []).forEach(w => {
+        if (Number(w.client_id) === Number(item.id)) {
+          map.set(Number(w.id), w);
+        }
+      });
+      if (Array.isArray(item.warehouses)) {
+        item.warehouses.forEach(w => {
+          if (w && w.id && !map.has(Number(w.id))) {
+            map.set(Number(w.id), w);
+          }
+        });
+      }
+      return Array.from(map.values()).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    },
+    onToggleCreateChamber(enabled) {
+      if (enabled && !this.form.chamber_name && this.form.name) {
+        this.form.chamber_name = this.form.name;
+        this.chamberNameManuallyEdited = false;
+      }
+    },
+    onChamberNameInput(val) {
+      const next = String(val || '');
+      if (next.trim() !== String(this.form.name || '').trim()) {
+        this.chamberNameManuallyEdited = true;
+      } else if (!next.trim()) {
+        this.chamberNameManuallyEdited = false;
+      }
+    },
+    resetChamberNameToPartner() {
+      this.chamberNameManuallyEdited = false;
+      this.form.chamber_name = this.form.name || '';
+    },
+    toggleAddChamberForm() {
+      this.showAddChamberForm = !this.showAddChamberForm;
+      if (this.showAddChamberForm) {
+        const count = this.editableChambers.length;
+        this.newChamberForm = {
+          name: count === 0 ? (this.form.name || '') : `${this.form.name || ''} - ${count + 1}`,
+          warehouse_category_id: null,
+          has_sejour: true,
+        };
+      }
+    },
+    isChamberDirty(ch) {
+      return (
+        String(ch.name || '').trim() !== String(ch.original_name || '').trim() ||
+        (ch.warehouse_category_id ?? null) !== (ch.original_category_id ?? null) ||
+        Boolean(ch.has_sejour) !== Boolean(ch.original_has_sejour)
+      );
+    },
+    async saveLinkedChamber(ch) {
+      const cleanName = String(ch.name || '').trim();
+      if (!cleanName || !this.editing) return;
+      ch.saving = true;
+      try {
+        const updated = await this.warehouseStore.updateWarehouse(ch.id, {
+          name: cleanName,
+          warehouse_category_id: ch.warehouse_category_id || null,
+          has_sejour: Boolean(ch.has_sejour),
+          stock_type: 'third_party',
+          client_id: this.editing.id,
+        });
+        ch.name = updated?.name || cleanName;
+        ch.original_name = ch.name;
+        ch.original_category_id = updated?.warehouse_category_id ?? ch.warehouse_category_id ?? null;
+        ch.original_has_sejour = Boolean(updated?.has_sejour ?? ch.has_sejour);
+        this.triggerSummarySnackbar(this.$t('chamber_renamed_success'), ch.name, '#00838F');
+        this.fetchItems();
+      } catch (e) {
+        console.error(e);
+        const msg = e.response?.data?.message || this.$t('error_occurred');
+        this.triggerSummarySnackbar(this.$t('error_occurred'), msg, 'error');
+      } finally {
+        ch.saving = false;
+      }
+    },
+    async addLinkedChamber() {
+      const cleanName = String(this.newChamberForm.name || '').trim();
+      if (!cleanName || !this.editing) return;
+      this.addingChamber = true;
+      try {
+        const created = await this.warehouseStore.createWarehouse({
+          name: cleanName,
+          warehouse_category_id: this.newChamberForm.warehouse_category_id || null,
+          has_sejour: Boolean(this.newChamberForm.has_sejour),
+          stock_type: 'third_party',
+          client_id: this.editing.id,
+        });
+        if (created) {
+          this.editableChambers.push({
+            id: created.id,
+            name: created.name,
+            original_name: created.name,
+            warehouse_category_id: created.warehouse_category_id ?? null,
+            original_category_id: created.warehouse_category_id ?? null,
+            has_sejour: Boolean(created.has_sejour),
+            original_has_sejour: Boolean(created.has_sejour),
+            total_weight: created.total_weight || 0,
+            saving: false,
+          });
+          this.triggerSummarySnackbar(this.$t('chamber_created_and_linked', { name: created.name }), this.form.name, '#00838F');
+        }
+        this.showAddChamberForm = false;
+        this.newChamberForm = { name: '', warehouse_category_id: null, has_sejour: true };
+        this.fetchItems();
+      } catch (e) {
+        console.error(e);
+        const msg = e.response?.data?.message || this.$t('error_occurred');
+        this.triggerSummarySnackbar(this.$t('error_occurred'), msg, 'error');
+      } finally {
+        this.addingChamber = false;
+      }
     },
     formatRib(val) {
       const clean = String(val || '').replace(/\s+/g, '');
@@ -1090,6 +1598,15 @@ export default {
     getColumnOptions(key) {
       const set = new Set();
       this.items.forEach(item => {
+        if (key === 'warehouses') {
+          const whs = this.getPartnerWarehouses(item);
+          if (whs.length === 0) {
+            set.add(this.$t('no_linked_chambers'));
+          } else {
+            whs.forEach(w => { if (w?.name) set.add(String(w.name)); });
+          }
+          return;
+        }
         let v = '';
         if (key === 'active_status') {
           v = item.active_status !== false ? this.$t('active') : this.$t('inactive');
@@ -1134,8 +1651,11 @@ export default {
       }
       this.loading = false;
     },
-    openDialog(item) {
+    openDialog(item, opts = {}) {
       this.editing = item;
+      this.chamberNameManuallyEdited = false;
+      this.showAddChamberForm = false;
+      this.newChamberForm = { name: '', warehouse_category_id: null, has_sejour: true };
       if (item) {
         this.form = {
           name: item.name || '',
@@ -1148,6 +1668,10 @@ export default {
           website: item.website || '',
           description: item.description || '',
           active_status: item.active_status !== false,
+          create_chamber: false,
+          chamber_name: '',
+          chamber_category_id: null,
+          chamber_has_sejour: true,
           bank_name: item.bank_name || '',
           bank_agency: item.bank_agency || '',
           bank_account_holder: item.bank_account_holder || '',
@@ -1161,7 +1685,19 @@ export default {
           plafond_mode: item.plafond_mode || 'monthly',
           plafond_blocking_scope: item.plafond_blocking_scope || 'past_unpaid',
         };
+        this.editableChambers = this.getPartnerWarehouses(item).map(wh => ({
+          id: wh.id,
+          name: wh.name || '',
+          original_name: wh.name || '',
+          warehouse_category_id: wh.warehouse_category_id ?? null,
+          original_category_id: wh.warehouse_category_id ?? null,
+          has_sejour: Boolean(wh.has_sejour),
+          original_has_sejour: Boolean(wh.has_sejour),
+          total_weight: wh.total_weight || 0,
+          saving: false,
+        }));
       } else {
+        this.editableChambers = [];
         this.form = {
           name: '',
           ice: '',
@@ -1173,6 +1709,10 @@ export default {
           website: '',
           description: '',
           active_status: true,
+          create_chamber: false,
+          chamber_name: '',
+          chamber_category_id: null,
+          chamber_has_sejour: true,
           bank_name: '',
           bank_agency: '',
           bank_account_holder: '',
@@ -1188,15 +1728,23 @@ export default {
         };
       }
       this.dialog = true;
+      if (opts && opts.focusChambers) {
+        this.$nextTick(() => {
+          setTimeout(() => {
+            this.$refs.chambersSectionRef?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 120);
+        });
+      }
     },
-    buildSaveSummaryDetail() {
+    buildSaveSummaryDetail(extraChamberName = null) {
       const bankStr = typeof this.form.bank_name === 'object' && this.form.bank_name !== null
         ? (this.form.bank_name.value || this.form.bank_name.title || '')
         : (this.form.bank_name || '');
       const delayStr = this.parsedPaymentDelay === 0
         ? this.$t('immediate')
         : (this.parsedPaymentDelay !== null ? this.$t('delay_days_short', { days: this.parsedPaymentDelay }) : '');
-      return [this.form.name, bankStr, this.form.rib ? this.formatRib(this.form.rib) : '', delayStr]
+      const whStr = extraChamberName ? `${this.$t('linked_chamber')}: ${extraChamberName}` : '';
+      return [this.form.name, whStr, bankStr, this.form.rib ? this.formatRib(this.form.rib) : '', delayStr]
         .filter(Boolean)
         .join(' • ');
     },
@@ -1213,8 +1761,9 @@ export default {
       const bankNameStr = typeof this.form.bank_name === 'object' && this.form.bank_name !== null
         ? String(this.form.bank_name.value || this.form.bank_name.title || '').trim()
         : String(this.form.bank_name || '').trim();
+      const { create_chamber, chamber_name, chamber_category_id, chamber_has_sejour, ...baseFields } = this.form;
       const payload = {
-        ...this.form,
+        ...baseFields,
         bank_name: bankNameStr || null,
         bank_agency: String(this.form.bank_agency || '').trim() || null,
         bank_account_holder: String(this.form.bank_account_holder || '').trim() || null,
@@ -1223,14 +1772,44 @@ export default {
         swift_code: String(this.form.swift_code || '').trim().toUpperCase() || null,
         payment_delay_days: this.parsedPaymentDelay,
       };
+      if (!this.editing && create_chamber) {
+        payload.create_chamber = true;
+        payload.chamber_name = String(chamber_name || this.form.name || '').trim();
+        payload.chamber_category_id = chamber_category_id || null;
+        payload.chamber_has_sejour = Boolean(chamber_has_sejour);
+      }
       this.saving = true;
       try {
         if (this.editing) {
           await this.clientStore.updateClient(this.editing.id, payload);
+          const dirtyChambers = this.editableChambers.filter(ch => this.isChamberDirty(ch) && String(ch.name || '').trim());
+          for (const ch of dirtyChambers) {
+            await this.warehouseStore.updateWarehouse(ch.id, {
+              name: String(ch.name).trim(),
+              warehouse_category_id: ch.warehouse_category_id || null,
+              has_sejour: Boolean(ch.has_sejour),
+              stock_type: 'third_party',
+              client_id: this.editing.id,
+            });
+          }
+          if (this.showAddChamberForm && String(this.newChamberForm.name || '').trim()) {
+            await this.warehouseStore.createWarehouse({
+              name: String(this.newChamberForm.name).trim(),
+              warehouse_category_id: this.newChamberForm.warehouse_category_id || null,
+              has_sejour: Boolean(this.newChamberForm.has_sejour),
+              stock_type: 'third_party',
+              client_id: this.editing.id,
+            });
+          }
           this.triggerSummarySnackbar(this.$t('client_updated'), this.buildSaveSummaryDetail(), '#00838F');
         } else {
-          await this.clientStore.createClient(payload);
-          this.triggerSummarySnackbar(this.$t('client_created'), this.buildSaveSummaryDetail(), '#00838F');
+          const created = await this.clientStore.createClient(payload);
+          const createdWh = this.clientStore.lastCreatedWarehouse;
+          this.triggerSummarySnackbar(
+            this.$t('client_created', { name: created?.name || this.form.name }),
+            this.buildSaveSummaryDetail(createdWh?.name || null),
+            '#00838F'
+          );
         }
         this.dialog = false;
         this.fetchItems();
@@ -1259,7 +1838,7 @@ export default {
         this.fetchItems();
       } catch (e) {
         console.error(e);
-        this.triggerSummarySnackbar(this.$t('error_occurred'), 'Delete failed', 'error');
+        this.triggerSummarySnackbar(this.$t('error_occurred'), e.response?.data?.message || this.$t('error_occurred'), 'error');
       }
       this.deleteTarget = null;
       this.deleteDialog = false;
@@ -1309,6 +1888,12 @@ export default {
           icon: 'mdi-file-document-outline',
           color: '#00838F',
           action: () => this.$router.push({ name: 'list_client_invoice', query: { client_id: item.id } })
+        },
+        {
+          title: this.$t('linked_chambers'),
+          icon: 'mdi-warehouse',
+          color: '#00838F',
+          action: () => this.openDialog(item, { focusChambers: true })
         }
       ];
 

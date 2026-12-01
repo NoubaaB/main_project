@@ -36,50 +36,86 @@ class WarehouseResolver
 
     public static function resolveHierarchicalStock($root, array $args, $context)
     {
-        $controller = new \App\Http\Controllers\WarehouseController();
+        $controller = app(WarehouseController::class);
         $request = new \Illuminate\Http\Request($args);
         $response = $controller->hierarchicalStock($request);
         return json_decode($response->getContent(), true);
     }
 
-    public static function resolveWarehouses($root, array $args, $context)
+    private static function formatWarehouseNode(Warehouse $w): array
     {
-        return Warehouse::with('category')->orderBy('name', 'asc')->get()->map(function ($w) {
-            return [
-                'id' => $w->id,
-                'name' => $w->name,
-                'capacity' => (float) $w->capacity,
-                'stock_type' => $w->stock_type ?? 'company',
-                'warehouse_category_id' => $w->warehouse_category_id,
-                'category' => $w->category ? [
-                    'id' => $w->category->id,
-                    'name' => $w->category->name,
-                    'description' => $w->category->description,
-                ] : null,
-                'created_at' => (string) $w->created_at,
-                'updated_at' => (string) $w->updated_at,
-            ];
-        })->all();
-    }
+        $rates = $w->relationLoaded('sejourRates')
+            ? $w->sejourRates->map(fn ($r) => [
+                'id' => $r->id,
+                'warehouse_id' => (int) $r->warehouse_id,
+                'start_date' => $r->start_date?->format('Y-m-d'),
+                'end_date' => $r->end_date?->format('Y-m-d'),
+                'daily_rate_per_kg' => (float) $r->daily_rate_per_kg,
+                'service_unit_price' => (float) $r->service_unit_price,
+                'weight_unit' => (int) ($r->weight_unit ?: 1000),
+                'status' => $r->end_date === null ? 'ongoing' : 'dated',
+            ])->values()->all()
+            : [];
 
-    public static function resolveWarehouse($root, array $args, $context)
-    {
-        $w = Warehouse::with('category')->find($args['id'] ?? null);
-        if (!$w) return null;
         return [
             'id' => $w->id,
             'name' => $w->name,
-            'capacity' => (float) $w->capacity,
-            'stock_type' => $w->stock_type ?? 'company',
+            'description' => $w->description,
+            'capacity' => (float) ($w->capacity ?? 0),
+            'stock_type' => Warehouse::normalizeStockType($w->stock_type),
+            'warehouse_type' => $w->warehouse_type,
             'warehouse_category_id' => $w->warehouse_category_id,
+            'client_id' => $w->client_id ? (int) $w->client_id : null,
+            'supplier_id' => $w->supplier_id ? (int) $w->supplier_id : null,
+            'has_sejour' => (bool) $w->has_sejour,
+            'operation_service_fee' => (float) ($w->operation_service_fee ?? 0),
+            'allow_production_effect' => (bool) $w->allow_production_effect,
+            'total_weight' => (float) ($w->total_weight ?? 0),
             'category' => $w->category ? [
                 'id' => $w->category->id,
                 'name' => $w->category->name,
                 'description' => $w->category->description,
             ] : null,
+            'client' => $w->client ? [
+                'id' => $w->client->id,
+                'name' => $w->client->name,
+            ] : null,
+            'supplier' => $w->supplier ? [
+                'id' => $w->supplier->id,
+                'name' => $w->supplier->name,
+            ] : null,
+            'sejour_rates' => $rates,
+            'sejourRates' => $rates,
+            'active_sejour_rate' => $w->active_sejour_rate,
             'created_at' => (string) $w->created_at,
             'updated_at' => (string) $w->updated_at,
         ];
+    }
+
+    public static function resolveWarehouses($root, array $args, $context)
+    {
+        $query = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])
+            ->orderBy('name', 'asc');
+
+        $rawRegime = $args['stock_regime'] ?? $args['stock_type'] ?? null;
+        if ($rawRegime && strtolower((string) $rawRegime) !== 'all') {
+            $query->where('stock_type', Warehouse::normalizeStockType((string) $rawRegime));
+        }
+        if (!empty($args['client_id'])) {
+            $query->where('client_id', (int) $args['client_id']);
+        }
+        if (!empty($args['supplier_id'])) {
+            $query->where('supplier_id', (int) $args['supplier_id']);
+        }
+
+        return $query->get()->map(fn (Warehouse $w) => self::formatWarehouseNode($w))->all();
+    }
+
+    public static function resolveWarehouse($root, array $args, $context)
+    {
+        $w = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])->find($args['id'] ?? null);
+        if (!$w) return null;
+        return self::formatWarehouseNode($w);
     }
 
     public static function resolveWarehouseCategories($root, array $args, $context)
@@ -213,10 +249,20 @@ class WarehouseResolver
     // Mutations
     public static function resolveCreateWarehouse($root, array $args, $context)
     {
+        $stockType = isset($args['stock_type'])
+            ? Warehouse::normalizeStockType($args['stock_type'])
+            : ((!empty($args['client_id']) || !empty($args['supplier_id'])) ? 'third_party' : 'company');
+
         $w = Warehouse::create([
             'name' => $args['name'],
-            'capacity' => $args['capacity'] ?? null,
+            'description' => $args['description'] ?? null,
             'warehouse_category_id' => $args['warehouse_category_id'] ?? null,
+            'warehouse_type' => $args['warehouse_type'] ?? 'FishType',
+            'stock_type' => $stockType,
+            'client_id' => $stockType === 'company' ? null : ($args['client_id'] ?? null),
+            'supplier_id' => $stockType === 'company' ? null : ($args['supplier_id'] ?? null),
+            'has_sejour' => (bool) ($args['has_sejour'] ?? false),
+            'operation_service_fee' => $args['operation_service_fee'] ?? 0,
         ]);
         return self::resolveWarehouse($root, ['id' => $w->id], $context);
     }
@@ -225,8 +271,24 @@ class WarehouseResolver
     {
         $w = Warehouse::findOrFail($args['id']);
         if (isset($args['name'])) $w->name = $args['name'];
-        if (isset($args['capacity'])) $w->capacity = $args['capacity'];
-        if (isset($args['warehouse_category_id'])) $w->warehouse_category_id = $args['warehouse_category_id'];
+        if (array_key_exists('description', $args)) $w->description = $args['description'];
+        if (array_key_exists('warehouse_category_id', $args)) $w->warehouse_category_id = $args['warehouse_category_id'];
+        if (isset($args['warehouse_type'])) $w->warehouse_type = $args['warehouse_type'];
+        if (isset($args['stock_type'])) {
+            $w->stock_type = Warehouse::normalizeStockType($args['stock_type']);
+            if ($w->stock_type === 'company') {
+                $w->client_id = null;
+                $w->supplier_id = null;
+            }
+        }
+        if (array_key_exists('client_id', $args) && $w->stock_type !== 'company') {
+            $w->client_id = $args['client_id'];
+        }
+        if (array_key_exists('supplier_id', $args) && $w->stock_type !== 'company') {
+            $w->supplier_id = $args['supplier_id'];
+        }
+        if (isset($args['has_sejour'])) $w->has_sejour = (bool) $args['has_sejour'];
+        if (isset($args['operation_service_fee'])) $w->operation_service_fee = $args['operation_service_fee'];
         $w->save();
         return self::resolveWarehouse($root, ['id' => $w->id], $context);
     }

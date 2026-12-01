@@ -13,18 +13,54 @@ class WarehouseSchema
 type Query {
     hierarchicalStock(
         date: String,
+        valuation_mode: String,
         warehouse_ids: [Int],
         stock_type: String,
+        stock_regime: String,
+        ownership_type: String,
+        article_type: String,
+        client_id: Int,
+        supplier_id: Int,
         search: String
     ): HierarchicalStockResponse
-    warehouses: [Warehouse]
+    warehouses(
+        stock_type: String,
+        stock_regime: String,
+        client_id: Int,
+        supplier_id: Int
+    ): [Warehouse]
     warehouse(id: ID!): Warehouse
     warehouseCategories: [WarehouseCategory]
-    chambersOverview: [ChamberOverview]
-    speciesOverview(warehouse_ids: [Int]): [SpeciesOverview]
+    chambersOverview(
+        date: String,
+        valuation_mode: String,
+        warehouse_ids: [Int],
+        stock_type: String,
+        stock_regime: String,
+        client_id: Int,
+        supplier_id: Int,
+        search: String
+    ): [ChamberOverview]
+    speciesOverview(
+        warehouse_ids: [Int],
+        date: String,
+        valuation_mode: String,
+        stock_type: String,
+        stock_regime: String,
+        article_type: String,
+        client_id: Int,
+        supplier_id: Int,
+        search: String
+    ): [SpeciesOverview]
     stockParLot(
         warehouse_ids: [Int],
         stockable_types: [String],
+        stock_type: String,
+        stock_regime: String,
+        client_id: Int,
+        supplier_id: Int,
+        date: String,
+        valuation_mode: String,
         status: String,
         date_from: String,
         date_to: String,
@@ -60,18 +96,70 @@ type Query {
 }
 
 type Mutation {
-    createWarehouse(name: String!, capacity: Float, warehouse_category_id: Int): Warehouse
-    updateWarehouse(id: ID!, name: String, capacity: Float, warehouse_category_id: Int): Warehouse
+    createWarehouse(
+        name: String!,
+        capacity: Float,
+        warehouse_category_id: Int,
+        warehouse_type: String,
+        stock_type: String,
+        client_id: Int,
+        supplier_id: Int,
+        has_sejour: Boolean,
+        operation_service_fee: Float,
+        description: String
+    ): Warehouse
+    updateWarehouse(
+        id: ID!,
+        name: String,
+        capacity: Float,
+        warehouse_category_id: Int,
+        warehouse_type: String,
+        stock_type: String,
+        client_id: Int,
+        supplier_id: Int,
+        has_sejour: Boolean,
+        operation_service_fee: Float,
+        description: String
+    ): Warehouse
     deleteWarehouse(id: ID!): Boolean
+}
+
+type PartnerRef {
+    id: ID!
+    name: String
+}
+
+type SejourRateInfo {
+    id: ID!
+    warehouse_id: Int
+    start_date: String
+    end_date: String
+    daily_rate_per_kg: Float
+    service_unit_price: Float
+    weight_unit: Int
+    status: String
 }
 
 type Warehouse {
     id: ID!
     name: String
+    description: String
     capacity: Float
     warehouse_category_id: Int
+    warehouse_type: String
     stock_type: String
+    client_id: Int
+    supplier_id: Int
+    has_sejour: Boolean
+    operation_service_fee: Float
+    allow_production_effect: Boolean
+    total_weight: Float
     category: WarehouseCategory
+    client: PartnerRef
+    supplier: PartnerRef
+    sejour_rates: [SejourRateInfo]
+    sejourRates: [SejourRateInfo]
+    active_sejour_rate: SejourRateInfo
     created_at: String
     updated_at: String
 }
@@ -88,8 +176,28 @@ type ChamberOverview {
     category_name: String
     warehouse_type: String
     stock_type: String
+    stock_regime: String
+    client_id: Int
+    supplier_id: Int
+    client_name: String
+    supplier_name: String
+    partner_name: String
+    partner_type: String
+    client: PartnerRef
+    supplier: PartnerRef
     allow_production_effect: Boolean
     has_sejour: Boolean
+    operation_service_fee: Float
+    sejour_status: String
+    sejour_daily_rate: Float
+    sejour_service_fee: Float
+    sejour_weight_unit: Int
+    sejour_rate_start: String
+    sejour_rate_end: String
+    sejour_amount: Float
+    sejour_manipulation_fee: Float
+    avg_stay_days: Float
+    wap_configured_pct: Float
     active_lots: Int
     lots_count: Int
     active_articles: Int
@@ -97,6 +205,8 @@ type ChamberOverview {
     total_boxes: Float
     valuation: Float
     total_value: Float
+    historical_valuation: Float
+    valuation_delta: Float
     is_empty: Boolean
 }
 
@@ -111,7 +221,19 @@ type SpeciesOverview {
     total_boxes: Float
     total_valuation: Float
     total_value: Float
+    historical_valuation: Float
+    valuation_delta: Float
+    company_weight: Float
+    third_party_weight: Float
+    company_valuation: Float
+    third_party_valuation: Float
+    sejour_amount: Float
     wap: Float
+    configured_wap: Float
+    wap_source: String
+    wap_scope: String
+    wap_date_start: String
+    wap_date_end: String
     lots_count: Int
     active_lots_preview: [String]
 }
@@ -132,6 +254,11 @@ type StockLotArticle {
     id: ID!
     warehouse_id: Int
     warehouse_name: String
+    stock_type: String
+    stock_regime: String
+    client_id: Int
+    supplier_id: Int
+    client_name: String
     article_name: String
     clean_type: String
     clean_source: String
@@ -145,8 +272,23 @@ type StockLotArticle {
     remaining_boxes: Float
     package_type_name: String
     unit_price: Float
+    historical_unit_price: Float
+    historical_valuation: Float
+    valuation_delta: Float
     wap: Float
+    configured_wap: Float
+    wap_source: String
+    wap_scope: String
+    wap_date_start: String
+    wap_date_end: String
     total_price: Float
+    has_sejour: Boolean
+    sejour_status: String
+    sejour_daily_rate: Float
+    sejour_service_fee: Float
+    sejour_weight_unit: Int
+    sejour_days: Int
+    sejour_amount: Float
     is_depleted: Boolean
     operations_count: Int
     operations: [StockLotArticleOperation]
@@ -155,6 +297,11 @@ type StockLotArticle {
 type StockLotWarehouse {
     id: ID
     name: String
+    stock_type: String
+    client_id: Int
+    supplier_id: Int
+    client_name: String
+    supplier_name: String
 }
 
 type StockLot {
@@ -163,6 +310,10 @@ type StockLot {
     first_date: String
     last_date: String
     age_days: Float
+    sejour_days: Int
+    sejour_amount: Float
+    stock_types: [String]
+    partners: [String]
     supplier_name: String
     fishery_name: String
     origin_name: String
@@ -177,6 +328,8 @@ type StockLot {
     remaining_boxes: Float
     exited_boxes: Float
     total_valuation: Float
+    historical_valuation: Float
+    valuation_delta: Float
     avg_unit_price: Float
     status: String
     articles_count: Int
@@ -194,7 +347,21 @@ type StockParLotSummary {
     total_exited_weight: Float
     total_initial_boxes: Float
     total_valuation: Float
+    historical_valuation: Float
+    valuation_delta: Float
     occupied_chambers: Int
+    company_weight: Float
+    third_party_weight: Float
+    company_valuation: Float
+    company_historical_valuation: Float
+    third_party_valuation: Float
+    client_valuation: Float
+    company_sejour_amount: Float
+    client_sejour_amount: Float
+    total_sejour_amount: Float
+    avg_stay_days: Float
+    wap_configured_pct: Float
+    historical_fallback_pct: Float
 }
 
 type StockParLotPagination {
@@ -472,6 +639,7 @@ type LotPedigreeResponse {
 type HierarchicalStockResponse {
     date: String
     is_historical: Boolean
+    valuation_mode: String
     summary: HierarchicalStockSummary
     fefo_alerts: [HierarchicalFefoAlert]
     chambers: [HierarchicalChamber]
@@ -482,15 +650,40 @@ type HierarchicalStockSummary {
     total_weight: Float
     total_boxes: Float
     total_valuation: Float
+    total_historical_valuation: Float
+    historical_valuation: Float
+    valuation_delta: Float
     chambers_count: Int
     species_count: Int
     aged_lots_count: Int
+    company_chambers_count: Int
+    third_party_chambers_count: Int
+    company_weight: Float
+    third_party_weight: Float
+    company_boxes: Float
+    third_party_boxes: Float
+    company_valuation: Float
+    company_historical_valuation: Float
+    company_valuation_delta: Float
+    third_party_valuation: Float
+    client_valuation: Float
+    wap_configured_weight: Float
+    wap_configured_valuation: Float
+    wap_configured_pct: Float
+    historical_fallback_pct: Float
+    sejour_chambers_count: Int
+    company_sejour_amount: Float
+    client_sejour_amount: Float
+    total_sejour_amount: Float
+    total_manipulation_fee: Float
+    avg_stay_days: Float
 }
 
 type HierarchicalFefoAlert {
     id: ID
     date: String
     storage_age_days: Int
+    sejour_days: Int
     age_category: String
     reception_tracking_number: String
     supplier_name: String
@@ -500,6 +693,10 @@ type HierarchicalFefoAlert {
     package_count: Float
     remaining_weight: Float
     total_price: Float
+    stock_type: String
+    stock_regime: String
+    partner_name: String
+    sejour_amount: Float
     is_critical: Boolean
 }
 
@@ -507,8 +704,30 @@ type HierarchicalChamber {
     id: ID
     name: String
     num_chambre: String
+    category_name: String
     warehouse_type: String
     stock_type: String
+    stock_regime: String
+    client_id: Int
+    supplier_id: Int
+    client_name: String
+    supplier_name: String
+    partner_name: String
+    partner_type: String
+    client: PartnerRef
+    supplier: PartnerRef
+    has_sejour: Boolean
+    operation_service_fee: Float
+    sejour_status: String
+    sejour_daily_rate: Float
+    sejour_service_fee: Float
+    sejour_weight_unit: Int
+    sejour_rate_start: String
+    sejour_rate_end: String
+    sejour_amount: Float
+    sejour_manipulation_fee: Float
+    avg_stay_days: Float
+    wap_configured_pct: Float
     target_temperature: Float
     temperature_status: String
     zone_type: String
@@ -521,6 +740,8 @@ type HierarchicalChamber {
     total_weight: Float
     total_boxes: Float
     total_valuation: Float
+    historical_valuation: Float
+    valuation_delta: Float
     species_count: Int
     lots_count: Int
     species: [HierarchicalSpecies]
@@ -538,7 +759,15 @@ type HierarchicalSpecies {
     total_weight: Float
     total_boxes: Float
     total_valuation: Float
+    historical_valuation: Float
+    valuation_delta: Float
     avg_unit_price: Float
+    configured_wap: Float
+    wap_source: String
+    wap_scope: String
+    wap_date_start: String
+    wap_date_end: String
+    sejour_amount: Float
     chamber_percentage: Float
     lots_count: Int
     lots: [HierarchicalLot]
@@ -548,6 +777,7 @@ type HierarchicalLot {
     id: ID
     date: String
     storage_age_days: Int
+    sejour_days: Int
     age_category: String
     reception_tracking_number: String
     supplier_name: String
@@ -558,7 +788,28 @@ type HierarchicalLot {
     initial_weight: Float
     remaining_weight: Float
     unit_price: Float
+    historical_unit_price: Float
+    historical_valuation: Float
+    valuation_delta: Float
+    configured_wap: Float
+    wap_source: String
+    wap_scope: String
+    wap_date_start: String
+    wap_date_end: String
     total_price: Float
+    stock_type: String
+    stock_regime: String
+    client_id: Int
+    supplier_id: Int
+    supplier_owner_id: Int
+    client_name: String
+    partner_name: String
+    has_sejour: Boolean
+    sejour_status: String
+    sejour_daily_rate: Float
+    sejour_service_fee: Float
+    sejour_weight_unit: Int
+    sejour_amount: Float
 }
 
 type EmballageStockItem {

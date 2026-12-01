@@ -413,6 +413,9 @@
                 <div class="wh-sheet-desc" style="opacity: 0.9;">
                   {{ currentViewSubtitle }}
                 </div>
+                <div v-if="filterContextSummaryText" class="wh-sheet-desc mt-1" style="opacity: 0.92; font-weight: 600;">
+                  {{ filterContextSummaryText }}
+                </div>
               </div>
               <div class="text-right d-none d-sm-block">
                 <span class="wh-sheet-chip">
@@ -423,7 +426,7 @@
             </div>
 
             <!-- 3. KPI Summary Strip (if enabled) -->
-            <div v-if="showKpiSummary" class="wh-sheet-kpis-strip d-flex align-center ga-2 mb-3">
+            <div v-if="showKpiSummary" class="wh-sheet-kpis-strip d-flex align-center ga-2 mb-3 flex-wrap">
               <div class="wh-sheet-kpi-pill">
                 <span class="wh-kpi-lbl">{{ kpiBadge1Label }}</span>
                 <span class="wh-kpi-val">{{ kpiBadge1Value }}</span>
@@ -439,6 +442,10 @@
               <div class="wh-sheet-kpi-pill">
                 <span class="wh-kpi-lbl">{{ tLabel('total_stock_value', 'Valorisation Stock') }}</span>
                 <span class="wh-kpi-val" style="color: #FF9800;">{{ main.formatDisplayNumber(totalValuationPreview) }} {{ main.currency }}</span>
+              </div>
+              <div v-if="totalSejourPreview > 0" class="wh-sheet-kpi-pill">
+                <span class="wh-kpi-lbl">{{ tLabel('sejour_system', 'Séjour Total') }}</span>
+                <span class="wh-kpi-val" style="color: #00838F;">{{ main.formatDisplayNumber(totalSejourPreview) }} {{ main.currency }}</span>
               </div>
             </div>
 
@@ -630,14 +637,23 @@
                       <template v-else-if="col.key === 'remaining_weight' || col.key === 'initial_weight' || col.key === 'exited_weight' || col.key === 'total_weight' || col.key === 'weight' || col.key === 'in_weight' || col.key === 'out_weight' || col.key === 'net_weight' || col.key === 'cumulative_net_weight'">
                         <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key]) }} Kg</span>
                       </template>
-                      <template v-else-if="col.key === 'total_valuation' || col.key === 'valuation' || col.key === 'in_valuation' || col.key === 'out_valuation'">
-                        <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key]) }} {{ main.currency }}</span>
+                      <template v-else-if="col.key === 'total_valuation' || col.key === 'valuation' || col.key === 'in_valuation' || col.key === 'out_valuation' || col.key === 'sejour_amount'">
+                        <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key] || 0) }} {{ main.currency }}</span>
                       </template>
                       <template v-else-if="col.key === 'remaining_boxes' || col.key === 'total_boxes' || col.key === 'boxes' || col.key === 'in_boxes' || col.key === 'out_boxes'">
                         <span class="font-weight-medium">{{ main.formatDisplayNumber(row[col.key]) }}</span>
                       </template>
-                      <template v-else-if="col.key === 'avg_unit_price' || col.key === 'wap'">
-                        <span>{{ (row.avg_unit_price > 0 || row.wap > 0) ? main.formatDisplayNumber(row.avg_unit_price || row.wap) : '-' }}</span>
+                      <template v-else-if="col.key === 'avg_unit_price' || col.key === 'wap' || col.key === 'configured_wap'">
+                        <span>{{ (row[col.key] > 0 || row.avg_unit_price > 0 || row.wap > 0) ? main.formatDisplayNumber(row[col.key] ?? row.avg_unit_price ?? row.wap) : '-' }}</span>
+                      </template>
+                      <template v-else-if="col.key === 'ownership_label'">
+                        <span>{{ formatRowOwnership(row) }}</span>
+                      </template>
+                      <template v-else-if="col.key === 'wap_source'">
+                        <span>{{ formatRowWapSource(row) }}</span>
+                      </template>
+                      <template v-else-if="col.key === 'sejour_status'">
+                        <span>{{ row.has_sejour ? (row.sejour_status || 'ongoing') : '-' }}</span>
                       </template>
                       <template v-else-if="col.key === 'species_list'">
                         <span>{{ (row.species_list || []).join(', ') || '-' }}</span>
@@ -768,6 +784,10 @@ export default {
       type: Object,
       default: () => ({}),
     },
+    filterContext: {
+      type: Object,
+      default: () => ({}),
+    },
   },
   emits: ['update:modelValue', 'printed', 'view-change', 'data-loaded'],
   data() {
@@ -874,25 +894,30 @@ export default {
       return {
         stock_par_lot: [
           { key: 'lot_number', label: this.tLabel('lot_number', 'N° Suivi Réception'), align: 'left', default: true },
+          { key: 'ownership_label', label: this.tLabel('stock_regime', 'Ownership'), align: 'left', default: true },
           { key: 'status', label: this.tLabel('status', 'Statut'), align: 'center', default: true },
           { key: 'first_date', label: this.tLabel('date', 'Date Réception'), align: 'center', default: true },
           { key: 'age_days', label: this.tLabel('age_days', 'Âge'), align: 'center', default: true },
           { key: 'supplier_name', label: this.tLabel('suppliers', 'Fournisseur'), align: 'left', default: true },
           { key: 'primary_warehouse', label: this.tLabel('chamber_location', 'Chambre'), align: 'center', default: true },
           { key: 'species_list', label: this.tLabel('contained_species', 'Espèces'), align: 'left', default: true },
-          { key: 'initial_weight', label: this.tLabel('initial_weight_label', 'Poids Init. (Kg)'), align: 'right', default: true },
+          { key: 'initial_weight', label: this.tLabel('initial_weight_label', 'Poids Init. (Kg)'), align: 'right', default: false },
           { key: 'remaining_weight', label: this.tLabel('remaining_weight_label', 'Solde Stock (Kg)'), align: 'right', default: true },
           { key: 'remaining_boxes', label: this.tLabel('package_count', 'Cartons'), align: 'center', default: true },
           { key: 'avg_unit_price', label: this.tLabel('wap', 'PMP (DH/Kg)'), align: 'right', default: true },
+          { key: 'sejour_amount', label: this.tLabel('sejour_amount', 'Séjour (DH)'), align: 'right', default: true },
           { key: 'total_valuation', label: this.tLabel('total_price', 'Valeur (DH)'), align: 'right', default: true },
           { key: 'articles_count', label: this.tLabel('articles', 'Nbr Articles'), align: 'center', default: false },
         ],
         chambers: [
           { key: 'name', label: this.tLabel('warehouse', 'Chambre Froide'), align: 'left', default: true },
+          { key: 'ownership_label', label: this.tLabel('stock_regime', 'Ownership / Partner'), align: 'left', default: true },
           { key: 'category_name', label: this.tLabel('type', 'Catégorie'), align: 'center', default: true },
           { key: 'active_lots', label: this.tLabel('active_lots', 'N° Suivi Actifs'), align: 'center', default: true },
           { key: 'total_weight', label: this.tLabel('remaining_weight_label', 'Poids Stock (Kg)'), align: 'right', default: true },
           { key: 'total_boxes', label: this.tLabel('caisses', 'Colis / Cartons'), align: 'center', default: true },
+          { key: 'sejour_status', label: this.tLabel('sejour_system', 'Séjour'), align: 'center', default: true },
+          { key: 'sejour_amount', label: this.tLabel('sejour_amount', 'Séjour (DH)'), align: 'right', default: true },
           { key: 'valuation', label: this.tLabel('total_price', 'Valorisation (DH)'), align: 'right', default: true },
         ],
         species: [
@@ -901,7 +926,10 @@ export default {
           { key: 'process_name', label: this.tLabel('process', 'Traitement'), align: 'center', default: true },
           { key: 'total_weight', label: this.tLabel('remaining_weight_label', 'Poids Stock (Kg)'), align: 'right', default: true },
           { key: 'total_boxes', label: this.tLabel('package_count', 'Cartons'), align: 'center', default: true },
+          { key: 'configured_wap', label: this.tLabel('configured_wap_label', 'PMP Config.'), align: 'right', default: true },
+          { key: 'wap_source', label: this.tLabel('valuation_rule_mode', 'Règle PMP'), align: 'center', default: true },
           { key: 'wap', label: this.tLabel('wap', 'PMP (DH/Kg)'), align: 'right', default: true },
+          { key: 'sejour_amount', label: this.tLabel('sejour_amount', 'Séjour (DH)'), align: 'right', default: false },
           { key: 'total_valuation', label: this.tLabel('total_price', 'Valorisation (DH)'), align: 'right', default: true },
           { key: 'lots_count', label: this.tLabel('active_lots', 'Nbr Lots'), align: 'center', default: true },
         ],
@@ -1236,6 +1264,25 @@ export default {
       return (this.internalLotsSummary?.total_initial_boxes ?? this.lotsSummary.total_initial_boxes) || 0;
     },
 
+    filterContextSummaryText() {
+      const ctx = this.filterContext || {};
+      const parts = [];
+      if (ctx.stock_regime === 'company') parts.push(this.tLabel('company_stock', 'Company Stock'));
+      else if (ctx.stock_regime === 'third_party') parts.push(this.tLabel('client_partner_stock', 'Client / Partner Stock'));
+      if (ctx.partner_label) parts.push(ctx.partner_label);
+      if (ctx.date) parts.push(`${this.tLabel('valuation_reference_date', 'Date')}: ${this.main.formateDate(ctx.date)}`);
+      if (ctx.valuation_mode) parts.push(`${this.tLabel('valuation_rule_mode', 'Mode')}: ${this.tLabel('valuation_mode_' + ctx.valuation_mode, ctx.valuation_mode)}`);
+      return parts.join('  •  ');
+    },
+
+    totalSejourPreview() {
+      const rows = this.previewDataRows;
+      if (['stock_par_lot', 'chambers', 'species'].includes(this.selectedView)) {
+        return rows.reduce((s, r) => s + (parseFloat(r.sejour_amount) || 0), 0);
+      }
+      return parseFloat(this.filterContext?.summary?.total_sejour_amount || 0);
+    },
+
     totalValuationPreview() {
       const rows = this.previewDataRows;
       if (this.selectedView === 'stock_par_lot') return rows.reduce((s, l) => s + (parseFloat(l.total_valuation) || 0), 0);
@@ -1273,7 +1320,10 @@ export default {
     },
     modelValue(val) {
       if (val) {
-        this.selectedView = this.initialView || 'stock_par_lot';
+        this.selectedView = this.normalizePrintableView(this.initialView);
+        this.internalChambers = [];
+        this.internalSpecies = [];
+        this.internalLots = [];
         this.initColumnsForView();
         try { moment.locale(this.currentLocale); } catch (e) {}
         if (this.printConfig) {
@@ -1287,14 +1337,14 @@ export default {
     },
     initialView(val) {
       if (val) {
-        this.selectedView = val;
+        this.selectedView = this.normalizePrintableView(val);
         this.initColumnsForView();
-        this.fetchViewData(val);
+        this.fetchViewData(this.selectedView);
       }
     },
   },
   mounted() {
-    this.selectedView = this.initialView || 'stock_par_lot';
+    this.selectedView = this.normalizePrintableView(this.initialView);
     this.initColumnsForView();
     try { moment.locale(this.currentLocale); } catch (e) {}
     if (this.printConfig) {
@@ -1308,6 +1358,33 @@ export default {
     }
   },
   methods: {
+    normalizePrintableView(v) {
+      if (!v || v === 'hierarchical_stock' || v === 'traceability') return 'stock_par_lot';
+      return v;
+    },
+
+    formatRowOwnership(row) {
+      if (!row) return '-';
+      if (Array.isArray(row.stock_types)) {
+        if (row.stock_types.includes('third_party')) {
+          return (row.partners && row.partners.length) ? row.partners.join(', ') : this.tLabel('client_partner_stock', 'Client / Partner');
+        }
+        return this.tLabel('company_stock', 'Company Stock');
+      }
+      if (row.stock_type === 'third_party') {
+        return row.partner_name || row.client_name || row.supplier_name || this.tLabel('client_partner_stock', 'Client / Partner');
+      }
+      return this.tLabel('company_stock', 'Company Stock');
+    },
+
+    formatRowWapSource(row) {
+      if (!row || !row.wap_source) return '-';
+      if (row.wap_source === 'ongoing') return this.tLabel('ongoing', 'Ongoing');
+      if (row.wap_source === 'dated') return row.wap_date_start ? `[${row.wap_date_start}..${row.wap_date_end || ''}]` : this.tLabel('dated_rule', 'Dated');
+      if (row.wap_source === 'mixed') return this.tLabel('mixed_rules', 'Mixed');
+      return this.tLabel('historical', 'Historical');
+    },
+
     tLabel(key, fallback) {
       const _loc = this.currentLocale;
       if (!key) return fallback || '';
@@ -1324,7 +1401,7 @@ export default {
         'remaining_weight', 'initial_weight', 'total_weight', 'weight',
         'in_weight', 'out_weight', 'net_weight', 'cumulative_net_weight',
         'remaining_boxes', 'total_boxes', 'boxes', 'in_boxes', 'out_boxes',
-        'total_valuation', 'valuation', 'in_valuation', 'out_valuation',
+        'total_valuation', 'valuation', 'in_valuation', 'out_valuation', 'sejour_amount',
         'avg_unit_price', 'wap',
         'active_lots', 'lots_count', 'articles_count',
       ];
@@ -1355,8 +1432,8 @@ export default {
         return this.main.formatDisplayNumber(sum);
       }
 
-      // 3. VALUATION
-      if (['total_valuation', 'valuation', 'in_valuation', 'out_valuation'].includes(key)) {
+      // 3. VALUATION & SÉJOUR
+      if (['total_valuation', 'valuation', 'in_valuation', 'out_valuation', 'sejour_amount'].includes(key)) {
         const sum = rows.reduce((s, r) => s + (parseFloat(r[key]) || 0), 0);
         return `${this.main.formatDisplayNumber(sum)} ${this.main.currency}`;
       }
@@ -1419,29 +1496,41 @@ export default {
       if (hasData) return;
 
       this.loadingData = true;
+      const ctx = this.filterContext || {};
+      const sharedParams = {
+        date: ctx.date || undefined,
+        valuation_mode: ctx.valuation_mode || undefined,
+        stock_regime: ctx.stock_regime || undefined,
+        stock_type: ctx.stock_type || undefined,
+        client_id: ctx.client_id || undefined,
+        supplier_id: ctx.supplier_id || undefined,
+        warehouse_ids: (ctx.warehouse_ids && ctx.warehouse_ids.length) ? ctx.warehouse_ids : undefined,
+      };
       try {
         if (v === 'chambers') {
-          const res = await axios.get('/api/warehouses/chambers-overview');
+          const res = await axios.get('/api/warehouses/chambers-overview', { params: sharedParams });
           this.internalChambers = res.data.chambers || [];
           this.$emit('data-loaded', { view: 'chambers', data: this.internalChambers });
         } else if (v === 'species') {
-          const res = await axios.get('/api/warehouses/species-overview');
+          const res = await axios.get('/api/warehouses/species-overview', { params: sharedParams });
           this.internalSpecies = res.data.species || [];
           this.$emit('data-loaded', { view: 'species', data: this.internalSpecies });
         } else if (v === 'journal') {
           const res = await axios.get('/api/warehouses/stock-movements-journal', {
-            params: { no_pagination: true }
+            params: { no_pagination: true, warehouse_ids: sharedParams.warehouse_ids }
           });
           this.internalJournal = res.data.movements || [];
           this.internalJournalTotals = res.data.totals || null;
           this.$emit('data-loaded', { view: 'journal', data: this.internalJournal, totals: res.data.totals });
         } else if (v === 'analytics') {
-          const res = await axios.get('/api/warehouses/analytics');
+          const res = await axios.get('/api/warehouses/analytics', {
+            params: { warehouse_ids: sharedParams.warehouse_ids }
+          });
           this.internalAnalytics = res.data || {};
           this.$emit('data-loaded', { view: 'analytics', data: this.internalAnalytics });
         } else if (v === 'stock_par_lot') {
           const res = await axios.get('/api/warehouses/stock-par-lot', {
-            params: { status: 'in_stock', per_page: 100 }
+            params: { ...sharedParams, status: 'in_stock', per_page: 100 }
           });
           this.internalLots = res.data.lots || [];
           this.internalLotsSummary = res.data.summary || null;
@@ -1492,9 +1581,12 @@ export default {
     exportExcelPreview() {
       if (!this.previewDataRows.length) return;
       const headers = this.activeColumnsList.map(c => c.label);
-      const rows = this.previewDataRows.map((r, rIdx) => {
+      const rows = this.previewDataRows.map((r) => {
         return this.activeColumnsList.map(col => {
           if (col.key === 'species_list') return (r.species_list || []).join(', ');
+          if (col.key === 'ownership_label') return this.formatRowOwnership(r);
+          if (col.key === 'wap_source') return this.formatRowWapSource(r);
+          if (col.key === 'sejour_status') return r.has_sejour ? (r.sejour_status || 'ongoing') : '-';
           return r[col.key] !== undefined ? r[col.key] : '';
         });
       });

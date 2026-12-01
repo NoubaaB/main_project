@@ -157,7 +157,7 @@
               <div class="param-actions-cell">
                 <v-tooltip :text="$t('wap_config')" location="top">
                   <template #activator="{ props }">
-                    <v-btn v-bind="props" icon size="28" variant="tonal" color="purple" class="param-action-btn" @click="openWapDialog(item)">
+                    <v-btn v-bind="props" icon size="28" variant="tonal" color="#a21ee5" class="param-action-btn" @click="openWapDialog(item)">
                       <v-icon size="15">mdi-calculator</v-icon>
                     </v-btn>
                   </template>
@@ -505,79 +505,127 @@
     </v-dialog>
 
     <!-- ============= WAP CONFIGURATION DIALOG ============= -->
-    <v-dialog v-model="wapDialog" max-width="880" persistent scrollable>
-      <v-card class="param-dialog-card">
-        <div class="param-dialog-header">
-          <div class="d-flex align-center ga-3">
-            <div class="param-dialog-icon-badge" style="background: rgba(147, 66, 245, 0.12); color: #9333ea;">
-              <v-icon size="22">mdi-calculator</v-icon>
+    <v-dialog v-model="wapDialog" max-width="940" persistent scrollable>
+      <v-card class="rounded-xl overflow-hidden param-dialog-card" elevation="24">
+        <div class="param-dialog-header" style="background: linear-gradient(135deg, #c015b4 0%, #a21ee5 40%, #9742f5 100%);">
+          <div class="d-flex align-center justify-space-between w-100 pa-4 text-white">
+            <div class="d-flex align-center ga-3">
+              <div class="param-dialog-icon-badge" style="background: rgba(255,255,255,0.2); color: #fff;">
+                <v-icon size="24">mdi-calculator</v-icon>
+              </div>
+              <div>
+                <div class="param-dialog-title text-h6 font-weight-bold">{{ $t('wap_config') }} - {{ selectedFishTypeForWap ? (selectedFishTypeForWap['name_' + main.lang.short] || selectedFishTypeForWap.name_en) : '' }}</div>
+                <div class="param-dialog-subtitle text-caption" style="opacity:.85">{{ $t('parameters') }} • {{ $t('weighted_average_price') }}</div>
+              </div>
             </div>
-            <div>
-              <div class="param-dialog-title">{{ $t('wap_config') }} - {{ selectedFishTypeForWap ? (selectedFishTypeForWap['name_' + main.lang.short] || selectedFishTypeForWap.name_en) : '' }}</div>
-              <div class="param-dialog-subtitle">{{ $t('parameters') }} • {{ $t('weighted_average_price') }}</div>
-            </div>
+            <v-btn icon="mdi-close" variant="text" size="small" class="text-white" @click="closeWapDialog" />
           </div>
-          <v-btn icon variant="text" size="small" density="comfortable" @click="closeWapDialog">
-            <v-icon size="18">mdi-close</v-icon>
-          </v-btn>
         </div>
-        <v-card-text class="param-dialog-body">
+        <v-card-text class="pa-5 param-dialog-body" style="max-height: 75vh;">
           <!-- WAP Rule Form -->
-          <v-card variant="outlined" class="rounded-xl pa-4 mb-4" style="border-color: rgba(147, 66, 245, 0.25); background: rgba(147, 66, 245, 0.03)">
-            <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center text-purple">
-              <v-icon size="18" color="purple" class="mr-1">mdi-plus-circle-outline</v-icon>
-              {{ editingWapRule ? $t('edit_wap_rule') : $t('add_wap_rule') }}
+          <v-card variant="outlined" class="rounded-xl pa-4 mb-4" style="border-color: rgba(162, 30, 229, 0.25); background: rgba(162, 30, 229, 0.03)">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+              <div class="text-subtitle-2 font-weight-bold d-flex align-center" style="color: #a21ee5">
+                <v-icon size="18" color="#a21ee5" class="mr-1">{{ editingWapRule ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline' }}</v-icon>
+                {{ editingWapRule ? $t('edit_wap_rule') : $t('add_wap_rule') }}
+              </div>
+              <v-chip
+                size="x-small"
+                color="#a21ee5"
+                :variant="wapForm.warehouse_selection === '__GLOBAL__' ? 'flat' : 'tonal'"
+                :class="['font-weight-bold', { 'text-white': wapForm.warehouse_selection === '__GLOBAL__' }]"
+              >
+                <v-icon start size="12">{{ wapForm.warehouse_selection === '__GLOBAL__' ? 'mdi-earth' : 'mdi-warehouse' }}</v-icon>
+                {{ wapForm.warehouse_selection === '__GLOBAL__' ? $t('global_default_rule') : $t('chamber_override_rule') }}
+              </v-chip>
             </div>
             <v-row dense>
-              <v-col cols="12" sm="6">
+              <v-col cols="12" sm="7">
                 <v-autocomplete
-                  v-model="wapForm.warehouse_id"
-                  :items="warehousesList"
-                  item-title="name"
-                  item-value="id"
-                  :label="$t('select_warehouse')"
+                  v-model="wapForm.warehouse_selection"
+                  :items="wapWarehouseOptions"
+                  item-title="label"
+                  item-value="value"
+                  :label="$t('wap_scope') + ' *'"
                   prepend-inner-icon="mdi-warehouse"
                   variant="outlined"
                   density="compact"
-                  rounded="lg"
-                  color="purple"
-                  class="text-purple mb-2"
-                  hide-details
-                ></v-autocomplete>
+                  rounded
+                  clearable
+                  color="#a21ee5"
+                  class="mb-2"
+                  hide-details="auto"
+                >
+                  <template #item="{ item, props }">
+                    <v-list-item v-bind="props" :title="item.raw.label">
+                      <template #prepend>
+                        <v-icon size="17" :color="item.raw.isGlobal ? '#a21ee5' : (item.raw.stock_type === 'third_party' ? '#00838F' : '#a21ee5')">
+                          {{ item.raw.isGlobal ? 'mdi-earth' : 'mdi-warehouse' }}
+                        </v-icon>
+                      </template>
+                      <template #append>
+                        <v-chip
+                          size="x-small"
+                          :color="item.raw.isGlobal ? '#a21ee5' : (item.raw.stock_type === 'third_party' ? '#00838F' : '#a21ee5')"
+                          :variant="item.raw.isGlobal ? 'flat' : 'tonal'"
+                          :class="{ 'text-white': item.raw.isGlobal }"
+                        >
+                          {{ item.raw.isGlobal ? $t('global_default_rule') : (item.raw.stock_type === 'third_party' ? $t('client_partner_stock') : $t('company_stock')) }}
+                        </v-chip>
+                      </template>
+                    </v-list-item>
+                  </template>
+                </v-autocomplete>
               </v-col>
-              <v-col cols="12" sm="6">
+              <v-col cols="12" sm="5">
                 <v-text-field
                   v-model.number="wapForm.wap"
                   type="number"
                   step="0.01"
                   min="0"
-                  :label="$t('wap') + ' (MAD/Kg)'"
+                  :label="$t('wap') + ' (MAD/Kg) *'"
                   variant="outlined"
                   density="compact"
-                  rounded="lg"
-                  color="purple"
-                  class="text-purple mb-2"
-                  hide-details
+                  rounded
+                  clearable
+                  color="#a21ee5"
+                  class="mb-2"
+                  hide-details="auto"
                   prepend-inner-icon="mdi-cash"
                 ></v-text-field>
               </v-col>
-              <v-col cols="12">
-                <div class="d-flex align-center justify-space-between mb-2">
-                  <div class="text-caption font-weight-bold opacity-70">{{ $t('wap_by_date_range') }}</div>
-                  <v-checkbox
-                    v-model="wapForm.is_indefinite"
-                    :label="$t('date_range')"
-                    density="compact"
-                    hide-details
-                    color="purple"
-                  ></v-checkbox>
+              <v-col cols="12" class="mt-1">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="text-caption font-weight-bold" style="color: #a21ee5;">
+                    <v-icon size="15" color="#a21ee5" class="mr-1">mdi-calendar-clock-outline</v-icon>
+                    {{ $t('wap_duration_mode') }}
+                  </div>
+                  <SegmentedPillToggle
+                    v-model="wapForm.period_mode"
+                    size="small"
+                    :items="[
+                      { value: 'ongoing', label: $t('wap_ongoing_label'), icon: 'mdi-infinity' },
+                      { value: 'date_range', label: $t('wap_dated_range_label'), icon: 'mdi-calendar-range' }
+                    ]"
+                    color="#a21ee5"
+                  />
                 </div>
+                <v-alert
+                  density="compact"
+                  variant="tonal"
+                  :color="wapForm.period_mode === 'ongoing' ? 'success' : '#a21ee5'"
+                  class="rounded-lg text-caption mb-3"
+                  :icon="wapForm.period_mode === 'ongoing' ? 'mdi-infinity' : 'mdi-calendar-range'"
+                >
+                  {{ wapForm.period_mode === 'ongoing' ? $t('wap_ongoing_hint') : $t('wap_dated_hint') }}
+                </v-alert>
                 <!-- Extended Calendar -->
                 <DatePicker
-                  v-if="wapForm.is_indefinite"
+                  v-if="wapForm.period_mode === 'date_range'"
                   v-model.range="wapDateRangeVC"
                   expanded
                   :is-dark="main.is_dark"
+                  :locale="main.lang?.short || 'en'"
                   mode="date"
                   color="purple"
                   class="rounded-lg mb-2"
@@ -587,18 +635,31 @@
                   v-model="wapSingleDateVC"
                   expanded
                   :is-dark="main.is_dark"
+                  :locale="main.lang?.short || 'en'"
                   mode="date"
                   color="purple"
                   class="rounded-lg mb-2"
                 />
-                <div class="d-flex align-center ga-4 text-caption mt-1">
-                  <div><b>{{ $t('date_start') }}:</b> <span class="text-purple font-weight-bold">{{ wapStartDateDisplay }}</span></div>
-                  <div><b>{{ $t('date_end') }}:</b> <span class="text-purple font-weight-bold">{{ wapEndDateDisplay }}</span></div>
+                <div class="d-flex align-center flex-wrap ga-3 text-caption mt-2">
+                  <v-chip size="small" color="#a21ee5" variant="tonal" class="font-weight-bold">
+                    <v-icon start size="14">mdi-calendar-start</v-icon>
+                    {{ $t('date_start') }}: {{ wapStartDateDisplay }}
+                  </v-chip>
+                  <v-icon size="14" color="grey">mdi-arrow-right</v-icon>
+                  <v-chip
+                    size="small"
+                    :color="wapForm.period_mode === 'ongoing' ? 'success' : '#a21ee5'"
+                    variant="tonal"
+                    class="font-weight-bold"
+                  >
+                    <v-icon start size="14">{{ wapForm.period_mode === 'ongoing' ? 'mdi-infinity' : 'mdi-calendar-end' }}</v-icon>
+                    {{ $t('date_end') }}: {{ wapEndDateDisplay }}
+                  </v-chip>
                 </div>
               </v-col>
-              <v-col cols="12" class="d-flex align-center justify-end mt-2 ga-2">
+              <v-col cols="12" class="d-flex align-center justify-end mt-3 ga-2">
                 <v-btn v-if="editingWapRule" variant="tonal" rounded="lg" size="small" @click="resetWapForm" class="text-capitalize">{{ $t('cancel') }}</v-btn>
-                <v-btn color="purple" variant="flat" rounded="lg" size="small" :loading="savingWapRule" @click="saveWapRule" prepend-icon="mdi-check" class="text-capitalize font-weight-bold">
+                <v-btn color="#a21ee5" variant="flat" rounded="lg" size="small" :loading="savingWapRule" @click="saveWapRule" prepend-icon="mdi-check" class="text-white text-capitalize font-weight-bold">
                   {{ editingWapRule ? $t('update') : $t('save') }}
                 </v-btn>
               </v-col>
@@ -609,7 +670,7 @@
           <div class="d-flex align-center justify-space-between mb-3">
             <div class="text-subtitle-2 font-weight-bold">{{ $t('wap_by_date_range') }}</div>
             <v-btn
-              color="purple"
+              color="#a21ee5"
               variant="tonal"
               rounded="lg"
               size="small"
@@ -623,7 +684,7 @@
           <v-data-table
             :headers="wapHeaders"
             :items="wapsList"
-            :loading="loadingWaps ? 'purple' : false"
+            :loading="loadingWaps ? '#a21ee5' : false"
             :multi-sort="true"
             density="compact"
             class="rounded-xl param-table"
@@ -631,30 +692,61 @@
           >
             <template v-slot:loading>
               <tr v-for="r in 6" :key="'fish-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 5" :key="'fish-c-' + c" class="pa-3 text-center">
+                <td v-for="c in wapHeaders.length" :key="'fish-c-' + c" class="pa-3 text-center">
                   <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
                 </td>
               </tr>
             </template>
             <template v-slot:[`item.warehouse`]="{ item }">
-              <span class="font-weight-bold">{{ item.warehouse ? item.warehouse.name : '-' }}</span>
+              <v-chip
+                v-if="!item.warehouse_id"
+                size="small"
+                color="#a21ee5"
+                variant="flat"
+                class="text-white font-weight-bold"
+              >
+                <v-icon start size="13">mdi-earth</v-icon>
+                {{ $t('all_company_chambers_global') }}
+              </v-chip>
+              <v-chip
+                v-else
+                size="small"
+                color="#a21ee5"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="13">mdi-warehouse</v-icon>
+                {{ item.warehouse ? item.warehouse.name : ('#' + item.warehouse_id) }}
+              </v-chip>
+            </template>
+            <template v-slot:[`item.rule_status`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="!item.date_end ? 'success' : '#a21ee5'"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">{{ !item.date_end ? 'mdi-infinity' : 'mdi-calendar-range' }}</v-icon>
+                {{ !item.date_end ? $t('ongoing') : $t('wap_dated_badge') }}
+              </v-chip>
             </template>
             <template v-slot:[`item.date_start`]="{ item }">
               <span>{{ main.formateDate(item.date_start) }}</span>
             </template>
             <template v-slot:[`item.date_end`]="{ item }">
-              <v-chip size="x-small" :color="item.date_end ? 'purple' : 'warning'" variant="tonal" class="font-weight-bold">
-                {{ item.date_end ? main.formateDate(item.date_end) : $t('indefinite') }}
+              <v-chip size="x-small" :color="item.date_end ? '#a21ee5' : 'success'" variant="tonal" class="font-weight-bold">
+                <v-icon v-if="!item.date_end" start size="12">mdi-infinity</v-icon>
+                {{ item.date_end ? main.formateDate(item.date_end) : $t('ongoing') }}
               </v-chip>
             </template>
             <template v-slot:[`item.wap`]="{ item }">
-              <b class="text-purple">{{ main.formatDisplayNumber(item.wap) }} MAD/Kg</b>
+              <b class="fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(item.wap) }} MAD/Kg</b>
             </template>
             <template v-slot:[`item.actions`]="{ item }">
               <div class="param-actions-cell">
                 <v-tooltip :text="$t('edit')" location="top">
                   <template #activator="{ props }">
-                    <v-btn v-bind="props" icon size="28" variant="tonal" color="purple" class="param-action-btn" @click="editWapRule(item)">
+                    <v-btn v-bind="props" icon size="28" variant="tonal" color="#a21ee5" class="param-action-btn" @click="editWapRule(item)">
                       <v-icon size="14">mdi-pencil</v-icon>
                     </v-btn>
                   </template>
@@ -679,53 +771,53 @@
 
     <!-- ============= WAP CHART & STATISTICS DIALOG ============= -->
     <v-dialog v-model="wapChartModalDialog" max-width="920" persistent scrollable>
-      <v-card class="param-dialog-card">
-        <div class="param-dialog-header">
-          <div class="d-flex align-center ga-3">
-            <div class="param-dialog-icon-badge" style="background: rgba(147, 66, 245, 0.12); color: #9333ea;">
-              <v-icon size="22">mdi-chart-timeline-variant</v-icon>
+      <v-card class="rounded-xl overflow-hidden param-dialog-card" elevation="24">
+        <div class="param-dialog-header" style="background: linear-gradient(135deg, #c015b4 0%, #a21ee5 40%, #9742f5 100%);">
+          <div class="d-flex align-center justify-space-between w-100 pa-4 text-white">
+            <div class="d-flex align-center ga-3">
+              <div class="param-dialog-icon-badge" style="background: rgba(255,255,255,0.2); color: #fff;">
+                <v-icon size="24">mdi-chart-timeline-variant</v-icon>
+              </div>
+              <div>
+                <div class="param-dialog-title text-h6 font-weight-bold">{{ $t('wap_chart_statistics') }} - {{ selectedFishTypeForWap ? (selectedFishTypeForWap['name_' + main.lang.short] || selectedFishTypeForWap.name_en) : '' }}</div>
+                <div class="param-dialog-subtitle text-caption" style="opacity:.85">{{ $t('parameters') }} • {{ $t('visual_analytics') }}</div>
+              </div>
             </div>
-            <div>
-              <div class="param-dialog-title">{{ $t('wap_chart_statistics') }} - {{ selectedFishTypeForWap ? (selectedFishTypeForWap['name_' + main.lang.short] || selectedFishTypeForWap.name_en) : '' }}</div>
-              <div class="param-dialog-subtitle">{{ $t('parameters') }} • {{ $t('visual_analytics') }}</div>
-            </div>
+            <v-btn icon="mdi-close" variant="text" size="small" class="text-white" @click="wapChartModalDialog = false" />
           </div>
-          <v-btn icon variant="text" size="small" density="comfortable" @click="wapChartModalDialog = false">
-            <v-icon size="18">mdi-close</v-icon>
-          </v-btn>
         </div>
         <v-card-text class="param-dialog-body">
           <!-- Summary Statistics Cards -->
           <v-row dense class="mb-4">
             <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="purple" class="pa-3 rounded-xl text-center">
+              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
                 <div class="text-caption text-medium-emphasis">{{ $t('min_wap') }}</div>
-                <div class="text-h6 font-weight-bold text-purple fnm-currency-num">{{ main.formatDisplayNumber(wapStats.min) }} MAD/Kg</div>
+                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.min) }} MAD/Kg</div>
               </v-card>
             </v-col>
             <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="purple" class="pa-3 rounded-xl text-center">
+              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
                 <div class="text-caption text-medium-emphasis">{{ $t('avg_wap') }}</div>
-                <div class="text-h6 font-weight-bold text-purple fnm-currency-num">{{ main.formatDisplayNumber(wapStats.avg) }} MAD/Kg</div>
+                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.avg) }} MAD/Kg</div>
               </v-card>
             </v-col>
             <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="purple" class="pa-3 rounded-xl text-center">
+              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
                 <div class="text-caption text-medium-emphasis">{{ $t('max_wap') }}</div>
-                <div class="text-h6 font-weight-bold text-purple fnm-currency-num">{{ main.formatDisplayNumber(wapStats.max) }} MAD/Kg</div>
+                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.max) }} MAD/Kg</div>
               </v-card>
             </v-col>
             <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="purple" class="pa-3 rounded-xl text-center">
+              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
                 <div class="text-caption text-medium-emphasis">{{ $t('active_rules') }}</div>
-                <div class="text-h6 font-weight-bold text-purple fnm-currency-num">{{ wapsList.length }}</div>
+                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ wapsList.length }}</div>
               </v-card>
             </v-col>
           </v-row>
 
           <!-- ApexChart for WAP Evolution -->
-          <v-card variant="outlined" class="pa-4 rounded-xl" style="border-color: rgba(147, 66, 245, 0.2)">
-            <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center text-purple">
+          <v-card variant="outlined" class="pa-4 rounded-xl" style="border-color: rgba(162, 30, 229, 0.25)">
+            <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center" style="color: #a21ee5">
               <v-icon size="18" class="mr-1">mdi-chart-line</v-icon>
               {{ $t('wap_evolution') }}
             </div>
@@ -744,17 +836,20 @@
         </v-card-text>
         <v-card-actions class="param-dialog-actions">
           <v-spacer></v-spacer>
-          <v-btn color="purple" variant="flat" rounded="lg" class="text-capitalize font-weight-bold" @click="wapChartModalDialog = false">{{ $t('close') }}</v-btn>
+          <v-btn color="#a21ee5" variant="flat" rounded="lg" class="text-white text-capitalize font-weight-bold" @click="wapChartModalDialog = false">{{ $t('close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Summary Snackbar (Rule 5) -->
-    <v-snackbar v-model="snackbar.show" :timeout="5000" location="top right" color="surface" rounded="lg" elevation="12" min-width="320" max-width="400">
-      <v-progress-linear :model-value="snackbarProgress" color="#1565C0" height="3" class="mb-2" rounded></v-progress-linear>
+    <v-snackbar v-model="snackbar.show" :timeout="5000" location="top right" color="surface" rounded="lg" elevation="12" min-width="320" max-width="420">
+      <v-progress-linear :model-value="snackbarProgress" :color="snackbar.accent || '#1565C0'" height="3" class="mb-2" rounded></v-progress-linear>
       <div class="d-flex align-center mb-1">
-        <v-icon :color="snackbar.color === 'error' ? 'error' : 'success'" class="mr-2">{{ snackbar.color === 'error' ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
+        <v-icon :color="snackbar.color === 'error' ? 'error' : (snackbar.accent || 'success')" class="mr-2">{{ snackbar.color === 'error' ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
         <span class="text-subtitle-2 font-weight-bold">{{ snackbar.text }}</span>
+      </div>
+      <div v-if="snackbar.detail" class="text-caption text-medium-emphasis ms-7">
+        {{ snackbar.detail }}
       </div>
       <template #actions>
         <v-btn variant="text" size="small" icon="mdi-close" @click="snackbar.show = false"></v-btn>
@@ -768,6 +863,8 @@ import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import VueApexCharts from 'vue3-apexcharts';
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
 import { useFishProcessType } from '@/stores/FishProcessType';
 import { useFishFamily } from '@/stores/FishFamily';
 import { useFishType } from '@/stores/FishType';
@@ -817,21 +914,43 @@ export default {
       wapsList: [],
       warehousesList: [],
       editingWapRule: null,
-      wapForm: { warehouse_id: null, wap: null, is_indefinite: false },
+      wapForm: { warehouse_selection: '__GLOBAL__', wap: null, period_mode: 'ongoing' },
       wapSingleDateVC: new Date(),
       wapDateRangeVC: { start: new Date(), end: new Date() },
       savingWapRule: false,
-      snackbar: { show: false, text: '', color: 'success' },
+      snackbar: { show: false, text: '', detail: '', color: 'success', accent: '#1565C0' },
       snackbarProgress: 100,
       snackbarTimer: null,
     };
   },
   computed: {
     main() { return useMain(); },
+    auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     fishProcessTypeStore() { return useFishProcessType(); },
     fishFamilyStore() { return useFishFamily(); },
     fishTypeStore() { return useFishType(); },
     processTypes() { return this.fishProcessTypeStore.getList; },
+    wapWarehouseOptions() {
+      const globalOpt = {
+        value: '__GLOBAL__',
+        label: this.$t('all_company_chambers_global'),
+        isGlobal: true,
+        stock_type: 'company',
+      };
+      const sortedChambers = [...(this.warehousesList || [])].sort((a, b) => {
+        const aThird = a.stock_type === 'third_party' ? 1 : 0;
+        const bThird = b.stock_type === 'third_party' ? 1 : 0;
+        if (aThird !== bThird) return aThird - bThird;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      }).map(w => ({
+        value: w.id,
+        label: w.name,
+        isGlobal: false,
+        stock_type: w.stock_type || 'company',
+      }));
+      return [globalOpt, ...sortedChambers];
+    },
     fishTypeOptions() {
       return [
         { value: 'fresh', label: this.$t('fresh') },
@@ -869,7 +988,8 @@ export default {
     },
     wapHeaders() {
       return [
-        { title: this.$t('warehouse'), key: 'warehouse', align: 'center' },
+        { title: this.$t('wap_scope'), key: 'warehouse', align: 'center' },
+        { title: this.$t('wap_rule_status'), key: 'rule_status', align: 'center', sortable: false },
         { title: this.$t('date_start'), key: 'date_start', align: 'center' },
         { title: this.$t('date_end'), key: 'date_end', align: 'center' },
         { title: this.$t('wap'), key: 'wap', align: 'center' },
@@ -877,21 +997,14 @@ export default {
       ];
     },
     wapStartDateDisplay() {
-      if (this.wapForm.is_indefinite) {
-        if (!this.wapDateRangeVC) return '-';
-        const d = this.wapDateRangeVC.start || this.wapDateRangeVC;
-        return d ? (typeof d === 'string' ? d.substring(0, 10) : new Date(d).toISOString().substring(0, 10)) : '-';
-      } else {
-        if (!this.wapSingleDateVC) return '-';
-        const d = this.wapSingleDateVC;
-        return d ? (typeof d === 'string' ? d.substring(0, 10) : new Date(d).toISOString().substring(0, 10)) : '-';
-      }
+      const d = this.wapForm.period_mode === 'date_range'
+        ? (this.wapDateRangeVC?.start || this.wapDateRangeVC)
+        : this.wapSingleDateVC;
+      return this.formatLocalDate(d) || '-';
     },
     wapEndDateDisplay() {
-      if (!this.wapForm.is_indefinite) return this.$t('indefinite');
-      if (!this.wapDateRangeVC || !this.wapDateRangeVC.end) return '-';
-      const d = this.wapDateRangeVC.end;
-      return d ? (typeof d === 'string' ? d.substring(0, 10) : new Date(d).toISOString().substring(0, 10)) : '-';
+      if (this.wapForm.period_mode === 'ongoing') return this.$t('ongoing');
+      return this.formatLocalDate(this.wapDateRangeVC?.end) || '-';
     },
     wapStats() {
       if (!this.wapsList.length) return { min: 0, max: 0, avg: 0 };
@@ -910,9 +1023,11 @@ export default {
       if (!this.wapsList.length) return [];
       const warehouseGroups = {};
       this.wapsList.forEach(item => {
-        const whName = item.warehouse ? item.warehouse.name : (this.$t('warehouse') + ' #' + item.warehouse_id);
+        const whName = item.warehouse
+          ? item.warehouse.name
+          : (item.warehouse_id ? (this.$t('warehouse') + ' #' + item.warehouse_id) : this.$t('global_default_rule'));
         if (!warehouseGroups[whName]) warehouseGroups[whName] = [];
-        
+
         const price = Number(item.wap || 0);
         const startDate = item.date_start ? item.date_start.substring(0, 10) : '';
         if (startDate) {
@@ -992,7 +1107,10 @@ export default {
     this.fetchProcessTypes();
     mitt.on('model-changed', this._onModelChanged);
   },
-  beforeUnmount() { mitt.off('model-changed', this._onModelChanged); },
+  beforeUnmount() {
+    mitt.off('model-changed', this._onModelChanged);
+    clearInterval(this.snackbarTimer);
+  },
   methods: {
     familyTitle(item) {
       return item['name_' + this.main.lang.short] || item.name_en;
@@ -1007,10 +1125,31 @@ export default {
     getTypeColumnOptions(key) { const set = new Set(); this.fishTypes.forEach(i => set.add(this.getTypeCellValue(key, i))); return [...set].sort(); },
     getProcessColumnOptions(key) { const set = new Set(); this.processTypesList.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
     _onModelChanged(data) {
-      if (data.model === 'FishFamily') this.fetchFamilies();
-      if (data.model === 'FishType') { this.fetchTypes(); this.fetchFamilies(); }
-      if (data.model === 'FishProcessType') this.fetchProcessTypes();
-      if (data.model === 'FishTypeWap' && this.selectedFishTypeForWap) { this.fetchWapRules(this.selectedFishTypeForWap.id); }
+      const isRemote = data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id);
+      if (data.model === 'FishFamily') {
+        this.fetchFamilies();
+        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', data.record_data?.name_en || this.$t('fish_families'), '#1565C0');
+      }
+      if (data.model === 'FishType') {
+        this.fetchTypes();
+        this.fetchFamilies();
+        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', data.record_data?.name_en || this.$t('fish_types'), '#1565C0');
+      }
+      if (data.model === 'FishProcessType') {
+        this.fetchProcessTypes();
+        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', data.record_data?.name || this.$t('process_types'), '#1565C0');
+      }
+      if (data.model === 'Warehouse') {
+        this.fetchWarehouses();
+      }
+      if (data.model === 'FishTypeWap') {
+        if (this.selectedFishTypeForWap) {
+          this.fetchWapRules(this.selectedFishTypeForWap.id);
+        }
+        if (isRemote) {
+          this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', this.$t('wap_config'), '#a21ee5');
+        }
+      }
     },
 
     // -- Fish Families --
@@ -1034,12 +1173,17 @@ export default {
       try {
         if (this.editingFamily) {
           await axios.put(`/api/fish-families/${this.editingFamily.id}`, this.familyForm);
+          this.showSnackbar(this.$t('record_updated_success'), 'success', this.familyForm.name_en || this.familyForm.name_fr, '#1565C0');
         } else {
           await axios.post('/api/fish-families', this.familyForm);
+          this.showSnackbar(this.$t('record_added_success'), 'success', this.familyForm.name_en || this.familyForm.name_fr, '#1565C0');
         }
         this.familyDialog = false;
         this.fetchFamilies();
-      } catch (e) { console.error(e); }
+      } catch (e) {
+        console.error(e);
+        this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
+      }
       this.saving = false;
     },
     deleteFamily(item) {
@@ -1089,13 +1233,18 @@ export default {
       try {
         if (this.editingType) {
           await axios.put(`/api/fish-types/${this.editingType.id}`, this.typeForm);
+          this.showSnackbar(this.$t('record_updated_success'), 'success', this.typeForm.name_en || this.typeForm.name_fr, '#1565C0');
         } else {
           await axios.post('/api/fish-types', this.typeForm);
+          this.showSnackbar(this.$t('record_added_success'), 'success', this.typeForm.name_en || this.typeForm.name_fr, '#1565C0');
         }
         this.typeDialog = false;
         this.fetchTypes();
         this.fetchFamilies(); // refresh counts
-      } catch (e) { console.error(e); }
+      } catch (e) {
+        console.error(e);
+        this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
+      }
       this.saving = false;
     },
     deleteType(item) {
@@ -1127,12 +1276,17 @@ export default {
       try {
         if (this.editingProcess) {
           await axios.put(`/api/fish-process-types/${this.editingProcess.id}`, this.processForm);
+          this.showSnackbar(this.$t('record_updated_success'), 'success', this.processForm.name, '#1565C0');
         } else {
           await axios.post('/api/fish-process-types', this.processForm);
+          this.showSnackbar(this.$t('record_added_success'), 'success', this.processForm.name, '#1565C0');
         }
         this.processDialog = false;
         this.fetchProcessTypes();
-      } catch (e) { console.error(e); }
+      } catch (e) {
+        console.error(e);
+        this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
+      }
       this.saving = false;
     },
     deleteProcess(item) {
@@ -1176,33 +1330,46 @@ export default {
         if (this.deleteEntityType === 'family') {
           await axios.delete(`/api/fish-families/${item.id}`);
           this.fetchFamilies();
+          this.showSnackbar(this.$t('deleted_successfully'), 'success', item.name_en || item.name_fr || '', '#1565C0');
         } else if (this.deleteEntityType === 'type') {
           await axios.delete(`/api/fish-types/${item.id}`);
           this.fetchTypes();
           this.fetchFamilies();
+          this.showSnackbar(this.$t('deleted_successfully'), 'success', item.name_en || item.name_fr || '', '#1565C0');
         } else if (this.deleteEntityType === 'process') {
           await axios.delete(`/api/fish-process-types/${item.id}`);
           this.fetchProcessTypes();
+          this.showSnackbar(this.$t('deleted_successfully'), 'success', item.name || '', '#1565C0');
         }
-      } catch (e) { console.error(e); }
+      } catch (e) {
+        console.error(e);
+        this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
+      }
       this.deleteTarget = null;
       this.deleteEntityType = null;
     },
 
     // -- WAP Configuration Methods --
+    formatLocalDate(d) {
+      if (!d) return null;
+      if (typeof d === 'string') return d.substring(0, 10);
+      const dt = d instanceof Date ? d : new Date(d);
+      if (isNaN(dt.getTime())) return null;
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const day = String(dt.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    },
     async fetchWarehouses() {
       try {
-        const res = await axios.get('/api/warehouses');
-        this.warehousesList = res.data.warehouses || [];
+        this.warehousesList = await this.warehouseStore.fetchWarehouses();
       } catch (e) { console.error(e); }
     },
     async openWapDialog(item) {
       this.selectedFishTypeForWap = item;
       this.wapDialog = true;
       this.resetWapForm();
-      if (!this.warehousesList.length) {
-        await this.fetchWarehouses();
-      }
+      await this.fetchWarehouses();
       this.fetchWapRules(item.id);
     },
     closeWapDialog() {
@@ -1221,77 +1388,88 @@ export default {
     },
     resetWapForm() {
       this.editingWapRule = null;
-      this.wapForm = { warehouse_id: null, wap: null, is_indefinite: false };
+      this.wapForm = { warehouse_selection: '__GLOBAL__', wap: null, period_mode: 'ongoing' };
       const today = new Date();
       this.wapSingleDateVC = today;
       this.wapDateRangeVC = { start: today, end: today };
     },
     editWapRule(item) {
       this.editingWapRule = item;
-      const start = item.date_start ? new Date(item.date_start) : new Date();
-      const end = item.date_end ? new Date(item.date_end) : new Date();
+      const startStr = item.date_start ? String(item.date_start).substring(0, 10) : '';
+      const endStr = item.date_end ? String(item.date_end).substring(0, 10) : '';
+      const start = startStr ? new Date(startStr + 'T00:00:00') : new Date();
+      const end = endStr ? new Date(endStr + 'T00:00:00') : new Date();
       this.wapSingleDateVC = start;
       this.wapDateRangeVC = { start, end };
       this.wapForm = {
-        warehouse_id: item.warehouse_id,
+        warehouse_selection: item.warehouse_id ? item.warehouse_id : '__GLOBAL__',
         wap: item.wap,
-        is_indefinite: !!item.date_end,
+        period_mode: item.date_end ? 'date_range' : 'ongoing',
       };
     },
     async saveWapRule() {
-      if (!this.selectedFishTypeForWap || !this.wapForm.warehouse_id || !this.wapForm.wap) {
-        this.showSnackbar(this.$t('please_fill_all_required_fields'), 'error');
+      const hasScope = this.wapForm.warehouse_selection !== null && this.wapForm.warehouse_selection !== undefined && this.wapForm.warehouse_selection !== '';
+      const hasValidWap = this.wapForm.wap !== null && this.wapForm.wap !== undefined && this.wapForm.wap !== '' && Number(this.wapForm.wap) >= 0;
+      if (!this.selectedFishTypeForWap || !hasScope || !hasValidWap) {
+        this.showSnackbar(this.$t('please_fill_all_required_fields'), 'error', '', '#a21ee5');
+        return;
+      }
+      const startStr = this.wapStartDateDisplay;
+      const endStr = this.wapForm.period_mode === 'date_range' ? this.formatLocalDate(this.wapDateRangeVC?.end) : null;
+      if (!startStr || startStr === '-' || (this.wapForm.period_mode === 'date_range' && !endStr)) {
+        this.showSnackbar(this.$t('please_fill_all_required_fields'), 'error', '', '#a21ee5');
         return;
       }
       this.savingWapRule = true;
       try {
-        const startStr = this.wapStartDateDisplay;
-        let endStr = null;
-        if (this.wapForm.is_indefinite && this.wapDateRangeVC && this.wapDateRangeVC.end) {
-          const d = this.wapDateRangeVC.end;
-          const formatted = typeof d === 'string' ? d.substring(0, 10) : new Date(d).toISOString().substring(0, 10);
-          if (formatted && formatted !== startStr) {
-            endStr = formatted;
-          }
-        }
-
+        const resolvedWarehouseId = this.wapForm.warehouse_selection === '__GLOBAL__' ? null : Number(this.wapForm.warehouse_selection);
         const payload = {
-          warehouse_id: this.wapForm.warehouse_id,
+          warehouse_id: resolvedWarehouseId,
           date_start: startStr,
           date_end: endStr,
-          wap: this.wapForm.wap,
+          wap: Number(this.wapForm.wap),
         };
 
         if (this.editingWapRule) {
           await axios.put(`/api/fish-type-waps/${this.editingWapRule.id}`, payload);
-          this.showSnackbar(this.$t('wap_rule_saved'), 'success');
         } else {
           await axios.post(`/api/fish-types/${this.selectedFishTypeForWap.id}/waps`, payload);
-          this.showSnackbar(this.$t('wap_rule_saved'), 'success');
         }
+        const scopeLabel = resolvedWarehouseId
+          ? (this.warehousesList.find(w => Number(w.id) === resolvedWarehouseId)?.name || `#${resolvedWarehouseId}`)
+          : this.$t('global_default_rule');
+        const periodLabel = endStr ? `${startStr} → ${endStr}` : `${startStr} → ${this.$t('ongoing')}`;
+        const fishLabel = this.selectedFishTypeForWap['name_' + (this.main.lang?.short || 'en')] || this.selectedFishTypeForWap.name_en;
+        this.showSnackbar(
+          this.$t('wap_rule_saved'),
+          'success',
+          `${fishLabel} • ${scopeLabel} • ${this.main.formatDisplayNumber(payload.wap)} MAD/Kg (${periodLabel})`,
+          '#a21ee5'
+        );
         this.resetWapForm();
         this.fetchWapRules(this.selectedFishTypeForWap.id);
       } catch (e) {
         console.error(e);
-        this.showSnackbar(this.$t('an_error_occurred'), 'error');
+        this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#a21ee5');
       }
       this.savingWapRule = false;
     },
     async deleteWapRule(item) {
       try {
         await axios.delete(`/api/fish-type-waps/${item.id}`);
-        this.showSnackbar(this.$t('wap_rule_deleted'), 'success');
+        const scopeLabel = item.warehouse ? item.warehouse.name : this.$t('global_default_rule');
+        this.showSnackbar(this.$t('wap_rule_deleted'), 'success', `${scopeLabel} • ${this.main.formatDisplayNumber(item.wap)} MAD/Kg`, '#a21ee5');
         if (this.selectedFishTypeForWap) {
           this.fetchWapRules(this.selectedFishTypeForWap.id);
         }
       } catch (e) {
         console.error(e);
-        this.showSnackbar(this.$t('an_error_occurred'), 'error');
+        this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#a21ee5');
       }
     },
-    showSnackbar(text, color = 'success') {
+    showSnackbar(text, color = 'success', detail = '', accent = '#1565C0') {
       clearInterval(this.snackbarTimer);
-      this.snackbar = { show: true, text, color };
+      this.snackbar = { show: true, text, detail, color, accent };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress -= 2;

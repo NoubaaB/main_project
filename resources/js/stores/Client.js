@@ -1,10 +1,15 @@
 import axios from "axios";
 import { defineStore } from "pinia";
+import mitt from "@/plugins/mitt";
+import { useWarehouse } from "./Warehouse";
+
+let _clientSyncBound = false;
 
 export const useClient = defineStore("client", {
     state: () => ({
         list: [],
         loading: false,
+        lastCreatedWarehouse: null,
         model: {
             name: "",
             total_paid: 0.00,
@@ -12,7 +17,70 @@ export const useClient = defineStore("client", {
         }
     }),
     actions: {
+        initSync() {
+            if (_clientSyncBound) return;
+            _clientSyncBound = true;
+            mitt.on("model-changed", (data) => {
+                if (!data || data.model !== "Client") return;
+                if (data.action === "deleted" && data.record_id) {
+                    this.list = this.list.filter((c) => Number(c.id) !== Number(data.record_id));
+                } else if (data.record_data && typeof data.record_data === "object") {
+                    const c = data.record_data;
+                    const idx = this.list.findIndex((item) => Number(item.id) === Number(c.id));
+                    if (idx !== -1) {
+                        this.list[idx] = { ...this.list[idx], ...c };
+                    } else if (data.action === "created") {
+                        this.list.push(c);
+                    }
+                    this._syncLinkedWarehouses(c);
+                }
+            });
+        },
+        _syncLinkedWarehouses(client, extraWarehouse = null) {
+            try {
+                const warehouseStore = useWarehouse();
+                if (extraWarehouse && extraWarehouse.id) {
+                    warehouseStore.upsertWarehouse(extraWarehouse);
+                }
+                if (client && Array.isArray(client.warehouses)) {
+                    client.warehouses.forEach((w) => {
+                        if (w && w.id) {
+                            warehouseStore.upsertWarehouse({
+                                ...w,
+                                client: w.client || { id: client.id, name: client.name },
+                            });
+                        }
+                    });
+                }
+            } catch (e) { /* ignore */ }
+        },
+        syncWarehouseRelation(warehouse, removed = false) {
+            if (!warehouse || !warehouse.id || !Array.isArray(this.list)) return;
+            const whId = Number(warehouse.id);
+            const targetClientId = !removed && warehouse.client_id ? Number(warehouse.client_id) : null;
+            this.list = this.list.map((c) => {
+                const current = Array.isArray(c.warehouses) ? [...c.warehouses] : [];
+                const filtered = current.filter((w) => Number(w.id) !== whId);
+                if (targetClientId && Number(c.id) === targetClientId) {
+                    filtered.push({
+                        id: warehouse.id,
+                        name: warehouse.name,
+                        client_id: warehouse.client_id,
+                        supplier_id: warehouse.supplier_id,
+                        stock_type: warehouse.stock_type,
+                        has_sejour: warehouse.has_sejour,
+                        warehouse_category_id: warehouse.warehouse_category_id,
+                        warehouse_type: warehouse.warehouse_type,
+                    });
+                }
+                if (filtered.length !== current.length || (targetClientId && Number(c.id) === targetClientId)) {
+                    return { ...c, warehouses: filtered };
+                }
+                return c;
+            });
+        },
         async fetchClients() {
+            this.initSync();
             this.loading = true;
             try {
                 const res = await axios.get("/api/clients");
@@ -26,38 +94,63 @@ export const useClient = defineStore("client", {
             }
         },
         async add(name) {
+            this.initSync();
             const res = await axios.post("/api/clients", { name });
             const client = res.data.client;
-            if (!this.list.find(c => c.id === client.id)) {
+            if (!this.list.find(c => Number(c.id) === Number(client.id))) {
                 this.list.push(client);
             }
+            this._syncLinkedWarehouses(client, res.data.created_warehouse || null);
             return client.id;
         },
         async createClient(payload) {
+            this.initSync();
             const res = await axios.post("/api/clients", payload);
             const client = res.data.client;
-            const idx = this.list.findIndex(c => c.id === client.id);
+            const createdWarehouse = res.data.created_warehouse || null;
+            this.lastCreatedWarehouse = createdWarehouse;
+            if (createdWarehouse && client) {
+                const current = Array.isArray(client.warehouses) ? [...client.warehouses] : [];
+                if (!current.find(w => Number(w.id) === Number(createdWarehouse.id))) {
+                    current.push(createdWarehouse);
+                }
+                client.warehouses = current;
+            }
+            const idx = this.list.findIndex(c => Number(c.id) === Number(client.id));
             if (idx === -1) {
                 this.list.push(client);
             } else {
                 this.list[idx] = client;
             }
+            this._syncLinkedWarehouses(client, createdWarehouse);
             return client;
         },
         async updateClient(id, payload) {
+            this.initSync();
             const res = await axios.put(`/api/clients/${id}`, payload);
             const client = res.data.client;
-            const idx = this.list.findIndex(c => c.id === client.id);
+            const createdWarehouse = res.data.created_warehouse || null;
+            this.lastCreatedWarehouse = createdWarehouse;
+            const idx = this.list.findIndex(c => Number(c.id) === Number(client.id));
             if (idx !== -1) {
                 this.list[idx] = client;
             } else {
                 this.list.push(client);
             }
+            this._syncLinkedWarehouses(client, createdWarehouse);
             return client;
         },
         async deleteClient(id) {
+            this.initSync();
             await axios.delete(`/api/clients/${id}`);
-            this.list = this.list.filter(e => e.id !== id);
+            const cid = Number(id);
+            this.list = this.list.filter(e => Number(e.id) !== cid);
+            try {
+                const warehouseStore = useWarehouse();
+                warehouseStore.list = (warehouseStore.list || []).map((w) =>
+                    Number(w.client_id) === cid ? { ...w, client_id: null, client: null } : w
+                );
+            } catch (e) { /* ignore */ }
         },
         async checkPlafond(clientId, date = null, amount = 0) {
             if (!clientId) return null;
@@ -71,7 +164,7 @@ export const useClient = defineStore("client", {
             this.list = this.list.filter(e => e.id != client.id);
         },
         update(client) {
-            const idx = this.list.findIndex(c => c.id === client.id);
+            const idx = this.list.findIndex(c => Number(c.id) === Number(client.id));
             if (idx !== -1) this.list[idx] = { ...this.list[idx], ...client };
         },
         getName(id) {

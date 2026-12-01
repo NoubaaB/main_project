@@ -103,11 +103,21 @@ export default {
       activeViewMode: 'hierarchical_stock',
       tableDensity: localStorage.getItem('wh_table_density') || 'spacious',
 
+      // Command Center Global Regime, Partner & Valuation Controls
+      stockRegime: localStorage.getItem('wh_stock_regime') || 'all', // 'all' | 'company' | 'third_party'
+      selectedPartnerKey: localStorage.getItem('wh_selected_partner') || null, // 'client:ID' | 'supplier:ID' | null
+      valuationMode: localStorage.getItem('wh_valuation_mode') || 'auto', // 'auto' | 'ongoing' | 'dated' | 'historical'
+      valuationDateMenu: false,
+      valuationDatePickerModel: today,
+      maxValuationDate: today,
+      groupClientChambersByPartner: localStorage.getItem('wh_group_by_partner') !== 'false',
+
       // View 0: Hierarchical Stock Matrix & Modern Cold Storage WMS (Villamar)
       hierarchicalLoading: false,
       hierarchicalData: {
-        date: '',
+        date: moment().format('YYYY-MM-DD'),
         is_historical: false,
+        valuation_mode: 'auto',
         summary: {
           total_weight: 0,
           total_boxes: 0,
@@ -115,6 +125,25 @@ export default {
           chambers_count: 0,
           species_count: 0,
           aged_lots_count: 0,
+          company_chambers_count: 0,
+          third_party_chambers_count: 0,
+          company_weight: 0,
+          third_party_weight: 0,
+          company_boxes: 0,
+          third_party_boxes: 0,
+          company_valuation: 0,
+          third_party_valuation: 0,
+          client_valuation: 0,
+          wap_configured_weight: 0,
+          wap_configured_valuation: 0,
+          wap_configured_pct: 0,
+          historical_fallback_pct: 0,
+          sejour_chambers_count: 0,
+          company_sejour_amount: 0,
+          client_sejour_amount: 0,
+          total_sejour_amount: 0,
+          total_manipulation_fee: 0,
+          avg_stay_days: 0,
         },
         fefo_alerts: [],
         chambers: [],
@@ -130,6 +159,7 @@ export default {
       hierarchicalSelectedChamberId: null,
       expandedChambers: {},
       expandedSpecies: {},
+      expandedPartnerGroups: {},
       showEmballageStrip: true,
       hierarchicalExportLoading: false,
 
@@ -196,6 +226,17 @@ export default {
         total_initial_boxes: 0,
         total_valuation: 0,
         occupied_chambers: 0,
+        company_weight: 0,
+        third_party_weight: 0,
+        company_valuation: 0,
+        third_party_valuation: 0,
+        client_valuation: 0,
+        company_sejour_amount: 0,
+        client_sejour_amount: 0,
+        total_sejour_amount: 0,
+        avg_stay_days: 0,
+        wap_configured_pct: 0,
+        historical_fallback_pct: 0,
       },
       lotsPagination: {
         current_page: 1,
@@ -389,6 +430,189 @@ export default {
       ];
     },
 
+    selectedClientId() {
+      if (!this.selectedPartnerKey || !String(this.selectedPartnerKey).startsWith('client:')) return null;
+      const id = Number(String(this.selectedPartnerKey).split(':')[1]);
+      return Number.isFinite(id) && id > 0 ? id : null;
+    },
+
+    selectedSupplierId() {
+      if (!this.selectedPartnerKey || !String(this.selectedPartnerKey).startsWith('supplier:')) return null;
+      const id = Number(String(this.selectedPartnerKey).split(':')[1]);
+      return Number.isFinite(id) && id > 0 ? id : null;
+    },
+
+    activeValuationDate() {
+      const todayStr = moment().format('YYYY-MM-DD');
+      if (this.hierarchicalDatePreset === 'inventory_20261101') {
+        return '2026-11-01';
+      }
+      if (this.hierarchicalDatePreset === 'custom' && this.hierarchicalCustomDate) {
+        const parsed = moment(this.hierarchicalCustomDate).format('YYYY-MM-DD');
+        return parsed > todayStr ? todayStr : parsed;
+      }
+      return todayStr;
+    },
+
+    isHistoricalValuationDate() {
+      return this.activeValuationDate !== moment().format('YYYY-MM-DD');
+    },
+
+    stockRegimeToggleOptions() {
+      const allCount = (this.allWarehouses || []).length;
+      const compCount = (this.allWarehouses || []).filter(w => (w.stock_type || 'company') !== 'third_party').length;
+      const clientCount = (this.allWarehouses || []).filter(w => w.stock_type === 'third_party').length;
+      return [
+        {
+          value: 'all',
+          label: this.tLabel('all_stocks', 'All Stock'),
+          icon: 'mdi-layers-triple-outline',
+          badge: allCount || null,
+        },
+        {
+          value: 'company',
+          label: this.tLabel('company_stock', 'Company Stock'),
+          icon: 'mdi-factory',
+          badge: compCount || null,
+        },
+        {
+          value: 'third_party',
+          label: this.tLabel('client_partner_stock', 'Client / Partner Stock'),
+          icon: 'mdi-account-group-outline',
+          badge: clientCount || null,
+        },
+      ];
+    },
+
+    valuationModeOptions() {
+      return [
+        {
+          value: 'auto',
+          title: this.tLabel('valuation_mode_auto', 'Auto (Active on Date)'),
+          subtitle: this.tLabel('valuation_mode_auto_desc', 'Active WAP rules on selected date'),
+          icon: 'mdi-auto-fix',
+          color: '#a21ee5',
+        },
+        {
+          value: 'ongoing',
+          title: this.tLabel('valuation_mode_ongoing', 'Ongoing Only (En cours)'),
+          subtitle: this.tLabel('valuation_mode_ongoing_desc', 'Only open-ended ongoing WAP rules'),
+          icon: 'mdi-infinity',
+          color: '#00897B',
+        },
+        {
+          value: 'dated',
+          title: this.tLabel('valuation_mode_dated', 'Dated Range Only'),
+          subtitle: this.tLabel('valuation_mode_dated_desc', 'Only fixed start/end date WAP rules'),
+          icon: 'mdi-calendar-range',
+          color: '#1E88E5',
+        },
+        {
+          value: 'historical',
+          title: this.tLabel('valuation_mode_historical', 'Historical Cost'),
+          subtitle: this.tLabel('valuation_mode_historical_desc', 'Original reception/production cost'),
+          icon: 'mdi-history',
+          color: '#78909C',
+        },
+      ];
+    },
+
+    valuationRuleStatusMeta() {
+      const current = this.valuationModeOptions.find(m => m.value === this.valuationMode) || this.valuationModeOptions[0];
+      return {
+        ...current,
+        date: this.activeValuationDate,
+        formattedDate: this.main.formateDate(this.activeValuationDate),
+        isHistorical: this.isHistoricalValuationDate,
+      };
+    },
+
+    partnerFilterOptions() {
+      const map = new Map();
+      const chambers = [...(this.allWarehouses || []), ...(this.hierarchicalData?.chambers || []), ...(this.chambersList || [])];
+      const clientsList = this.auth?.client?.list || [];
+      const suppliersList = this.auth?.supplier?.list || [];
+
+      chambers.forEach(w => {
+        if (!w) return;
+        const cId = w.client_id || w.client?.id;
+        const cName = w.client_name || w.client?.name || clientsList.find(c => c.id === cId)?.name;
+        if (cId && cName) {
+          const key = `client:${cId}`;
+          if (!map.has(key)) {
+            map.set(key, {
+              key,
+              id: Number(cId),
+              type: 'client',
+              name: cName,
+              title: `${this.tLabel('client', 'Client')}: ${cName}`,
+              chambersSet: new Set(),
+              color: '#00838F',
+              icon: 'mdi-account-tie-outline',
+            });
+          }
+          map.get(key).chambersSet.add(w.id);
+        }
+
+        const sId = w.supplier_id || w.supplier?.id;
+        const sName = w.supplier_name || w.supplier?.name || suppliersList.find(s => s.id === sId)?.name;
+        if (sId && sName) {
+          const key = `supplier:${sId}`;
+          if (!map.has(key)) {
+            map.set(key, {
+              key,
+              id: Number(sId),
+              type: 'supplier',
+              name: sName,
+              title: `${this.tLabel('supplier', 'Supplier')}: ${sName}`,
+              chambersSet: new Set(),
+              color: '#E65100',
+              icon: 'mdi-truck-delivery-outline',
+            });
+          }
+          map.get(key).chambersSet.add(w.id);
+        }
+      });
+
+      return Array.from(map.values())
+        .map(item => ({
+          ...item,
+          chambersCount: item.chambersSet.size,
+        }))
+        .sort((a, b) => a.title.localeCompare(b.title));
+    },
+
+    selectedPartnerMeta() {
+      if (!this.selectedPartnerKey) return null;
+      return this.partnerFilterOptions.find(p => p.key === this.selectedPartnerKey) || null;
+    },
+
+    filteredWarehouseSelectorOptions() {
+      let list = this.allWarehouses || [];
+      if (this.stockRegime === 'company') {
+        list = list.filter(w => (w.stock_type || 'company') !== 'third_party');
+      } else if (this.stockRegime === 'third_party') {
+        list = list.filter(w => w.stock_type === 'third_party');
+      }
+      if (this.selectedClientId) {
+        list = list.filter(w => Number(w.client_id || w.client?.id) === this.selectedClientId);
+      } else if (this.selectedSupplierId) {
+        list = list.filter(w => Number(w.supplier_id || w.supplier?.id) === this.selectedSupplierId);
+      }
+      return list;
+    },
+
+    effectiveFilterWarehouseIds() {
+      if (this.selectedWarehouseIds && this.selectedWarehouseIds.length > 0) {
+        return this.selectedWarehouseIds;
+      }
+      if (this.stockRegime !== 'all' || this.selectedClientId || this.selectedSupplierId) {
+        const ids = (this.filteredWarehouseSelectorOptions || []).map(w => w.id);
+        return ids.length ? ids : [-1];
+      }
+      return [];
+    },
+
     hierarchicalSummary() {
       return this.hierarchicalData?.summary || {
         total_weight: 0,
@@ -397,6 +621,115 @@ export default {
         chambers_count: 0,
         species_count: 0,
         aged_lots_count: 0,
+        company_chambers_count: 0,
+        third_party_chambers_count: 0,
+        company_weight: 0,
+        third_party_weight: 0,
+        company_boxes: 0,
+        third_party_boxes: 0,
+        company_valuation: 0,
+        third_party_valuation: 0,
+        client_valuation: 0,
+        wap_configured_weight: 0,
+        wap_configured_valuation: 0,
+        wap_configured_pct: 0,
+        historical_fallback_pct: 0,
+        sejour_chambers_count: 0,
+        company_sejour_amount: 0,
+        client_sejour_amount: 0,
+        total_sejour_amount: 0,
+        total_manipulation_fee: 0,
+        avg_stay_days: 0,
+      };
+    },
+
+    commandCenterKpis() {
+      const hs = this.hierarchicalSummary || {};
+      const chambers = this.filteredHierarchicalChambers || [];
+      const allConfiguredChambers = this.filteredWarehouseSelectorOptions || [];
+
+      const totalConfiguredChambers = allConfiguredChambers.length || Number(hs.chambers_count || chambers.length || 0);
+      const companyConfiguredCount = allConfiguredChambers.length
+        ? allConfiguredChambers.filter(w => (w.stock_type || 'company') !== 'third_party').length
+        : Number(hs.company_chambers_count || 0);
+      const thirdPartyConfiguredCount = allConfiguredChambers.length
+        ? allConfiguredChambers.filter(w => w.stock_type === 'third_party').length
+        : Number(hs.third_party_chambers_count || 0);
+
+      const occupiedChambers = Number(hs.chambers_count || chambers.filter(c => Number(c.total_weight) > 0).length || 0);
+      const totalCapacityKg = chambers.reduce((s, c) => s + (Number(c.max_capacity_kg) || 0), 0)
+        || allConfiguredChambers.reduce((s, w) => s + (Number(w.capacity) || 0), 0);
+      const totalWeight = Number(hs.total_weight || 0);
+      const capacityPct = totalCapacityKg > 0 ? Math.min(100, Math.round((totalWeight / totalCapacityKg) * 1000) / 10) : 0;
+
+      const companyWeight = Number(hs.company_weight || 0);
+      const thirdPartyWeight = Number(hs.third_party_weight || 0);
+      const companyBoxes = Number(hs.company_boxes || 0);
+      const thirdPartyBoxes = Number(hs.third_party_boxes || 0);
+
+      const companyWeightPct = totalWeight > 0 ? Math.round((companyWeight / totalWeight) * 1000) / 10 : 0;
+      const thirdPartyWeightPct = totalWeight > 0 ? Math.round((thirdPartyWeight / totalWeight) * 1000) / 10 : 0;
+
+      const sejourChambersActive = chambers.filter(c => c.has_sejour);
+      const ongoingSejourCount = sejourChambersActive.filter(c => c.sejour_status === 'ongoing').length;
+      const datedSejourCount = sejourChambersActive.filter(c => c.sejour_status === 'dated').length;
+      const companySejourChambersCount = sejourChambersActive.filter(c => (c.stock_type || 'company') !== 'third_party').length;
+      const clientSejourChambersCount = sejourChambersActive.filter(c => c.stock_type === 'third_party').length;
+
+      return {
+        total_chambers: totalConfiguredChambers,
+        occupied_chambers: occupiedChambers,
+        company_chambers_count: Number(hs.company_chambers_count ?? companyConfiguredCount),
+        third_party_chambers_count: Number(hs.third_party_chambers_count ?? thirdPartyConfiguredCount),
+        company_configured_count: companyConfiguredCount,
+        third_party_configured_count: thirdPartyConfiguredCount,
+        capacity_pct: capacityPct,
+        total_capacity_kg: totalCapacityKg,
+        total_weight: totalWeight,
+        total_boxes: Number(hs.total_boxes || 0),
+        company_weight: companyWeight,
+        third_party_weight: thirdPartyWeight,
+        company_boxes: companyBoxes,
+        third_party_boxes: thirdPartyBoxes,
+        company_weight_pct: companyWeightPct,
+        third_party_weight_pct: thirdPartyWeightPct,
+        company_valuation: Number(hs.company_valuation || 0),
+        company_historical_valuation: Number(hs.company_historical_valuation || 0),
+        company_valuation_delta: Number(hs.company_valuation_delta || 0),
+        third_party_valuation: Number(hs.third_party_valuation ?? hs.client_valuation ?? 0),
+        total_valuation: Number(hs.total_valuation || 0),
+        total_historical_valuation: Number(hs.total_historical_valuation ?? hs.historical_valuation ?? 0),
+        valuation_delta: Number(hs.valuation_delta || 0),
+        wap_configured_weight: Number(hs.wap_configured_weight || 0),
+        wap_configured_valuation: Number(hs.wap_configured_valuation || 0),
+        wap_configured_pct: Number(hs.wap_configured_pct || 0),
+        historical_fallback_pct: Number(hs.historical_fallback_pct || 0),
+        sejour_chambers_count: Number(hs.sejour_chambers_count ?? sejourChambersActive.length),
+        company_sejour_chambers_count: companySejourChambersCount,
+        client_sejour_chambers_count: clientSejourChambersCount,
+        ongoing_sejour_count: ongoingSejourCount,
+        dated_sejour_count: datedSejourCount,
+        avg_stay_days: Number(hs.avg_stay_days || 0),
+        company_sejour_amount: Number(hs.company_sejour_amount || 0),
+        client_sejour_amount: Number(hs.client_sejour_amount || 0),
+        total_sejour_amount: Number(hs.total_sejour_amount || 0),
+        total_manipulation_fee: Number(hs.total_manipulation_fee || 0),
+        species_count: Number(hs.species_count || 0),
+        aged_lots_count: Number(hs.aged_lots_count || 0),
+      };
+    },
+
+    printDialogFilterContext() {
+      return {
+        date: this.activeValuationDate,
+        valuation_mode: this.valuationMode,
+        stock_regime: this.stockRegime,
+        stock_type: this.hierarchicalStockType || 'all',
+        client_id: this.selectedClientId,
+        supplier_id: this.selectedSupplierId,
+        warehouse_ids: this.effectiveFilterWarehouseIds,
+        partner_label: this.selectedPartnerMeta?.title || null,
+        summary: this.commandCenterKpis,
       };
     },
 
@@ -418,25 +751,53 @@ export default {
     filteredHierarchicalChambers() {
       let chambers = (this.hierarchicalData?.chambers || []);
 
+      // Filter by stock regime
+      if (this.stockRegime === 'company') {
+        chambers = chambers.filter(c => (c.stock_type || 'company') !== 'third_party');
+      } else if (this.stockRegime === 'third_party') {
+        chambers = chambers.filter(c => c.stock_type === 'third_party');
+      }
+
+      // Filter by selected partner
+      if (this.selectedClientId) {
+        chambers = chambers.filter(c => Number(c.client_id) === this.selectedClientId);
+      } else if (this.selectedSupplierId) {
+        chambers = chambers.filter(c => Number(c.supplier_id) === this.selectedSupplierId);
+      }
+
       // Filter by selected chamber if specified
       if (this.hierarchicalSelectedChamberId) {
         chambers = chambers.filter(c => c.id === this.hierarchicalSelectedChamberId);
       }
 
-      // Filter by stock type if specified
-      if (this.hierarchicalStockType === 'fish') {
-        chambers = chambers.filter(c => c.stock_type === 'fish' || !c.stock_type);
-      } else if (this.hierarchicalStockType === 'guano') {
-        chambers = chambers.filter(c => c.stock_type === 'guano');
-      } else if (this.hierarchicalStockType === 'emballage') {
-        chambers = chambers.filter(c => c.warehouse_type === 'packaging' || c.stock_type === 'packaging');
+      // Filter by article category ('fish' | 'guano' | 'emballage') inside species rows
+      if (this.hierarchicalStockType && this.hierarchicalStockType !== 'all') {
+        const matchToken = this.hierarchicalStockType === 'fish'
+          ? 'FishType'
+          : (this.hierarchicalStockType === 'guano' ? 'GuanoType' : 'PackageType');
+        chambers = chambers.map(c => {
+          const matchingSpecies = (c.species || []).filter(s =>
+            !s.stockable_type || String(s.stockable_type).includes(matchToken)
+          );
+          if (matchingSpecies.length > 0) {
+            return { ...c, species: matchingSpecies };
+          }
+          if (this.hierarchicalStockType === 'emballage' && c.warehouse_type === 'PackageType') {
+            return c;
+          }
+          return null;
+        }).filter(Boolean);
       }
 
       // Filter by search query
       if (this.hierarchicalSearch && this.hierarchicalSearch.trim()) {
         const q = this.hierarchicalSearch.trim().toLowerCase();
         chambers = chambers.map(c => {
-          const matchChamber = (c.name || '').toLowerCase().includes(q) || (c.num_chambre || '').toLowerCase().includes(q);
+          const matchChamber = (c.name || '').toLowerCase().includes(q)
+            || (c.num_chambre || '').toLowerCase().includes(q)
+            || (c.partner_name || '').toLowerCase().includes(q)
+            || (c.client_name || '').toLowerCase().includes(q)
+            || (c.supplier_name || '').toLowerCase().includes(q);
           const filteredSpecies = (c.species || []).filter(s => {
             const matchSpecies = (s.name || '').toLowerCase().includes(q) || (s.family_name || '').toLowerCase().includes(q) || (s.package_name || '').toLowerCase().includes(q);
             const matchLots = (s.lots || []).some(l =>
@@ -461,6 +822,80 @@ export default {
       }
 
       return chambers;
+    },
+
+    companyHierarchicalChambers() {
+      return (this.filteredHierarchicalChambers || []).filter(c => (c.stock_type || 'company') !== 'third_party');
+    },
+
+    thirdPartyHierarchicalChambers() {
+      return (this.filteredHierarchicalChambers || []).filter(c => c.stock_type === 'third_party');
+    },
+
+    partnerGroupedHierarchicalChambers() {
+      return this.groupChambersByPartner(this.thirdPartyHierarchicalChambers);
+    },
+
+    hierarchicalDisplayGroups() {
+      const groups = [];
+      const companyChs = this.companyHierarchicalChambers || [];
+      const tpChs = this.thirdPartyHierarchicalChambers || [];
+
+      if (this.stockRegime !== 'third_party' && companyChs.length) {
+        const wSum = companyChs.reduce((s, c) => s + Number(c.total_weight || 0), 0);
+        const bSum = companyChs.reduce((s, c) => s + Number(c.total_boxes || 0), 0);
+        const vSum = companyChs.reduce((s, c) => s + Number(c.total_valuation || 0), 0);
+        const sejSum = companyChs.reduce((s, c) => s + Number(c.sejour_amount || 0), 0);
+        const wapWeighted = companyChs.reduce((s, c) => s + (Number(c.total_weight || 0) * Number(c.wap_configured_pct || 0) / 100), 0);
+        groups.push({
+          key: 'company',
+          regime: 'company',
+          title: this.tLabel('company_stock', 'Company Stock'),
+          subtitle: this.tLabel('company_stock_regime_sub', 'Company-owned cold chambers with Article-Type WAP Valuation & Séjour'),
+          icon: 'mdi-factory',
+          color: '#a21ee5',
+          chambersCount: companyChs.length,
+          total_weight: wSum,
+          total_boxes: bSum,
+          total_valuation: vSum,
+          sejour_amount: sejSum,
+          wap_configured_pct: wSum > 0 ? Math.round((wapWeighted / wSum) * 1000) / 10 : 0,
+          subgroups: [
+            {
+              key: 'company_flat',
+              partnerHeader: null,
+              chambers: companyChs,
+            },
+          ],
+        });
+      }
+
+      if (this.stockRegime !== 'company' && tpChs.length) {
+        const wSum = tpChs.reduce((s, c) => s + Number(c.total_weight || 0), 0);
+        const bSum = tpChs.reduce((s, c) => s + Number(c.total_boxes || 0), 0);
+        const vSum = tpChs.reduce((s, c) => s + Number(c.total_valuation || 0), 0);
+        const sejSum = tpChs.reduce((s, c) => s + Number(c.sejour_amount || 0), 0);
+        const grouped = this.groupClientChambersByPartner ? (this.partnerGroupedHierarchicalChambers || []) : [];
+        groups.push({
+          key: 'third_party',
+          regime: 'third_party',
+          title: this.tLabel('client_partner_stock', 'Client / Partner Stock'),
+          subtitle: this.tLabel('client_stock_regime_sub', 'Client & supplier linked chambers grouped by partner with Séjour billing'),
+          icon: 'mdi-account-group-outline',
+          color: '#00838F',
+          chambersCount: tpChs.length,
+          partnersCount: grouped.length,
+          total_weight: wSum,
+          total_boxes: bSum,
+          total_valuation: vSum,
+          sejour_amount: sejSum,
+          subgroups: this.groupClientChambersByPartner
+            ? grouped.map(pg => ({ key: pg.key, partnerHeader: pg, chambers: pg.chambers }))
+            : [{ key: 'tp_flat', partnerHeader: null, chambers: tpChs }],
+        });
+      }
+
+      return groups;
     },
 
     filteredEmballages() {
@@ -838,15 +1273,83 @@ export default {
 
     filteredChambers() {
       let list = this.chambersList || [];
-      if (this.chamberStockTypeFilter && this.chamberStockTypeFilter !== 'all') {
+      if (this.stockRegime === 'company') {
+        list = list.filter(c => (c.stock_type || 'company') !== 'third_party');
+      } else if (this.stockRegime === 'third_party') {
+        list = list.filter(c => c.stock_type === 'third_party');
+      } else if (this.chamberStockTypeFilter && this.chamberStockTypeFilter !== 'all') {
         list = list.filter(c => (c.stock_type || 'company') === this.chamberStockTypeFilter);
+      }
+      if (this.selectedClientId) {
+        list = list.filter(c => Number(c.client_id) === this.selectedClientId);
+      } else if (this.selectedSupplierId) {
+        list = list.filter(c => Number(c.supplier_id) === this.selectedSupplierId);
       }
       if (!this.chamberSearch) return list;
       const q = this.chamberSearch.toLowerCase();
       return list.filter(c => (
         (c.name && c.name.toLowerCase().includes(q)) ||
-        (c.category_name && c.category_name.toLowerCase().includes(q))
+        (c.category_name && c.category_name.toLowerCase().includes(q)) ||
+        (c.client_name && c.client_name.toLowerCase().includes(q)) ||
+        (c.supplier_name && c.supplier_name.toLowerCase().includes(q)) ||
+        (c.partner_name && c.partner_name.toLowerCase().includes(q))
       ));
+    },
+
+    companyOverviewChambers() {
+      return (this.filteredChambers || []).filter(c => (c.stock_type || 'company') !== 'third_party');
+    },
+
+    thirdPartyOverviewChambers() {
+      return (this.filteredChambers || []).filter(c => c.stock_type === 'third_party');
+    },
+
+    partnerGroupedOverviewChambers() {
+      return this.groupChambersByPartner(this.thirdPartyOverviewChambers);
+    },
+
+    chambersOverviewSections() {
+      const sections = [];
+      const companyChs = this.companyOverviewChambers || [];
+      const tpChs = this.thirdPartyOverviewChambers || [];
+
+      if (this.stockRegime !== 'third_party' && companyChs.length) {
+        sections.push({
+          key: 'overview_company',
+          regime: 'company',
+          title: this.tLabel('company_stock', 'Company Stock'),
+          icon: 'mdi-factory',
+          color: '#a21ee5',
+          chambersCount: companyChs.length,
+          total_weight: companyChs.reduce((s, c) => s + Number(c.total_weight || 0), 0),
+          total_boxes: companyChs.reduce((s, c) => s + Number(c.total_boxes || 0), 0),
+          total_valuation: companyChs.reduce((s, c) => s + Number(c.valuation || 0), 0),
+          sejour_amount: companyChs.reduce((s, c) => s + Number(c.sejour_amount || 0), 0),
+          subgroups: [{ key: 'ov_co_flat', partnerHeader: null, chambers: companyChs }],
+        });
+      }
+
+      if (this.stockRegime !== 'company' && tpChs.length) {
+        const grouped = this.groupClientChambersByPartner ? (this.partnerGroupedOverviewChambers || []) : [];
+        sections.push({
+          key: 'overview_third_party',
+          regime: 'third_party',
+          title: this.tLabel('client_partner_stock', 'Client / Partner Stock'),
+          icon: 'mdi-account-group-outline',
+          color: '#00838F',
+          chambersCount: tpChs.length,
+          partnersCount: grouped.length,
+          total_weight: tpChs.reduce((s, c) => s + Number(c.total_weight || 0), 0),
+          total_boxes: tpChs.reduce((s, c) => s + Number(c.total_boxes || 0), 0),
+          total_valuation: tpChs.reduce((s, c) => s + Number(c.valuation || 0), 0),
+          sejour_amount: tpChs.reduce((s, c) => s + Number(c.sejour_amount || 0), 0),
+          subgroups: this.groupClientChambersByPartner
+            ? grouped.map(pg => ({ key: pg.key, partnerHeader: pg, chambers: pg.chambers }))
+            : [{ key: 'ov_tp_flat', partnerHeader: null, chambers: tpChs }],
+        });
+      }
+
+      return sections;
     },
 
     filteredSpecies() {
@@ -1535,6 +2038,7 @@ export default {
     onModelChanged(d) {
       const relevantModels = [
         'Warehouse', 'WarehouseBalance', 'WarehouseBalanceOperation',
+        'Client', 'Supplier', 'FishTypeWap', 'SejourRate',
         'Charge', 'Production', 'Shipping',
         'DetailCharge', 'DetailProduction', 'DetailShipping',
         'WarehouseTransfer', 'Inventory',
@@ -1542,18 +2046,382 @@ export default {
       if (relevantModels.includes(d.model)) {
         if (this._refreshTimer) clearTimeout(this._refreshTimer);
         this._refreshTimer = setTimeout(() => {
-          this.refreshActiveView();
+          this.refreshActiveView(true);
           this.triggerSummarySnackbar({
             title: this.tLabel('stock_updated_notification', 'Stock Synchronisé en Temps Réel'),
             message: `${d.model} (${d.action || this.tLabel('updated', 'mise à jour')})`,
             color: '#a21ee5',
             icon: 'mdi-sync',
           });
-        }, 800);
+        }, 700);
       }
-      if (d.model === 'Warehouse' && (d.action === 'created' || d.action === 'deleted')) {
-        this.fetchAllWarehouses();
+      if (['Warehouse', 'Client', 'Supplier', 'SejourRate'].includes(d.model)) {
+        this.fetchAllWarehouses(false);
+        if (['Client', 'Supplier'].includes(d.model)) {
+          if (d.model === 'Client' && this.auth?.client?.fetchClients) this.auth.client.fetchClients();
+          if (d.model === 'Supplier' && this.auth?.supplier?.fetchSuppliers) this.auth.supplier.fetchSuppliers();
+        }
       }
+    },
+
+    // =========================================================================
+    // COMMAND CENTER GLOBAL CONTROLS, VALUATION MODES, PARTNER GROUPING & ROUTES
+    // =========================================================================
+    getActiveDashboardParams() {
+      return {
+        date: this.activeValuationDate,
+        valuation_mode: this.valuationMode || 'auto',
+        stock_regime: this.stockRegime || 'all',
+        stock_type: this.hierarchicalStockType || 'all',
+        warehouse_ids: this.selectedWarehouseIds && this.selectedWarehouseIds.length ? this.selectedWarehouseIds : null,
+        client_id: this.selectedClientId || null,
+        supplier_id: this.selectedSupplierId || null,
+      };
+    },
+
+    onStockRegimeChange(newRegime) {
+      const normalized = ['all', 'company', 'third_party'].includes(newRegime) ? newRegime : 'all';
+      this.stockRegime = normalized;
+      try {
+        localStorage.setItem('wh_stock_regime', normalized);
+      } catch (e) { }
+
+      if (normalized === 'company' && this.selectedPartnerKey) {
+        this.selectedPartnerKey = null;
+        try { localStorage.removeItem('wh_selected_partner'); } catch (e) { }
+      }
+
+      if (this.selectedWarehouseIds && this.selectedWarehouseIds.length) {
+        const validIds = new Set((this.filteredWarehouseSelectorOptions || []).map(w => w.id));
+        const pruned = this.selectedWarehouseIds.filter(id => validIds.has(id));
+        if (pruned.length !== this.selectedWarehouseIds.length) {
+          this.selectedWarehouseIds = pruned;
+          this.saveCachedWarehouses();
+        }
+      }
+
+      this.refreshActiveView(true);
+    },
+
+    onPartnerFilterChange(partnerKey) {
+      this.selectedPartnerKey = partnerKey || null;
+      try {
+        if (this.selectedPartnerKey) {
+          localStorage.setItem('wh_selected_partner', this.selectedPartnerKey);
+        } else {
+          localStorage.removeItem('wh_selected_partner');
+        }
+      } catch (e) { }
+
+      if (this.selectedPartnerKey && this.stockRegime === 'company') {
+        this.stockRegime = 'third_party';
+        try { localStorage.setItem('wh_stock_regime', 'third_party'); } catch (e) { }
+      }
+
+      this.refreshActiveView(true);
+    },
+
+    onGlobalStockTypeChange(newType) {
+      this.hierarchicalStockType = newType || 'all';
+      if (newType === 'fish') this.speciesFilterType = 'FishType';
+      else if (newType === 'guano') this.speciesFilterType = 'GuanoType';
+      else if (newType === 'emballage') this.speciesFilterType = 'PackageType';
+      else this.speciesFilterType = 'all';
+      this.refreshActiveView(true);
+    },
+
+    onValuationModeChange(mode) {
+      this.valuationMode = mode || 'auto';
+      try {
+        localStorage.setItem('wh_valuation_mode', this.valuationMode);
+      } catch (e) { }
+      this.refreshActiveView(true);
+      const modeMeta = this.valuationModeOptions.find(m => m.value === this.valuationMode);
+      this.triggerSummarySnackbar({
+        title: this.tLabel('valuation_rule_mode', 'Valuation Rule Mode'),
+        message: `${modeMeta?.title || this.valuationMode} (${this.main.formateDate(this.activeValuationDate)})`,
+        color: modeMeta?.color || '#a21ee5',
+        icon: modeMeta?.icon || 'mdi-calculator-variant-outline',
+      });
+    },
+
+    onValuationDatePresetChange(preset) {
+      this.hierarchicalDatePreset = preset;
+      if (preset === 'today') {
+        this.hierarchicalCustomDate = '';
+        this.valuationDatePickerModel = moment().toDate();
+        this.valuationDateMenu = false;
+        this.refreshActiveView(true);
+      } else if (preset === 'inventory_20261101') {
+        this.hierarchicalCustomDate = '2026-11-01';
+        this.valuationDatePickerModel = moment('2026-11-01').toDate();
+        this.valuationDateMenu = false;
+        this.refreshActiveView(true);
+      }
+    },
+
+    onValuationCalendarSelect(val) {
+      if (!val) {
+        this.clearValuationDateToToday();
+        return;
+      }
+      const todayStr = moment().format('YYYY-MM-DD');
+      let selectedStr = moment(val).format('YYYY-MM-DD');
+      if (selectedStr > todayStr) {
+        selectedStr = todayStr;
+      }
+      this.hierarchicalCustomDate = selectedStr;
+      this.hierarchicalDatePreset = selectedStr === todayStr ? 'today' : 'custom';
+      this.valuationDatePickerModel = moment(selectedStr).toDate();
+      this.valuationDateMenu = false;
+      this.refreshActiveView(true);
+    },
+
+    clearValuationDateToToday() {
+      this.hierarchicalDatePreset = 'today';
+      this.hierarchicalCustomDate = '';
+      this.valuationDatePickerModel = moment().toDate();
+      this.valuationDateMenu = false;
+      this.refreshActiveView(true);
+    },
+
+    toggleGroupByPartner(val = null) {
+      this.groupClientChambersByPartner = val !== null ? Boolean(val) : !this.groupClientChambersByPartner;
+      try {
+        localStorage.setItem('wh_group_by_partner', this.groupClientChambersByPartner ? 'true' : 'false');
+      } catch (e) { }
+    },
+
+    togglePartnerGroupExpand(partnerKey) {
+      const current = this.expandedPartnerGroups[partnerKey];
+      this.expandedPartnerGroups = {
+        ...this.expandedPartnerGroups,
+        [partnerKey]: current === undefined ? false : !current,
+      };
+    },
+
+    isPartnerGroupExpanded(partnerKey) {
+      return this.expandedPartnerGroups[partnerKey] !== false;
+    },
+
+    groupChambersByPartner(chambers = []) {
+      const groups = new Map();
+      (chambers || []).forEach(c => {
+        if (!c) return;
+        const cId = c.client_id || c.client?.id;
+        const sId = c.supplier_id || c.supplier?.id;
+        let key = 'unassigned';
+        let partnerType = null;
+        let partnerId = null;
+        let partnerName = this.tLabel('unassigned_partner', 'Partner Chambers');
+
+        if (cId) {
+          key = `client:${cId}`;
+          partnerType = 'client';
+          partnerId = Number(cId);
+          partnerName = c.client_name || c.client?.name || c.partner_name || `#${cId}`;
+        } else if (sId) {
+          key = `supplier:${sId}`;
+          partnerType = 'supplier';
+          partnerId = Number(sId);
+          partnerName = c.supplier_name || c.supplier?.name || c.partner_name || `#${sId}`;
+        } else if (c.partner_name) {
+          key = `named:${c.partner_name}`;
+          partnerType = c.partner_type || 'client';
+          partnerName = c.partner_name;
+        }
+
+        if (!groups.has(key)) {
+          groups.set(key, {
+            key,
+            partner_type: partnerType,
+            partner_id: partnerId,
+            partner_name: partnerName,
+            color: partnerType === 'supplier' ? '#E65100' : '#00838F',
+            icon: partnerType === 'supplier' ? 'mdi-truck-delivery-outline' : 'mdi-account-tie-outline',
+            chambers_count: 0,
+            sejour_chambers_count: 0,
+            total_weight: 0,
+            total_boxes: 0,
+            total_valuation: 0,
+            sejour_amount: 0,
+            sejour_manipulation_fee: 0,
+            chambers: [],
+          });
+        }
+
+        const g = groups.get(key);
+        g.chambers.push(c);
+        g.chambers_count += 1;
+        if (c.has_sejour) g.sejour_chambers_count += 1;
+        g.total_weight += Number(c.total_weight || 0);
+        g.total_boxes += Number(c.total_boxes || 0);
+        g.total_valuation += Number(c.total_valuation ?? c.valuation ?? 0);
+        g.sejour_amount += Number(c.sejour_amount || 0);
+        g.sejour_manipulation_fee += Number(c.sejour_manipulation_fee || 0);
+      });
+
+      return Array.from(groups.values()).sort((a, b) => b.total_weight - a.total_weight);
+    },
+
+    resetCommandCenterFilters() {
+      this.stockRegime = 'all';
+      this.selectedPartnerKey = null;
+      this.selectedWarehouseIds = [];
+      this.hierarchicalStockType = 'all';
+      this.speciesFilterType = 'all';
+      this.hierarchicalSelectedChamberId = null;
+      this.selectedFloorplanChamberId = null;
+      this.hierarchicalSearch = '';
+      this.hierarchicalDatePreset = 'today';
+      this.hierarchicalCustomDate = '';
+      this.valuationDatePickerModel = moment().toDate();
+      this.valuationMode = 'auto';
+      try {
+        localStorage.removeItem('wh_stock_regime');
+        localStorage.removeItem('wh_selected_partner');
+        localStorage.setItem('wh_valuation_mode', 'auto');
+      } catch (e) { }
+      this.saveCachedWarehouses();
+      this.refreshActiveView(true);
+    },
+
+    goToWapConfig() {
+      this.$router.push({ name: 'fish_management' });
+    },
+
+    goToWarehouseSejourConfig() {
+      this.$router.push({ name: 'warehouse_management' });
+    },
+
+    goToStorageInvoices() {
+      this.$router.push({ name: 'storage_invoices' });
+    },
+
+    isCompanyChamber(item) {
+      if (!item) return true;
+      return (item.stock_type || 'company') !== 'third_party';
+    },
+
+    getOwnershipMeta(item) {
+      if (!item || (item.stock_type || 'company') !== 'third_party') {
+        return {
+          isCompany: true,
+          label: this.tLabel('company_stock', 'Company Stock'),
+          shortLabel: this.tLabel('stock_type_company_short', 'Company'),
+          color: '#a21ee5',
+          icon: 'mdi-factory',
+        };
+      }
+      const cName = item.client_name || item.client?.name;
+      const sName = item.supplier_name || item.supplier?.name;
+      const pName = item.partner_name || cName || sName;
+      if (item.supplier_id && !item.client_id) {
+        return {
+          isCompany: false,
+          partnerType: 'supplier',
+          label: pName ? `${this.tLabel('supplier', 'Supplier')}: ${pName}` : this.tLabel('supplier_held_stock', 'Supplier Stock'),
+          shortLabel: pName || this.tLabel('supplier', 'Supplier'),
+          color: '#E65100',
+          icon: 'mdi-truck-delivery-outline',
+        };
+      }
+      return {
+        isCompany: false,
+        partnerType: 'client',
+        label: pName ? `${this.tLabel('client', 'Client')}: ${pName}` : this.tLabel('client_held_stock', 'Client Stock'),
+        shortLabel: pName || this.tLabel('client', 'Client'),
+        color: '#00838F',
+        icon: 'mdi-account-tie-outline',
+      };
+    },
+
+    formatWapDateRange(item) {
+      if (!item) return '';
+      if (item.wap_date_start && item.wap_date_end) {
+        return `[${this.main.formateDate(item.wap_date_start)} .. ${this.main.formateDate(item.wap_date_end)}]`;
+      }
+      if (item.wap_date_start) {
+        return `${this.tLabel('from_date', 'Since')} ${this.main.formateDate(item.wap_date_start)}`;
+      }
+      return '';
+    },
+
+    getWapBadgeMeta(item) {
+      const src = item?.wap_source || 'historical';
+      const scope = item?.wap_scope || 'historical';
+      const rangeText = this.formatWapDateRange(item);
+      const scopeLabel = scope === 'chamber'
+        ? this.tLabel('chamber_rule', 'Chamber Rule')
+        : (scope === 'global' ? this.tLabel('global_rule', 'Global Rule') : null);
+
+      if (src === 'ongoing') {
+        return {
+          source: 'ongoing',
+          label: this.tLabel('ongoing', 'Ongoing'),
+          rangeText,
+          scopeLabel,
+          color: '#00897B',
+          icon: 'mdi-infinity',
+          isConfigured: true,
+        };
+      }
+      if (src === 'dated') {
+        return {
+          source: 'dated',
+          label: rangeText || this.tLabel('dated_rule', 'Dated'),
+          rangeText,
+          scopeLabel,
+          color: '#1E88E5',
+          icon: 'mdi-calendar-range',
+          isConfigured: true,
+        };
+      }
+      if (src === 'mixed') {
+        return {
+          source: 'mixed',
+          label: this.tLabel('mixed_rules', 'Mixed WAP'),
+          rangeText,
+          scopeLabel,
+          color: '#a21ee5',
+          icon: 'mdi-layers-outline',
+          isConfigured: true,
+        };
+      }
+      return {
+        source: 'historical',
+        label: this.tLabel('historical', 'Historical'),
+        rangeText: '',
+        scopeLabel: null,
+        color: '#78909C',
+        icon: 'mdi-history',
+        isConfigured: false,
+      };
+    },
+
+    getSejourBadgeMeta(item) {
+      if (!item || !item.has_sejour) {
+        return {
+          active: false,
+          status: 'none',
+          label: this.tLabel('no_sejour', 'No Séjour'),
+          color: '#9E9E9E',
+          rateText: '',
+        };
+      }
+      const cur = this.main?.currency || 'Dh';
+      const rate = Number(item.sejour_daily_rate || 0);
+      const status = item.sejour_status || 'none';
+      const statusLabel = status === 'ongoing'
+        ? this.tLabel('sejour_ongoing', 'Ongoing')
+        : (status === 'dated' ? this.tLabel('sejour_dated', 'Dated') : this.tLabel('sejour_active', 'Séjour Active'));
+      return {
+        active: status !== 'none',
+        status,
+        label: statusLabel,
+        color: status === 'ongoing' ? '#00897B' : (status === 'dated' ? '#1E88E5' : '#FB8C00'),
+        rateText: rate > 0 ? `${rate.toFixed(4)} ${cur}/Kg/j` : '',
+      };
     },
 
     // Trigger Rule 5 Summary Snackbar with countdown
@@ -1576,7 +2444,7 @@ export default {
       }, 100);
     },
 
-    async fetchAllWarehouses() {
+    async fetchAllWarehouses(triggerRefresh = true) {
       try {
         const { warehouses } = await gqlGetWarehouses();
         this.allWarehouses = (warehouses || []).map(w => ({
@@ -1584,7 +2452,9 @@ export default {
           title: w.name,
           value: w.id,
         }));
-        this.refreshActiveView();
+        if (triggerRefresh) {
+          this.refreshActiveView(true);
+        }
       } catch (e) {
         console.warn('fetchAllWarehouses GraphQL error, fallback to REST:', e);
         try {
@@ -1594,7 +2464,9 @@ export default {
             title: w.name,
             value: w.id,
           }));
-          this.refreshActiveView();
+          if (triggerRefresh) {
+            this.refreshActiveView(true);
+          }
         } catch (err) {
           console.error('fetchAllWarehouses fallback error:', err);
         }
@@ -1603,19 +2475,20 @@ export default {
 
     onWarehouseChange() {
       this.saveCachedWarehouses();
-      this.refreshActiveView();
+      this.refreshActiveView(true);
     },
 
     selectAllWarehouses() {
-      this.selectedWarehouseIds = this.allWarehouses.map(w => w.id);
+      const options = this.filteredWarehouseSelectorOptions || this.allWarehouses || [];
+      this.selectedWarehouseIds = options.map(w => w.id);
       this.saveCachedWarehouses();
-      this.refreshActiveView();
+      this.refreshActiveView(true);
     },
 
     clearAllWarehouses() {
       this.selectedWarehouseIds = [];
       this.saveCachedWarehouses();
-      this.refreshActiveView();
+      this.refreshActiveView(true);
     },
 
     selectWarehouseDirect(id) {
@@ -1625,7 +2498,7 @@ export default {
         this.selectedWarehouseIds.push(id);
       }
       this.saveCachedWarehouses();
-      this.refreshActiveView();
+      this.refreshActiveView(true);
     },
 
     // Date Range Presets for Movements Ledger
@@ -1668,10 +2541,15 @@ export default {
       this.refreshActiveView();
     },
 
-    refreshActiveView() {
+    refreshActiveView(refreshKpis = false) {
       if (this.activeViewMode === 'hierarchical_stock') {
         this.fetchHierarchicalStock();
-      } else if (this.activeViewMode === 'stock_par_lot') {
+        return;
+      }
+      if (refreshKpis) {
+        this.fetchHierarchicalStock({ silent: true });
+      }
+      if (this.activeViewMode === 'stock_par_lot') {
         this.fetchStockParLot();
       } else if (this.activeViewMode === 'chambers') {
         this.fetchChambers();
@@ -1693,26 +2571,19 @@ export default {
     },
 
     // Hierarchical Stock View (Chamber -> Species/Conditioning -> Lot/BR)
-    async fetchHierarchicalStock() {
-      this.hierarchicalLoading = true;
+    async fetchHierarchicalStock({ silent = false } = {}) {
+      if (!silent) {
+        this.hierarchicalLoading = true;
+      }
       try {
-        let targetDate = null;
-        if (this.hierarchicalDatePreset === 'inventory_20261101') {
-          targetDate = '2026-11-01';
-        } else if (this.hierarchicalDatePreset === 'custom' && this.hierarchicalCustomDate) {
-          targetDate = moment(this.hierarchicalCustomDate).format('YYYY-MM-DD');
-        }
-
+        const params = this.getActiveDashboardParams();
         const data = await gqlGetHierarchicalStock({
-          date: targetDate,
-          warehouse_ids: this.selectedWarehouseIds.length ? this.selectedWarehouseIds : null,
-          stock_type: this.hierarchicalStockType,
-          search: this.hierarchicalSearch,
+          ...params,
+          search: this.hierarchicalSearch || '',
         });
 
         if (data) {
           this.hierarchicalData = data;
-          // Auto-expand first 3 chambers by default if not previously set
           if (Object.keys(this.expandedChambers).length === 0 && data.chambers && data.chambers.length) {
             const initialMap = {};
             data.chambers.slice(0, 3).forEach(c => {
@@ -1724,25 +2595,18 @@ export default {
       } catch (err) {
         console.error('fetchHierarchicalStock error:', err);
       } finally {
-        this.hierarchicalLoading = false;
+        if (!silent) {
+          this.hierarchicalLoading = false;
+        }
       }
     },
 
     onHierarchicalDatePreset(preset) {
-      this.hierarchicalDatePreset = preset;
-      if (preset === 'today') {
-        this.hierarchicalCustomDate = '';
-        this.fetchHierarchicalStock();
-      } else if (preset === 'inventory_20261101') {
-        this.fetchHierarchicalStock();
-      }
+      this.onValuationDatePresetChange(preset);
     },
 
     onHierarchicalCustomDateChange(val) {
-      this.hierarchicalCustomDate = val;
-      if (this.hierarchicalDatePreset === 'custom') {
-        this.fetchHierarchicalStock();
-      }
+      this.onValuationCalendarSelect(val);
     },
 
     toggleChamber(chamberId) {
@@ -1980,37 +2844,51 @@ export default {
     exportHierarchicalToExcel() {
       this.hierarchicalExportLoading = true;
       try {
-        const dateStr = this.hierarchicalData?.date || moment().format('YYYY-MM-DD');
+        const cur = this.main?.currency || 'Dh';
+        const dateStr = this.hierarchicalData?.date || this.activeValuationDate || moment().format('YYYY-MM-DD');
         const headers = [
-          'Chambre Froide',
-          'N° Chambre',
-          'Température Cible',
-          'Espèce / Article',
-          'Conditionnement / Caisse (Kg)',
-          'N° Suivi Réception (BR)',
-          'Date Entrée',
-          'Âge (Jours)',
-          'Catégorie FEFO',
-          'Fournisseur / Origine / Bateau',
-          'Nombre Caisses',
-          'Poids Restant (Kg)',
-          'Prix Unitaire (DH/Kg)',
-          'Valorisation Totale (DH)',
+          this.tLabel('cold_chamber', 'Cold Chamber'),
+          this.tLabel('chamber_number', 'Chamber No.'),
+          this.tLabel('stock_regime', 'Stock Regime'),
+          this.tLabel('partner', 'Partner'),
+          this.tLabel('sejour_system', 'Séjour System'),
+          this.tLabel('sejour_amount', `Séjour (${cur})`),
+          this.tLabel('target_temperature', 'Target Temp.'),
+          this.tLabel('species_article', 'Species / Article'),
+          this.tLabel('conditioning', 'Conditioning (Kg)'),
+          this.tLabel('lot_number', 'Reception Tracking No.'),
+          this.tLabel('entry_date', 'Entry Date'),
+          this.tLabel('age_days', 'Age (Days)'),
+          this.tLabel('fefo_category', 'FEFO Category'),
+          this.tLabel('supplier_origin_vessel', 'Supplier / Origin / Vessel'),
+          this.tLabel('package_count', 'Boxes'),
+          this.tLabel('remaining_weight_label', 'Remaining Weight (Kg)'),
+          this.tLabel('configured_wap_label', `Configured WAP (${cur}/Kg)`),
+          this.tLabel('valuation_rule_mode', 'WAP Rule Source'),
+          this.tLabel('unit_price', `Unit Price (${cur}/Kg)`),
+          this.tLabel('valuation', `Total Valuation (${cur})`),
         ];
 
         const rows = [];
         const chambers = this.filteredHierarchicalChambers || [];
 
         chambers.forEach(c => {
+          const ownership = this.getOwnershipMeta(c);
+          const sejourMeta = this.getSejourBadgeMeta(c);
           (c.species || []).forEach(s => {
             (s.lots || []).forEach(l => {
               const partnerInfo = [l.supplier_name, l.origin_name, l.fishery_name].filter(x => x && x !== '-').join(' - ') || '-';
+              const wapMeta = this.getWapBadgeMeta(l);
               rows.push([
                 `"${(c.name || '').replace(/"/g, '""')}"`,
                 `"${(c.num_chambre || '').replace(/"/g, '""')}"`,
+                `"${ownership.isCompany ? this.tLabel('company_stock', 'Company Stock') : this.tLabel('client_partner_stock', 'Client / Partner Stock')}"`,
+                `"${(c.partner_name || c.client_name || c.supplier_name || '-').replace(/"/g, '""')}"`,
+                `"${sejourMeta.label}"`,
+                l.sejour_amount ?? c.sejour_amount ?? 0,
                 `"${c.target_temperature ? c.target_temperature + '°C' : '-'}"`,
                 `"${(s.name || '').replace(/"/g, '""')}"`,
-                `"${(s.package_name || s.package_size || '').replace(/"/g, '""')}"`,
+                `"${String(s.package_name || s.package_size || '').replace(/"/g, '""')}"`,
                 `"${(l.reception_tracking_number || '').replace(/"/g, '""')}"`,
                 l.date || '',
                 l.storage_age_days ?? '',
@@ -2018,6 +2896,8 @@ export default {
                 `"${partnerInfo.replace(/"/g, '""')}"`,
                 l.package_count ?? '',
                 l.remaining_weight ?? '',
+                l.configured_wap ?? '',
+                `"${wapMeta.label}"`,
                 l.unit_price ?? '',
                 l.total_price ?? '',
               ]);
@@ -2036,8 +2916,8 @@ export default {
         document.body.removeChild(link);
 
         this.triggerSummarySnackbar({
-          title: this.tLabel('export_success', 'Export CSV Généré'),
-          message: `${rows.length} lignes de stock hiérarchique exportées avec succès.`,
+          title: this.tLabel('export_success', 'CSV Export Generated'),
+          message: `${rows.length} ${this.tLabel('records', 'rows')}`,
           color: '#00897B',
           icon: 'mdi-file-excel',
         });
@@ -2095,7 +2975,7 @@ export default {
           dateFrom: moment(this.analyticsDateRange?.start || moment().subtract(30, 'days')).format('YYYY-MM-DD'),
           dateTo: moment(this.analyticsDateRange?.end || moment()).format('YYYY-MM-DD'),
           granularity: this.analyticsGranularity || 'daily',
-          warehouseIds: this.selectedWarehouseIds,
+          warehouseIds: this.effectiveFilterWarehouseIds,
           stockableTypes: this.filterStockableTypes,
         });
         if (data) {
@@ -2110,7 +2990,7 @@ export default {
             date_from: moment(this.analyticsDateRange?.start || moment().subtract(30, 'days')).format('YYYY-MM-DD'),
             date_to: moment(this.analyticsDateRange?.end || moment()).format('YYYY-MM-DD'),
             granularity: this.analyticsGranularity || 'daily',
-            warehouse_ids: this.selectedWarehouseIds,
+            warehouse_ids: this.effectiveFilterWarehouseIds,
           };
           const r = await axios.get('/api/warehouses/analytics', { params });
           this.analyticsData = r.data;
@@ -2182,10 +3062,15 @@ export default {
     async fetchStockParLot(resetPage = false) {
       if (resetPage) this.lotsPagination.current_page = 1;
       this.lotsLoading = true;
+      const baseParams = this.getActiveDashboardParams();
+      const stockableList = (this.filterStockableTypes && this.filterStockableTypes.length)
+        ? this.filterStockableTypes
+        : (this.filterStockableType ? [this.filterStockableType] : []);
       try {
         const data = await gqlGetStockParLot({
+          ...baseParams,
           warehouseIds: this.selectedWarehouseIds,
-          stockableTypes: (this.filterStockableTypes && this.filterStockableTypes.length) ? this.filterStockableTypes : (this.filterStockableType ? [this.filterStockableType] : []),
+          stockableTypes: stockableList,
           status: this.filterStatus,
           search: this.searchQuery || undefined,
           page: this.lotsPagination.current_page,
@@ -2203,10 +3088,11 @@ export default {
 
         // REST fallback if GraphQL payload is empty
         const params = {
+          ...baseParams,
           warehouse_ids: this.selectedWarehouseIds,
           search: this.searchQuery || undefined,
           status: this.filterStatus,
-          stockable_types: (this.filterStockableTypes && this.filterStockableTypes.length) ? this.filterStockableTypes : (this.filterStockableType || undefined),
+          stockable_types: stockableList.length ? stockableList : undefined,
           page: this.lotsPagination.current_page,
           per_page: this.lotsPagination.per_page,
           sort_by: this.sortBy,
@@ -2220,10 +3106,11 @@ export default {
         console.warn('fetchStockParLot GraphQL error, fallback to REST:', e);
         try {
           const params = {
+            ...baseParams,
             warehouse_ids: this.selectedWarehouseIds,
             search: this.searchQuery || undefined,
             status: this.filterStatus,
-            stockable_types: (this.filterStockableTypes && this.filterStockableTypes.length) ? this.filterStockableTypes : (this.filterStockableType || undefined),
+            stockable_types: stockableList.length ? stockableList : undefined,
             page: this.lotsPagination.current_page,
             per_page: this.lotsPagination.per_page,
             sort_by: this.sortBy,
@@ -2766,13 +3653,17 @@ export default {
     // 3. Fetch Chambers Overview
     async fetchChambers() {
       this.chambersLoading = true;
+      const params = {
+        ...this.getActiveDashboardParams(),
+        search: this.chamberSearch || '',
+      };
       try {
-        const chambers = await gqlGetChambersOverview();
+        const chambers = await gqlGetChambersOverview(params);
         this.chambersList = chambers || [];
       } catch (e) {
         console.warn('fetchChambers GraphQL error, fallback to REST:', e);
         try {
-          const r = await axios.get('/api/warehouses/chambers-overview');
+          const r = await axios.get('/api/warehouses/chambers-overview', { params });
           this.chambersList = r.data.chambers || [];
         } catch (err) {
           console.error('fetchChambers fallback error:', err);
@@ -2792,15 +3683,17 @@ export default {
     // 4. Fetch Species Overview
     async fetchSpecies() {
       this.speciesLoading = true;
+      const params = {
+        ...this.getActiveDashboardParams(),
+        search: this.speciesSearch || '',
+      };
       try {
-        const species = await gqlGetSpeciesOverview(this.selectedWarehouseIds);
+        const species = await gqlGetSpeciesOverview(params);
         this.speciesList = species || [];
       } catch (e) {
         console.warn('fetchSpecies GraphQL error, fallback to REST:', e);
         try {
-          const r = await axios.get('/api/warehouses/species-overview', {
-            params: { warehouse_ids: this.selectedWarehouseIds },
-          });
+          const r = await axios.get('/api/warehouses/species-overview', { params });
           this.speciesList = r.data.species || [];
         } catch (err) {
           console.error('fetchSpecies fallback error:', err);
@@ -2819,9 +3712,10 @@ export default {
     // 5. Fetch Movement Journal (NO PAGINATION per user requirement)
     async fetchJournal() {
       this.journalLoading = true;
+      const whIds = this.effectiveFilterWarehouseIds;
       try {
         const data = await gqlGetStockMovementsJournal({
-          warehouseIds: this.selectedWarehouseIds,
+          warehouseIds: whIds,
           stockableTypes: this.filterStockableTypes,
           type: this.journalFilterType,
           search: this.journalSearch,
@@ -2840,7 +3734,7 @@ export default {
         console.warn('fetchJournal GraphQL error, fallback to REST:', e);
         try {
           const params = {
-            warehouse_ids: this.selectedWarehouseIds,
+            warehouse_ids: whIds,
             date_from: this.movementDateFrom || undefined,
             date_to: this.movementDateTo || undefined,
             search: this.journalSearch || undefined,
@@ -3059,26 +3953,33 @@ export default {
 
     // Export to Excel / CSV
     exportToExcel() {
+      const cur = this.main?.currency || 'Dh';
       const headers = [
-        this.tLabel('reception_tracking_number', 'N° Suivi de Réception'),
-        this.tLabel('date', 'Date Réception'),
-        this.tLabel('age_days', 'Âge (Jours)'),
-        this.tLabel('supplier', 'Fournisseur / Bateau'),
-        this.tLabel('chambers', 'Chambres'),
-        this.tLabel('species', 'Espèces'),
-        this.tLabel('initial_weight_label', 'Poids Initial (Kg)'),
-        this.tLabel('remaining_weight_label', 'Poids Restant (Kg)'),
-        this.tLabel('exited_weight', 'Poids Sorti (Kg)'),
-        this.tLabel('destocking_rate', 'Taux Consommation (%)'),
-        this.tLabel('remaining_boxes', 'Cartons Restants'),
-        this.tLabel('wap', 'PMP (DH/Kg)'),
-        this.tLabel('valuation', 'Valorisation (DH)'),
-        this.tLabel('status', 'Statut'),
+        this.tLabel('reception_tracking_number', 'Reception Tracking No.'),
+        this.tLabel('date', 'Date'),
+        this.tLabel('age_days', 'Age (Days)'),
+        this.tLabel('stock_regime', 'Stock Regime'),
+        this.tLabel('partner', 'Partner'),
+        this.tLabel('sejour_amount', `Séjour (${cur})`),
+        this.tLabel('supplier', 'Supplier / Boat'),
+        this.tLabel('chambers', 'Chambers'),
+        this.tLabel('species', 'Species'),
+        this.tLabel('initial_weight_label', 'Initial Weight (Kg)'),
+        this.tLabel('remaining_weight_label', 'Remaining Weight (Kg)'),
+        this.tLabel('exited_weight', 'Exited Weight (Kg)'),
+        this.tLabel('destocking_rate', 'Consumption Rate (%)'),
+        this.tLabel('remaining_boxes', 'Remaining Boxes'),
+        this.tLabel('wap', `WAP (${cur}/Kg)`),
+        this.tLabel('valuation', `Valuation (${cur})`),
+        this.tLabel('status', 'Status'),
       ];
       const rows = this.lots.map(l => [
         `"${l.lot_number}"`,
         l.first_date || '',
         l.age_days,
+        `"${(l.stock_types || []).includes('third_party') ? this.tLabel('client_partner_stock', 'Client / Partner Stock') : this.tLabel('company_stock', 'Company Stock')}"`,
+        `"${(l.partners || []).join(', ').replace(/"/g, '""')}"`,
+        l.sejour_amount ?? 0,
         `"${(l.supplier_name || '').replace(/"/g, '""')}"`,
         `"${l.warehouses.map(w => w.name).join(', ')}"`,
         `"${(l.species_list || []).join(', ')}"`,
@@ -3105,7 +4006,7 @@ export default {
 
       this.triggerSummarySnackbar({
         title: this.tLabel('export_excel', 'Export Excel'),
-        message: `${this.lots.length} numéros de suivi de réception exportés avec succès.`,
+        message: `${this.lots.length} ${this.tLabel('records', 'records')}`,
         color: '#a21ee5',
         icon: 'mdi-file-excel',
       });

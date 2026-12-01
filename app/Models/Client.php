@@ -42,6 +42,11 @@ class Client extends Model
         return $this->hasMany(ClientPayment::class);
     }
 
+    public function warehouses(): HasMany
+    {
+        return $this->hasMany(Warehouse::class);
+    }
+
     public function profit_and_loss_account(): MorphOne
     {
         return $this->morphOne(ProfitAndLossAccount::class, 'accountable');

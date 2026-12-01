@@ -52,4 +52,9 @@ class Supplier extends Model
     {
         return $this->hasMany(SupplierPaymentOrder::class);
     }
+
+    public function warehouses(): HasMany
+    {
+        return $this->hasMany(Warehouse::class);
+    }
 }

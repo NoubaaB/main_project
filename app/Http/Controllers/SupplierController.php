@@ -3,21 +3,33 @@
 namespace App\Http\Controllers;
 
 use App\Models\Supplier;
+use App\Models\Warehouse;
 use App\Services\InvoiceSettlementService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SupplierController extends Controller
 {
     use BroadcastsModelChanges;
+
+    private const CHAMBER_FIELDS = [
+        'create_chamber',
+        'chamber_name',
+        'chamber_category_id',
+        'chamber_has_sejour',
+        'chamber_type',
+        'chambers',
+    ];
 
     /**
      * Display a listing of suppliers.
      */
     public function index()
     {
-        $suppliers = Supplier::withCount(['charges', 'productions'])
+        $suppliers = Supplier::with(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])
+            ->withCount(['charges', 'productions'])
             ->orderBy('name')
             ->get()
             ->map(function ($supplier) {
@@ -33,7 +45,7 @@ class SupplierController extends Controller
      */
     public function store(Request $request)
     {
-        $validated = $request->validate([
+        $validated = $request->validate(array_merge([
             'name' => 'required|string|max:100|min:2|unique:suppliers,name',
             'phone' => 'nullable|string|max:20',
             'ice' => 'nullable|string|max:50',
@@ -57,12 +69,51 @@ class SupplierController extends Controller
             'block_on_plafond' => 'nullable|boolean',
             'plafond_mode' => 'nullable|string|in:monthly,yearly',
             'plafond_blocking_scope' => 'nullable|string|in:past_unpaid,current_month_only',
-        ]);
+        ], Warehouse::partnerChamberValidationRules()));
 
-        $supplier = Supplier::create($validated);
+        $partnerData = array_diff_key($validated, array_flip(self::CHAMBER_FIELDS));
+        $chamberEvents = [];
+
+        [$supplier, $chamberResult] = DB::transaction(function () use ($partnerData, $validated, &$chamberEvents) {
+            $supplier = Supplier::create($partnerData);
+            $chamberResult = Warehouse::syncPartnerChambers(
+                $supplier,
+                'supplier',
+                $validated,
+                function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
+                    $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
+                }
+            );
+            return [$supplier, $chamberResult];
+        });
+
+        $supplier->load(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])
+            ->loadCount(['charges', 'productions']);
+        $supplier->usage_count = $supplier->charges_count + $supplier->productions_count;
+
+        foreach ($chamberEvents as [$model, $action, $id, $newData, $oldData]) {
+            $this->broadcastChange($model, $action, $id, $newData, $oldData);
+        }
         $this->broadcastChange('Supplier', 'created', $supplier->id, $supplier->toArray());
 
-        return response()->json(['supplier' => $supplier], 201);
+        $payload = [
+            'supplier' => $supplier,
+            'summary_snackbar' => [
+                'model' => 'Supplier',
+                'action' => 'created',
+                'title' => $supplier->name,
+                'chambers_count' => $supplier->warehouses->count(),
+                'created_chamber_name' => $chamberResult['created_warehouse']?->name,
+            ],
+        ];
+        if ($chamberResult['created_warehouse']) {
+            $payload['created_warehouse'] = $chamberResult['created_warehouse'];
+        }
+        if (!empty($chamberResult['synced_warehouses'])) {
+            $payload['warehouses'] = $chamberResult['synced_warehouses'];
+        }
+
+        return response()->json($payload, 201);
     }
 
     /**
@@ -70,7 +121,8 @@ class SupplierController extends Controller
      */
     public function show(Supplier $supplier)
     {
-        $supplier->loadCount(['charges', 'productions']);
+        $supplier->load(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])
+            ->loadCount(['charges', 'productions']);
         $supplier->usage_count = $supplier->charges_count + $supplier->productions_count;
         return response()->json(['supplier' => $supplier]);
     }
@@ -80,7 +132,7 @@ class SupplierController extends Controller
      */
     public function update(Request $request, Supplier $supplier)
     {
-        $validated = $request->validate([
+        $validated = $request->validate(array_merge([
             'name' => 'required|string|max:100|min:2|unique:suppliers,name,' . $supplier->id,
             'phone' => 'nullable|string|max:20',
             'ice' => 'nullable|string|max:50',
@@ -104,21 +156,57 @@ class SupplierController extends Controller
             'block_on_plafond' => 'nullable|boolean',
             'plafond_mode' => 'nullable|string|in:monthly,yearly',
             'plafond_blocking_scope' => 'nullable|string|in:past_unpaid,current_month_only',
-        ]);
+        ], Warehouse::partnerChamberValidationRules()));
 
+        $partnerData = array_diff_key($validated, array_flip(self::CHAMBER_FIELDS));
         $oldData = $supplier->toArray();
         $oldDelay = $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null;
+        $chamberEvents = [];
 
-        $supplier->update($validated);
+        $chamberResult = DB::transaction(function () use ($supplier, $partnerData, $validated, &$chamberEvents) {
+            $supplier->update($partnerData);
+            return Warehouse::syncPartnerChambers(
+                $supplier,
+                'supplier',
+                $validated,
+                function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
+                    $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
+                }
+            );
+        });
 
         $newDelay = $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null;
-        if (array_key_exists('payment_delay_days', $validated) && $oldDelay !== $newDelay) {
+        if (array_key_exists('payment_delay_days', $partnerData) && $oldDelay !== $newDelay) {
             app(InvoiceSettlementService::class)->syncDueDatesForPartner('supplier', $supplier);
         }
 
+        $supplier->load(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])
+            ->loadCount(['charges', 'productions']);
+        $supplier->usage_count = $supplier->charges_count + $supplier->productions_count;
+
+        foreach ($chamberEvents as [$model, $action, $id, $newData, $oldWhData]) {
+            $this->broadcastChange($model, $action, $id, $newData, $oldWhData);
+        }
         $this->broadcastChange('Supplier', 'updated', $supplier->id, $supplier->toArray(), $oldData);
 
-        return response()->json(['supplier' => $supplier]);
+        $payload = [
+            'supplier' => $supplier,
+            'summary_snackbar' => [
+                'model' => 'Supplier',
+                'action' => 'updated',
+                'title' => $supplier->name,
+                'chambers_count' => $supplier->warehouses->count(),
+                'created_chamber_name' => $chamberResult['created_warehouse']?->name,
+            ],
+        ];
+        if ($chamberResult['created_warehouse']) {
+            $payload['created_warehouse'] = $chamberResult['created_warehouse'];
+        }
+        if (!empty($chamberResult['synced_warehouses'])) {
+            $payload['warehouses'] = $chamberResult['synced_warehouses'];
+        }
+
+        return response()->json($payload);
     }
 
     /**
@@ -127,10 +215,18 @@ class SupplierController extends Controller
     public function destroy(Supplier $supplier)
     {
         $supplierId = $supplier->id;
+        $name = $supplier->name;
         $supplier->delete();
         $this->broadcastChange('Supplier', 'deleted', $supplierId);
 
-        return response()->json(['message' => 'Supplier deleted successfully']);
+        return response()->json([
+            'message' => 'Supplier deleted successfully',
+            'summary_snackbar' => [
+                'model' => 'Supplier',
+                'action' => 'deleted',
+                'title' => $name,
+            ],
+        ]);
     }
 
     /**

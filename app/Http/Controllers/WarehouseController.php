@@ -14,6 +14,7 @@ use App\Models\Production;
 use App\Models\FishType;
 use App\Models\PackageType;
 use App\Models\FishTypeWap;
+use App\Services\WarehouseValuationService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,17 @@ use Carbon\Carbon;
 class WarehouseController extends Controller
 {
     use BroadcastsModelChanges;
+
+    public function __construct(
+        protected ?WarehouseValuationService $valuationService = null
+    ) {
+        $this->valuationService ??= app(WarehouseValuationService::class);
+    }
+
+    protected function valuation(): WarehouseValuationService
+    {
+        return $this->valuationService ??= app(WarehouseValuationService::class);
+    }
 
     public static function groupConcat(string $column, string $separator = ', '): string
     {
@@ -43,9 +55,15 @@ class WarehouseController extends Controller
 
     public function index(Request $request)
     {
-        $query = Warehouse::with('category');
-        if ($request->filled('stock_type')) {
-            $query->where('stock_type', $request->stock_type);
+        $query = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates']);
+        if ($request->filled('stock_type') && strtolower((string) $request->stock_type) !== 'all') {
+            $query->where('stock_type', Warehouse::normalizeStockType($request->stock_type));
+        }
+        if ($request->filled('client_id')) {
+            $query->where('client_id', (int) $request->client_id);
+        }
+        if ($request->filled('supplier_id')) {
+            $query->where('supplier_id', (int) $request->supplier_id);
         }
         $warehouses = $query->get();
         return response()->json(['warehouses' => $warehouses]);
@@ -53,49 +71,104 @@ class WarehouseController extends Controller
 
     public function store(Request $request)
     {
+        if ($request->has('stock_type') && $request->input('stock_type') !== null && $request->input('stock_type') !== '') {
+            $request->merge(['stock_type' => Warehouse::normalizeStockType($request->input('stock_type'))]);
+        }
+
         $data = $request->validate([
             'name' => 'required|string|max:255|unique:warehouses,name',
             'description' => 'nullable|string',
             'warehouse_category_id' => 'nullable|exists:warehouse_categories,id',
             'warehouse_type' => 'nullable|string|in:FishType,GuanoType,PackageType',
             'stock_type' => 'nullable|string|in:company,third_party',
+            'client_id' => 'nullable|integer|exists:clients,id',
+            'supplier_id' => 'nullable|integer|exists:suppliers,id',
             'has_sejour' => 'boolean',
             'operation_service_fee' => 'nullable|numeric|min:0',
             'is_allow_price' => 'nullable|boolean',
             'allow_production_effect' => 'nullable|boolean',
         ]);
+
         if (!isset($data['stock_type'])) {
-            $data['stock_type'] = 'company';
+            $data['stock_type'] = (!empty($data['client_id']) || !empty($data['supplier_id'])) ? 'third_party' : 'company';
         }
+        if ($data['stock_type'] === 'company') {
+            $data['client_id'] = null;
+            $data['supplier_id'] = null;
+        }
+
         $warehouse = Warehouse::create($data);
+        $warehouse->load(['category', 'client:id,name', 'supplier:id,name', 'sejourRates']);
         $this->broadcastChange('Warehouse', 'created', $warehouse->id, $warehouse->toArray());
-        return response()->json(['warehouse' => $warehouse], 201);
+        return response()->json([
+            'warehouse' => $warehouse,
+            'summary_snackbar' => [
+                'model' => 'Warehouse',
+                'action' => 'created',
+                'title' => $warehouse->name,
+                'stock_type' => $warehouse->stock_type,
+                'partner_name' => $warehouse->client?->name ?? $warehouse->supplier?->name,
+            ],
+        ], 201);
     }
 
     public function update(Request $request, Warehouse $warehouse)
     {
+        if ($request->has('stock_type') && $request->input('stock_type') !== null && $request->input('stock_type') !== '') {
+            $request->merge(['stock_type' => Warehouse::normalizeStockType($request->input('stock_type'))]);
+        }
+
         $data = $request->validate([
             'name' => 'required|string|max:255|unique:warehouses,name,' . $warehouse->id,
             'description' => 'nullable|string',
             'warehouse_category_id' => 'nullable|exists:warehouse_categories,id',
             'warehouse_type' => 'nullable|string|in:FishType,GuanoType,PackageType',
             'stock_type' => 'nullable|string|in:company,third_party',
+            'client_id' => 'nullable|integer|exists:clients,id',
+            'supplier_id' => 'nullable|integer|exists:suppliers,id',
             'has_sejour' => 'boolean',
             'operation_service_fee' => 'nullable|numeric|min:0',
             'is_allow_price' => 'nullable|boolean',
             'allow_production_effect' => 'nullable|boolean',
         ]);
+
+        if (isset($data['stock_type']) && $data['stock_type'] === 'company') {
+            $data['client_id'] = null;
+            $data['supplier_id'] = null;
+        } elseif (!isset($data['stock_type']) && (!empty($data['client_id']) || !empty($data['supplier_id'])) && $warehouse->isCompanyStock()) {
+            $data['stock_type'] = 'third_party';
+        }
+
+        $oldData = $warehouse->toArray();
         $warehouse->update($data);
-        $this->broadcastChange('Warehouse', 'updated', $warehouse->id, $warehouse->toArray());
-        return response()->json(['warehouse' => $warehouse]);
+        $warehouse->load(['category', 'client:id,name', 'supplier:id,name', 'sejourRates']);
+        $this->broadcastChange('Warehouse', 'updated', $warehouse->id, $warehouse->toArray(), $oldData);
+        return response()->json([
+            'warehouse' => $warehouse,
+            'summary_snackbar' => [
+                'model' => 'Warehouse',
+                'action' => 'updated',
+                'title' => $warehouse->name,
+                'stock_type' => $warehouse->stock_type,
+                'partner_name' => $warehouse->client?->name ?? $warehouse->supplier?->name,
+            ],
+        ]);
     }
 
     public function destroy(Warehouse $warehouse)
     {
         $id = $warehouse->id;
+        $name = $warehouse->name;
         $warehouse->delete();
         $this->broadcastChange('Warehouse', 'deleted', $id);
-        return response()->json(['message' => 'Deleted']);
+        return response()->json([
+            'message' => 'Deleted',
+            'summary_snackbar' => [
+                'model' => 'Warehouse',
+                'action' => 'deleted',
+                'title' => $name,
+            ],
+        ]);
     }
 
     /**
@@ -283,29 +356,31 @@ class WarehouseController extends Controller
 
     /**
      * Stock Par Lot: Returns lots (reception_tracking_number) with aggregated stock,
-     * status, valuation, age, and individual article details.
+     * status, valuation, séjour accruals, age, and individual article details.
      */
     public function stockParLot(Request $request)
     {
-        $warehouseIds = $request->input('warehouse_ids', []);
-        if (is_string($warehouseIds)) {
-            $warehouseIds = array_filter(explode(',', $warehouseIds));
-        }
-
-        $search = trim($request->input('search', ''));
+        $valService = $this->valuation();
+        $filters = $valService->parseFilterParams($request);
+        $warehouseIds = $filters['warehouse_ids'];
+        $search = $filters['search'];
         $status = $request->input('status', 'in_stock'); // 'all', 'in_stock', 'partially_out', 'depleted'
-        $stockableTypes = $request->input('stockable_types', $request->input('stockable_type', []));
-        if (is_string($stockableTypes)) {
-            $stockableTypes = array_filter(explode(',', $stockableTypes));
-        } elseif (!is_array($stockableTypes)) {
-            $stockableTypes = [];
-        }
+        $stockableTypes = $filters['article_types'];
+
         $dateFrom = $request->input('date_from');
         $dateTo = $request->input('date_to');
         $page = max(1, (int) $request->input('page', 1));
         $perPage = min(100, max(5, (int) $request->input('per_page', 20)));
         $sortBy = $request->input('sort_by', 'date');
         $sortDir = strtolower($request->input('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        $allWarehouses = Warehouse::with(['category', 'client:id,name', 'supplier:id,name'])->get()->keyBy('id');
+        $hasWhOwnershipFilter = ($filters['stock_regime'] !== 'all') || !empty($filters['client_id']) || !empty($filters['supplier_id']);
+        $effectiveWarehouseIds = $warehouseIds;
+        if ($hasWhOwnershipFilter) {
+            $filteredWhIds = $valService->filterWarehouses($allWarehouses->values(), $filters)->pluck('id')->all();
+            $effectiveWarehouseIds = !empty($filteredWhIds) ? $filteredWhIds : [-1];
+        }
 
         // 1. Base query for active lots aggregation
         $query = DB::table('warehouse_balances')
@@ -316,8 +391,8 @@ class WarehouseController extends Controller
             ->where('reception_tracking_number', '!=', '[]')
             ->where('reception_tracking_number', '!=', '[""]');
 
-        if (!empty($warehouseIds)) {
-            $query->whereIn('warehouse_id', $warehouseIds);
+        if (!empty($effectiveWarehouseIds)) {
+            $query->whereIn('warehouse_id', $effectiveWarehouseIds);
         }
         if (!empty($stockableTypes)) {
             $query->where(function ($q) use ($stockableTypes) {
@@ -327,10 +402,10 @@ class WarehouseController extends Controller
             });
         }
         if (!empty($dateFrom)) {
-            $query->where('date', '>=', $dateFrom);
+            $query->whereDate('date', '>=', $dateFrom);
         }
         if (!empty($dateTo)) {
-            $query->where('date', '<=', $dateTo);
+            $query->whereDate('date', '<=', $dateTo);
         }
         if (!empty($search)) {
             $query->where(function ($q) use ($search) {
@@ -419,6 +494,11 @@ class WarehouseController extends Controller
 
         $rawLotKeys = $paginatedLots->pluck('reception_tracking_number')->toArray();
 
+        $wapRules = $valService->loadWapRules();
+        $ratesByWh = $valService->loadSejourRatesByWarehouse();
+        $refDateStr = $filters['date'];
+        $valuationMode = $filters['valuation_mode'];
+
         // 2. Hydrate detailed balance rows for these paginated lots
         $lotBalances = [];
         if (!empty($rawLotKeys)) {
@@ -428,7 +508,8 @@ class WarehouseController extends Controller
                         \App\Models\FishType::class => ['fish_family', 'fish_process_type'],
                     ]);
                 },
-                'warehouse',
+                'warehouse.client:id,name',
+                'warehouse.supplier:id,name',
                 'packageType',
                 'operations' => fn($q) => $q->orderBy('date', 'desc'),
             ])
@@ -436,51 +517,93 @@ class WarehouseController extends Controller
             ->where('warehouse_operation', 'stock_in')
             ->whereNull('deleted_at');
 
-            if (!empty($warehouseIds)) {
-                $balancesQuery->whereIn('warehouse_id', $warehouseIds);
+            if (!empty($effectiveWarehouseIds)) {
+                $balancesQuery->whereIn('warehouse_id', $effectiveWarehouseIds);
             }
 
             $lotBalances = $balancesQuery->orderBy('date', 'desc')->get()->groupBy('reception_tracking_number');
         }
 
-        // 3. Transform lots into rich presentation structures
-        $warehousesLookup = Warehouse::pluck('name', 'id');
-        $transformedLots = $paginatedLots->map(function ($row) use ($lotBalances, $warehousesLookup) {
+        // 3. Transform lots into rich presentation structures with dynamic WAP & Séjour evaluation
+        $transformedLots = $paginatedLots->map(function ($row) use ($lotBalances, $allWarehouses, $valService, $wapRules, $ratesByWh, $refDateStr, $valuationMode) {
             $raw = $row->reception_tracking_number;
             $cleanLot = self::cleanLotNumber($raw);
             $balances = $lotBalances[$raw] ?? collect([]);
 
-            $whIds = !empty($row->wh_ids_str) ? explode(',', $row->wh_ids_str) : [];
-            $warehouses = collect($whIds)->map(fn($id) => [
-                'id' => (int) $id,
-                'name' => $warehousesLookup[$id] ?? ('Chambre #' . $id),
-            ])->values();
+            $whIds = !empty($row->wh_ids_str) ? array_unique(explode(',', $row->wh_ids_str)) : [];
+            $warehouses = collect($whIds)->map(function ($id) use ($allWarehouses) {
+                $wh = $allWarehouses->get((int) $id);
+                return [
+                    'id' => (int) $id,
+                    'name' => $wh?->name ?? ('Chambre #' . $id),
+                    'stock_type' => $wh ? Warehouse::normalizeStockType($wh->stock_type) : 'company',
+                    'client_id' => $wh?->client_id ? (int) $wh->client_id : null,
+                    'supplier_id' => $wh?->supplier_id ? (int) $wh->supplier_id : null,
+                    'client_name' => $wh?->client?->name,
+                    'supplier_name' => $wh?->supplier?->name,
+                ];
+            })->values();
 
             $initialW = (float) $row->initial_weight;
             $remainingW = (float) $row->remaining_weight;
             $exitedW = max(0, round($initialW - $remainingW, 2));
             $pctConsumed = $initialW > 0 ? round(($exitedW / $initialW) * 100, 1) : 0;
 
-            $firstDate = $row->first_date ? Carbon::parse($row->first_date) : null;
-            $ageDays = $firstDate ? max(0, (int) round($firstDate->diffInDays(now()))) : 0;
+            $firstDate = $row->first_date ? Carbon::parse($row->first_date)->startOfDay() : null;
+            $refCarbon = Carbon::parse($refDateStr)->startOfDay();
+            $ageDays = $firstDate ? max(0, (int) round($firstDate->diffInDays($refCarbon))) : 0;
 
             $totalValuation = 0.0;
+            $lotHistoricalValuation = 0.0;
+            $totalSejour = 0.0;
+            $maxSejourDays = 0;
             $remainingBoxes = 0.0;
             $exitedBoxes = 0.0;
             $speciesNames = [];
+            $stockTypes = [];
+            $partners = [];
             $articles = [];
 
             foreach ($balances as $b) {
+                $wh = $allWarehouses->get($b->warehouse_id) ?? $b->warehouse;
                 $artName = $b->article_name;
                 $speciesNames[] = $artName;
 
-                $wap = (float) $b->wap;
+                $eval = $wh
+                    ? $valService->evaluateBalance($b, $wh, $refDateStr, $valuationMode, $wapRules, $ratesByWh)
+                    : [
+                        'stock_type' => 'company',
+                        'stock_regime' => 'company',
+                        'historical_unit_price' => (float) $b->unit_price,
+                        'historical_valuation' => round((float) $b->unit_price * (float) $b->remaining_weight, 2),
+                        'valuation_delta' => 0.0,
+                        'unit_price' => (float) $b->unit_price,
+                        'total_price' => round((float) $b->unit_price * (float) $b->remaining_weight, 2),
+                        'configured_wap' => null,
+                        'wap_source' => 'historical',
+                        'wap_scope' => 'historical',
+                        'wap_date_start' => null,
+                        'wap_date_end' => null,
+                        'has_sejour' => false,
+                        'sejour_status' => 'none',
+                        'sejour_daily_rate' => 0.0,
+                        'sejour_service_fee' => 0.0,
+                        'sejour_weight_unit' => 1000,
+                        'sejour_days' => 0,
+                        'sejour_amount' => 0.0,
+                    ];
+
                 $remW = (float) $b->remaining_weight;
-                $effPrice = (float) $b->effective_total_price;
-                if ($effPrice <= 0 && $b->unit_price && $remW > 0) {
-                    $effPrice = round((float) $b->unit_price * $remW, 2);
+                $totalValuation += $eval['total_price'];
+                $lotHistoricalValuation += $eval['historical_valuation'];
+                $totalSejour += $eval['sejour_amount'];
+                $maxSejourDays = max($maxSejourDays, $eval['sejour_days']);
+                $stockTypes[] = $eval['stock_type'];
+                if ($wh?->client?->name) {
+                    $partners[] = $wh->client->name;
+                } elseif ($wh?->supplier?->name) {
+                    $partners[] = $wh->supplier->name;
                 }
-                $totalValuation += $effPrice;
 
                 $bInitPkgs = (float) $b->package_count;
                 $bOutPkgs = (float) $b->operations->sum('package_count');
@@ -491,7 +614,12 @@ class WarehouseController extends Controller
                 $articles[] = [
                     'id' => $b->id,
                     'warehouse_id' => $b->warehouse_id,
-                    'warehouse_name' => $b->warehouse->name ?? ('Chambre #' . $b->warehouse_id),
+                    'warehouse_name' => $wh?->name ?? ('Chambre #' . $b->warehouse_id),
+                    'stock_type' => $eval['stock_type'],
+                    'stock_regime' => $eval['stock_regime'],
+                    'client_id' => $wh?->client_id ? (int) $wh->client_id : null,
+                    'supplier_id' => $wh?->supplier_id ? (int) $wh->supplier_id : null,
+                    'client_name' => $wh?->client?->name,
                     'article_name' => $artName,
                     'clean_type' => $b->clean_stockable_type,
                     'clean_source' => $b->clean_source_type,
@@ -504,9 +632,24 @@ class WarehouseController extends Controller
                     'initial_boxes' => $bInitPkgs,
                     'remaining_boxes' => $bRemPkgs,
                     'package_type_name' => $b->packageType->name ?? null,
-                    'unit_price' => (float) $b->unit_price,
-                    'wap' => $wap,
-                    'total_price' => $effPrice,
+                    'unit_price' => $eval['unit_price'],
+                    'historical_unit_price' => $eval['historical_unit_price'],
+                    'historical_valuation' => $eval['historical_valuation'],
+                    'valuation_delta' => $eval['valuation_delta'],
+                    'wap' => $eval['configured_wap'] ?? 0.0,
+                    'configured_wap' => $eval['configured_wap'],
+                    'wap_source' => $eval['wap_source'],
+                    'wap_scope' => $eval['wap_scope'],
+                    'wap_date_start' => $eval['wap_date_start'],
+                    'wap_date_end' => $eval['wap_date_end'],
+                    'total_price' => $eval['total_price'],
+                    'has_sejour' => $eval['has_sejour'],
+                    'sejour_status' => $eval['sejour_status'],
+                    'sejour_daily_rate' => $eval['sejour_daily_rate'],
+                    'sejour_service_fee' => $eval['sejour_service_fee'],
+                    'sejour_weight_unit' => $eval['sejour_weight_unit'],
+                    'sejour_days' => $eval['sejour_days'],
+                    'sejour_amount' => $eval['sejour_amount'],
                     'is_depleted' => $remW <= 0 && $bRemPkgs <= 0,
                     'operations_count' => $b->operations->count(),
                     'operations' => $b->operations->map(fn($op) => [
@@ -538,6 +681,10 @@ class WarehouseController extends Controller
                 'first_date' => $row->first_date,
                 'last_date' => $row->last_date,
                 'age_days' => $ageDays,
+                'sejour_days' => $maxSejourDays,
+                'sejour_amount' => round($totalSejour, 2),
+                'stock_types' => array_values(array_unique($stockTypes)),
+                'partners' => array_values(array_unique($partners)),
                 'supplier_name' => $row->suppliers ?: '-',
                 'fishery_name' => $row->fisheries ?: '-',
                 'origin_name' => $row->origins ?: '-',
@@ -552,6 +699,8 @@ class WarehouseController extends Controller
                 'remaining_boxes' => round($remainingBoxes, 2),
                 'exited_boxes' => round($exitedBoxes, 2),
                 'total_valuation' => round($totalValuation, 2),
+                'historical_valuation' => round($lotHistoricalValuation, 2),
+                'valuation_delta' => round($totalValuation - $lotHistoricalValuation, 2),
                 'avg_unit_price' => $remainingW > 0 ? round($totalValuation / $remainingW, 2) : 0,
                 'status' => $lotStatus,
                 'articles_count' => (int) $row->articles_count,
@@ -561,51 +710,94 @@ class WarehouseController extends Controller
             ];
         });
 
-        // 4. Global KPIs summary (Cached alive for real-time responsiveness)
-        $cacheKey = 'wh_stock_par_lot_summary_' . md5(json_encode([$warehouseIds, $dateFrom, $dateTo]));
-        $summaryCache = \Illuminate\Support\Facades\Cache::remember($cacheKey, 60, function () use ($warehouseIds, $dateFrom, $dateTo) {
-            $summaryQuery = DB::table('warehouse_balances')
-                ->where('warehouse_operation', 'stock_in')
-                ->whereNull('deleted_at')
-                ->whereNotNull('reception_tracking_number')
-                ->when(!empty($warehouseIds), fn($q) => $q->whereIn('warehouse_id', $warehouseIds))
-                ->when(!empty($dateFrom), fn($q) => $q->where('date', '>=', $dateFrom))
-                ->when(!empty($dateTo), fn($q) => $q->where('date', '<=', $dateTo));
+        // 4. Live Global KPIs summary (evaluated dynamically for current date, valuation_mode, and stock_regime filters)
+        $summaryQuery = DB::table('warehouse_balances')
+            ->where('warehouse_operation', 'stock_in')
+            ->whereNull('deleted_at')
+            ->whereNotNull('reception_tracking_number')
+            ->when(!empty($effectiveWarehouseIds), fn($q) => $q->whereIn('warehouse_id', $effectiveWarehouseIds))
+            ->when(!empty($stockableTypes), function ($q) use ($stockableTypes) {
+                $q->where(function ($sub) use ($stockableTypes) {
+                    foreach ($stockableTypes as $st) {
+                        $sub->orWhere('stockable_type', 'like', "%{$st}%");
+                    }
+                });
+            })
+            ->when(!empty($dateFrom), fn($q) => $q->whereDate('date', '>=', $dateFrom))
+            ->when(!empty($dateTo), fn($q) => $q->whereDate('date', '<=', $dateTo));
 
-            $stats = $summaryQuery->selectRaw('
-                COUNT(DISTINCT reception_tracking_number) as total_lots,
-                COUNT(DISTINCT CASE WHEN remaining_weight > 0 THEN reception_tracking_number END) as in_stock_lots,
-                COUNT(DISTINCT CASE WHEN remaining_weight <= 0 THEN reception_tracking_number END) as depleted_lots,
-                ROUND(SUM(total_weight), 2) as total_initial_weight,
-                ROUND(SUM(remaining_weight), 2) as total_remaining_weight,
-                ROUND(SUM(package_count), 2) as total_initial_boxes,
-                COUNT(DISTINCT warehouse_id) as occupied_chambers
-            ')->first();
+        $summaryStats = $summaryQuery->selectRaw('
+            COUNT(DISTINCT reception_tracking_number) as total_lots,
+            COUNT(DISTINCT CASE WHEN remaining_weight > 0 THEN reception_tracking_number END) as in_stock_lots,
+            COUNT(DISTINCT CASE WHEN remaining_weight <= 0 THEN reception_tracking_number END) as depleted_lots,
+            ROUND(SUM(total_weight), 2) as total_initial_weight,
+            ROUND(SUM(remaining_weight), 2) as total_remaining_weight,
+            ROUND(SUM(package_count), 2) as total_initial_boxes,
+            COUNT(DISTINCT warehouse_id) as occupied_chambers
+        ')->first();
 
-            $valRow = DB::table('warehouse_balances')
-                ->where('warehouse_operation', 'stock_in')
-                ->whereNull('deleted_at')
-                ->where('remaining_weight', '>', 0)
-                ->when(!empty($warehouseIds), fn($q) => $q->whereIn('warehouse_id', $warehouseIds))
-                ->when(!empty($dateFrom), fn($q) => $q->where('date', '>=', $dateFrom))
-                ->when(!empty($dateTo), fn($q) => $q->where('date', '<=', $dateTo))
-                ->selectRaw('
-                    ROUND(SUM(CASE 
-                        WHEN total_price > 0 AND total_weight > 0 THEN (total_price / total_weight) * remaining_weight 
-                        ELSE COALESCE(unit_price, 0) * remaining_weight 
-                    END), 2) as total_valuation
-                ')->first();
+        $activeSummaryBalances = WarehouseBalance::where('warehouse_operation', 'stock_in')
+            ->whereNull('deleted_at')
+            ->whereNotNull('reception_tracking_number')
+            ->where('remaining_weight', '>', 0)
+            ->when(!empty($effectiveWarehouseIds), fn($q) => $q->whereIn('warehouse_id', $effectiveWarehouseIds))
+            ->when(!empty($stockableTypes), function ($q) use ($stockableTypes) {
+                $q->where(function ($sub) use ($stockableTypes) {
+                    foreach ($stockableTypes as $st) {
+                        $sub->orWhere('stockable_type', 'like', "%{$st}%");
+                    }
+                });
+            })
+            ->when(!empty($dateFrom), fn($q) => $q->whereDate('date', '>=', $dateFrom))
+            ->when(!empty($dateTo), fn($q) => $q->whereDate('date', '<=', $dateTo))
+            ->get();
 
-            return [
-                'stats' => $stats,
-                'valuation' => (float) ($valRow->total_valuation ?? 0),
-            ];
-        });
+        $companyWeight = 0.0;
+        $thirdPartyWeight = 0.0;
+        $companyValuation = 0.0;
+        $thirdPartyValuation = 0.0;
+        $companyHistValuation = 0.0;
+        $thirdPartyHistValuation = 0.0;
+        $companySejour = 0.0;
+        $clientSejour = 0.0;
+        $wapConfiguredWeight = 0.0;
+        $stayDaysSum = 0.0;
+        $stayCount = 0;
 
-        $summaryStats = $summaryCache['stats'];
-        $totalValuationSum = $summaryCache['valuation'];
+        foreach ($activeSummaryBalances as $ab) {
+            $wh = $allWarehouses->get($ab->warehouse_id);
+            if (!$wh) {
+                continue;
+            }
+            $eval = $valService->evaluateBalance($ab, $wh, $refDateStr, $valuationMode, $wapRules, $ratesByWh);
+            $remW = (float) $ab->remaining_weight;
+            $stayDaysSum += $eval['storage_age_days'];
+            $stayCount++;
+
+            if ($eval['is_company_stock']) {
+                $companyWeight += $remW;
+                $companyValuation += $eval['total_price'];
+                $companyHistValuation += $eval['historical_valuation'];
+                $companySejour += $eval['sejour_amount'];
+                if ($eval['is_wap_configured']) {
+                    $wapConfiguredWeight += $remW;
+                }
+            } else {
+                $thirdPartyWeight += $remW;
+                $thirdPartyValuation += $eval['total_price'];
+                $thirdPartyHistValuation += $eval['historical_valuation'];
+                $clientSejour += $eval['sejour_amount'];
+            }
+        }
+
+        $totalValuationSum = $companyValuation + $thirdPartyValuation;
+        $totalHistValuationSum = $companyHistValuation + $thirdPartyHistValuation;
+        $wapConfiguredPct = $companyWeight > 0 ? round(($wapConfiguredWeight / $companyWeight) * 100, 1) : 0.0;
+        $historicalFallbackPct = $companyWeight > 0 ? round(100 - $wapConfiguredPct, 1) : 0.0;
 
         return response()->json([
+            'date' => $refDateStr,
+            'valuation_mode' => $valuationMode,
             'summary' => [
                 'total_lots' => (int) ($summaryStats->total_lots ?? 0),
                 'in_stock_lots' => (int) ($summaryStats->in_stock_lots ?? 0),
@@ -615,7 +807,21 @@ class WarehouseController extends Controller
                 'total_exited_weight' => max(0, round(((float) ($summaryStats->total_initial_weight ?? 0)) - ((float) ($summaryStats->total_remaining_weight ?? 0)), 2)),
                 'total_initial_boxes' => (float) ($summaryStats->total_initial_boxes ?? 0),
                 'total_valuation' => round($totalValuationSum, 2),
+                'historical_valuation' => round($totalHistValuationSum, 2),
+                'valuation_delta' => round($totalValuationSum - $totalHistValuationSum, 2),
                 'occupied_chambers' => (int) ($summaryStats->occupied_chambers ?? 0),
+                'company_weight' => round($companyWeight, 2),
+                'third_party_weight' => round($thirdPartyWeight, 2),
+                'company_valuation' => round($companyValuation, 2),
+                'company_historical_valuation' => round($companyHistValuation, 2),
+                'third_party_valuation' => round($thirdPartyValuation, 2),
+                'client_valuation' => round($thirdPartyValuation, 2),
+                'company_sejour_amount' => round($companySejour, 2),
+                'client_sejour_amount' => round($clientSejour, 2),
+                'total_sejour_amount' => round($companySejour + $clientSejour, 2),
+                'avg_stay_days' => $stayCount > 0 ? round($stayDaysSum / $stayCount, 1) : 0.0,
+                'wap_configured_pct' => $wapConfiguredPct,
+                'historical_fallback_pct' => $historicalFallbackPct,
             ],
             'pagination' => [
                 'current_page' => $page,
@@ -2041,90 +2247,161 @@ class WarehouseController extends Controller
     }
 
     /**
-     * Chambers Overview: returns list of cold rooms with active stock, capacity, valuation.
+     * Chambers Overview: returns list of cold rooms with active stock, partner ownership, dynamic valuation, and séjour accruals.
      */
     public function chambersOverview(Request $request)
     {
-        $chambers = Warehouse::with('category')->get();
+        $valService = $this->valuation();
+        $filters = $valService->parseFilterParams($request);
+        $refDateStr = $filters['date'];
+        $valuationMode = $filters['valuation_mode'];
 
-        $activeByWh = DB::table('warehouse_balances')
-            ->where('warehouse_operation', 'stock_in')
-            ->whereNull('deleted_at')
-            ->where('remaining_weight', '>', 0)
-            ->groupBy('warehouse_id')
-            ->selectRaw('
-                warehouse_id,
-                COUNT(DISTINCT reception_tracking_number) as active_lots,
-                COUNT(*) as active_articles,
-                ROUND(SUM(remaining_weight), 2) as total_weight,
-                ROUND(SUM(package_count), 2) as total_boxes,
-                ROUND(SUM(total_price), 2) as est_value
-            ')
-            ->get()
-            ->keyBy('warehouse_id');
+        $allChambers = Warehouse::with(['category', 'client:id,name', 'supplier:id,name'])->get();
+        $chambers = $valService->filterWarehouses($allChambers, $filters)->values();
 
-        $result = $chambers->map(function ($ch) use ($activeByWh) {
-            $stat = $activeByWh[$ch->id] ?? null;
-            return [
+        if ($filters['search'] !== '') {
+            $needle = mb_strtolower($filters['search']);
+            $chambers = $chambers->filter(function (Warehouse $ch) use ($needle) {
+                return str_contains(mb_strtolower((string) $ch->name), $needle)
+                    || str_contains(mb_strtolower((string) ($ch->category?->name ?? '')), $needle)
+                    || str_contains(mb_strtolower((string) ($ch->client?->name ?? '')), $needle)
+                    || str_contains(mb_strtolower((string) ($ch->supplier?->name ?? '')), $needle);
+            })->values();
+        }
+
+        $chamberIds = $chambers->pluck('id')->all();
+        $wapRules = $valService->loadWapRules();
+        $ratesByWh = $valService->loadSejourRatesByWarehouse();
+
+        $activeBalances = empty($chamberIds)
+            ? collect()
+            : WarehouseBalance::where('warehouse_operation', 'stock_in')
+                ->whereNull('deleted_at')
+                ->where('remaining_weight', '>', 0)
+                ->whereDate('date', '<=', $refDateStr)
+                ->whereIn('warehouse_id', $chamberIds)
+                ->when(!empty($filters['article_types']), function ($q) use ($filters) {
+                    $q->where(function ($sub) use ($filters) {
+                        foreach ($filters['article_types'] as $st) {
+                            $sub->orWhere('stockable_type', 'like', "%{$st}%");
+                        }
+                    });
+                })
+                ->get()
+                ->groupBy('warehouse_id');
+
+        $result = $chambers->map(function (Warehouse $ch) use ($activeBalances, $valService, $wapRules, $ratesByWh, $refDateStr, $valuationMode) {
+            $balances = $activeBalances->get($ch->id) ?? collect();
+            $sejourMeta = $valService->evaluateChamberSejourMeta($ch, $ratesByWh, $refDateStr);
+            $partnerFields = $valService->buildPartnerFields($ch);
+
+            $totalWeight = 0.0;
+            $totalBoxes = 0.0;
+            $totalValuation = 0.0;
+            $historicalValuation = 0.0;
+            $sejourAmount = 0.0;
+            $sejourManipulationFee = 0.0;
+            $wapConfiguredWeight = 0.0;
+            $stayDaysSum = 0.0;
+            $lotKeys = [];
+
+            foreach ($balances as $b) {
+                $eval = $valService->evaluateBalance($b, $ch, $refDateStr, $valuationMode, $wapRules, $ratesByWh, $sejourMeta);
+                $remW = (float) $b->remaining_weight;
+
+                $totalWeight += $remW;
+                $totalBoxes += (float) $b->package_count;
+                $totalValuation += $eval['total_price'];
+                $historicalValuation += $eval['historical_valuation'];
+                $sejourAmount += $eval['sejour_amount'];
+                $sejourManipulationFee += $eval['sejour_manipulation_fee'];
+                if ($eval['is_wap_configured']) {
+                    $wapConfiguredWeight += $remW;
+                }
+                $stayDaysSum += $eval['storage_age_days'];
+
+                $lotKey = $b->reception_tracking_number ?: ('bal_' . $b->id);
+                $lotKeys[$lotKey] = true;
+            }
+
+            $activeArticles = $balances->count();
+            $wapConfiguredPct = $totalWeight > 0 ? round(($wapConfiguredWeight / $totalWeight) * 100, 1) : 0.0;
+            $stockRegime = Warehouse::normalizeStockType($ch->stock_type);
+
+            return array_merge([
                 'id' => $ch->id,
                 'name' => $ch->name,
                 'category_name' => $ch->category->name ?? null,
                 'warehouse_type' => $ch->warehouse_type,
-                'stock_type' => $ch->stock_type ?? 'company',
+                'stock_type' => $stockRegime,
+                'stock_regime' => $stockRegime,
                 'allow_production_effect' => (bool) $ch->allow_production_effect,
-                'has_sejour' => (bool) $ch->has_sejour,
-                'active_lots' => (int) ($stat->active_lots ?? 0),
-                'active_articles' => (int) ($stat->active_articles ?? 0),
-                'total_weight' => (float) ($stat->total_weight ?? 0),
-                'total_boxes' => (float) ($stat->total_boxes ?? 0),
-                'valuation' => (float) ($stat->est_value ?? 0),
-                'is_empty' => empty($stat) || (float) $stat->total_weight <= 0,
-            ];
-        });
+                'active_lots' => count($lotKeys),
+                'active_articles' => $activeArticles,
+                'total_weight' => round($totalWeight, 2),
+                'total_boxes' => round($totalBoxes, 2),
+                'valuation' => round($totalValuation, 2),
+                'historical_valuation' => round($historicalValuation, 2),
+                'valuation_delta' => round($totalValuation - $historicalValuation, 2),
+                'sejour_amount' => round($sejourAmount, 2),
+                'sejour_manipulation_fee' => round($sejourManipulationFee, 2),
+                'avg_stay_days' => $activeArticles > 0 ? round($stayDaysSum / $activeArticles, 1) : 0.0,
+                'wap_configured_pct' => $wapConfiguredPct,
+                'is_empty' => $totalWeight <= 0,
+            ], $partnerFields, $sejourMeta);
+        })->values();
 
-        return response()->json(['chambers' => $result]);
+        return response()->json([
+            'date' => $refDateStr,
+            'valuation_mode' => $valuationMode,
+            'chambers' => $result,
+        ]);
     }
 
     /**
-     * Species Overview: returns aggregated stock grouped by fish species / article.
+     * Species Overview: returns aggregated stock grouped by fish species / article with dynamic WAP & séjour metrics.
      */
     public function speciesOverview(Request $request)
     {
-        $warehouseIds = $request->input('warehouse_ids', []);
-        if (is_string($warehouseIds)) {
-            $warehouseIds = array_filter(explode(',', $warehouseIds));
-        }
+        $valService = $this->valuation();
+        $filters = $valService->parseFilterParams($request);
+        $refDateStr = $filters['date'];
+        $valuationMode = $filters['valuation_mode'];
 
-        $query = DB::table('warehouse_balances')
-            ->where('warehouse_operation', 'stock_in')
-            ->whereNull('deleted_at')
-            ->where('remaining_weight', '>', 0);
+        $allWarehouses = Warehouse::with(['category', 'client:id,name', 'supplier:id,name'])->get()->keyBy('id');
+        $filteredWarehouses = $valService->filterWarehouses($allWarehouses->values(), $filters);
+        $allowedWhIds = $filteredWarehouses->pluck('id')->all();
 
-        if (!empty($warehouseIds)) {
-            $query->whereIn('warehouse_id', $warehouseIds);
-        }
-
-        $gcLots = self::groupConcat('reception_tracking_number', '|||');
-        $rows = $query->groupBy('stockable_type', 'stockable_id')
-            ->selectRaw("
-                stockable_type,
-                stockable_id,
-                ROUND(SUM(remaining_weight), 2) as total_weight,
-                ROUND(SUM(package_count), 2) as total_boxes,
-                ROUND(SUM(total_price), 2) as total_valuation,
-                COUNT(DISTINCT reception_tracking_number) as lots_count,
-                {$gcLots} as lots_raw
-            ")
-            ->orderByDesc('total_weight')
-            ->get();
+        $balances = empty($allowedWhIds)
+            ? collect()
+            : WarehouseBalance::where('warehouse_operation', 'stock_in')
+                ->whereNull('deleted_at')
+                ->where('remaining_weight', '>', 0)
+                ->whereDate('date', '<=', $refDateStr)
+                ->whereIn('warehouse_id', $allowedWhIds)
+                ->when(!empty($filters['article_types']), function ($q) use ($filters) {
+                    $q->where(function ($sub) use ($filters) {
+                        foreach ($filters['article_types'] as $st) {
+                            $sub->orWhere('stockable_type', 'like', "%{$st}%");
+                        }
+                    });
+                })
+                ->get();
 
         $fishList = \App\Models\FishType::with('fish_family', 'fish_process_type')->get()->keyBy('id');
         $guanoList = \App\Models\GuanoType::get()->keyBy('id');
         $pkgList = \App\Models\PackageType::get()->keyBy('id');
 
-        $result = $rows->map(function ($row) use ($fishList, $guanoList, $pkgList) {
-            $st = $row->stockable_type;
-            $sid = $row->stockable_id;
+        $wapRules = $valService->loadWapRules();
+        $ratesByWh = $valService->loadSejourRatesByWarehouse();
+
+        $grouped = $balances->groupBy(fn ($b) => $b->stockable_type . '::' . $b->stockable_id);
+
+        $result = $grouped->map(function ($items) use ($allWarehouses, $fishList, $guanoList, $pkgList, $valService, $wapRules, $ratesByWh, $refDateStr, $valuationMode) {
+            $first = $items->first();
+            $st = $first->stockable_type;
+            $sid = (int) $first->stockable_id;
+
             $cleanType = 'Other';
             $name = 'Article #' . $sid;
             $family = '-';
@@ -2132,7 +2409,7 @@ class WarehouseController extends Controller
 
             if (str_contains($st, 'FishType')) {
                 $cleanType = 'FishType';
-                $fish = $fishList[$sid] ?? null;
+                $fish = $fishList->get($sid);
                 if ($fish) {
                     $name = $fish->name_fr ?: $fish->name ?: ('Fish #' . $sid);
                     $family = $fish->fish_family->name ?? '-';
@@ -2140,24 +2417,79 @@ class WarehouseController extends Controller
                 }
             } elseif (str_contains($st, 'GuanoType')) {
                 $cleanType = 'GuanoType';
-                $guano = $guanoList[$sid] ?? null;
+                $guano = $guanoList->get($sid);
                 if ($guano) {
                     $name = $guano->name_fr ?: ('Guano #' . $sid);
                 }
             } elseif (str_contains($st, 'PackageType')) {
                 $cleanType = 'PackageType';
-                $pkg = $pkgList[$sid] ?? null;
+                $pkg = $pkgList->get($sid);
                 if ($pkg) {
                     $name = $pkg->name_fr ?: ('Package #' . $sid);
                 }
             }
 
-            $rawLots = explode('|||', (string) $row->lots_raw);
-            $cleanLots = array_values(array_unique(array_filter(array_map(fn($r) => self::cleanLotNumber($r), $rawLots))));
+            $totW = 0.0;
+            $totBoxes = 0.0;
+            $totVal = 0.0;
+            $histVal = 0.0;
+            $companyW = 0.0;
+            $thirdPartyW = 0.0;
+            $companyVal = 0.0;
+            $thirdPartyVal = 0.0;
+            $sejourAmount = 0.0;
+            $cleanLots = [];
+            $wapSources = [];
+            $wapScopes = [];
+            $configuredWaps = [];
+            $wapStarts = [];
+            $wapEnds = [];
 
-            $totW = (float) $row->total_weight;
-            $totVal = (float) $row->total_valuation;
-            $wap = $totW > 0 ? round($totVal / $totW, 2) : 0;
+            foreach ($items as $b) {
+                $wh = $allWarehouses->get($b->warehouse_id);
+                if (!$wh) {
+                    continue;
+                }
+                $eval = $valService->evaluateBalance($b, $wh, $refDateStr, $valuationMode, $wapRules, $ratesByWh);
+                $remW = (float) $b->remaining_weight;
+
+                $totW += $remW;
+                $totBoxes += (float) $b->package_count;
+                $totVal += $eval['total_price'];
+                $histVal += $eval['historical_valuation'];
+                $sejourAmount += $eval['sejour_amount'];
+
+                if ($eval['is_company_stock']) {
+                    $companyW += $remW;
+                    $companyVal += $eval['total_price'];
+                } else {
+                    $thirdPartyW += $remW;
+                    $thirdPartyVal += $eval['total_price'];
+                }
+
+                $wapSources[] = $eval['wap_source'];
+                $wapScopes[] = $eval['wap_scope'];
+                if ($eval['configured_wap'] !== null) {
+                    $configuredWaps[] = $eval['configured_wap'];
+                }
+                if ($eval['wap_date_start']) {
+                    $wapStarts[] = $eval['wap_date_start'];
+                }
+                if ($eval['wap_date_end']) {
+                    $wapEnds[] = $eval['wap_date_end'];
+                }
+
+                $cleanLot = self::cleanLotNumber($b->reception_tracking_number);
+                if ($cleanLot !== '-') {
+                    $cleanLots[$cleanLot] = true;
+                }
+            }
+
+            $uniqueSources = array_values(array_unique($wapSources));
+            $uniqueScopes = array_values(array_unique($wapScopes));
+            $uniqueWaps = array_values(array_unique($configuredWaps));
+
+            $wap = $totW > 0 ? round($totVal / $totW, 2) : 0.0;
 
             return [
                 'stockable_type' => $cleanType,
@@ -2165,16 +2497,40 @@ class WarehouseController extends Controller
                 'article_name' => $name,
                 'family_name' => $family,
                 'process_name' => $process,
-                'total_weight' => $totW,
-                'total_boxes' => (float) $row->total_boxes,
-                'total_valuation' => $totVal,
+                'total_weight' => round($totW, 2),
+                'total_boxes' => round($totBoxes, 2),
+                'total_valuation' => round($totVal, 2),
+                'historical_valuation' => round($histVal, 2),
+                'valuation_delta' => round($totVal - $histVal, 2),
+                'company_weight' => round($companyW, 2),
+                'third_party_weight' => round($thirdPartyW, 2),
+                'company_valuation' => round($companyVal, 2),
+                'third_party_valuation' => round($thirdPartyVal, 2),
+                'sejour_amount' => round($sejourAmount, 2),
                 'wap' => $wap,
-                'lots_count' => (int) $row->lots_count,
-                'active_lots_preview' => array_slice($cleanLots, 0, 10),
+                'configured_wap' => count($uniqueWaps) === 1 ? $uniqueWaps[0] : (count($uniqueWaps) > 1 ? round(array_sum($uniqueWaps) / count($uniqueWaps), 2) : null),
+                'wap_source' => count($uniqueSources) === 1 ? $uniqueSources[0] : (in_array('ongoing', $uniqueSources, true) || in_array('dated', $uniqueSources, true) ? 'mixed' : 'historical'),
+                'wap_scope' => count($uniqueScopes) === 1 ? $uniqueScopes[0] : 'mixed',
+                'wap_date_start' => count(array_unique($wapStarts)) === 1 ? $wapStarts[0] : null,
+                'wap_date_end' => count(array_unique($wapEnds)) === 1 ? $wapEnds[0] : null,
+                'lots_count' => count($cleanLots) ?: $items->count(),
+                'active_lots_preview' => array_slice(array_keys($cleanLots), 0, 10),
             ];
-        })->values();
+        })->filter(function ($item) use ($filters) {
+            if ($filters['search'] === '') {
+                return true;
+            }
+            $needle = mb_strtolower($filters['search']);
+            return str_contains(mb_strtolower($item['article_name']), $needle)
+                || str_contains(mb_strtolower($item['family_name']), $needle)
+                || str_contains(mb_strtolower($item['process_name']), $needle);
+        })->sortByDesc('total_weight')->values();
 
-        return response()->json(['species' => $result]);
+        return response()->json([
+            'date' => $refDateStr,
+            'valuation_mode' => $valuationMode,
+            'species' => $result,
+        ]);
     }
 
     /**
@@ -2393,46 +2749,48 @@ class WarehouseController extends Controller
     /**
      * Hierarchical Cold Storage & Traceability Stock Matrix (Modeled on Congélation Villamar stock/list/local)
      * Provides 3-level tree: Chamber -> Species & Caisse Packaging -> Individual Lots & BRs.
-     * Includes FEFO/FIFO storage aging, cold room thermal/slotting metadata, 2D floorplan coordinates,
-     * packaging consumables (WH 993), and FEFO critical alerts feed.
+     * Separates Company Stock (with Article-Type WAP Valuation + optional Séjour) from Client/Partner Stock (with Partner links & Séjour).
      */
     public function hierarchicalStock(Request $request)
     {
-        $targetDate = $request->input('date');
-        $isHistorical = !empty($targetDate) && $targetDate !== Carbon::now()->format('Y-m-d');
+        $valService = $this->valuation();
+        $filters = $valService->parseFilterParams($request);
+        $refDateStr = $filters['date'];
+        $isHistorical = $filters['is_historical'];
+        $valuationMode = $filters['valuation_mode'];
+        $search = $filters['search'];
 
-        $whIds = $request->input('warehouse_ids');
-        if (is_string($whIds)) {
-            $whIds = array_filter(explode(',', $whIds));
-        }
-
-        $stockTypeFilter = $request->input('stock_type', 'all');
-        $search = trim($request->input('search', ''));
+        $coldChambers = Warehouse::with(['category', 'client:id,name', 'supplier:id,name'])->get()->keyBy('id');
+        $filteredWh = $valService->filterWarehouses($coldChambers->values(), $filters);
+        $allowedWhIds = $filteredWh->pluck('id')->reject(fn ($id) => (int) $id === 993)->values()->all();
 
         // Query active stock_in balances
         $query = WarehouseBalance::with([
             'stockable' => function ($m) {
                 $m->morphWith([
-                    FishType::class => ['fish_family', 'fish_process_type']
+                    FishType::class => ['fish_family', 'fish_process_type'],
                 ]);
             },
             'packageType',
-            'warehouse'
+            'warehouse',
         ])
         ->where('warehouse_operation', 'stock_in')
-        ->where('remaining_weight', '>', 0);
+        ->where('remaining_weight', '>', 0)
+        ->whereDate('date', '<=', $refDateStr)
+        ->whereIn('warehouse_id', !empty($allowedWhIds) ? $allowedWhIds : [-1]);
 
-        if ($targetDate) {
-            $query->where('date', '<=', $targetDate);
-        }
-
-        if (!empty($whIds)) {
-            $query->whereIn('warehouse_id', $whIds);
+        if (!empty($filters['article_types'])) {
+            $query->where(function ($q) use ($filters) {
+                foreach ($filters['article_types'] as $st) {
+                    $q->orWhere('stockable_type', 'like', "%{$st}%");
+                }
+            });
         }
 
         $balances = $query->orderBy('warehouse_id')->orderBy('date', 'desc')->get();
-        $coldChambers = Warehouse::all()->keyBy('id');
         $packageTypes = PackageType::all()->keyBy('id');
+        $wapRules = $valService->loadWapRules();
+        $ratesByWh = $valService->loadSejourRatesByWarehouse();
 
         // Thermal, capacity and 2D floorplan layout metadata for freezing facilities
         $chamberMetadata = [
@@ -2448,19 +2806,62 @@ class WarehouseController extends Controller
         ];
 
         $chambersTree = [];
-        $grandTotalWeight = 0;
-        $grandTotalBoxes = 0;
-        $grandTotalValuation = 0;
+        $chamberSejourCache = [];
+        $grandTotalWeight = 0.0;
+        $grandTotalBoxes = 0.0;
+        $grandTotalValuation = 0.0;
+        $grandHistoricalValuation = 0.0;
+        $companyWeight = 0.0;
+        $thirdPartyWeight = 0.0;
+        $companyBoxes = 0.0;
+        $thirdPartyBoxes = 0.0;
+        $companyValuation = 0.0;
+        $companyHistoricalValuation = 0.0;
+        $thirdPartyValuation = 0.0;
+        $wapConfiguredWeight = 0.0;
+        $wapConfiguredValuation = 0.0;
+        $companySejourAmount = 0.0;
+        $clientSejourAmount = 0.0;
+        $totalManipulationFee = 0.0;
+        $stayDaysSum = 0.0;
+        $stayCount = 0;
         $allSpeciesSet = [];
         $fefoAlertLots = [];
+        $searchNeedle = $search !== '' ? mb_strtolower($search) : null;
 
         foreach ($balances as $b) {
             $whId = $b->warehouse_id;
             $wh = $coldChambers->get($whId);
-            if (!$wh) continue;
+            if (!$wh || $whId == 993) {
+                continue;
+            }
 
-            // Skip emballage warehouse 993 from fish chambers list (it is handled separately in the ribbon)
-            if ($whId == 993) continue;
+            $stockableId = $b->stockable_id;
+            $stockableType = $b->clean_stockable_type ?? 'FishType';
+            $stockable = $b->stockable;
+            $fishName = $stockable ? ($stockable->name ?? $stockable->name_fr ?? "Article #$stockableId") : ($b->article_name ?? "Article #$stockableId");
+            $trackingNum = $b->lot_number ?? $b->reception_tracking_number ?? '-';
+
+            if ($searchNeedle !== null) {
+                $haystack = mb_strtolower(implode(' ', array_filter([
+                    $wh->name,
+                    $wh->client?->name,
+                    $wh->supplier?->name,
+                    $fishName,
+                    $trackingNum,
+                    $b->supplier_name,
+                    $b->origin_name,
+                    $b->fishery_name,
+                ])));
+                if (!str_contains($haystack, $searchNeedle)) {
+                    continue;
+                }
+            }
+
+            if (!isset($chamberSejourCache[$whId])) {
+                $chamberSejourCache[$whId] = $valService->evaluateChamberSejourMeta($wh, $ratesByWh, $refDateStr);
+            }
+            $sejourMeta = $chamberSejourCache[$whId];
 
             $meta = $chamberMetadata[$whId] ?? [
                 'temp' => -22,
@@ -2470,16 +2871,20 @@ class WarehouseController extends Controller
                 'y' => 30 + (floor($whId / 4) * 130),
                 'width' => 170,
                 'height' => 110,
-                'num' => "CH {$wh->id}"
+                'num' => "CH {$wh->id}",
             ];
 
             if (!isset($chambersTree[$whId])) {
-                $chambersTree[$whId] = [
+                $partnerFields = $valService->buildPartnerFields($wh);
+                $stockRegime = Warehouse::normalizeStockType($wh->stock_type);
+                $chambersTree[$whId] = array_merge([
                     'id' => $wh->id,
                     'name' => $wh->name,
                     'num_chambre' => $meta['num'],
-                    'warehouse_type' => $wh->warehouse_type ?? 'Chambre Froide',
-                    'stock_type' => $wh->stock_type ?? 'fish',
+                    'category_name' => $wh->category->name ?? null,
+                    'warehouse_type' => $wh->warehouse_type ?? 'FishType',
+                    'stock_type' => $stockRegime,
+                    'stock_regime' => $stockRegime,
                     'target_temperature' => $meta['temp'],
                     'temperature_status' => 'optimal',
                     'zone_type' => $meta['type'],
@@ -2489,37 +2894,46 @@ class WarehouseController extends Controller
                     'floorplan_y' => $meta['y'],
                     'floorplan_width' => $meta['width'],
                     'floorplan_height' => $meta['height'],
-                    'total_weight' => 0,
-                    'total_boxes' => 0,
-                    'total_valuation' => 0,
+                    'total_weight' => 0.0,
+                    'total_boxes' => 0.0,
+                    'total_valuation' => 0.0,
+                    'historical_valuation' => 0.0,
+                    'valuation_delta' => 0.0,
+                    'sejour_amount' => 0.0,
+                    'sejour_manipulation_fee' => 0.0,
+                    'avg_stay_days' => 0.0,
+                    'wap_configured_pct' => 0.0,
+                    '_wap_configured_weight' => 0.0,
+                    '_stay_days_sum' => 0.0,
                     'species_count' => 0,
                     'lots_count' => 0,
                     '_species_map' => [],
-                ];
+                ], $partnerFields, $sejourMeta);
             }
 
-            $stockableId = $b->stockable_id;
-            $stockableType = $b->clean_stockable_type ?? 'FishType';
             $packageId = $b->package_type_id ?? 1;
             $pkgKey = "{$stockableId}_{$packageId}";
 
-            $stockable = $b->stockable;
-            $fishName = $stockable ? ($stockable->name ?? $stockable->name_fr ?? "Article #$stockableId") : ($b->article_name ?? "Article #$stockableId");
             $family = ($stockable && isset($stockable->fish_family)) ? $stockable->fish_family : null;
             $familyName = $family ? ($family->name_fr ?? $family->name) : 'Pelagique';
             $familyColor = ($family && !empty($family->color)) ? $family->color : '#00897B';
 
             $pkg = $b->packageType ?? $packageTypes->get($packageId);
             $pkgName = $pkg ? ($pkg->name ?? "Caisse $packageId") : "Caisse $packageId";
-            $pkgSize = $pkg ? (float)$pkg->size : 20.0;
+            $pkgSize = $pkg ? (float) $pkg->size : 20.0;
 
-            $remWeight = (float)$b->remaining_weight;
-            $boxes = (float)$b->package_count;
+            $remWeight = (float) $b->remaining_weight;
+            $boxes = (float) $b->package_count;
             if ($boxes <= 0 && $pkgSize > 0) {
                 $boxes = round($remWeight / $pkgSize, 2);
             }
-            $price = (float)$b->total_price;
-            $unitPrice = (float)$b->unit_price;
+
+            $eval = $valService->evaluateBalance($b, $wh, $refDateStr, $valuationMode, $wapRules, $ratesByWh, $sejourMeta);
+            $price = $eval['total_price'];
+            $histPrice = $eval['historical_valuation'];
+            $unitPrice = $eval['unit_price'];
+            $ageDays = $eval['storage_age_days'];
+            $ageCategory = $ageDays < 30 ? 'fresh' : ($ageDays < 90 ? 'medium' : ($ageDays < 180 ? 'mature' : 'aged'));
 
             if (!isset($chambersTree[$whId]['_species_map'][$pkgKey])) {
                 $chambersTree[$whId]['_species_map'][$pkgKey] = [
@@ -2531,29 +2945,30 @@ class WarehouseController extends Controller
                     'package_type_id' => $packageId,
                     'package_name' => $pkgName,
                     'package_size' => $pkgSize,
-                    'total_weight' => 0,
-                    'total_boxes' => 0,
-                    'total_valuation' => 0,
-                    'avg_unit_price' => 0,
-                    'chamber_percentage' => 0,
+                    'total_weight' => 0.0,
+                    'total_boxes' => 0.0,
+                    'total_valuation' => 0.0,
+                    'historical_valuation' => 0.0,
+                    'valuation_delta' => 0.0,
+                    'avg_unit_price' => 0.0,
+                    'configured_wap' => $eval['configured_wap'],
+                    'wap_source' => $eval['wap_source'],
+                    'wap_scope' => $eval['wap_scope'],
+                    'wap_date_start' => $eval['wap_date_start'],
+                    'wap_date_end' => $eval['wap_date_end'],
+                    'sejour_amount' => 0.0,
+                    'chamber_percentage' => 0.0,
                     'lots_count' => 0,
                     'lots' => [],
                 ];
                 $allSpeciesSet[$stockableId] = true;
             }
 
-            // Storage age calculation (FEFO)
-            $refDate = Carbon::parse($targetDate ?: now());
-            $entryDate = $b->date ? Carbon::parse($b->date) : Carbon::now();
-            $ageDays = max(0, $entryDate->diffInDays($refDate));
-            $ageCategory = $ageDays < 30 ? 'fresh' : ($ageDays < 90 ? 'medium' : ($ageDays < 180 ? 'mature' : 'aged'));
-
-            $trackingNum = $b->lot_number ?? $b->reception_tracking_number ?? '-';
-
             $lotRow = [
                 'id' => $b->id,
                 'date' => $b->date ? (is_string($b->date) ? substr($b->date, 0, 10) : $b->date->format('Y-m-d')) : null,
                 'storage_age_days' => $ageDays,
+                'sejour_days' => $eval['sejour_days'],
                 'age_category' => $ageCategory,
                 'reception_tracking_number' => $trackingNum,
                 'supplier_name' => $b->supplier_name ?: 'DIVERS',
@@ -2561,13 +2976,33 @@ class WarehouseController extends Controller
                 'fishery_name' => $b->fishery_name ?: '-',
                 'package_type_name' => $pkgName,
                 'package_count' => $boxes,
-                'initial_weight' => (float)$b->total_weight,
+                'initial_weight' => (float) $b->total_weight,
                 'remaining_weight' => $remWeight,
                 'unit_price' => $unitPrice,
+                'historical_unit_price' => $eval['historical_unit_price'],
+                'historical_valuation' => $histPrice,
+                'valuation_delta' => $eval['valuation_delta'],
+                'configured_wap' => $eval['configured_wap'],
+                'wap_source' => $eval['wap_source'],
+                'wap_scope' => $eval['wap_scope'],
+                'wap_date_start' => $eval['wap_date_start'],
+                'wap_date_end' => $eval['wap_date_end'],
                 'total_price' => $price,
+                'stock_type' => $eval['stock_type'],
+                'stock_regime' => $eval['stock_regime'],
+                'client_id' => $wh->client_id ? (int) $wh->client_id : null,
+                'supplier_id' => $wh->supplier_id ? (int) $wh->supplier_id : null,
+                'supplier_owner_id' => $wh->supplier_id ? (int) $wh->supplier_id : null,
+                'client_name' => $wh->client?->name,
+                'partner_name' => $wh->client?->name ?? $wh->supplier?->name,
+                'has_sejour' => $eval['has_sejour'],
+                'sejour_status' => $eval['sejour_status'],
+                'sejour_daily_rate' => $eval['sejour_daily_rate'],
+                'sejour_service_fee' => $eval['sejour_service_fee'],
+                'sejour_weight_unit' => $eval['sejour_weight_unit'],
+                'sejour_amount' => $eval['sejour_amount'],
             ];
 
-            // If lot is aged or mature, flag it for the FEFO alert feed
             if ($ageDays >= 90) {
                 $fefoAlertLots[] = array_merge($lotRow, [
                     'chamber_name' => $wh->name,
@@ -2581,65 +3016,114 @@ class WarehouseController extends Controller
             $chambersTree[$whId]['_species_map'][$pkgKey]['total_weight'] += $remWeight;
             $chambersTree[$whId]['_species_map'][$pkgKey]['total_boxes'] += $boxes;
             $chambersTree[$whId]['_species_map'][$pkgKey]['total_valuation'] += $price;
+            $chambersTree[$whId]['_species_map'][$pkgKey]['historical_valuation'] += $histPrice;
+            $chambersTree[$whId]['_species_map'][$pkgKey]['sejour_amount'] += $eval['sejour_amount'];
             $chambersTree[$whId]['_species_map'][$pkgKey]['lots_count']++;
 
             $chambersTree[$whId]['total_weight'] += $remWeight;
             $chambersTree[$whId]['total_boxes'] += $boxes;
             $chambersTree[$whId]['total_valuation'] += $price;
+            $chambersTree[$whId]['historical_valuation'] += $histPrice;
+            $chambersTree[$whId]['sejour_amount'] += $eval['sejour_amount'];
+            $chambersTree[$whId]['sejour_manipulation_fee'] += $eval['sejour_manipulation_fee'];
+            $chambersTree[$whId]['_stay_days_sum'] += $ageDays;
+            if ($eval['is_wap_configured']) {
+                $chambersTree[$whId]['_wap_configured_weight'] += $remWeight;
+            }
             $chambersTree[$whId]['lots_count']++;
 
             $grandTotalWeight += $remWeight;
             $grandTotalBoxes += $boxes;
             $grandTotalValuation += $price;
+            $grandHistoricalValuation += $histPrice;
+            $totalManipulationFee += $eval['sejour_manipulation_fee'];
+            $stayDaysSum += $ageDays;
+            $stayCount++;
+
+            if ($eval['is_company_stock']) {
+                $companyWeight += $remWeight;
+                $companyBoxes += $boxes;
+                $companyValuation += $price;
+                $companyHistoricalValuation += $histPrice;
+                $companySejourAmount += $eval['sejour_amount'];
+                if ($eval['is_wap_configured']) {
+                    $wapConfiguredWeight += $remWeight;
+                    $wapConfiguredValuation += $price;
+                }
+            } else {
+                $thirdPartyWeight += $remWeight;
+                $thirdPartyBoxes += $boxes;
+                $thirdPartyValuation += $price;
+                $clientSejourAmount += $eval['sejour_amount'];
+            }
         }
 
         // Format species list & calculate chamber shares
         $formattedChambers = [];
+        $companyChambersCount = 0;
+        $thirdPartyChambersCount = 0;
+        $sejourChambersCount = 0;
+
         foreach ($chambersTree as $whId => $whData) {
             $speciesList = array_values($whData['_species_map']);
             foreach ($speciesList as &$sp) {
                 $sp['total_weight'] = round($sp['total_weight'], 2);
                 $sp['total_boxes'] = round($sp['total_boxes'], 2);
                 $sp['total_valuation'] = round($sp['total_valuation'], 2);
+                $sp['historical_valuation'] = round($sp['historical_valuation'], 2);
+                $sp['valuation_delta'] = round($sp['total_valuation'] - $sp['historical_valuation'], 2);
+                $sp['sejour_amount'] = round($sp['sejour_amount'], 2);
                 $sp['avg_unit_price'] = $sp['total_weight'] > 0 ? round($sp['total_valuation'] / $sp['total_weight'], 2) : 0;
                 $sp['chamber_percentage'] = $whData['total_weight'] > 0 ? round(($sp['total_weight'] / $whData['total_weight']) * 100, 1) : 0;
             }
             unset($sp);
 
-            usort($speciesList, fn($a, $b) => $b['total_weight'] <=> $a['total_weight']);
+            usort($speciesList, fn ($a, $b) => $b['total_weight'] <=> $a['total_weight']);
 
             $whData['total_weight'] = round($whData['total_weight'], 2);
             $whData['total_boxes'] = round($whData['total_boxes'], 2);
             $whData['total_valuation'] = round($whData['total_valuation'], 2);
+            $whData['historical_valuation'] = round($whData['historical_valuation'], 2);
+            $whData['valuation_delta'] = round($whData['total_valuation'] - $whData['historical_valuation'], 2);
+            $whData['sejour_amount'] = round($whData['sejour_amount'], 2);
+            $whData['sejour_manipulation_fee'] = round($whData['sejour_manipulation_fee'], 2);
+            $whData['avg_stay_days'] = $whData['lots_count'] > 0 ? round($whData['_stay_days_sum'] / $whData['lots_count'], 1) : 0.0;
+            $whData['wap_configured_pct'] = $whData['total_weight'] > 0 ? round(($whData['_wap_configured_weight'] / $whData['total_weight']) * 100, 1) : 0.0;
             $whData['species_count'] = count($speciesList);
             $whData['occupancy_percentage'] = $whData['max_capacity_kg'] > 0 ? min(100, round(($whData['total_weight'] / $whData['max_capacity_kg']) * 100, 1)) : 0;
             $whData['species'] = $speciesList;
-            unset($whData['_species_map']);
+            unset($whData['_species_map'], $whData['_wap_configured_weight'], $whData['_stay_days_sum']);
 
             if ($whData['total_weight'] > 0) {
                 $formattedChambers[] = $whData;
+                if ($whData['stock_type'] === 'third_party') {
+                    $thirdPartyChambersCount++;
+                } else {
+                    $companyChambersCount++;
+                }
+                if ($whData['has_sejour']) {
+                    $sejourChambersCount++;
+                }
             }
         }
 
-        usort($formattedChambers, fn($a, $b) => $b['total_weight'] <=> $a['total_weight']);
+        usort($formattedChambers, fn ($a, $b) => $b['total_weight'] <=> $a['total_weight']);
 
         // Sort FEFO alerts by oldest first
-        usort($fefoAlertLots, fn($a, $b) => $b['storage_age_days'] <=> $a['storage_age_days']);
+        usort($fefoAlertLots, fn ($a, $b) => $b['storage_age_days'] <=> $a['storage_age_days']);
         $topFefoAlerts = array_slice($fefoAlertLots, 0, 25);
 
-        // Fetch Emballage Consumables from Warehouse 993
+        // Fetch Emballage Consumables from Warehouse 993 (company stock consumables)
         $emballages = [];
-        $emballageWarehouse = Warehouse::find(993);
+        $includeEmballages = $filters['stock_regime'] !== 'third_party' && empty($filters['client_id']) && empty($filters['supplier_id']);
+        $emballageWarehouse = $includeEmballages ? Warehouse::find(993) : null;
         if ($emballageWarehouse) {
-            $embQuery = WarehouseBalance::where('warehouse_id', 993)
+            $embBalances = WarehouseBalance::where('warehouse_id', 993)
                 ->where('warehouse_operation', 'stock_in')
-                ->where('remaining_weight', '>', 0);
+                ->where('remaining_weight', '>', 0)
+                ->whereDate('date', '<=', $refDateStr)
+                ->get();
 
-            if ($targetDate) {
-                $embQuery->where('date', '<=', $targetDate);
-            }
-
-            $embBalances = $embQuery->get();
             $embMap = [
                 'Cartons' => ['name' => 'Cartons', 'qty' => 0, 'unit' => 'Unités'],
                 'Plastiques' => ['name' => 'Plastiques', 'qty' => 0, 'unit' => 'Unités'],
@@ -2659,7 +3143,7 @@ class WarehouseController extends Controller
                     }
                 }
                 if ($matchedKey) {
-                    $embMap[$matchedKey]['qty'] += (float)$eb->remaining_weight;
+                    $embMap[$matchedKey]['qty'] += (float) $eb->remaining_weight;
                 }
             }
 
@@ -2673,16 +3157,44 @@ class WarehouseController extends Controller
             }
         }
 
+        $wapConfiguredPct = $companyWeight > 0 ? round(($wapConfiguredWeight / $companyWeight) * 100, 1) : 0.0;
+        $historicalFallbackPct = $companyWeight > 0 ? round(100 - $wapConfiguredPct, 1) : 0.0;
+
         return response()->json([
-            'date' => $targetDate ?: Carbon::now()->format('Y-m-d'),
+            'date' => $refDateStr,
             'is_historical' => $isHistorical,
+            'valuation_mode' => $valuationMode,
             'summary' => [
                 'total_weight' => round($grandTotalWeight, 2),
                 'total_boxes' => round($grandTotalBoxes, 2),
                 'total_valuation' => round($grandTotalValuation, 2),
+                'total_historical_valuation' => round($grandHistoricalValuation, 2),
+                'historical_valuation' => round($grandHistoricalValuation, 2),
+                'valuation_delta' => round($grandTotalValuation - $grandHistoricalValuation, 2),
                 'chambers_count' => count($formattedChambers),
                 'species_count' => count($allSpeciesSet),
                 'aged_lots_count' => count($fefoAlertLots),
+                'company_chambers_count' => $companyChambersCount,
+                'third_party_chambers_count' => $thirdPartyChambersCount,
+                'company_weight' => round($companyWeight, 2),
+                'third_party_weight' => round($thirdPartyWeight, 2),
+                'company_boxes' => round($companyBoxes, 2),
+                'third_party_boxes' => round($thirdPartyBoxes, 2),
+                'company_valuation' => round($companyValuation, 2),
+                'company_historical_valuation' => round($companyHistoricalValuation, 2),
+                'company_valuation_delta' => round($companyValuation - $companyHistoricalValuation, 2),
+                'third_party_valuation' => round($thirdPartyValuation, 2),
+                'client_valuation' => round($thirdPartyValuation, 2),
+                'wap_configured_weight' => round($wapConfiguredWeight, 2),
+                'wap_configured_valuation' => round($wapConfiguredValuation, 2),
+                'wap_configured_pct' => $wapConfiguredPct,
+                'historical_fallback_pct' => $historicalFallbackPct,
+                'sejour_chambers_count' => $sejourChambersCount,
+                'company_sejour_amount' => round($companySejourAmount, 2),
+                'client_sejour_amount' => round($clientSejourAmount, 2),
+                'total_sejour_amount' => round($companySejourAmount + $clientSejourAmount, 2),
+                'total_manipulation_fee' => round($totalManipulationFee, 2),
+                'avg_stay_days' => $stayCount > 0 ? round($stayDaysSum / $stayCount, 1) : 0.0,
             ],
             'fefo_alerts' => $topFefoAlerts,
             'chambers' => $formattedChambers,

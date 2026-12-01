@@ -19,10 +19,14 @@ class FishTypeWap extends Model
     ];
 
     protected $casts = [
+        'fish_type_id' => 'integer',
+        'warehouse_id' => 'integer',
         'date_start' => 'date:Y-m-d',
         'date_end' => 'date:Y-m-d',
         'wap' => 'decimal:2',
     ];
+
+    protected $appends = ['is_ongoing', 'scope'];
 
     protected static ?\Illuminate\Support\Collection $cachedRules = null;
 
@@ -37,6 +41,16 @@ class FishTypeWap extends Model
         static::$cachedRules = null;
     }
 
+    public function getIsOngoingAttribute(): bool
+    {
+        return $this->date_end === null;
+    }
+
+    public function getScopeAttribute(): string
+    {
+        return $this->warehouse_id === null ? 'global' : 'chamber';
+    }
+
     public function fishType()
     {
         return $this->belongsTo(FishType::class);
@@ -48,11 +62,21 @@ class FishTypeWap extends Model
     }
 
     /**
-     * Find matching WAP for a fish type, warehouse, and date.
+     * Resolve the best matching WAP rule for a fish type, optional warehouse, reference date, and valuation mode.
+     *
+     * Priority:
+     * 1. Chamber-specific rule (`warehouse_id === $warehouseId`)
+     * 2. Global Company Stock rule (`warehouse_id === null`) when $includeGlobal is true
+     * Within each scope, rules are ordered by `date_start DESC, id DESC`.
      */
-    public static function getWapForFishType($fishTypeId, $warehouseId, $date): ?float
-    {
-        if (!$fishTypeId || !$warehouseId || !$date) {
+    public static function resolveRuleForFishType(
+        $fishTypeId,
+        $warehouseId,
+        $date,
+        string $valuationMode = 'auto',
+        ?bool $includeGlobal = null
+    ): ?self {
+        if (!$fishTypeId || !$date || $valuationMode === 'historical') {
             return null;
         }
 
@@ -60,29 +84,111 @@ class FishTypeWap extends Model
             static::$cachedRules = static::orderBy('date_start', 'desc')->orderBy('id', 'desc')->get();
         }
 
-        if (static::$cachedRules->isEmpty()) {
+        if ($includeGlobal === null) {
+            if ($warehouseId === null) {
+                $includeGlobal = true;
+            } else {
+                $whStockType = Warehouse::withTrashed()->where('id', (int) $warehouseId)->value('stock_type');
+                $includeGlobal = Warehouse::normalizeStockType($whStockType) !== 'third_party';
+            }
+        }
+
+        return static::resolveRuleFromCollection(
+            static::$cachedRules,
+            (int) $fishTypeId,
+            $warehouseId !== null ? (int) $warehouseId : null,
+            $date,
+            $valuationMode,
+            $includeGlobal
+        );
+    }
+
+    /**
+     * Evaluate a preloaded collection of FishTypeWap rules (ordered date_start DESC, id DESC).
+     *
+     * Precedence in 'auto' mode:
+     *   1. Chamber dated   (warehouse_id === $warehouseId, date_end !== null, date_start <= refDate <= date_end)
+     *   2. Chamber ongoing (warehouse_id === $warehouseId, date_end === null, date_start <= refDate)
+     *   3. Global dated    (warehouse_id === null,         date_end !== null, date_start <= refDate <= date_end)
+     *   4. Global ongoing  (warehouse_id === null,         date_end === null, date_start <= refDate)
+     */
+    public static function resolveRuleFromCollection(
+        \Illuminate\Support\Collection $rules,
+        int $fishTypeId,
+        ?int $warehouseId,
+        $date,
+        string $valuationMode = 'auto',
+        bool $includeGlobal = true
+    ): ?self {
+        if ($rules->isEmpty() || !$fishTypeId || !$date || $valuationMode === 'historical') {
             return null;
         }
 
         $dateStr = is_string($date) ? substr($date, 0, 10) : $date->format('Y-m-d');
+        $mode = in_array($valuationMode, ['auto', 'ongoing', 'dated', 'historical'], true) ? $valuationMode : 'auto';
 
-        $record = static::$cachedRules->first(function ($rule) use ($fishTypeId, $warehouseId, $dateStr) {
-            if ($rule->fish_type_id != $fishTypeId || $rule->warehouse_id != $warehouseId) {
+        $isActiveDated = function ($rule) use ($fishTypeId, $dateStr): bool {
+            if ((int) $rule->fish_type_id !== $fishTypeId || $rule->date_end === null) {
                 return false;
             }
-            $ruleStart = is_string($rule->date_start) ? substr($rule->date_start, 0, 10) : ($rule->date_start?->format('Y-m-d') ?? '');
-            if ($ruleStart > $dateStr) {
+            $ruleStart = is_string($rule->date_start)
+                ? substr($rule->date_start, 0, 10)
+                : ($rule->date_start?->format('Y-m-d') ?? '');
+            $ruleEnd = is_string($rule->date_end)
+                ? substr($rule->date_end, 0, 10)
+                : ($rule->date_end?->format('Y-m-d') ?? '');
+            return $ruleStart !== '' && $ruleStart <= $dateStr && $ruleEnd >= $dateStr;
+        };
+
+        $isActiveOngoing = function ($rule) use ($fishTypeId, $dateStr): bool {
+            if ((int) $rule->fish_type_id !== $fishTypeId || $rule->date_end !== null) {
                 return false;
             }
-            if ($rule->date_end !== null) {
-                $ruleEnd = is_string($rule->date_end) ? substr($rule->date_end, 0, 10) : ($rule->date_end?->format('Y-m-d') ?? '');
-                if ($ruleEnd < $dateStr) {
-                    return false;
-                }
-            }
-            return true;
-        });
+            $ruleStart = is_string($rule->date_start)
+                ? substr($rule->date_start, 0, 10)
+                : ($rule->date_start?->format('Y-m-d') ?? '');
+            return $ruleStart !== '' && $ruleStart <= $dateStr;
+        };
 
+        $findChamberDated = fn () => $warehouseId !== null
+            ? $rules->first(fn ($r) => $r->warehouse_id !== null && (int) $r->warehouse_id === $warehouseId && $isActiveDated($r))
+            : null;
+        $findChamberOngoing = fn () => $warehouseId !== null
+            ? $rules->first(fn ($r) => $r->warehouse_id !== null && (int) $r->warehouse_id === $warehouseId && $isActiveOngoing($r))
+            : null;
+        $findGlobalDated = fn () => $includeGlobal
+            ? $rules->first(fn ($r) => $r->warehouse_id === null && $isActiveDated($r))
+            : null;
+        $findGlobalOngoing = fn () => $includeGlobal
+            ? $rules->first(fn ($r) => $r->warehouse_id === null && $isActiveOngoing($r))
+            : null;
+
+        if ($mode === 'ongoing') {
+            return $findChamberOngoing() ?? $findGlobalOngoing();
+        }
+
+        if ($mode === 'dated') {
+            return $findChamberDated() ?? $findGlobalDated();
+        }
+
+        // 'auto'
+        return $findChamberDated()
+            ?? $findChamberOngoing()
+            ?? $findGlobalDated()
+            ?? $findGlobalOngoing();
+    }
+
+    /**
+     * Find matching WAP for a fish type, warehouse (nullable for global company rules), and date.
+     */
+    public static function getWapForFishType(
+        $fishTypeId,
+        $warehouseId,
+        $date,
+        string $valuationMode = 'auto',
+        ?bool $includeGlobal = null
+    ): ?float {
+        $record = static::resolveRuleForFishType($fishTypeId, $warehouseId, $date, $valuationMode, $includeGlobal);
         return $record ? (float) $record->wap : null;
     }
 }

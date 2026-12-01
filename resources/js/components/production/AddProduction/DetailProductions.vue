@@ -239,28 +239,143 @@
                 ></v-text-field>
               </v-col>
 
-              <!-- Warehouse (if allowed) -->
-              <v-col cols="12" sm="6" v-if="group.category.allow_warehouse">
-                <v-autocomplete
-                  v-model="entryForms[group.category.id].warehouse_id"
-                  :items="warehouseOptions"
-                  :label="$t('warehouse')"
-                  chips
-                  density="compact"
-                  variant="outlined"
-                  rounded
-                  color="#00897B"
-                  class="text-prod"
-                  hide-details
-                  clearable
-                  prepend-inner-icon="mdi-warehouse"
-                >
-                  <template #chip="{ item }">
-                    <v-chip color="#00897B" closable variant="tonal" @click:close="entryForms[group.category.id].warehouse_id = null">
-                      {{ item.title }}
+              <!-- Warehouse / Chamber (if allowed) -->
+              <v-col cols="12" v-if="group.category.allow_warehouse">
+                <div class="chamber-selector-box pa-2 px-3 rounded-lg" :class="{ 'chamber-selector-box--linked': whSelectData.linkedChambers.length > 0 }">
+                  <!-- Quick-pick row for linked client / supplier chambers -->
+                  <div v-if="whSelectData.linkedChambers.length > 0" class="d-flex align-center flex-wrap ga-1 mb-2">
+                    <span class="text-caption font-weight-bold text-prod d-flex align-center ga-1 mr-1">
+                      <v-icon size="15" color="#00897B">mdi-star-circle</v-icon>
+                      {{ $t('chambers_linked_to_partner', { name: whSelectData.activePartnerLabel }) }}:
+                    </span>
+                    <v-chip
+                      v-for="lc in whSelectData.linkedChambers"
+                      :key="'qp-' + group.category.id + '-' + lc.value"
+                      size="small"
+                      rounded="lg"
+                      :color="Number(entryForms[group.category.id].warehouse_id) === Number(lc.value) ? '#00897B' : undefined"
+                      :variant="Number(entryForms[group.category.id].warehouse_id) === Number(lc.value) ? 'elevated' : 'tonal'"
+                      class="font-weight-medium cursor-pointer"
+                      @click="selectQuickWarehouse(group.category, lc.value)"
+                    >
+                      <v-icon size="14" class="mr-1" :color="Number(entryForms[group.category.id].warehouse_id) === Number(lc.value) ? 'white' : '#00897B'">
+                        {{ Number(entryForms[group.category.id].warehouse_id) === Number(lc.value) ? 'mdi-check-circle' : 'mdi-warehouse' }}
+                      </v-icon>
+                      {{ lc.name }}
+                      <span v-if="whSelectData.activeSupplier && whSelectData.activeClient && lc.ownerName" class="ml-1 text-caption opacity-75">
+                        ({{ lc.ownerName }})
+                      </span>
                     </v-chip>
-                  </template>
-                </v-autocomplete>
+                  </div>
+
+                  <!-- Quick scope filter pills + auto-hint -->
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-1 mb-2">
+                    <div class="d-flex align-center flex-wrap ga-1">
+                      <v-chip
+                        v-for="pill in whScopePills"
+                        :key="'scope-' + group.category.id + '-' + pill.value"
+                        size="x-small"
+                        rounded="pill"
+                        :color="getWhScope(group.category.id) === pill.value ? '#00897B' : undefined"
+                        :variant="getWhScope(group.category.id) === pill.value ? 'flat' : 'tonal'"
+                        class="cursor-pointer font-weight-medium"
+                        @click="setWhScope(group.category.id, pill.value)"
+                      >
+                        <v-icon size="12" class="mr-1">{{ pill.icon }}</v-icon>
+                        {{ pill.label }}
+                        <span class="ml-1 opacity-75">({{ pill.count }})</span>
+                      </v-chip>
+                    </div>
+                    <span
+                      v-if="isWhAutoSelected(group.category.id)"
+                      class="text-caption text-medium-emphasis d-flex align-center ga-1"
+                    >
+                      <v-icon size="13" color="#00897B">mdi-auto-fix</v-icon>
+                      {{ $t('auto_selected_linked_chamber') }}
+                    </span>
+                  </div>
+
+                  <v-autocomplete
+                    v-model="entryForms[group.category.id].warehouse_id"
+                    :items="getScopedWarehouses(group.category.id)"
+                    :filter-keys="warehouseFilterKeys"
+                    :label="$t('warehouse')"
+                    chips
+                    density="compact"
+                    variant="outlined"
+                    rounded
+                    color="#00897B"
+                    class="text-prod"
+                    hide-details
+                    clearable
+                    prepend-inner-icon="mdi-warehouse"
+                    @update:modelValue="val => onWarehouseChanged(group.category, val)"
+                  >
+                    <template #chip="{ item }">
+                      <v-chip
+                        :color="getWhChipColor(item.value)"
+                        closable
+                        variant="tonal"
+                        @click:close="clearWarehouseField(group.category)"
+                      >
+                        <v-icon size="14" class="mr-1">{{ getWhChipIcon(item.value) }}</v-icon>
+                        {{ getWhChipText(item) }}
+                      </v-chip>
+                    </template>
+
+                    <template #subheader="{ props: subProps }">
+                      <v-list-subheader
+                        class="chamber-dropdown-subheader text-caption font-weight-bold text-uppercase"
+                        :class="{ 'border-t mt-1 pt-2': !subProps.isFirst }"
+                      >
+                        <div class="d-flex align-center justify-space-between w-100 ga-2">
+                          <span class="d-flex align-center ga-1" :style="{ color: getSubheaderColor(subProps.group) }">
+                            <v-icon size="14" :color="getSubheaderColor(subProps.group)">{{ getSubheaderIcon(subProps.group) }}</v-icon>
+                            {{ subProps.title }}
+                          </span>
+                          <v-chip size="x-small" :color="getSubheaderColor(subProps.group)" variant="tonal" class="font-weight-bold">
+                            {{ subProps.count }}
+                          </v-chip>
+                        </div>
+                      </v-list-subheader>
+                    </template>
+
+                    <template #item="{ item, props: itemProps }">
+                      <v-list-item v-bind="itemProps">
+                        <template #prepend>
+                          <v-icon size="18" :color="getWhBadge(item.raw).color" class="mr-2">
+                            {{ getWhBadge(item.raw).icon }}
+                          </v-icon>
+                        </template>
+                        <template #title>
+                          <div class="d-flex align-center ga-1 flex-wrap">
+                            <span class="text-body-2 font-weight-medium">{{ item.raw.name }}</span>
+                            <v-icon v-if="item.raw.hasSejour" size="13" color="warning" :title="$t('sejour_active')">mdi-clock-outline</v-icon>
+                          </div>
+                        </template>
+                        <template #append>
+                          <v-chip
+                            size="x-small"
+                            :color="getWhBadge(item.raw).color"
+                            variant="tonal"
+                            class="font-weight-medium ml-2"
+                          >
+                            {{ item.raw.ownerBadgeLabel }}
+                          </v-chip>
+                        </template>
+                      </v-list-item>
+                    </template>
+                  </v-autocomplete>
+
+                  <div
+                    v-if="getSelectedOtherPartnerWarning(group.category.id)"
+                    class="mt-2 d-flex align-center ga-1 text-caption font-weight-medium"
+                    style="color: #E65100;"
+                  >
+                    <v-icon size="14" color="#E65100">mdi-account-switch-outline</v-icon>
+                    <span>{{ getSelectedOtherPartnerWarning(group.category.id) }}</span>
+                  </div>
+                </div>
               </v-col>
 
               <!-- Truck (if allowed) -->
@@ -406,7 +521,8 @@
               </template>
 
               <template #item.warehouse="{ item }">
-                <v-chip v-if="item.warehouse_id" size="small" color="#00897B" variant="tonal">
+                <v-chip v-if="item.warehouse_id" size="small" :color="getWhChipColor(item.warehouse_id)" variant="tonal">
+                  <v-icon size="12" class="mr-1">{{ getWhChipIcon(item.warehouse_id) }}</v-icon>
                   {{ getWarehouseName(item.warehouse_id) }}
                 </v-chip>
                 <span v-else class="text-grey">—</span>
@@ -501,6 +617,16 @@ import { useProduction } from '@/stores/Production';
 import { useMain } from '@/stores/Main';
 import { useDetailProductionCategory } from '@/stores/DetailProductionCategory';
 import { useAuth } from '@/stores/Auth';
+import {
+  buildGroupedWarehouseOptions,
+  getScopedWarehouseItems,
+  getWarehouseMeta,
+  getScopeFilterPills,
+  getGroupBadgeStyle,
+  resolveAutoWarehouseUpdate,
+} from '@/utils/warehouseSelectHelper';
+
+const MODULE_HEX = '#00897B';
 
 export default {
   name: 'DetailProductions',
@@ -511,6 +637,10 @@ export default {
       truckSearch: {},
       columnFilters: {},
       selectedItems: {},
+      whScope: {},
+      autoSelectedWh: {},
+      manualWhSelected: {},
+      userClearedWh: {},
     };
   },
   mounted() {
@@ -518,7 +648,14 @@ export default {
       const raw = sessionStorage.getItem('detail_productions_draft');
       if (raw) {
         const data = JSON.parse(raw);
-        if (data.entryForms) this.entryForms = data.entryForms;
+        if (data.entryForms) {
+          this.entryForms = data.entryForms;
+          Object.entries(this.entryForms).forEach(([catId, form]) => {
+            if (form?.warehouse_id != null) {
+              this.manualWhSelected[catId] = true;
+            }
+          });
+        }
         if (data.activeSections) this.activeSections = data.activeSections;
       }
     } catch (e) { /* corrupted */ }
@@ -528,6 +665,7 @@ export default {
     if (this.activeSections.length === 0 && this.detailCats.length > 0) {
       this.addSection(this.detailCats[0]);
     }
+    this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
   },
   watch: {
     entryForms: { handler() { this._persistLocal(); }, deep: true },
@@ -536,6 +674,22 @@ export default {
       handler() { this._syncActiveSections(); },
       deep: true,
       immediate: true,
+    },
+    'prodStore.production.supplier_id': {
+      handler() {
+        this.syncAllDefaultWarehouses({ forcePartnerChanged: true });
+      },
+    },
+    'prodStore.production.client_id': {
+      handler() {
+        this.syncAllDefaultWarehouses({ forcePartnerChanged: true });
+      },
+    },
+    'auth.warehouse.list': {
+      handler() {
+        this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
+      },
+      deep: true,
     },
     'prodStore.production.production_category_id': {
       handler() {
@@ -579,13 +733,26 @@ export default {
         };
       }).filter(Boolean);
     },
-    warehouseOptions() {
-      return this.auth.warehouse.list.map(w => {
-        const typeTag = w.stock_type === 'third_party'
-          ? ` (${this.$t('stock_type_third_party_short')})`
-          : ` (${this.$t('stock_type_company_short')})`;
-        return { title: `${w.name}${typeTag}`, value: w.id };
+    whSelectData() {
+      return buildGroupedWarehouseOptions(this.auth.warehouse.list || [], {
+        clientId: this.prodStore.production?.client_id ?? null,
+        supplierId: this.prodStore.production?.supplier_id ?? null,
+        clients: this.auth.client.list || [],
+        suppliers: this.auth.supplier.list || [],
+        t: (k, p) => this.$t(k, p),
       });
+    },
+    whScopePills() {
+      return getScopeFilterPills(this.whSelectData.counts, {
+        hasPartnerContext: this.whSelectData.hasPartnerContext,
+        t: (k, p) => this.$t(k, p),
+      });
+    },
+    warehouseFilterKeys() {
+      return ['title', 'raw.searchText'];
+    },
+    warehouseOptions() {
+      return this.whSelectData.items;
     },
     truckOptions() {
       return this.auth.truck.list.map(t => ({ title: t.registration_plate, value: t.id }));
@@ -609,6 +776,120 @@ export default {
         package_type_id: null,
         nbr_box: null,
       };
+      this.manualWhSelected[catId] = false;
+      this.userClearedWh[catId] = false;
+      this.autoSelectedWh[catId] = null;
+      if (!this.whScope[catId]) this.whScope[catId] = 'all';
+      this.syncDefaultWarehouseForCategory(catId, { forcePartnerChanged: false });
+    },
+    getWhScope(catId) {
+      const s = this.whScope[catId] || 'all';
+      if (s === 'linked' && !this.whSelectData.hasPartnerContext && this.whSelectData.linkedChambers.length === 0) {
+        return 'all';
+      }
+      return s;
+    },
+    setWhScope(catId, scope) {
+      this.whScope[catId] = scope;
+    },
+    getScopedWarehouses(catId) {
+      return getScopedWarehouseItems(this.whSelectData, this.getWhScope(catId), (k, p) => this.$t(k, p));
+    },
+    getWhMeta(warehouseId) {
+      return getWarehouseMeta(warehouseId, this.whSelectData.byId);
+    },
+    getWhBadge(item) {
+      return getGroupBadgeStyle(item, MODULE_HEX);
+    },
+    getWhChipColor(warehouseId) {
+      const meta = this.getWhMeta(warehouseId);
+      return meta ? getGroupBadgeStyle(meta, MODULE_HEX).color : MODULE_HEX;
+    },
+    getWhChipIcon(warehouseId) {
+      const meta = this.getWhMeta(warehouseId);
+      return meta ? getGroupBadgeStyle(meta, MODULE_HEX).icon : 'mdi-warehouse';
+    },
+    getWhChipText(item) {
+      const meta = this.getWhMeta(item?.value);
+      return meta ? meta.title : (item?.title || `#${item?.value}`);
+    },
+    getSubheaderColor(group) {
+      if (group === 'linked') return MODULE_HEX;
+      if (group === 'company') return '#a21ee5';
+      return '#00838F';
+    },
+    getSubheaderIcon(group) {
+      if (group === 'linked') return 'mdi-star-circle';
+      if (group === 'company') return 'mdi-domain';
+      return 'mdi-account-group-outline';
+    },
+    isWhAutoSelected(catId) {
+      const f = this.entryForms[catId];
+      return Boolean(
+        f?.warehouse_id != null
+        && this.autoSelectedWh[catId] != null
+        && Number(f.warehouse_id) === Number(this.autoSelectedWh[catId])
+        && !this.manualWhSelected[catId]
+      );
+    },
+    getSelectedOtherPartnerWarning(catId) {
+      if (!this.whSelectData.hasPartnerContext) return '';
+      const f = this.entryForms[catId];
+      if (!f?.warehouse_id) return '';
+      const meta = this.getWhMeta(f.warehouse_id);
+      if (meta && meta.group === 'other_partner' && meta.ownerName) {
+        return this.$t('other_partner_stock_warning', { owner: meta.ownerName });
+      }
+      return '';
+    },
+    selectQuickWarehouse(category, whId) {
+      const f = this.entryForms[category.id];
+      if (!f) return;
+      f.warehouse_id = whId;
+      this.manualWhSelected[category.id] = true;
+      this.userClearedWh[category.id] = false;
+    },
+    onWarehouseChanged(category, val) {
+      if (val == null || val === '') {
+        this.userClearedWh[category.id] = true;
+        this.manualWhSelected[category.id] = false;
+        this.autoSelectedWh[category.id] = null;
+      } else {
+        this.userClearedWh[category.id] = false;
+        this.manualWhSelected[category.id] = true;
+      }
+    },
+    clearWarehouseField(category) {
+      const f = this.entryForms[category.id];
+      if (f) f.warehouse_id = null;
+      this.userClearedWh[category.id] = true;
+      this.manualWhSelected[category.id] = false;
+      this.autoSelectedWh[category.id] = null;
+    },
+    syncDefaultWarehouseForCategory(catId, { forcePartnerChanged = false } = {}) {
+      const cat = this.detailCats.find(c => c.id === catId);
+      const f = this.entryForms[catId];
+      if (!cat || !cat.allow_warehouse || !f) return;
+      if (forcePartnerChanged) {
+        this.userClearedWh[catId] = false;
+      }
+      const res = resolveAutoWarehouseUpdate({
+        currentWarehouseId: f.warehouse_id,
+        linkedChambers: this.whSelectData.linkedChambers,
+        autoSelectedId: this.autoSelectedWh[catId] ?? null,
+        manualSelected: Boolean(this.manualWhSelected[catId]),
+        userCleared: Boolean(this.userClearedWh[catId]),
+        forcePartnerChanged,
+      });
+      if (res.shouldUpdate) {
+        f.warehouse_id = res.nextWarehouseId;
+        this.autoSelectedWh[catId] = res.nextAutoSelectedId;
+      }
+    },
+    syncAllDefaultWarehouses({ forcePartnerChanged = false } = {}) {
+      (this.activeSections || []).forEach(catId => {
+        this.syncDefaultWarehouseForCategory(catId, { forcePartnerChanged });
+      });
     },
     toggleSection(cat) {
       if (this.activeSections.includes(cat.id)) {
@@ -702,6 +983,9 @@ export default {
       });
     },
     editArticle(item, cat) {
+      this.manualWhSelected[cat.id] = true;
+      this.userClearedWh[cat.id] = item.warehouse_id == null;
+      this.autoSelectedWh[cat.id] = null;
       this.entryForms[cat.id] = {
         article_description: item.article_description || '',
         stockable_id: item.stockable_id,
@@ -735,6 +1019,8 @@ export default {
       return this.getStockOpts(cat).find(o => o.value === item.stockable_id)?.title || '-';
     },
     getWarehouseName(id) {
+      const meta = this.getWhMeta(id);
+      if (meta) return meta.title;
       const w = this.auth.warehouse.list.find(w => w.id === id);
       return w ? w.name : `#${id}`;
     },
@@ -891,6 +1177,24 @@ export default {
 }
 .table-summary-strip {
   background: rgba(var(--v-theme-on-surface), .02);
+}
+.chamber-selector-box {
+  background: rgba(var(--v-theme-on-surface), .02);
+  border: 1px solid rgba(var(--v-theme-on-surface), .09);
+  transition: border-color .2s ease, background .2s ease;
+}
+.chamber-selector-box--linked {
+  border-color: rgba(0, 137, 123, .32);
+  background: rgba(0, 137, 123, .04);
+}
+.chamber-dropdown-subheader {
+  min-height: 30px !important;
+  height: auto !important;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.cursor-pointer {
+  cursor: pointer;
 }
 </style>
 

@@ -1,11 +1,167 @@
+import axios from "axios";
 import { defineStore } from "pinia";
+import mitt from "@/plugins/mitt";
+import { useClient } from "./Client";
+import { useSupplier } from "./Supplier";
+
+let _warehouseSyncBound = false;
 
 export const useWarehouse = defineStore("warehouse", {
     state: () => ({
         list: [],
+        categories: [],
+        loading: false,
+        categoriesLoading: false,
     }),
+    actions: {
+        /**
+         * Ensure real-time WS listener keeps cached warehouses, categories, and partner links in sync.
+         */
+        initSync() {
+            if (_warehouseSyncBound) return;
+            _warehouseSyncBound = true;
+            mitt.on("model-changed", (data) => {
+                if (!data || !data.model) return;
+                if (data.model === "Warehouse") {
+                    if (data.action === "deleted" && data.record_id) {
+                        this.removeWarehouse(data.record_id);
+                    } else if (data.record_data && typeof data.record_data === "object") {
+                        this.upsertWarehouse(data.record_data);
+                    } else {
+                        this.fetchWarehouses();
+                    }
+                } else if (data.model === "WarehouseCategory") {
+                    this.fetchCategories(true);
+                } else if (data.model === "SejourRate") {
+                    this.fetchWarehouses();
+                } else if (data.model === "Client" && data.action === "deleted" && data.record_id) {
+                    const cid = Number(data.record_id);
+                    this.list = this.list.map((w) =>
+                        Number(w.client_id) === cid
+                            ? { ...w, client_id: null, client: null }
+                            : w
+                    );
+                } else if (data.model === "Supplier" && data.action === "deleted" && data.record_id) {
+                    const sid = Number(data.record_id);
+                    this.list = this.list.map((w) =>
+                        Number(w.supplier_id) === sid
+                            ? { ...w, supplier_id: null, supplier: null }
+                            : w
+                    );
+                }
+            });
+        },
+
+        async fetchWarehouses(params = {}) {
+            this.initSync();
+            this.loading = true;
+            try {
+                const res = await axios.get("/api/warehouses", { params });
+                const warehouses = res.data.warehouses || [];
+                if (!params || Object.keys(params).length === 0) {
+                    this.list = warehouses;
+                }
+                return warehouses;
+            } catch (e) {
+                console.error("[useWarehouse] fetch error:", e);
+                return [];
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        async fetchCategories(force = false) {
+            this.initSync();
+            if (!force && Array.isArray(this.categories) && this.categories.length > 0) {
+                return this.categories;
+            }
+            this.categoriesLoading = true;
+            try {
+                const res = await axios.get("/api/warehouse-categories");
+                this.categories = res.data.warehouse_categories || res.data.categories || [];
+                return this.categories;
+            } catch (e) {
+                console.error("[useWarehouse] fetchCategories error:", e);
+                return [];
+            } finally {
+                this.categoriesLoading = false;
+            }
+        },
+
+        upsertWarehouse(warehouse) {
+            if (!warehouse || !warehouse.id) return;
+            const id = Number(warehouse.id);
+            const idx = this.list.findIndex((w) => Number(w.id) === id);
+            if (idx !== -1) {
+                this.list[idx] = { ...this.list[idx], ...warehouse };
+            } else {
+                this.list.push(warehouse);
+            }
+            this._syncPartnerRelations(this.list[idx !== -1 ? idx : this.list.length - 1], false);
+        },
+
+        removeWarehouse(id) {
+            const numId = Number(id);
+            const existing = this.list.find((w) => Number(w.id) === numId);
+            this.list = this.list.filter((w) => Number(w.id) !== numId);
+            this._syncPartnerRelations(existing || { id: numId }, true);
+        },
+
+        async createWarehouse(payload) {
+            this.initSync();
+            const res = await axios.post("/api/warehouses", payload);
+            const warehouse = res.data.warehouse;
+            if (warehouse) {
+                this.upsertWarehouse(warehouse);
+            }
+            return warehouse;
+        },
+
+        async updateWarehouse(id, payload) {
+            this.initSync();
+            const res = await axios.put(`/api/warehouses/${id}`, payload);
+            const warehouse = res.data.warehouse;
+            if (warehouse) {
+                this.upsertWarehouse(warehouse);
+            }
+            return warehouse;
+        },
+
+        async deleteWarehouse(id) {
+            this.initSync();
+            await axios.delete(`/api/warehouses/${id}`);
+            this.removeWarehouse(id);
+        },
+
+        _syncPartnerRelations(warehouse, removed = false) {
+            if (!warehouse || !warehouse.id) return;
+            try {
+                const clientStore = useClient();
+                if (typeof clientStore.syncWarehouseRelation === "function") {
+                    clientStore.syncWarehouseRelation(warehouse, removed);
+                }
+            } catch (e) { /* ignore */ }
+            try {
+                const supplierStore = useSupplier();
+                if (typeof supplierStore.syncWarehouseRelation === "function") {
+                    supplierStore.syncWarehouseRelation(warehouse, removed);
+                }
+            } catch (e) { /* ignore */ }
+        },
+    },
     getters: {
-        getList: state => state.list,
-        getMinList: state => state.list.map(e => ({ id: e.id, name: e.name })),
-    }
+        getList: (state) => state.list,
+        getMinList: (state) => state.list.map((e) => ({ id: e.id, name: e.name })),
+        getCategories: (state) => state.categories,
+        companyWarehouses: (state) => state.list.filter((w) => (w.stock_type || "company") !== "third_party"),
+        thirdPartyWarehouses: (state) => state.list.filter((w) => w.stock_type === "third_party"),
+        getByClientId: (state) => (clientId) => {
+            if (!clientId) return [];
+            return state.list.filter((w) => Number(w.client_id) === Number(clientId));
+        },
+        getBySupplierId: (state) => (supplierId) => {
+            if (!supplierId) return [];
+            return state.list.filter((w) => Number(w.supplier_id) === Number(supplierId));
+        },
+    },
 });
