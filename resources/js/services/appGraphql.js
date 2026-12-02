@@ -277,7 +277,18 @@ export async function gqlGetSupplierInvoices({ date_start = null, date_end = nul
           ship { id name name_fr name_en name_es }
           origin { id name name_fr name_en name_es }
           trucks { id name name_fr name_en name_es }
-          detail_charges { weight unit_price total_price }
+          total_weight
+          total_price
+          detail_charges {
+            id
+            article_description
+            stockable_type
+            stockable_id
+            stockable { id name name_fr name_en name_es name_in_invoice type }
+            weight
+            unit_price
+            total_price
+          }
         }
         productions {
           id
@@ -287,6 +298,16 @@ export async function gqlGetSupplierInvoices({ date_start = null, date_end = nul
           supplier { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
           total_weight
           total_price
+          detail_productions {
+            id
+            article_description
+            stockable_type
+            stockable_id
+            stockable { id name name_fr name_en name_es name_in_invoice type }
+            weight
+            unit_price
+            total_price
+          }
         }
         created_at
         updated_at
@@ -461,7 +482,18 @@ export async function gqlGetClientInvoices({ date_start = null, date_end = null 
           shipping_tracking_number
           shipping_category { id name name_fr name_en name_es }
           client { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
-          detail_shippings { weight unit_price total_price }
+          total_weight
+          total_price
+          detail_shippings {
+            id
+            article_description
+            stockable_type
+            stockable_id
+            stockable { id name name_fr name_en name_es name_in_invoice type }
+            weight
+            unit_price
+            total_price
+          }
         }
         productions {
           id
@@ -471,6 +503,16 @@ export async function gqlGetClientInvoices({ date_start = null, date_end = null 
           client { id name bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
           total_weight
           total_price
+          detail_productions {
+            id
+            article_description
+            stockable_type
+            stockable_id
+            stockable { id name name_fr name_en name_es name_in_invoice type }
+            weight
+            unit_price
+            total_price
+          }
         }
         created_at
         updated_at
@@ -769,6 +811,7 @@ export async function gqlGetWorkforceStatistics({ date_start, date_end, workforc
           name
           matricule
           cin
+          cni
           section
           corporal
           total
@@ -1197,6 +1240,7 @@ export async function gqlGetFortnightBreakdown({ year, month, workforce_ids = nu
             name
             matricule
             cin
+            cni
             cnss_id
             nationality
             sex
@@ -1237,6 +1281,7 @@ export async function gqlGetFortnightBreakdown({ year, month, workforce_ids = nu
             name
             matricule
             cin
+            cni
             cnss_id
             nationality
             sex
@@ -1267,6 +1312,7 @@ export async function gqlGetFortnightBreakdown({ year, month, workforce_ids = nu
           salary_statement
           cnss_id
           cin
+          cni
           fixed_daily_pay
           daily_price
           q1_count

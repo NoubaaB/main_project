@@ -485,6 +485,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useCharge } from '@/stores/Charge';
 import { useMain } from '@/stores/Main';
 import { useChargeCategory } from '@/stores/ChargeCategory';
@@ -745,7 +746,17 @@ export default {
           return rest;
         });
         delete c.id;
-        await axios.post('/api/charge', c);
+        const res = await axios.post('/api/charge', c);
+        const createdCharge = res.data?.charge || res.data?.data || null;
+        if (createdCharge?.id) {
+          mitt.emit('model-changed', {
+            model: 'Charge',
+            action: 'created',
+            record_id: Number(createdCharge.id),
+            record_data: createdCharge,
+            _local: true,
+          });
+        }
         this.chargeStore.clearDraft();
         sessionStorage.removeItem('detail_charges_draft');
         this.resetTvaOverride();

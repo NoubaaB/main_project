@@ -196,12 +196,14 @@ class SecondaryPackagingService
         $count = 0;
         $totalPackagingCost = 0.0;
 
-        DB::transaction(function () use ($productions, $categories, $configs, &$count, &$totalPackagingCost) {
-            foreach ($productions as $production) {
-                $cost = $this->recalculateProduction($production, $categories, $configs);
-                $totalPackagingCost += $cost;
-                $count++;
-            }
+        $this->withoutObserverBroadcast(['Production'], function () use ($productions, $categories, $configs, &$count, &$totalPackagingCost) {
+            DB::transaction(function () use ($productions, $categories, $configs, &$count, &$totalPackagingCost) {
+                foreach ($productions as $production) {
+                    $cost = $this->recalculateProduction($production, $categories, $configs);
+                    $totalPackagingCost += $cost;
+                    $count++;
+                }
+            });
         });
 
         // Broadcast refresh so all clients update in real time
@@ -247,12 +249,14 @@ class SecondaryPackagingService
         $count = 0;
         $totalPackagingCost = 0.0;
 
-        DB::transaction(function () use ($productions, $categories, $configs, &$count, &$totalPackagingCost) {
-            foreach ($productions as $production) {
-                $cost = $this->recalculateProduction($production, $categories, $configs);
-                $totalPackagingCost += $cost;
-                $count++;
-            }
+        $this->withoutObserverBroadcast(['Production'], function () use ($productions, $categories, $configs, &$count, &$totalPackagingCost) {
+            DB::transaction(function () use ($productions, $categories, $configs, &$count, &$totalPackagingCost) {
+                foreach ($productions as $production) {
+                    $cost = $this->recalculateProduction($production, $categories, $configs);
+                    $totalPackagingCost += $cost;
+                    $count++;
+                }
+            });
         });
 
         // Broadcast refresh

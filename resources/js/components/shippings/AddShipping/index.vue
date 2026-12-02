@@ -405,6 +405,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useShipping } from '@/stores/Shipping';
 import { useMain } from '@/stores/Main';
 import { useShippingCategory } from '@/stores/ShippingCategory';
@@ -604,7 +605,17 @@ export default {
           return rest;
         });
         delete s.id;
-        await axios.post('/api/shipping', s);
+        const res = await axios.post('/api/shipping', s);
+        const createdShipping = res.data?.shipping || res.data?.data || null;
+        if (createdShipping?.id) {
+          mitt.emit('model-changed', {
+            model: 'Shipping',
+            action: 'created',
+            record_id: Number(createdShipping.id),
+            record_data: createdShipping,
+            _local: true,
+          });
+        }
         this.shippingStore.clearDraft();
         sessionStorage.removeItem('detail_shippings_draft');
         this.shippingStore.add_shipping(null);

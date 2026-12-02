@@ -272,6 +272,34 @@ import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import { DatePicker } from 'v-calendar';
 import 'v-calendar/style.css';
 import moment from 'moment';
+import mitt from '@/plugins/mitt.js';
+import { getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+
+const CHART_DATA_MODELS = new Set([
+  'Charge',
+  'DetailCharge',
+  'Production',
+  'DetailProduction',
+  'Shipping',
+  'DetailShipping',
+  'Inventory',
+  'DetailInventory',
+  'WarehouseTransfer',
+  'DetailWarehouseTransfer',
+  'SupplierInvoice',
+  'ClientInvoice',
+  'SupplierPayment',
+  'ClientPayment',
+  'FortnightActivity',
+  'Workforce',
+  'StaticCharge',
+  'CostConfiguration',
+  'OrderTransfer',
+  'StorageInvoice',
+  'Warehouse',
+  'WarehouseBalance',
+  'WarehouseBalanceOperation',
+]);
 
 export default {
   name: 'MainDashboard',
@@ -280,6 +308,10 @@ export default {
     return {
       loading: false,
       chartDataMap: {},
+      _isActive: true,
+      _chartsDirty: false,
+      _lastWsSeq: getWsReconnectSeq(),
+      _wsRefreshTimer: null,
       dateRange: {
         start: new Date(new Date().getFullYear(), 0, 1),
         end: new Date(),
@@ -319,8 +351,33 @@ export default {
     },
   },
   async mounted() {
+    this._isActive = true;
+    mitt.on('model-changed', this.onModelChanged);
     this.detectActivePreset(this.dateRange);
     await this.loadAllChartData();
+  },
+  activated() {
+    this._isActive = true;
+    if (this._chartsDirty || hasMissedWsSince(this._lastWsSeq)) {
+      this._chartsDirty = false;
+      this.store.invalidateAllCache();
+      this.loadAllChartData(true, { silent: true });
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+    if (this._wsRefreshTimer) {
+      clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = null;
+      this._chartsDirty = true;
+    }
+  },
+  beforeUnmount() {
+    if (this._wsRefreshTimer) {
+      clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = null;
+    }
+    mitt.off('model-changed', this.onModelChanged);
   },
   methods: {
     applyPreset(id) {
@@ -370,8 +427,25 @@ export default {
         end: this.formatDateForApi(this.dateRange.end),
       };
     },
-    async loadAllChartData(forceRefresh = false) {
-      this.loading = true;
+    onModelChanged(d) {
+      if (!d || !d.model || !CHART_DATA_MODELS.has(d.model)) return;
+      this.store.invalidateAllCache();
+      if (!this._isActive) {
+        this._chartsDirty = true;
+        return;
+      }
+      if (this._wsRefreshTimer) clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = setTimeout(() => {
+        this._wsRefreshTimer = null;
+        if (this._isActive) {
+          this.loadAllChartData(true, { silent: true });
+        } else {
+          this._chartsDirty = true;
+        }
+      }, 550);
+    },
+    async loadAllChartData(forceRefresh = false, { silent = false } = {}) {
+      if (!silent) this.loading = true;
       const dateParams = this.getDynamicDateParams();
       const promises = this.activeCharts.map(async (chart) => {
         try {
@@ -382,7 +456,8 @@ export default {
       });
       await Promise.all(promises);
       this.chartDataMap = { ...this.chartDataMap };
-      this.loading = false;
+      this._lastWsSeq = getWsReconnectSeq();
+      if (!silent) this.loading = false;
     },
     async refreshChart(chartId) {
       const chart = this.activeCharts.find(c => c.id === chartId);

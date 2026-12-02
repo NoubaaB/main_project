@@ -72,7 +72,7 @@
           </div>
           <template v-else>
             <SupplierInvoice
-              v-for="supplier_invoice in supplier_invoices"
+              v-for="supplier_invoice in displayedSupplierInvoices"
               :key="supplier_invoice.id"
               :supplier_invoice_data="supplier_invoice"
             />
@@ -108,6 +108,10 @@
     },
     computed: {
       supplierInvoice: () => useSupplierInvoice(),
+      displayedSupplierInvoices: function () {
+        const storeItems = this.supplierInvoice.getItems || [];
+        return storeItems.length ? storeItems : this.supplier_invoices;
+      },
     },
     methods: {
       get_supplier_invoices: async function () {

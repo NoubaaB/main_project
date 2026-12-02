@@ -29,7 +29,7 @@ class FishFamilyController extends Controller
             'name_es' => 'required|string|max:255|unique:fish_families,name_es',
         ]);
 
-        $family = FishFamily::create($data);
+        $family = $this->withoutObserverBroadcast(['FishFamily'], fn () => FishFamily::create($data));
         $this->broadcastChange('FishFamily', 'created', $family->id, $family->toArray());
         return response()->json(['fish_family' => $family], 201);
     }
@@ -47,7 +47,7 @@ class FishFamilyController extends Controller
             'name_es' => 'required|string|max:255|unique:fish_families,name_es,' . $id,
         ]);
 
-        $family->update($data);
+        $this->withoutObserverBroadcast(['FishFamily'], fn () => $family->update($data));
         $this->broadcastChange('FishFamily', 'updated', $family->id, $family->toArray());
 
         return response()->json(['fish_family' => $family], 200);
@@ -59,7 +59,7 @@ class FishFamilyController extends Controller
     public function destroy($id)
     {
         $family = FishFamily::findOrFail($id);
-        $family->delete();
+        $this->withoutObserverBroadcast(['FishFamily'], fn () => $family->delete());
         $this->broadcastChange('FishFamily', 'deleted', (int)$id);
 
         return response()->json(['message' => 'Fish family deleted'], 200);

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { initSocket, disconnectSocket } from '@/echo.js';
 import mitt from '@/plugins/mitt.js';
+import { extractWsPayload, normalizeYmd, patchUnscopedList } from '@/utils/wsTablePatch.js';
 
 // Import all stores that can be updated via WebSocket
 import { useAuth } from '@/stores/Auth';
@@ -28,6 +29,8 @@ import { useSection } from '@/stores/Section';
 import { useWorkforce } from '@/stores/Workforce';
 import { useTeam } from '@/stores/Team';
 import { useDetailInventoryCategory } from '@/stores/DetailInventoryCategory';
+import { useWarehouseTransferCategory } from '@/stores/WarehouseTransferCategory';
+import { useBankName } from '@/stores/BankName';
 import { useCompanySettings } from '@/stores/CompanySettings';
 import { useFortnightSetting } from '@/stores/FortnightSetting';
 import { useCustomChart } from '@/stores/CustomChart';
@@ -39,6 +42,8 @@ import { useRecordIssues } from '@/stores/RecordIssues';
 import { useSupplierPaymentOrder } from '@/stores/SupplierPaymentOrder';
 import { useSupplierInvoice } from '@/stores/SupplierInvoice';
 import { useClientInvoice } from '@/stores/ClientInvoice';
+import { useSupplierPayment } from '@/stores/SupplierPayment';
+import { useClientPayment } from '@/stores/ClientPayment';
 import { useDueInvoices } from '@/stores/DueInvoices';
 
 export const useOnlineUsers = defineStore('OnlineUsers', {
@@ -58,7 +63,7 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
         otherUsers(state) {
             const auth = useAuth();
             const authId = auth.user?.id;
-            return authId ? state.users.filter(u => u.id !== authId) : state.users;
+            return authId ? state.users.filter(u => Number(u.id) !== Number(authId)) : state.users;
         },
         onlineCount() { return this.otherUsers.length; },
         isConnected: (state) => state._connected,
@@ -84,13 +89,13 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     this.users = users;
                 })
                 .joining((user) => {
-                    if (!this.users.find(u => u.id === user.id)) {
+                    if (!this.users.find(u => Number(u.id) === Number(user.id))) {
                         this.users.push(user);
                     }
                     this.showSnackbar(`${user.name} connected`, 'success');
                 })
                 .leaving((user) => {
-                    this.users = this.users.filter(u => u.id !== user.id);
+                    this.users = this.users.filter(u => Number(u.id) !== Number(user.id));
                     this.showSnackbar(`${user.name} disconnected`, 'warning');
                 })
                 .error((error) => {
@@ -128,10 +133,12 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
          * 3) Emit mitt bus event so DataTable pages (Charge, Sell) re-fetch
          */
         handleModelChange(data) {
+            if (!data) return;
             const auth = useAuth();
-            const isOwnAction = data.actor_id && auth.user && data.actor_id === auth.user.id;
+            const isLocal = Boolean(data._local);
+            const isOwnAction = isLocal || Boolean(data.actor_id && auth.user && Number(data.actor_id) === Number(auth.user.id));
 
-            // Only show snackbar + notification to OTHER users, not the actor
+            // Only show snackbar + notification to OTHER users, never for local optimistic emits or the actor
             if (!isOwnAction) {
                 const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
                 const actionLabel = actionLabels[data.action] || data.action;
@@ -191,22 +198,135 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 }
             }
 
-            // Emit event for DataTable-based pages (Charge, Sell, etc.) to re-fetch
+            // Emit event for DataTable-based pages (Charge, Sell, etc.) to patch surgically
             mitt.emit('model-changed', data);
+        },
+
+        _syncWorkforceAbsenceRow(workforceRecord, action = 'updated') {
+            if (!workforceRecord) return;
+            try {
+                const wmStore = useWorkforceMovement();
+                if (!Array.isArray(wmStore.absences) || wmStore.absences.length === 0) return;
+                const wfId = Number(workforceRecord.id || 0);
+                if (!wfId) return;
+                const idx = wmStore.absences.findIndex(w => Number(w.id) === wfId);
+                if (action === 'deleted') {
+                    if (idx !== -1) wmStore.absences.splice(idx, 1);
+                    return;
+                }
+                if (idx !== -1) {
+                    const prev = wmStore.absences[idx];
+                    const nextStatus = workforceRecord.status === 'left_company'
+                        ? 'left_company'
+                        : (workforceRecord.status || prev.status);
+                    wmStore.absences.splice(idx, 1, {
+                        ...prev,
+                        full_name: workforceRecord.full_name ?? prev.full_name,
+                        matricule: workforceRecord.matricule ?? prev.matricule,
+                        cni: workforceRecord.cni ?? prev.cni,
+                        sex: workforceRecord.sex ?? prev.sex,
+                        nationality: workforceRecord.nationality ?? prev.nationality,
+                        status: nextStatus,
+                        db_status: workforceRecord.status ?? prev.db_status,
+                        departure_date: workforceRecord.departure_date ? normalizeYmd(workforceRecord.departure_date) : prev.departure_date,
+                        departure_reason: workforceRecord.departure_reason ?? prev.departure_reason,
+                        return_date: workforceRecord.return_date ? normalizeYmd(workforceRecord.return_date) : prev.return_date,
+                        previous_team_ids: workforceRecord.previous_team_ids ?? prev.previous_team_ids,
+                        teams: Array.isArray(workforceRecord.teams)
+                            ? workforceRecord.teams
+                            : (nextStatus === 'left_company' ? [] : prev.teams),
+                    });
+                }
+            } catch (e) { /* ignore */ }
+        },
+
+        _syncWorkforceMovementStore(data) {
+            const { action, recordId, recordData, isBulk } = extractWsPayload(data);
+            let wmStore;
+            try { wmStore = useWorkforceMovement(); } catch (e) { return; }
+
+            if (isBulk || (!recordData && action !== 'deleted')) {
+                if (Array.isArray(wmStore.absences) && wmStore.absences.length > 0) {
+                    wmStore.fetchAbsences().catch(() => {});
+                }
+                return;
+            }
+
+            const wfId = Number(recordData?.workforce_id || 0);
+
+            // Patch open movement history dialog if viewing this worker
+            if (wmStore.history?.workforce && (!wfId || Number(wmStore.history.workforce.id) === wfId)) {
+                if (Array.isArray(wmStore.history.movements)) {
+                    patchUnscopedList(wmStore.history.movements, {
+                        action,
+                        record_id: recordId,
+                        record_data: recordData,
+                    });
+                }
+            }
+
+            // Patch cached absences row in memory by workforce_id without full HTTP refetch
+            if (Array.isArray(wmStore.absences) && wmStore.absences.length > 0 && wfId) {
+                const idx = wmStore.absences.findIndex(w => Number(w.id) === wfId);
+                if (idx !== -1 && recordData) {
+                    const prev = wmStore.absences[idx];
+                    const next = {
+                        ...prev,
+                        latest_movement: {
+                            id: recordId || recordData.id,
+                            type: recordData.type,
+                            start_date: normalizeYmd(recordData.start_date) || null,
+                            end_date: normalizeYmd(recordData.end_date) || null,
+                            days_count: recordData.days_count,
+                            reason: recordData.reason,
+                            notes: recordData.notes,
+                            restored_teams: recordData.restored_teams,
+                        },
+                    };
+                    if (recordData.type === 'absence') {
+                        next.latest_motif = recordData.reason || prev.latest_motif;
+                        if (action === 'created') {
+                            next.absence_count = Number(prev.absence_count || 0) + 1;
+                            next.total_absence_days = Number(prev.total_absence_days || 0) + Number(recordData.days_count || 0);
+                        }
+                        if (prev.status !== 'left_company') next.status = 'absent';
+                    } else if (recordData.type === 'departure') {
+                        next.status = 'left_company';
+                        next.departure_date = normalizeYmd(recordData.start_date) || prev.departure_date;
+                        next.departure_reason = recordData.reason || prev.departure_reason;
+                        next.teams = [];
+                        if (Array.isArray(recordData.previous_team_ids)) {
+                            next.previous_team_ids = recordData.previous_team_ids;
+                        }
+                    } else if (recordData.type === 'return') {
+                        next.status = 'active';
+                        next.return_date = normalizeYmd(recordData.start_date) || prev.return_date;
+                    }
+                    wmStore.absences.splice(idx, 1, next);
+                    wmStore.summary = {
+                        total_workforces: wmStore.absences.length,
+                        active_count: wmStore.absences.filter(w => w.status === 'active').length,
+                        absent_count: wmStore.absences.filter(w => w.status === 'absent').length,
+                        left_company_count: wmStore.absences.filter(w => w.status === 'left_company').length,
+                        total_absence_incidents: wmStore.absences.reduce((s, w) => s + Number(w.absence_count || 0), 0),
+                        total_absence_days: wmStore.absences.reduce((s, w) => s + Number(w.total_absence_days || 0), 0),
+                    };
+                }
+            }
         },
 
         /**
          * Reactively update the Pinia store list.
          */
         updateLocalStore(data) {
-            const { model, action, record_id, record_data } = data;
+            const { model, action, recordId, recordData, isBulk } = extractWsPayload(data);
 
             // CompanySetting is a key-value store (record_id may be 0 or null); handle before bulk guard
             if (model === 'CompanySetting') {
                 try {
                     const csStore = useCompanySettings();
-                    if (record_data && typeof record_data === 'object' && Object.keys(record_data).length > 0) {
-                        csStore.setSettings(record_data);
+                    if (recordData && typeof recordData === 'object') {
+                        csStore.setSettings(recordData);
                     } else {
                         csStore.fetchSettings();
                     }
@@ -216,34 +336,57 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 return;
             }
 
-            // If record_id is 0 or missing with empty record_data (AI Assistant bulk operation),
-            // try to do a full store refresh for stores that support fetch()
-            const isAiBulk = !record_id || (record_id === 0 && (!record_data || (typeof record_data === 'object' && Object.keys(record_data).length === 0)));
-            if (isAiBulk) {
+            if (model === 'WorkforceMovement') {
+                this._syncWorkforceMovementStore(data);
+                return;
+            }
+
+            if (model === 'SupplierPayment') {
+                try {
+                    const spStore = useSupplierPayment();
+                    if (typeof spStore.handlePaymentWs === 'function') {
+                        spStore.handlePaymentWs(data, spStore.currentYear);
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update SupplierPayment:', e);
+                }
+                return;
+            }
+
+            if (model === 'ClientPayment') {
+                try {
+                    const cpStore = useClientPayment();
+                    if (typeof cpStore.handlePaymentWs === 'function') {
+                        cpStore.handlePaymentWs(data, cpStore.currentYear);
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update ClientPayment:', e);
+                }
+                return;
+            }
+
+            if (isBulk) {
                 const fetchableStores = {
                     'Corporal': () => useCorporal(),
                     'Section': () => useSection(),
                     'Workforce': () => useWorkforce(),
                     'Team': () => useTeam(),
-                    'WorkforceMovement': () => useWorkforceMovement(),
                     'SupplierPaymentOrder': () => useSupplierPaymentOrder(),
                 };
                 if (fetchableStores[model]) {
                     try {
                         const st = fetchableStores[model]();
-                        if (st.fetch) st.fetch();
-                        if (st.fetchAbsences) st.fetchAbsences();
-                        if (st.fetchOrders) st.fetchOrders();
+                        if (model === 'SupplierPaymentOrder') {
+                            if (st.hasFetched && typeof st.fetchOrders === 'function') {
+                                st.fetchOrders(st.lastFetchParams || {}, { force: true }).catch(() => {});
+                            }
+                        } else if (typeof st.fetch === 'function' && Array.isArray(st.list) && st.list.length > 0) {
+                            st.fetch();
+                        }
                     } catch (e) { /* ignore */ }
                 }
-                // For page-managed models (Charge, DetailCharge, Production, FortnightActivity, etc.)
-                // the mitt.emit in handleModelChange() triggers the listening pages to refetch.
-                // No Pinia-level patch needed — just let the event propagate.
                 return;
             }
-
-            // Stores that need full re-fetch (have relationships loaded via fetch())
-            const fetchOnChange = ['Corporal', 'Section', 'Workforce', 'Team', 'WorkforceMovement'];
 
             // Map model names to their store instances
             const storeMap = {
@@ -266,19 +409,20 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 'DetailProductionCategory': () => useDetailProductionCategory(),
                 'DetailShippingCategory': () => useDetailShippingCategory(),
                 'DetailInventoryCategory': () => useDetailInventoryCategory(),
+                'WarehouseTransferCategory': () => useWarehouseTransferCategory(),
+                'BankName': () => useBankName(),
                 'Formula': () => useFormula(),
                 'Corporal': () => useCorporal(),
                 'Section': () => useSection(),
                 'Workforce': () => useWorkforce(),
                 'Team': () => useTeam(),
-                'WorkforceMovement': () => useWorkforceMovement(),
             };
 
             // FortnightSetting uses a list-based store with CRUD
             if (model === 'FortnightSetting') {
                 try {
                     const fsStore = useFortnightSetting();
-                    fsStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                    fsStore.handleWsUpdate({ action, id: recordId, data: recordData });
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update FortnightSetting:', e);
                 }
@@ -289,7 +433,7 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             if (model === 'CustomChart') {
                 try {
                     const ccStore = useCustomChart();
-                    ccStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                    ccStore.handleWsUpdate({ action, id: recordId, data: recordData });
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update CustomChart:', e);
                 }
@@ -300,7 +444,7 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             if (model === 'StaticCharge') {
                 try {
                     const scStore = useStaticCharge();
-                    scStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                    scStore.handleWsUpdate({ action, id: recordId, data: recordData });
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update StaticCharge:', e);
                 }
@@ -312,28 +456,10 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 try {
                     const poStore = useSupplierPaymentOrder();
                     if (typeof poStore.handleWsUpdate === 'function') {
-                        poStore.handleWsUpdate({ action, id: record_id, data: record_data });
-                    } else {
-                        const patchArray = (arr) => {
-                            if (!Array.isArray(arr)) return arr;
-                            if (action === 'created' && record_data) {
-                                if (!arr.find(item => item.id === record_id)) {
-                                    arr.unshift(record_data);
-                                }
-                                return arr;
-                            }
-                            if (action === 'updated' && record_data) {
-                                const idx = arr.findIndex(item => item.id === record_id);
-                                if (idx !== -1) arr[idx] = { ...arr[idx], ...record_data };
-                                return arr;
-                            }
-                            if (action === 'deleted') {
-                                return arr.filter(item => item.id !== record_id);
-                            }
-                            return arr;
-                        };
-                        if (Array.isArray(poStore.orders)) poStore.orders = patchArray(poStore.orders);
-                        if (Array.isArray(poStore.list)) poStore.list = patchArray(poStore.list);
+                        poStore.handleWsUpdate({ action, record_id: recordId, record_data: recordData });
+                    }
+                    if (recordData && (recordData.invoice_settlement || recordData.invoice_settlements)) {
+                        useSupplierPayment().applyInvoiceSettlement(data);
                     }
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update SupplierPaymentOrder:', e);
@@ -346,29 +472,13 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 try {
                     const siStore = useSupplierInvoice();
                     if (typeof siStore.handleWsUpdate === 'function') {
-                        siStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                        siStore.handleWsUpdate({ action, id: recordId, data: recordData });
                     } else {
-                        const patchInvoices = (arr) => {
-                            if (!Array.isArray(arr)) return arr;
-                            if (action === 'created' && record_data) {
-                                if (!arr.find(item => item.id === record_id)) arr.unshift(record_data);
-                                return arr;
-                            }
-                            if (action === 'updated' && record_data) {
-                                const idx = arr.findIndex(item => item.id === record_id);
-                                if (idx !== -1) arr[idx] = { ...arr[idx], ...record_data };
-                                return arr;
-                            }
-                            if (action === 'deleted') {
-                                return arr.filter(item => item.id !== record_id);
-                            }
-                            return arr;
-                        };
                         if (Array.isArray(siStore.supplier_invoice_fetch_items)) {
-                            siStore.supplier_invoice_fetch_items = patchInvoices(siStore.supplier_invoice_fetch_items);
+                            patchUnscopedList(siStore.supplier_invoice_fetch_items, data);
                         }
                         if (Array.isArray(siStore.list)) {
-                            siStore.list = patchInvoices(siStore.list);
+                            patchUnscopedList(siStore.list, data);
                         }
                     }
                 } catch (e) {
@@ -382,29 +492,13 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 try {
                     const ciStore = useClientInvoice();
                     if (typeof ciStore.handleWsUpdate === 'function') {
-                        ciStore.handleWsUpdate({ action, id: record_id, data: record_data });
+                        ciStore.handleWsUpdate({ action, id: recordId, data: recordData });
                     } else {
-                        const patchInvoices = (arr) => {
-                            if (!Array.isArray(arr)) return arr;
-                            if (action === 'created' && record_data) {
-                                if (!arr.find(item => item.id === record_id)) arr.unshift(record_data);
-                                return arr;
-                            }
-                            if (action === 'updated' && record_data) {
-                                const idx = arr.findIndex(item => item.id === record_id);
-                                if (idx !== -1) arr[idx] = { ...arr[idx], ...record_data };
-                                return arr;
-                            }
-                            if (action === 'deleted') {
-                                return arr.filter(item => item.id !== record_id);
-                            }
-                            return arr;
-                        };
                         if (Array.isArray(ciStore.client_invoice_fetch_items)) {
-                            ciStore.client_invoice_fetch_items = patchInvoices(ciStore.client_invoice_fetch_items);
+                            patchUnscopedList(ciStore.client_invoice_fetch_items, data);
                         }
                         if (Array.isArray(ciStore.list)) {
-                            ciStore.list = patchInvoices(ciStore.list);
+                            patchUnscopedList(ciStore.list, data);
                         }
                     }
                 } catch (e) {
@@ -419,35 +513,25 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             let store;
             try { store = factory(); } catch (e) { return; }
 
-            // For stores with relationships, do a full re-fetch
-            if (fetchOnChange.includes(model)) {
-                if (typeof store.fetch === 'function') {
+            if (!Array.isArray(store.list)) return;
+
+            // Missing record_data on created/updated for relationship-backed workforce stores -> single fallback fetch
+            if (!recordData && action !== 'deleted') {
+                if (['Corporal', 'Section', 'Workforce', 'Team'].includes(model) && typeof store.fetch === 'function' && store.list.length > 0) {
                     try { store.fetch(); } catch (e) { /* ignore */ }
-                }
-                if (typeof store.fetchAbsences === 'function') {
-                    try { store.fetchAbsences(); } catch (e) { /* ignore */ }
-                }
-                // If workforce changed, also refresh workforce movement absences
-                if (model === 'Workforce') {
-                    try { useWorkforceMovement().fetchAbsences(); } catch (e) { /* ignore */ }
                 }
                 return;
             }
 
-            if (!record_data || !Array.isArray(store.list)) return;
-
             try {
-                if (action === 'created') {
-                    if (!store.list.find(item => item.id === record_id)) {
-                        store.list.push(record_data);
-                    }
-                } else if (action === 'updated') {
-                    const idx = store.list.findIndex(item => item.id === record_id);
-                    if (idx !== -1) {
-                        store.list[idx] = { ...store.list[idx], ...record_data };
-                    }
-                } else if (action === 'deleted') {
-                    store.list = store.list.filter(item => item.id !== record_id);
+                const res = patchUnscopedList(store.list, {
+                    action,
+                    record_id: recordId,
+                    record_data: recordData,
+                });
+
+                if (model === 'Workforce' && res.changed) {
+                    this._syncWorkforceAbsenceRow(action === 'deleted' ? { id: recordId } : recordData, action);
                 }
             } catch (e) {
                 console.warn('[WebSocket] Failed to update local store:', e);

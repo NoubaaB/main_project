@@ -39,7 +39,7 @@ export const useFortnightActivity = defineStore("fortnight_activity", {
                     year: year ? parseInt(year, 10) : null,
                     month: month ? parseInt(month, 10) : null,
                     workforce_ids: ids && ids.length ? ids.map(id => parseInt(id, 10)) : null,
-                    fortnight_period: fortnightPeriod ? parseInt(fortnightPeriod, 10) : null,
+                    fortnight_period: fortnightPeriod ? String(fortnightPeriod) : null,
                 });
                 if (data && Array.isArray(data)) {
                     this.activities = data;
@@ -96,7 +96,7 @@ export const useFortnightActivity = defineStore("fortnight_activity", {
                     section_id: data.section_id ? parseInt(data.section_id, 10) : null,
                     corporal_id: data.corporal_id ? parseInt(data.corporal_id, 10) : null,
                     is_fixed_price: Boolean(data.is_fixed_price),
-                    fortnight_period: data.fortnight_period ? parseInt(data.fortnight_period, 10) : null,
+                    fortnight_period: data.fortnight_period ? String(data.fortnight_period) : null,
                 });
                 if (act) {
                     this.activities.push(act);
@@ -122,7 +122,7 @@ export const useFortnightActivity = defineStore("fortnight_activity", {
                     section_id: data.section_id ? parseInt(data.section_id, 10) : null,
                     corporal_id: data.corporal_id ? parseInt(data.corporal_id, 10) : null,
                     is_fixed_price: data.is_fixed_price !== undefined ? Boolean(data.is_fixed_price) : null,
-                    fortnight_period: data.fortnight_period ? parseInt(data.fortnight_period, 10) : null,
+                    fortnight_period: data.fortnight_period ? String(data.fortnight_period) : null,
                 });
                 if (act) {
                     const idx = this.activities.findIndex(a => a.id === id);

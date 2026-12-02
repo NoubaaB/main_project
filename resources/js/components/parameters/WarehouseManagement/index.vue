@@ -711,12 +711,16 @@ import { useWarehouse } from '@/stores/Warehouse';
 import { useClient } from '@/stores/Client';
 import { useSupplier } from '@/stores/Supplier';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'WarehouseManagement',
   components: { SegmentedPillToggle },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       activeTab: 'warehouses',
       warehouses: [],
       loadingWarehouses: false,
@@ -882,11 +886,18 @@ export default {
     },
   },
   mounted() {
-    this.fetchWarehouses();
-    this.fetchCategories();
-    if (!this.clientStore.list.length) this.clientStore.fetchClients();
-    if (!this.supplierStore.list.length) this.supplierStore.fetchSuppliers();
+    this._isActive = true;
+    this.loadInitialData();
     mitt.on('model-changed', this._onModelChanged);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.loadInitialData(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this._onModelChanged);
@@ -894,21 +905,68 @@ export default {
   },
   methods: {
     formatNum(v) { return this.main.formatDisplayNumber(v); },
+    async loadInitialData(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
+      await Promise.all([
+        this.fetchWarehouses(),
+        this.fetchCategories(),
+        (!this.clientStore.list.length || force) ? this.clientStore.fetchClients() : Promise.resolve(),
+        (!this.supplierStore.list.length || force) ? this.supplierStore.fetchSuppliers() : Promise.resolve(),
+      ]);
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    },
     _onModelChanged(data) {
-      if (['Warehouse', 'WarehouseCategory', 'SejourRate'].includes(data.model)) {
-        this.fetchWarehouses();
-        if (data.model === 'WarehouseCategory') this.fetchCategories();
-        if (data.model === 'SejourRate' && this.selectedSejourWarehouse) this.fetchSejourRates();
-        if (data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id)) {
-          this.showSnackbar(
-            true,
-            this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }),
-            data.record_data?.name || this.$t('warehouse')
-          );
+      if (!data) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const isRemote = !isLocal && this._isActive && data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id);
+      if (model === 'Warehouse') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchWarehouses();
+        } else {
+          this._lastWsSeq = getWsReconnectSeq();
+          patchUnscopedList(this.warehouses, { action, record_id: recordId, record_data: recordData });
         }
+        if (isRemote) {
+          this.showSnackbar(true, this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), recordData?.name || this.$t('warehouse'));
+        }
+        return;
       }
-      if (data.model === 'Client') this.clientStore.fetchClients();
-      if (data.model === 'Supplier') this.supplierStore.fetchSuppliers();
+      if (model === 'WarehouseCategory') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchCategories();
+        } else {
+          this._lastWsSeq = getWsReconnectSeq();
+          patchUnscopedList(this.categories, { action, record_id: recordId, record_data: recordData });
+          if (action === 'updated' && recordData) {
+            this.warehouses.forEach((w, idx) => {
+              if (Number(w.warehouse_category_id) === Number(recordId)) {
+                this.warehouses.splice(idx, 1, { ...w, category: recordData });
+              }
+            });
+          }
+        }
+        if (isRemote) {
+          this.showSnackbar(true, this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), recordData?.name || this.$t('category'));
+        }
+        return;
+      }
+      if (model === 'SejourRate') {
+        if (this.selectedSejourWarehouse) {
+          if (isBulk || (action !== 'deleted' && !recordData)) {
+            this.fetchSejourRates();
+          } else if (action === 'deleted' || Number(recordData?.warehouse_id) === Number(this.selectedSejourWarehouse)) {
+            patchUnscopedList(this.sejourRates, { action, record_id: recordId, record_data: recordData });
+          }
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        if (isRemote) {
+          this.showSnackbar(true, this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), this.$t('sejour_rates'));
+        }
+        return;
+      }
+      if (model === 'Client' && isBulk) this.clientStore.fetchClients();
+      if (model === 'Supplier' && isBulk) this.supplierStore.fetchSuppliers();
     },
     clearWarehouseFilters() {
       this.stockRegimeFilter = 'all';
@@ -1021,13 +1079,22 @@ export default {
       try {
         if (this.editingWarehouse) {
           const updated = await this.warehouseStore.updateWarehouse(this.editingWarehouse.id, payload);
+          if (updated && updated.id) {
+            const wsPayload = { action: 'updated', record_id: Number(updated.id), record_data: updated };
+            if (this.warehouses !== this.warehouseStore.list) patchUnscopedList(this.warehouses, wsPayload);
+            mitt.emit('model-changed', { model: 'Warehouse', ...wsPayload, _local: true });
+          }
           this.showSnackbar(true, this.$t('warehouse_updated'), this.buildWarehouseDetail(updated || payload));
         } else {
           const created = await this.warehouseStore.createWarehouse(payload);
+          if (created && created.id) {
+            const wsPayload = { action: 'created', record_id: Number(created.id), record_data: created };
+            if (this.warehouses !== this.warehouseStore.list) patchUnscopedList(this.warehouses, wsPayload);
+            mitt.emit('model-changed', { model: 'Warehouse', ...wsPayload, _local: true });
+          }
           this.showSnackbar(true, this.$t('warehouse_created'), this.buildWarehouseDetail(created || payload));
         }
         this.warehouseDialog = false;
-        this.fetchWarehouses();
       } catch (e) {
         console.error(e);
         this.showSnackbar(false, this.$t('error_occurred'), e.response?.data?.message || '');
@@ -1059,16 +1126,30 @@ export default {
       if (this.categoryNameError) return;
       this.saving = true;
       try {
-        if (this.editingCategory) {
-          await axios.put(`/api/warehouse-categories/${this.editingCategory.id}`, this.categoryForm);
-          this.showSnackbar(true, this.$t('category_updated'), this.categoryForm.name);
+        const wasEditCat = Boolean(this.editingCategory);
+        const res = wasEditCat
+          ? await axios.put(`/api/warehouse-categories/${this.editingCategory.id}`, this.categoryForm)
+          : await axios.post('/api/warehouse-categories', this.categoryForm);
+        const saved = res.data?.warehouse_category || res.data?.category || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const wsPayload = { action: wasEditCat ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.categories, wsPayload);
+          if (this.warehouseStore.categories !== this.categories && Array.isArray(this.warehouseStore.categories)) {
+            patchUnscopedList(this.warehouseStore.categories, wsPayload);
+          }
+          if (wasEditCat) {
+            this.warehouses.forEach((w, idx) => {
+              if (Number(w.warehouse_category_id) === Number(saved.id)) {
+                this.warehouses.splice(idx, 1, { ...w, category: saved });
+              }
+            });
+          }
+          mitt.emit('model-changed', { model: 'WarehouseCategory', ...wsPayload, _local: true });
         } else {
-          await axios.post('/api/warehouse-categories', this.categoryForm);
-          this.showSnackbar(true, this.$t('category_created'), this.categoryForm.name);
+          this.fetchCategories();
         }
+        this.showSnackbar(true, this.$t(wasEditCat ? 'category_updated' : 'category_created'), this.categoryForm.name);
         this.categoryDialog = false;
-        this.fetchCategories();
-        this.fetchWarehouses();
       } catch (e) {
         console.error(e);
         this.showSnackbar(false, this.$t('error_occurred'), e.response?.data?.message || '');
@@ -1140,16 +1221,20 @@ export default {
         };
         const whName = this.warehouses.find(w => Number(w.id) === Number(this.selectedSejourWarehouse))?.name || '';
         const detail = [whName, payload.start_date, payload.end_date || this.$t('ongoing')].filter(Boolean).join(' • ');
-        if (this.editingRate) {
-          await axios.put(`/api/warehouses/sejour-rates/${this.editingRate.id}`, payload);
-          this.showSnackbar(true, this.$t('rate_updated'), detail);
+        const wasEditRate = Boolean(this.editingRate);
+        const res = wasEditRate
+          ? await axios.put(`/api/warehouses/sejour-rates/${this.editingRate.id}`, payload)
+          : await axios.post(`/api/warehouses/${this.selectedSejourWarehouse}/sejour-rates`, payload);
+        const savedRate = res.data?.rate || res.data?.sejour_rate || res.data?.data;
+        if (savedRate && savedRate.id) {
+          const wsPayload = { action: wasEditRate ? 'updated' : 'created', record_id: Number(savedRate.id), record_data: savedRate };
+          patchUnscopedList(this.sejourRates, wsPayload);
+          mitt.emit('model-changed', { model: 'SejourRate', ...wsPayload, _local: true });
         } else {
-          await axios.post(`/api/warehouses/${this.selectedSejourWarehouse}/sejour-rates`, payload);
-          this.showSnackbar(true, this.$t('rate_created'), detail);
+          this.fetchSejourRates();
         }
+        this.showSnackbar(true, this.$t(wasEditRate ? 'rate_updated' : 'rate_created'), detail);
         this.cancelEditRate();
-        this.fetchSejourRates();
-        this.fetchWarehouses();
       } catch (e) {
         if (e.response && e.response.status === 422 && e.response.data?.error === 'date_overlap') {
           this.overlapError = true;
@@ -1171,16 +1256,24 @@ export default {
       try {
         if (this.deleteEntityType === 'warehouse') {
           await this.warehouseStore.deleteWarehouse(item.id);
-          this.fetchWarehouses();
+          const wsPayload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+          if (this.warehouses !== this.warehouseStore.list) patchUnscopedList(this.warehouses, wsPayload);
+          mitt.emit('model-changed', { model: 'Warehouse', ...wsPayload, _local: true });
           this.showSnackbar(true, this.$t('warehouse_deleted'), item.name || '');
         } else if (this.deleteEntityType === 'category') {
           await axios.delete(`/api/warehouse-categories/${item.id}`);
-          this.fetchCategories();
+          const wsPayload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+          patchUnscopedList(this.categories, wsPayload);
+          if (this.warehouseStore.categories !== this.categories && Array.isArray(this.warehouseStore.categories)) {
+            patchUnscopedList(this.warehouseStore.categories, wsPayload);
+          }
+          mitt.emit('model-changed', { model: 'WarehouseCategory', ...wsPayload, _local: true });
           this.showSnackbar(true, this.$t('category_deleted'), item.name || '');
         } else if (this.deleteEntityType === 'rate') {
           await axios.delete(`/api/warehouses/sejour-rates/${item.id}`);
-          this.fetchSejourRates();
-          this.fetchWarehouses();
+          const wsPayload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+          patchUnscopedList(this.sejourRates, wsPayload);
+          mitt.emit('model-changed', { model: 'SejourRate', ...wsPayload, _local: true });
           this.showSnackbar(true, this.$t('rate_deleted'), item.start_date || '');
         }
       } catch (e) {

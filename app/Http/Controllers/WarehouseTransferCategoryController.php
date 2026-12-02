@@ -31,7 +31,7 @@ class WarehouseTransferCategoryController extends Controller
             'allow_trucks' => 'boolean',
         ]);
 
-        $item = WarehouseTransferCategory::create($data);
+        $item = $this->withoutObserverBroadcast(['WarehouseTransferCategory'], fn () => WarehouseTransferCategory::create($data));
         $this->broadcastChange('WarehouseTransferCategory', 'created', $item->id, $item->toArray());
         return response()->json(['warehouse_transfer_category' => $item], 201);
     }
@@ -53,7 +53,7 @@ class WarehouseTransferCategoryController extends Controller
             'allow_trucks' => 'boolean',
         ]);
 
-        $item->update($data);
+        $this->withoutObserverBroadcast(['WarehouseTransferCategory'], fn () => $item->update($data));
         $this->broadcastChange('WarehouseTransferCategory', 'updated', $item->id, $item->toArray());
         return response()->json(['warehouse_transfer_category' => $item]);
     }
@@ -61,7 +61,7 @@ class WarehouseTransferCategoryController extends Controller
     public function destroy($id)
     {
         $item = WarehouseTransferCategory::findOrFail($id);
-        $item->delete();
+        $this->withoutObserverBroadcast(['WarehouseTransferCategory'], fn () => $item->delete());
         $this->broadcastChange('WarehouseTransferCategory', 'deleted', $id);
         return response()->json(['message' => 'Deleted']);
     }

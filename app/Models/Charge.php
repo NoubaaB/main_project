@@ -15,6 +15,9 @@ class Charge extends Model
     protected $fillable = [
         'date',
         'total_price',
+        'tva_rate',
+        'tva_amount',
+        'total_ttc',
         'total_weight',
         'total_weight_invoice',
         'charge_category_id',
@@ -32,6 +35,9 @@ class Charge extends Model
     protected $casts = [
         'date' => 'date',
         'total_price' => 'decimal:2',
+        'tva_rate' => 'decimal:2',
+        'tva_amount' => 'decimal:2',
+        'total_ttc' => 'decimal:2',
         'total_weight' => 'decimal:2',
         'total_weight_invoice' => 'decimal:2',
         'reception_tracking_number' => 'array',

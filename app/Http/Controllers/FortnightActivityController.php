@@ -98,7 +98,9 @@ class FortnightActivityController extends Controller
             ], 422);
         }
 
-        $activity = FortnightActivity::create($data);
+        $activity = $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($data) {
+            return FortnightActivity::create($data);
+        });
         $activity->load(['section', 'corporal', 'workforce']);
         $this->broadcastChange('FortnightActivity', 'created', $activity->id, $activity->toArray());
 
@@ -116,6 +118,7 @@ class FortnightActivityController extends Controller
 
         $data = $request->validate([
             'date' => 'sometimes|date',
+            'fortnight_period' => 'nullable|in:Q1,Q2',
             'section_id' => 'nullable|exists:sections,id',
             'corporal_id' => 'nullable|exists:corporals,id',
             'price' => 'sometimes|numeric|min:0',
@@ -148,6 +151,11 @@ class FortnightActivityController extends Controller
         $dateToCheck = $data['date'] ?? $activity->date;
         $day = (int) date('d', strtotime($dateToCheck));
         $period = $day <= 15 ? 'Q1' : 'Q2';
+        if (empty($data['fortnight_period']) && array_key_exists('date', $data)) {
+            $data['fortnight_period'] = $period;
+        } elseif (array_key_exists('fortnight_period', $data) && $data['fortnight_period'] === null) {
+            $data['fortnight_period'] = $period;
+        }
 
         $isPaid = WorkforceFortnightPayment::where('workforce_id', $activity->workforce_id)
             ->where('year', date('Y', strtotime($dateToCheck)))
@@ -161,9 +169,12 @@ class FortnightActivityController extends Controller
             ], 422);
         }
 
-        $activity->update($data);
+        $oldData = $activity->toArray();
+        $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($activity, $data) {
+            $activity->update($data);
+        });
         $activity = $activity->fresh()->load(['section', 'corporal', 'workforce']);
-        $this->broadcastChange('FortnightActivity', 'updated', $activity->id, $activity->toArray());
+        $this->broadcastChange('FortnightActivity', 'updated', $activity->id, $activity->toArray(), $oldData);
 
         return response()->json([
             'activity' => $activity
@@ -193,7 +204,9 @@ class FortnightActivityController extends Controller
         }
 
         $activityId = $activity->id;
-        $activity->delete();
+        $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($activity) {
+            $activity->delete();
+        });
         $this->broadcastChange('FortnightActivity', 'deleted', $activityId);
 
         return response()->json(['message' => 'Activity deleted successfully'], 200);
@@ -323,7 +336,9 @@ class FortnightActivityController extends Controller
             }
         }
 
-        $deleted = $query->delete();
+        $deleted = $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($query) {
+            return $query->delete();
+        });
 
         $this->broadcastChange('FortnightActivity', 'deleted', 0);
 
@@ -491,7 +506,8 @@ class FortnightActivityController extends Controller
                         'is_migrant' => $act->workforce ? (bool) $act->workforce->is_migrant : false,
                         'salary_statement' => $act->workforce ? (bool) $act->workforce->salary_statement : false,
                         'cnss_id' => $act->workforce ? $act->workforce->cnss_id : '',
-                        'cin' => $act->workforce ? $act->workforce->cin : '',
+                        'cin' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
+                        'cni' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
                         'fixed_daily_pay' => $act->workforce ? (bool) $act->workforce->fixed_daily_pay : false,
                         'daily_price' => $act->workforce ? $act->workforce->daily_price : null,
                         'q1_count' => 0,
@@ -553,7 +569,8 @@ class FortnightActivityController extends Controller
                         'id' => $wid,
                         'name' => $act->workforce ? $act->workforce->full_name : 'Unknown',
                         'matricule' => $act->workforce ? $act->workforce->matricule : '',
-                        'cin' => $act->workforce ? $act->workforce->cin : '',
+                        'cin' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
+                        'cni' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
                         'cnss_id' => $act->workforce ? $act->workforce->cnss_id : '',
                         'nationality' => $act->workforce ? $act->workforce->nationality : '',
                         'sex' => $act->workforce ? $act->workforce->sex : '',
@@ -608,7 +625,8 @@ class FortnightActivityController extends Controller
                         'id' => $wid,
                         'name' => $act->workforce ? $act->workforce->full_name : 'Unknown',
                         'matricule' => $act->workforce ? $act->workforce->matricule : '',
-                        'cin' => $act->workforce ? $act->workforce->cin : '',
+                        'cin' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
+                        'cni' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
                         'cnss_id' => $act->workforce ? $act->workforce->cnss_id : '',
                         'nationality' => $act->workforce ? $act->workforce->nationality : '',
                         'sex' => $act->workforce ? $act->workforce->sex : '',
@@ -855,7 +873,8 @@ class FortnightActivityController extends Controller
                     'id' => $act->workforce_id,
                     'name' => $act->workforce ? $act->workforce->full_name : 'Unknown',
                     'matricule' => $act->workforce ? $act->workforce->matricule : '',
-                    'cin' => $act->workforce ? $act->workforce->cin : '',
+                    'cin' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
+                    'cni' => $act->workforce ? ($act->workforce->cni ?? $act->workforce->cin ?? '') : '',
                     'section' => $act->section ? $act->section->name : '-',
                     'corporal' => $act->corporal ? $act->corporal->full_name : '-',
                     'total' => 0,

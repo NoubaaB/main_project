@@ -33,13 +33,16 @@ class WarehouseBalance extends Model
             \App\Models\WarehouseStockReset::applyResetToBalance($balance);
         });
         static::updated($recalc);
+        static::saved(fn () => \App\Services\WarehouseCacheService::bumpVersion());
         static::deleted(function (WarehouseBalance $balance) {
             // After delete, warehouse relation may still be loaded
             $warehouse = Warehouse::find($balance->warehouse_id);
             if ($warehouse) {
                 $warehouse->recalculateTotalWeight();
             }
+            \App\Services\WarehouseCacheService::bumpVersion();
         });
+        static::restored(fn () => \App\Services\WarehouseCacheService::bumpVersion());
     }
 
     protected $fillable = [
@@ -126,7 +129,7 @@ class WarehouseBalance extends Model
         $totalOutWeight = (float) $this->operations()->sum('weight');
         $this->remaining_weight = max(0, (float) $this->total_weight - $totalOutWeight);
 
-        if ($this->stockable_type === 'PackageType' || (float) $this->package_count > 0) {
+        if ($this->isPackageType() || ((float) $this->total_weight <= 0 && (float) $this->package_count > 0)) {
             $totalOutPackages = (float) $this->operations()->sum('package_count');
             $remainingPackages = max(0, (float) $this->package_count - $totalOutPackages);
             $this->is_finished = ($remainingPackages <= 0);
@@ -135,18 +138,38 @@ class WarehouseBalance extends Model
         }
 
         $this->save();
+        \App\Services\WarehouseCacheService::bumpVersion();
+    }
+
+    public function isPackageType(): bool
+    {
+        return $this->clean_stockable_type === 'PackageType';
     }
 
     /**
-     * Get WAP strictly from parameters/fish-management WAP Configuration.
-     * Does NOT take WAP from record source.
+     * Get WAP from parameters/fish-management WAP Configuration for FishType,
+     * or fall back to historical unit_price / total_price for GuanoType & PackageType.
      */
     public function getWapAttribute(): float
     {
-        if ($this->stockable_type && str_contains($this->stockable_type, 'FishType')) {
+        $cleanType = $this->clean_stockable_type;
+        if ($cleanType === 'FishType') {
             $wapConfig = FishTypeWap::getWapForFishType($this->stockable_id, $this->warehouse_id, $this->date ?? now());
             if ($wapConfig !== null) {
                 return (float) $wapConfig;
+            }
+            return 0.0;
+        }
+
+        if (in_array($cleanType, ['GuanoType', 'PackageType'], true)) {
+            $unitPrice = (float) ($this->unit_price ?? 0);
+            if ($unitPrice > 0) {
+                return round($unitPrice, 2);
+            }
+            $totalPrice = (float) ($this->total_price ?? 0);
+            $denom = (float) $this->total_weight > 0 ? (float) $this->total_weight : (float) $this->package_count;
+            if ($totalPrice > 0 && $denom > 0) {
+                return round($totalPrice / $denom, 2);
             }
         }
 
@@ -154,14 +177,47 @@ class WarehouseBalance extends Model
     }
 
     /**
-     * Get effective total price based strictly on WAP Configuration.
+     * Get effective total price: WAP Configuration for FishType,
+     * or historical valuation fallback for GuanoType & PackageType.
      */
     public function getEffectiveTotalPriceAttribute(): float
     {
-        $wap = $this->wap;
-        if ($wap > 0 && (float) $this->remaining_weight > 0) {
-            return round($wap * (float) $this->remaining_weight, 2);
+        $cleanType = $this->clean_stockable_type;
+        if ($cleanType === 'FishType') {
+            $wap = $this->wap;
+            if ($wap > 0 && (float) $this->remaining_weight > 0) {
+                return round($wap * (float) $this->remaining_weight, 2);
+            }
+            return 0.0;
         }
+
+        if (in_array($cleanType, ['GuanoType', 'PackageType'], true)) {
+            $remainingUnits = (float) $this->remaining_weight;
+            $initialUnits = (float) $this->total_weight;
+
+            if ($cleanType === 'PackageType' && $remainingUnits <= 0 && (float) $this->package_count > 0) {
+                $outPackages = $this->relationLoaded('operations')
+                    ? (float) $this->operations->sum('package_count')
+                    : (float) $this->operations()->sum('package_count');
+                $remainingUnits = max(0.0, (float) $this->package_count - $outPackages);
+                $initialUnits = (float) $this->package_count;
+            }
+
+            if ($remainingUnits <= 0) {
+                return 0.0;
+            }
+
+            $unitPrice = (float) ($this->unit_price ?? 0);
+            if ($unitPrice > 0) {
+                return round($unitPrice * $remainingUnits, 2);
+            }
+
+            $totalPrice = (float) ($this->total_price ?? 0);
+            if ($totalPrice > 0 && $initialUnits > 0) {
+                return round(($totalPrice / $initialUnits) * $remainingUnits, 2);
+            }
+        }
+
         return 0.0;
     }
 

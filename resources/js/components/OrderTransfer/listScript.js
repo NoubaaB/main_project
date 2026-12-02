@@ -8,6 +8,15 @@ import { numberToFrenchWords } from '@/utils/numberToFrenchWords';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  normalizeYmd,
+  isDateInRange,
+  extractWsPayload,
+  patchDateScopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'OrderTransferList',
@@ -17,6 +26,9 @@ export default {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       transfers: [],
       loading: false,
       dateRange: [sm, n],
@@ -169,12 +181,21 @@ export default {
     printCfg() { return { id: 'ot-print-area', popTitle: 'Order Transfer' }; },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-    this.fetchTransfers();
+    this.fetchTransfers(true);
     this.fetchCompanySettings();
     mitt.on('model-changed', this._onMC);
   },
-  activated() { this.fetchTransfers(); },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchTransfers(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() {
     mitt.off('model-changed', this._onMC);
     clearInterval(this.snackbarTimer);
@@ -183,13 +204,52 @@ export default {
     numberToFrenchWords,
     formatNum(v) { return this.main.formatDisplayNumber(v); },
     currencySymbol(c) { return c === 'EUR' ? '€' : c === 'USD' ? '$' : 'DH'; },
-    _onMC(d) {
-      if (d.model === 'OrderTransfer') {
-        if (d.action === 'created' || d.action === 'updated') {
-          this.fetchTransfers();
-        } else if (d.action === 'deleted') {
-          this.transfers = this.transfers.filter(t => t.id !== d.record_id);
-        }
+    async _onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      if (model !== 'OrderTransfer') return;
+
+      const res = patchDateScopedList(this.transfers, d, {
+        dateRange: this.dateRange,
+        mapFn: t => this.mapTransfer(t),
+      });
+
+      let latestRecord = res.record || recordData || null;
+      if (res.needsFullRefresh) {
+        await this.fetchTransfers(true);
+      } else if (res.needsSingleFetchId) {
+        try {
+          const fetched = await fetchSingleRecordCoalesced(`/api/order-transfers/${res.needsSingleFetchId}`);
+          const ot = fetched?.order_transfer;
+          if (ot && ot.id) {
+            latestRecord = ot;
+            const idx = this.transfers.findIndex(x => Number(x.id) === Number(ot.id));
+            if (isDateInRange(ot.date, this.dateRange)) {
+              const mapped = this.mapTransfer(ot);
+              if (idx !== -1) this.transfers.splice(idx, 1, mapped);
+              else this.transfers.unshift(mapped);
+            } else if (idx !== -1) {
+              this.transfers.splice(idx, 1);
+            }
+          }
+        } catch (e) { /* keep wire row */ }
+      }
+
+      this._lastWsSeq = getWsReconnectSeq();
+      if (!isLocal && this._isActive && (res.changed || res.needsSingleFetchId)) {
+        const benNames = (latestRecord?.beneficiary_names || []).map(b => b.name).join(', ');
+        const title = action === 'deleted'
+          ? this.$t('order_transfer_deleted')
+          : action === 'created'
+            ? this.$t('order_transfer_created')
+            : this.$t('order_transfer_updated');
+        this.showSnackbar(
+          false,
+          title,
+          latestRecord?.transfer_number || `#${recordId}`,
+          latestRecord?.amount ? `${this.formatNum(latestRecord.amount)} ${latestRecord.currency || 'MAD'}` : '',
+          benNames
+        );
       }
     },
     mapTransfer(t) {
@@ -204,7 +264,7 @@ export default {
       const range = getDatePresetRange(preset);
       if (range && range.length === 2) {
         this.dateRange = [range[0], range[1]];
-        this.fetchTransfers();
+        this.fetchTransfers(true);
       }
     },
     onDateRangeChange(val) {
@@ -212,12 +272,15 @@ export default {
         this.dateRange = [val.start, val.end];
       }
       this.datePreset = detectMatchingPreset(this.dateRange[0], this.dateRange[1]);
-      this.fetchTransfers();
+      this.fetchTransfers(true);
     },
     onColFilterChange() {
       this.resetTableScroll?.();
     },
-    async fetchTransfers() {
+    async fetchTransfers(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) {
+        return;
+      }
       this.loading = true;
       try {
         const ds = this.fmtDate(this.dateRange[0]), de = this.fmtDate(this.dateRange[1] || this.dateRange[0]);
@@ -230,6 +293,8 @@ export default {
           items = r.data.order_transfers || [];
         }
         this.transfers = (items || []).map(t => this.mapTransfer(t));
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
       this.loading = false;
     },
@@ -237,9 +302,7 @@ export default {
       try { const r = await axios.get('/api/company-settings'); this.companySettings = r.data.settings || {}; } catch (e) { console.error(e); }
     },
     fmtDate(d) {
-      if (!d) return '';
-      if (typeof d === 'string') return d;
-      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+      return normalizeYmd(d);
     },
     formatDateFrench(dateStr) {
       const months = ['', 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -335,12 +398,21 @@ export default {
     async execDelete() {
       this.deleting = true;
       try {
-        const ids = this.deleteBulk ? this.selectedIds : [this.deleteId];
+        const ids = (this.deleteBulk ? [...this.selectedIds] : [this.deleteId]).map(Number).filter(Boolean);
         await axios.delete('/api/order-transfers', { data: { ids } });
-        this.showSnackbar(false, this.$t('order_transfer_deleted'), '', '', '');
+        const idSet = new Set(ids);
+        this.transfers = this.transfers.filter(t => !idSet.has(Number(t.id)));
+        this.showSnackbar(false, this.$t('order_transfer_deleted'), `${ids.length} ${this.$t('records')}`, '', '');
         this.selectedIds = [];
         this.deleteDialog = false;
-        this.fetchTransfers();
+        ids.forEach(id => {
+          mitt.emit('model-changed', {
+            model: 'OrderTransfer',
+            action: 'deleted',
+            record_id: id,
+            _local: true,
+          });
+        });
       } catch (e) { console.error(e); }
       this.deleting = false;
     },

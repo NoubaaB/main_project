@@ -145,7 +145,7 @@
             style="min-width: 200px; max-width: 280px;"
           ></v-text-field>
 
-          <v-btn variant="tonal" color="#6D4C41" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInventories" :loading="loading">{{ $t('refresh') }}</v-btn>
+          <v-btn variant="tonal" color="#6D4C41" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInventories(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
 
           <v-btn
             v-if="Object.values(colFilters).some(f=>f&&f.length)"

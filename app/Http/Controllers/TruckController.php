@@ -34,7 +34,7 @@ class TruckController extends Controller
         $data = $request->validate([
             "registration_plate"=>"required|string|max:13|min:5"
         ]);
-        $truck = Truck::create($data);
+        $truck = $this->withoutObserverBroadcast(['Truck'], fn () => Truck::create($data));
         $this->broadcastChange('Truck', 'created', $truck->id, $truck->toArray());
         return response()->json(["truck"=>$truck],200);
     }

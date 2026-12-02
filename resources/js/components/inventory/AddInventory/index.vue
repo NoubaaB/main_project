@@ -52,10 +52,10 @@
     <v-divider class="mx-4 mt-3" color="#6D4C41"></v-divider>
 
     <!-- TAB: List Inventory -->
-    <ListInventory v-if="activeTab === 0" ref="listInventoryRef" @edit-inventory="onEditInventory" />
+    <ListInventory v-show="activeTab === 0" ref="listInventoryRef" @edit-inventory="onEditInventory" />
 
     <!-- TAB: Add / Edit Inventory -->
-    <v-card-text v-else-if="activeTab === 1 || activeTab === 2" class="pa-0">
+    <v-card-text v-if="activeTab === 1 || activeTab === 2" class="pa-0">
       <v-row class="ma-0">
         <!-- LEFT: Inventory Info -->
         <v-col cols="12" md="5" class="pa-4">
@@ -253,6 +253,7 @@ import ListInventory from './ListInventory.vue';
 import InitWarehouseStock from './InitWarehouseStock.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import mitt from '@/plugins/mitt';
+import { hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'AddInventory',
@@ -326,10 +327,17 @@ export default {
     if (!this.inventoryStore.inventory) this.inventoryStore.add_inventory();
     this.syncTabFromRoute();
   },
+  activated() {
+    this.syncTabFromRoute();
+  },
   watch: {
     'inventoryStore.inventory': { handler() { this.inventoryStore._persistDraft(); }, deep: true },
     '$route.name': {
       handler() { this.syncTabFromRoute(); },
+      immediate: false,
+    },
+    '$route.params.id': {
+      handler() { if (this.$route.name === 'edit_inventory') this.syncTabFromRoute(); },
       immediate: false,
     },
   },
@@ -425,7 +433,14 @@ export default {
       const name = this.$route.name;
       if (name === 'list_inventory') {
         this.activeTab = 0;
-        this.$nextTick(() => { this.$refs.listInventoryRef?.fetchInventories?.(); });
+        this.editingId = null;
+        this.$nextTick(() => {
+          const listRef = this.$refs.listInventoryRef;
+          if (listRef && (!listRef._hasLoaded || hasMissedWsSince(listRef._lastWsSeq))) {
+            listRef.fetchInventories?.(true);
+          }
+          window.dispatchEvent(new Event('resize'));
+        });
       } else if (name === 'add_inventory') {
         this.activeTab = 1;
         this.editingId = null;
@@ -476,12 +491,32 @@ export default {
           // UPDATE existing inventory
           const editId = this.editingId;
           delete inv.id;
-          await axios.put(`/api/inventory/${editId}`, inv);
+          const res = await axios.put(`/api/inventory/${editId}`, inv);
+          const updatedInv = res.data?.inventory || res.data?.data || null;
+          if (updatedInv?.id) {
+            mitt.emit('model-changed', {
+              model: 'Inventory',
+              action: 'updated',
+              record_id: Number(updatedInv.id),
+              record_data: updatedInv,
+              _local: true,
+            });
+          }
           this.main.add_snackbar({ show: true, message: this.$t('record_updated_successfully'), color: 'success' });
         } else {
           // CREATE new inventory
           delete inv.id;
-          await axios.post('/api/inventory', inv);
+          const res = await axios.post('/api/inventory', inv);
+          const createdInv = res.data?.inventory || res.data?.data || null;
+          if (createdInv?.id) {
+            mitt.emit('model-changed', {
+              model: 'Inventory',
+              action: 'created',
+              record_id: Number(createdInv.id),
+              record_data: createdInv,
+              _local: true,
+            });
+          }
         }
 
         this.inventoryStore.clearDraft();

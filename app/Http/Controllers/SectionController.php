@@ -35,11 +35,15 @@ class SectionController extends Controller
         $corporalIds = $data['corporal_ids'] ?? null;
         unset($data['corporal_ids']);
 
-        $section = Section::create($data);
+        $section = $this->withoutObserverBroadcast(['Section'], function () use ($data, $corporalIds) {
+            $section = Section::create($data);
 
-        if ($corporalIds !== null) {
-            $section->corporals()->sync($corporalIds);
-        }
+            if ($corporalIds !== null) {
+                $section->corporals()->sync($corporalIds);
+            }
+
+            return $section;
+        });
 
         $section->load('corporals');
         $this->broadcastChange('Section', 'created', $section->id, $section->toArray());
@@ -65,14 +69,17 @@ class SectionController extends Controller
         $corporalIds = $data['corporal_ids'] ?? null;
         unset($data['corporal_ids']);
 
-        $section->update($data);
+        $oldData = $section->toArray();
+        $this->withoutObserverBroadcast(['Section'], function () use ($section, $data, $corporalIds) {
+            $section->update($data);
 
-        if ($corporalIds !== null) {
-            $section->corporals()->sync($corporalIds);
-        }
+            if ($corporalIds !== null) {
+                $section->corporals()->sync($corporalIds);
+            }
+        });
 
         $section = $section->fresh()->load('corporals');
-        $this->broadcastChange('Section', 'updated', $section->id, $section->toArray());
+        $this->broadcastChange('Section', 'updated', $section->id, $section->toArray(), $oldData);
 
         return response()->json(['section' => $section], 200);
     }
@@ -84,7 +91,9 @@ class SectionController extends Controller
     {
         $section = Section::findOrFail($id);
         $sectionId = $section->id;
-        $section->delete();
+        $this->withoutObserverBroadcast(['Section'], function () use ($section) {
+            $section->delete();
+        });
         $this->broadcastChange('Section', 'deleted', $sectionId);
 
         return response()->json(['message' => 'Section deleted successfully'], 200);

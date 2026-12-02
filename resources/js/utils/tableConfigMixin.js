@@ -15,8 +15,6 @@
  * - LocalStorage Persistence & Restoration of column order, widths, pin states, sorts, visibility, and density.
  */
 
-import * as XLSX from 'xlsx';
-
 export default {
   data() {
     return {
@@ -24,6 +22,8 @@ export default {
       activeResizeCol: null,
       resizeStartX: 0,
       resizeStartWidth: 0,
+      _colResizeRaf: null,
+      _colResizeCleanup: null,
       tableConfigMenu: false,
       isExpandedView: false,
       hiddenColumns: [],
@@ -358,6 +358,14 @@ export default {
   },
   beforeUnmount() {
     window.removeEventListener('keydown', this.handleTableGlobalKeydown);
+    if (this._colResizeRaf !== null) {
+      window.cancelAnimationFrame(this._colResizeRaf);
+      this._colResizeRaf = null;
+    }
+    if (typeof this._colResizeCleanup === 'function') {
+      this._colResizeCleanup();
+      this._colResizeCleanup = null;
+    }
     if (this.isExpandedView) {
       document.body.classList.remove('table-expanded-active');
       document.documentElement.classList.remove('table-expanded-active');
@@ -507,7 +515,7 @@ export default {
       const sel = new Set(this.selected || []);
       return list.filter(item => sel.has(item.id));
     },
-    exportTableToExcel(filename, customItems) {
+    async exportTableToExcel(filename, customItems) {
       try {
         const items = customItems || this.colFilteredItems || [];
         const visibleHeaders = (this.headers || []).filter(
@@ -520,6 +528,8 @@ export default {
           });
           return row;
         });
+        const xlsxMod = await import('xlsx');
+        const XLSX = xlsxMod?.utils ? xlsxMod : (xlsxMod?.default || xlsxMod);
         const ws = XLSX.utils.json_to_sheet(data);
         const wb = XLSX.utils.book_new();
         const sheetName = (this.tableModuleKey || 'Data').charAt(0).toUpperCase() + (this.tableModuleKey || 'Data').slice(1);
@@ -588,7 +598,7 @@ export default {
     },
     exportSelectedToExcel() {
       const items = this.getSelectedItems();
-      this.exportTableToExcel(null, items);
+      return this.exportTableToExcel(null, items);
     },
     exportSelectedToCsv() {
       const items = this.getSelectedItems();
@@ -646,11 +656,15 @@ export default {
       }
       return (this.headerPinStyles && this.headerPinStyles[key]) || { width: this.getColWidth(key) + 'px' };
     },
-    // Column Resizing
+    // Column Resizing (rAF-throttled to avoid 120Hz layout/pin-style thrashing)
     startColResize(key, e) {
       if (!key || key === 'actions' || key === 'expand') return;
       e.preventDefault();
       e.stopPropagation();
+
+      if (typeof this._colResizeCleanup === 'function') {
+        this._colResizeCleanup();
+      }
 
       this.isColResizing = true;
       this.activeResizeCol = key;
@@ -660,28 +674,58 @@ export default {
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
 
+      let pendingWidth = null;
+
+      const applyPendingWidth = () => {
+        if (pendingWidth === null) return;
+        this.colWidths = {
+          ...this.colWidths,
+          [key]: pendingWidth,
+        };
+      };
+
       const onMouseMove = (moveEvent) => {
         if (!this.isColResizing) return;
         const currentX = moveEvent.pageX || moveEvent.clientX;
         const delta = currentX - this.resizeStartX;
-        const newWidth = Math.max(70, Math.min(600, Math.round(this.resizeStartWidth + delta)));
-        this.colWidths = {
-          ...this.colWidths,
-          [key]: newWidth,
-        };
+        pendingWidth = Math.max(70, Math.min(600, Math.round(this.resizeStartWidth + delta)));
+        if (this._colResizeRaf === null) {
+          this._colResizeRaf = window.requestAnimationFrame(() => {
+            this._colResizeRaf = null;
+            if (!this.isColResizing) return;
+            applyPendingWidth();
+          });
+        }
+      };
+
+      const cleanupListeners = () => {
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        if (this._colResizeRaf !== null) {
+          window.cancelAnimationFrame(this._colResizeRaf);
+          this._colResizeRaf = null;
+        }
+        this._colResizeCleanup = null;
       };
 
       const onMouseUp = () => {
+        if (this._colResizeRaf !== null) {
+          window.cancelAnimationFrame(this._colResizeRaf);
+          this._colResizeRaf = null;
+        }
+        if (pendingWidth !== null) {
+          applyPendingWidth();
+        }
         this.isColResizing = false;
         this.activeResizeCol = null;
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        window.removeEventListener('mousemove', onMouseMove);
-        window.removeEventListener('mouseup', onMouseUp);
+        cleanupListeners();
         this.saveTableConfig();
         if (this.measureColWidths) this.measureColWidths();
       };
 
+      this._colResizeCleanup = cleanupListeners;
       window.addEventListener('mousemove', onMouseMove);
       window.addEventListener('mouseup', onMouseUp);
     },

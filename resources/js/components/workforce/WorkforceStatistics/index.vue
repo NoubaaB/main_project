@@ -862,7 +862,7 @@
                 </td>
 
                 <!-- CIN -->
-                <td><span class="text-body-2 fnm-currency-num">{{ wf.cin || '-' }}</span></td>
+                <td><span class="text-body-2 fnm-currency-num">{{ wf.cni || wf.cin || '-' }}</span></td>
 
                 <!-- Section -->
                 <td>
@@ -1366,7 +1366,7 @@ function workerProcessWorkforceStats(payload) {
         if (!w) continue;
         const name = (w.name || '').toLowerCase();
         const mat = String(w.matricule || '').toLowerCase();
-        const cin = String(w.cin || '').toLowerCase();
+        const cin = String(w.cni || w.cin || '').toLowerCase();
         const sec = String(w.section || '').toLowerCase();
         const corp = String(w.corporal || '').toLowerCase();
         if (
@@ -1472,7 +1472,8 @@ function workerProcessWorkforceStats(payload) {
           id: w.id,
           name: w.name || '',
           matricule: w.matricule || '',
-          cin: w.cin || '',
+          cin: w.cni || w.cin || '',
+          cni: w.cni || w.cin || '',
           section: w.section || '',
           corporal: w.corporal || '',
           total: Number(w.total) || 0,
@@ -1557,7 +1558,7 @@ function workerProcessWorkforceStats(payload) {
       const w = sortedWorkforces[i];
       const name = (w.name || '').toLowerCase();
       const mat = String(w.matricule || '').toLowerCase();
-      const cin = String(w.cin || '').toLowerCase();
+      const cin = String(w.cni || w.cin || '').toLowerCase();
       const sec = String(w.section || '').toLowerCase();
       const corp = String(w.corporal || '').toLowerCase();
       if (
@@ -1630,6 +1631,11 @@ export default {
       trackerSearch: '',
       trackerLoading: false,
       loading: false,
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
+      _statsDirty: false,
+      _wsRefreshTimer: null,
       chartType: 'area', // 'area' or 'bar'
       chartPeriod: 'daily', // 'daily', 'monthly', 'yearly'
       sectionViewMode: 'chart', // 'chart' or 'list'
@@ -1790,7 +1796,7 @@ export default {
       return list.filter(w =>
         (w.name && w.name.toLowerCase().includes(q)) ||
         (w.matricule && String(w.matricule).toLowerCase().includes(q)) ||
-        (w.cin && String(w.cin).toLowerCase().includes(q)) ||
+        ((w.cni || w.cin) && String(w.cni || w.cin).toLowerCase().includes(q)) ||
         (w.section && String(w.section).toLowerCase().includes(q))
       );
     },
@@ -2036,18 +2042,31 @@ export default {
     },
   },
   async mounted() {
-    await Promise.all([
-      this.workforceStore.fetch(),
-      this.corporalStore.fetch(),
-      this.sectionStore.fetch(),
-    ]);
-    this.loadStats();
+    this._isActive = true;
+    const refFetches = [];
+    if (!this.workforceStore.list.length) refFetches.push(this.workforceStore.fetch());
+    if (!this.corporalStore.list.length) refFetches.push(this.corporalStore.fetch());
+    if (!this.sectionStore.list.length) refFetches.push(this.sectionStore.fetch());
+    if (refFetches.length) await Promise.all(refFetches);
+    await this.loadStats();
 
     // Real-time synchronization via mitt event bus
     mitt.on('model-changed', this.handleModelChanged);
   },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || this._statsDirty || hasMissedWsSince(this._lastWsSeq)) {
+      this._statsDirty = false;
+      this.loadStats();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+    clearTimeout(this._wsRefreshTimer);
+  },
   beforeUnmount() {
     clearTimeout(this._debounceTimer);
+    clearTimeout(this._wsRefreshTimer);
     clearTimeout(this._wfSearchDebounce);
     clearTimeout(this._trackerSearchDebounce);
     clearInterval(this.snackbarTimer);
@@ -2078,7 +2097,7 @@ export default {
       const raw = item.raw;
       return (raw.full_name || '').toLowerCase().includes(q)
         || (raw.matricule || '').toLowerCase().includes(q)
-        || (raw.cin || '').toLowerCase().includes(q);
+        || ((raw.cni || raw.cin) || '').toLowerCase().includes(q);
     },
     isMonthDisabled(idx) {
       const now = new Date();
@@ -2182,6 +2201,8 @@ export default {
         this.loading = false;
       }
 
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
       this.loadMovementTracker();
     },
 
@@ -2289,31 +2310,83 @@ export default {
       }, 100);
     },
 
+    _isDateInActiveStatsRange(dateVal) {
+      if (!dateVal) return true;
+      if (!this.selectedMonths.length) return false;
+      const str = String(dateVal).trim();
+      const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      let ymd = m ? `${m[1]}-${m[2]}-${m[3]}` : '';
+      if (!ymd) {
+        const dt = new Date(dateVal);
+        if (Number.isNaN(dt.getTime())) return true;
+        ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      }
+      const yr = Number(ymd.slice(0, 4));
+      const monthIdx = Number(ymd.slice(5, 7)) - 1;
+      return yr === Number(this.selectedYear) && this.selectedMonths.includes(monthIdx);
+    },
+
     /**
      * Handle incoming WebSocket model-changed events.
-     * Re-fetches statistics when FortnightActivity records change.
+     * Ignores out-of-range events and debounces refresh only when active.
      */
     handleModelChanged(data) {
       const model = data?.model || '';
       const relevantModels = ['FortnightActivity', 'Corporal', 'Section', 'Workforce', 'WorkforceMovement'];
       if (!relevantModels.includes(model)) return;
 
+      const isLocal = Boolean(data?._local);
+      const recordData = data?.record_data ?? data?.data ?? null;
+      const recordId = Number(data?.record_id ?? data?.id ?? recordData?.id ?? 0);
+      const isBulk = data?.action === 'refresh' || (!recordId && !recordData);
+
       if (model === 'FortnightActivity' || model === 'WorkforceMovement') {
-        this.loadStats();
-        this.loadMovementTracker();
-        this.triggerSummarySnackbar({
-          title: this.$t('realtime_sync') || 'Real-time Update',
-          message: data?.user_name ? `${data.user_name} updated workforce records` : 'Activity data refreshed in real-time',
-          details: data?.date ? `${data.date} • ${this.fmt(data?.price || 0)} ${this.currency}` : '',
-          icon: 'mdi-sync',
-          iconColor: '#42A5F5',
-        });
+        const eventDate = recordData?.date || recordData?.start_date || data?.date || null;
+        if (!isBulk && eventDate && !this._isDateInActiveStatsRange(eventDate)) {
+          // Falls outside currently viewed year/months -> ignore cleanly
+          return;
+        }
+        if (!this._isActive) {
+          this._statsDirty = true;
+          return;
+        }
+        clearTimeout(this._wsRefreshTimer);
+        this._wsRefreshTimer = setTimeout(() => {
+          if (!this._isActive) {
+            this._statsDirty = true;
+            return;
+          }
+          this.loadStats();
+        }, 1000);
+
+        if (!isLocal) {
+          const amtVal = recordData?.price ?? data?.price;
+          this.triggerSummarySnackbar({
+            title: this.$t('realtime_sync') || 'Real-time Update',
+            message: data?.user_name ? `${data.user_name} updated workforce records` : 'Activity data refreshed in real-time',
+            details: eventDate ? `${String(eventDate).slice(0, 10)}${amtVal !== undefined ? ' • ' + this.fmt(amtVal) + ' ' + this.currency : ''}` : '',
+            icon: 'mdi-sync',
+            iconColor: '#42A5F5',
+          });
+        }
       } else {
-        if (model === 'Workforce') this.workforceStore.fetch();
-        if (model === 'Section') this.sectionStore.fetch();
-        if (model === 'Corporal') this.corporalStore.fetch();
-        this.loadStats();
-        this.loadMovementTracker();
+        if (isBulk) {
+          if (model === 'Workforce') this.workforceStore.fetch();
+          if (model === 'Section') this.sectionStore.fetch();
+          if (model === 'Corporal') this.corporalStore.fetch();
+        }
+        if (!this._isActive) {
+          this._statsDirty = true;
+          return;
+        }
+        clearTimeout(this._wsRefreshTimer);
+        this._wsRefreshTimer = setTimeout(() => {
+          if (!this._isActive) {
+            this._statsDirty = true;
+            return;
+          }
+          this.loadStats();
+        }, 1000);
       }
     },
 
@@ -2378,7 +2451,7 @@ export default {
           Rank: idx + 1,
           'Full Name': w.name,
           Matricule: w.matricule || '',
-          CIN: w.cin || '',
+          CIN: w.cni || w.cin || '',
           Section: w.section || '',
           Corporal: w.corporal || '',
           'Work Days': w.work_days || 0,

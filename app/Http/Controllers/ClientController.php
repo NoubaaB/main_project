@@ -74,17 +74,19 @@ class ClientController extends Controller
         $partnerData = array_diff_key($validated, array_flip(self::CHAMBER_FIELDS));
         $chamberEvents = [];
 
-        [$client, $chamberResult] = DB::transaction(function () use ($partnerData, $validated, &$chamberEvents) {
-            $client = Client::create($partnerData);
-            $chamberResult = Warehouse::syncPartnerChambers(
-                $client,
-                'client',
-                $validated,
-                function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
-                    $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
-                }
-            );
-            return [$client, $chamberResult];
+        [$client, $chamberResult] = $this->withoutObserverBroadcast(['Client', 'Warehouse'], function () use ($partnerData, $validated, &$chamberEvents) {
+            return DB::transaction(function () use ($partnerData, $validated, &$chamberEvents) {
+                $client = Client::create($partnerData);
+                $chamberResult = Warehouse::syncPartnerChambers(
+                    $client,
+                    'client',
+                    $validated,
+                    function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
+                        $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
+                    }
+                );
+                return [$client, $chamberResult];
+            });
         });
 
         $client->load(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])
@@ -163,16 +165,18 @@ class ClientController extends Controller
         $oldDelay = $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null;
         $chamberEvents = [];
 
-        $chamberResult = DB::transaction(function () use ($client, $partnerData, $validated, &$chamberEvents) {
-            $client->update($partnerData);
-            return Warehouse::syncPartnerChambers(
-                $client,
-                'client',
-                $validated,
-                function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
-                    $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
-                }
-            );
+        $chamberResult = $this->withoutObserverBroadcast(['Client', 'Warehouse'], function () use ($client, $partnerData, $validated, &$chamberEvents) {
+            return DB::transaction(function () use ($client, $partnerData, $validated, &$chamberEvents) {
+                $client->update($partnerData);
+                return Warehouse::syncPartnerChambers(
+                    $client,
+                    'client',
+                    $validated,
+                    function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
+                        $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
+                    }
+                );
+            });
         });
 
         $newDelay = $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null;
@@ -216,7 +220,9 @@ class ClientController extends Controller
     {
         $clientId = $client->id;
         $name = $client->name;
-        $client->delete();
+        $this->withoutObserverBroadcast(['Client'], function () use ($client) {
+            $client->delete();
+        });
         $this->broadcastChange('Client', 'deleted', $clientId);
 
         return response()->json([

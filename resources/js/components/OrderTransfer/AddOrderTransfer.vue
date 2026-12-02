@@ -143,6 +143,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useSupplier } from '@/stores/Supplier';
@@ -267,14 +268,24 @@ export default {
 
         const ot = res.data.order_transfer;
         const benNames = (ot.beneficiary_names || []).map(b => b.name).join(', ');
+        const wasEdit = Boolean(this.editData);
+        if (ot && ot.id) {
+          mitt.emit('model-changed', {
+            model: 'OrderTransfer',
+            action: wasEdit ? 'updated' : 'created',
+            record_id: Number(ot.id),
+            record_data: ot,
+            _local: true,
+          });
+        }
         this.showSnackbar(false,
-          this.editData ? this.$t('order_transfer_updated') : this.$t('order_transfer_created'),
+          wasEdit ? this.$t('order_transfer_updated') : this.$t('order_transfer_created'),
           ot.transfer_number,
           `${this.main.formatDisplayNumber(ot.amount)} ${ot.currency}`,
           benNames
         );
         this.resetForm();
-        this.$emit('saved');
+        this.$emit('saved', ot);
       } catch (e) {
         console.error(e);
         this.showSnackbar(true, this.$t('error_occurred'), '', '', '');

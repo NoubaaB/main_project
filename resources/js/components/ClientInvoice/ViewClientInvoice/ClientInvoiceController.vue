@@ -354,12 +354,15 @@ export default {
         },
         /* keys available for grouping */
         groupableKeys() {
-            return this.clientInvoice.getHeaders.map(m => m.key);
+            const groupedKey = this.clientInvoice.grouped_headers?.key;
+            return (this.clientInvoice.getHeaders || [])
+                .map(m => m.key)
+                .filter(k => k && k !== groupedKey);
         },
         lines: function () {
             const mode = this.clientInvoice.display_mode;
             const key = mode === 'shipping' ? 'shipping_items' : 'detail_items';
-            return this.client_invoice.flatMap(e => e[key] || []);
+            return this.client_invoice.flatMap(e => Array.isArray(e.items) ? e.items : (e[key] || []));
         },
         nbr_lines: function () {
             return this.lines.length;
@@ -388,9 +391,12 @@ export default {
 
             const isDetailMode = this.clientInvoice.display_mode === 'detail';
             const itemsKey = isDetailMode ? 'detail_items' : 'shipping_items';
+            const getInvItems = (inv) => Array.isArray(inv.items)
+                ? inv.items
+                : (Array.isArray(inv[itemsKey]) ? inv[itemsKey] : []);
 
             invoices.forEach((inv) => {
-                const items = Array.isArray(inv[itemsKey]) ? inv[itemsKey] : [];
+                const items = getInvItems(inv);
 
                 const totalWeight = items.reduce((acc, it) => {
                     const v = Number(it.total_weight ?? 0);
@@ -414,7 +420,7 @@ export default {
                 const invoice_id = inv.id ?? '';
                 const invoice_date = inv.date ? moment(inv.date).format('YYYY-MM-DD') : '';
 
-                const items = Array.isArray(inv[itemsKey]) ? inv[itemsKey] : [];
+                const items = getInvItems(inv);
                 return items.map((it) => {
                     const base = {
                         invoice_id,
@@ -429,10 +435,10 @@ export default {
                     if (isDetailMode) {
                         base.article_type = it.article_type ?? '';
                         base.license_plate = it.license_plate ?? '';
-                        base.reception_tracking_number = it.reception_tracking_number ?? '';
+                        base.shipping_tracking_number = it.shipping_tracking_number ?? it.reception_tracking_number ?? '';
                     } else {
                         base.source = it.source ?? '';
-                        base.reception_tracking_number = it.reception_tracking_number ?? '';
+                        base.shipping_tracking_number = it.shipping_tracking_number ?? it.reception_tracking_number ?? '';
                         base.category_name = it.category_name ?? '';
                     }
                     return base;
@@ -451,12 +457,12 @@ export default {
             const itemKeys = isDetailMode
                 ? [
                     'invoice_id', 'invoice_date', 'invoice_tracking_numbers', 'client_name',
-                    'date', 'article_type', 'license_plate', 'reception_tracking_number',
+                    'date', 'article_type', 'license_plate', 'shipping_tracking_number',
                     'total_weight', 'unit_price', 'total_price'
                 ]
                 : [
                     'invoice_id', 'invoice_date', 'invoice_tracking_numbers', 'client_name',
-                    'date', 'source', 'reception_tracking_number', 'category_name',
+                    'date', 'source', 'shipping_tracking_number', 'category_name',
                     'total_weight', 'unit_price', 'total_price'
                 ];
             const invoiceKeys = ['invoice_id', 'invoice_date', 'invoice_tracking_numbers', 'client_name', 'total_weight', 'total_price'];
@@ -530,45 +536,59 @@ export default {
             XLSX.writeFile(wb, filename);
         },
         groupedItems() {
+            const groupedHeader = this.clientInvoice.grouped_headers;
             if (!this.groupByKeys.length) {
                 this.clientInvoice.setGroupedItems([]);
-                this.clientInvoice.headers = this.clientInvoice.headers.filter(h => h.key != this.clientInvoice.grouped_headers.key);
+                if (groupedHeader) {
+                    this.clientInvoice.headers = (this.clientInvoice.headers || []).filter(h => h.key !== groupedHeader.key);
+                }
+                this.$nextTick(() => {
+                    this.clientInvoice.nbr_pages = document.getElementsByClassName('_invoice_page').length;
+                });
                 return [];
             }
-            let data = [];
+
+            const selectedKeys = this.groupByKeys.map(k => (typeof k === 'object' && k !== null ? k.key : k)).filter(Boolean);
             const itemsKey = this.clientInvoice.display_mode === 'shipping' ? 'shipping_items' : 'detail_items';
-            this.clientInvoice.items.forEach(client_invoice => {
+            const data = (this.clientInvoice.items || []).map(client_invoice => {
                 const grouped = _.groupBy(client_invoice[itemsKey] || [], (item) =>
-                    this.groupByKeys.map((k) => item[k]).join("||")
+                    selectedKeys.map((k) => item[k] ?? '').join("||")
                 );
 
-                let _data = Object.values(grouped).map((group) => {
+                const _data = Object.values(grouped).map((group) => {
                     const base = {};
 
                     this.groupableKeys.forEach((k) => {
-                        base[k] = group[0][k];
+                        base[k] = group[0]?.[k];
                     });
+
+                    const sumWeight = _.sumBy(group, x => parseFloat(x.total_weight) || 0);
+                    const sumPrice = _.sumBy(group, x => parseFloat(x.total_price) || 0);
+                    const meanUnit = _.meanBy(group, x => parseFloat(x.unit_price) || 0);
 
                     return {
                         ...base,
                         records_count: group.length,
-                        total_weight: _.sumBy(group, "total_weight"),
-                        total_price: _.sumBy(group, "total_price"),
-                        unit_price: _.meanBy(group, "unit_price").toFixed(2),
+                        total_weight: +sumWeight.toFixed(2),
+                        total_price: +sumPrice.toFixed(2),
+                        unit_price: Number.isFinite(meanUnit) ? meanUnit.toFixed(2) : '0.00',
                     };
                 });
-                data.push({
-                    id: client_invoice.id,
-                    tracking_numbers: client_invoice.tracking_numbers,
-                    client_name: client_invoice.client_name,
-                    date: client_invoice.date,
-                    total_price: client_invoice.total_price,
-                    total_weight: client_invoice.total_weight,
-                    items: _data
-                });
+
+                return {
+                    ...client_invoice,
+                    items: _data,
+                };
             });
 
+            if (groupedHeader && !(this.clientInvoice.headers || []).some(h => h.key === groupedHeader.key)) {
+                this.clientInvoice.headers = [...(this.clientInvoice.headers || []), { ...groupedHeader }];
+            }
             this.clientInvoice.setGroupedItems(data);
+            this.$nextTick(() => {
+                this.clientInvoice.nbr_pages = document.getElementsByClassName('_invoice_page').length;
+            });
+            return data;
         },
     },
     watch: {

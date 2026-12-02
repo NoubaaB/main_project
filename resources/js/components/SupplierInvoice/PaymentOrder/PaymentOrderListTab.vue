@@ -15,7 +15,7 @@
             rounded="lg"
             prepend-icon="mdi-refresh"
             :loading="orderStore.loading"
-            @click="fetchOrders"
+            @click="fetchOrders(true)"
           >
             {{ $t('refresh') }}
           </v-btn>
@@ -1467,6 +1467,13 @@ import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  normalizeYmd,
+  extractWsPayload,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 import PaymentOrderDialog from './PaymentOrderDialog.vue';
 
 export default {
@@ -1483,6 +1490,9 @@ export default {
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
     const maxToday = new Date(n.getFullYear(), n.getMonth(), n.getDate(), 23, 59, 59, 999);
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       dateRange: [sm, n],
       maxRangeDate: maxToday,
       datePreset: 'this_month',
@@ -1840,19 +1850,26 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     this.fetchOrders();
     mitt.on('model-changed', this.onMC);
   },
   activated() {
+    this._isActive = true;
     this.refreshMaxRangeDate();
-    this.fetchOrders();
+    if (!this._hasLoaded || !this.orderStore.hasFetched || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchOrders();
+    }
     this.$nextTick(() => {
       if (this.$refs.tableWrap) {
         this.tableContainerHeight = this.$refs.tableWrap.clientHeight || 600;
       }
     });
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this.onMC);
@@ -1883,44 +1900,102 @@ export default {
       };
     },
     fmtDate(d) {
-      if (!d) return '';
-      if (typeof d === 'string') return d.slice(0, 10);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+      return normalizeYmd(d);
     },
-    async fetchOrders() {
+    async fetchOrders(force = false) {
       try {
         const ds = this.dateRange[0];
         const de = this.dateRange[1] || this.dateRange[0];
-        await this.orderStore.fetchOrders({
-          date_start: this.fmtDate(ds),
-          date_end: this.fmtDate(de),
-        });
+        await this.orderStore.fetchOrders(
+          {
+            date_start: this.fmtDate(ds),
+            date_end: this.fmtDate(de),
+          },
+          { force: Boolean(force) }
+        );
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { /* logged in store */ }
     },
-    onMC(d) {
-      if (d && (d.model === 'SupplierPaymentOrder' || d.model === 'SupplierPayment')) {
-        if (d.model === 'SupplierPaymentOrder' && (d.action === 'deleted' || (d.record_data && d.record_data.id))) {
-          this.orderStore.handleWsUpdate({
-            action: d.action,
-            id: d.record_id,
-            data: d.record_data,
-          });
-          if (d.user_id && this.auth?.user?.id && Number(d.user_id) !== Number(this.auth.user.id)) {
-            const label = d.record_data?.order_number || `#${d.record_id}`;
-            const statusSuffix = d.action !== 'deleted' && d.record_data?.status
-              ? ` → ${this.$t(d.record_data.status)}`
-              : '';
-            const title = d.action === 'deleted'
-              ? this.$t('payment_order_deleted_success')
-              : this.$t('payment_order_status_updated');
-            this.triggerSummarySnackbar(false, title, `${label}${statusSuffix}`);
-          }
-        } else {
-          this.fetchOrders();
+    async onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+
+      if (model === 'SupplierPaymentOrder') {
+        if (isBulk) {
+          await this.fetchOrders(true);
+          return;
         }
+        const res = this.orderStore.handleWsUpdate(d);
+        this._lastWsSeq = getWsReconnectSeq();
+
+        if (!isLocal && this._isActive && (res?.changed || res?.needsSingleFetchId)) {
+          const label = recordData?.order_number || `#${recordId}`;
+          const statusSuffix = action !== 'deleted' && recordData?.status
+            ? ` → ${this.$t(recordData.status)}`
+            : '';
+          const title = action === 'deleted'
+            ? this.$t('payment_order_deleted_success')
+            : this.$t('payment_order_status_updated');
+          this.triggerSummarySnackbar(false, title, `${label}${statusSuffix}`);
+        }
+        return;
+      }
+
+      if (model === 'SupplierPayment') {
+        if (isBulk) {
+          await this.fetchOrders(true);
+          return;
+        }
+        if (recordData?.supplier_payment_order?.id) {
+          this.orderStore.handleWsUpdate({
+            action: 'updated',
+            record_id: Number(recordData.supplier_payment_order.id),
+            record_data: recordData.supplier_payment_order,
+          });
+          this._lastWsSeq = getWsReconnectSeq();
+          return;
+        }
+
+        const directOrderId = Number(recordData?.supplier_payment_order_id || 0);
+        const affectedInvoiceIds = new Set();
+        if (recordData?.supplier_invoice_id) affectedInvoiceIds.add(Number(recordData.supplier_invoice_id));
+        if (Array.isArray(recordData?.invoice_ids)) {
+          recordData.invoice_ids.forEach(id => affectedInvoiceIds.add(Number(id)));
+        }
+
+        const matchedOrderIds = [];
+        for (const ord of (this.orderStore.orders || [])) {
+          if (!ord || !ord.id) continue;
+          if (directOrderId && Number(ord.id) === directOrderId) {
+            matchedOrderIds.push(Number(ord.id));
+            continue;
+          }
+          if (affectedInvoiceIds.size > 0) {
+            const links = (ord.invoice_items && ord.invoice_items.length)
+              ? ord.invoice_items
+              : (ord.invoices || []);
+            const hasLink = links.some(li => {
+              const sid = Number(li?.supplier_invoice_id ?? li?.pivot?.supplier_invoice_id ?? li?.id ?? 0);
+              return sid > 0 && affectedInvoiceIds.has(sid);
+            });
+            if (hasLink) matchedOrderIds.push(Number(ord.id));
+          }
+        }
+
+        const uniqueOrderIds = Array.from(new Set(matchedOrderIds));
+        if (!uniqueOrderIds.length) return;
+
+        for (const oid of uniqueOrderIds) {
+          try {
+            const fetched = await fetchSingleRecordCoalesced(`/api/supplier-payment-orders/${oid}`);
+            const ord = fetched?.payment_order || fetched?.supplier_payment_order || fetched?.order || null;
+            if (ord && ord.id) {
+              this.orderStore._upsertOrder(ord);
+            }
+          } catch (e) { /* ignore single fetch error */ }
+        }
+        this._lastWsSeq = getWsReconnectSeq();
       }
     },
     refreshMaxRangeDate() {
@@ -1940,10 +2015,10 @@ export default {
       const range = getDatePresetRange(preset);
       if (range && range.start && range.end) {
         this.dateRange = [this.clampDateToToday(range.start), this.clampDateToToday(range.end)];
-        this.fetchOrders();
+        this.fetchOrders(true);
       } else if (Array.isArray(range) && range.length === 2) {
         this.dateRange = [this.clampDateToToday(range[0]), this.clampDateToToday(range[1])];
-        this.fetchOrders();
+        this.fetchOrders(true);
       }
     },
     onDateRangeChange(val) {
@@ -1951,7 +2026,7 @@ export default {
         this.dateRange = [this.clampDateToToday(val.start), this.clampDateToToday(val.end)];
       }
       this.datePreset = detectMatchingPreset(this.dateRange[0], this.dateRange[1]);
-      this.fetchOrders();
+      this.fetchOrders(true);
     },
     onStatusFilterChange() {
       this.resetTableScroll?.();
@@ -2051,7 +2126,18 @@ export default {
     async changeStatus(ord, status, recordSupplierPayment = false) {
       this.statusUpdating = true;
       try {
-        await this.orderStore.updateStatus(ord.id, status, recordSupplierPayment);
+        const res = await this.orderStore.updateStatus(ord.id, status, recordSupplierPayment);
+        const updated = res?.payment_order || res?.supplier_payment_order || res?.order || { ...ord, status };
+        const emitPayload = res?.invoice_settlements
+          ? { ...updated, invoice_settlements: res.invoice_settlements }
+          : updated;
+        mitt.emit('model-changed', {
+          model: 'SupplierPaymentOrder',
+          action: 'updated',
+          record_id: Number(updated.id || ord.id),
+          record_data: emitPayload,
+          _local: true,
+        });
         this.triggerSummarySnackbar(
           false,
           this.$t('payment_order_status_updated'),
@@ -2084,6 +2170,19 @@ export default {
           targetStatus,
           targetStatus === 'executed' && this.bulkRecordSettlement
         );
+        const updatedOrders = Array.isArray(res?.payment_orders) ? res.payment_orders : [];
+        updatedOrders.forEach(u => {
+          const emitPayload = res?.invoice_settlements
+            ? { ...u, invoice_settlements: res.invoice_settlements }
+            : u;
+          mitt.emit('model-changed', {
+            model: 'SupplierPaymentOrder',
+            action: 'updated',
+            record_id: Number(u.id),
+            record_data: emitPayload,
+            _local: true,
+          });
+        });
         const count = res?.count ?? ids.length;
         this.selectedIds = [];
         this.bulkStatus = null;
@@ -2112,10 +2211,18 @@ export default {
     async execDelete() {
       this.deleting = true;
       try {
-        const ids = this.deleteBulk ? [...this.selectedIds] : [this.deleteTargetId];
+        const ids = (this.deleteBulk ? [...this.selectedIds] : [this.deleteTargetId]).map(Number).filter(Boolean);
         await this.orderStore.deleteOrders(ids);
         this.selectedIds = [];
         this.deleteDialog = false;
+        ids.forEach(id => {
+          mitt.emit('model-changed', {
+            model: 'SupplierPaymentOrder',
+            action: 'deleted',
+            record_id: id,
+            _local: true,
+          });
+        });
         this.triggerSummarySnackbar(
           false,
           this.$t('payment_order_deleted_success'),
@@ -2129,7 +2236,7 @@ export default {
       }
     },
     onOrderSaved() {
-      this.fetchOrders();
+      // PaymentOrderDialog already updates orderStore and emits local 'model-changed'
     },
     copyRib(rib) {
       if (!rib) return;

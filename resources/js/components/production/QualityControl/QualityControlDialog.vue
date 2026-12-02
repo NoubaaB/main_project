@@ -233,6 +233,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useCompanySettings } from '@/stores/CompanySettings';
@@ -371,10 +372,26 @@ export default {
         const payload = { ...this.form, ...this.gradeResult };
         if (!this.isEditing) {
           payload.production_id = this.production.id;
-          await axios.post('/api/quality-control', payload);
+          const res = await axios.post('/api/quality-control', payload);
+          const createdQc = res.data?.quality_control || res.data?.data || { ...payload, production_id: this.production.id };
+          mitt.emit('model-changed', {
+            model: 'QualityControl',
+            action: 'created',
+            record_id: Number(createdQc?.id || 0),
+            record_data: { ...createdQc, production_id: this.production.id },
+            _local: true,
+          });
           this.showSnackbar(this.$t('qc_created'), 'success', 'mdi-check-circle');
         } else {
-          await axios.put(`/api/quality-control/${this.existingQcId}`, payload);
+          const res = await axios.put(`/api/quality-control/${this.existingQcId}`, payload);
+          const updatedQc = res.data?.quality_control || res.data?.data || { ...payload, id: this.existingQcId, production_id: this.production.id };
+          mitt.emit('model-changed', {
+            model: 'QualityControl',
+            action: 'updated',
+            record_id: Number(this.existingQcId),
+            record_data: { ...updatedQc, production_id: this.production.id },
+            _local: true,
+          });
           this.showSnackbar(this.$t('qc_updated'), 'success', 'mdi-check-circle');
         }
         this.editingQcId = null; this.existingQcId = null;
@@ -389,7 +406,15 @@ export default {
     async executeDelete() {
       this.deleting = true;
       try {
-        await axios.delete(`/api/quality-control/${this.existingQcId}`);
+        const deletedId = this.existingQcId;
+        await axios.delete(`/api/quality-control/${deletedId}`);
+        mitt.emit('model-changed', {
+          model: 'QualityControl',
+          action: 'deleted',
+          record_id: Number(deletedId),
+          record_data: { id: deletedId, production_id: this.production?.id },
+          _local: true,
+        });
         this.showSnackbar(this.$t('qc_deleted'), 'success', 'mdi-check-circle');
         this.confirmDeleteDialog = false;
         this.editingQcId = null; this.existingQcId = null;

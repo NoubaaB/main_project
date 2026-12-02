@@ -190,7 +190,11 @@ class ClientInvoiceController extends Controller
         ]);
         app(InvoiceSettlementService::class)->enrichClientInvoice($client_invoice);
 
-        $this->broadcastChange('ClientInvoice', 'created', $client_invoice->id, $client_invoice->toArray());
+        $broadcastData = $client_invoice->toArray();
+        $broadcastData['shipping_ids'] = $client_invoice->shippings->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $broadcastData['production_ids'] = $client_invoice->productions->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+
+        $this->broadcastChange('ClientInvoice', 'created', $client_invoice->id, $broadcastData);
 
         return response()->json(['client_invoice' => $client_invoice], 200);
     }
@@ -203,15 +207,23 @@ class ClientInvoiceController extends Controller
 
         $deletedIds = [];
         foreach ($invoices as $invoice) {
+            // Capture linked IDs BEFORE unlinking so clients can clear invoice refs surgically
+            $shippingIds = Shipping::where('invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $productionIds = Production::where('client_invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+
             // Unlink shippings
             Shipping::where('invoice_id', $invoice->id)->update(['invoice_id' => null]);
             // Unlink productions
             Production::where('client_invoice_id', $invoice->id)->update(['client_invoice_id' => null]);
 
             $deleted_tracking_numbers = array_merge($deleted_tracking_numbers, $invoice->tracking_numbers ?? []);
-            $deletedIds[] = $invoice->id;
+            $invoiceId = $invoice->id;
+            $deletedIds[] = $invoiceId;
             $invoice->delete();
-            $this->broadcastChange('ClientInvoice', 'deleted', $invoice->id);
+            $this->broadcastChange('ClientInvoice', 'deleted', $invoiceId, [
+                'shipping_ids' => $shippingIds,
+                'production_ids' => $productionIds,
+            ]);
         }
 
         if (!empty($deletedIds)) {

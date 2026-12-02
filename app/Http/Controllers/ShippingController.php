@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Shipping;
 use App\Models\Client;
+use App\Models\ClientFiscalYearClosing;
 use App\Models\DetailShipping;
+use App\Models\Origin;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Services\MoroccanTaxService;
@@ -12,6 +14,7 @@ use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 class ShippingController extends Controller
 {
@@ -64,48 +67,53 @@ class ShippingController extends Controller
             }
         }
 
-        return DB::transaction(function () use ($data, $totalPrice, $totalWeight) {
+        $shipping = $this->withoutObserverBroadcast(['Shipping', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $totalPrice, $totalWeight) {
+            return DB::transaction(function () use ($data, $totalPrice, $totalWeight) {
+                $shipping = Shipping::create([
+                    'date' => $data['date'],
+                    'total_price' => $totalPrice,
+                    'total_weight' => $totalWeight,
+                    'shipping_category_id' => $data['shipping_category_id'],
+                    'shipping_tracking_number' => $data['shipping_tracking_number'] ?? null,
+                    'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
+                    'description' => $data['description'] ?? null,
+                    'fishery_id' => $data['fishery_id'] ?? null,
+                    'ship_id' => $data['ship_id'] ?? null,
+                    'origin_id' => $data['origin_id'] ?? null,
+                    'direction' => $data['direction'] ?? null,
+                    'client_id' => $data['client_id'] ?? null,
+                ]);
 
-            $shipping = Shipping::create([
-                'date' => $data['date'],
-                'total_price' => $totalPrice,
-                'total_weight' => $totalWeight,
-                'shipping_category_id' => $data['shipping_category_id'],
-                'shipping_tracking_number' => $data['shipping_tracking_number'] ?? null,
-                'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
-                'description' => $data['description'] ?? null,
-                'fishery_id' => $data['fishery_id'] ?? null,
-                'ship_id' => $data['ship_id'] ?? null,
-                'origin_id' => $data['origin_id'] ?? null,
-                'direction' => $data['direction'] ?? null,
-                'client_id' => $data['client_id'] ?? null,
-            ]);
+                $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                    (float) $totalPrice,
+                    'shipping',
+                    $data['direction'] ?? 'local',
+                    isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+                );
+                $shipping->forceFill([
+                    'tva_rate' => $tax['tva_rate'],
+                    'tva_amount' => $tax['tva_amount'],
+                    'total_ttc' => $tax['total_ttc'],
+                ])->save();
 
-            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
-                (float) $totalPrice,
-                'shipping',
-                $data['direction'] ?? 'local',
-                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
-            );
-            $shipping->forceFill([
-                'tva_rate' => $tax['tva_rate'],
-                'tva_amount' => $tax['tva_amount'],
-                'total_ttc' => $tax['total_ttc'],
-            ])->save();
+                if (!empty($data['truck_ids'])) {
+                    $shipping->trucks()->sync($data['truck_ids']);
+                }
 
-            if (!empty($data['truck_ids']))
-                $shipping->trucks()->sync($data['truck_ids']);
+                foreach ($data['details'] as $detail) {
+                    $ds = $shipping->detailShippings()->create($detail);
+                    $this->processWarehouseOperation($ds, $shipping, $detail);
+                }
 
-            foreach ($data['details'] as $detail) {
-                $ds = $shipping->detailShippings()->create($detail);
-                $this->processWarehouseOperation($ds, $shipping, $detail);
-            }
-
-            $shipping->load('shippingCategory', 'client', 'trucks', 'origin', 'clientInvoice', 'detailShippings.detailShippingCategory', 'detailShippings.stockable', 'detailShippings.warehouse', 'detailShippings.packageType');
-            $this->broadcastChange('Shipping', 'created', $shipping->id, $shipping->toArray());
-            $this->broadcastChange('WarehouseBalance', 'updated', $shipping->id);
-            return response()->json(['shipping' => $shipping], 201);
+                return $shipping;
+            });
         });
+
+        $shipping->load($this->shippingBroadcastRelations());
+        $this->broadcastChange('Shipping', 'created', $shipping->id, $shipping->toArray());
+        $this->broadcastChange('WarehouseBalance', 'updated', $shipping->id);
+
+        return response()->json(['shipping' => $shipping], 201);
     }
 
     public function show(Shipping $shipping)
@@ -159,52 +167,244 @@ class ShippingController extends Controller
         // Capture old state for audit trail
         $oldData = $shipping->toArray();
 
-        return DB::transaction(function () use ($data, $shipping, $oldData) {
-            $this->reverseWarehouseOperations($shipping);
-            $shipping->detailShippings()->delete();
+        $shipping = $this->withoutObserverBroadcast(['Shipping', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $shipping) {
+            return DB::transaction(function () use ($data, $shipping) {
+                $this->reverseWarehouseOperations($shipping);
+                $shipping->detailShippings()->delete();
 
-            $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
-            $totalWeight = collect($data['details'])->sum('weight') ?? 0;
+                $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
+                $totalWeight = collect($data['details'])->sum('weight') ?? 0;
 
-            $shipping->update([
-                'date' => $data['date'],
-                'total_price' => $totalPrice,
-                'total_weight' => $totalWeight,
-                'shipping_category_id' => $data['shipping_category_id'],
-                'shipping_tracking_number' => $data['shipping_tracking_number'] ?? null,
-                'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
-                'description' => $data['description'] ?? null,
-                'fishery_id' => $data['fishery_id'] ?? null,
-                'ship_id' => $data['ship_id'] ?? null,
-                'origin_id' => $data['origin_id'] ?? null,
-                'direction' => $data['direction'] ?? null,
-                'client_id' => $data['client_id'] ?? null,
-            ]);
+                $shipping->update([
+                    'date' => $data['date'],
+                    'total_price' => $totalPrice,
+                    'total_weight' => $totalWeight,
+                    'shipping_category_id' => $data['shipping_category_id'],
+                    'shipping_tracking_number' => $data['shipping_tracking_number'] ?? null,
+                    'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
+                    'description' => $data['description'] ?? null,
+                    'fishery_id' => $data['fishery_id'] ?? null,
+                    'ship_id' => $data['ship_id'] ?? null,
+                    'origin_id' => $data['origin_id'] ?? null,
+                    'direction' => $data['direction'] ?? null,
+                    'client_id' => $data['client_id'] ?? null,
+                ]);
 
-            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
-                (float) $totalPrice,
-                'shipping',
-                $data['direction'] ?? 'local',
-                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
-            );
-            $shipping->forceFill([
-                'tva_rate' => $tax['tva_rate'],
-                'tva_amount' => $tax['tva_amount'],
-                'total_ttc' => $tax['total_ttc'],
-            ])->save();
+                $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                    (float) $totalPrice,
+                    'shipping',
+                    $data['direction'] ?? 'local',
+                    isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+                );
+                $shipping->forceFill([
+                    'tva_rate' => $tax['tva_rate'],
+                    'tva_amount' => $tax['tva_amount'],
+                    'total_ttc' => $tax['total_ttc'],
+                ])->save();
 
-            $shipping->trucks()->sync($data['truck_ids'] ?? []);
+                $shipping->trucks()->sync($data['truck_ids'] ?? []);
 
-            foreach ($data['details'] as $detail) {
-                $ds = $shipping->detailShippings()->create($detail);
-                $this->processWarehouseOperation($ds, $shipping, $detail);
-            }
+                foreach ($data['details'] as $detail) {
+                    $ds = $shipping->detailShippings()->create($detail);
+                    $this->processWarehouseOperation($ds, $shipping, $detail);
+                }
 
-            $shipping->load('shippingCategory', 'client', 'trucks', 'origin', 'clientInvoice', 'detailShippings.detailShippingCategory', 'detailShippings.stockable', 'detailShippings.warehouse', 'detailShippings.packageType');
-            $this->broadcastChange('Shipping', 'updated', $shipping->id, $shipping->toArray(), $oldData);
-            $this->broadcastChange('WarehouseBalance', 'updated', $shipping->id);
-            return response()->json(['shipping' => $shipping]);
+                return $shipping;
+            });
         });
+
+        $shipping->load($this->shippingBroadcastRelations());
+        $this->broadcastChange('Shipping', 'updated', $shipping->id, $shipping->toArray(), $oldData);
+        $this->broadcastChange('WarehouseBalance', 'updated', $shipping->id);
+
+        return response()->json(['shipping' => $shipping]);
+    }
+
+    /**
+     * Bulk update allowed fields across multiple un-invoiced shippings.
+     */
+    public function bulkUpdate(Request $request)
+    {
+        $base = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:shippings,id',
+            'field' => 'nullable|string',
+            'fields' => 'nullable|array',
+        ]);
+
+        $rawFields = is_array($request->input('fields'))
+            ? $request->input('fields')
+            : ($request->filled('field') ? [$request->input('field') => $request->input('value')] : []);
+
+        if (empty($rawFields)) {
+            return response()->json(['message' => 'No fields provided for bulk update.'], 422);
+        }
+
+        $allowedFields = [
+            'date',
+            'shipping_category_id',
+            'client_id',
+            'fishery_id',
+            'ship_id',
+            'origin_id',
+            'truck_ids',
+            'direction',
+            'description',
+            'tva_rate',
+            'allow_invoice',
+        ];
+
+        $unknownFields = array_diff(array_keys($rawFields), $allowedFields);
+        if (!empty($unknownFields)) {
+            return response()->json([
+                'message' => 'Unsupported field(s) for bulk update: ' . implode(', ', $unknownFields),
+            ], 422);
+        }
+
+        $validatedFields = Validator::make($rawFields, [
+            'date' => 'sometimes|required|date|before_or_equal:today',
+            'shipping_category_id' => 'sometimes|required|exists:shipping_categories,id',
+            'client_id' => 'sometimes|nullable|exists:clients,id',
+            'fishery_id' => 'sometimes|nullable|exists:fisheries,id',
+            'ship_id' => 'sometimes|nullable|exists:ships,id',
+            'origin_id' => 'sometimes|nullable|exists:origins,id',
+            'truck_ids' => 'sometimes|nullable|array',
+            'truck_ids.*' => 'integer|exists:trucks,id',
+            'direction' => 'sometimes|nullable|string|in:local,export',
+            'description' => 'sometimes|nullable|string|max:1000',
+            'tva_rate' => 'sometimes|nullable|numeric|min:0|max:100',
+            'allow_invoice' => 'sometimes|boolean',
+        ])->validate();
+
+        if (array_key_exists('date', $validatedFields)) {
+            $targetYear = (int) date('Y', strtotime($validatedFields['date']));
+            if (ClientFiscalYearClosing::where('year', $targetYear)->where('is_closed', true)->exists()) {
+                return response()->json([
+                    'message' => "Fiscal year {$targetYear} is closed. Cannot update shipping date.",
+                ], 403);
+            }
+        }
+
+        $ids = array_values(array_unique(array_map('intval', $base['ids'])));
+        $shippings = Shipping::with(['detailShippings'])->whereIn('id', $ids)->get();
+
+        $skippedInvoicedIds = [];
+        $updatable = collect();
+        foreach ($shippings as $shipping) {
+            if (!empty($shipping->invoice_id)) {
+                $skippedInvoicedIds[] = (int) $shipping->id;
+                continue;
+            }
+            $updatable->push($shipping);
+        }
+
+        if ($updatable->isEmpty()) {
+            return response()->json([
+                'message' => 'Selected shippings are linked to client invoices and cannot be modified.',
+                'skipped_invoiced_ids' => $skippedInvoicedIds,
+                'updated_count' => 0,
+            ], 422);
+        }
+
+        $oldDataById = [];
+        $taxService = app(MoroccanTaxService::class);
+        $clientNameOverride = array_key_exists('client_id', $validatedFields)
+            ? ($validatedFields['client_id'] ? (Client::find($validatedFields['client_id'])?->name ?: null) : null)
+            : null;
+        $originNameOverride = array_key_exists('origin_id', $validatedFields)
+            ? ($validatedFields['origin_id'] ? (Origin::find($validatedFields['origin_id'])?->name ?: null) : null)
+            : null;
+
+        $this->withoutObserverBroadcast(['Shipping', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use (
+            $updatable,
+            $validatedFields,
+            &$oldDataById,
+            $taxService,
+            $clientNameOverride,
+            $originNameOverride
+        ) {
+            DB::transaction(function () use (
+                $updatable,
+                $validatedFields,
+                &$oldDataById,
+                $taxService,
+                $clientNameOverride,
+                $originNameOverride
+            ) {
+                $scalarUpdates = array_diff_key($validatedFields, array_flip(['truck_ids', 'tva_rate']));
+
+                foreach ($updatable as $shipping) {
+                    $oldDataById[$shipping->id] = $shipping->toArray();
+
+                    if (!empty($scalarUpdates)) {
+                        $shipping->fill($scalarUpdates);
+                    }
+
+                    if (array_key_exists('tva_rate', $validatedFields) || array_key_exists('direction', $validatedFields)) {
+                        $explicitRate = array_key_exists('tva_rate', $validatedFields)
+                            ? ($validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null)
+                            : ($shipping->tva_rate !== null ? (float) $shipping->tva_rate : null);
+                        $direction = $validatedFields['direction'] ?? ($shipping->direction ?: 'local');
+                        $tax = $taxService->calculateTaxForAmount(
+                            (float) $shipping->total_price,
+                            'shipping',
+                            $direction,
+                            $explicitRate
+                        );
+                        $shipping->forceFill([
+                            'tva_rate' => $tax['tva_rate'],
+                            'tva_amount' => $tax['tva_amount'],
+                            'total_ttc' => $tax['total_ttc'],
+                        ]);
+                    }
+
+                    $shipping->save();
+
+                    if (array_key_exists('truck_ids', $validatedFields)) {
+                        $shipping->trucks()->sync($validatedFields['truck_ids'] ?? []);
+                    }
+
+                    $detailIds = $shipping->detailShippings->pluck('id')->all();
+                    if (!empty($detailIds)) {
+                        $balanceUpdates = [];
+                        $opUpdates = [];
+                        if (array_key_exists('date', $validatedFields)) {
+                            $balanceUpdates['date'] = $validatedFields['date'];
+                            $opUpdates['date'] = $validatedFields['date'];
+                        }
+                        if (array_key_exists('client_id', $validatedFields)) {
+                            $balanceUpdates['client_name'] = $clientNameOverride;
+                            $opUpdates['client_name'] = $clientNameOverride;
+                        }
+                        if (array_key_exists('origin_id', $validatedFields)) {
+                            $balanceUpdates['origin_name'] = $originNameOverride;
+                        }
+                        if (!empty($balanceUpdates)) {
+                            WarehouseBalance::where('source_type', 'DetailShipping')
+                                ->whereIn('source_id', $detailIds)
+                                ->update($balanceUpdates);
+                        }
+                        if (!empty($opUpdates)) {
+                            WarehouseBalanceOperation::where('source_type', 'DetailShipping')
+                                ->whereIn('source_id', $detailIds)
+                                ->update($opUpdates);
+                        }
+                    }
+                }
+            });
+        });
+
+        foreach ($updatable as $shipping) {
+            $shipping->load($this->shippingBroadcastRelations());
+            $this->broadcastChange('Shipping', 'updated', $shipping->id, $shipping->toArray(), $oldDataById[$shipping->id] ?? []);
+        }
+        $this->broadcastChange('WarehouseBalance', 'updated', 0);
+
+        return response()->json([
+            'updated_count' => $updatable->count(),
+            'skipped_invoiced_ids' => $skippedInvoicedIds,
+            'shippings' => $updatable->values(),
+        ]);
     }
 
     public function destroy(Request $request)
@@ -213,12 +413,14 @@ class ShippingController extends Controller
         if (empty($ids))
             return response()->json(['message' => 'No IDs provided'], 400);
 
-        DB::transaction(function () use ($ids) {
-            $shippings = Shipping::whereIn('id', $ids)->get();
-            foreach ($shippings as $shipping) {
-                $this->reverseWarehouseOperations($shipping);
-                $shipping->delete();
-            }
+        $this->withoutObserverBroadcast(['Shipping', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($ids) {
+            DB::transaction(function () use ($ids) {
+                $shippings = Shipping::whereIn('id', $ids)->get();
+                foreach ($shippings as $shipping) {
+                    $this->reverseWarehouseOperations($shipping);
+                    $shipping->delete();
+                }
+            });
         });
 
         foreach ($ids as $id) {
@@ -227,6 +429,23 @@ class ShippingController extends Controller
         $this->broadcastChange('WarehouseBalance', 'updated', 0);
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
+    }
+
+    private function shippingBroadcastRelations(): array
+    {
+        return [
+            'shippingCategory',
+            'client',
+            'trucks',
+            'fishery',
+            'ship',
+            'origin',
+            'clientInvoice',
+            'detailShippings.detailShippingCategory',
+            'detailShippings.stockable',
+            'detailShippings.warehouse',
+            'detailShippings.packageType',
+        ];
     }
 
     public function get_shippings(Request $request)
@@ -305,7 +524,7 @@ class ShippingController extends Controller
                     'total_price' => $totalPrice,
                     'unit_price' => $ds->unit_price ?? 0,
                     'package_count' => $packages,
-                    'package_type_id' => $ds->package_type_id ?? ($ds->stockable_type === 'PackageType' ? $ds->stockable_id : null),
+                    'package_type_id' => $ds->package_type_id ?? (str_contains((string) $ds->stockable_type, 'PackageType') ? $ds->stockable_id : null),
                     'client_name' => $clientName ?: null,
                     'origin_name' => $shipping->origin?->name,
                     'source_type' => 'DetailShipping',
@@ -321,8 +540,10 @@ class ShippingController extends Controller
                 }
 
                 if (!$balance) {
+                    $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $ds->stockable_type), '\\/');
+                    $typeVariants = array_values(array_unique([$ds->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
                     $balance = WarehouseBalance::where('warehouse_id', $ds->warehouse_id)
-                        ->where('stockable_type', $ds->stockable_type)
+                        ->whereIn('stockable_type', $typeVariants)
                         ->where('stockable_id', $ds->stockable_id)
                         ->where('warehouse_operation', 'stock_in')
                         ->where('is_finished', false)

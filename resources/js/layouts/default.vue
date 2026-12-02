@@ -32,8 +32,8 @@
         :style="main.is_aiq_fullscreen ? 'padding: 0 !important; margin: 0 !important; max-width: 100vw !important;' : ''"
       >
         <router-view v-slot="{ Component, route }">
-          <keep-alive :include="['ListCharge', 'ListShipping', 'ListProduction', 'WarehouseDashboard', 'ListSupplierInvoice', 'ListClientInvoice', 'SupplierSettlement', 'ClientSettlement']">
-            <component :is="Component" :key="keepAliveNames.includes(Component?.type?.name) ? Component?.type?.name : route.fullPath"/>
+          <keep-alive :include="keepAliveInclude" :max="40">
+            <component :is="Component" :key="resolveRouteViewKey(Component, route)"/>
           </keep-alive>
         </router-view>
       </v-container>
@@ -71,6 +71,64 @@
   import {useMain} from "@/stores/Main";
   import pinia from "@/stores";
 
+  // Canonical list of singleton-keyed components preserved across navigation
+  const KEEP_ALIVE_COMPONENTS = [
+    'ListCharge',
+    'ListShipping',
+    'ListProduction',
+    'AddInventory',
+    'AddWarehouseTransfer',
+    'ChargeProductionManagement',
+    'WarehouseDashboard',
+    'ListSupplierInvoice',
+    'ListClientInvoice',
+    'SupplierSettlement',
+    'ClientSettlement',
+    'OrderTransferPage',
+    'StorageInvoiceList',
+    'FortnightManagement',
+    'WorkforceStatistics',
+    'WorkforceManagement',
+    'TeamManagement',
+    'CorporalManagement',
+    'SectionManagement',
+    'WorkforceAbsenceManagement',
+    'UserStatistics',
+    'UserRoleManagement',
+    'ClientManagement',
+    'SupplierManagement',
+    'WarehouseManagement',
+    'FishManagement',
+    'ChargeManagement',
+    'ShippingManagement',
+    'ProductionManagement',
+    'ChargeCategoryManagement',
+    'DetailChargeCategoryManagement',
+    'ShippingCategoryManagement',
+    'DetailShippingCategoryManagement',
+    'ProductionCategoryManagement',
+    'DetailProductionCategoryManagement',
+    'DetailInventoryCategoryManagement',
+    'WarehouseTransferCategoryManagement',
+    'WarehouseCategoryOperationManagement',
+    'GuanoManagement',
+    'PackageManagement',
+    'BankNameManagement',
+    'StaticChargeManagement',
+    'CostConfigurationManagement',
+    'ChartManagement',
+    'FortnightSettings',
+  ];
+
+  // Parameter-keyed View components cached per route.fullPath (never collapsed to a single key)
+  const PARAM_KEEP_ALIVE_COMPONENTS = [
+    'ViewCharge',
+    'ViewProduction',
+    'ViewShipping',
+  ];
+
+  const KEEP_ALIVE_INCLUDE = [...KEEP_ALIVE_COMPONENTS, ...PARAM_KEEP_ALIVE_COMPONENTS];
+
   export default {
       components: {
         SnackBar,
@@ -84,7 +142,8 @@
       },
       data() {
         return {
-          keepAliveNames: ['ListCharge', 'ListShipping', 'ListProduction', 'WarehouseDashboard', 'ListSupplierInvoice', 'ListClientInvoice', 'SupplierSettlement', 'ClientSettlement', 'OrderTransferList'],
+          keepAliveNames: KEEP_ALIVE_COMPONENTS,
+          keepAliveInclude: KEEP_ALIVE_INCLUDE,
         };
       },
       computed:{
@@ -92,6 +151,13 @@
         main() { return useMain(pinia) }
       },
       methods: {
+        resolveRouteViewKey(Component, route) {
+          const compName = Component?.type?.name || Component?.type?.__name;
+          if (compName && this.keepAliveNames.includes(compName)) {
+            return compName;
+          }
+          return route.fullPath;
+        },
         collapseSidebar() {
           if (!this.main.sidebar_mini) {
             this.main.sidebar_mini = true;

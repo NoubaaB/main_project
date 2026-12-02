@@ -5,6 +5,7 @@ namespace App\GraphQL;
 use App\Http\Controllers\WarehouseController;
 use App\Models\Warehouse;
 use App\Models\WarehouseCategory;
+use App\Services\WarehouseCacheService;
 use Illuminate\Http\Request;
 
 class WarehouseResolver
@@ -14,6 +15,9 @@ class WarehouseResolver
         return [
             // Queries
             'hierarchicalStock' => fn($root, $args, $ctx) => self::resolveHierarchicalStock($root, $args, $ctx),
+            'chamberLots' => fn($root, $args, $ctx) => self::resolveChamberLots($root, $args, $ctx),
+            'partnerChambersSummary' => fn($root, $args, $ctx) => self::resolvePartnerChambersSummary($root, $args, $ctx),
+            'lotArticleOperations' => fn($root, $args, $ctx) => self::resolveLotArticleOperations($root, $args, $ctx),
             'warehouses' => fn($root, $args, $ctx) => self::resolveWarehouses($root, $args, $ctx),
             'warehouse' => fn($root, $args, $ctx) => self::resolveWarehouse($root, $args, $ctx),
             'warehouseCategories' => fn($root, $args, $ctx) => self::resolveWarehouseCategories($root, $args, $ctx),
@@ -37,9 +41,31 @@ class WarehouseResolver
     public static function resolveHierarchicalStock($root, array $args, $context)
     {
         $controller = app(WarehouseController::class);
-        $request = new \Illuminate\Http\Request($args);
-        $response = $controller->hierarchicalStock($request);
-        return json_decode($response->getContent(), true);
+        $response = $controller->hierarchicalStock(new Request($args));
+        return $response->getData(true);
+    }
+
+    public static function resolveChamberLots($root, array $args, $context)
+    {
+        $controller = app(WarehouseController::class);
+        $warehouseId = (int) ($args['warehouse_id'] ?? 0);
+        $response = $controller->chamberLots(new Request($args), $warehouseId);
+        return $response->getData(true);
+    }
+
+    public static function resolvePartnerChambersSummary($root, array $args, $context)
+    {
+        $controller = app(WarehouseController::class);
+        $response = $controller->partnerChambersSummary(new Request($args));
+        return $response->getData(true);
+    }
+
+    public static function resolveLotArticleOperations($root, array $args, $context)
+    {
+        $controller = app(WarehouseController::class);
+        $balanceId = (int) ($args['balance_id'] ?? 0);
+        $response = $controller->lotArticleOperations(new Request($args), $balanceId);
+        return $response->getData(true);
     }
 
     private static function formatWarehouseNode(Warehouse $w): array
@@ -94,21 +120,33 @@ class WarehouseResolver
 
     public static function resolveWarehouses($root, array $args, $context)
     {
-        $query = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])
-            ->orderBy('name', 'asc');
-
         $rawRegime = $args['stock_regime'] ?? $args['stock_type'] ?? null;
-        if ($rawRegime && strtolower((string) $rawRegime) !== 'all') {
-            $query->where('stock_type', Warehouse::normalizeStockType((string) $rawRegime));
-        }
-        if (!empty($args['client_id'])) {
-            $query->where('client_id', (int) $args['client_id']);
-        }
-        if (!empty($args['supplier_id'])) {
-            $query->where('supplier_id', (int) $args['supplier_id']);
-        }
+        $regime = ($rawRegime && strtolower((string) $rawRegime) !== 'all')
+            ? Warehouse::normalizeStockType((string) $rawRegime)
+            : 'all';
+        $clientId = !empty($args['client_id']) ? (int) $args['client_id'] : null;
+        $supplierId = !empty($args['supplier_id']) ? (int) $args['supplier_id'] : null;
 
-        return $query->get()->map(fn (Warehouse $w) => self::formatWarehouseNode($w))->all();
+        return WarehouseCacheService::remember('gql_warehouses', [
+            'regime' => $regime,
+            'client_id' => $clientId,
+            'supplier_id' => $supplierId,
+        ], function () use ($regime, $clientId, $supplierId) {
+            $query = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])
+                ->orderBy('name', 'asc');
+
+            if ($regime !== 'all') {
+                $query->where('stock_type', $regime);
+            }
+            if ($clientId !== null) {
+                $query->where('client_id', $clientId);
+            }
+            if ($supplierId !== null) {
+                $query->where('supplier_id', $supplierId);
+            }
+
+            return $query->get()->map(fn (Warehouse $w) => self::formatWarehouseNode($w))->all();
+        });
     }
 
     public static function resolveWarehouse($root, array $args, $context)
@@ -120,13 +158,15 @@ class WarehouseResolver
 
     public static function resolveWarehouseCategories($root, array $args, $context)
     {
-        return WarehouseCategory::all()->map(function ($cat) {
-            return [
-                'id' => $cat->id,
-                'name' => $cat->name,
-                'description' => $cat->description,
-            ];
-        })->all();
+        return WarehouseCacheService::remember('gql_warehouse_categories', [], function () {
+            return WarehouseCategory::all()->map(function ($cat) {
+                return [
+                    'id' => $cat->id,
+                    'name' => $cat->name,
+                    'description' => $cat->description,
+                ];
+            })->all();
+        });
     }
 
     public static function resolveChambersOverview($root, array $args, $context)
@@ -185,7 +225,10 @@ class WarehouseResolver
                 'total_in_weight' => 0,
                 'total_out_weight' => 0,
                 'net_weight' => 0,
+                'total_in_boxes' => 0,
+                'total_out_boxes' => 0,
             ],
+            'pagination' => $data['pagination'] ?? null,
             'movements' => $data['movements'] ?? [],
         ];
     }

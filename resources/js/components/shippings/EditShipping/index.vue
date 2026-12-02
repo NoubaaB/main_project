@@ -189,6 +189,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useShipping } from '@/stores/Shipping';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
@@ -306,7 +307,17 @@ export default {
         const s = JSON.parse(JSON.stringify(this.shippingStore.shipping));
         s.details = s.details.map(d => { const { _uid, ...rest } = d; return rest; });
         const id = s.id; delete s.id;
-        await axios.put(`/api/shipping/${id}`, s);
+        const res = await axios.put(`/api/shipping/${id}`, s);
+        const updatedShipping = res.data?.shipping || res.data?.data || null;
+        if (updatedShipping?.id) {
+          mitt.emit('model-changed', {
+            model: 'Shipping',
+            action: 'updated',
+            record_id: Number(updatedShipping.id),
+            record_data: updatedShipping,
+            _local: true,
+          });
+        }
         this.shippingStore.add_shipping(null);
         this.shippingStore.clearDraft();
         sessionStorage.removeItem('detail_shippings_draft');

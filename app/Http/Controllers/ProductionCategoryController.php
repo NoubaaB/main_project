@@ -35,7 +35,7 @@ class ProductionCategoryController extends Controller
             'enable_invoices' => 'boolean',
             'enable_quality_control' => 'boolean',
         ]);
-        $cat = ProductionCategory::create($data);
+        $cat = $this->withoutObserverBroadcast(['ProductionCategory'], fn () => ProductionCategory::create($data));
         $this->broadcastChange('ProductionCategory', 'created', $cat->id, $cat->toArray());
         return response()->json(['production_category' => $cat], 201);
     }
@@ -62,7 +62,7 @@ class ProductionCategoryController extends Controller
             'enable_quality_control' => 'boolean',
             'enable_sell_tracking_number' => 'boolean',
         ]);
-        $productionCategory->update($data);
+        $this->withoutObserverBroadcast(['ProductionCategory'], fn () => $productionCategory->update($data));
         $this->broadcastChange('ProductionCategory', 'updated', $productionCategory->id, $productionCategory->toArray());
         return response()->json(['production_category' => $productionCategory]);
     }
@@ -70,7 +70,7 @@ class ProductionCategoryController extends Controller
     public function destroy(ProductionCategory $productionCategory)
     {
         $id = $productionCategory->id;
-        $productionCategory->delete();
+        $this->withoutObserverBroadcast(['ProductionCategory'], fn () => $productionCategory->delete());
         $this->broadcastChange('ProductionCategory', 'deleted', $id);
         return response()->json(['message' => 'Deleted']);
     }

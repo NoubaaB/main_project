@@ -32,6 +32,18 @@ class Warehouse extends Model
 
     protected $appends = ['active_sejour_rate'];
 
+    protected static function booted(): void
+    {
+        $invalidate = function () {
+            FishTypeWap::clearWarehouseStockTypesCache();
+            \App\Services\WarehouseCacheService::bumpVersion();
+        };
+
+        static::saved($invalidate);
+        static::deleted($invalidate);
+        static::restored($invalidate);
+    }
+
     public function getActiveSejourRateAttribute(): ?array
     {
         if (!$this->has_sejour || !$this->relationLoaded('sejourRates')) {
@@ -318,5 +330,6 @@ class Warehouse extends Model
             2
         );
         $this->saveQuietly(); // saveQuietly to avoid infinite loops
+        \App\Services\WarehouseCacheService::bumpVersion();
     }
 }

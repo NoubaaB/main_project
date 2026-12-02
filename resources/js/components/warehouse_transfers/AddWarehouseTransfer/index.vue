@@ -28,10 +28,10 @@
     <v-divider class="mx-4 mt-3" color="#F9A825"></v-divider>
 
     <!-- TAB: List Transfers -->
-    <ListWarehouseTransfer v-if="activeTab === 0" ref="listTransferRef" @transfer-deleted="showDeleteSnackbar" />
+    <ListWarehouseTransfer v-show="activeTab === 0" ref="listTransferRef" @transfer-deleted="showDeleteSnackbar" />
 
     <!-- TAB: Add Transfer -->
-    <v-card-text v-else-if="activeTab === 1" class="pa-0">
+    <v-card-text v-if="activeTab === 1" class="pa-0">
       <v-row class="ma-0">
         <!-- LEFT: Transfer Info -->
         <v-col cols="12" md="5" class="pa-4">
@@ -285,10 +285,13 @@ export default {
   },
   watch: {
     'transferStore.transfer': { handler() { this.transferStore._persistDraft(); }, deep: true },
+    '$route.query.tab'(t) {
+      this.activeTab = t === 'add' ? 1 : 0;
+    },
     activeTab(v) {
       const q = v === 1 ? { tab: 'add' } : {};
       if (JSON.stringify(this.$route.query) !== JSON.stringify(q)) this.$router.replace({ query: q }).catch(() => {});
-      if (v === 0 && this.$refs.listTransferRef?.fetchTransfers) this.$refs.listTransferRef.fetchTransfers();
+      if (v === 0) this.$nextTick(() => window.dispatchEvent(new Event('resize')));
     },
   },
   methods: {
@@ -358,7 +361,7 @@ export default {
     },
     async refreshTransfers() {
       this.refreshing = true;
-      try { if (this.$refs.listTransferRef?.fetchTransfers) await this.$refs.listTransferRef.fetchTransfers(); } catch (e) { console.error(e); }
+      try { if (this.$refs.listTransferRef?.fetchTransfers) await this.$refs.listTransferRef.fetchTransfers(true); } catch (e) { console.error(e); }
       this.refreshing = false;
     },
     resetTransfer() {
@@ -374,7 +377,17 @@ export default {
         const t = JSON.parse(JSON.stringify(this.transferStore.transfer));
         t.details = t.details.map(d => { const { _uid, ...rest } = d; return rest; });
         delete t.id;
-        await axios.post('/api/warehouse-transfer', t);
+        const res = await axios.post('/api/warehouse-transfer', t);
+        const createdTransfer = res.data?.transfer || res.data?.warehouse_transfer || res.data?.data || null;
+        if (createdTransfer?.id) {
+          mitt.emit('model-changed', {
+            model: 'WarehouseTransfer',
+            action: 'created',
+            record_id: Number(createdTransfer.id),
+            record_data: createdTransfer,
+            _local: true,
+          });
+        }
         this.transferStore.clearDraft();
         sessionStorage.removeItem('detail_transfers_draft');
         this.transferStore.add_transfer();

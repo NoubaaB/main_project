@@ -24,7 +24,7 @@ class StorageInvoiceController extends Controller
      */
     public function index(Request $request)
     {
-        $query = StorageInvoice::with(['warehouse', 'generatedByUser', 'lines']);
+        $query = StorageInvoice::with(['warehouse.client', 'warehouse.supplier', 'generatedByUser', 'lines']);
 
         if ($request->warehouse_id) {
             $query->where('warehouse_id', $request->warehouse_id);
@@ -43,7 +43,7 @@ class StorageInvoiceController extends Controller
      */
     public function show($id)
     {
-        $invoice = StorageInvoice::with(['warehouse', 'generatedByUser', 'lines'])->findOrFail($id);
+        $invoice = StorageInvoice::with(['warehouse.client', 'warehouse.supplier', 'generatedByUser', 'lines'])->findOrFail($id);
         return response()->json(['storage_invoice' => $invoice]);
     }
 
@@ -113,48 +113,52 @@ class StorageInvoiceController extends Controller
 
         DB::beginTransaction();
         try {
-            $invoice = StorageInvoice::create([
-                'warehouse_id' => $warehouse->id,
-                'invoice_number' => $invoiceNumber,
-                'year' => $request->year,
-                'month' => $request->month,
-                'total_stock_in_kg' => $calculation['total_stock_in_kg'],
-                'total_stock_out_kg' => $calculation['total_stock_out_kg'],
-                'manipulation_in_amount' => $calculation['manipulation_in_amount'],
-                'manipulation_out_amount' => $calculation['manipulation_out_amount'],
-                'sejour_amount' => $calculation['sejour_amount'],
-                'total_amount' => $calculation['total_amount'],
-                'service_unit_price' => $calculation['service_unit_price'],
-                'daily_rate_per_kg' => $calculation['daily_rate_per_kg'],
-                'weight_unit' => $calculation['weight_unit'],
-                'status' => 'finalized',
-                'print_counter' => 0,
-                'generated_by' => Auth::id(),
-            ]);
-
-            $invoice->forceFill([
-                'total_ht' => $calculation['total_ht'],
-                'tva_rate' => $calculation['tva_rate'],
-                'tva_amount' => $calculation['tva_amount'],
-            ])->save();
-
-            // Create line items
-            foreach ($calculation['lines'] as $i => $line) {
-                StorageInvoiceLine::create([
-                    'storage_invoice_id' => $invoice->id,
-                    'label' => $line['label'],
-                    'description' => $line['description'] ?? null,
-                    'quantity_kg' => $line['quantity_kg'],
-                    'quantity_days' => $line['quantity_days'],
-                    'unit_price' => $line['unit_price'],
-                    'total_amount' => $line['total_amount'],
-                    'sort_order' => $i,
+            $invoice = $this->withoutObserverBroadcast(['StorageInvoice', 'StorageInvoiceLine'], function () use ($warehouse, $invoiceNumber, $request, $calculation) {
+                $invoice = StorageInvoice::create([
+                    'warehouse_id' => $warehouse->id,
+                    'invoice_number' => $invoiceNumber,
+                    'year' => $request->year,
+                    'month' => $request->month,
+                    'total_stock_in_kg' => $calculation['total_stock_in_kg'],
+                    'total_stock_out_kg' => $calculation['total_stock_out_kg'],
+                    'manipulation_in_amount' => $calculation['manipulation_in_amount'],
+                    'manipulation_out_amount' => $calculation['manipulation_out_amount'],
+                    'sejour_amount' => $calculation['sejour_amount'],
+                    'total_amount' => $calculation['total_amount'],
+                    'service_unit_price' => $calculation['service_unit_price'],
+                    'daily_rate_per_kg' => $calculation['daily_rate_per_kg'],
+                    'weight_unit' => $calculation['weight_unit'],
+                    'status' => 'finalized',
+                    'print_counter' => 0,
+                    'generated_by' => Auth::id(),
                 ]);
-            }
+
+                $invoice->forceFill([
+                    'total_ht' => $calculation['total_ht'],
+                    'tva_rate' => $calculation['tva_rate'],
+                    'tva_amount' => $calculation['tva_amount'],
+                ])->save();
+
+                // Create line items
+                foreach ($calculation['lines'] as $i => $line) {
+                    StorageInvoiceLine::create([
+                        'storage_invoice_id' => $invoice->id,
+                        'label' => $line['label'],
+                        'description' => $line['description'] ?? null,
+                        'quantity_kg' => $line['quantity_kg'],
+                        'quantity_days' => $line['quantity_days'],
+                        'unit_price' => $line['unit_price'],
+                        'total_amount' => $line['total_amount'],
+                        'sort_order' => $i,
+                    ]);
+                }
+
+                return $invoice;
+            });
 
             DB::commit();
 
-            $invoice->load(['warehouse', 'generatedByUser', 'lines']);
+            $invoice->load(['warehouse.client', 'warehouse.supplier', 'generatedByUser', 'lines']);
             $this->broadcastChange('StorageInvoice', 'created', $invoice->id, $invoice->toArray());
 
             return response()->json(['storage_invoice' => $invoice], 201);
@@ -171,10 +175,17 @@ class StorageInvoiceController extends Controller
     {
         $invoice = StorageInvoice::findOrFail($id);
         $invoiceId = $invoice->id;
+        $deleteMeta = [
+            'warehouse_id' => (int) $invoice->warehouse_id,
+            'year' => (int) $invoice->year,
+            'month' => (int) $invoice->month,
+        ];
         // Force delete (not soft) because the unique constraint (warehouse_id, year, month)
         // would block re-creating an invoice for the same period if a soft-deleted row exists.
-        $invoice->forceDelete();
-        $this->broadcastChange('StorageInvoice', 'deleted', $invoiceId);
+        $this->withoutObserverBroadcast(['StorageInvoice', 'StorageInvoiceLine'], function () use ($invoice) {
+            $invoice->forceDelete();
+        });
+        $this->broadcastChange('StorageInvoice', 'deleted', $invoiceId, $deleteMeta);
 
         return response()->json(['message' => 'Deleted']);
     }

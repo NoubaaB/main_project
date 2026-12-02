@@ -1125,6 +1125,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import writtenNumber from 'written-number';
 import { DatePicker } from 'v-calendar';
 import 'v-calendar/style.css';
@@ -1808,6 +1809,17 @@ export default {
 
           const created = await this.orderStore.batchCreateOrders(payload);
           const ids = created.map(o => o.id).filter(Boolean);
+          created.forEach(order => {
+            if (order && order.id) {
+              mitt.emit('model-changed', {
+                model: 'SupplierPaymentOrder',
+                action: 'created',
+                record_id: Number(order.id),
+                record_data: order,
+                _local: true,
+              });
+            }
+          });
 
           this.triggerSummarySnackbar({
             title: this.$t('payment_orders_batch_created', { count: created.length }),
@@ -1873,6 +1885,16 @@ export default {
         const saved = this.isEditMode
           ? await this.orderStore.updateOrder(this.editOrder.id, payload)
           : await this.orderStore.createOrder(payload);
+
+        if (saved && saved.id) {
+          mitt.emit('model-changed', {
+            model: 'SupplierPaymentOrder',
+            action: this.isEditMode ? 'updated' : 'created',
+            record_id: Number(saved.id),
+            record_data: saved,
+            _local: true,
+          });
+        }
 
         this.triggerSummarySnackbar({
           title: this.isEditMode ? this.$t('payment_order_updated_success') : this.$t('payment_order_created_success'),

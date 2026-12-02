@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Charge;
+use App\Models\FiscalYearClosing;
+use App\Models\Fishery;
+use App\Models\Origin;
 use App\Models\Supplier;
 use App\Models\DetailCharge;
 use App\Models\WarehouseBalance;
@@ -12,6 +15,7 @@ use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 class ChargeController extends Controller
 {
@@ -93,53 +97,56 @@ class ChargeController extends Controller
             }
         }
 
-        return DB::transaction(function () use ($data, $request, $totalPrice, $totalWeight, $totalWeightInvoice) {
+        $charge = $this->withoutObserverBroadcast(['Charge', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $totalPrice, $totalWeight, $totalWeightInvoice) {
+            return DB::transaction(function () use ($data, $totalPrice, $totalWeight, $totalWeightInvoice) {
+                // Create charge
+                $charge = Charge::create([
+                    'date' => $data['date'],
+                    'total_price' => $totalPrice,
+                    'total_weight' => $totalWeight,
+                    'total_weight_invoice' => $totalWeightInvoice,
+                    'charge_category_id' => $data['charge_category_id'],
+                    'reception_tracking_number' => $data['reception_tracking_number'] ?? null,
+                    'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
+                    'fishery_id' => $data['fishery_id'] ?? null,
+                    'ship_id' => $data['ship_id'] ?? null,
+                    'origin_id' => $data['origin_id'] ?? null,
+                    'description' => $data['description'] ?? null,
+                    'supplier_id' => $data['supplier_id'] ?? null,
+                ]);
 
-            // Create charge
-            $charge = Charge::create([
-                'date' => $data['date'],
-                'total_price' => $totalPrice,
-                'total_weight' => $totalWeight,
-                'total_weight_invoice' => $totalWeightInvoice,
-                'charge_category_id' => $data['charge_category_id'],
-                'reception_tracking_number' => $data['reception_tracking_number'] ?? null,
-                'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
-                'fishery_id' => $data['fishery_id'] ?? null,
-                'ship_id' => $data['ship_id'] ?? null,
-                'origin_id' => $data['origin_id'] ?? null,
-                'description' => $data['description'] ?? null,
-                'supplier_id' => $data['supplier_id'] ?? null,
-            ]);
+                $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                    (float) $totalPrice,
+                    'charge',
+                    'local',
+                    isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+                );
+                $charge->forceFill([
+                    'tva_rate' => $tax['tva_rate'],
+                    'tva_amount' => $tax['tva_amount'],
+                    'total_ttc' => $tax['total_ttc'],
+                ])->save();
 
-            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
-                (float) $totalPrice,
-                'charge',
-                'local',
-                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
-            );
-            $charge->forceFill([
-                'tva_rate' => $tax['tva_rate'],
-                'tva_amount' => $tax['tva_amount'],
-                'total_ttc' => $tax['total_ttc'],
-            ])->save();
+                // Attach trucks
+                if (!empty($data['truck_ids'])) {
+                    $charge->trucks()->sync($data['truck_ids']);
+                }
 
+                // Create detail charges + warehouse operations
+                foreach ($data['details'] as $detail) {
+                    $dc = $charge->detailCharges()->create($detail);
+                    $this->processWarehouseOperation($dc, $charge);
+                }
 
-            // Attach trucks
-            if (!empty($data['truck_ids'])) {
-                $charge->trucks()->sync($data['truck_ids']);
-            }
-
-            // Create detail charges + warehouse operations
-            foreach ($data['details'] as $detail) {
-                $dc = $charge->detailCharges()->create($detail);
-                $this->processWarehouseOperation($dc, $charge);
-            }
-
-            $charge->load('chargeCategory', 'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production', 'supplierInvoice', 'detailCharges.detailChargeCategory', 'detailCharges.stockable', 'detailCharges.warehouse', 'detailCharges.packageType');
-            $this->broadcastChange('Charge', 'created', $charge->id, $charge->toArray());
-            $this->broadcastChange('WarehouseBalance', 'updated', $charge->id);
-            return response()->json(['charge' => $charge], 201);
+                return $charge;
+            });
         });
+
+        $charge->load($this->chargeBroadcastRelations($charge));
+        $this->broadcastChange('Charge', 'created', $charge->id, $charge->toArray());
+        $this->broadcastChange('WarehouseBalance', 'updated', $charge->id);
+
+        return response()->json(['charge' => $charge], 201);
     }
 
     public function show(Charge $charge)
@@ -224,59 +231,256 @@ class ChargeController extends Controller
         // Capture old state for audit trail
         $oldData = $charge->toArray();
 
-        return DB::transaction(function () use ($data, $charge, $oldData) {
-            // Reverse existing warehouse operations
-            $this->reverseWarehouseOperations($charge);
+        $charge = $this->withoutObserverBroadcast(['Charge', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $charge) {
+            return DB::transaction(function () use ($data, $charge) {
+                // Reverse existing warehouse operations
+                $this->reverseWarehouseOperations($charge);
 
-            // Delete old detail charges
-            $charge->detailCharges()->delete();
+                // Delete old detail charges
+                $charge->detailCharges()->delete();
 
-            // Recalculate totals
-            $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
-            $totalWeight = collect($data['details'])->sum('weight') ?? 0;
-            $totalWeightInvoice = collect($data['details'])->sum(function ($d) {
-                return isset($d['weight_invoice']) && $d['weight_invoice'] !== null ? (float) $d['weight_invoice'] : (float) ($d['weight'] ?? 0);
-            }) ?? 0;
+                // Recalculate totals
+                $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
+                $totalWeight = collect($data['details'])->sum('weight') ?? 0;
+                $totalWeightInvoice = collect($data['details'])->sum(function ($d) {
+                    return isset($d['weight_invoice']) && $d['weight_invoice'] !== null ? (float) $d['weight_invoice'] : (float) ($d['weight'] ?? 0);
+                }) ?? 0;
 
-            $charge->update([
-                'date' => $data['date'],
-                'total_price' => $totalPrice,
-                'total_weight' => $totalWeight,
-                'total_weight_invoice' => $totalWeightInvoice,
-                'charge_category_id' => $data['charge_category_id'],
-                'reception_tracking_number' => $data['reception_tracking_number'] ?? null,
-                'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
-                'fishery_id' => $data['fishery_id'] ?? null,
-                'ship_id' => $data['ship_id'] ?? null,
-                'origin_id' => $data['origin_id'] ?? null,
-                'description' => $data['description'] ?? null,
-                'supplier_id' => $data['supplier_id'] ?? null,
-            ]);
+                $charge->update([
+                    'date' => $data['date'],
+                    'total_price' => $totalPrice,
+                    'total_weight' => $totalWeight,
+                    'total_weight_invoice' => $totalWeightInvoice,
+                    'charge_category_id' => $data['charge_category_id'],
+                    'reception_tracking_number' => $data['reception_tracking_number'] ?? null,
+                    'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
+                    'fishery_id' => $data['fishery_id'] ?? null,
+                    'ship_id' => $data['ship_id'] ?? null,
+                    'origin_id' => $data['origin_id'] ?? null,
+                    'description' => $data['description'] ?? null,
+                    'supplier_id' => $data['supplier_id'] ?? null,
+                ]);
 
-            $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
-                (float) $totalPrice,
-                'charge',
-                'local',
-                isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
-            );
-            $charge->forceFill([
-                'tva_rate' => $tax['tva_rate'],
-                'tva_amount' => $tax['tva_amount'],
-                'total_ttc' => $tax['total_ttc'],
-            ])->save();
+                $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                    (float) $totalPrice,
+                    'charge',
+                    'local',
+                    isset($data['tva_rate']) ? (float) $data['tva_rate'] : null
+                );
+                $charge->forceFill([
+                    'tva_rate' => $tax['tva_rate'],
+                    'tva_amount' => $tax['tva_amount'],
+                    'total_ttc' => $tax['total_ttc'],
+                ])->save();
 
-            $charge->trucks()->sync($data['truck_ids'] ?? []);
+                $charge->trucks()->sync($data['truck_ids'] ?? []);
 
-            foreach ($data['details'] as $detail) {
-                $dc = $charge->detailCharges()->create($detail);
-                $this->processWarehouseOperation($dc, $charge);
-            }
+                foreach ($data['details'] as $detail) {
+                    $dc = $charge->detailCharges()->create($detail);
+                    $this->processWarehouseOperation($dc, $charge);
+                }
 
-            $charge->load('chargeCategory', 'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production', 'supplierInvoice', 'detailCharges.detailChargeCategory', 'detailCharges.stockable', 'detailCharges.warehouse', 'detailCharges.packageType');
-            $this->broadcastChange('Charge', 'updated', $charge->id, $charge->toArray(), $oldData);
-            $this->broadcastChange('WarehouseBalance', 'updated', $charge->id);
-            return response()->json(['charge' => $charge]);
+                return $charge;
+            });
         });
+
+        $charge->load($this->chargeBroadcastRelations($charge));
+        $this->broadcastChange('Charge', 'updated', $charge->id, $charge->toArray(), $oldData);
+        $this->broadcastChange('WarehouseBalance', 'updated', $charge->id);
+
+        return response()->json(['charge' => $charge]);
+    }
+
+    /**
+     * Bulk update allowed fields across multiple un-invoiced charges.
+     */
+    public function bulkUpdate(Request $request)
+    {
+        $base = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:charges,id',
+            'field' => 'nullable|string',
+            'fields' => 'nullable|array',
+        ]);
+
+        $rawFields = is_array($request->input('fields'))
+            ? $request->input('fields')
+            : ($request->filled('field') ? [$request->input('field') => $request->input('value')] : []);
+
+        if (empty($rawFields)) {
+            return response()->json(['message' => 'No fields provided for bulk update.'], 422);
+        }
+
+        $allowedFields = [
+            'date',
+            'charge_category_id',
+            'supplier_id',
+            'fishery_id',
+            'ship_id',
+            'origin_id',
+            'truck_ids',
+            'reception_tracking_number',
+            'tracking_onp_numbers',
+            'description',
+            'tva_rate',
+            'allow_invoice',
+        ];
+
+        $unknownFields = array_diff(array_keys($rawFields), $allowedFields);
+        if (!empty($unknownFields)) {
+            return response()->json([
+                'message' => 'Unsupported field(s) for bulk update: ' . implode(', ', $unknownFields),
+            ], 422);
+        }
+
+        $validatedFields = Validator::make($rawFields, [
+            'date' => 'sometimes|required|date|before_or_equal:today',
+            'charge_category_id' => 'sometimes|required|exists:charge_categories,id',
+            'supplier_id' => 'sometimes|nullable|exists:suppliers,id',
+            'fishery_id' => 'sometimes|nullable|exists:fisheries,id',
+            'ship_id' => 'sometimes|nullable|exists:ships,id',
+            'origin_id' => 'sometimes|nullable|exists:origins,id',
+            'truck_ids' => 'sometimes|nullable|array',
+            'truck_ids.*' => 'integer|exists:trucks,id',
+            'reception_tracking_number' => 'sometimes|nullable|array',
+            'tracking_onp_numbers' => 'sometimes|nullable|array',
+            'description' => 'sometimes|nullable|string|max:1000',
+            'tva_rate' => 'sometimes|nullable|numeric|min:0|max:100',
+            'allow_invoice' => 'sometimes|boolean',
+        ])->validate();
+
+        if (array_key_exists('date', $validatedFields)) {
+            $targetYear = (int) date('Y', strtotime($validatedFields['date']));
+            if (FiscalYearClosing::where('year', $targetYear)->where('is_closed', true)->exists()) {
+                return response()->json([
+                    'message' => "Fiscal year {$targetYear} is closed. Cannot update charge date.",
+                ], 403);
+            }
+        }
+
+        $ids = array_values(array_unique(array_map('intval', $base['ids'])));
+        $charges = Charge::with(['detailCharges'])->whereIn('id', $ids)->get();
+
+        $skippedInvoicedIds = [];
+        $updatable = collect();
+        foreach ($charges as $charge) {
+            if (!empty($charge->invoice_id)) {
+                $skippedInvoicedIds[] = (int) $charge->id;
+                continue;
+            }
+            $updatable->push($charge);
+        }
+
+        if ($updatable->isEmpty()) {
+            return response()->json([
+                'message' => 'Selected charges are linked to supplier invoices and cannot be modified.',
+                'skipped_invoiced_ids' => $skippedInvoicedIds,
+                'updated_count' => 0,
+            ], 422);
+        }
+
+        $oldDataById = [];
+        $taxService = app(MoroccanTaxService::class);
+        $supplierNameOverride = array_key_exists('supplier_id', $validatedFields)
+            ? ($validatedFields['supplier_id'] ? (Supplier::find($validatedFields['supplier_id'])?->name ?: null) : null)
+            : null;
+        $originNameOverride = array_key_exists('origin_id', $validatedFields)
+            ? ($validatedFields['origin_id'] ? (Origin::find($validatedFields['origin_id'])?->name ?: null) : null)
+            : null;
+        $fisheryNameOverride = array_key_exists('fishery_id', $validatedFields)
+            ? ($validatedFields['fishery_id'] ? (Fishery::find($validatedFields['fishery_id'])?->name ?: null) : null)
+            : null;
+
+        $this->withoutObserverBroadcast(['Charge', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use (
+            $updatable,
+            $validatedFields,
+            &$oldDataById,
+            $taxService,
+            $supplierNameOverride,
+            $originNameOverride,
+            $fisheryNameOverride
+        ) {
+            DB::transaction(function () use (
+                $updatable,
+                $validatedFields,
+                &$oldDataById,
+                $taxService,
+                $supplierNameOverride,
+                $originNameOverride,
+                $fisheryNameOverride
+            ) {
+                $scalarUpdates = array_diff_key($validatedFields, array_flip(['truck_ids', 'tva_rate']));
+
+                foreach ($updatable as $charge) {
+                    $oldDataById[$charge->id] = $charge->toArray();
+
+                    if (!empty($scalarUpdates)) {
+                        $charge->fill($scalarUpdates);
+                    }
+
+                    if (array_key_exists('tva_rate', $validatedFields)) {
+                        $tax = $taxService->calculateTaxForAmount(
+                            (float) $charge->total_price,
+                            'charge',
+                            'local',
+                            $validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null
+                        );
+                        $charge->forceFill([
+                            'tva_rate' => $tax['tva_rate'],
+                            'tva_amount' => $tax['tva_amount'],
+                            'total_ttc' => $tax['total_ttc'],
+                        ]);
+                    }
+
+                    $charge->save();
+
+                    if (array_key_exists('truck_ids', $validatedFields)) {
+                        $charge->trucks()->sync($validatedFields['truck_ids'] ?? []);
+                    }
+
+                    $detailIds = $charge->detailCharges->pluck('id')->all();
+                    if (!empty($detailIds)) {
+                        $balanceUpdates = [];
+                        if (array_key_exists('date', $validatedFields)) {
+                            $balanceUpdates['date'] = $validatedFields['date'];
+                            WarehouseBalanceOperation::where('source_type', 'DetailCharge')
+                                ->whereIn('source_id', $detailIds)
+                                ->update(['date' => $validatedFields['date']]);
+                        }
+                        if (array_key_exists('supplier_id', $validatedFields)) {
+                            $balanceUpdates['supplier_name'] = $supplierNameOverride;
+                        }
+                        if (array_key_exists('origin_id', $validatedFields)) {
+                            $balanceUpdates['origin_name'] = $originNameOverride;
+                        }
+                        if (array_key_exists('fishery_id', $validatedFields)) {
+                            $balanceUpdates['fishery_name'] = $fisheryNameOverride;
+                        }
+                        if (array_key_exists('reception_tracking_number', $validatedFields)) {
+                            $tn = $validatedFields['reception_tracking_number'];
+                            $balanceUpdates['reception_tracking_number'] = is_array($tn) ? ($tn[0] ?? null) : null;
+                        }
+                        if (!empty($balanceUpdates)) {
+                            WarehouseBalance::where('source_type', 'DetailCharge')
+                                ->whereIn('source_id', $detailIds)
+                                ->update($balanceUpdates);
+                        }
+                    }
+                }
+            });
+        });
+
+        foreach ($updatable as $charge) {
+            $charge->load($this->chargeBroadcastRelations($charge));
+            $this->broadcastChange('Charge', 'updated', $charge->id, $charge->toArray(), $oldDataById[$charge->id] ?? []);
+        }
+        $this->broadcastChange('WarehouseBalance', 'updated', 0);
+
+        return response()->json([
+            'updated_count' => $updatable->count(),
+            'skipped_invoiced_ids' => $skippedInvoicedIds,
+            'charges' => $updatable->values(),
+        ]);
     }
 
     public function destroy(Request $request)
@@ -294,12 +498,14 @@ class ChargeController extends Controller
             ], 403);
         }
 
-        DB::transaction(function () use ($ids) {
-            $charges = Charge::whereIn('id', $ids)->get();
-            foreach ($charges as $charge) {
-                $this->reverseWarehouseOperations($charge);
-                $charge->delete();
-            }
+        $this->withoutObserverBroadcast(['Charge', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($ids) {
+            DB::transaction(function () use ($ids) {
+                $charges = Charge::whereIn('id', $ids)->get();
+                foreach ($charges as $charge) {
+                    $this->reverseWarehouseOperations($charge);
+                    $charge->delete();
+                }
+            });
         });
 
         foreach ($ids as $id) {
@@ -308,6 +514,28 @@ class ChargeController extends Controller
         $this->broadcastChange('WarehouseBalance', 'updated', 0);
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
+    }
+
+    private function chargeBroadcastRelations(Charge $charge): array
+    {
+        $relations = [
+            'chargeCategory',
+            'supplier',
+            'trucks',
+            'fishery',
+            'ship',
+            'origin',
+            'production.qualityControls',
+            'supplierInvoice',
+            'detailCharges.detailChargeCategory',
+            'detailCharges.stockable',
+            'detailCharges.warehouse',
+            'detailCharges.packageType',
+        ];
+        if (method_exists($charge, 'qualityControl')) {
+            $relations[] = 'qualityControl';
+        }
+        return $relations;
     }
 
     public function get_charges(Request $request)

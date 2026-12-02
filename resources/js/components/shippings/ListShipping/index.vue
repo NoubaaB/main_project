@@ -31,8 +31,9 @@
       </div>
 
       <div class="ls-hero-actions">
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchShippings" :loading="loading">{{ $t('refresh') }}</v-btn>
-        <v-btn v-if="selected.length && auth.hasPermission('shipping.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
+        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchShippings(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('shippings.edit')" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-pencil-box-multiple-outline" @click="showBulkEdit = true">{{ $t('bulk_edit') }} ({{ selected.length }})</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('shippings.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
       </div>
     </div>
   </div>
@@ -45,7 +46,7 @@
     />
   </div>
   <!-- TAB: List Sell -->
-  <v-card-text v-if="activeTab === 0" class="pa-4">
+  <v-card-text v-show="activeTab === 0" class="pa-4">
     <!-- Analytics Row: Calendar | Chart | Statistics -->
     <v-row dense class="mb-3">
       <v-col cols="12" md="3" lg="3">
@@ -1236,9 +1237,22 @@
               </v-list>
             </v-menu>
 
+            <!-- Bulk Edit -->
+            <v-btn
+              v-if="selected.length && auth.hasPermission('shippings.edit')"
+              variant="tonal"
+              color="#4643a0"
+              rounded="lg"
+              size="small"
+              prepend-icon="mdi-pencil-box-multiple-outline"
+              @click="showBulkEdit = true"
+            >
+              {{ $t('bulk_edit') }} ({{ selected.length }})
+            </v-btn>
+
             <!-- Bulk Delete -->
             <v-btn
-              v-if="selected.length && auth.hasPermission('shipping.delete')"
+              v-if="selected.length && auth.hasPermission('shippings.delete')"
               variant="tonal"
               color="error"
               rounded="lg"
@@ -1505,13 +1519,14 @@
     </div>
   </v-card-text>
   <!-- TAB: Add Sell -->
-  <v-card-text v-else-if="activeTab === 1" class="pa-0">
+  <v-card-text v-if="activeTab === 1" class="pa-0">
     <AddShipping />
   </v-card-text>
   <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_sell_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn @click="deleteDialog=false" variant="text">{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
 </v-card>
+<BulkUpdateDialog v-model="showBulkEdit" module="shipping" :selected-records="selectedShippingRecords" module-color="#4643a0" @updated="onBulkUpdated" />
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Shipping" :auditable-id="auditLogRecordId" module-color="#4643a0" />
-<RecordIssueDialog v-model="issueDialogOpen" record-type="Shipping" :record-id="issueDialogRecordId" module-color="#4643a0" @issue-changed="fetchShippings" />
+<RecordIssueDialog v-model="issueDialogOpen" record-type="Shipping" :record-id="issueDialogRecordId" module-color="#4643a0" @issue-changed="_fetchIssueCounts('Shipping')" />
 
 <!-- Summary Snackbar (Rule 5) -->
 <v-snackbar
@@ -1593,11 +1608,12 @@ import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
+import BulkUpdateDialog from '@/components/common/BulkUpdateDialog.vue';
 import { useAuth } from '@/stores/Auth';
 export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin],
-  components:{...script.components,AddShipping,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager},
+  components:{...script.components,AddShipping,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,BulkUpdateDialog},
   data(){return{...script.data.call(this),activeTab:0,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,sellTabs:[{value:0,label:'list_shipping',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('shippings.create')?[{value:1,label:'add_shipping',icon:'mdi-sticker-plus-outline'}]:[])]}},
   computed:{...script.computed,auth(){return useAuth()}},
   methods:{
@@ -1729,7 +1745,7 @@ export default {
       return sections;
     }
   },
-  watch:{...script.watch,activeTab(v){const q=v===1?{tab:'add'}:{};if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0)this.fetchShippings()},showInvoice(v){if(v&&this.selectedShippings.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
+  watch:{...script.watch,'$route.query.tab'(t){this.activeTab=t==='add'?1:0},activeTab(v){const q=v===1?{tab:'add'}:{};if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.selectedShippings.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
   mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig();if(this.$route.query.tab==='add')this.activeTab=1},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},
 };

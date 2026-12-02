@@ -38,31 +38,45 @@ class WarehouseTransferController extends Controller
             'details.*.truck_id' => 'nullable|exists:trucks,id',
         ]);
 
-        return DB::transaction(function () use ($data) {
-            $totalWeight = collect($data['details'])->sum('weight') ?? 0;
+        $transfer = $this->withoutObserverBroadcast(['WarehouseTransfer', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data) {
+            return DB::transaction(function () use ($data) {
+                $totalWeight = collect($data['details'])->sum('weight') ?? 0;
 
-            $transfer = WarehouseTransfer::create([
-                'date' => $data['date'],
-                'total_weight' => $totalWeight,
-                'transfer_tracking_number' => $data['transfer_tracking_number'] ?? null,
-                'description' => $data['description'] ?? null,
-            ]);
+                $transfer = WarehouseTransfer::create([
+                    'date' => $data['date'],
+                    'total_weight' => $totalWeight,
+                    'transfer_tracking_number' => $data['transfer_tracking_number'] ?? null,
+                    'description' => $data['description'] ?? null,
+                ]);
 
-            // Attach trucks
-            if (!empty($data['truck_ids'])) {
-                $transfer->trucks()->sync($data['truck_ids']);
-            }
+                // Attach trucks
+                if (!empty($data['truck_ids'])) {
+                    $transfer->trucks()->sync($data['truck_ids']);
+                }
 
-            // Create detail lines + warehouse operations
-            foreach ($data['details'] as $detail) {
-                $dwt = $transfer->detailWarehouseTransfers()->create($detail);
-                $this->processWarehouseTransfer($dwt, $transfer);
-            }
+                // Create detail lines + warehouse operations
+                foreach ($data['details'] as $detail) {
+                    $dwt = $transfer->detailWarehouseTransfers()->create($detail);
+                    $this->processWarehouseTransfer($dwt, $transfer);
+                }
 
-            $transfer->load('detailWarehouseTransfers', 'trucks');
-            $this->broadcastChange('WarehouseTransfer', 'created', $transfer->id, $transfer->toArray());
-            return response()->json(['warehouse_transfer' => $transfer], 201);
+                return $transfer;
+            });
         });
+
+        $transfer->load([
+            'trucks',
+            'detailWarehouseTransfers.warehouseTransferCategory',
+            'detailWarehouseTransfers.sourceWarehouse',
+            'detailWarehouseTransfers.destinationWarehouse',
+            'detailWarehouseTransfers.stockable',
+            'detailWarehouseTransfers.packageType',
+            'detailWarehouseTransfers.truck',
+        ]);
+        $this->broadcastChange('WarehouseTransfer', 'created', $transfer->id, $transfer->toArray());
+        $this->broadcastChange('WarehouseBalance', 'updated', $transfer->id);
+
+        return response()->json(['warehouse_transfer' => $transfer], 201);
     }
 
     /**
@@ -91,35 +105,51 @@ class WarehouseTransferController extends Controller
             'details.*.truck_id' => 'nullable|exists:trucks,id',
         ]);
 
-        return DB::transaction(function () use ($data, $warehouseTransfer) {
-            // 1. Reverse old warehouse operations
-            $this->reverseWarehouseOperations($warehouseTransfer);
+        $oldData = $warehouseTransfer->toArray();
 
-            // 2. Delete old detail lines
-            $warehouseTransfer->detailWarehouseTransfers()->delete();
+        $warehouseTransfer = $this->withoutObserverBroadcast(['WarehouseTransfer', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $warehouseTransfer) {
+            return DB::transaction(function () use ($data, $warehouseTransfer) {
+                // 1. Reverse old warehouse operations
+                $this->reverseWarehouseOperations($warehouseTransfer);
 
-            // 3. Update transfer header
-            $totalWeight = collect($data['details'])->sum('weight') ?? 0;
-            $warehouseTransfer->update([
-                'date' => $data['date'],
-                'total_weight' => $totalWeight,
-                'transfer_tracking_number' => $data['transfer_tracking_number'] ?? null,
-                'description' => $data['description'] ?? null,
-            ]);
+                // 2. Delete old detail lines
+                $warehouseTransfer->detailWarehouseTransfers()->delete();
 
-            // 4. Sync trucks
-            $warehouseTransfer->trucks()->sync($data['truck_ids'] ?? []);
+                // 3. Update transfer header
+                $totalWeight = collect($data['details'])->sum('weight') ?? 0;
+                $warehouseTransfer->update([
+                    'date' => $data['date'],
+                    'total_weight' => $totalWeight,
+                    'transfer_tracking_number' => $data['transfer_tracking_number'] ?? null,
+                    'description' => $data['description'] ?? null,
+                ]);
 
-            // 5. Recreate detail lines + warehouse operations
-            foreach ($data['details'] as $detail) {
-                $dwt = $warehouseTransfer->detailWarehouseTransfers()->create($detail);
-                $this->processWarehouseTransfer($dwt, $warehouseTransfer);
-            }
+                // 4. Sync trucks
+                $warehouseTransfer->trucks()->sync($data['truck_ids'] ?? []);
 
-            $warehouseTransfer->load('detailWarehouseTransfers', 'trucks');
-            $this->broadcastChange('WarehouseTransfer', 'updated', $warehouseTransfer->id, $warehouseTransfer->toArray());
-            return response()->json(['warehouse_transfer' => $warehouseTransfer]);
+                // 5. Recreate detail lines + warehouse operations
+                foreach ($data['details'] as $detail) {
+                    $dwt = $warehouseTransfer->detailWarehouseTransfers()->create($detail);
+                    $this->processWarehouseTransfer($dwt, $warehouseTransfer);
+                }
+
+                return $warehouseTransfer;
+            });
         });
+
+        $warehouseTransfer->load([
+            'trucks',
+            'detailWarehouseTransfers.warehouseTransferCategory',
+            'detailWarehouseTransfers.sourceWarehouse',
+            'detailWarehouseTransfers.destinationWarehouse',
+            'detailWarehouseTransfers.stockable',
+            'detailWarehouseTransfers.packageType',
+            'detailWarehouseTransfers.truck',
+        ]);
+        $this->broadcastChange('WarehouseTransfer', 'updated', $warehouseTransfer->id, $warehouseTransfer->toArray(), $oldData);
+        $this->broadcastChange('WarehouseBalance', 'updated', $warehouseTransfer->id);
+
+        return response()->json(['warehouse_transfer' => $warehouseTransfer]);
     }
 
     public function show(WarehouseTransfer $warehouseTransfer)
@@ -141,17 +171,20 @@ class WarehouseTransferController extends Controller
         $ids = $request->input('ids', []);
         if (empty($ids)) return response()->json(['message' => 'No IDs provided'], 400);
 
-        DB::transaction(function () use ($ids) {
-            $transfers = WarehouseTransfer::whereIn('id', $ids)->get();
-            foreach ($transfers as $transfer) {
-                $this->reverseWarehouseOperations($transfer);
-                $transfer->delete();
-            }
+        $this->withoutObserverBroadcast(['WarehouseTransfer', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($ids) {
+            DB::transaction(function () use ($ids) {
+                $transfers = WarehouseTransfer::whereIn('id', $ids)->get();
+                foreach ($transfers as $transfer) {
+                    $this->reverseWarehouseOperations($transfer);
+                    $transfer->delete();
+                }
+            });
         });
 
         foreach ($ids as $id) {
             $this->broadcastChange('WarehouseTransfer', 'deleted', (int) $id);
         }
+        $this->broadcastChange('WarehouseBalance', 'updated', 0);
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
     }
@@ -201,8 +234,8 @@ class WarehouseTransferController extends Controller
     /**
      * Process warehouse balance for a detail warehouse transfer.
      *
-     * 1. Stock OUT from source warehouse: create WarehouseBalanceOperation on matching balance
-     * 2. Stock IN to destination warehouse: create new WarehouseBalance
+     * 1. Stock OUT from source warehouse: FIFO-splits across open WarehouseBalance lots
+     * 2. Stock IN to destination warehouse: creates corresponding WarehouseBalance lots
      */
     private function processWarehouseTransfer(DetailWarehouseTransfer $dwt, WarehouseTransfer $transfer): void
     {
@@ -210,54 +243,114 @@ class WarehouseTransferController extends Controller
             return;
         }
 
-        $weight = $dwt->weight ?? 0;
-        $trackingNumber = $dwt->source_tracking_number;
+        $weight = round((float) ($dwt->weight ?? 0), 2);
+        $packages = round((float) ($dwt->nbr_box ?? 0), 2);
+        if ($weight <= 0 && $packages <= 0) {
+            return;
+        }
 
-        // 1. STOCK OUT from source warehouse
-        $balance = WarehouseBalance::where('warehouse_id', $dwt->source_warehouse_id)
-            ->where('stockable_type', $dwt->stockable_type)
+        $trackingNumber = $dwt->source_tracking_number;
+        $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $dwt->stockable_type), '\\/');
+        $typeVariants = array_values(array_unique([$dwt->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
+        $isPackageOnly = ($weight <= 0 && $packages > 0);
+
+        $sourceWh = \App\Models\Warehouse::with('client:id,name')->find($dwt->source_warehouse_id);
+        $destWh = \App\Models\Warehouse::with('client:id,name')->find($dwt->destination_warehouse_id);
+
+        // 1. Query open balances FIFO (date asc, id asc)
+        $balances = WarehouseBalance::with('operations')
+            ->where('warehouse_id', $dwt->source_warehouse_id)
+            ->whereIn('stockable_type', $typeVariants)
             ->where('stockable_id', $dwt->stockable_id)
             ->where('warehouse_operation', 'stock_in')
             ->where('is_finished', false)
+            ->when($isPackageOnly, fn($q) => $q->where('package_count', '>', 0))
+            ->when(!$isPackageOnly, fn($q) => $q->where('remaining_weight', '>', 0))
             ->when($trackingNumber, fn($q) => $q->where('reception_tracking_number', $trackingNumber))
             ->orderBy('date', 'asc')
-            ->first();
+            ->orderBy('id', 'asc')
+            ->get();
 
-        if ($balance) {
+        $remainingWeightToMove = $weight;
+        $remainingPackagesToMove = $packages;
+
+        foreach ($balances as $balance) {
+            if ($isPackageOnly) {
+                if ($remainingPackagesToMove <= 0) {
+                    break;
+                }
+                $alreadyOutPkgs = (float) $balance->operations->sum('package_count');
+                $availPkgs = max(0.0, round((float) ($balance->package_count ?? 0) - $alreadyOutPkgs, 2));
+                if ($availPkgs <= 0) {
+                    continue;
+                }
+                $takePkgs = min($remainingPackagesToMove, $availPkgs);
+                $takeWeight = 0.0;
+            } else {
+                if ($remainingWeightToMove <= 0) {
+                    break;
+                }
+                $availWeight = max(0.0, round((float) $balance->remaining_weight, 2));
+                if ($availWeight <= 0) {
+                    continue;
+                }
+                $takeWeight = min($remainingWeightToMove, $availWeight);
+                $takePkgs = 0.0;
+                if ($remainingPackagesToMove > 0) {
+                    if ($takeWeight >= $remainingWeightToMove) {
+                        $takePkgs = $remainingPackagesToMove;
+                    } else {
+                        $alreadyOutPkgs = (float) $balance->operations->sum('package_count');
+                        $availPkgs = max(0.0, round((float) ($balance->package_count ?? 0) - $alreadyOutPkgs, 2));
+                        $proportional = round($remainingPackagesToMove * ($takeWeight / $remainingWeightToMove), 2);
+                        $takePkgs = $availPkgs > 0 ? min($proportional, $availPkgs) : $proportional;
+                    }
+                }
+            }
+
+            $unitPrice = (float) ($balance->unit_price ?? 0);
+            $splitPrice = round($unitPrice * ($isPackageOnly ? $takePkgs : $takeWeight), 2);
+            $resolvedClientName = $balance->client_name
+                ?: ($destWh?->client?->name ?? $sourceWh?->client?->name ?? null);
+
             WarehouseBalanceOperation::create([
                 'warehouse_balance_id' => $balance->id,
                 'date' => $transfer->date,
-                'weight' => $weight,
-                'unit_price' => $balance->unit_price ?? 0,
-                'total_price' => ($balance->unit_price ?? 0) * $weight,
-                'package_count' => $dwt->nbr_box ?? 0,
+                'weight' => $takeWeight,
+                'unit_price' => $unitPrice,
+                'total_price' => $splitPrice,
+                'package_count' => $takePkgs,
                 'source_type' => 'WarehouseTransfer',
                 'source_id' => $transfer->id,
-                'client_name' => null,
+                'client_name' => $resolvedClientName,
             ]);
             $balance->recalculateRemaining();
 
-            // 2. STOCK IN to destination warehouse
+            // 2. STOCK IN to destination warehouse for this split lot
             WarehouseBalance::create([
                 'warehouse_id' => $dwt->destination_warehouse_id,
                 'stockable_type' => $dwt->stockable_type,
                 'stockable_id' => $dwt->stockable_id,
-                'reception_tracking_number' => $trackingNumber,
+                'reception_tracking_number' => $balance->reception_tracking_number ?: $trackingNumber,
                 'warehouse_operation' => 'stock_in',
                 'date' => $transfer->date,
-                'total_weight' => $weight,
-                'remaining_weight' => $weight,
-                'total_price' => ($balance->unit_price ?? 0) * $weight,
-                'unit_price' => $balance->unit_price ?? 0,
-                'package_count' => $dwt->nbr_box ?? 0,
-                'package_type_id' => $dwt->package_type_id,
+                'total_weight' => $takeWeight,
+                'remaining_weight' => $takeWeight,
+                'total_price' => $splitPrice,
+                'unit_price' => $unitPrice,
+                'package_count' => $takePkgs,
+                'package_type_id' => $dwt->package_type_id ?? $balance->package_type_id,
                 'supplier_name' => $balance->supplier_name,
                 'origin_name' => $balance->origin_name,
                 'fishery_name' => $balance->fishery_name,
+                'client_name' => $resolvedClientName,
                 'source_type' => 'WarehouseTransfer',
                 'source_id' => $transfer->id,
                 'is_finished' => false,
             ]);
+
+            $remainingWeightToMove = round($remainingWeightToMove - $takeWeight, 2);
+            $remainingPackagesToMove = round($remainingPackagesToMove - $takePkgs, 2);
         }
     }
 

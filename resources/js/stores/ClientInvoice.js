@@ -127,9 +127,15 @@ export const useClientInvoice = defineStore("clientInvoice", {
                 const invoices = res.data.client_invoices || [];
                 this.use_export_layout = invoices.some(inv => inv.type_invoice === 'export');
                 let data = this.formatedClientInvoiceData(invoices);
+                this.g_items = [];
                 this.items = data;
-                // Initialize headers if not set yet
-                if (!this._headers.length) this.initHeaders();
+                // Initialize headers if not set yet, or strip stale grouped header
+                if (!this._headers.length) {
+                    this.initHeaders();
+                } else {
+                    const groupedKey = this.grouped_headers?.key;
+                    this.headers = this.headers.filter(h => h.key !== groupedKey);
+                }
                 return data;
             } catch (error) {
                 console.error("getClientInvoicesByIds error:", error);
@@ -174,7 +180,7 @@ export const useClientInvoice = defineStore("clientInvoice", {
                     const truckNames = (shipping.trucks || []).map(t => t.registration_plate || t.name).join(', ');
                     return details.map(detail => ({
                         date: shipping.date,
-                        article_type: detail.article_description || main.getStockableInvoiceName(detail.stockable_id, detail.stockable_type, detail),
+                        article_type: (detail.article_description && String(detail.article_description).trim()) || main.getStockableInvoiceName(detail.stockable_id, detail.stockable_type, detail),
                         license_plate: truckNames,
                         shipping_tracking_number: trackingNumbers,
                         total_weight: detail.weight,
@@ -190,8 +196,8 @@ export const useClientInvoice = defineStore("clientInvoice", {
                         : (production.production_tracking_number || '');
                     return details.map(detail => ({
                         date: production.date,
-                        article_type: detail.article_description || main.getStockableInvoiceName(detail.stockable_id, detail.stockable_type, detail),
-                        license_plate: '',
+                        article_type: (detail.article_description && String(detail.article_description).trim()) || main.getStockableInvoiceName(detail.stockable_id, detail.stockable_type, detail),
+                        license_plate: detail.truck?.registration_plate || detail.truck?.name || '',
                         shipping_tracking_number: trackingNumbers,
                         total_weight: detail.weight,
                         unit_price: detail.unit_price,

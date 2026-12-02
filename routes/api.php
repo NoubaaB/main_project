@@ -87,6 +87,7 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get("charges/get_charges", [ChargeController::class, "get_charges"])->middleware('check.permission:charges.view');
         Route::get("charge/{charge}", [ChargeController::class, "show"])->middleware('check.permission:charges.view');
         Route::post("charge", [ChargeController::class, "store"])->middleware('check.permission:charges.create');
+        Route::post("charge/bulk-update", [ChargeController::class, "bulkUpdate"])->middleware('check.permission:charges.edit');
         Route::put("charge/{charge}", [ChargeController::class, "update"])->middleware('check.permission:charges.edit');
         Route::delete("charge", [ChargeController::class, "destroy"])->middleware('check.permission:charges.delete');
         Route::post("charge/check-tracking-number", [ChargeController::class, "checkTrackingNumberUniqueness"]);
@@ -118,6 +119,7 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get("shippings/get_shippings", [ShippingController::class, "get_shippings"])->middleware('check.permission:shippings.view');
         Route::get("shipping/{shipping}", [ShippingController::class, "show"])->middleware('check.permission:shippings.view');
         Route::post("shipping", [ShippingController::class, "store"])->middleware('check.permission:shippings.create');
+        Route::post("shipping/bulk-update", [ShippingController::class, "bulkUpdate"])->middleware('check.permission:shippings.edit');
         Route::put("shipping/{shipping}", [ShippingController::class, "update"])->middleware('check.permission:shippings.edit');
         Route::delete("shipping", [ShippingController::class, "destroy"])->middleware('check.permission:shippings.delete');
         Route::post("shipping/check-tracking-number", [ShippingController::class, "checkShippingTrackingNumberUniqueness"]);
@@ -140,6 +142,7 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get("productions/analytics", [App\Http\Controllers\ProductionController::class, "analytics"])->middleware('check.permission:production.view');
         Route::get("productions", [App\Http\Controllers\ProductionController::class, "index"])->middleware('check.permission:production.view');
         Route::post("productions/recalculate-secondary-packaging", [App\Http\Controllers\ProductionController::class, "recalculateSecondaryPackaging"])->middleware('check.permission:production.edit');
+        Route::post("productions/bulk-update", [App\Http\Controllers\ProductionController::class, "bulkUpdate"])->middleware('check.permission:production.edit');
         Route::get("productions/{production}", [App\Http\Controllers\ProductionController::class, "show"])->middleware('check.permission:production.view');
         Route::post("productions", [App\Http\Controllers\ProductionController::class, "store"])->middleware('check.permission:production.create');
         Route::put("productions/{production}", [App\Http\Controllers\ProductionController::class, "update"])->middleware('check.permission:production.edit');
@@ -167,6 +170,9 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("warehouses/recalculate/preview", [WarehouseController::class, "previewRecalculation"])->middleware('check.permission:warehouses.view');
         Route::post("warehouses/recalculate", [WarehouseController::class, "executeRecalculation"])->middleware('check.permission:warehouses.edit');
         Route::get("warehouses/hierarchical-stock", [WarehouseController::class, "hierarchicalStock"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/partner-chambers-summary", [WarehouseController::class, "partnerChambersSummary"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/lot-articles/{balance}/operations", [WarehouseController::class, "lotArticleOperations"])->whereNumber('balance')->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/{warehouse}/lots", [WarehouseController::class, "chamberLots"])->whereNumber('warehouse')->middleware('check.permission:warehouses.view');
         Route::get("warehouses/dashboard-data", [WarehouseController::class, "dashboardData"])->middleware('check.permission:warehouses.view');
         Route::get("warehouses/stock-par-lot", [WarehouseController::class, "stockParLot"])->middleware('check.permission:warehouses.view');
         Route::get("warehouses/lot-traceability/{lotNumber}", [WarehouseController::class, "lotTraceability"])->middleware('check.permission:warehouses.view');

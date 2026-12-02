@@ -4,12 +4,12 @@
     <v-card-text class="pa-4">
       <div class="d-flex flex-wrap align-center ga-2 mb-4" style="min-width: 0; max-width: 100%;">
         <div style="flex: 1 1 220px; min-width: 0;">
-          <v-autocomplete v-model="selectedWarehouses" :items="sejourWarehouses" item-title="name" item-value="id" :label="$t('select_warehouse')" multiple chips closable-chips density="compact" variant="outlined" rounded color="#a21ee5" hide-details @update:model-value="fetchInvoices">
+          <v-autocomplete v-model="selectedWarehouses" :items="sejourWarehouses" item-title="name" item-value="id" :label="$t('select_warehouse')" multiple chips closable-chips density="compact" variant="outlined" rounded color="#a21ee5" hide-details @update:model-value="fetchInvoices(true)">
             <template #chip="{ item, props: p }"><v-chip v-bind="p" color="#a21ee5" variant="tonal" closable>{{ item.title }}</v-chip></template>
           </v-autocomplete>
         </div>
         <div style="flex: 0 1 124px; min-width: 110px;">
-          <v-select v-model="selectedYear" :items="yearOptions" :label="$t('year')" density="compact" variant="outlined" rounded color="#a21ee5" hide-details @update:model-value="fetchInvoices"></v-select>
+          <v-select v-model="selectedYear" :items="yearOptions" :label="$t('year')" density="compact" variant="outlined" rounded color="#a21ee5" hide-details @update:model-value="fetchInvoices(true)"></v-select>
         </div>
         <div style="flex: 0 1 155px; min-width: 135px;">
           <v-select v-model="selectedMonth" :items="monthOptions" :label="$t('month_label')" density="compact" variant="outlined" rounded color="#a21ee5" hide-details></v-select>

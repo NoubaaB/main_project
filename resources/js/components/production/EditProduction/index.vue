@@ -213,6 +213,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useProduction } from '@/stores/Production';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
@@ -344,7 +345,17 @@ export default {
         const p = JSON.parse(JSON.stringify(this.prodStore.production));
         p.details = p.details.map(d => { const { _uid, ...rest } = d; return rest; });
         const id = p.id; delete p.id;
-        await axios.put(`/api/productions/${id}`, p);
+        const res = await axios.put(`/api/productions/${id}`, p);
+        const updatedProd = res.data?.production || res.data?.data || null;
+        if (updatedProd?.id) {
+          mitt.emit('model-changed', {
+            model: 'Production',
+            action: 'updated',
+            record_id: Number(updatedProd.id),
+            record_data: updatedProd,
+            _local: true,
+          });
+        }
         this.prodStore.add_production(null);
         this.prodStore.clearDraft();
         sessionStorage.removeItem('detail_productions_draft');

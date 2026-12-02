@@ -32,8 +32,10 @@ class GuanoTypeController extends Controller
         $validated['name_es'] = $validated['name_es'] ?? $validated['name_fr'] ?? $request->input('name', '');
         $validated['name_in_invoice'] = $validated['name_in_invoice'] ?? $validated['name_fr'] ?? '';
 
-        $guanoType = GuanoType::create($validated);
-        $this->broadcastChange('GuanoType', 'created', $guanoType->id);
+        $guanoType = $this->withoutObserverBroadcast(['GuanoType'], function () use ($validated) {
+            return GuanoType::create($validated);
+        });
+        $this->broadcastChange('GuanoType', 'created', $guanoType->id, $guanoType->toArray());
 
         return response()->json(['guano_type' => $guanoType], 201);
     }
@@ -55,16 +57,22 @@ class GuanoTypeController extends Controller
             'description' => 'nullable|string|max:1000',
         ]);
 
-        $guanoType->update($validated);
-        $this->broadcastChange('GuanoType', 'updated', $guanoType->id);
+        $oldData = $guanoType->toArray();
+        $this->withoutObserverBroadcast(['GuanoType'], function () use ($guanoType, $validated) {
+            $guanoType->update($validated);
+        });
+        $this->broadcastChange('GuanoType', 'updated', $guanoType->id, $guanoType->toArray(), $oldData);
 
         return response()->json(['guano_type' => $guanoType]);
     }
 
     public function destroy(GuanoType $guanoType)
     {
-        $guanoType->delete();
-        $this->broadcastChange('GuanoType', 'deleted', $guanoType->id);
+        $id = (int) $guanoType->id;
+        $this->withoutObserverBroadcast(['GuanoType'], function () use ($guanoType) {
+            $guanoType->delete();
+        });
+        $this->broadcastChange('GuanoType', 'deleted', $id);
 
         return response()->json(['message' => 'Deleted']);
     }

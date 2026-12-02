@@ -33,7 +33,7 @@ class ShipController extends Controller
         $data = $request->validate([
             'name' => 'required|string|max:255',
         ]);
-        $ship = Ship::create($data);
+        $ship = $this->withoutObserverBroadcast(['Ship'], fn () => Ship::create($data));
         $this->broadcastChange('Ship', 'created', $ship->id, $ship->toArray());
         return response()->json(['ship' => $ship], 201);
     }

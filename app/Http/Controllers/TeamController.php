@@ -40,11 +40,15 @@ class TeamController extends Controller
         $workforceIds = $data['workforce_ids'] ?? [];
         unset($data['workforce_ids']);
 
-        $team = Team::create($data);
+        $team = $this->withoutObserverBroadcast(['Team'], function () use ($data, $workforceIds) {
+            $team = Team::create($data);
 
-        if (!empty($workforceIds)) {
-            $team->workforces()->sync($workforceIds);
-        }
+            if (!empty($workforceIds)) {
+                $team->workforces()->sync($workforceIds);
+            }
+
+            return $team;
+        });
 
         $team = $team->fresh()->load(['corporal', 'workforces'])->loadCount('workforces');
         $this->broadcastChange('Team', 'created', $team->id, $team->toArray());
@@ -79,11 +83,14 @@ class TeamController extends Controller
         $workforceIds = $data['workforce_ids'] ?? [];
         unset($data['workforce_ids']);
 
-        $team->update($data);
-        $team->workforces()->sync($workforceIds);
+        $oldData = $team->toArray();
+        $this->withoutObserverBroadcast(['Team'], function () use ($team, $data, $workforceIds) {
+            $team->update($data);
+            $team->workforces()->sync($workforceIds);
+        });
 
         $team = $team->fresh()->load(['corporal', 'workforces'])->loadCount('workforces');
-        $this->broadcastChange('Team', 'updated', $team->id, $team->toArray());
+        $this->broadcastChange('Team', 'updated', $team->id, $team->toArray(), $oldData);
 
         return response()->json(['team' => $team], 200);
     }
@@ -95,7 +102,9 @@ class TeamController extends Controller
     {
         $team = Team::findOrFail($id);
         $teamId = $team->id;
-        $team->delete();
+        $this->withoutObserverBroadcast(['Team'], function () use ($team) {
+            $team->delete();
+        });
 
         $this->broadcastChange('Team', 'deleted', $teamId);
 

@@ -39,27 +39,38 @@ class InventoryController extends Controller
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
         ]);
 
-        return DB::transaction(function () use ($data, $request) {
-            $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
-            $totalWeight = collect($data['details'])->sum('weight') ?? 0;
+        $inventory = $this->withoutObserverBroadcast(['Inventory', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data) {
+            return DB::transaction(function () use ($data) {
+                $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
+                $totalWeight = collect($data['details'])->sum('weight') ?? 0;
 
-            $inventory = Inventory::create([
-                'date' => $data['date'],
-                'total_price' => $totalPrice,
-                'total_weight' => $totalWeight,
-                'inventory_tracking_number' => $data['inventory_tracking_number'] ?? null,
-                'description' => $data['description'] ?? null,
-            ]);
+                $inventory = Inventory::create([
+                    'date' => $data['date'],
+                    'total_price' => $totalPrice,
+                    'total_weight' => $totalWeight,
+                    'inventory_tracking_number' => $data['inventory_tracking_number'] ?? null,
+                    'description' => $data['description'] ?? null,
+                ]);
 
-            foreach ($data['details'] as $detail) {
-                $di = $inventory->detailInventories()->create($detail);
-                $this->processWarehouseOperation($di, $inventory);
-            }
+                foreach ($data['details'] as $detail) {
+                    $di = $inventory->detailInventories()->create($detail);
+                    $this->processWarehouseOperation($di, $inventory);
+                }
 
-            $inventory->load('detailInventories');
-            $this->broadcastChange('Inventory', 'created', $inventory->id, $inventory->toArray());
-            return response()->json(['inventory' => $inventory], 201);
+                return $inventory;
+            });
         });
+
+        $inventory->load([
+            'detailInventories.detailInventoryCategory',
+            'detailInventories.stockable',
+            'detailInventories.warehouse',
+            'detailInventories.packageType',
+        ]);
+        $this->broadcastChange('Inventory', 'created', $inventory->id, $inventory->toArray());
+        $this->broadcastChange('WarehouseBalance', 'updated', $inventory->id);
+
+        return response()->json(['inventory' => $inventory], 201);
     }
 
     public function show(Inventory $inventory)
@@ -93,33 +104,46 @@ class InventoryController extends Controller
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
         ]);
 
-        return DB::transaction(function () use ($data, $inventory) {
-            // Reverse existing warehouse operations
-            $this->reverseWarehouseOperations($inventory);
+        $oldData = $inventory->toArray();
 
-            // Delete old detail inventories
-            $inventory->detailInventories()->delete();
+        $inventory = $this->withoutObserverBroadcast(['Inventory', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $inventory) {
+            return DB::transaction(function () use ($data, $inventory) {
+                // Reverse existing warehouse operations
+                $this->reverseWarehouseOperations($inventory);
 
-            $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
-            $totalWeight = collect($data['details'])->sum('weight') ?? 0;
+                // Delete old detail inventories
+                $inventory->detailInventories()->delete();
 
-            $inventory->update([
-                'date' => $data['date'],
-                'total_price' => $totalPrice,
-                'total_weight' => $totalWeight,
-                'inventory_tracking_number' => $data['inventory_tracking_number'] ?? null,
-                'description' => $data['description'] ?? null,
-            ]);
+                $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
+                $totalWeight = collect($data['details'])->sum('weight') ?? 0;
 
-            foreach ($data['details'] as $detail) {
-                $di = $inventory->detailInventories()->create($detail);
-                $this->processWarehouseOperation($di, $inventory);
-            }
+                $inventory->update([
+                    'date' => $data['date'],
+                    'total_price' => $totalPrice,
+                    'total_weight' => $totalWeight,
+                    'inventory_tracking_number' => $data['inventory_tracking_number'] ?? null,
+                    'description' => $data['description'] ?? null,
+                ]);
 
-            $inventory->load('detailInventories');
-            $this->broadcastChange('Inventory', 'updated', $inventory->id, $inventory->toArray());
-            return response()->json(['inventory' => $inventory]);
+                foreach ($data['details'] as $detail) {
+                    $di = $inventory->detailInventories()->create($detail);
+                    $this->processWarehouseOperation($di, $inventory);
+                }
+
+                return $inventory;
+            });
         });
+
+        $inventory->load([
+            'detailInventories.detailInventoryCategory',
+            'detailInventories.stockable',
+            'detailInventories.warehouse',
+            'detailInventories.packageType',
+        ]);
+        $this->broadcastChange('Inventory', 'updated', $inventory->id, $inventory->toArray(), $oldData);
+        $this->broadcastChange('WarehouseBalance', 'updated', $inventory->id);
+
+        return response()->json(['inventory' => $inventory]);
     }
 
     public function destroy(Request $request)
@@ -127,17 +151,20 @@ class InventoryController extends Controller
         $ids = $request->input('ids', []);
         if (empty($ids)) return response()->json(['message' => 'No IDs provided'], 400);
 
-        DB::transaction(function () use ($ids) {
-            $inventories = Inventory::whereIn('id', $ids)->get();
-            foreach ($inventories as $inventory) {
-                $this->reverseWarehouseOperations($inventory);
-                $inventory->delete();
-            }
+        $this->withoutObserverBroadcast(['Inventory', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($ids) {
+            DB::transaction(function () use ($ids) {
+                $inventories = Inventory::whereIn('id', $ids)->get();
+                foreach ($inventories as $inventory) {
+                    $this->reverseWarehouseOperations($inventory);
+                    $inventory->delete();
+                }
+            });
         });
 
         foreach ($ids as $id) {
             $this->broadcastChange('Inventory', 'deleted', (int) $id);
         }
+        $this->broadcastChange('WarehouseBalance', 'updated', 0);
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
     }
@@ -173,7 +200,7 @@ class InventoryController extends Controller
             'tracking_number' => 'required|string',
         ]);
 
-        $exists = Inventory::whereJsonContains('inventory_tracking_numbers', $data['tracking_number'])
+        $exists = Inventory::whereJsonContains('inventory_tracking_number', $data['tracking_number'])
             ->first();
 
         if ($exists) {
@@ -202,7 +229,7 @@ class InventoryController extends Controller
         $weight = $di->weight ?? 0;
         $totalPrice = $di->total_price ?? 0;
         $packages = $di->nbr_box ?? 0;
-        $trackingNumber = $inventory->inventory_tracking_numbers[0] ?? null;
+        $trackingNumber = $inventory->inventory_tracking_number[0] ?? null;
 
         if ($di->warehouse_operation === 'stock_in') {
             WarehouseBalance::create([
@@ -227,8 +254,10 @@ class InventoryController extends Controller
             ]);
         } else {
             // stock_out
+            $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $di->stockable_type), '\\/');
+            $typeVariants = array_values(array_unique([$di->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
             $balance = WarehouseBalance::where('warehouse_id', $di->warehouse_id)
-                ->where('stockable_type', $di->stockable_type)
+                ->whereIn('stockable_type', $typeVariants)
                 ->where('stockable_id', $di->stockable_id)
                 ->where('warehouse_operation', 'stock_in')
                 ->where('is_finished', false)
@@ -368,95 +397,100 @@ class InventoryController extends Controller
             'reason' => 'nullable|string|max:1000',
         ]);
 
-        return DB::transaction(function () use ($data) {
-            $createdResets = [];
-            $totalClearedWeightAll = 0;
-            $totalClearedPriceAll = 0;
-            $totalBalancesAffectedAll = 0;
+        $result = $this->withoutObserverBroadcast(['Inventory', 'WarehouseBalance', 'WarehouseBalanceOperation', 'Warehouse'], function () use ($data) {
+            return DB::transaction(function () use ($data) {
+                $createdResets = [];
+                $totalClearedWeightAll = 0;
+                $totalClearedPriceAll = 0;
+                $totalBalancesAffectedAll = 0;
 
-            foreach ($data['warehouse_ids'] as $whId) {
-                $balances = WarehouseBalance::where('warehouse_id', $whId)
-                    ->where('warehouse_operation', 'stock_in')
-                    ->where('date', '<=', $data['date'])
-                    ->where('is_finished', false)
-                    ->where(function ($q) {
-                        $q->where('remaining_weight', '>', 0)
-                          ->orWhere('package_count', '>', 0);
-                    })
-                    ->get();
+                foreach ($data['warehouse_ids'] as $whId) {
+                    $balances = WarehouseBalance::where('warehouse_id', $whId)
+                        ->where('warehouse_operation', 'stock_in')
+                        ->where('date', '<=', $data['date'])
+                        ->where('is_finished', false)
+                        ->where(function ($q) {
+                            $q->where('remaining_weight', '>', 0)
+                              ->orWhere('package_count', '>', 0);
+                        })
+                        ->get();
 
-                $totalWeight = 0;
-                $totalPrice = 0;
-                $distinctArticles = [];
+                    $totalWeight = 0;
+                    $totalPrice = 0;
+                    $distinctArticles = [];
 
-                $resetRecord = WarehouseStockReset::create([
-                    'warehouse_id' => $whId,
-                    'reset_date' => $data['date'],
-                    'reason' => $data['reason'] ?? null,
-                    'created_by' => auth()->id(),
-                    'total_weight_cleared' => 0,
-                    'total_price_cleared' => 0,
-                    'articles_count' => 0,
-                    'balances_affected_count' => 0,
-                ]);
-
-                foreach ($balances as $balance) {
-                    $clearedWeight = (float) $balance->remaining_weight;
-                    $clearedPrice = (float) ($balance->effective_total_price ?: round(($balance->unit_price ?? 0) * $clearedWeight, 2));
-                    $clearedPkgs = (float) ($balance->package_count ?? 0);
-
-                    WarehouseBalanceOperation::create([
-                        'warehouse_balance_id' => $balance->id,
-                        'date' => $data['date'],
-                        'weight' => $clearedWeight,
-                        'package_count' => $clearedPkgs,
-                        'unit_price' => $balance->unit_price ?? 0,
-                        'total_price' => $clearedPrice,
-                        'source_type' => 'WarehouseStockReset',
-                        'source_id' => $resetRecord->id,
-                        'client_name' => 'Stock Reset Checkpoint',
+                    $resetRecord = WarehouseStockReset::create([
+                        'warehouse_id' => $whId,
+                        'reset_date' => $data['date'],
+                        'reason' => $data['reason'] ?? null,
+                        'created_by' => auth()->id(),
+                        'total_weight_cleared' => 0,
+                        'total_price_cleared' => 0,
+                        'articles_count' => 0,
+                        'balances_affected_count' => 0,
                     ]);
 
-                    $balance->recalculateRemaining();
+                    foreach ($balances as $balance) {
+                        $clearedWeight = (float) $balance->remaining_weight;
+                        $clearedPrice = (float) ($balance->effective_total_price ?: round(($balance->unit_price ?? 0) * $clearedWeight, 2));
+                        $clearedPkgs = (float) ($balance->package_count ?? 0);
 
-                    $totalWeight += $clearedWeight;
-                    $totalPrice += $clearedPrice;
-                    $distinctArticles[$balance->stockable_type . '_' . $balance->stockable_id] = true;
+                        WarehouseBalanceOperation::create([
+                            'warehouse_balance_id' => $balance->id,
+                            'date' => $data['date'],
+                            'weight' => $clearedWeight,
+                            'package_count' => $clearedPkgs,
+                            'unit_price' => $balance->unit_price ?? 0,
+                            'total_price' => $clearedPrice,
+                            'source_type' => 'WarehouseStockReset',
+                            'source_id' => $resetRecord->id,
+                            'client_name' => 'Stock Reset Checkpoint',
+                        ]);
+
+                        $balance->recalculateRemaining();
+
+                        $totalWeight += $clearedWeight;
+                        $totalPrice += $clearedPrice;
+                        $distinctArticles[$balance->stockable_type . '_' . $balance->stockable_id] = true;
+                    }
+
+                    $resetRecord->update([
+                        'total_weight_cleared' => round($totalWeight, 2),
+                        'total_price_cleared' => round($totalPrice, 2),
+                        'articles_count' => count($distinctArticles),
+                        'balances_affected_count' => $balances->count(),
+                    ]);
+
+                    $warehouse = Warehouse::find($whId);
+                    if ($warehouse) {
+                        $warehouse->recalculateTotalWeight();
+                    }
+
+                    $resetRecord->load(['warehouse', 'creator']);
+                    $createdResets[] = $resetRecord;
+
+                    $totalClearedWeightAll += $totalWeight;
+                    $totalClearedPriceAll += $totalPrice;
+                    $totalBalancesAffectedAll += $balances->count();
                 }
 
-                $resetRecord->update([
-                    'total_weight_cleared' => round($totalWeight, 2),
-                    'total_price_cleared' => round($totalPrice, 2),
-                    'articles_count' => count($distinctArticles),
-                    'balances_affected_count' => $balances->count(),
-                ]);
-
-                $warehouse = Warehouse::find($whId);
-                if ($warehouse) {
-                    $warehouse->recalculateTotalWeight();
-                }
-
-                $resetRecord->load(['warehouse', 'creator']);
-                $createdResets[] = $resetRecord;
-
-                $totalClearedWeightAll += $totalWeight;
-                $totalClearedPriceAll += $totalPrice;
-                $totalBalancesAffectedAll += $balances->count();
-
-                $this->broadcastChange('WarehouseStockReset', 'created', $resetRecord->id, $resetRecord->toArray());
-                $this->broadcastChange('WarehouseBalance', 'updated', 0);
-                $this->broadcastChange('Warehouse', 'updated', $whId);
-            }
-
-            return response()->json([
-                'success' => true,
-                'resets' => $createdResets,
-                'total_weight_cleared' => round($totalClearedWeightAll, 2),
-                'total_price_cleared' => round($totalClearedPriceAll, 2),
-                'balances_affected' => $totalBalancesAffectedAll,
-                'warehouses_count' => count($data['warehouse_ids']),
-            ], 201);
+                return [
+                    'resets' => $createdResets,
+                    'total_weight_cleared' => round($totalClearedWeightAll, 2),
+                    'total_price_cleared' => round($totalClearedPriceAll, 2),
+                    'balances_affected' => $totalBalancesAffectedAll,
+                    'warehouses_count' => count($data['warehouse_ids']),
+                ];
+            });
         });
+
+        foreach ($result['resets'] as $resetRecord) {
+            $this->broadcastChange('WarehouseStockReset', 'created', $resetRecord->id, $resetRecord->toArray());
+            $this->broadcastChange('Warehouse', 'updated', (int) $resetRecord->warehouse_id);
+        }
+        $this->broadcastChange('WarehouseBalance', 'updated', 0);
+
+        return response()->json(array_merge(['success' => true], $result), 201);
     }
 
     /**
@@ -477,35 +511,39 @@ class InventoryController extends Controller
      */
     public function undoStockReset($id)
     {
-        return DB::transaction(function () use ($id) {
-            $reset = WarehouseStockReset::findOrFail($id);
-            $whId = $reset->warehouse_id;
+        $whId = $this->withoutObserverBroadcast(['Inventory', 'WarehouseBalance', 'WarehouseBalanceOperation', 'Warehouse'], function () use ($id) {
+            return DB::transaction(function () use ($id) {
+                $reset = WarehouseStockReset::findOrFail($id);
+                $whId = (int) $reset->warehouse_id;
 
-            $ops = WarehouseBalanceOperation::where('source_type', 'WarehouseStockReset')
-                ->where('source_id', $reset->id)
-                ->get();
+                $ops = WarehouseBalanceOperation::where('source_type', 'WarehouseStockReset')
+                    ->where('source_id', $reset->id)
+                    ->get();
 
-            foreach ($ops as $op) {
-                $balance = $op->warehouseBalance;
-                $op->delete();
-                if ($balance) {
-                    $balance->recalculateRemaining();
+                foreach ($ops as $op) {
+                    $balance = $op->warehouseBalance;
+                    $op->delete();
+                    if ($balance) {
+                        $balance->recalculateRemaining();
+                    }
                 }
-            }
 
-            $reset->delete();
+                $reset->delete();
 
-            $warehouse = Warehouse::find($whId);
-            if ($warehouse) {
-                $warehouse->recalculateTotalWeight();
-            }
+                $warehouse = Warehouse::find($whId);
+                if ($warehouse) {
+                    $warehouse->recalculateTotalWeight();
+                }
 
-            $this->broadcastChange('WarehouseStockReset', 'deleted', (int) $id);
-            $this->broadcastChange('WarehouseBalance', 'updated', 0);
-            $this->broadcastChange('Warehouse', 'updated', $whId);
-
-            return response()->json(['success' => true, 'message' => 'Stock reset successfully reversed']);
+                return $whId;
+            });
         });
+
+        $this->broadcastChange('WarehouseStockReset', 'deleted', (int) $id);
+        $this->broadcastChange('WarehouseBalance', 'updated', 0);
+        $this->broadcastChange('Warehouse', 'updated', $whId);
+
+        return response()->json(['success' => true, 'message' => 'Stock reset successfully reversed']);
     }
 }
 

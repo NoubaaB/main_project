@@ -57,13 +57,15 @@ class QualityControlController extends Controller
         $data['created_by'] = $request->user()?->id;
         $data['approval_status'] = 'pending';
 
-        $qc = QualityControl::create($data);
+        $qc = $this->withoutObserverBroadcast(['QualityControl'], function () use ($data) {
+            $qc = QualityControl::create($data);
+            $result = $qc->computeGrade();
+            $qc->update($result);
+            return $qc;
+        });
 
-        $result = $qc->computeGrade();
-        $qc->update($result);
-
-        $qc->load('creator', 'approver');
-        $this->broadcastChange('QualityControl', 'created', $qc->id, $qc->toArray());
+        $qc->load('creator', 'approver', 'production:id,charge_id');
+        $this->broadcastChange('QualityControl', 'created', $qc->id, $this->buildBroadcastPayload($qc));
 
         return response()->json(['quality_control' => $qc], 201);
     }
@@ -96,13 +98,14 @@ class QualityControlController extends Controller
             'reinspection_required' => 'nullable|boolean',
         ]);
 
-        $qualityControl->update($data);
+        $this->withoutObserverBroadcast(['QualityControl'], function () use ($qualityControl, $data) {
+            $qualityControl->update($data);
+            $result = $qualityControl->computeGrade();
+            $qualityControl->update($result);
+        });
 
-        $result = $qualityControl->computeGrade();
-        $qualityControl->update($result);
-
-        $qualityControl->load('creator', 'approver');
-        $this->broadcastChange('QualityControl', 'updated', $qualityControl->id, $qualityControl->toArray());
+        $qualityControl->load('creator', 'approver', 'production:id,charge_id');
+        $this->broadcastChange('QualityControl', 'updated', $qualityControl->id, $this->buildBroadcastPayload($qualityControl));
 
         return response()->json(['quality_control' => $qualityControl]);
     }
@@ -116,13 +119,15 @@ class QualityControlController extends Controller
             'approval_status' => 'required|in:approved,rejected,needs_reinspection',
         ]);
 
-        $qualityControl->update([
-            'approval_status' => $data['approval_status'],
-            'approved_by' => $request->user()?->id,
-        ]);
+        $this->withoutObserverBroadcast(['QualityControl'], function () use ($qualityControl, $data, $request) {
+            $qualityControl->update([
+                'approval_status' => $data['approval_status'],
+                'approved_by' => $request->user()?->id,
+            ]);
+        });
 
-        $qualityControl->load('creator', 'approver');
-        $this->broadcastChange('QualityControl', 'updated', $qualityControl->id, $qualityControl->toArray());
+        $qualityControl->load('creator', 'approver', 'production:id,charge_id');
+        $this->broadcastChange('QualityControl', 'updated', $qualityControl->id, $this->buildBroadcastPayload($qualityControl));
 
         return response()->json(['quality_control' => $qualityControl]);
     }
@@ -132,11 +137,33 @@ class QualityControlController extends Controller
      */
     public function destroy(QualityControl $qualityControl)
     {
-        $id = $qualityControl->id;
-        $productionId = $qualityControl->production_id;
-        $qualityControl->delete();
-        $this->broadcastChange('QualityControl', 'deleted', $id, ['production_id' => $productionId]);
+        $id = (int) $qualityControl->id;
+        $qualityControl->loadMissing('production:id,charge_id');
+        $productionId = $qualityControl->production_id ? (int) $qualityControl->production_id : null;
+        $chargeId = $qualityControl->getAttribute('charge_id') ?? $qualityControl->production?->charge_id;
+
+        $this->withoutObserverBroadcast(['QualityControl'], function () use ($qualityControl) {
+            $qualityControl->delete();
+        });
+
+        $payload = array_filter([
+            'production_id' => $productionId,
+            'charge_id' => $chargeId !== null ? (int) $chargeId : null,
+        ], fn ($v) => $v !== null);
+
+        $this->broadcastChange('QualityControl', 'deleted', $id, $payload);
 
         return response()->json(['message' => 'Quality control record deleted']);
+    }
+
+    private function buildBroadcastPayload(QualityControl $qc): array
+    {
+        $payload = $qc->toArray();
+        $chargeId = $qc->getAttribute('charge_id') ?? $qc->production?->charge_id;
+        if ($chargeId !== null) {
+            $payload['charge_id'] = (int) $chargeId;
+        }
+        unset($payload['production']);
+        return $payload;
     }
 }

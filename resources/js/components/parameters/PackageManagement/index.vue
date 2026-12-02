@@ -760,11 +760,16 @@
 import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
+import { usePackageType } from '@/stores/PackageType';
+import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'PackageManagement',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       items: [], loading: false,
       search: '',
       dialog: false, editing: null, saving: false,
@@ -868,8 +873,18 @@ export default {
     hasActiveFilters() { return Object.values(this.columnFilters).some(f => f && f.length > 0); },
   },
   mounted() {
+    this._isActive = true;
     this.fetchItems();
     mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchItems(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this._onMC);
@@ -892,33 +907,56 @@ export default {
       }, interval);
     },
     _onMC(d) {
-      if (d.model === 'PackageType') {
-        this.fetchItems();
-        if (d.action && d.user_id !== this.main.user?.id) {
-          const actionText = d.action === 'created' ? this.$t('created') : d.action === 'updated' ? this.$t('updated') : this.$t('deleted');
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model === 'PackageType') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchItems(true);
+          return;
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        const payload = { action, record_id: recordId, record_data: recordData };
+        patchUnscopedList(this.items, payload);
+        const pkgStore = usePackageType();
+        if (pkgStore.list !== this.items && Array.isArray(pkgStore.list)) {
+          patchUnscopedList(pkgStore.list, payload);
+        }
+        if (!isLocal && this._isActive && action && d.user_id !== this.main.user?.id) {
+          const actionText = action === 'created' ? this.$t('created') : action === 'updated' ? this.$t('updated') : this.$t('deleted');
           this.triggerSummarySnackbar(
             `${this.$t('package_type')}: ${actionText}`,
-            d.data?.name_fr || d.data?.name_en || '',
-            'info'
+            recordData?.name_fr || recordData?.name_en || (recordId ? `#${recordId}` : ''),
+            action === 'deleted' ? 'error' : 'info'
           );
         }
       }
-      if (d.model === 'PackageSecondaryConfig' && this.selectedPackage) {
-        this.fetchSecondaryRules();
-        if (d.action && d.user_id !== this.main.user?.id) {
-          const actionText = d.action === 'created' ? this.$t('created') : d.action === 'updated' ? this.$t('updated') : this.$t('deleted');
+      if (model === 'PackageSecondaryConfig' && this.selectedPackage) {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchSecondaryRules();
+        } else if (action === 'deleted' || Number(recordData?.package_type_id) === Number(this.selectedPackage.id)) {
+          patchUnscopedList(this.secondaryRulesList, { action, record_id: recordId, record_data: recordData });
+        }
+        if (!isLocal && this._isActive && action && d.user_id !== this.main.user?.id) {
+          const actionText = action === 'created' ? this.$t('created') : action === 'updated' ? this.$t('updated') : this.$t('deleted');
           this.triggerSummarySnackbar(
             `${this.$t('secondary_packaging_config')}: ${actionText}`,
             '',
-            'info'
+            action === 'deleted' ? 'error' : 'info'
           );
         }
       }
     },
     getColumnOptions(key) { const set = new Set(); this.items.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
-    async fetchItems() {
+    async fetchItems(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
-      try { const r = await axios.get('/api/package-types'); this.items = r.data.package_types || []; } catch (e) { console.error(e); }
+      try {
+        const r = await axios.get('/api/package-types');
+        this.items = r.data.package_types || [];
+        usePackageType().list = this.items;
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
+      } catch (e) { console.error(e); }
       this.loading = false;
     },
     openDialog(item) {
@@ -969,15 +1007,22 @@ export default {
           size: this.form.size !== null && this.form.size !== undefined ? String(this.form.size) : '',
         };
         const displayName = this.form.name_fr || this.form.name_en || '';
-        if (this.editing) {
-          await axios.put(`/api/package-types/${this.editing.id}`, payload);
-          this.triggerSummarySnackbar(this.$t('package_type_updated'), displayName, 'success');
-        } else {
-          await axios.post('/api/package-types', payload);
-          this.triggerSummarySnackbar(this.$t('package_type_created'), displayName, 'success');
+        const wasEdit = Boolean(this.editing);
+        const res = wasEdit
+          ? await axios.put(`/api/package-types/${this.editing.id}`, payload)
+          : await axios.post('/api/package-types', payload);
+        const saved = res.data?.package_type || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const wsPayload = { action: wasEdit ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.items, wsPayload);
+          const pkgStore = usePackageType();
+          if (pkgStore.list !== this.items && Array.isArray(pkgStore.list)) {
+            patchUnscopedList(pkgStore.list, wsPayload);
+          }
+          mitt.emit('model-changed', { model: 'PackageType', ...wsPayload, _local: true });
         }
+        this.triggerSummarySnackbar(this.$t(wasEdit ? 'package_type_updated' : 'package_type_created'), displayName, 'success');
         this.dialog = false;
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), e.response?.data?.message || 'Error', 'error');
@@ -988,11 +1033,18 @@ export default {
     async executeDelete() {
       this.deleteDialog = false;
       if (!this.deleteTarget) return;
+      const targetId = Number(this.deleteTarget.id);
       const targetName = this.deleteTarget.name_fr || this.deleteTarget.name_en || '';
       try {
-        await axios.delete(`/api/package-types/${this.deleteTarget.id}`);
+        await axios.delete(`/api/package-types/${targetId}`);
+        const wsPayload = { action: 'deleted', record_id: targetId, record_data: null };
+        patchUnscopedList(this.items, wsPayload);
+        const pkgStore = usePackageType();
+        if (pkgStore.list !== this.items && Array.isArray(pkgStore.list)) {
+          patchUnscopedList(pkgStore.list, wsPayload);
+        }
+        mitt.emit('model-changed', { model: 'PackageType', ...wsPayload, _local: true });
         this.triggerSummarySnackbar(this.$t('package_type_deleted'), targetName, 'success');
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), 'Delete failed', 'error');
@@ -1099,19 +1151,26 @@ export default {
           components: this.secondaryForm.components || [],
         };
 
-        if (this.editingSecondaryRule) {
-          const res = await axios.put(`/api/package-secondary-configs/${this.editingSecondaryRule.id}`, payload);
-          const recalc = res.data?.recalculation;
-          const countInfo = recalc ? ` (${recalc.productions_count} ${this.$t('productions_updated')})` : '';
-          this.triggerSummarySnackbar(this.$t('secondary_packaging_config') + ': ' + this.$t('updated') + countInfo, startDate, 'success');
+        const wasEditRule = Boolean(this.editingSecondaryRule);
+        const res = wasEditRule
+          ? await axios.put(`/api/package-secondary-configs/${this.editingSecondaryRule.id}`, payload)
+          : await axios.post('/api/package-secondary-configs', payload);
+        const recalc = res.data?.recalculation;
+        const countInfo = recalc ? ` (${recalc.productions_count} ${this.$t('productions_updated')})` : '';
+        this.triggerSummarySnackbar(
+          this.$t('secondary_packaging_config') + ': ' + this.$t(wasEditRule ? 'updated' : 'created') + countInfo,
+          startDate,
+          'success'
+        );
+        const savedRule = res.data?.package_secondary_config || res.data?.config || res.data?.data;
+        if (savedRule && savedRule.id) {
+          const wsPayload = { action: wasEditRule ? 'updated' : 'created', record_id: Number(savedRule.id), record_data: savedRule };
+          patchUnscopedList(this.secondaryRulesList, wsPayload);
+          mitt.emit('model-changed', { model: 'PackageSecondaryConfig', ...wsPayload, _local: true });
         } else {
-          const res = await axios.post('/api/package-secondary-configs', payload);
-          const recalc = res.data?.recalculation;
-          const countInfo = recalc ? ` (${recalc.productions_count} ${this.$t('productions_updated')})` : '';
-          this.triggerSummarySnackbar(this.$t('secondary_packaging_config') + ': ' + this.$t('created') + countInfo, startDate, 'success');
+          await this.fetchSecondaryRules();
         }
         this.resetSecondaryForm();
-        await this.fetchSecondaryRules();
         this.secondaryActiveTab = 'history';
       } catch (e) {
         console.error(e);
@@ -1124,8 +1183,10 @@ export default {
         const res = await axios.delete(`/api/package-secondary-configs/${rule.id}`);
         const recalc = res.data?.recalculation;
         const countInfo = recalc ? ` (${recalc.productions_count} ${this.$t('productions_updated')})` : '';
+        const wsPayload = { action: 'deleted', record_id: Number(rule.id), record_data: null };
+        patchUnscopedList(this.secondaryRulesList, wsPayload);
+        mitt.emit('model-changed', { model: 'PackageSecondaryConfig', ...wsPayload, _local: true });
         this.triggerSummarySnackbar(this.$t('secondary_packaging_config') + ': ' + this.$t('deleted') + countInfo, '', 'success');
-        await this.fetchSecondaryRules();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), 'Delete failed', 'error');

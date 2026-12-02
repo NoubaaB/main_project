@@ -540,15 +540,20 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import mitt from '@/plugins/mitt';
 import { useFortnightSetting } from '@/stores/FortnightSetting';
 import { useWorkforceMovement } from '@/stores/WorkforceMovement';
 import { useMain } from '@/stores/Main';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'FortnightSettings',
   components: { SegmentedPillToggle },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       activeTab: 'settings',
       search: '',
       columnFilters: {},
@@ -765,19 +770,53 @@ export default {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
       this.snackbar.show = false;
     },
+    async fetchData(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
+      await this.settingStore.fetch();
+      try {
+        await this.movementStore.fetchSetting();
+        if (this.movementStore.thresholdDays) {
+          this.absenceThreshold = this.movementStore.thresholdDays;
+        }
+      } catch (e) {
+        console.warn('Failed to load absence threshold:', e);
+      }
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    },
+    _onMC(d) {
+      if (!d) return;
+      const { model, action, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model !== 'FortnightSetting') return;
+      if (isBulk || (action !== 'deleted' && !recordData)) {
+        this.fetchData(true);
+        return;
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      if (!isLocal && this._isActive && action) {
+        const msg = action === 'deleted'
+          ? this.$t('setting_deleted')
+          : this.$t('settings_updated');
+        this.showSummarySnackbar(msg, action === 'deleted' ? 'error' : 'info', action === 'deleted' ? 'mdi-delete-sweep' : 'mdi-sync');
+      }
+    },
   },
   async mounted() {
-    await this.settingStore.fetch();
-    try {
-      await this.movementStore.fetchSetting();
-      if (this.movementStore.thresholdDays) {
-        this.absenceThreshold = this.movementStore.thresholdDays;
-      }
-    } catch (e) {
-      console.warn('Failed to load absence threshold:', e);
+    this._isActive = true;
+    await this.fetchData();
+    mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchData(true);
     }
   },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() {
+    mitt.off('model-changed', this._onMC);
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
   },
 };

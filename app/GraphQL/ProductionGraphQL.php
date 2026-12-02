@@ -72,6 +72,7 @@ type DetailProduction {
     production_id: Int
     detail_production_category_id: Int
     detail_production_category: DetailProductionCategory
+    article_description: String
     stockable_id: Int
     stockable_type: String
     stockable: StockableItem

@@ -415,6 +415,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useProduction } from '@/stores/Production';
 import { useMain } from '@/stores/Main';
 import { useProductionCategory } from '@/stores/ProductionCategory';
@@ -611,7 +612,17 @@ export default {
         const p = JSON.parse(JSON.stringify(this.prodStore.production));
         p.details = p.details.map(d => { const { _uid, ...rest } = d; return rest; });
         delete p.id;
-        await axios.post('/api/productions', p);
+        const res = await axios.post('/api/productions', p);
+        const createdProd = res.data?.production || res.data?.data || null;
+        if (createdProd?.id) {
+          mitt.emit('model-changed', {
+            model: 'Production',
+            action: 'created',
+            record_id: Number(createdProd.id),
+            record_data: createdProd,
+            _local: true,
+          });
+        }
         this.prodStore.clearDraft();
         sessionStorage.removeItem('detail_productions_draft');
         this.prodStore.add_production(null);

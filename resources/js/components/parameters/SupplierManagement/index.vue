@@ -1244,12 +1244,15 @@ import { useAuth } from '@/stores/Auth';
 import { useSupplier } from '@/stores/Supplier';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useBankName } from '@/stores/BankName';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'SupplierManagement',
   data() {
     return {
-      items: [],
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       loading: false,
       dialog: false,
       editing: null,
@@ -1314,6 +1317,7 @@ export default {
     supplierStore() { return useSupplier(); },
     warehouseStore() { return useWarehouse(); },
     bankNameStore() { return useBankName(); },
+    items() { return this.supplierStore.list || []; },
     warehouseCategories() {
       if (Array.isArray(this.auth?.warehouse_categories) && this.auth.warehouse_categories.length > 0) {
         return this.auth.warehouse_categories;
@@ -1414,11 +1418,18 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.fetchItems();
-    this.warehouseStore.fetchCategories();
-    this.warehouseStore.fetchWarehouses();
-    this.bankNameStore.fetchAll();
     mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchItems(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this._onMC);
@@ -1426,28 +1437,40 @@ export default {
   },
   methods: {
     _onMC(d) {
-      if (d.model === 'Supplier') {
-        this.fetchItems();
-        if (d.actor_id && this.auth?.user?.id && Number(d.actor_id) !== Number(this.auth.user.id)) {
+      if (!d) return;
+      const { model, action, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model === 'Supplier') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchItems(true);
+          return;
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && d.actor_id && this.auth?.user?.id && Number(d.actor_id) !== Number(this.auth.user.id)) {
           this.triggerSummarySnackbar(
             this.$t('ai_snackbar_updated_by', { user: d.user_name || '-' }),
-            d.record_data?.name || this.$t('supplier'),
+            recordData?.name || this.$t('supplier'),
             '#E65100'
           );
         }
+        return;
       }
-      if (d.model === 'Warehouse') {
-        this.fetchItems();
-        if (d.actor_id && this.auth?.user?.id && Number(d.actor_id) !== Number(this.auth.user.id)) {
+      if (model === 'Warehouse') {
+        if (isBulk) {
+          this.fetchItems(true);
+          return;
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && d.actor_id && this.auth?.user?.id && Number(d.actor_id) !== Number(this.auth.user.id)) {
           this.triggerSummarySnackbar(
             this.$t('ai_snackbar_updated_by', { user: d.user_name || '-' }),
-            d.record_data?.name || this.$t('warehouse'),
+            recordData?.name || this.$t('warehouse'),
             '#E65100'
           );
         }
+        return;
       }
-      if (d.model === 'WarehouseCategory') this.warehouseStore.fetchCategories(true);
-      if (d.model === 'BankName') this.bankNameStore.fetchAll();
+      if (model === 'WarehouseCategory' && isBulk) this.warehouseStore.fetchCategories(true);
+      if (model === 'BankName' && isBulk) this.bankNameStore.fetchAll();
     },
     getPartnerWarehouses(item) {
       if (!item || !item.id) return [];
@@ -1519,7 +1542,6 @@ export default {
         ch.original_category_id = updated?.warehouse_category_id ?? ch.warehouse_category_id ?? null;
         ch.original_has_sejour = Boolean(updated?.has_sejour ?? ch.has_sejour);
         this.triggerSummarySnackbar(this.$t('chamber_renamed_success'), ch.name, '#E65100');
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         const msg = e.response?.data?.message || this.$t('error_occurred');
@@ -1556,7 +1578,6 @@ export default {
         }
         this.showAddChamberForm = false;
         this.newChamberForm = { name: '', warehouse_category_id: null, has_sejour: true };
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         const msg = e.response?.data?.message || this.$t('error_occurred');
@@ -1641,11 +1662,18 @@ export default {
         }
       }, interval);
     },
-    async fetchItems() {
+    async fetchItems(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
-        const list = await this.supplierStore.fetchSuppliers();
-        this.items = list;
+        await Promise.all([
+          this.supplierStore.fetchSuppliers(),
+          this.warehouseStore.fetchCategories(force),
+          this.warehouseStore.fetchWarehouses(),
+          this.bankNameStore.fetchAll(),
+        ]);
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) {
         console.error(e);
       }
@@ -1812,7 +1840,6 @@ export default {
           );
         }
         this.dialog = false;
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         const msg = e.response?.data?.message || this.$t('error_occurred');
@@ -1835,7 +1862,6 @@ export default {
       try {
         await this.supplierStore.deleteSupplier(this.deleteTarget.id);
         this.triggerSummarySnackbar(this.$t('supplier_deleted'), targetName, '#E65100');
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), e.response?.data?.message || this.$t('error_occurred'), 'error');

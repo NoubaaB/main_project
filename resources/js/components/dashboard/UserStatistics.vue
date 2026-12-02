@@ -912,6 +912,8 @@ import VueApexCharts from 'vue3-apexcharts';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
+import mitt from '@/plugins/mitt';
+import { getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 
 export default {
@@ -922,6 +924,10 @@ export default {
   },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
+      _recentLiveEventKeys: new Map(),
       loading: false,
       stats: null,
       activePreset: '30d',
@@ -1362,8 +1368,20 @@ export default {
   },
 
   mounted() {
+    this._isActive = true;
     this.fetchData();
     this.initWebSocketListeners();
+  },
+
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchData(false);
+    }
+  },
+
+  deactivated() {
+    this._isActive = false;
   },
 
   beforeUnmount() {
@@ -1468,6 +1486,8 @@ export default {
           statsData = data;
         }
         this.stats = statsData;
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
 
         if (isManual) {
           this.triggerSummarySnackbar({
@@ -1652,56 +1672,50 @@ export default {
 
     /* ── WebSocket Real-Time Listeners (User Rule 3 & 5) ── */
     initWebSocketListeners() {
-      if (typeof window.Echo === 'undefined') return;
-
-      // 1. Listen on global model changes
-      try {
-        window.Echo.channel('model-changes')
-          .listen('.model.changed', (data) => {
-            this.handleLiveEvent(data);
-          });
-      } catch (e) {
-        console.warn('[UserStats] Echo model-changes error:', e);
-      }
-
-      // 2. Listen on module individual channels
-      const channels = ['charges', 'productions', 'shippings', 'warehouses', 'inventory'];
-      channels.forEach(ch => {
-        try {
-          window.Echo.channel(ch)
-            .listen('.created', (e) => this.handleChannelEvent(ch, 'created', e))
-            .listen('.updated', (e) => this.handleChannelEvent(ch, 'updated', e))
-            .listen('.deleted', (e) => this.handleChannelEvent(ch, 'deleted', e));
-        } catch (e) {}
-      });
+      if (this._onModelChangedBound) return;
+      this._onModelChangedBound = (data) => this.handleLiveEvent(data);
+      mitt.on('model-changed', this._onModelChangedBound);
     },
 
     destroyWebSocketListeners() {
-      if (typeof window.Echo === 'undefined') return;
-      try {
-        window.Echo.leave('model-changes');
-      } catch (e) {}
-
-      const channels = ['charges', 'productions', 'shippings', 'warehouses', 'inventory'];
-      channels.forEach(ch => {
-        try {
-          window.Echo.leave(ch);
-        } catch (e) {}
-      });
+      if (this._onModelChangedBound) {
+        mitt.off('model-changed', this._onModelChangedBound);
+        this._onModelChangedBound = null;
+      }
+      if (this._recentLiveEventKeys) {
+        this._recentLiveEventKeys.clear();
+      }
     },
 
     handleLiveEvent(data) {
       if (!data) return;
 
+      const model = data.model || 'Record';
+      const action = data.action || 'created';
+      const recordId = data.record_id || data.id || data.record_data?.id || 0;
+      const dedupeKey = `${model}:${action}:${recordId}`;
+      const nowMs = Date.now();
+      const prevTs = this._recentLiveEventKeys.get(dedupeKey);
+      if (prevTs && nowMs - prevTs < 1500) {
+        return;
+      }
+      this._recentLiveEventKeys.set(dedupeKey, nowMs);
+      if (this._recentLiveEventKeys.size > 100) {
+        const firstKey = this._recentLiveEventKeys.keys().next().value;
+        this._recentLiveEventKeys.delete(firstKey);
+      }
+
+      this._lastWsSeq = getWsReconnectSeq();
+
       // 1. Build new activity item
       const newAct = {
-        id: 'live_' + Date.now(),
-        user_id: data.user_id || null,
-        user_name: data.user_name || 'System Operator',
+        id: 'live_' + nowMs + '_' + Math.random().toString(36).slice(2, 6),
+        user_id: data.user_id || this.auth.user?.id || null,
+        user_name: data.user_name || this.auth.user?.name || 'System Operator',
         user_role: data.role || 'Operator',
-        auditable_type: data.model || 'Record',
-        auditable_id: data.record_id || data.id,
-        action: data.action || 'created',
+        auditable_type: model,
+        auditable_id: recordId,
+        action,
         created_at: new Date().toISOString(),
         _isNew: true,
       };
@@ -1717,46 +1731,30 @@ export default {
       // 3. Update summary counters alive
       if (this.stats && this.stats.period_summary) {
         this.stats.period_summary.total_actions += 1;
-        if (data.action === 'created') this.stats.period_summary.creates += 1;
-        if (data.action === 'updated') this.stats.period_summary.updates += 1;
-        if (data.action === 'deleted') this.stats.period_summary.deletes += 1;
+        if (action === 'created') this.stats.period_summary.creates += 1;
+        if (action === 'updated') this.stats.period_summary.updates += 1;
+        if (action === 'deleted') this.stats.period_summary.deletes += 1;
       }
       if (this.stats && this.stats.today_stats) {
         this.stats.today_stats.total = (this.stats.today_stats.total || 0) + 1;
-        if (data.action === 'created') this.stats.today_stats.creates = (this.stats.today_stats.creates || 0) + 1;
-        if (data.action === 'updated') this.stats.today_stats.updates = (this.stats.today_stats.updates || 0) + 1;
-        if (data.action === 'deleted') this.stats.today_stats.deletes = (this.stats.today_stats.deletes || 0) + 1;
+        if (action === 'created') this.stats.today_stats.creates = (this.stats.today_stats.creates || 0) + 1;
+        if (action === 'updated') this.stats.today_stats.updates = (this.stats.today_stats.updates || 0) + 1;
+        if (action === 'deleted') this.stats.today_stats.deletes = (this.stats.today_stats.deletes || 0) + 1;
       }
 
-      // 4. Trigger Summary Snackbar (User Rule 5)
-      this.triggerSummarySnackbar({
-        title: this.$t('new_activity_toast'),
-        user: newAct.user_name,
-        module: newAct.auditable_type,
-        recordId: newAct.auditable_id,
-        action: newAct.action,
-        color: this.actionColor(newAct.action),
-        icon: this.actionIcon(newAct.action),
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      });
-    },
-
-    handleChannelEvent(channel, action, payload) {
-      const channelToModel = {
-        charges: 'Charge',
-        productions: 'Production',
-        shippings: 'Shipping',
-        warehouses: 'Warehouse',
-        inventory: 'Inventory',
-      };
-      const model = channelToModel[channel] || 'Record';
-      this.handleLiveEvent({
-        model,
-        action,
-        record_id: payload?.id || payload?.record_id,
-        user_name: payload?.user_name || this.auth.user?.name || 'Operator',
-        user_id: payload?.user_id,
-      });
+      // 4. Trigger Summary Snackbar ONLY when active and remote (User Rule 5)
+      if (!data._local && this._isActive) {
+        this.triggerSummarySnackbar({
+          title: this.$t('new_activity_toast'),
+          user: newAct.user_name,
+          module: newAct.auditable_type,
+          recordId: newAct.auditable_id,
+          action: newAct.action,
+          color: this.actionColor(newAct.action),
+          icon: this.actionIcon(newAct.action),
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        });
+      }
     },
 
     triggerSummarySnackbar(options) {

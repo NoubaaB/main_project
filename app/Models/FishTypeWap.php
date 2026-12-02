@@ -30,15 +30,34 @@ class FishTypeWap extends Model
 
     protected static ?\Illuminate\Support\Collection $cachedRules = null;
 
+    /**
+     * Per-process cache of warehouse stock_type keyed by warehouse_id to eliminate N+1 queries.
+     *
+     * @var array<int, string>
+     */
+    protected static array $warehouseStockTypes = [];
+
     protected static function booted()
     {
-        static::saved(fn() => static::clearCachedRules());
-        static::deleted(fn() => static::clearCachedRules());
+        $invalidate = function () {
+            static::clearCachedRules();
+            \App\Services\WarehouseCacheService::bumpVersion();
+        };
+
+        static::saved($invalidate);
+        static::deleted($invalidate);
+        static::restored($invalidate);
     }
 
     public static function clearCachedRules(): void
     {
         static::$cachedRules = null;
+        static::$warehouseStockTypes = [];
+    }
+
+    public static function clearWarehouseStockTypesCache(): void
+    {
+        static::$warehouseStockTypes = [];
     }
 
     public function getIsOngoingAttribute(): bool
@@ -88,8 +107,12 @@ class FishTypeWap extends Model
             if ($warehouseId === null) {
                 $includeGlobal = true;
             } else {
-                $whStockType = Warehouse::withTrashed()->where('id', (int) $warehouseId)->value('stock_type');
-                $includeGlobal = Warehouse::normalizeStockType($whStockType) !== 'third_party';
+                $whIdInt = (int) $warehouseId;
+                if (!array_key_exists($whIdInt, static::$warehouseStockTypes)) {
+                    $whStockType = Warehouse::withTrashed()->where('id', $whIdInt)->value('stock_type');
+                    static::$warehouseStockTypes[$whIdInt] = Warehouse::normalizeStockType($whStockType);
+                }
+                $includeGlobal = static::$warehouseStockTypes[$whIdInt] !== 'third_party';
             }
         }
 

@@ -228,37 +228,9 @@ export const useMain = defineStore("main", {
             this.snackbar = { ...message };
         },
         getStockableName: function (stockable_id, stockable_type) {
-            let type = null
-            switch (stockable_type) {
-                case "PackageType":
-                    type = this.getPackageTypes.find(e => e.id == stockable_id);
-                    break;
-                case "FishType":
-                    type = this.getFishTypes.find(e => e.id == stockable_id);
-                    break;
-                case "GuanoType":
-                    type = this.getGuanoTypes.find(e => e.id == stockable_id);
-                    break;
-                default:
-                    return isNaN(stockable_id) ? stockable_id : i18n.global.t("add_description");
-            }
-            if (!!type) {
-                return type[`name_${this.lang.code}`];
-            } else {
-                return "N/A"
-            }
-        },
-        // Returns name_in_invoice if set, otherwise falls back to localized name
-        getStockableInvoiceName: function (stockable_id, stockable_type, detail = null) {
-            if (detail && detail.article_description) {
-                return detail.article_description;
-            }
-            if (detail && detail.stockable) {
-                const sName = detail.stockable.name_in_invoice || detail.stockable[`name_${this.lang?.code || 'fr'}`] || detail.stockable.name_fr || detail.stockable.name;
-                if (sName) return sName;
-            }
             let type = null;
-            const cleanType = String(stockable_type || '').replace(/^(App\\Models\\|App\/Models\/)/, '');
+            const cleanType = String(stockable_type || '').replace(/^(App\\Models\\|App\/Models\/)/, '').trim();
+            const langCode = this.lang?.code || 'fr';
             switch (cleanType) {
                 case "PackageType":
                     type = (this.getPackageTypes || []).find(e => e.id == stockable_id);
@@ -270,17 +242,55 @@ export const useMain = defineStore("main", {
                     type = (this.getGuanoTypes || []).find(e => e.id == stockable_id);
                     break;
                 default:
-                    type = (this.getFishTypes || []).find(e => e.id == stockable_id)
-                        || (this.getGuanoTypes || []).find(e => e.id == stockable_id)
-                        || (this.getPackageTypes || []).find(e => e.id == stockable_id);
-                    break;
+                    return (isNaN(stockable_id) && stockable_id) ? stockable_id : i18n.global.t("add_description");
             }
             if (!!type) {
-                return type.name_in_invoice || type[`name_${this.lang?.code || 'fr'}`] || type.name_fr || type.name;
+                return type[`name_${langCode}`] || type.name_fr || type.name_en || type.name_es || type.name_in_invoice || type.name || "N/A";
+            } else {
+                return "N/A";
+            }
+        },
+        // Returns name_in_invoice if set, otherwise falls back to localized name
+        getStockableInvoiceName: function (stockable_id, stockable_type, detail = null) {
+            const desc = detail && detail.article_description ? String(detail.article_description).trim() : '';
+            if (desc) {
+                return desc;
+            }
+            const langCode = this.lang?.code || 'fr';
+            if (detail && detail.stockable) {
+                const s = detail.stockable;
+                const invName = s.name_in_invoice ? String(s.name_in_invoice).trim() : '';
+                const sName = invName || s[`name_${langCode}`] || s.name_fr || s.name_en || s.name_es || s.name;
+                if (sName) return sName;
+            }
+            let type = null;
+            const cleanType = String(stockable_type || '').replace(/^(App\\Models\\|App\/Models\/)/, '').trim();
+            const hasId = stockable_id !== null && stockable_id !== undefined && stockable_id !== '';
+            if (hasId) {
+                switch (cleanType) {
+                    case "PackageType":
+                        type = (this.getPackageTypes || []).find(e => e.id == stockable_id);
+                        break;
+                    case "FishType":
+                        type = (this.getFishTypes || []).find(e => e.id == stockable_id);
+                        break;
+                    case "GuanoType":
+                        type = (this.getGuanoTypes || []).find(e => e.id == stockable_id);
+                        break;
+                    default:
+                        type = (this.getFishTypes || []).find(e => e.id == stockable_id)
+                            || (this.getGuanoTypes || []).find(e => e.id == stockable_id)
+                            || (this.getPackageTypes || []).find(e => e.id == stockable_id);
+                        break;
+                }
+            }
+            if (!!type) {
+                const invName = type.name_in_invoice ? String(type.name_in_invoice).trim() : '';
+                return invName || type[`name_${langCode}`] || type.name_fr || type.name_en || type.name_es || type.name;
             }
             if (detail && detail.article_type) return detail.article_type;
             if (isNaN(stockable_id) && stockable_id) return stockable_id;
-            return detail?.article_description || i18n.global.t("add_description");
+            return i18n.global.t("add_description");
         },
         getTruckNames: function (truck_ids) {
             if (typeof truck_ids == "object") {
@@ -321,10 +331,11 @@ export const useMain = defineStore("main", {
             return warehouse ? warehouse.name : 'N/A';
         },
         getStockableFishFamily: function (stockable_id, stockable_type) {
-            let type = this.getFishTypes.find(e => e.id == stockable_id);
-            let is_fish = (stockable_type == "FishType");
+            const cleanType = String(stockable_type || '').replace(/^(App\\Models\\|App\/Models\/)/, '').trim();
+            let type = (this.getFishTypes || []).find(e => e.id == stockable_id);
+            let is_fish = (cleanType === "FishType");
             if (!!type && is_fish) {
-                let fish_family = this.getFishFamily.find(f => f.id == type.fish_family_id)
+                let fish_family = (this.getFishFamily || []).find(f => f.id == type.fish_family_id)
                 if (!!fish_family) {
                     return fish_family[`name_${this.lang.code}`];
                 }
@@ -332,7 +343,8 @@ export const useMain = defineStore("main", {
             return "N/A"
         },
         getClassificationColor: function (stockable_type) {
-            switch (stockable_type) {
+            const cleanType = String(stockable_type || '').replace(/^(App\\Models\\|App\/Models\/)/, '').trim();
+            switch (cleanType) {
                 case "FishType":
                     return "blue";
                 case "GuanoType":
@@ -340,8 +352,7 @@ export const useMain = defineStore("main", {
                 case "PackageType":
                     return "green";
                 default:
-                    "grey"
-                    return;
+                    return "grey";
             }
         },
     },

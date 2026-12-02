@@ -37,11 +37,15 @@ class CorporalController extends Controller
         $sectionIds = $data['section_ids'] ?? [];
         unset($data['section_ids']);
 
-        $corporal = Corporal::create($data);
+        $corporal = $this->withoutObserverBroadcast(['Corporal'], function () use ($data, $sectionIds) {
+            $corporal = Corporal::create($data);
 
-        if (!empty($sectionIds)) {
-            $corporal->sections()->sync($sectionIds);
-        }
+            if (!empty($sectionIds)) {
+                $corporal->sections()->sync($sectionIds);
+            }
+
+            return $corporal;
+        });
 
         $corporal->load('sections');
         $this->broadcastChange('Corporal', 'created', $corporal->id, $corporal->toArray());
@@ -69,11 +73,14 @@ class CorporalController extends Controller
         $sectionIds = $data['section_ids'] ?? [];
         unset($data['section_ids']);
 
-        $corporal->update($data);
-        $corporal->sections()->sync($sectionIds);
+        $oldData = $corporal->toArray();
+        $this->withoutObserverBroadcast(['Corporal'], function () use ($corporal, $data, $sectionIds) {
+            $corporal->update($data);
+            $corporal->sections()->sync($sectionIds);
+        });
 
         $corporal = $corporal->fresh()->load('sections');
-        $this->broadcastChange('Corporal', 'updated', $corporal->id, $corporal->toArray());
+        $this->broadcastChange('Corporal', 'updated', $corporal->id, $corporal->toArray(), $oldData);
 
         return response()->json(['corporal' => $corporal], 200);
     }
@@ -85,7 +92,9 @@ class CorporalController extends Controller
     {
         $corporal = Corporal::findOrFail($id);
         $corporalId = $corporal->id;
-        $corporal->delete();
+        $this->withoutObserverBroadcast(['Corporal'], function () use ($corporal) {
+            $corporal->delete();
+        });
         $this->broadcastChange('Corporal', 'deleted', $corporalId);
 
         return response()->json(['message' => 'Corporal deleted successfully'], 200);

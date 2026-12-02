@@ -16,6 +16,14 @@ import mitt from '@/plugins/mitt.js';
 import * as XLSX from 'xlsx';
 import { createListWorker, extractAdvFilterOptions } from '@/utils/listDataWorker.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  patchDateScopedList,
+  patchLinkedInvoiceRefs,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+  extractWsPayload,
+} from '@/utils/wsTablePatch.js';
 export default {
   name: 'ListCharge',
   data() {
@@ -24,6 +32,11 @@ export default {
     const end = range ? range.end : new Date();
     return {
       charges: [], loading: false, selected: [],
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
+      _closedYearsLoadedAt: 0,
+      showBulkEdit: false,
       tableModuleKey: 'charge',
       moduleColor: '#42A5F5',
       dateRange: [start, end], dateMenu: false,
@@ -373,6 +386,10 @@ export default {
       if (!ids.length) return false;
       return new Set(ids).size === 1;
     },
+    selectedChargeRecords() {
+      const idSet = new Set((this.selected || []).map(Number));
+      return (this.charges || []).filter(c => idSet.has(Number(c.id)));
+    },
     invMinDate() {
       if (!this.uninvoicedSelectedCharges.length) return null;
       const dates = this.uninvoicedSelectedCharges.map(c => new Date(c.date)).filter(d => !isNaN(d));
@@ -400,9 +417,21 @@ export default {
     if (!this.invTaxOverridden) {
       this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
     }
-    this.fetchCharges(); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
+    this._isActive = true;
+    this.fetchCharges(true); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
   },
-  activated() { this.fetchCharges(); this.fetchClosedYears(); },
+  activated() {
+    this._isActive = true;
+    if (!this._closedYearsLoadedAt || Date.now() - this._closedYearsLoadedAt > 300000) {
+      this.fetchClosedYears();
+    }
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchCharges(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() {
     mitt.off('model-changed', this.onMC);
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
@@ -459,45 +488,103 @@ export default {
         this.isWorkerFiltering = false;
       }
     },
+    _syncWorkerAfterPatch() {
+      this._cachedWorkerItems = toRaw(this.charges);
+      this.dispatchWorkerFilter(0);
+    },
+    _notifyWsSync(action, recordId, extra = '') {
+      if (!this._isActive) return;
+      const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+      const label = `${this.$t('realtime_sync')}: ${this.$t(actionKey)} #${recordId || ''}${extra ? ' · ' + extra : ''}`;
+      if (typeof this.showSummarySnackbar === 'function') {
+        this.showSummarySnackbar({ title: label });
+      } else {
+        this.main.add_snackbar({ show: true, message: label, color: 'info' });
+      }
+    },
+    _mergeChargeFields(mapped, prev) {
+      if (!prev) return;
+      if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
+      if (mapped._qc === undefined && prev._qc !== undefined) {
+        mapped._qc = prev._qc;
+        mapped._qc_status = prev._qc_status;
+      }
+    },
+    async _fetchAndPatchSingleCharge(id, action, isLocal = false) {
+      try {
+        const res = await fetchSingleRecordCoalesced(`/api/charge/${id}`);
+        const raw = res?.charge || res?.data?.charge || res;
+        if (!raw || !raw.id) return;
+        const patchRes = patchDateScopedList(this.charges, { model: 'Charge', action, record_id: id, record_data: raw }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapCharge(r),
+          mergeFieldsFn: (m, p) => this._mergeChargeFields(m, p),
+        });
+        if (patchRes.changed) {
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, id);
+        }
+      } catch (e) { console.error('[ListCharge] single charge fetch failed:', e); }
+    },
     onMC(d) {
-      if (d.model === 'Charge') {
-        const rd = d.record_data;
-        // If record_data is empty (AI Assistant bulk operation) or action is 'refresh', do full refetch
-        if (d.action === 'refresh' || !rd || (typeof rd === 'object' && Object.keys(rd).length === 0) || (Array.isArray(rd) && rd.length === 0)) {
-          this.fetchCharges();
+      if (!d) return;
+      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      if (model === 'Charge') {
+        const res = patchDateScopedList(this.charges, d, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapCharge(r),
+          mergeFieldsFn: (m, p) => this._mergeChargeFields(m, p),
+        });
+        if (res.needsFullRefresh) {
+          this.fetchCharges(true);
           return;
         }
-        if ((d.action === 'created' || d.action === 'updated') && rd && rd.date) {
-          const chargeDate = typeof rd.date === 'string' ? rd.date.slice(0, 10) : rd.date;
-          const ds = this.fmtDate(this.dateRange[0]);
-          const de = this.fmtDate(this.dateRange[1] || this.dateRange[0]);
-          if (chargeDate >= ds && chargeDate <= de) {
-            const mapped = this.mapCharge(rd);
-            const idx = this.charges.findIndex(c => c.id === rd.id);
-            if (idx !== -1) { this.charges.splice(idx, 1, mapped); }
-            else { this.charges.unshift(mapped); }
-          } else {
-            // Date outside range — remove if it existed
-            this.charges = this.charges.filter(c => c.id !== rd.id);
-          }
-          this._cachedWorkerItems = toRaw(this.charges);
-          this.dispatchWorkerFilter(0);
-        } else if (d.action === 'deleted' && d.record_id) {
-          this.charges = this.charges.filter(c => c.id !== d.record_id);
-          this._cachedWorkerItems = toRaw(this.charges);
-          this.dispatchWorkerFilter(0);
+        if (res.needsSingleFetchId) {
+          this._fetchAndPatchSingleCharge(res.needsSingleFetchId, action, isLocal);
+          return;
         }
-      } else if (d.model === 'DetailCharge') {
-        // DetailCharge changes affect charge totals (weight, price) — full refetch needed
-        this.fetchCharges();
-      } else if (d.model === 'SupplierInvoice') {
-        this.fetchCharges();
-      } else if (d.model === 'QualityControl') {
-        this.fetchCharges();
-      } else if (d.model === 'RecordIssue') {
-        this._fetchIssueCounts('Charge');
+        if (res.changed) {
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, recordId);
+        }
+      } else if (model === 'DetailCharge') {
+        const chargeId = Number(recordData?.charge_id || d.charge_id || 0);
+        if (!chargeId || !this.charges.some(c => Number(c.id) === chargeId)) return;
+        this._fetchAndPatchSingleCharge(chargeId, 'updated', isLocal);
+      } else if (model === 'SupplierInvoice') {
+        const patched = patchLinkedInvoiceRefs(this.charges, d, {
+          targetIdsField: 'charge_ids',
+          idKey: 'invoice_id',
+          relKey: 'supplier_invoice',
+          mappedRelKey: '_invoice_state',
+          isInvoicedKey: '_is_invoiced',
+        });
+        if (patched > 0) {
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+        }
+      } else if (model === 'QualityControl') {
+        const chargeId = Number(recordData?.charge_id || d.charge_id || 0);
+        if (!chargeId) return;
+        const idx = this.charges.findIndex(c => Number(c.id) === chargeId);
+        if (idx === -1) return;
+        const existing = this.charges[idx];
+        const nextQc = action === 'deleted' ? null : (recordData || existing._qc);
+        this.charges.splice(idx, 1, {
+          ...existing,
+          quality_control: nextQc,
+          _qc: nextQc,
+          _qc_status: nextQc ? nextQc.status : null,
+        });
+        this._syncWorkerAfterPatch();
+        if (!isLocal) this._notifyWsSync(action, chargeId, 'QC');
+      } else if (model === 'RecordIssue') {
+        const rt = recordData?.record_type || d.record_type;
+        if (this._hasLoaded && (!rt || rt === 'Charge')) {
+          this._fetchIssueCounts('Charge');
+        }
       }
-      if (d.model === 'FiscalYearClosing') this.fetchClosedYears();
+      if (model === 'FiscalYearClosing') this.fetchClosedYears();
     },
     mapCharge(c) {
       const lang = this.main.lang?.code || 'en';
@@ -513,6 +600,7 @@ export default {
 
       return {
         ...c,
+        id: Number(c.id),
         total_weight: totWeight,
         total_price: totPrice,
         total_weight_invoice: totWeightInvoice,
@@ -534,7 +622,7 @@ export default {
       if (val && val.start && val.end) {
         this.dateRange = [val.start, val.end];
         this.datePreset = detectMatchingPreset(val.start, val.end);
-        this.fetchCharges();
+        this.fetchCharges(true);
       }
     },
     onDatePresetChange(val) {
@@ -543,15 +631,17 @@ export default {
       const range = getDatePresetRange(val);
       if (!range) return;
       this.dateRange = [range.start, range.end];
-      this.fetchCharges();
+      this.fetchCharges(true);
     },
     async fetchClosedYears() {
       try {
         const r = await axios.get('/api/fiscal_year_closings');
         this.closedYears = (r.data.closings || []).filter(c => c.is_closed).map(c => c.year);
+        this._closedYearsLoadedAt = Date.now();
       } catch (e) { console.error(e) }
     },
-    async fetchCharges() {
+    async fetchCharges(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
@@ -567,6 +657,8 @@ export default {
         this.charges = (items || []).map(c => this.mapCharge(c));
         this._cachedWorkerItems = toRaw(this.charges);
         this.dispatchWorkerFilter(0);
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
         // Fetch open issue counts and merge
         this._fetchIssueCounts('Charge');
       } catch (e) { console.error(e) }
@@ -686,12 +778,52 @@ export default {
     async execDelete() {
       this.deleting = true;
       try {
-        const ids = this.deleteBulk ? this.selected : [this.deleteId];
+        const ids = (this.deleteBulk ? this.selected : [this.deleteId]).map(Number).filter(Boolean);
         await axios.delete('/api/charge', { data: { ids } });
+        const idSet = new Set(ids);
+        this.charges = this.charges.filter(c => !idSet.has(Number(c.id)));
+        this._syncWorkerAfterPatch();
         this.main.add_snackbar({ show: true, message: this.$t('charges_deleted_successfully'), color: 'success' });
-        this.selected = []; this.deleteDialog = false; this.fetchCharges();
+        this.selected = []; this.deleteDialog = false;
+        mitt.emit('model-changed', {
+          model: 'Charge',
+          action: 'deleted',
+          record_id: ids.length === 1 ? ids[0] : 0,
+          record_ids: ids,
+          _local: true,
+        });
       } catch (e) { console.error(e) }
       this.deleting = false;
+    },
+    onBulkUpdated(payload) {
+      const updated = payload?.records || [];
+      let changed = false;
+      for (const rec of updated) {
+        const res = patchDateScopedList(this.charges, {
+          model: 'Charge',
+          action: 'updated',
+          record_id: rec.id,
+          record_data: rec,
+        }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapCharge(r),
+          mergeFieldsFn: (m, p) => this._mergeChargeFields(m, p),
+        });
+        if (res.changed) changed = true;
+        mitt.emit('model-changed', {
+          model: 'Charge',
+          action: 'updated',
+          record_id: Number(rec.id),
+          record_data: rec,
+          _local: true,
+        });
+      }
+      if (changed) this._syncWorkerAfterPatch();
+      this.selected = [];
+      const count = payload?.updated_count ?? updated.length;
+      this.showSummarySnackbar({
+        title: `${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`,
+      });
     },
     getInvoiceYear() {
       if (this.invForm.date) {
@@ -812,7 +944,26 @@ export default {
         });
         this.invTaxOverridden = false;
         this.invForm = { date: null, type_invoice: 'local', trackingNumbers: [], trackingInput: '', tax_percentage: this.csStore.defaultTvaRate, openPaymentOrderAfterSave: false };
-        this.showInvoice = false; this.fetchCharges();
+        this.showInvoice = false;
+        if (createdInvoice) {
+          const invoicePayload = {
+            model: 'SupplierInvoice',
+            action: 'created',
+            record_id: Number(createdInvoice.id),
+            record_data: { ...createdInvoice, charge_ids: uninvoicedIds },
+            _local: true,
+          };
+          patchLinkedInvoiceRefs(this.charges, invoicePayload, {
+            targetIdsField: 'charge_ids',
+            idKey: 'invoice_id',
+            relKey: 'supplier_invoice',
+            mappedRelKey: '_invoice_state',
+            isInvoicedKey: '_is_invoiced',
+          });
+          this._syncWorkerAfterPatch();
+          mitt.emit('model-changed', invoicePayload);
+        }
+        this.selected = [];
         if (openPoAfterSave && createdInvoice) {
           this.openPaymentOrderForCreatedInvoice(createdInvoice);
         }

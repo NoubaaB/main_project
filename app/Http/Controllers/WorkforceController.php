@@ -37,7 +37,10 @@ class WorkforceController extends Controller
             'daily_price' => 'nullable|numeric|min:0',
         ]);
 
-        $workforce = Workforce::create($data);
+        $workforce = $this->withoutObserverBroadcast(['Workforce'], function () use ($data) {
+            return Workforce::create($data);
+        });
+        $workforce->load($this->workforceRelations($workforce));
         $this->broadcastChange('Workforce', 'created', $workforce->id, $workforce->toArray());
 
         return response()->json(['workforce' => $workforce], 201);
@@ -63,9 +66,13 @@ class WorkforceController extends Controller
             'daily_price' => 'nullable|numeric|min:0',
         ]);
 
-        $workforce->update($data);
+        $oldData = $workforce->toArray();
+        $this->withoutObserverBroadcast(['Workforce'], function () use ($workforce, $data) {
+            $workforce->update($data);
+        });
         $workforce = $workforce->fresh();
-        $this->broadcastChange('Workforce', 'updated', $workforce->id, $workforce->toArray());
+        $workforce->load($this->workforceRelations($workforce));
+        $this->broadcastChange('Workforce', 'updated', $workforce->id, $workforce->toArray(), $oldData);
 
         return response()->json(['workforce' => $workforce], 200);
     }
@@ -77,9 +84,22 @@ class WorkforceController extends Controller
     {
         $workforce = Workforce::findOrFail($id);
         $workforceId = $workforce->id;
-        $workforce->delete();
+        $this->withoutObserverBroadcast(['Workforce'], function () use ($workforce) {
+            $workforce->delete();
+        });
         $this->broadcastChange('Workforce', 'deleted', $workforceId);
 
         return response()->json(['message' => 'Workforce deleted successfully'], 200);
+    }
+
+    private function workforceRelations(Workforce $workforce): array
+    {
+        $relations = ['teams'];
+        foreach (['section', 'corporal'] as $rel) {
+            if (method_exists($workforce, $rel)) {
+                $relations[] = $rel;
+            }
+        }
+        return $relations;
     }
 }

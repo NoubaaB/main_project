@@ -7,11 +7,26 @@ import mitt from '@/plugins/mitt.js';
 import axios from 'axios';
 import { gqlGetSupplierInvoices } from '@/services/appGraphql.js';
 import * as XLSX from 'xlsx';
+import {
+  normalizeYmd,
+  extractWsPayload,
+  patchDateScopedList,
+  patchUnscopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'SupplierSettlement',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _loadedYear: null,
+      _loadedInvoicesYear: null,
+      _yearInvoicesCache: {},
+      _lastWsSeq: 0,
       currentYear: new Date().getFullYear(),
       yearInvoices: [],
       yearInvoicesLoading: false,
@@ -601,9 +616,19 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.loadYear();
     this.bankNameStore.fetchAll();
     mitt.on('model-changed', this.onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || this._loadedYear !== this.currentYear || hasMissedWsSince(this._lastWsSeq)) {
+      this.loadYear();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
@@ -661,37 +686,224 @@ export default {
         this.payForm.date = `${this.currentYear}-12-30`;
       }
     },
-    onMC(d) {
-      if (d.model === 'SupplierPayment') {
-        // Another user changed a payment - refresh payments + summary only
-        this.store.fetchPayments(this.currentYear);
-        this.store.fetchYearSummary(this.currentYear);
-        this.triggerSummarySnackbar(this.$t('realtime_sync'), this.$t('payments'), 'info');
-      } else if (d.model === 'SupplierInvoice') {
-        // Invoice changed - refresh invoices + summary
-        this.fetchYearInvoices();
-        this.store.fetchYearSummary(this.currentYear);
-        this.triggerSummarySnackbar(this.$t('realtime_sync'), this.$t('supplier_invoices'), 'info');
-      } else if (d.model === 'FiscalYearClosing') {
-        // Year open/close status changed
-        this.store.fetchYearSummary(this.currentYear);
-        this.store.fetchClosings();
-        this.triggerSummarySnackbar(this.$t('realtime_sync'), this.$t('fiscal_year_closing'), 'info');
-      } else if (d.model === 'BankName') {
-        this.bankNameStore.fetchAll();
+    _applyInvoiceDeltaToSummaryAndBalance(year, partnerId, dateVal, deltaAmount, deltaCount, partnerName = null) {
+      const sid = Number(partnerId || 0);
+      const amt = Number(deltaAmount || 0);
+      const cnt = Number(deltaCount || 0);
+      if (!sid || (amt === 0 && cnt === 0) || Number(year) !== Number(this.currentYear)) return;
+
+      if (Array.isArray(this.store.yearSummary)) {
+        const sIdx = this.store.yearSummary.findIndex(r => Number(r.supplier_id) === sid);
+        if (sIdx !== -1) {
+          const row = this.store.yearSummary[sIdx];
+          const totalInvoices = Math.round((Number(row.total_invoices || 0) + amt) * 100) / 100;
+          const invoiceCount = Math.max(0, Number(row.invoice_count || 0) + cnt);
+          const cf = Number(row.carry_forward || 0);
+          const totalPayments = Number(row.total_payments || 0);
+          this.store.yearSummary.splice(sIdx, 1, {
+            ...row,
+            total_invoices: totalInvoices,
+            invoice_count: invoiceCount,
+            balance: Math.round((cf + totalInvoices - totalPayments) * 100) / 100,
+          });
+        } else if (cnt > 0) {
+          this.store.yearSummary.push({
+            supplier_id: sid,
+            supplier_name: partnerName || this.supplierName(sid),
+            enable_plafond: false,
+            plafond_amount: null,
+            block_on_plafond: false,
+            plafond_mode: 'monthly',
+            carry_forward: 0,
+            total_invoices: Math.round(amt * 100) / 100,
+            total_payments: 0,
+            balance: Math.round(amt * 100) / 100,
+            invoice_count: cnt,
+            payment_count: 0,
+          });
+        }
+      }
+
+      const ymd = normalizeYmd(dateVal);
+      const monthNum = ymd ? Number(ymd.slice(5, 7)) : 0;
+      if (Array.isArray(this.store.balance) && monthNum >= 1 && monthNum <= 12) {
+        const bIdx = this.store.balance.findIndex(r => Number(r.supplier_id) === sid);
+        if (bIdx !== -1) {
+          const bRow = this.store.balance[bIdx];
+          const months = { ...(bRow.months || {}) };
+          const curMonth = { ...(months[monthNum] || { invoices: 0, payments: 0, balance: 0 }) };
+          curMonth.invoices = Math.round((Number(curMonth.invoices || 0) + amt) * 100) / 100;
+          months[monthNum] = curMonth;
+          let running = Number(bRow.carry_forward || 0);
+          for (let m = 1; m <= 12; m++) {
+            const cell = { ...(months[m] || { invoices: 0, payments: 0, balance: 0 }) };
+            running += Number(cell.invoices || 0) - Number(cell.payments || 0);
+            cell.balance = Math.round(running * 100) / 100;
+            months[m] = cell;
+          }
+          this.store.balance.splice(bIdx, 1, { ...bRow, months });
+        }
       }
     },
-    async loadYear() {
+    async _fetchSingleYearInvoice(id) {
+      if (!id) return null;
+      try {
+        const resData = await fetchSingleRecordCoalesced('/api/supplier_invoice/supplier-invoices-by-ids', {
+          params: { ids: [Number(id)] },
+        });
+        return resData?.supplier_invoices?.[0] || null;
+      } catch (e) {
+        return null;
+      }
+    },
+    async onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+
+      if (model === 'SupplierPayment') {
+        const res = this.store.handlePaymentWs(d, this.currentYear);
+        if (res?.needsFullRefresh) {
+          await Promise.all([
+            this.store.fetchPayments(this.currentYear, { force: true }),
+            this.store.fetchYearSummary(this.currentYear, { force: true }),
+            this.store.fetchBalance(this.currentYear, { force: true }),
+          ]);
+        }
+        this.store.applyInvoiceSettlement(d, this.yearInvoices);
+        if (Array.isArray(this.supplierInvoices) && this.supplierInvoices.length) {
+          this.store.applyInvoiceSettlement(d, this.supplierInvoices);
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && (res?.yearMatch || res?.changed)) {
+          const sName = recordData?.supplier?.name || this.supplierName(recordData?.supplier_id);
+          this.triggerSummarySnackbar(
+            this.$t('realtime_sync'),
+            sName && sName !== '-' ? `${this.$t('payments')} • ${sName}` : this.$t('payments'),
+            'info'
+          );
+        }
+        return;
+      }
+
+      if (model === 'SupplierInvoice') {
+        const prevIdx = recordId ? this.yearInvoices.findIndex(i => Number(i.id) === recordId) : -1;
+        const prevInv = prevIdx !== -1 ? { ...this.yearInvoices[prevIdx] } : null;
+        const yearRange = [`${this.currentYear}-01-01`, `${this.currentYear}-12-31`];
+
+        if (action === 'updated' && recordData && !recordData.date && prevInv) {
+          const merged = { ...prevInv, ...recordData };
+          this.yearInvoices.splice(prevIdx, 1, merged);
+          this.store.applyInvoiceSettlement(d, this.yearInvoices);
+          this._lastWsSeq = getWsReconnectSeq();
+          return;
+        }
+
+        const res = patchDateScopedList(this.yearInvoices, d, {
+          dateRange: yearRange,
+          mergeFieldsFn: (mapped, prev) => ({ ...prev, ...mapped }),
+        });
+
+        let latestInv = res.record || null;
+        if (res.needsFullRefresh) {
+          await this.fetchYearInvoices(true);
+          await Promise.all([
+            this.store.fetchYearSummary(this.currentYear, { force: true }),
+            this.store.fetchBalance(this.currentYear, { force: true }),
+          ]);
+        } else if (res.needsSingleFetchId) {
+          const fetched = await this._fetchSingleYearInvoice(res.needsSingleFetchId);
+          if (fetched) {
+            const yr = normalizeYmd(fetched.date) ? Number(normalizeYmd(fetched.date).slice(0, 4)) : 0;
+            if (yr === Number(this.currentYear)) {
+              const existing = this.yearInvoices.findIndex(i => Number(i.id) === Number(fetched.id));
+              if (existing !== -1) this.yearInvoices.splice(existing, 1, fetched);
+              else this.yearInvoices.unshift(fetched);
+              latestInv = fetched;
+            }
+          }
+        }
+
+        this._yearInvoicesCache[this.currentYear] = this.yearInvoices;
+
+        if (!res.needsFullRefresh) {
+          if (prevInv && (res.op === 'deleted' || res.op === 'removed_out_of_year' || res.op === 'updated')) {
+            this._applyInvoiceDeltaToSummaryAndBalance(
+              this.currentYear,
+              prevInv.supplier_id,
+              prevInv.date,
+              -Number(prevInv.total_ttc ?? prevInv.total_price ?? 0),
+              -1
+            );
+          }
+          if (latestInv && (res.op === 'created' || res.op === 'updated')) {
+            this._applyInvoiceDeltaToSummaryAndBalance(
+              this.currentYear,
+              latestInv.supplier_id,
+              latestInv.date,
+              Number(latestInv.total_ttc ?? latestInv.total_price ?? 0),
+              1,
+              latestInv.supplier?.name
+            );
+          }
+          if (this.payForm.supplier_id) {
+            this.supplierInvoices = this.yearInvoices.filter(inv => Number(inv.supplier_id) === Number(this.payForm.supplier_id));
+          }
+        }
+
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && (res.changed || res.needsFullRefresh || res.needsSingleFetchId)) {
+          this.triggerSummarySnackbar(this.$t('realtime_sync'), this.$t('supplier_invoices'), 'info');
+        }
+        return;
+      }
+
+      if (model === 'FiscalYearClosing') {
+        delete this.store.loadedYears[this.currentYear];
+        this.store.closingsLoaded = false;
+        await Promise.all([
+          this.store.fetchYearSummary(this.currentYear, { force: true }),
+          this.store.fetchBalance(this.currentYear, { force: true }),
+          this.store.fetchClosings({ force: true }),
+        ]);
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive) {
+          this.triggerSummarySnackbar(this.$t('realtime_sync'), this.$t('fiscal_year_closing'), 'info');
+        }
+        return;
+      }
+
+      if (model === 'BankName') {
+        if (isBulk) {
+          this.bankNameStore.fetchAll();
+        } else {
+          patchUnscopedList(this.bankNameStore.list, d);
+        }
+      }
+    },
+    async loadYear(force = false) {
       this.store.currentYear = this.currentYear;
       await Promise.all([
-        this.store.refreshAll(this.currentYear),
-        this.fetchYearInvoices(),
+        this.store.refreshAll(this.currentYear, { force }),
+        this.fetchYearInvoices(force),
       ]);
+      this._hasLoaded = true;
+      this._loadedYear = this.currentYear;
+      this._lastWsSeq = getWsReconnectSeq();
     },
-    async fetchYearInvoices() {
+    async fetchYearInvoices(force = false) {
+      const y = Number(this.currentYear);
+      if (!force && this._loadedInvoicesYear === y && Array.isArray(this._yearInvoicesCache[y]) && !hasMissedWsSince(this._lastWsSeq)) {
+        this.yearInvoices = this._yearInvoicesCache[y];
+        return this.yearInvoices;
+      }
+      if (!force && Array.isArray(this._yearInvoicesCache[y]) && this._loadedInvoicesYear !== y && !hasMissedWsSince(this._lastWsSeq)) {
+        this.yearInvoices = this._yearInvoicesCache[y];
+        this._loadedInvoicesYear = y;
+        return this.yearInvoices;
+      }
       this.yearInvoicesLoading = true;
-      const date_start = `${this.currentYear}-01-01`;
-      const date_end = `${this.currentYear}-12-31`;
+      const date_start = `${y}-01-01`;
+      const date_end = `${y}-12-31`;
       try {
         let items = [];
         try {
@@ -704,28 +916,21 @@ export default {
           items = r.data.supplier_invoices || [];
         }
         this.yearInvoices = items || [];
+        this._yearInvoicesCache[y] = this.yearInvoices;
+        this._loadedInvoicesYear = y;
       } catch (e) { console.error(e) }
       this.yearInvoicesLoading = false;
+      return this.yearInvoices;
     },
     async fetchSupplierInvoices() {
       if (!this.payForm.supplier_id) { this.supplierInvoices = []; return; }
-      const date_start = `${this.currentYear}-01-01`;
-      const date_end = `${this.currentYear}-12-31`;
-      try {
-        let items = [];
-        try {
-          items = await gqlGetSupplierInvoices({ date_start, date_end });
-        } catch (gqlErr) {
-          console.warn('[SupplierSettlement] GraphQL fetchSupplierInvoices failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/supplier_invoice', {
-            params: { date_start, date_end },
-          });
-          items = r.data.supplier_invoices || [];
-        }
-        this.supplierInvoices = (items || []).filter(inv => {
-          return inv.supplier_id === this.payForm.supplier_id;
-        });
-      } catch (e) { console.error(e) }
+      const sid = Number(this.payForm.supplier_id);
+      if (this._loadedInvoicesYear === Number(this.currentYear)) {
+        this.supplierInvoices = (this.yearInvoices || []).filter(inv => Number(inv.supplier_id) === sid);
+        return;
+      }
+      await this.fetchYearInvoices();
+      this.supplierInvoices = (this.yearInvoices || []).filter(inv => Number(inv.supplier_id) === sid);
     },
     onSupplierChange() {
       this.payForm.supplier_invoice_id = null;
@@ -795,17 +1000,26 @@ export default {
       try {
         const sName = this.supplierName(this.payForm.supplier_id);
         const amtStr = `${this.main.formatDisplayNumber(this.payForm.amount)} ${this.main.currency}`;
-        if (this.editId) {
-          await this.store.updatePayment(this.editId, this.payForm);
+        let saved;
+        const wasEdit = Boolean(this.editId);
+        if (wasEdit) {
+          saved = await this.store.updatePayment(this.editId, this.payForm);
           this.triggerSummarySnackbar(this.$t('payment_updated'), `${sName} • ${amtStr}`, 'success');
         } else {
-          await this.store.createPayment(this.payForm);
+          saved = await this.store.createPayment(this.payForm);
           this.triggerSummarySnackbar(this.$t('payment_created'), `${sName} • ${amtStr}`, 'success');
+        }
+        if (saved && saved.id) {
+          mitt.emit('model-changed', {
+            model: 'SupplierPayment',
+            action: wasEdit ? 'updated' : 'created',
+            record_id: Number(saved.id),
+            record_data: saved,
+            _local: true,
+          });
         }
         this.showPayForm = false;
         this.resetPayForm();
-        // Only refresh summary cards (lightweight) - payments array already updated in store
-        this.store.fetchYearSummary(this.currentYear);
       } catch (e) {
         console.error(e);
         const msg = e.response?.data?.message || this.$t('error');
@@ -942,14 +1156,23 @@ export default {
     async execDelete() {
       this.deleting = true;
       try {
-        const ids = this.deleteBulk ? this.selected : [this.deleteId];
+        const ids = (this.deleteBulk ? [...this.selected] : [this.deleteId]).map(Number).filter(Boolean);
+        const affectedPayments = this.store.payments.filter(p => ids.includes(Number(p.id)));
         await this.store.deletePayments(ids);
         this.triggerSummarySnackbar(this.$t('payment_deleted'), '', 'success');
-        this.selectedPayments = this.selectedPayments.filter(id => !ids.includes(id));
+        this.selectedPayments = this.selectedPayments.filter(id => !ids.includes(Number(id)));
         this.selected = [...this.selectedPayments];
         this.deleteDialog = false;
-        // Only refresh summary cards - payments array already updated in store
-        this.store.fetchYearSummary(this.currentYear);
+        ids.forEach(id => {
+          const p = affectedPayments.find(x => Number(x.id) === id);
+          mitt.emit('model-changed', {
+            model: 'SupplierPayment',
+            action: 'deleted',
+            record_id: id,
+            record_data: p ? { id, supplier_invoice_id: p.supplier_invoice_id } : { id },
+            _local: true,
+          });
+        });
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error'), '', 'error');

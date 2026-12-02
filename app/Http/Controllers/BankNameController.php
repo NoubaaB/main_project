@@ -22,8 +22,10 @@ class BankNameController extends Controller
             'name' => 'required|string|max:255|unique:bank_names,name',
         ]);
 
-        $bankName = BankName::create($validated);
-        $this->broadcastChange('BankName', 'created', $bankName->id);
+        $bankName = $this->withoutObserverBroadcast(['BankName'], function () use ($validated) {
+            return BankName::create($validated);
+        });
+        $this->broadcastChange('BankName', 'created', $bankName->id, $bankName->toArray());
 
         return response()->json(['bank_name' => $bankName], 201);
     }
@@ -34,16 +36,22 @@ class BankNameController extends Controller
             'name' => 'required|string|max:255|unique:bank_names,name,' . $bankName->id,
         ]);
 
-        $bankName->update($validated);
-        $this->broadcastChange('BankName', 'updated', $bankName->id);
+        $oldData = $bankName->toArray();
+        $this->withoutObserverBroadcast(['BankName'], function () use ($bankName, $validated) {
+            $bankName->update($validated);
+        });
+        $this->broadcastChange('BankName', 'updated', $bankName->id, $bankName->toArray(), $oldData);
 
         return response()->json(['bank_name' => $bankName]);
     }
 
     public function destroy(BankName $bankName)
     {
-        $bankName->delete();
-        $this->broadcastChange('BankName', 'deleted', $bankName->id);
+        $id = (int) $bankName->id;
+        $this->withoutObserverBroadcast(['BankName'], function () use ($bankName) {
+            $bankName->delete();
+        });
+        $this->broadcastChange('BankName', 'deleted', $id);
 
         return response()->json(['message' => 'Deleted']);
     }

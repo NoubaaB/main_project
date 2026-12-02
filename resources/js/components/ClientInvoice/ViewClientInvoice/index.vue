@@ -72,7 +72,7 @@
           </div>
           <template v-else>
             <ClientInvoice
-              v-for="client_invoice in client_invoices"
+              v-for="client_invoice in displayedClientInvoices"
               :key="client_invoice.id"
               :client_invoice_data="client_invoice"
             />
@@ -108,6 +108,10 @@
     },
     computed: {
       clientInvoice: () => useClientInvoice(),
+      displayedClientInvoices: function () {
+        const storeItems = this.clientInvoice.getItems || [];
+        return storeItems.length ? storeItems : this.client_invoices;
+      },
     },
     methods: {
       get_client_invoices: async function () {

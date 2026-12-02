@@ -6,6 +6,8 @@ use App\Events\ModelChanged;
 use App\Models\AuditLog;
 use App\Models\Notification;
 use App\Models\User;
+use App\Observers\ModelChangeObserver;
+use App\Support\BroadcastPayloadHelper;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -15,6 +17,31 @@ use Illuminate\Support\Facades\Auth;
  */
 trait BroadcastsModelChanges
 {
+    public static function muteObserverFor(array $models): void
+    {
+        ModelChangeObserver::muteFor($models);
+    }
+
+    public static function unmuteObserverFor(array $models): void
+    {
+        ModelChangeObserver::unmuteFor($models);
+    }
+
+    public static function withoutObserverBroadcast(array $models, callable $fn): mixed
+    {
+        return ModelChangeObserver::withoutBroadcast($models, $fn);
+    }
+
+    public static function isObserverMuted(string $model): bool
+    {
+        return ModelChangeObserver::isMuted($model);
+    }
+
+    public static function compactBroadcastPayload(string $model, array $recordData): array
+    {
+        return BroadcastPayloadHelper::compact($model, $recordData);
+    }
+
     /**
      * Broadcast a model change + persist notifications + audit log.
      *
@@ -26,6 +53,8 @@ trait BroadcastsModelChanges
      */
     protected function broadcastChange(string $model, string $action, int $recordId, array $recordData = [], array $oldData = []): void
     {
+        \App\Services\WarehouseCacheService::bumpIfRelevant($model);
+
         try {
             $user = Auth::user();
             $userName = $user?->name ?? 'System';
@@ -34,9 +63,13 @@ trait BroadcastsModelChanges
             $permissionMap = Notification::permissionMap();
             $permissionKey = $permissionMap[$model] ?? '';
 
+            // Compact ONLY the wire ModelChanged payload (<8.5KB Reverb frame safety);
+            // keep full $recordData / $oldData untouched for notifications and audit logs.
+            $wireData = static::compactBroadcastPayload($model, $recordData);
+
             // Broadcast via WebSocket
             broadcast(new ModelChanged(
-                $model, $action, $recordId, $userName, $recordData, $userId, $permissionKey
+                $model, $action, $recordId, $userName, $wireData, $userId, $permissionKey
             ))->toOthers();
 
             // Invalidate master data cache on any model change (both default & file stores)

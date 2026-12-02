@@ -6,6 +6,13 @@ import mitt from '@/plugins/mitt.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  patchDateScopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+  extractWsPayload,
+} from '@/utils/wsTablePatch.js';
 
 const C = '#6D4C41';
 
@@ -18,6 +25,9 @@ export default {
     return {
       inventories: [],
       loading: false,
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       selected: [],
       dateRange: [sm, n],
       datePreset: 'this_month',
@@ -182,20 +192,86 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-    this.fetchInventories();
+    this.fetchInventories(true);
     mitt.on('model-changed', this.onMC);
   },
-  activated() { this.fetchInventories(); },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchInventories(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() { mitt.off('model-changed', this.onMC); },
   methods: {
-    onMC(d) { if (d && d.model === 'Inventory') this.fetchInventories(); },
+    mapInventory(c) {
+      const details = c.detail_inventories || [];
+      const totW = Number(c.total_weight ?? 0) > 0
+        ? Number(c.total_weight)
+        : details.reduce((s, d) => s + Number(d.weight || 0), 0);
+      const totP = Number(c.total_price ?? 0) > 0
+        ? Number(c.total_price)
+        : details.reduce((s, d) => s + Number(d.total_price || (Number(d.weight || 0) * Number(d.unit_price || 0)) || 0), 0);
+      return {
+        ...c,
+        id: Number(c.id),
+        total_weight: totW,
+        total_price: totP,
+        _tracking: (c.inventory_tracking_numbers || []).join(', ') || '-',
+        _details_count: details.length,
+      };
+    },
+    _notifyWsSync(action, recordId) {
+      if (!this._isActive) return;
+      const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+      this.main.add_snackbar({
+        show: true,
+        message: `${this.$t('realtime_sync')}: ${this.$t(actionKey)} #${recordId || ''}`,
+        color: 'info',
+      });
+    },
+    async _fetchAndPatchSingleInventory(id, action, isLocal = false) {
+      try {
+        const res = await fetchSingleRecordCoalesced(`/api/inventory/${id}`);
+        const raw = res?.inventory || res?.data?.inventory || res;
+        if (!raw || !raw.id) return;
+        const patchRes = patchDateScopedList(this.inventories, { model: 'Inventory', action, record_id: id, record_data: raw }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapInventory(r),
+        });
+        if (patchRes.changed && !isLocal) this._notifyWsSync(action, id);
+      } catch (e) { console.error('[ListInventory] single inventory fetch failed:', e); }
+    },
+    onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, isLocal } = extractWsPayload(d);
+      if (model !== 'Inventory') return;
+      const res = patchDateScopedList(this.inventories, d, {
+        dateRange: this.dateRange,
+        mapFn: r => this.mapInventory(r),
+      });
+      if (res.needsFullRefresh) {
+        this.fetchInventories(true);
+        return;
+      }
+      if (res.needsSingleFetchId) {
+        this._fetchAndPatchSingleInventory(res.needsSingleFetchId, action, isLocal);
+        return;
+      }
+      if (res.changed && !isLocal) {
+        this._notifyWsSync(action, recordId);
+      }
+    },
     onDatePresetChange(preset) {
       if (!preset) return;
       const range = getDatePresetRange(preset);
       if (range && range.length === 2) {
         this.dateRange = [range[0], range[1]];
-        this.fetchInventories();
+        this.fetchInventories(true);
       }
     },
     onDateRangeChange(val) {
@@ -203,12 +279,13 @@ export default {
         this.dateRange = [val.start, val.end];
       }
       this.datePreset = detectMatchingPreset(this.dateRange[0], this.dateRange[1]);
-      this.fetchInventories();
+      this.fetchInventories(true);
     },
     onColFilterChange() {
       this.resetTableScroll?.();
     },
-    async fetchInventories() {
+    async fetchInventories(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
@@ -221,11 +298,9 @@ export default {
           const r = await axios.get('/api/inventories/get_inventories', { params: { date_start, date_end } });
           items = r.data.inventories || [];
         }
-        this.inventories = (items || []).map(c => ({
-          ...c,
-          _tracking: (c.inventory_tracking_numbers || []).join(', ') || '-',
-          _details_count: (c.detail_inventories || []).length,
-        }));
+        this.inventories = (items || []).map(c => this.mapInventory(c));
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) {
         console.error(e);
       }
@@ -337,12 +412,20 @@ export default {
     async execDelete() {
       this.deleting = true;
       try {
-        const ids = this.deleteBulk ? this.selected : [this.deleteId];
+        const ids = (this.deleteBulk ? this.selected : [this.deleteId]).map(Number).filter(Boolean);
         await axios.delete('/api/inventory', { data: { ids } });
+        const idSet = new Set(ids);
+        this.inventories = this.inventories.filter(i => !idSet.has(Number(i.id)));
         this.main.add_snackbar({ show: true, message: this.$t('deleted_successfully'), color: 'success' });
         this.selected = [];
         this.deleteDialog = false;
-        this.fetchInventories();
+        mitt.emit('model-changed', {
+          model: 'Inventory',
+          action: 'deleted',
+          record_id: ids.length === 1 ? ids[0] : 0,
+          record_ids: ids,
+          _local: true,
+        });
       } catch (e) {
         console.error(e);
       }

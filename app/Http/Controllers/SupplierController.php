@@ -74,17 +74,19 @@ class SupplierController extends Controller
         $partnerData = array_diff_key($validated, array_flip(self::CHAMBER_FIELDS));
         $chamberEvents = [];
 
-        [$supplier, $chamberResult] = DB::transaction(function () use ($partnerData, $validated, &$chamberEvents) {
-            $supplier = Supplier::create($partnerData);
-            $chamberResult = Warehouse::syncPartnerChambers(
-                $supplier,
-                'supplier',
-                $validated,
-                function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
-                    $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
-                }
-            );
-            return [$supplier, $chamberResult];
+        [$supplier, $chamberResult] = $this->withoutObserverBroadcast(['Supplier', 'Warehouse'], function () use ($partnerData, $validated, &$chamberEvents) {
+            return DB::transaction(function () use ($partnerData, $validated, &$chamberEvents) {
+                $supplier = Supplier::create($partnerData);
+                $chamberResult = Warehouse::syncPartnerChambers(
+                    $supplier,
+                    'supplier',
+                    $validated,
+                    function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
+                        $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
+                    }
+                );
+                return [$supplier, $chamberResult];
+            });
         });
 
         $supplier->load(['warehouses:id,name,client_id,supplier_id,stock_type,has_sejour,warehouse_category_id,warehouse_type'])
@@ -163,16 +165,18 @@ class SupplierController extends Controller
         $oldDelay = $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null;
         $chamberEvents = [];
 
-        $chamberResult = DB::transaction(function () use ($supplier, $partnerData, $validated, &$chamberEvents) {
-            $supplier->update($partnerData);
-            return Warehouse::syncPartnerChambers(
-                $supplier,
-                'supplier',
-                $validated,
-                function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
-                    $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
-                }
-            );
+        $chamberResult = $this->withoutObserverBroadcast(['Supplier', 'Warehouse'], function () use ($supplier, $partnerData, $validated, &$chamberEvents) {
+            return DB::transaction(function () use ($supplier, $partnerData, $validated, &$chamberEvents) {
+                $supplier->update($partnerData);
+                return Warehouse::syncPartnerChambers(
+                    $supplier,
+                    'supplier',
+                    $validated,
+                    function (string $model, string $action, int $id, array $newData, array $oldData) use (&$chamberEvents) {
+                        $chamberEvents[] = [$model, $action, $id, $newData, $oldData];
+                    }
+                );
+            });
         });
 
         $newDelay = $supplier->payment_delay_days !== null ? (int) $supplier->payment_delay_days : null;
@@ -216,7 +220,9 @@ class SupplierController extends Controller
     {
         $supplierId = $supplier->id;
         $name = $supplier->name;
-        $supplier->delete();
+        $this->withoutObserverBroadcast(['Supplier'], function () use ($supplier) {
+            $supplier->delete();
+        });
         $this->broadcastChange('Supplier', 'deleted', $supplierId);
 
         return response()->json([

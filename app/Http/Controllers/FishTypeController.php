@@ -38,7 +38,7 @@ class FishTypeController extends Controller
             'productivity_color' => 'nullable|string|max:50',
         ]);
 
-        $fishType = FishType::create($data);
+        $fishType = $this->withoutObserverBroadcast(['FishType'], fn () => FishType::create($data));
         $fishType->load(['fish_family', 'fish_process_type']);
         $this->broadcastChange('FishType', 'created', $fishType->id, $fishType->toArray());
 
@@ -67,7 +67,7 @@ class FishTypeController extends Controller
             'productivity_color' => 'nullable|string|max:50',
         ]);
 
-        $fishType->update($data);
+        $this->withoutObserverBroadcast(['FishType'], fn () => $fishType->update($data));
         $fishType->load(['fish_family', 'fish_process_type']);
         $this->broadcastChange('FishType', 'updated', $fishType->id, $fishType->toArray());
 
@@ -80,7 +80,7 @@ class FishTypeController extends Controller
     public function destroy($id)
     {
         $fishType = FishType::findOrFail($id);
-        $fishType->delete();
+        $this->withoutObserverBroadcast(['FishType'], fn () => $fishType->delete());
         $this->broadcastChange('FishType', 'deleted', (int)$id);
 
         return response()->json(['message' => 'Fish type deleted'], 200);

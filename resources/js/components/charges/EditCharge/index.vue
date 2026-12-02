@@ -192,6 +192,7 @@
 
 <script>
 import axios from 'axios';
+import mitt from '@/plugins/mitt.js';
 import { useCharge } from '@/stores/Charge';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
@@ -352,7 +353,17 @@ export default {
           return rest;
         });
         const id = c.id; delete c.id;
-        await axios.put(`/api/charge/${id}`, c);
+        const res = await axios.put(`/api/charge/${id}`, c);
+        const updatedCharge = res.data?.charge || res.data?.data || null;
+        if (updatedCharge?.id) {
+          mitt.emit('model-changed', {
+            model: 'Charge',
+            action: 'updated',
+            record_id: Number(updatedCharge.id),
+            record_data: updatedCharge,
+            _local: true,
+          });
+        }
         this.chargeStore.add_charge(null);
         this.chargeStore.clearDraft();
         sessionStorage.removeItem('detail_charges_draft');

@@ -901,12 +901,21 @@ import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import mitt from '@/plugins/mitt';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import {
+  extractWsPayload,
+  patchUnscopedList,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'UserRoleManagement',
   components: { SegmentedPillToggle },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       activeTab: 0,
       searchQuery: '',
       userStatusFilter: 'all', // 'all', 'active', 'disabled'
@@ -1117,9 +1126,24 @@ export default {
     },
   },
   mounted() {
-    this.fetchUsers();
-    this.fetchRoles();
+    this._isActive = true;
+    Promise.all([this.fetchUsers(true), this.fetchRoles(true)]).then(() => {
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    });
     mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      Promise.all([this.fetchUsers(true), this.fetchRoles(true)]).then(() => {
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
+      });
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     clearInterval(this.snackbarTimer);
@@ -1132,47 +1156,110 @@ export default {
       return m ? m.name : modelId;
     },
 
+    _syncRoleCountsAndRefs() {
+      const counts = new Map();
+      (this.users || []).forEach(u => {
+        const rid = Number(u.role_id || u.role?.id || 0);
+        if (rid) counts.set(rid, (counts.get(rid) || 0) + 1);
+      });
+      this.roles = (this.roles || []).map(r => ({
+        ...r,
+        users_count: counts.get(Number(r.id)) ?? r.users_count ?? 0,
+      }));
+    },
     _onMC(d) {
-      if (d.model === 'User') {
-        this.fetchUsers();
-        if (d.data?.user && d.data.user.id !== this.auth.user?.id) {
+      if (!d) return;
+      const { model, action, recordId, isBulk, isLocal } = extractWsPayload(d);
+
+      if (model === 'User') {
+        const userPayload = (d.record_data && typeof d.record_data === 'object')
+          ? d.record_data
+          : (d.data?.user || (d.data && typeof d.data === 'object' ? d.data : null));
+
+        if (isBulk || (!userPayload && action !== 'deleted')) {
+          this.fetchUsers(true);
+        } else {
+          patchUnscopedList(this.users, {
+            action: action || 'updated',
+            record_id: recordId || Number(userPayload?.id || 0),
+            record_data: userPayload,
+          });
+          this._syncRoleCountsAndRefs();
+          this._lastWsSeq = getWsReconnectSeq();
+        }
+
+        if (!isLocal && this._isActive && userPayload && Number(userPayload.id) !== Number(this.auth.user?.id)) {
           this.triggerSummarySnackbar({
             title: this.$t('realtime_update'),
-            message: `${d.data.user.name} (${d.action})`,
+            message: `${userPayload.name} (${action})`,
             type: 'info',
             icon: 'mdi-account-sync',
             entity: 'User',
             isRemote: true,
             details: {
-              name: d.data.user.name,
-              email: d.data.user.email,
-              role: d.data.user.role?.name,
-              aiModelAccess: d.data.user.can_select_ai_model_computed ? (d.data.user.effective_allowed_ai_models?.length ? d.data.user.effective_allowed_ai_models.length + ' ' + this.$t('models_allowed') : this.$t('all_models')) : (this.$t('assigned_locked_model') + ': ' + this.getModelName(d.data.user.effective_default_ai_model)),
-            }
+              name: userPayload.name,
+              email: userPayload.email,
+              role: userPayload.role?.name,
+              aiModelAccess: userPayload.can_select_ai_model_computed
+                ? (userPayload.effective_allowed_ai_models?.length
+                    ? userPayload.effective_allowed_ai_models.length + ' ' + this.$t('models_allowed')
+                    : this.$t('all_models'))
+                : (this.$t('assigned_locked_model') + ': ' + this.getModelName(userPayload.effective_default_ai_model)),
+            },
           });
         }
+        return;
       }
-      if (d.model === 'Role') {
-        this.fetchRoles();
-        if (d.data?.role) {
+
+      if (model === 'Role') {
+        const rolePayload = (d.record_data && typeof d.record_data === 'object')
+          ? d.record_data
+          : (d.data?.role || (d.data && typeof d.data === 'object' ? d.data : null));
+
+        if (isBulk || (!rolePayload && action !== 'deleted')) {
+          this.fetchRoles(true);
+        } else {
+          const res = patchUnscopedList(this.roles, {
+            action: action || 'updated',
+            record_id: recordId || Number(rolePayload?.id || 0),
+            record_data: rolePayload,
+          }, {
+            mergeFieldsFn: (mapped, prev) => ({
+              ...prev,
+              ...mapped,
+              users_count: mapped.users_count ?? prev.users_count ?? 0,
+            }),
+          });
+          if (res.record && res.record.id) {
+            this.users = (this.users || []).map(u => (
+              Number(u.role_id) === Number(res.record.id)
+                ? { ...u, role: { ...(u.role || {}), ...res.record } }
+                : u
+            ));
+          }
+          this._lastWsSeq = getWsReconnectSeq();
+        }
+
+        if (!isLocal && this._isActive && rolePayload) {
           this.triggerSummarySnackbar({
             title: this.$t('realtime_update'),
-            message: `${d.data.role.name} (${d.action})`,
+            message: `${rolePayload.name} (${action})`,
             type: 'info',
             icon: 'mdi-shield-sync',
             entity: 'Role',
             isRemote: true,
             details: {
-              name: d.data.role.name,
-              permissionsCount: d.data.role.is_super_admin ? this.$t('all_permissions') : (d.data.role.permissions?.length || 0),
-            }
+              name: rolePayload.name,
+              permissionsCount: rolePayload.is_super_admin ? this.$t('all_permissions') : (rolePayload.permissions?.length || 0),
+            },
           });
         }
       }
     },
 
     // ============ USERS ============
-    async fetchUsers() {
+    async fetchUsers(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loadingUsers = true;
       try {
         const r = await axios.get('/api/admin/users');
@@ -1180,6 +1267,7 @@ export default {
         if (r.data.all_ai_models && Array.isArray(r.data.all_ai_models)) {
           this.allAiModels = r.data.all_ai_models;
         }
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
       this.loadingUsers = false;
     },
@@ -1225,9 +1313,12 @@ export default {
           payload.password = this.userForm.password;
         }
         let response;
-        if (this.editingUser) {
+        let savedUser;
+        const wasEdit = Boolean(this.editingUser);
+        if (wasEdit) {
           response = await axios.put(`/api/admin/users/${this.editingUser.id}`, payload);
           const updated = response.data.user;
+          savedUser = updated;
           this.triggerSummarySnackbar({
             title: this.$t('user_updated'),
             type: 'success',
@@ -1244,6 +1335,7 @@ export default {
         } else {
           response = await axios.post('/api/admin/users', payload);
           const created = response.data.user;
+          savedUser = created;
           this.triggerSummarySnackbar({
             title: this.$t('user_created'),
             type: 'success',
@@ -1259,8 +1351,21 @@ export default {
           });
         }
         this.userDialog = false;
-        this.fetchUsers();
-        this.fetchRoles();
+        if (savedUser && savedUser.id) {
+          patchUnscopedList(this.users, {
+            action: wasEdit ? 'updated' : 'created',
+            record_id: Number(savedUser.id),
+            record_data: savedUser,
+          });
+          this._syncRoleCountsAndRefs();
+          mitt.emit('model-changed', {
+            model: 'User',
+            action: wasEdit ? 'updated' : 'created',
+            record_id: Number(savedUser.id),
+            record_data: savedUser,
+            _local: true,
+          });
+        }
       } catch (e) {
         const msg = e.response?.data?.message || this.$t('error');
         this.triggerSummarySnackbar({
@@ -1278,6 +1383,19 @@ export default {
       this.togglingUserId = user.id;
       try {
         const r = await axios.patch(`/api/admin/users/${user.id}/toggle-active`);
+        const updatedUser = r.data?.user || { ...user, is_active: !user.is_active };
+        patchUnscopedList(this.users, {
+          action: 'updated',
+          record_id: Number(user.id),
+          record_data: updatedUser,
+        });
+        mitt.emit('model-changed', {
+          model: 'User',
+          action: 'updated',
+          record_id: Number(user.id),
+          record_data: updatedUser,
+          _local: true,
+        });
         this.triggerSummarySnackbar({
           title: r.data.message || this.$t('user_saved'),
           type: 'success',
@@ -1285,12 +1403,11 @@ export default {
           entity: 'User',
           isRemote: false,
           details: {
-            name: user.name,
-            email: user.email,
-            role: user.role?.name,
+            name: updatedUser.name,
+            email: updatedUser.email,
+            role: updatedUser.role?.name,
           }
         });
-        this.fetchUsers();
       } catch (e) {
         const msg = e.response?.data?.message || this.$t('error');
         this.triggerSummarySnackbar({
@@ -1305,7 +1422,8 @@ export default {
     },
 
     // ============ ROLES ============
-    async fetchRoles() {
+    async fetchRoles(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loadingRoles = true;
       try {
         const r = await axios.get('/api/admin/roles');
@@ -1314,6 +1432,7 @@ export default {
         if (r.data.all_ai_models && Array.isArray(r.data.all_ai_models)) {
           this.allAiModels = r.data.all_ai_models;
         }
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
       this.loadingRoles = false;
     },
@@ -1364,9 +1483,12 @@ export default {
         });
 
         let response;
-        if (this.editingRole) {
+        let savedRole;
+        const wasEditRole = Boolean(this.editingRole);
+        if (wasEditRole) {
           response = await axios.put(`/api/admin/roles/${this.editingRole.id}`, payload);
           const updated = response.data.role;
+          savedRole = updated;
           this.triggerSummarySnackbar({
             title: this.$t('role_updated'),
             type: 'success',
@@ -1381,6 +1503,7 @@ export default {
         } else {
           response = await axios.post('/api/admin/roles', payload);
           const created = response.data.role;
+          savedRole = created;
           this.triggerSummarySnackbar({
             title: this.$t('role_created'),
             type: 'success',
@@ -1394,8 +1517,35 @@ export default {
           });
         }
         this.roleDialog = false;
-        this.fetchRoles();
-        this.auth.attemp();
+        if (savedRole && savedRole.id) {
+          patchUnscopedList(this.roles, {
+            action: wasEditRole ? 'updated' : 'created',
+            record_id: Number(savedRole.id),
+            record_data: savedRole,
+          }, {
+            mergeFieldsFn: (mapped, prev) => ({
+              ...prev,
+              ...mapped,
+              users_count: mapped.users_count ?? prev.users_count ?? 0,
+            }),
+          });
+          this._syncRoleCountsAndRefs();
+          this.users = (this.users || []).map(u => (
+            Number(u.role_id) === Number(savedRole.id)
+              ? { ...u, role: { ...(u.role || {}), ...savedRole } }
+              : u
+          ));
+          mitt.emit('model-changed', {
+            model: 'Role',
+            action: wasEditRole ? 'updated' : 'created',
+            record_id: Number(savedRole.id),
+            record_data: savedRole,
+            _local: true,
+          });
+          if (Number(this.auth.user?.role_id) === Number(savedRole.id)) {
+            this.auth.attemp();
+          }
+        }
       } catch (e) {
         const msg = e.response?.data?.message || this.$t('error');
         this.triggerSummarySnackbar({
@@ -1416,8 +1566,10 @@ export default {
 
     async execDeleteRole() {
       this.deleting = true;
+      const targetId = Number(this.deleteRoleId);
       try {
-        await axios.delete(`/api/admin/roles/${this.deleteRoleId}`);
+        await axios.delete(`/api/admin/roles/${targetId}`);
+        this.roles = (this.roles || []).filter(r => Number(r.id) !== targetId);
         this.triggerSummarySnackbar({
           title: this.$t('role_deleted'),
           message: this.$t('role_deleted'),
@@ -1426,7 +1578,12 @@ export default {
           entity: '',
         });
         this.deleteRoleDialog = false;
-        this.fetchRoles();
+        mitt.emit('model-changed', {
+          model: 'Role',
+          action: 'deleted',
+          record_id: targetId,
+          _local: true,
+        });
       } catch (e) {
         const msg = e.response?.data?.message || this.$t('error');
         this.triggerSummarySnackbar({

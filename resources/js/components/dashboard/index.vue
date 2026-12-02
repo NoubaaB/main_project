@@ -361,7 +361,29 @@ import { useMain } from "@/stores/Main";
 import { useAuth } from "@/stores/Auth";
 import { useCompanySettings } from "@/stores/CompanySettings";
 import { usePwa } from "@/stores/Pwa";
+import mitt from "@/plugins/mitt.js";
+import { getWsReconnectSeq, hasMissedWsSince } from "@/utils/wsTablePatch.js";
 import axios from "axios";
+
+const DASHBOARD_WS_MODELS = new Set([
+  "Charge",
+  "DetailCharge",
+  "Production",
+  "DetailProduction",
+  "Shipping",
+  "DetailShipping",
+  "Inventory",
+  "DetailInventory",
+  "WarehouseTransfer",
+  "DetailWarehouseTransfer",
+  "Warehouse",
+  "WarehouseBalance",
+  "WarehouseBalanceOperation",
+  "SupplierInvoice",
+  "ClientInvoice",
+  "SupplierPayment",
+  "ClientPayment",
+]);
 
 export default {
   name: "HomeDashboard",
@@ -370,6 +392,10 @@ export default {
       loading: false,
       currentTime: "",
       clockTimer: null,
+      _isActive: true,
+      _needsRefresh: false,
+      _lastWsSeq: getWsReconnectSeq(),
+      _wsRefreshTimer: null,
       kpiPeriod: "month", // 'month' or 'today'
       filterQuery: "",
       activeFeedTab: "all",
@@ -614,6 +640,7 @@ export default {
   },
 
   mounted() {
+    this._isActive = true;
     this.updateClock();
     this.clockTimer = setInterval(this.updateClock, 1000);
 
@@ -622,13 +649,34 @@ export default {
     // Then fetch fresh data
     this.fetchOverview();
 
-    // Rule 3: WebSocket listeners for real-time synchronization
-    this.initWebSocketListeners();
+    // Rule 3: WebSocket listeners for real-time synchronization via mitt bus
+    mitt.on("model-changed", this.onModelChanged);
+  },
+
+  activated() {
+    this._isActive = true;
+    if (this._needsRefresh || hasMissedWsSince(this._lastWsSeq)) {
+      this._needsRefresh = false;
+      this.fetchOverview(false);
+    }
+  },
+
+  deactivated() {
+    this._isActive = false;
+    if (this._wsRefreshTimer) {
+      clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = null;
+      this._needsRefresh = true;
+    }
   },
 
   beforeUnmount() {
     if (this.clockTimer) clearInterval(this.clockTimer);
-    this.destroyWebSocketListeners();
+    if (this._wsRefreshTimer) {
+      clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = null;
+    }
+    mitt.off("model-changed", this.onModelChanged);
   },
 
   methods: {
@@ -714,6 +762,7 @@ export default {
           this.recentActivity = data.recent_activity;
           if (data.system) this.systemInfo = data.system;
           this.saveToCache(data);
+          this._lastWsSeq = getWsReconnectSeq();
         }
       } catch (err) {
         console.warn("[HomeDashboard] fetchOverview failed:", err);
@@ -722,28 +771,21 @@ export default {
       }
     },
 
-    initWebSocketListeners() {
-      if (typeof window.Echo === "undefined") return;
-
-      const channels = ["charges", "productions", "shippings", "warehouses", "inventory"];
-      channels.forEach(ch => {
-        try {
-          window.Echo.channel(ch)
-            .listen(".created", () => this.fetchOverview(false))
-            .listen(".updated", () => this.fetchOverview(false))
-            .listen(".deleted", () => this.fetchOverview(false));
-        } catch (e) {}
-      });
-    },
-
-    destroyWebSocketListeners() {
-      if (typeof window.Echo === "undefined") return;
-      const channels = ["charges", "productions", "shippings", "warehouses", "inventory"];
-      channels.forEach(ch => {
-        try {
-          window.Echo.leave(ch);
-        } catch (e) {}
-      });
+    onModelChanged(d) {
+      if (!d || !d.model || !DASHBOARD_WS_MODELS.has(d.model)) return;
+      if (!this._isActive) {
+        this._needsRefresh = true;
+        return;
+      }
+      if (this._wsRefreshTimer) clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = setTimeout(() => {
+        this._wsRefreshTimer = null;
+        if (this._isActive) {
+          this.fetchOverview(false);
+        } else {
+          this._needsRefresh = true;
+        }
+      }, 450);
     },
 
     onActivityClick(act) {

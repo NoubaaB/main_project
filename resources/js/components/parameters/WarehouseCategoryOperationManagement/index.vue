@@ -232,11 +232,15 @@ import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
 import { useWarehouseCategoryOperation } from '@/stores/WarehouseCategoryOperation';
+import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'WarehouseCategoryOperationManagement',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       items: [],
       loading: false,
       columnFilters: {},
@@ -315,8 +319,18 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.fetchItems();
     mitt.on('model-changed', this._onModelChanged);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchItems(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this._onModelChanged);
@@ -341,16 +355,26 @@ export default {
     },
     clearAllColumnFilters() { this.columnFilters = {}; },
     _onModelChanged(data) {
-      if (data.model === 'WarehouseCategory') {
-        this.fetchItems();
-        if (data.action) {
-          const actionText = data.action === 'created' ? this.$t('created') : data.action === 'updated' ? this.$t('updated') : this.$t('deleted');
-          this.triggerSummarySnackbar(
-            `${this.$t('warehouse_category_operation')}: ${actionText}`,
-            data.data?.name_fr || data.data?.name_en || '',
-            'info'
-          );
-        }
+      if (!data) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      if (model !== 'WarehouseCategory') return;
+      if (isBulk || (action !== 'deleted' && !recordData)) {
+        this.fetchItems(true);
+        return;
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      const payload = { action, record_id: recordId, record_data: recordData };
+      patchUnscopedList(this.items, payload);
+      if (this.wcoStore.list !== this.items && Array.isArray(this.wcoStore.list)) {
+        patchUnscopedList(this.wcoStore.list, payload);
+      }
+      if (!isLocal && this._isActive && action) {
+        const actionText = action === 'created' ? this.$t('created') : action === 'updated' ? this.$t('updated') : this.$t('deleted');
+        this.triggerSummarySnackbar(
+          `${this.$t('warehouse_category_operation')}: ${actionText}`,
+          recordData?.name_fr || recordData?.name_en || (recordId ? `#${recordId}` : ''),
+          action === 'deleted' ? 'error' : 'info'
+        );
       }
     },
     triggerSummarySnackbar(title, detail = '', color = 'success') {
@@ -368,12 +392,15 @@ export default {
         }
       }, interval);
     },
-    async fetchItems() {
+    async fetchItems(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const res = await axios.get('/api/warehouse-category-operations');
         this.items = res.data.warehouse_category_operations || [];
         this.wcoStore.list = this.items;
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
       this.loading = false;
     },
@@ -388,15 +415,21 @@ export default {
       this.saving = true;
       try {
         const displayName = this.form.name_fr || this.form.name_en || '';
-        if (this.editing) {
-          await axios.put(`/api/warehouse-category-operations/${this.editing.id}`, this.form);
-          this.triggerSummarySnackbar(this.$t('wco_updated'), displayName, 'success');
-        } else {
-          await axios.post('/api/warehouse-category-operations', this.form);
-          this.triggerSummarySnackbar(this.$t('wco_created'), displayName, 'success');
+        const wasEdit = Boolean(this.editing);
+        const res = wasEdit
+          ? await axios.put(`/api/warehouse-category-operations/${this.editing.id}`, this.form)
+          : await axios.post('/api/warehouse-category-operations', this.form);
+        const saved = res.data?.warehouse_category_operation || res.data?.warehouse_category || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const payload = { action: wasEdit ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.items, payload);
+          if (this.wcoStore.list !== this.items && Array.isArray(this.wcoStore.list)) {
+            patchUnscopedList(this.wcoStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'WarehouseCategory', ...payload, _local: true });
         }
+        this.triggerSummarySnackbar(this.$t(wasEdit ? 'wco_updated' : 'wco_created'), displayName, 'success');
         this.dialog = false;
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), this.$t('wco_save_error'), 'error');
@@ -407,12 +440,18 @@ export default {
     async executeDelete() {
       if (!this.deleteTarget) return;
       this.deleting = true;
+      const targetId = Number(this.deleteTarget.id);
       const targetName = this.deleteTarget.name_fr || this.deleteTarget.name_en || '';
       try {
-        await axios.delete(`/api/warehouse-category-operations/${this.deleteTarget.id}`);
+        await axios.delete(`/api/warehouse-category-operations/${targetId}`);
+        const payload = { action: 'deleted', record_id: targetId, record_data: null };
+        patchUnscopedList(this.items, payload);
+        if (this.wcoStore.list !== this.items && Array.isArray(this.wcoStore.list)) {
+          patchUnscopedList(this.wcoStore.list, payload);
+        }
+        mitt.emit('model-changed', { model: 'WarehouseCategory', ...payload, _local: true });
         this.triggerSummarySnackbar(this.$t('wco_deleted'), targetName, 'success');
         this.confirmDeleteDialog = false;
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), this.$t('wco_delete_error'), 'error');

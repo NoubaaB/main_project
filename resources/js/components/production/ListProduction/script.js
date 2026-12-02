@@ -16,6 +16,15 @@ import mitt from '@/plugins/mitt.js';
 import * as XLSX from 'xlsx';
 import { createListWorker, extractAdvFilterOptions } from '@/utils/listDataWorker.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  patchDateScopedList,
+  patchLinkedInvoiceRefs,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+  extractWsPayload,
+  normalizeYmd,
+} from '@/utils/wsTablePatch.js';
 export default {
   name: 'ListProduction',
   data() {
@@ -24,6 +33,11 @@ export default {
     const end = range ? range.end : new Date();
     return {
       productions: [], loading: false, selected: [],
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
+      _closedYearsLoadedAt: 0,
+      showBulkEdit: false,
       tableModuleKey: 'production',
       moduleColor: '#00897B',
       searchQuery: '',
@@ -547,13 +561,30 @@ export default {
       });
       return rules.length ? rules : undefined;
     },
+    selectedProductionRecords() {
+      const idSet = new Set((this.selected || []).map(Number));
+      return (this.productions || []).filter(p => idSet.has(Number(p.id)));
+    },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
-    this.fetchProductions(); this.fetchAnalytics(); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
+    this.fetchProductions(true); this.fetchAnalytics(); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
   },
-  activated() { this.fetchProductions(); this.fetchAnalytics(); this.fetchClosedYears(); },
+  activated() {
+    this._isActive = true;
+    if (!this._closedYearsLoadedAt || Date.now() - this._closedYearsLoadedAt > 300000) {
+      this.fetchClosedYears();
+    }
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchProductions(true);
+      this.fetchAnalytics();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
     mitt.off('model-changed', this.onMC);
@@ -646,52 +677,163 @@ export default {
         this.isWorkerFiltering = false;
       }
     },
+    _syncWorkerAfterPatch() {
+      this._cachedWorkerItems = toRaw(this.productions);
+      this.dispatchWorkerFilter(0);
+    },
+    _notifyWsSync(action, recordId, extra = '') {
+      if (!this._isActive) return;
+      const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+      const msg = `${this.$t('realtime_sync')}: ${this.$t(actionKey)} #${recordId || ''}${extra ? ' · ' + extra : ''}`;
+      if (typeof this.triggerSummarySnackbar === 'function') {
+        this.triggerSummarySnackbar(this.$t('realtime_sync'), `${this.$t(actionKey)} #${recordId || ''}${extra ? ' · ' + extra : ''}`, 'info');
+      } else {
+        this.main.add_snackbar({ show: true, message: msg, color: 'info' });
+      }
+    },
+    _mergeProductionFields(mapped, prev) {
+      if (!prev) return;
+      if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
+      if (mapped.quality_control === undefined && prev.quality_control !== undefined) {
+        mapped.quality_control = prev.quality_control;
+      }
+    },
+    _bucketKeyForDate(ymd) {
+      if (!ymd) return '';
+      if (this.chartMode === 'yearly') return ymd.slice(0, 4);
+      if (this.chartMode === 'monthly') return ymd.slice(0, 7);
+      return ymd.slice(0, 10);
+    },
+    _recomputeAnalyticsFromProductions() {
+      if (!this.analyticsData) return;
+      const buckets = new Map();
+      const ensureBucket = (x) => {
+        if (!buckets.has(x)) buckets.set(x, { fresh: 0, frozen: 0, guano: 0, equilibrium: 0 });
+        return buckets.get(x);
+      };
+      for (const pt of (this.analyticsData.fresh_reception || [])) {
+        if (pt?.x) ensureBucket(String(pt.x)).fresh = Number(pt.y || 0);
+      }
+      for (const prod of (this.productions || [])) {
+        const x = this._bucketKeyForDate(normalizeYmd(prod.date));
+        if (!x) continue;
+        const b = ensureBucket(x);
+        const w = Number(prod.total_weight || 0);
+        if (prod.production_type === 'guano') {
+          b.guano += w;
+        } else if (prod.production_type === 'equilibrium' || prod.production_type === 'equilibre') {
+          b.equilibrium += w;
+        } else {
+          b.frozen += w;
+        }
+      }
+      const sortedKeys = Array.from(buckets.keys()).sort();
+      this.analyticsData = {
+        ...this.analyticsData,
+        frozen_production: sortedKeys.map(x => ({ x, y: Math.round(buckets.get(x).frozen * 100) / 100 })),
+        guano_production: sortedKeys.map(x => ({ x, y: Math.round(buckets.get(x).guano * 100) / 100 })),
+        equilibrium: sortedKeys.map(x => ({ x, y: Math.round(buckets.get(x).equilibrium * 100) / 100 })),
+      };
+    },
+    async _fetchAndPatchSingleProduction(id, action, isLocal = false) {
+      try {
+        const res = await fetchSingleRecordCoalesced(`/api/productions/${id}`);
+        const raw = res?.production || res?.data?.production || res;
+        if (!raw || !raw.id) return;
+        const patchRes = patchDateScopedList(this.productions, { model: 'Production', action, record_id: id, record_data: raw }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapProduction(r),
+          mergeFieldsFn: (m, p) => this._mergeProductionFields(m, p),
+        });
+        if (patchRes.changed) {
+          this._syncWorkerAfterPatch();
+          this._recomputeAnalyticsFromProductions();
+          if (!isLocal) this._notifyWsSync(action, id);
+        }
+      } catch (e) { console.error('[ListProduction] single production fetch failed:', e); }
+    },
     onMC(d) {
-      if (d.model === 'Production') {
-        const rd = d.record_data;
-        // If record_data is empty (AI Assistant bulk operation) or action is 'refresh', do full refetch
-        if (d.action === 'refresh' || !rd || (typeof rd === 'object' && Object.keys(rd).length === 0) || (Array.isArray(rd) && rd.length === 0)) {
-          this.fetchProductions(); this.fetchAnalytics();
+      if (!d) return;
+      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      if (model === 'Production') {
+        const res = patchDateScopedList(this.productions, d, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapProduction(r),
+          mergeFieldsFn: (m, p) => this._mergeProductionFields(m, p),
+        });
+        if (res.needsFullRefresh) {
+          this.fetchProductions(true);
+          this.fetchAnalytics();
           return;
         }
-        if ((d.action === 'created' || d.action === 'updated') && rd && rd.date) {
-          const prodDate = typeof rd.date === 'string' ? rd.date.slice(0, 10) : rd.date;
-          const ds = this.fmtDate(this.dateRange[0]);
-          const de = this.fmtDate(this.dateRange[1] || this.dateRange[0]);
-          if (prodDate >= ds && prodDate <= de) {
-            const mapped = this.mapProduction(rd);
-            const idx = this.productions.findIndex(c => c.id === rd.id);
-            if (idx !== -1) { this.productions.splice(idx, 1, mapped); }
-            else { this.productions.unshift(mapped); }
-          } else {
-            this.productions = this.productions.filter(c => c.id !== rd.id);
-          }
-          this._cachedWorkerItems = toRaw(this.productions);
-          this.dispatchWorkerFilter(0);
-          this.fetchAnalytics();
-        } else if (d.action === 'deleted' && d.record_id) {
-          this.productions = this.productions.filter(c => c.id !== d.record_id);
-          this._cachedWorkerItems = toRaw(this.productions);
-          this.dispatchWorkerFilter(0);
-          this.fetchAnalytics();
+        if (res.needsSingleFetchId) {
+          this._fetchAndPatchSingleProduction(res.needsSingleFetchId, action, isLocal);
+          return;
         }
-      } else if (d.model === 'SupplierInvoice' || d.model === 'ClientInvoice' || d.model === 'PackageSecondaryConfig') {
-        this.fetchProductions(); this.fetchAnalytics();
-        if (d.model === 'PackageSecondaryConfig') {
+        if (res.changed) {
+          this._syncWorkerAfterPatch();
+          this._recomputeAnalyticsFromProductions();
+          if (!isLocal) this._notifyWsSync(action, recordId);
+        }
+      } else if (model === 'SupplierInvoice') {
+        const patched = patchLinkedInvoiceRefs(this.productions, d, {
+          targetIdsField: 'production_ids',
+          idKey: 'supplier_invoice_id',
+          relKey: 'supplier_invoice',
+          mappedRelKey: '_invoice_state',
+          isInvoicedKey: '_is_invoiced',
+        });
+        if (patched > 0) {
+          this.productions.forEach(p => { if (p.supplier_invoice_id) p._invoice_type = 'supplier'; });
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+        }
+      } else if (model === 'ClientInvoice') {
+        const patched = patchLinkedInvoiceRefs(this.productions, d, {
+          targetIdsField: 'production_ids',
+          idKey: 'client_invoice_id',
+          relKey: 'client_invoice',
+          mappedRelKey: '_invoice_state',
+          isInvoicedKey: '_is_invoiced',
+        });
+        if (patched > 0) {
+          this.productions.forEach(p => { if (p.client_invoice_id) p._invoice_type = 'client'; });
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+        }
+      } else if (model === 'QualityControl') {
+        const prodId = Number(recordData?.production_id || d.production_id || 0);
+        if (!prodId) return;
+        const idx = this.productions.findIndex(p => Number(p.id) === prodId);
+        if (idx === -1) return;
+        const existing = this.productions[idx];
+        const nextQc = action === 'deleted' ? null : (recordData || existing.quality_control);
+        this.productions.splice(idx, 1, {
+          ...existing,
+          quality_control: nextQc,
+        });
+        this._syncWorkerAfterPatch();
+        if (!isLocal) this._notifyWsSync(action, prodId, 'QC');
+      } else if (model === 'PackageSecondaryConfig') {
+        if (!isLocal && this._isActive && typeof this.triggerSummarySnackbar === 'function') {
           this.triggerSummarySnackbar(
             this.$t('realtime_sync'),
             this.$t('secondary_packaging_config') + (d.actor_name ? ` (${d.actor_name})` : ''),
             'info'
           );
         }
-      } else if (d.model === 'RecordIssue') {
-        this._fetchIssueCounts('Production');
+      } else if (model === 'RecordIssue') {
+        const rt = recordData?.record_type || d.record_type;
+        if (this._hasLoaded && (!rt || rt === 'Production')) {
+          this._fetchIssueCounts('Production');
+        }
       }
-      if (d.model === 'FiscalYearClosing') this.fetchClosedYears();
+      if (model === 'FiscalYearClosing') this.fetchClosedYears();
     },
     mapProduction(c) {
       return {
         ...c,
+        id: Number(c.id),
         _suppliers: c.supplier?.name || c.client?.name || '-',
         _tracking: (c.production_tracking_number || []).join(', ') || '-',
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',
@@ -706,7 +848,7 @@ export default {
       if (val && val.start && val.end) {
         this.dateRange = [val.start, val.end];
         this.datePreset = detectMatchingPreset(val.start, val.end);
-        this.fetchProductions();
+        this.fetchProductions(true);
         this.fetchAnalytics();
       }
     },
@@ -716,7 +858,7 @@ export default {
       const range = getDatePresetRange(val);
       if (!range) return;
       this.dateRange = [range.start, range.end];
-      this.fetchProductions();
+      this.fetchProductions(true);
       this.fetchAnalytics();
     },
     async fetchAnalytics() {
@@ -743,9 +885,11 @@ export default {
       try {
         const r = await axios.get('/api/fiscal_year_closings');
         this.closedYears = (r.data.closings || []).filter(c => c.is_closed).map(c => c.year);
+        this._closedYearsLoadedAt = Date.now();
       } catch (e) { console.error(e) }
     },
-    async fetchProductions() {
+    async fetchProductions(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
@@ -761,6 +905,8 @@ export default {
         this.productions = (prods || []).map(c => this.mapProduction(c));
         this._cachedWorkerItems = toRaw(this.productions);
         this.dispatchWorkerFilter(0);
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
         // Fetch open issue counts and merge
         this._fetchIssueCounts('Production');
       } catch (e) { console.error(e) }
@@ -870,7 +1016,62 @@ export default {
     },
     confirmDelete(id) { this.deleteId = id; this.deleteBulk = false; this.deleteDialog = true },
     confirmBulkDelete() { this.deleteBulk = true; this.deleteDialog = true },
-    async execDelete() { this.deleting = true; try { const ids = this.deleteBulk ? this.selected : [this.deleteId]; await axios.delete('/api/productions', { data: { ids } }); this.main.add_snackbar({ show: true, message: this.$t('productions_deleted_successfully'), color: 'success' }); this.selected = []; this.deleteDialog = false; this.fetchProductions() } catch (e) { console.error(e) } this.deleting = false },
+    async execDelete() {
+      this.deleting = true;
+      try {
+        const ids = (this.deleteBulk ? this.selected : [this.deleteId]).map(Number).filter(Boolean);
+        await axios.delete('/api/productions', { data: { ids } });
+        const idSet = new Set(ids);
+        this.productions = this.productions.filter(p => !idSet.has(Number(p.id)));
+        this._syncWorkerAfterPatch();
+        this._recomputeAnalyticsFromProductions();
+        this.main.add_snackbar({ show: true, message: this.$t('productions_deleted_successfully'), color: 'success' });
+        this.selected = []; this.deleteDialog = false;
+        mitt.emit('model-changed', {
+          model: 'Production',
+          action: 'deleted',
+          record_id: ids.length === 1 ? ids[0] : 0,
+          record_ids: ids,
+          _local: true,
+        });
+      } catch (e) { console.error(e) }
+      this.deleting = false;
+    },
+    onBulkUpdated(payload) {
+      const updated = payload?.records || [];
+      let changed = false;
+      for (const rec of updated) {
+        const res = patchDateScopedList(this.productions, {
+          model: 'Production',
+          action: 'updated',
+          record_id: rec.id,
+          record_data: rec,
+        }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapProduction(r),
+          mergeFieldsFn: (m, p) => this._mergeProductionFields(m, p),
+        });
+        if (res.changed) changed = true;
+        mitt.emit('model-changed', {
+          model: 'Production',
+          action: 'updated',
+          record_id: Number(rec.id),
+          record_data: rec,
+          _local: true,
+        });
+      }
+      if (changed) {
+        this._syncWorkerAfterPatch();
+        this._recomputeAnalyticsFromProductions();
+      }
+      this.selected = [];
+      const count = payload?.updated_count ?? updated.length;
+      if (typeof this.triggerSummarySnackbar === 'function') {
+        this.triggerSummarySnackbar(this.$t('bulk_edit'), `${count} ${this.$t('records')}`, 'success');
+      } else {
+        this.main.add_snackbar({ show: true, message: `${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`, color: 'success' });
+      }
+    },
     getInvoiceYear() {
       if (this.invForm.date) {
         const d = typeof this.invForm.date === 'string' ? new Date(this.invForm.date) : this.invForm.date;
@@ -967,7 +1168,25 @@ export default {
             createdSupplierInvoice: created,
           });
           this.cancelInvoice();
-          this.fetchProductions();
+          if (created) {
+            const invoicePayload = {
+              model: 'SupplierInvoice',
+              action: 'created',
+              record_id: Number(created.id),
+              record_data: { ...created, production_ids: uninvoicedIds },
+              _local: true,
+            };
+            patchLinkedInvoiceRefs(this.productions, invoicePayload, {
+              targetIdsField: 'production_ids',
+              idKey: 'supplier_invoice_id',
+              relKey: 'supplier_invoice',
+              mappedRelKey: '_invoice_state',
+              isInvoicedKey: '_is_invoiced',
+            });
+            this.productions.forEach(p => { if (p.supplier_invoice_id) p._invoice_type = 'supplier'; });
+            this._syncWorkerAfterPatch();
+            mitt.emit('model-changed', invoicePayload);
+          }
           if (openPoAfterSave && created) {
             this.openPaymentOrderForCreatedInvoice(created);
           }
@@ -1009,7 +1228,25 @@ export default {
             createdSupplierInvoice: null,
           });
           this.cancelInvoice();
-          this.fetchProductions();
+          if (created) {
+            const invoicePayload = {
+              model: 'ClientInvoice',
+              action: 'created',
+              record_id: Number(created.id),
+              record_data: { ...created, production_ids: uninvoicedIds },
+              _local: true,
+            };
+            patchLinkedInvoiceRefs(this.productions, invoicePayload, {
+              targetIdsField: 'production_ids',
+              idKey: 'client_invoice_id',
+              relKey: 'client_invoice',
+              mappedRelKey: '_invoice_state',
+              isInvoicedKey: '_is_invoiced',
+            });
+            this.productions.forEach(p => { if (p.client_invoice_id) p._invoice_type = 'client'; });
+            this._syncWorkerAfterPatch();
+            mitt.emit('model-changed', invoicePayload);
+          }
         } catch (e) {
           console.error(e);
           this.showInvoiceSummarySnackbar({

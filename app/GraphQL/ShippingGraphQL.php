@@ -25,6 +25,8 @@ extend type Query {
 type Shipping {
     id: ID!
     date: String
+    total_weight: Float
+    total_price: Float
     shipping_category_id: Int
     shipping_category: ShippingCategory
     client_id: Int
@@ -57,6 +59,7 @@ type DetailShipping {
     shipping_id: Int
     detail_shipping_category_id: Int
     detail_shipping_category: DetailShippingCategory
+    article_description: String
     stockable_id: Int
     stockable_type: String
     stockable: StockableItem

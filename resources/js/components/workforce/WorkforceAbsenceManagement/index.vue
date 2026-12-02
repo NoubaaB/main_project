@@ -1230,6 +1230,8 @@ import { useTeam } from '@/stores/Team';
 import { useMain } from '@/stores/Main';
 import { useWebWorkerFn } from '@vueuse/core';
 import { toRaw } from 'vue';
+import mitt from '@/plugins/mitt.js';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 /**
  * High-performance worker function to filter, search, and extract options
@@ -1408,6 +1410,9 @@ export default {
   },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       statusFilter: 'all',
       searchQuery: '',
       columnFilters: {
@@ -1979,21 +1984,62 @@ export default {
         }
       }, stepMs);
     },
+    async _onMC(d) {
+      if (!d) return;
+      const { model, isBulk, isLocal } = extractWsPayload(d);
+      const relevant = ['WorkforceMovement', 'Workforce', 'Team'];
+      if (!relevant.includes(model)) return;
+
+      if (isBulk) {
+        await Promise.all([
+          this.movementStore.fetchAbsences(),
+          model === 'Team' ? this.teamStore.fetch() : Promise.resolve(),
+        ]);
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      this.triggerWorkerProcessing();
+
+      if (!isLocal && this._isActive) {
+        this.showSummarySnackbar(
+          this.$t('realtime_sync') || 'Real-time Update',
+          'info',
+          'mdi-sync'
+        );
+      }
+    },
     closeSnackbar() {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
       this.snackbar.show = false;
     },
   },
   async mounted() {
+    this._isActive = true;
     window.addEventListener('resize', this.onResize);
+    mitt.on('model-changed', this._onMC);
     await Promise.all([
       this.movementStore.fetchAbsences(),
-      this.teamStore.fetch(),
+      this.teamStore.list.length ? Promise.resolve() : this.teamStore.fetch(),
     ]);
+    this._hasLoaded = true;
+    this._lastWsSeq = getWsReconnectSeq();
     this.triggerWorkerProcessing();
+  },
+  async activated() {
+    this._isActive = true;
+    this.onResize();
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      await this.movementStore.fetchAbsences();
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+      this.triggerWorkerProcessing();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     window.removeEventListener('resize', this.onResize);
+    mitt.off('model-changed', this._onMC);
     if (this.searchDebounceTimer) clearTimeout(this.searchDebounceTimer);
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
     this.workerTerminate();

@@ -1,9 +1,25 @@
 import axios from 'axios';
 
 /**
+ * Determine whether an error came from an aborted/canceled Axios request.
+ * Canceled requests MUST NEVER trigger a REST fallback.
+ */
+export function isCancelError(error) {
+  if (!error) return false;
+  if (typeof axios.isCancel === 'function' && axios.isCancel(error)) return true;
+  return (
+    error.code === 'ERR_CANCELED' ||
+    error.name === 'CanceledError' ||
+    error.name === 'AbortError' ||
+    error.__CANCEL__ === true
+  );
+}
+
+/**
  * Universal GraphQL Request Handler for /warehouses
  */
-export async function graphqlRequest(query, variables = {}, operationName = null) {
+export async function graphqlRequest(query, variables = {}, operationName = null, configOrSignal = null) {
+  const signal = configOrSignal?.signal ?? (configOrSignal && 'aborted' in configOrSignal ? configOrSignal : undefined);
   try {
     const payload = {
       query,
@@ -13,9 +29,10 @@ export async function graphqlRequest(query, variables = {}, operationName = null
       payload.operationName = operationName;
     }
 
-    const response = await axios.post('/api/graphql', payload);
+    const requestConfig = signal ? { signal } : {};
+    const response = await axios.post('/api/graphql', payload, requestConfig);
 
-    if (response.data.errors && response.data.errors.length) {
+    if (response.data?.errors && response.data.errors.length) {
       const firstError = response.data.errors[0];
       const errorMsg = firstError.message || 'GraphQL Execution Error';
       console.error('[GraphQL Error]:', response.data.errors);
@@ -24,8 +41,11 @@ export async function graphqlRequest(query, variables = {}, operationName = null
       throw err;
     }
 
-    return response.data.data;
+    return response.data?.data;
   } catch (error) {
+    if (isCancelError(error)) {
+      throw error;
+    }
     console.error('[GraphQL Request Failed]:', error);
     throw error;
   }
@@ -63,11 +83,59 @@ function buildStockFilterVariables({
 }
 
 /**
- * 0. Fetch Hierarchical Stock Matrix (Chambers -> Species -> Lots)
- * Separates Company Stock vs Client/Partner Stock with Article-Type WAP Valuation & Séjour System metrics.
+ * 0. Fetch Hierarchical Stock Matrix (Chambers -> Species [-> Optional Lots])
+ * Defaults to `include_lots: false` (~40-80KB instead of 2.97MB); pass `include_lots: true` for full exports.
  */
 export async function gqlGetHierarchicalStock(options = {}) {
-  const vars = buildStockFilterVariables(options);
+  const signal = options?.signal;
+  const includeLots = options?.include_lots !== undefined
+    ? Boolean(options.include_lots)
+    : (options?.includeLots !== undefined ? Boolean(options.includeLots) : false);
+  const vars = {
+    ...buildStockFilterVariables(options),
+    include_lots: includeLots,
+  };
+
+  const lotsSelection = includeLots ? `
+            lots {
+              id
+              date
+              storage_age_days
+              sejour_days
+              age_category
+              reception_tracking_number
+              supplier_name
+              origin_name
+              fishery_name
+              package_type_name
+              package_count
+              initial_weight
+              remaining_weight
+              unit_price
+              historical_unit_price
+              historical_valuation
+              valuation_delta
+              configured_wap
+              wap_source
+              wap_scope
+              wap_date_start
+              wap_date_end
+              total_price
+              stock_type
+              stock_regime
+              client_id
+              supplier_id
+              supplier_owner_id
+              client_name
+              partner_name
+              has_sejour
+              sejour_status
+              sejour_daily_rate
+              sejour_service_fee
+              sejour_weight_unit
+              sejour_amount
+            }` : '';
+
   const query = `
     query GetHierarchicalStock(
       $date: String
@@ -78,6 +146,7 @@ export async function gqlGetHierarchicalStock(options = {}) {
       $client_id: Int
       $supplier_id: Int
       $search: String
+      $include_lots: Boolean
     ) {
       hierarchicalStock(
         date: $date
@@ -88,6 +157,7 @@ export async function gqlGetHierarchicalStock(options = {}) {
         client_id: $client_id
         supplier_id: $supplier_id
         search: $search
+        include_lots: $include_lots
       ) {
         date
         is_historical
@@ -157,6 +227,7 @@ export async function gqlGetHierarchicalStock(options = {}) {
           category_name
           warehouse_type
           stock_type
+          stock_regime
           client_id
           supplier_id
           client_name
@@ -183,6 +254,8 @@ export async function gqlGetHierarchicalStock(options = {}) {
           total_weight
           total_boxes
           total_valuation
+          historical_valuation
+          valuation_delta
           sejour_amount
           sejour_manipulation_fee
           avg_stay_days
@@ -201,6 +274,8 @@ export async function gqlGetHierarchicalStock(options = {}) {
             total_weight
             total_boxes
             total_valuation
+            historical_valuation
+            valuation_delta
             avg_unit_price
             configured_wap
             wap_source
@@ -210,61 +285,296 @@ export async function gqlGetHierarchicalStock(options = {}) {
             sejour_amount
             chamber_percentage
             lots_count
-            lots {
-              id
-              date
-              storage_age_days
-              sejour_days
-              age_category
-              reception_tracking_number
-              supplier_name
-              origin_name
-              fishery_name
-              package_type_name
-              package_count
-              initial_weight
-              remaining_weight
-              unit_price
-              historical_unit_price
-              configured_wap
-              wap_source
-              wap_scope
-              wap_date_start
-              wap_date_end
-              total_price
-              stock_type
-              client_id
-              supplier_owner_id
-              client_name
-              partner_name
-              has_sejour
-              sejour_status
-              sejour_daily_rate
-              sejour_service_fee
-              sejour_weight_unit
-              sejour_amount
-            }
+            ${lotsSelection}
           }
         }
       }
     }
   `;
   try {
-    const data = await graphqlRequest(query, vars);
+    const data = await graphqlRequest(query, vars, null, { signal });
     return data?.hierarchicalStock || null;
   } catch (e) {
+    if (isCancelError(e)) throw e;
     console.warn('[GraphQL] Falling back to REST for hierarchicalStock:', e);
     const resp = await axios.get('/api/warehouses/hierarchical-stock', {
-      params: { ...vars, search: options?.search ?? '' },
+      params: {
+        ...vars,
+        include_lots: includeLots ? 1 : 0,
+        search: options?.search ?? '',
+      },
+      signal,
     });
     return resp.data;
   }
 }
 
 /**
+ * 0b. Lazily Fetch Lots for a Single Chamber / Species / Package
+ * Supports both `gqlGetChamberLots(warehouseId, options)` and `gqlGetChamberLots({ warehouseId, ... })`.
+ */
+export async function gqlGetChamberLots(warehouseIdOrOptions, options = {}) {
+  const opts = (warehouseIdOrOptions && typeof warehouseIdOrOptions === 'object')
+    ? warehouseIdOrOptions
+    : { ...(options || {}), warehouse_id: warehouseIdOrOptions };
+  const warehouseId = Number(opts.warehouse_id ?? opts.warehouseId);
+  const signal = opts.signal;
+
+  const variables = {
+    warehouse_id: warehouseId,
+    stockable_type: opts.stockable_type || null,
+    stockable_id: opts.stockable_id ? Number(opts.stockable_id) : null,
+    package_type_id: opts.package_type_id !== undefined && opts.package_type_id !== null
+      ? Number(opts.package_type_id)
+      : null,
+    date: opts.date || null,
+    valuation_mode: opts.valuation_mode || 'auto',
+    search: (opts.search && String(opts.search).trim()) ? String(opts.search).trim() : null,
+    status: opts.status || 'in_stock',
+    page: opts.page ? Number(opts.page) : 1,
+    per_page: opts.per_page ? Number(opts.per_page) : 25,
+  };
+
+  const query = `
+    query GetChamberLots(
+      $warehouse_id: Int!
+      $stockable_type: String
+      $stockable_id: Int
+      $package_type_id: Int
+      $date: String
+      $valuation_mode: String
+      $search: String
+      $status: String
+      $page: Int
+      $per_page: Int
+    ) {
+      chamberLots(
+        warehouse_id: $warehouse_id
+        stockable_type: $stockable_type
+        stockable_id: $stockable_id
+        package_type_id: $package_type_id
+        date: $date
+        valuation_mode: $valuation_mode
+        search: $search
+        status: $status
+        page: $page
+        per_page: $per_page
+      ) {
+        lots {
+          id
+          date
+          storage_age_days
+          sejour_days
+          age_category
+          reception_tracking_number
+          supplier_name
+          origin_name
+          fishery_name
+          package_type_name
+          package_count
+          initial_weight
+          remaining_weight
+          unit_price
+          historical_unit_price
+          historical_valuation
+          valuation_delta
+          configured_wap
+          wap_source
+          wap_scope
+          wap_date_start
+          wap_date_end
+          total_price
+          stock_type
+          stock_regime
+          client_id
+          supplier_id
+          supplier_owner_id
+          client_name
+          partner_name
+          has_sejour
+          sejour_status
+          sejour_daily_rate
+          sejour_service_fee
+          sejour_weight_unit
+          sejour_amount
+        }
+        meta {
+          total
+          page
+          per_page
+          last_page
+        }
+        chamber {
+          id
+          name
+          stock_type
+          has_sejour
+          sejour_status
+          sejour_daily_rate
+          sejour_service_fee
+          sejour_weight_unit
+        }
+      }
+    }
+  `;
+
+  try {
+    const data = await graphqlRequest(query, variables, null, { signal });
+    if (data?.chamberLots) {
+      return data.chamberLots;
+    }
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for chamberLots:', e);
+  }
+
+  const restParams = { ...variables };
+  delete restParams.warehouse_id;
+  const resp = await axios.get(`/api/warehouses/${warehouseId}/lots`, {
+    params: restParams,
+    signal,
+  });
+  return resp.data || { lots: [], meta: { total: 0, page: 1, per_page: 25, last_page: 1 }, chamber: null };
+}
+
+/**
+ * 0c. Fetch Partner-First Client Chambers Summary (Sous-Traitance Directory)
+ */
+export async function gqlGetPartnerChambersSummary(options = {}) {
+  const signal = options?.signal;
+  const variables = {
+    date: options.date || null,
+    valuation_mode: options.valuation_mode || 'auto',
+    search: (options.search && String(options.search).trim()) ? String(options.search).trim() : null,
+    status: options.status || 'occupied',
+    partner_id: options.partner_id ? Number(options.partner_id) : null,
+    partner_type: options.partner_type || null,
+    client_id: options.client_id ? Number(options.client_id) : null,
+    supplier_id: options.supplier_id ? Number(options.supplier_id) : null,
+    sort_by: options.sort_by || null,
+    sort_dir: options.sort_dir || null,
+    page: options.page ? Number(options.page) : 1,
+    per_page: options.per_page ? Number(options.per_page) : 12,
+  };
+
+  const query = `
+    query GetPartnerChambersSummary(
+      $date: String
+      $valuation_mode: String
+      $search: String
+      $status: String
+      $partner_id: Int
+      $partner_type: String
+      $client_id: Int
+      $supplier_id: Int
+      $sort_by: String
+      $sort_dir: String
+      $page: Int
+      $per_page: Int
+    ) {
+      partnerChambersSummary(
+        date: $date
+        valuation_mode: $valuation_mode
+        search: $search
+        status: $status
+        partner_id: $partner_id
+        partner_type: $partner_type
+        client_id: $client_id
+        supplier_id: $supplier_id
+        sort_by: $sort_by
+        sort_dir: $sort_dir
+        page: $page
+        per_page: $per_page
+      ) {
+        summary {
+          partners_count
+          active_partners_count
+          chambers_count
+          occupied_chambers_count
+          total_weight
+          total_boxes
+          total_valuation
+          total_sejour_amount
+          total_manipulation_fee
+          avg_stay_days
+        }
+        partners {
+          partner_key
+          partner_type
+          partner_id
+          partner_name
+          chambers_count
+          occupied_chambers_count
+          total_weight
+          total_boxes
+          total_valuation
+          total_sejour_amount
+          total_manipulation_fee
+          avg_stay_days
+          has_sejour
+          chambers {
+            id
+            name
+            category_id
+            category_name
+            stock_type
+            stock_regime
+            client_id
+            supplier_id
+            client_name
+            supplier_name
+            partner_name
+            partner_type
+            has_sejour
+            sejour_status
+            sejour_daily_rate
+            sejour_service_fee
+            sejour_weight_unit
+            total_weight
+            total_boxes
+            species_count
+            lots_count
+            total_valuation
+            historical_valuation
+            valuation_delta
+            sejour_amount
+            sejour_manipulation_fee
+            manipulation_fee
+            avg_stay_days
+          }
+        }
+        meta {
+          total
+          page
+          per_page
+          last_page
+        }
+      }
+    }
+  `;
+
+  try {
+    const data = await graphqlRequest(query, variables, null, { signal });
+    if (data?.partnerChambersSummary) {
+      return data.partnerChambersSummary;
+    }
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for partnerChambersSummary:', e);
+  }
+
+  const resp = await axios.get('/api/warehouses/partner-chambers-summary', {
+    params: variables,
+    signal,
+  });
+  return resp.data || { summary: {}, partners: [], meta: { total: 0, page: 1, per_page: 12, last_page: 1 } };
+}
+
+/**
  * 1. Fetch Chambers Overview
  */
 export async function gqlGetChambersOverview(options = {}) {
+  const signal = options?.signal;
   const vars = buildStockFilterVariables(options);
   const query = `
     query GetChambersOverview(
@@ -329,21 +639,22 @@ export async function gqlGetChambersOverview(options = {}) {
     }
   `;
   try {
-    const data = await graphqlRequest(query, vars);
+    const data = await graphqlRequest(query, vars, null, { signal });
     return data?.chambersOverview || [];
   } catch (e) {
+    if (isCancelError(e)) throw e;
     console.warn('[GraphQL] Falling back to REST for chambersOverview:', e);
-    const resp = await axios.get('/api/warehouses/chambers-overview', { params: vars });
+    const resp = await axios.get('/api/warehouses/chambers-overview', { params: vars, signal });
     return resp.data?.chambers || [];
   }
 }
 
 /**
  * 2. Fetch Species Overview
- * Accepts either legacy `warehouseIds` array or options object `{ warehouse_ids, date, valuation_mode, stock_regime, stock_type, client_id, supplier_id, search }`.
  */
-export async function gqlGetSpeciesOverview(arg = []) {
-  const options = Array.isArray(arg) ? { warehouse_ids: arg } : (arg || {});
+export async function gqlGetSpeciesOverview(arg = [], extraOptions = {}) {
+  const options = Array.isArray(arg) ? { ...(extraOptions || {}), warehouse_ids: arg } : (arg || {});
+  const signal = options?.signal ?? extraOptions?.signal;
   const vars = buildStockFilterVariables(options);
   const query = `
     query GetSpeciesOverview(
@@ -391,21 +702,24 @@ export async function gqlGetSpeciesOverview(arg = []) {
     }
   `;
   try {
-    const data = await graphqlRequest(query, vars);
+    const data = await graphqlRequest(query, vars, null, { signal });
     return data?.speciesOverview || [];
   } catch (e) {
+    if (isCancelError(e)) throw e;
     console.warn('[GraphQL] Falling back to REST for speciesOverview:', e);
-    const resp = await axios.get('/api/warehouses/species-overview', { params: vars });
+    const resp = await axios.get('/api/warehouses/species-overview', { params: vars, signal });
     return resp.data?.species || [];
   }
 }
 
 /**
- * 3. Fetch Stock Par Lot
+ * 3. Fetch Stock Par Lot (defaults `include_operations: false` per #329 contract)
  */
 export async function gqlGetStockParLot({
   warehouseIds = [],
+  warehouse_ids = null,
   stockableTypes = [],
+  stockable_types = null,
   status = 'all',
   date = null,
   valuation_mode = 'auto',
@@ -414,15 +728,23 @@ export async function gqlGetStockParLot({
   client_id = null,
   supplier_id = null,
   dateFrom = null,
+  date_from = null,
   dateTo = null,
+  date_to = null,
   search = null,
   page = 1,
-  perPage = 20,
+  perPage = 25,
+  per_page = null,
   sortBy = 'date',
+  sort_by = null,
   sortDir = 'desc',
+  sort_dir = null,
+  include_operations = false,
+  includeOperations = null,
+  signal = undefined,
 } = {}) {
   const filterVars = buildStockFilterVariables({
-    warehouse_ids: warehouseIds,
+    warehouse_ids: warehouse_ids ?? warehouseIds,
     date,
     valuation_mode,
     stock_regime,
@@ -431,6 +753,22 @@ export async function gqlGetStockParLot({
     supplier_id,
     search,
   });
+  const includeOps = includeOperations !== null ? Boolean(includeOperations) : Boolean(include_operations);
+  const resolvedTypes = stockable_types ?? stockableTypes;
+
+  const opsSelection = includeOps ? `
+            operations {
+              id
+              date
+              source_type
+              source_id
+              weight
+              package_count
+              client_name
+              unit_price
+              total_price
+            }` : '';
+
   const query = `
     query GetStockParLot(
       $warehouse_ids: [Int]
@@ -449,6 +787,7 @@ export async function gqlGetStockParLot({
       $per_page: Int
       $sort_by: String
       $sort_dir: String
+      $include_operations: Boolean
     ) {
       stockParLot(
         warehouse_ids: $warehouse_ids
@@ -467,6 +806,7 @@ export async function gqlGetStockParLot({
         per_page: $per_page
         sort_by: $sort_by
         sort_dir: $sort_dir
+        include_operations: $include_operations
       ) {
         summary {
           total_lots
@@ -476,6 +816,7 @@ export async function gqlGetStockParLot({
           total_remaining_weight
           total_exited_weight
           total_initial_boxes
+          total_remaining_boxes
           total_valuation
           occupied_chambers
           company_weight
@@ -535,6 +876,9 @@ export async function gqlGetStockParLot({
             article_name
             clean_type
             clean_source
+            stockable_id
+            stockable_type
+            package_type_id
             fish_family
             process
             date
@@ -562,17 +906,7 @@ export async function gqlGetStockParLot({
             sejour_amount
             is_depleted
             operations_count
-            operations {
-              id
-              date
-              source_type
-              source_id
-              weight
-              package_count
-              client_name
-              unit_price
-              total_price
-            }
+            ${opsSelection}
           }
         }
       }
@@ -580,55 +914,163 @@ export async function gqlGetStockParLot({
   `;
   const variables = {
     ...filterVars,
-    stockable_types: stockableTypes && stockableTypes.length ? stockableTypes : null,
+    stockable_types: resolvedTypes && resolvedTypes.length ? resolvedTypes : null,
     status: status || 'all',
-    date_from: dateFrom || null,
-    date_to: dateTo || null,
+    date_from: date_from ?? dateFrom ?? null,
+    date_to: date_to ?? dateTo ?? null,
     page: page ? Number(page) : 1,
-    per_page: perPage ? Number(perPage) : 20,
-    sort_by: sortBy || 'date',
-    sort_dir: sortDir || 'desc',
+    per_page: Number(per_page ?? perPage ?? 25),
+    sort_by: sort_by ?? sortBy ?? 'date',
+    sort_dir: sort_dir ?? sortDir ?? 'desc',
+    include_operations: includeOps,
   };
   try {
-    const data = await graphqlRequest(query, variables);
+    const data = await graphqlRequest(query, variables, null, { signal });
     return data?.stockParLot || { lots: [], summary: null, pagination: null };
   } catch (e) {
+    if (isCancelError(e)) throw e;
     console.warn('[GraphQL] Falling back to REST for stockParLot:', e);
-    const resp = await axios.get('/api/warehouses/stock-par-lot', { params: variables });
+    const resp = await axios.get('/api/warehouses/stock-par-lot', {
+      params: { ...variables, include_operations: includeOps ? 1 : 0 },
+      signal,
+    });
     return resp.data || { lots: [], summary: null, pagination: null };
   }
 }
 
 /**
- * 4. Fetch Stock Movements Journal
+ * 3b. Lazy Fetch Operations for a Single Balance Article
+ */
+export async function gqlGetLotBalanceOperations(balanceId, { signal } = {}) {
+  const id = Number(balanceId);
+  const query = `
+    query GetLotArticleOperations($balance_id: Int!) {
+      lotArticleOperations(balance_id: $balance_id) {
+        balance_id
+        operations {
+          id
+          date
+          source_type
+          source_id
+          weight
+          package_count
+          client_name
+          unit_price
+          total_price
+        }
+      }
+    }
+  `;
+  try {
+    const data = await graphqlRequest(query, { balance_id: id }, null, { signal });
+    if (data?.lotArticleOperations) {
+      return data.lotArticleOperations.operations || [];
+    }
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for lotArticleOperations:', e);
+  }
+  const resp = await axios.get(`/api/warehouses/lot-articles/${id}/operations`, { signal });
+  return resp.data?.operations || resp.data || [];
+}
+
+/**
+ * 4. Fetch Server-Paginated Stock Movements Journal (no limit: 4000!)
  */
 export async function gqlGetStockMovementsJournal({
   warehouseIds = [],
+  warehouse_ids = null,
   stockableTypes = [],
+  stockable_types = null,
+  stock_regime = 'all',
+  stock_type = 'all',
+  client_id = null,
+  supplier_id = null,
+  dateFrom = null,
+  date_from = null,
+  dateTo = null,
+  date_to = null,
   type = null,
+  movement_type = null,
+  operation_type = null,
   search = null,
-  limit = 200,
+  page = 1,
+  perPage = 50,
+  per_page = null,
+  no_pagination = false,
+  signal = undefined,
 } = {}) {
+  const resolvedWh = warehouse_ids ?? warehouseIds;
+  const resolvedTypes = stockable_types ?? stockableTypes;
+  const resolvedType = movement_type ?? type ?? 'all';
+  const resolvedPerPage = Number(per_page ?? perPage ?? 50);
+  const resolvedPage = Number(page || 1);
+  const resolvedFrom = date_from ?? dateFrom ?? null;
+  const resolvedTo = date_to ?? dateTo ?? null;
+
+  const variables = {
+    warehouse_ids: Array.isArray(resolvedWh) && resolvedWh.length ? resolvedWh.map(Number) : null,
+    stockable_types: Array.isArray(resolvedTypes) && resolvedTypes.length ? resolvedTypes : null,
+    stock_regime: stock_regime || 'all',
+    stock_type: stock_type || 'all',
+    client_id: client_id ? Number(client_id) : null,
+    supplier_id: supplier_id ? Number(supplier_id) : null,
+    date_from: resolvedFrom,
+    date_to: resolvedTo,
+    movement_type: resolvedType,
+    operation_type: operation_type || null,
+    search: (search && String(search).trim()) ? String(search).trim() : null,
+    page: resolvedPage,
+    per_page: resolvedPerPage,
+    no_pagination: Boolean(no_pagination),
+  };
+
   const query = `
     query GetStockMovementsJournal(
       $warehouse_ids: [Int]
       $stockable_types: [String]
-      $type: String
+      $stock_regime: String
+      $stock_type: String
+      $client_id: Int
+      $supplier_id: Int
+      $date_from: String
+      $date_to: String
+      $movement_type: String
+      $operation_type: String
       $search: String
-      $limit: Int
+      $page: Int
+      $per_page: Int
+      $no_pagination: Boolean
     ) {
       stockMovementsJournal(
         warehouse_ids: $warehouse_ids
         stockable_types: $stockable_types
-        type: $type
+        stock_regime: $stock_regime
+        stock_type: $stock_type
+        client_id: $client_id
+        supplier_id: $supplier_id
+        date_from: $date_from
+        date_to: $date_to
+        movement_type: $movement_type
+        operation_type: $operation_type
         search: $search
-        limit: $limit
+        page: $page
+        per_page: $per_page
+        no_pagination: $no_pagination
       ) {
         totals {
           total_count
           total_in_weight
           total_out_weight
           net_weight
+          total_in_boxes
+          total_out_boxes
+        }
+        pagination {
+          current_page
+          per_page
+          total
+          last_page
         }
         movements {
           id
@@ -646,6 +1088,9 @@ export async function gqlGetStockMovementsJournal({
           clean_stockable_type
           article_name
           reception_tracking_number
+          clean_lot_number
+          lot_number
+          raw_lot
           weight
           boxes
           unit_price
@@ -656,30 +1101,73 @@ export async function gqlGetStockMovementsJournal({
       }
     }
   `;
-  const data = await graphqlRequest(query, {
-    warehouse_ids: warehouseIds && warehouseIds.length ? warehouseIds.map(Number) : null,
-    stockable_types: stockableTypes && stockableTypes.length ? stockableTypes : null,
-    type: type || null,
-    search: search || null,
-    limit: limit || 200,
+
+  try {
+    const data = await graphqlRequest(query, variables, null, { signal });
+    if (data?.stockMovementsJournal) {
+      return data.stockMovementsJournal;
+    }
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for stockMovementsJournal:', e);
+  }
+
+  const restResp = await axios.get('/api/warehouses/stock-movements-journal', {
+    params: {
+      ...variables,
+      date_from: resolvedFrom || undefined,
+      date_to: resolvedTo || undefined,
+      search: variables.search || undefined,
+    },
+    signal,
   });
-  return data?.stockMovementsJournal || { totals: {}, movements: [] };
+  return restResp.data || { totals: {}, pagination: { current_page: 1, per_page: resolvedPerPage, total: 0, last_page: 1 }, movements: [] };
 }
 
 /**
- * 5. Fetch Analytics & Intelligence Suite
+ * 5. Fetch Analytics & Intelligence Suite (On-Demand)
  */
 export async function gqlGetWarehouseAnalytics({
   warehouseIds = [],
+  warehouse_ids = null,
   stockableTypes = [],
+  stockable_types = null,
+  article_type = null,
+  stock_regime = 'all',
+  stock_type = 'all',
+  client_id = null,
+  supplier_id = null,
   dateFrom = null,
+  date_from = null,
   dateTo = null,
-  granularity = 'day',
+  date_to = null,
+  granularity = 'daily',
+  signal = undefined,
 } = {}) {
+  const resolvedWh = warehouse_ids ?? warehouseIds;
+  const resolvedTypes = stockable_types ?? stockableTypes;
+  const variables = {
+    warehouse_ids: Array.isArray(resolvedWh) && resolvedWh.length ? resolvedWh.map(Number) : null,
+    stockable_types: Array.isArray(resolvedTypes) && resolvedTypes.length ? resolvedTypes : null,
+    article_type: article_type || null,
+    stock_regime: stock_regime || 'all',
+    stock_type: stock_type || 'all',
+    client_id: client_id ? Number(client_id) : null,
+    supplier_id: supplier_id ? Number(supplier_id) : null,
+    date_from: date_from ?? dateFrom ?? null,
+    date_to: date_to ?? dateTo ?? null,
+    granularity: granularity || 'daily',
+  };
+
   const query = `
     query GetWarehouseAnalytics(
       $warehouse_ids: [Int]
       $stockable_types: [String]
+      $article_type: String
+      $stock_regime: String
+      $stock_type: String
+      $client_id: Int
+      $supplier_id: Int
       $date_from: String
       $date_to: String
       $granularity: String
@@ -687,6 +1175,11 @@ export async function gqlGetWarehouseAnalytics({
       warehouseAnalytics(
         warehouse_ids: $warehouse_ids
         stockable_types: $stockable_types
+        article_type: $article_type
+        stock_regime: $stock_regime
+        stock_type: $stock_type
+        client_id: $client_id
+        supplier_id: $supplier_id
         date_from: $date_from
         date_to: $date_to
         granularity: $granularity
@@ -713,9 +1206,11 @@ export async function gqlGetWarehouseAnalytics({
           active_lots_count
         }
         ratios {
-          turnover_ratio_weight
-          turnover_ratio_value
-          out_to_in_weight_pct
+          destocking_rate
+          daily_avg_in
+          daily_avg_out
+          avg_in_price
+          avg_out_price
         }
         aging {
           total_lots
@@ -724,17 +1219,18 @@ export async function gqlGetWarehouseAnalytics({
           total_valuation
           avg_age_days
           buckets {
-            fresh { key label weight valuation lots lots_count pct color }
-            optimal { key label weight valuation lots lots_count pct color }
-            warning { key label weight valuation lots lots_count pct color }
-            alert { key label weight valuation lots lots_count pct color }
+            fresh { key label weight valuation lots pct color }
+            optimal { key label weight valuation lots pct color }
+            warning { key label weight valuation lots pct color }
+            alert { key label weight valuation lots pct color }
           }
         }
         timeline {
-          label
+          date
           in_weight
           out_weight
           net_weight
+          cumulative_net_weight
           in_boxes
           out_boxes
           in_valuation
@@ -742,52 +1238,82 @@ export async function gqlGetWarehouseAnalytics({
           movements_count
         }
         species {
-          name
-          weight
-          boxes
-          valuation
-          pct_weight
-          pct_valuation
+          article_name
+          stockable_type
+          in_weight
+          out_weight
+          net_weight
+          total_flow
+          total_boxes
+          total_valuation
+          share_pct
         }
         families {
-          name
-          weight
-          boxes
-          valuation
-          pct_weight
+          stockable_type
+          label
+          color
+          in_weight
+          out_weight
+          net_weight
+          total_flow
+          total_boxes
+          total_valuation
+          share_pct
         }
         chambers {
+          warehouse_id
           name
-          weight
-          boxes
-          valuation
-          pct_weight
+          in_weight
+          out_weight
+          net_weight
+          total_flow
+          current_stock
+          activity_pct
+          movements_count
         }
         partners {
-          name
-          weight
-          boxes
-          valuation
-          pct_weight
+          suppliers {
+            partner_name
+            movements_count
+            total_weight
+            total_boxes
+            total_valuation
+          }
+          clients {
+            partner_name
+            movements_count
+            total_weight
+            total_boxes
+            total_valuation
+          }
         }
         tracking_numbers {
-          name
-          weight
-          boxes
-          valuation
-          pct_weight
+          lot_number
+          raw_lot
+          in_weight
+          out_weight
+          net_weight
+          movements_count
         }
       }
     }
   `;
-  const data = await graphqlRequest(query, {
-    warehouse_ids: warehouseIds && warehouseIds.length ? warehouseIds.map(Number) : null,
-    stockable_types: stockableTypes && stockableTypes.length ? stockableTypes : null,
-    date_from: dateFrom || null,
-    date_to: dateTo || null,
-    granularity: granularity || 'day',
+
+  try {
+    const data = await graphqlRequest(query, variables, null, { signal });
+    if (data?.warehouseAnalytics) {
+      return data.warehouseAnalytics;
+    }
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for warehouseAnalytics:', e);
+  }
+
+  const resp = await axios.get('/api/warehouses/analytics', {
+    params: variables,
+    signal,
   });
-  return data?.warehouseAnalytics || null;
+  return resp.data || null;
 }
 
 /**
@@ -795,10 +1321,21 @@ export async function gqlGetWarehouseAnalytics({
  */
 export async function gqlGetTraceabilityVouchers({
   trackingNumbers = [],
+  tracking_numbers = null,
   status = 'all',
   dateFrom = null,
+  date_from = null,
   dateTo = null,
+  date_to = null,
+  signal = undefined,
 } = {}) {
+  const tokens = tracking_numbers ?? trackingNumbers ?? [];
+  const variables = {
+    tracking_numbers: tokens && tokens.length ? tokens.map(String) : null,
+    status: status || 'all',
+    date_from: date_from ?? dateFrom ?? null,
+    date_to: date_to ?? dateTo ?? null,
+  };
   const query = `
     query GetTraceabilityVouchers(
       $tracking_numbers: [String]
@@ -833,19 +1370,30 @@ export async function gqlGetTraceabilityVouchers({
       }
     }
   `;
-  const data = await graphqlRequest(query, {
-    tracking_numbers: trackingNumbers && trackingNumbers.length ? trackingNumbers.map(String) : null,
-    status: status || 'all',
-    date_from: dateFrom || null,
-    date_to: dateTo || null,
-  });
-  return data?.traceabilityVouchers || [];
+  try {
+    const data = await graphqlRequest(query, variables, null, { signal });
+    return data?.traceabilityVouchers || [];
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for traceabilityVouchers:', e);
+    const resp = await axios.get('/api/warehouses/traceability/search-vouchers', {
+      params: {
+        tracking_numbers: variables.tracking_numbers ? variables.tracking_numbers.join(',') : undefined,
+        status: variables.status,
+        date_from: variables.date_from || undefined,
+        date_to: variables.date_to || undefined,
+      },
+      signal,
+    });
+    return resp.data?.vouchers || [];
+  }
 }
 
 /**
  * 7. Fetch Traceability Voucher Articles (Stage 2)
  */
-export async function gqlGetTraceabilityVoucherArticles(balanceIds = []) {
+export async function gqlGetTraceabilityVoucherArticles(balanceIds = [], { signal } = {}) {
+  const ids = (balanceIds || []).map(Number).filter(n => Number.isFinite(n));
   const query = `
     query GetTraceabilityVoucherArticles($balance_ids: [Int]!) {
       traceabilityVoucherArticles(balance_ids: $balance_ids) {
@@ -862,16 +1410,25 @@ export async function gqlGetTraceabilityVoucherArticles(balanceIds = []) {
       }
     }
   `;
-  const data = await graphqlRequest(query, {
-    balance_ids: balanceIds.map(Number),
-  });
-  return data?.traceabilityVoucherArticles || [];
+  try {
+    const data = await graphqlRequest(query, { balance_ids: ids }, null, { signal });
+    return data?.traceabilityVoucherArticles || [];
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for traceabilityVoucherArticles:', e);
+    const resp = await axios.get('/api/warehouses/traceability/voucher-articles', {
+      params: { balance_ids: ids.join(',') },
+      signal,
+    });
+    return resp.data?.articles || [];
+  }
 }
 
 /**
  * 8. Fetch Traceability Pedigree Timeline (Stage 3)
  */
-export async function gqlGetTraceabilityPedigreeTimeline(balanceIds = []) {
+export async function gqlGetTraceabilityPedigreeTimeline(balanceIds = [], { signal } = {}) {
+  const ids = (balanceIds || []).map(Number).filter(n => Number.isFinite(n));
   const query = `
     query GetTraceabilityPedigreeTimeline($balance_ids: [Int]!) {
       traceabilityPedigreeTimeline(balance_ids: $balance_ids) {
@@ -915,19 +1472,26 @@ export async function gqlGetTraceabilityPedigreeTimeline(balanceIds = []) {
       }
     }
   `;
-  const data = await graphqlRequest(query, {
-    balance_ids: balanceIds.map(Number),
-  });
-  return data?.traceabilityPedigreeTimeline || null;
+  try {
+    const data = await graphqlRequest(query, { balance_ids: ids }, null, { signal });
+    return data?.traceabilityPedigreeTimeline || null;
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for traceabilityPedigreeTimeline:', e);
+    const resp = await axios.post('/api/warehouses/traceability/pedigree-timeline', { balance_ids: ids }, { signal });
+    return resp.data || null;
+  }
 }
 
 /**
  * 9. Fetch Lot Traceability (Modal Dialog)
  */
-export async function gqlGetLotTraceability(lotNumber) {
+export async function gqlGetLotTraceability(lotNumber, { signal } = {}) {
+  const cleanLot = String(lotNumber || '').trim();
   const query = `
     query GetLotTraceability($lot_number: String!) {
       lotTraceability(lot_number: $lot_number) {
+        status
         lot_number
         balances {
           id
@@ -987,16 +1551,21 @@ export async function gqlGetLotTraceability(lotNumber) {
       }
     }
   `;
-  const data = await graphqlRequest(query, {
-    lot_number: String(lotNumber),
-  });
-  return data?.lotTraceability || null;
+  try {
+    const data = await graphqlRequest(query, { lot_number: cleanLot }, null, { signal });
+    return data?.lotTraceability || null;
+  } catch (e) {
+    if (isCancelError(e)) throw e;
+    console.warn('[GraphQL] Falling back to REST for lotTraceability:', e);
+    const resp = await axios.get(`/api/warehouses/lot-traceability/${encodeURIComponent(cleanLot)}`, { signal });
+    return resp.data || null;
+  }
 }
 
 /**
  * 10. Fetch Warehouses List & Categories
  */
-export async function gqlGetWarehouses(filters = {}) {
+export async function gqlGetWarehouses(filters = {}, { signal } = {}) {
   const query = `
     query GetWarehouses {
       warehouses {
@@ -1050,14 +1619,15 @@ export async function gqlGetWarehouses(filters = {}) {
     }
   `;
   try {
-    const data = await graphqlRequest(query);
+    const data = await graphqlRequest(query, {}, null, { signal });
     return {
       warehouses: data?.warehouses || [],
       categories: data?.warehouseCategories || [],
     };
   } catch (e) {
+    if (isCancelError(e)) throw e;
     console.warn('[GraphQL] Falling back to REST for warehouses:', e);
-    const resp = await axios.get('/api/warehouses', { params: filters });
+    const resp = await axios.get('/api/warehouses', { params: filters, signal });
     return {
       warehouses: resp.data?.warehouses || [],
       categories: [],
@@ -1066,11 +1636,15 @@ export async function gqlGetWarehouses(filters = {}) {
 }
 
 export default {
+  isCancelError,
   graphqlRequest,
   gqlGetHierarchicalStock,
+  gqlGetChamberLots,
+  gqlGetPartnerChambersSummary,
   gqlGetChambersOverview,
   gqlGetSpeciesOverview,
   gqlGetStockParLot,
+  gqlGetLotBalanceOperations,
   gqlGetStockMovementsJournal,
   gqlGetWarehouseAnalytics,
   gqlGetTraceabilityVouchers,

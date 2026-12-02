@@ -53,11 +53,23 @@ class ClientPaymentController extends Controller
             return response()->json(['message' => 'Fiscal year is closed. Cannot add payments.'], 403);
         }
 
-        $payment = ClientPayment::create($data);
+        $payment = $this->withoutObserverBroadcast(['ClientPayment'], function () use ($data) {
+            return ClientPayment::create($data);
+        });
         $payment->load('clientInvoice', 'client');
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
-        $this->broadcastChange('ClientPayment', 'created', $payment->id, $payment->toArray());
+        $this->broadcastChange(
+            'ClientPayment',
+            'created',
+            $payment->id,
+            $this->attachSettlementData(
+                $payment->toArray(),
+                array_filter([$payment->client_invoice_id]),
+                $payment->client_id,
+                $payment->client_invoice_id
+            )
+        );
 
         return response()->json(['payment' => $payment], 201);
     }
@@ -87,11 +99,26 @@ class ClientPaymentController extends Controller
         }
 
         $oldData = $clientPayment->toArray();
-        $clientPayment->update($data);
+        $oldInvoiceId = $clientPayment->client_invoice_id;
+        $oldClientId = $clientPayment->client_id;
+
+        $this->withoutObserverBroadcast(['ClientPayment'], function () use ($clientPayment, $data) {
+            $clientPayment->update($data);
+        });
         $clientPayment->load('clientInvoice', 'client');
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
-        $this->broadcastChange('ClientPayment', 'updated', $clientPayment->id, $clientPayment->toArray(), $oldData);
+        $affectedInvoiceIds = array_values(array_unique(array_filter([
+            $oldInvoiceId,
+            $clientPayment->client_invoice_id,
+        ])));
+        $broadcastPayload = $this->attachSettlementData(
+            $clientPayment->toArray(),
+            $affectedInvoiceIds,
+            $clientPayment->client_id ?: $oldClientId,
+            $clientPayment->client_invoice_id
+        );
+        $this->broadcastChange('ClientPayment', 'updated', $clientPayment->id, $broadcastPayload, $oldData);
 
         return response()->json(['payment' => $clientPayment]);
     }
@@ -115,15 +142,64 @@ class ClientPaymentController extends Controller
             }
         }
 
-        ClientPayment::whereIn('id', $ids)->delete();
+        $this->withoutObserverBroadcast(['ClientPayment'], function () use ($ids) {
+            ClientPayment::whereIn('id', $ids)->delete();
+        });
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
 
-        foreach ($ids as $id) {
-            $this->broadcastChange('ClientPayment', 'deleted', (int) $id);
+        foreach ($payments as $p) {
+            $deletePayload = $this->attachSettlementData([
+                'id' => (int) $p->id,
+                'date' => $p->date ? $p->date->format('Y-m-d') : null,
+                'client_id' => $p->client_id ? (int) $p->client_id : null,
+                'client_invoice_id' => $p->client_invoice_id ? (int) $p->client_invoice_id : null,
+            ], array_filter([$p->client_invoice_id]), $p->client_id, $p->client_invoice_id);
+            $this->broadcastChange('ClientPayment', 'deleted', (int) $p->id, $deletePayload);
         }
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
+    }
+
+    private function attachSettlementData(array $payload, array $invoiceIds, ?int $clientId = null, ?int $primaryInvoiceId = null): array
+    {
+        $invoiceIds = array_values(array_unique(array_filter(array_map('intval', $invoiceIds))));
+        $invoices = collect();
+
+        if (!empty($invoiceIds)) {
+            $invoices = ClientInvoice::whereIn('id', $invoiceIds)->get();
+        } elseif ($clientId) {
+            $invoices = ClientInvoice::where('client_id', $clientId)->get();
+        }
+
+        if ($invoices->isEmpty()) {
+            return $payload;
+        }
+
+        app(InvoiceSettlementService::class)->enrichClientInvoices($invoices);
+
+        $settlements = [];
+        foreach ($invoices as $inv) {
+            $entry = [
+                'id' => (int) $inv->id,
+                'paid_amount' => (float) $inv->paid_amount,
+                'remaining_amount' => (float) $inv->remaining_amount,
+                'settlement_status' => $inv->settlement_status,
+                'days_overdue' => (int) $inv->days_overdue,
+                'days_until_due' => $inv->days_until_due,
+            ];
+            $settlements[] = $entry;
+            if ($primaryInvoiceId !== null && (int) $inv->id === (int) $primaryInvoiceId) {
+                $payload['invoice_settlement'] = $entry;
+            }
+        }
+
+        if (!isset($payload['invoice_settlement']) && count($settlements) === 1) {
+            $payload['invoice_settlement'] = $settlements[0];
+        }
+        $payload['invoice_settlements'] = $settlements;
+
+        return $payload;
     }
 
     /**

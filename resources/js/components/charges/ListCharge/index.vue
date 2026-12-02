@@ -36,7 +36,8 @@
       </div>
 
       <div class="lc-hero-actions">
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchCharges" :loading="loading">{{ $t('refresh') }}</v-btn>
+        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchCharges(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('charges.edit')" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-pencil-box-multiple-outline" @click="showBulkEdit = true">{{ $t('bulk_edit') }} ({{ selected.length }})</v-btn>
         <v-btn v-if="selected.length && auth.hasPermission('charges.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
       </div>
     </div>
@@ -52,7 +53,7 @@
   </div>
 
   <!-- TAB: List Charge -->
-  <v-card-text v-if="activeTab === 0" class="pa-4">
+  <v-card-text v-show="activeTab === 0" class="pa-4">
     <!-- Analytics Row: Calendar | Chart | Statistics -->
     <v-row dense class="mb-3">
       <!-- Calendar (left) -->
@@ -1163,6 +1164,19 @@
               </v-list>
             </v-menu>
 
+            <!-- Bulk Edit -->
+            <v-btn
+              v-if="selected.length && auth.hasPermission('charges.edit')"
+              variant="tonal"
+              color="#42A5F5"
+              rounded="lg"
+              size="small"
+              prepend-icon="mdi-pencil-box-multiple-outline"
+              @click="showBulkEdit = true"
+            >
+              {{ $t('bulk_edit') }} ({{ selected.length }})
+            </v-btn>
+
             <!-- Bulk Delete -->
             <v-btn
               v-if="selected.length && auth.hasPermission('charges.delete')"
@@ -1468,19 +1482,21 @@
     </div>
   </v-card-text>
   <!-- TAB: Add Charge -->
-  <v-card-text v-else-if="activeTab === 1" class="pa-0">
+  <v-card-text v-if="activeTab === 1" class="pa-0">
     <AddCharge />
   </v-card-text>
   <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_charge_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn @click="deleteDialog=false" variant="text">{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
 </v-card>
+<!-- Bulk Update Dialog -->
+<BulkUpdateDialog v-model="showBulkEdit" module="charge" :selected-records="selectedChargeRecords" module-color="#42A5F5" @updated="onBulkUpdated" />
 <!-- Quality Control Dialog -->
 <QualityControlDialog v-model="qcDialogOpen" :charge="qcDialogCharge" @saved="onQcSaved" @deleted="onQcDeleted" />
 <!-- Audit Log Dialog -->
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Charge" :auditable-id="auditLogRecordId" module-color="#42A5F5" />
 <!-- Record Issue Dialog -->
-<RecordIssueDialog v-model="issueDialogOpen" record-type="Charge" :record-id="issueDialogRecordId" module-color="#42A5F5" @issue-changed="fetchCharges" />
+<RecordIssueDialog v-model="issueDialogOpen" record-type="Charge" :record-id="issueDialogRecordId" module-color="#42A5F5" @issue-changed="_fetchIssueCounts('Charge')" />
 <!-- Payment Order Dialog (from newly created Supplier Invoice) -->
-<PaymentOrderDialog v-model="paymentOrderDialogOpen" :initial-invoices="paymentOrderInitialInvoices" @saved="fetchCharges" />
+<PaymentOrderDialog v-model="paymentOrderDialogOpen" :initial-invoices="paymentOrderInitialInvoices" />
 
 <!-- Summary Snackbar (Rule 5) -->
 <v-snackbar
@@ -1577,15 +1593,16 @@ import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import PaymentOrderDialog from '@/components/SupplierInvoice/PaymentOrder/PaymentOrderDialog.vue';
+import BulkUpdateDialog from '@/components/common/BulkUpdateDialog.vue';
 import { useAuth } from '@/stores/Auth';
 export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin],
-  components:{...script.components,AddCharge,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog},
+  components:{...script.components,AddCharge,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog,BulkUpdateDialog},
   data(){return{...script.data.call(this),activeTab:0,qcDialogOpen:false,qcDialogCharge:null,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,chargeTabs:[{value:0,label:'list_charge',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('charges.create')?[{value:1,label:'add_charge',icon:'mdi-sticker-plus-outline'}]:[])]}},
   computed:{...script.computed,auth(){return useAuth()}},
-  methods:{...script.methods,openQcDialog(item){this.qcDialogCharge=item;this.qcDialogOpen=true},onQcSaved(){this.fetchCharges()},onQcDeleted(){this.fetchCharges()},openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true}},
-  watch:{...script.watch,activeTab(v){const q=v===1?{tab:'add'}:{};if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0)this.fetchCharges()},showInvoice(v){if(v&&this.uninvoicedSelectedCharges.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
+  methods:{...script.methods,openQcDialog(item){this.qcDialogCharge=item;this.qcDialogOpen=true},onQcSaved(){if(this.qcDialogCharge?.id)this._fetchAndPatchSingleCharge(this.qcDialogCharge.id,'updated',true)},onQcDeleted(){if(this.qcDialogCharge?.id)this._fetchAndPatchSingleCharge(this.qcDialogCharge.id,'updated',true)},openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true}},
+  watch:{...script.watch,'$route.query.tab'(t){this.activeTab=t==='add'?1:0},activeTab(v){const q=v===1?{tab:'add'}:{};if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.uninvoicedSelectedCharges.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
   mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig();if(this.$route.query.tab==='add')this.activeTab=1},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},
 };

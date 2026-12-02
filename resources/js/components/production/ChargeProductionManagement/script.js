@@ -8,11 +8,21 @@ import { usePackageType } from '@/stores/PackageType';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useFishProcessType } from '@/stores/FishProcessType';
 import mitt from '@/plugins/mitt.js';
+import {
+  patchUnscopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+  extractWsPayload,
+} from '@/utils/wsTablePatch.js';
 export default {
   name: 'ChargeProductionManagement',
   data() {
     return {
       charges: [], loading: false,
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       colFilters: {}, colSorts: [], pinState: {},
       expanded: {},
       filterMenus: {},
@@ -127,28 +137,100 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-    this.fetchCharges();
+    this.fetchCharges(true);
     mitt.on('model-changed', this.onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchCharges(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() { mitt.off('model-changed', this.onMC) },
   methods: {
-    onMC(d) { if (d.model === 'Charge' || d.model === 'Production') this.fetchCharges() },
-    async fetchCharges() {
+    mapProductionCharge(c) {
+      const lang = this.main.lang?.code || 'en';
+      return {
+        ...c,
+        id: Number(c.id),
+        _suppliers: (c.suppliers || (c.supplier ? [c.supplier] : [])).map(s => s.name).join(', ') || '-',
+        _tracking: (c.reception_tracking_number || []).join(', ') || '-',
+        _onp_tracking: (c.tracking_onp_numbers || []).join(', ') || '-',
+        _fishery: c.fishery ? (c.fishery[`name_${lang}`] || c.fishery.name || '-') : '-',
+        _origin: c.origin ? (c.origin[`name_${lang}`] || c.origin.name || '-') : '-',
+        _ship: c.ship ? (c.ship[`name_${lang}`] || c.ship.name || '-') : '-',
+        _trucks: (c.trucks || []).map(t => t.name || t[`name_${lang}`]).join(', ') || '-',
+      };
+    },
+    _notifyWsSync(action, recordId, extra = '') {
+      if (!this._isActive) return;
+      const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+      this.main.add_snackbar({
+        show: true,
+        message: `${this.$t('realtime_sync')}: ${this.$t(actionKey)} #${recordId || ''}${extra ? ' · ' + extra : ''}`,
+        color: 'info',
+      });
+    },
+    async _fetchAndPatchSingleCharge(id, action, isLocal = false) {
+      try {
+        const res = await fetchSingleRecordCoalesced(`/api/charge/${id}`);
+        const raw = res?.charge || res?.data?.charge || res;
+        if (!raw || !raw.id) return;
+        const patchRes = patchUnscopedList(this.charges, { model: 'Charge', action, record_id: id, record_data: raw }, {
+          mapFn: r => this.mapProductionCharge(r),
+        });
+        if (patchRes.changed && !isLocal) this._notifyWsSync(action, id);
+      } catch (e) { console.error('[ChargeProductionManagement] single charge fetch failed:', e); }
+    },
+    onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      if (model === 'Charge') {
+        const res = patchUnscopedList(this.charges, d, {
+          mapFn: r => this.mapProductionCharge(r),
+        });
+        if (res.needsFullRefresh) {
+          this.fetchCharges(true);
+          return;
+        }
+        if (res.needsSingleFetchId) {
+          this._fetchAndPatchSingleCharge(res.needsSingleFetchId, action, isLocal);
+          return;
+        }
+        if (res.changed && !isLocal) this._notifyWsSync(action, recordId);
+      } else if (model === 'Production') {
+        const chargeId = Number(recordData?.charge_id || d.charge_id || 0);
+        const prodId = Number(recordId || recordData?.id || 0);
+        let touched = false;
+        if (action === 'deleted' && prodId) {
+          const idx = this.charges.findIndex(c => Number(c.production?.id) === prodId);
+          if (idx !== -1) {
+            this.charges.splice(idx, 1, { ...this.charges[idx], production: null });
+            touched = true;
+          }
+        } else if (chargeId) {
+          const idx = this.charges.findIndex(c => Number(c.id) === chargeId);
+          if (idx !== -1) {
+            this.charges.splice(idx, 1, { ...this.charges[idx], production: recordData || this.charges[idx].production });
+            touched = true;
+          }
+        }
+        if (touched && !isLocal) this._notifyWsSync(action, prodId || chargeId, this.$t('production'));
+      }
+    },
+    async fetchCharges(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const r = await axios.get('/api/charges/production-charges');
-        const lang = this.main.lang?.code || 'en';
-        this.charges = (r.data.charges || []).map(c => ({
-          ...c,
-          _suppliers: (c.suppliers || []).map(s => s.name).join(', ') || '-',
-          _tracking: (c.reception_tracking_number || []).join(', ') || '-',
-          _onp_tracking: (c.tracking_onp_numbers || []).join(', ') || '-',
-          _fishery: c.fishery ? (c.fishery[`name_${lang}`] || c.fishery.name || '-') : '-',
-          _origin: c.origin ? (c.origin[`name_${lang}`] || c.origin.name || '-') : '-',
-          _ship: c.ship ? (c.ship[`name_${lang}`] || c.ship.name || '-') : '-',
-          _trucks: (c.trucks || []).map(t => t.name || t[`name_${lang}`]).join(', ') || '-',
-        }));
+        this.charges = (r.data.charges || []).map(c => this.mapProductionCharge(c));
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e) }
       this.loading = false;
     },

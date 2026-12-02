@@ -29,7 +29,7 @@ class FishProcessTypeController extends Controller
             'productivity_color' => 'nullable|string|max:50',
         ]);
 
-        $processType = FishProcessType::create($data);
+        $processType = $this->withoutObserverBroadcast(['FishProcessType'], fn () => FishProcessType::create($data));
         $processType->loadCount('fish_types');
         $this->broadcastChange('FishProcessType', 'created', $processType->id, $processType->toArray());
 
@@ -49,7 +49,7 @@ class FishProcessTypeController extends Controller
             'productivity_color' => 'nullable|string|max:50',
         ]);
 
-        $processType->update($data);
+        $this->withoutObserverBroadcast(['FishProcessType'], fn () => $processType->update($data));
         $processType->loadCount('fish_types');
         $this->broadcastChange('FishProcessType', 'updated', $processType->id, $processType->toArray());
 
@@ -62,7 +62,7 @@ class FishProcessTypeController extends Controller
     public function destroy($id)
     {
         $processType = FishProcessType::findOrFail($id);
-        $processType->delete();
+        $this->withoutObserverBroadcast(['FishProcessType'], fn () => $processType->delete());
         $this->broadcastChange('FishProcessType', 'deleted', (int)$id);
 
         return response()->json(['message' => 'Fish process type deleted'], 200);

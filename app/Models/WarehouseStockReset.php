@@ -29,6 +29,14 @@ class WarehouseStockReset extends Model
         'balances_affected_count' => 'integer',
     ];
 
+    protected static function booted(): void
+    {
+        $invalidate = fn () => \App\Services\WarehouseCacheService::bumpVersion();
+        static::saved($invalidate);
+        static::deleted($invalidate);
+        static::restored($invalidate);
+    }
+
     public function warehouse()
     {
         return $this->belongsTo(Warehouse::class);

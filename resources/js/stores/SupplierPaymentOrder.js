@@ -1,5 +1,14 @@
 import axios from 'axios';
 import { defineStore } from 'pinia';
+import {
+  normalizeYmd,
+  extractWsPayload,
+  patchDateScopedList,
+  patchUnscopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 const API_BASE = '/api/supplier-payment-orders';
 
@@ -28,6 +37,8 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
     currentOrder: null,
     nextOrderNumber: '',
     lastFetchParams: {},
+    lastQueryKey: null,
+    lastSyncedReconnectSeq: null,
     hasFetched: false,
     // Display / print controls (matching SupplierInvoice view)
     allow_qr_code: true,
@@ -37,26 +48,57 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
   }),
 
   actions: {
+    _buildQueryKey(params = {}) {
+      const normalized = {};
+      if (params && typeof params === 'object') {
+        const keys = Object.keys(params).sort();
+        for (const k of keys) {
+          const val = params[k];
+          if (val === undefined || val === null || val === '') continue;
+          if (k === 'date_start' || k === 'date_end') {
+            normalized[k] = normalizeYmd(val);
+          } else {
+            normalized[k] = val;
+          }
+        }
+      }
+      return JSON.stringify(normalized);
+    },
+
     /**
      * Upsert a payment order record into the cached list.
      */
     _upsertOrder(order) {
       if (!order || !order.id) return;
-      const idx = this.orders.findIndex(o => o.id === order.id);
+      const orderId = Number(order.id);
+      const idx = this.orders.findIndex(o => Number(o.id) === orderId);
       if (idx !== -1) {
         this.orders.splice(idx, 1, { ...this.orders[idx], ...order });
       } else {
         this.orders.unshift(order);
       }
-      if (this.currentOrder && this.currentOrder.id === order.id) {
+      if (this.currentOrder && Number(this.currentOrder.id) === orderId) {
         this.currentOrder = { ...this.currentOrder, ...order };
       }
     },
 
     /**
      * Fetch payment orders list using optional filters (date_start, date_end, status, supplier_id, search).
+     * Skips HTTP when query key matches cached state and no WS disconnect occurred unless `force` is true.
      */
-    async fetchOrders(params = {}) {
+    async fetchOrders(params = {}, options = {}) {
+      const force = typeof options === 'boolean' ? options : Boolean(options?.force);
+      const queryKey = this._buildQueryKey(params);
+
+      if (
+        !force &&
+        this.hasFetched &&
+        this.lastQueryKey === queryKey &&
+        !hasMissedWsSince(this.lastSyncedReconnectSeq)
+      ) {
+        return this.orders;
+      }
+
       this.loading = true;
       this.lastFetchParams = { ...params };
       try {
@@ -64,6 +106,8 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
         const rows = res.data?.payment_orders || res.data?.supplier_payment_orders || res.data?.orders || [];
         this.orders = Array.isArray(rows) ? rows : [];
         this.hasFetched = true;
+        this.lastQueryKey = queryKey;
+        this.lastSyncedReconnectSeq = getWsReconnectSeq();
         return this.orders;
       } catch (err) {
         console.error('[SupplierPaymentOrder] fetchOrders error:', err);
@@ -230,11 +274,12 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
       try {
         const res = await axios.post(`${API_BASE}/${id}/increment-print-counter`);
         const count = res.data?.print_counter;
-        const item = this.orders.find(o => o.id === id);
+        const numId = Number(id);
+        const item = this.orders.find(o => Number(o.id) === numId);
         if (item && count !== undefined) {
           item.print_counter = count;
         }
-        if (this.currentOrder && this.currentOrder.id === id && count !== undefined) {
+        if (this.currentOrder && Number(this.currentOrder.id) === numId && count !== undefined) {
           this.currentOrder.print_counter = count;
         }
         return count;
@@ -254,9 +299,9 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
         data: { ids: cleanIds },
         params: { ids: cleanIds },
       });
-      const idSet = new Set(cleanIds);
-      this.orders = this.orders.filter(o => !idSet.has(o.id));
-      if (this.currentOrder && idSet.has(this.currentOrder.id)) {
+      const idSet = new Set(cleanIds.map(Number));
+      this.orders = this.orders.filter(o => !idSet.has(Number(o.id)));
+      if (this.currentOrder && idSet.has(Number(this.currentOrder.id))) {
         this.currentOrder = null;
       }
       return res.data;
@@ -266,27 +311,91 @@ export const useSupplierPaymentOrder = defineStore('supplierPaymentOrder', {
      * Synchronize cached orders from real-time WebSocket `model-changed` events.
      */
     handleWsUpdate(payload) {
-      if (!payload) return;
-      const action = payload.action;
-      const id = payload.id || payload.record_id;
-      const data = payload.data || payload.record_data;
+      if (!payload) return { changed: false, op: 'noop', needsFullRefresh: false };
 
-      if (action === 'deleted' && id) {
-        this.orders = this.orders.filter(o => o.id !== Number(id));
-        if (this.currentOrder && this.currentOrder.id === Number(id)) {
+      const { action, recordId, recordData, isBulk } = extractWsPayload(payload);
+
+      if (isBulk) {
+        if (this.hasFetched) {
+          this.fetchOrders(this.lastFetchParams || {}, { force: true }).catch(() => {});
+        }
+        return { changed: false, op: 'bulk', needsFullRefresh: true };
+      }
+
+      if (action === 'deleted') {
+        if (!recordId) return { changed: false, op: 'noop', needsFullRefresh: false };
+        const idx = this.orders.findIndex(o => Number(o.id) === recordId);
+        if (idx !== -1) {
+          this.orders.splice(idx, 1);
+        }
+        if (this.currentOrder && Number(this.currentOrder.id) === recordId) {
           this.currentOrder = null;
         }
-        return;
+        return { changed: idx !== -1, op: idx !== -1 ? 'deleted' : 'noop', needsFullRefresh: false };
       }
 
-      if (data && data.id) {
-        this._upsertOrder(data);
-        return;
+      if (!recordData || typeof recordData !== 'object') {
+        if (recordId && this.hasFetched) {
+          fetchSingleRecordCoalesced(`${API_BASE}/${recordId}`)
+            .then((res) => {
+              const order = res?.payment_order || res?.supplier_payment_order || res?.order || null;
+              if (order && order.id) {
+                this.handleWsUpdate({ action: action || 'updated', record_id: order.id, record_data: order });
+              }
+            })
+            .catch(() => {});
+        }
+        return { changed: false, op: 'missing_payload', needsFullRefresh: false, needsSingleFetchId: recordId || null };
       }
 
-      if (this.hasFetched) {
-        this.fetchOrders(this.lastFetchParams).catch(() => {});
+      const normalizedEvent = {
+        action: action || 'updated',
+        record_id: recordId || Number(recordData.id || 0),
+        record_data: recordData,
+      };
+
+      const hasDateScope = Boolean(this.lastFetchParams?.date_start || this.lastFetchParams?.date_end);
+      const extraFilterFn = (row) => {
+        if (this.lastFetchParams?.status && row.status && row.status !== this.lastFetchParams.status) {
+          return false;
+        }
+        if (this.lastFetchParams?.supplier_id && Number(row.supplier_id) !== Number(this.lastFetchParams.supplier_id)) {
+          return false;
+        }
+        return true;
+      };
+
+      let res;
+      if (hasDateScope && recordData.date) {
+        res = patchDateScopedList(this.orders, normalizedEvent, {
+          dateRange: [
+            this.lastFetchParams.date_start || this.lastFetchParams.date_end,
+            this.lastFetchParams.date_end || this.lastFetchParams.date_start,
+          ],
+          mergeFieldsFn: (mapped, prev) => ({ ...prev, ...mapped }),
+          extraFilterFn,
+        });
+      } else {
+        res = patchUnscopedList(this.orders, normalizedEvent);
       }
+
+      const targetId = normalizedEvent.record_id;
+      if (this.currentOrder && targetId && Number(this.currentOrder.id) === targetId) {
+        this.currentOrder = { ...this.currentOrder, ...recordData };
+      }
+
+      if (res.needsSingleFetchId && this.hasFetched) {
+        fetchSingleRecordCoalesced(`${API_BASE}/${res.needsSingleFetchId}`)
+          .then((fetched) => {
+            const order = fetched?.payment_order || fetched?.supplier_payment_order || fetched?.order || null;
+            if (order && order.id) {
+              this._upsertOrder(order);
+            }
+          })
+          .catch(() => {});
+      }
+
+      return res;
     },
   },
 

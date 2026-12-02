@@ -1276,7 +1276,7 @@
                           </v-chip>
                         </td>
                         <td class="text-center">{{ wf.matricule || '-' }}</td>
-                        <td class="text-center">{{ wf.cin || '-' }}</td>
+                        <td class="text-center">{{ wf.cni || wf.cin || '-' }}</td>
                         <td class="text-center">{{ wf.cnss_id || '-' }}</td>
                         <td class="text-center">{{ wf.nationality || '-' }}</td>
                         <td class="text-center">{{ wf.sex || '-' }}</td>
@@ -1410,7 +1410,7 @@
                           </v-chip>
                         </td>
                         <td class="text-center">{{ wf.matricule || '-' }}</td>
-                        <td class="text-center">{{ wf.cin || '-' }}</td>
+                        <td class="text-center">{{ wf.cni || wf.cin || '-' }}</td>
                         <td class="text-center">{{ wf.cnss_id || '-' }}</td>
                         <td class="text-center">{{ wf.nationality || '-' }}</td>
                         <td class="text-center">{{ wf.sex || '-' }}</td>
@@ -3031,6 +3031,13 @@ import axios from 'axios';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import { VSkeletonLoader } from 'vuetify/components';
 import { gqlToggleWorkforcePayment, gqlBulkToggleWorkforcePayments } from '@/services/appGraphql';
+import {
+  normalizeYmd,
+  extractWsPayload,
+  patchUnscopedList,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'FortnightManagement',
@@ -3039,6 +3046,12 @@ export default {
   data() {
     const now = new Date();
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _loadedMonthKey: '',
+      _lastWsSeq: 0,
+      _fortnightDirty: false,
+      _wsSyncTimer: null,
       initialLoading: true,
       activitiesLoading: false,
       summaryLoading: false,
@@ -3741,17 +3754,19 @@ export default {
     },
   },
   async mounted() {
+    this._isActive = true;
     this.initialLoading = true;
     try {
       this.loadColumnsConfig();
       this.loadPrintSettings();
       this.initPrintColumns();
-      await Promise.all([
-        this.workforceStore.fetch(),
-        this.corporalStore.fetch(),
-        this.sectionStore.fetch(),
-        this.teamStore.fetch(),
-      ]);
+      const refFetches = [];
+      if (!this.workforceStore.list.length) refFetches.push(this.workforceStore.fetch());
+      if (!this.corporalStore.list.length) refFetches.push(this.corporalStore.fetch());
+      if (!this.sectionStore.list.length) refFetches.push(this.sectionStore.fetch());
+      if (!this.teamStore.list.length) refFetches.push(this.teamStore.fetch());
+      if (refFetches.length) await Promise.all(refFetches);
+
       // Load initial summary and breakdown for all workforces
       await Promise.all([
         this.loadActivities(),
@@ -3759,7 +3774,12 @@ export default {
         this.loadBreakdown(),
       ]);
       this.fetchCompanySettings();
-      this.fortnightSettingStore.fetch();
+      if (!this.fortnightSettingStore.list?.length) {
+        this.fortnightSettingStore.fetch();
+      }
+      this._loadedMonthKey = this._getMonthKey();
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
     } finally {
       this.initialLoading = false;
     }
@@ -3768,8 +3788,28 @@ export default {
     this._onModelChanged = (data) => this.handleModelChanged(data);
     mitt.on('model-changed', this._onModelChanged);
   },
+  async activated() {
+    this._isActive = true;
+    const monthKey = this._getMonthKey();
+    if (!this._hasLoaded || this._loadedMonthKey !== monthKey || this._fortnightDirty || hasMissedWsSince(this._lastWsSeq)) {
+      this._fortnightDirty = false;
+      await Promise.all([
+        this.loadActivities(),
+        this.loadSummary(),
+        this.loadBreakdown(),
+      ]);
+      this._loadedMonthKey = monthKey;
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+    clearTimeout(this._wsSyncTimer);
+  },
   beforeUnmount() {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+    clearTimeout(this._wsSyncTimer);
     if (this._onModelChanged) {
       mitt.off('model-changed', this._onModelChanged);
     }
@@ -3875,35 +3915,188 @@ export default {
       if (w.month_total !== undefined) return parseFloat(w.month_total) || 0;
       return (parseFloat(w.q1_total) || 0) + (parseFloat(w.q2_total) || 0);
     },
+    _getMonthKey() {
+      return `${this.currentYear}-${String(this.currentMonth + 1).padStart(2, '0')}`;
+    },
+    _scheduleDeferredBreakdownSync(includeActivitiesAndSummary = false) {
+      if (!this._isActive) {
+        this._fortnightDirty = true;
+        return;
+      }
+      clearTimeout(this._wsSyncTimer);
+      this._wsSyncTimer = setTimeout(() => {
+        if (!this._isActive) {
+          this._fortnightDirty = true;
+          return;
+        }
+        if (includeActivitiesAndSummary) {
+          this.loadActivities();
+        } else if (this.noWorkforceSelected) {
+          this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1);
+        }
+        this.loadSummary();
+        this.loadBreakdown();
+        this._lastWsSeq = getWsReconnectSeq();
+      }, 450);
+    },
+    _patchFortnightSummaryDelta(ymd, deltaPrice, deltaCount) {
+      const s = this.activityStore.summary;
+      if (!s || !ymd || (deltaPrice === 0 && deltaCount === 0)) return;
+      const day = Number(ymd.slice(8, 10));
+      const targetKey = day <= 15 ? 'first_fortnight' : 'second_fortnight';
+      const bucket = s[targetKey];
+      if (bucket) {
+        bucket.total = Math.max(0, Math.round((Number(bucket.total || 0) + deltaPrice) * 100) / 100);
+      }
+      s.month_total = Math.max(0, Math.round((Number(s.month_total || 0) + deltaPrice) * 100) / 100);
+    },
     /**
      * Handle real-time model change events from AI Assistant or WebSocket.
-     * Re-fetches calendar activities, summary, and breakdown when relevant models change.
+     * Surgically patches FortnightActivity records matching active YYYY-MM in memory.
      */
     handleModelChanged(data) {
-      const model = data?.model || '';
+      if (!data) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
       const relevantModels = ['FortnightActivity', 'Corporal', 'Section', 'Workforce', 'Team'];
       if (!relevantModels.includes(model)) return;
 
       if (model === 'FortnightActivity') {
-        // Re-fetch activities, summary, and breakdown
-        this.loadActivities();
-        this.loadSummary();
-        this.loadBreakdown();
-        this.triggerSummarySnackbar({
-          title: this.$t('realtime_sync') || 'Real-time Update',
-          workforce: data?.workforce_name || '',
-          date: data?.date || '',
-          amount: data?.price ? `${this.formatNumber(data.price)} ${this.main.currency || 'DH'}` : '',
-          icon: 'mdi-sync',
-          iconColor: '#42A5F5',
-        });
-      } else {
-        // Corporal, Section, Workforce, or Team changed - re-fetch the reference store + breakdown
+        const activeYm = this._getMonthKey();
+        if (isBulk) {
+          this._scheduleDeferredBreakdownSync(true);
+          if (!isLocal && this._isActive) {
+            this.triggerSummarySnackbar({
+              title: this.$t('realtime_sync') || 'Real-time Update',
+              workforce: data?.workforce_name || '',
+              date: data?.date || '',
+              amount: data?.price ? `${this.formatNumber(data.price)} ${this.main.currency || 'DH'}` : '',
+              icon: 'mdi-sync',
+              iconColor: '#42A5F5',
+            });
+          }
+          return;
+        }
+
+        const ymd = normalizeYmd(recordData?.date || data?.date);
+        const existingIdx = recordId
+          ? (this.activityStore.activities || []).findIndex(a => Number(a?.id) === recordId)
+          : -1;
+        const prevAct = existingIdx !== -1 ? { ...this.activityStore.activities[existingIdx] } : null;
+        const prevYmd = normalizeYmd(prevAct?.date);
+        const inActiveMonth = Boolean((ymd && ymd.startsWith(activeYm)) || (prevYmd && prevYmd.startsWith(activeYm)));
+
+        if (!inActiveMonth && existingIdx === -1) {
+          // Record belongs to another month/year — do nothing
+          return;
+        }
+
+        const wfId = Number(recordData?.workforce_id || prevAct?.workforce_id || 0);
+        const matchesWorkforceFilter = this.noWorkforceSelected
+          || !wfId
+          || this.effectiveWorkforceIds.some(id => Number(id) === wfId)
+          || existingIdx !== -1;
+
+        if (action === 'deleted') {
+          if (existingIdx !== -1) {
+            this.activityStore.activities.splice(existingIdx, 1);
+            this._patchFortnightSummaryDelta(prevYmd || ymd, -Number(prevAct.price || 0), -1);
+          }
+          if (this.dayDetailDialog && (!ymd || ymd === this.dayDetailDate)) {
+            patchUnscopedList(this.dayDetailActivities, data);
+          }
+          if (this.noWorkforceSelected && (ymd || prevYmd)) {
+            const targetYmd = ymd || prevYmd;
+            const dtIdx = (this.activityStore.dailyTotals || []).findIndex(dt => dt.date === targetYmd);
+            if (dtIdx !== -1 && recordData?.price !== undefined) {
+              const cur = this.activityStore.dailyTotals[dtIdx];
+              const nextTotal = Math.max(0, Math.round((Number(cur.total_price || 0) - Number(recordData.price || 0)) * 100) / 100);
+              const nextCount = Math.max(0, Number(cur.count || 0) - 1);
+              if (nextCount === 0) this.activityStore.dailyTotals.splice(dtIdx, 1);
+              else this.activityStore.dailyTotals.splice(dtIdx, 1, { ...cur, total_price: nextTotal, count: nextCount });
+            }
+          }
+          this._scheduleDeferredBreakdownSync(false);
+        } else if (recordData) {
+          if (ymd && !ymd.startsWith(activeYm)) {
+            if (existingIdx !== -1) {
+              this.activityStore.activities.splice(existingIdx, 1);
+              this._patchFortnightSummaryDelta(prevYmd, -Number(prevAct.price || 0), -1);
+            }
+            if (this.dayDetailDialog && prevYmd === this.dayDetailDate) {
+              const dIdx = this.dayDetailActivities.findIndex(a => Number(a?.id) === recordId);
+              if (dIdx !== -1) this.dayDetailActivities.splice(dIdx, 1);
+            }
+            this._scheduleDeferredBreakdownSync(false);
+            return;
+          }
+
+          if (!this.noWorkforceSelected && matchesWorkforceFilter) {
+            patchUnscopedList(this.activityStore.activities, data, {
+              mapFn: (r) => ({ ...r, date: normalizeYmd(r.date) || r.date }),
+            });
+            if (prevAct) {
+              this._patchFortnightSummaryDelta(prevYmd || ymd, Number(recordData.price || 0) - Number(prevAct.price || 0), 0);
+            } else {
+              this._patchFortnightSummaryDelta(ymd, Number(recordData.price || 0), 1);
+            }
+          } else if (this.noWorkforceSelected && ymd) {
+            if (action === 'created') {
+              const dtIdx = (this.activityStore.dailyTotals || []).findIndex(dt => dt.date === ymd);
+              const addPrice = Number(recordData.price || 0);
+              if (dtIdx !== -1) {
+                const cur = this.activityStore.dailyTotals[dtIdx];
+                this.activityStore.dailyTotals.splice(dtIdx, 1, {
+                  ...cur,
+                  total_price: Math.round((Number(cur.total_price || 0) + addPrice) * 100) / 100,
+                  count: Number(cur.count || 0) + 1,
+                });
+              } else {
+                this.activityStore.dailyTotals.push({ date: ymd, total_price: addPrice, count: 1 });
+              }
+              this._patchFortnightSummaryDelta(ymd, addPrice, 1);
+            }
+          }
+
+          if (this.dayDetailDialog && ymd === this.dayDetailDate) {
+            patchUnscopedList(this.dayDetailActivities, data, {
+              mapFn: (r) => ({ ...r, date: normalizeYmd(r.date) || r.date }),
+            });
+          }
+
+          this._scheduleDeferredBreakdownSync(false);
+        } else {
+          this._scheduleDeferredBreakdownSync(true);
+        }
+
+        if (!isLocal && this._isActive && matchesWorkforceFilter) {
+          this.triggerSummarySnackbar({
+            title: this.$t('realtime_sync') || 'Real-time Update',
+            workforce: recordData?.workforce?.full_name || data?.workforce_name || '',
+            date: ymd || data?.date || '',
+            amount: (recordData?.price ?? data?.price) ? `${this.formatNumber(recordData?.price ?? data?.price)} ${this.main.currency || 'DH'}` : '',
+            icon: 'mdi-sync',
+            iconColor: '#42A5F5',
+          });
+        }
+        return;
+      }
+
+      // OnlineUsers.js already patches Workforce / Section / Corporal / Team stores on WS;
+      // only do a full store fetch if explicitly bulk/refresh, then debounce breakdown refresh.
+      if (isBulk) {
         if (model === 'Workforce') this.workforceStore.fetch();
         if (model === 'Section') this.sectionStore.fetch();
         if (model === 'Corporal') this.corporalStore.fetch();
         if (model === 'Team') this.teamStore.fetch();
-        this.loadBreakdown();
+      }
+      if (this._isActive) {
+        clearTimeout(this._wsSyncTimer);
+        this._wsSyncTimer = setTimeout(() => {
+          this.loadBreakdown();
+          this._lastWsSeq = getWsReconnectSeq();
+        }, 450);
+      } else {
+        this._fortnightDirty = true;
       }
     },
     formatNumber(n) {
@@ -4733,17 +4926,18 @@ export default {
       this.saveColumnsConfig();
     },
     getCellValue(w, col) {
-      if (col.type === 'chip') return w[col.key] || '-';
-      if (col.type === 'text') return w[col.key] || '-';
-      if (col.type === 'number') return w[col.key] || 0;
-      if (col.type === 'currency') return this.formatNumber(w[col.key]);
-      if (col.type === 'boolean') return w[col.key];
+      const value = (col.key === 'cin' || col.key === 'cni') ? (w.cni || w.cin) : w[col.key];
+      if (col.type === 'chip') return value || '-';
+      if (col.type === 'text') return value || '-';
+      if (col.type === 'number') return value || 0;
+      if (col.type === 'currency') return this.formatNumber(value);
+      if (col.type === 'boolean') return value;
       if (col.type === 'computed_declared') return this.formatNumber(this.getDeclared(w));
       if (col.type === 'computed_non_declared') return this.formatNumber(this.getNonDeclared(w));
       if (col.type === 'computed_fixed_price') return this.formatNumber(this.getFixedPrice(w));
       if (col.type === 'computed_non_fixed_price') return this.formatNumber(this.getNonFixedPrice(w));
       if (col.type === 'computed_total_price') return this.formatNumber(this.getTotalPrice(w));
-      return w[col.key] || '-';
+      return value || '-';
     },
     /** Get raw (unformatted) cell value for sorting and filtering */
     getRawCellValue(w, col) {
@@ -4752,9 +4946,10 @@ export default {
       if (col.type === 'computed_fixed_price') return this.getFixedPrice(w);
       if (col.type === 'computed_non_fixed_price') return this.getNonFixedPrice(w);
       if (col.type === 'computed_total_price') return this.getTotalPrice(w);
-      if (col.type === 'currency' || col.type === 'number') return parseFloat(w[col.key]) || 0;
-      if (col.type === 'boolean') return !!w[col.key];
-      return w[col.key] || '';
+      const value = (col.key === 'cin' || col.key === 'cni') ? (w.cni || w.cin) : w[col.key];
+      if (col.type === 'currency' || col.type === 'number') return parseFloat(value) || 0;
+      if (col.type === 'boolean') return !!value;
+      return value || '';
     },
     /** Toggle sort on a column: none → asc → desc → remove */
     toggleWfSort(colKey) {
@@ -5313,6 +5508,9 @@ export default {
         // Fetch activities for ALL selected workforces for the full month
         this.activityStore.dailyTotals = [];
         await this.activityStore.fetchActivities(this.effectiveWorkforceIds, this.currentYear, this.currentMonth + 1);
+        this._loadedMonthKey = this._getMonthKey();
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } finally {
         this.activitiesLoading = false;
       }

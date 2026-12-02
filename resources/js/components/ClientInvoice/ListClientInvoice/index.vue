@@ -47,7 +47,7 @@
       </div>
     </div>
     <div class="lc-hero-actions">
-      <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices" :loading="loading">{{ $t('refresh') }}</v-btn>
+      <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
       <v-btn v-if="selected.length" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-eye" @click="viewSelected">{{ $t('view_invoices') }} ({{ selected.length }})</v-btn>
       <v-btn v-if="selected.length && auth.hasPermission('client_invoices.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
     </div>
@@ -770,6 +770,31 @@
   </v-dialog>
 
   <!-- Summary Snackbar -->
+  <v-snackbar
+    v-model="summarySnackbar.show"
+    :timeout="6000"
+    location="top right"
+    color="surface"
+    rounded="lg"
+    elevation="12"
+    min-width="320"
+    max-width="420"
+    @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+  >
+    <v-progress-linear :model-value="snackbarProgress" color="#00838F" height="3" class="mb-2" rounded />
+    <div class="d-flex align-center mb-1">
+      <v-icon :color="summarySnackbar.isError ? 'error' : '#00838F'" class="mr-2">
+        {{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}
+      </v-icon>
+      <span class="text-subtitle-2 font-weight-bold">{{ summarySnackbar.title }}</span>
+    </div>
+    <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis ms-7">
+      {{ summarySnackbar.detail }}
+    </div>
+    <template #actions>
+      <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false" />
+    </template>
+  </v-snackbar>
   <v-snackbar v-for="(sb, i) in main.snackbars" :key="i" v-model="sb.show" :color="sb.color" :timeout="3000" location="bottom right">{{ sb.message }}</v-snackbar>
 </v-card>
 </template>

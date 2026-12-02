@@ -39,18 +39,22 @@ class PackageTypeController extends Controller
         $validated['size'] = (int)($validated['size'] ?? 0);
         $validated['name_in_invoice'] = $validated['name_in_invoice'] ?? $validated['name_fr'] ?? '';
 
-        $packageType = PackageType::create($validated);
+        $packageType = $this->withoutObserverBroadcast(['PackageType'], function () use ($validated, $components) {
+            $packageType = PackageType::create($validated);
 
-        if (!empty($components)) {
-            foreach ($components as $comp) {
-                if (!empty($comp['target_package_type_id'])) {
-                    $packageType->components()->create([
-                        'target_package_type_id' => $comp['target_package_type_id'],
-                        'multiplier' => $comp['multiplier'] ?? 1.0000,
-                    ]);
+            if (!empty($components)) {
+                foreach ($components as $comp) {
+                    if (!empty($comp['target_package_type_id'])) {
+                        $packageType->components()->create([
+                            'target_package_type_id' => $comp['target_package_type_id'],
+                            'multiplier' => $comp['multiplier'] ?? 1.0000,
+                        ]);
+                    }
                 }
             }
-        }
+
+            return $packageType;
+        });
 
         $packageType->load('components.targetPackageType');
         $this->broadcastChange('PackageType', 'created', $packageType->id, $packageType->toArray());
@@ -83,19 +87,21 @@ class PackageTypeController extends Controller
         $components = $validated['components'] ?? [];
         unset($validated['components']);
 
-        $packageType->update($validated);
+        $this->withoutObserverBroadcast(['PackageType'], function () use ($packageType, $validated, $hasComponents, $components) {
+            $packageType->update($validated);
 
-        if ($hasComponents) {
-            $packageType->components()->delete();
-            foreach ($components as $comp) {
-                if (!empty($comp['target_package_type_id'])) {
-                    $packageType->components()->create([
-                        'target_package_type_id' => $comp['target_package_type_id'],
-                        'multiplier' => $comp['multiplier'] ?? 1.0000,
-                    ]);
+            if ($hasComponents) {
+                $packageType->components()->delete();
+                foreach ($components as $comp) {
+                    if (!empty($comp['target_package_type_id'])) {
+                        $packageType->components()->create([
+                            'target_package_type_id' => $comp['target_package_type_id'],
+                            'multiplier' => $comp['multiplier'] ?? 1.0000,
+                        ]);
+                    }
                 }
             }
-        }
+        });
 
         $packageType->load('components.targetPackageType');
         $this->broadcastChange('PackageType', 'updated', $packageType->id, $packageType->toArray());
@@ -105,8 +111,9 @@ class PackageTypeController extends Controller
 
     public function destroy(PackageType $packageType)
     {
-        $packageType->delete();
-        $this->broadcastChange('PackageType', 'deleted', $packageType->id);
+        $packageId = $packageType->id;
+        $this->withoutObserverBroadcast(['PackageType'], fn () => $packageType->delete());
+        $this->broadcastChange('PackageType', 'deleted', $packageId);
 
         return response()->json(['message' => 'Deleted']);
     }

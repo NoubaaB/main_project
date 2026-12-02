@@ -202,24 +202,28 @@ class WorkforceMovementController extends Controller
             $daysCount = max(1, $startDate->diffInDays($endDate) + 1);
         }
 
-        $movement = WorkforceMovement::create([
-            'workforce_id' => $workforce->id,
-            'type' => 'absence',
-            'start_date' => $data['start_date'],
-            'end_date' => $isOngoing ? null : ($data['end_date'] ?? null),
-            'days_count' => $daysCount,
-            'reason' => $data['reason'],
-            'notes' => $data['notes'] ?? null,
-            'metadata' => [
-                'is_ongoing' => $isOngoing,
-            ],
-            'created_by' => Auth::id(),
-        ]);
+        [$movement, $workforce] = $this->withoutObserverBroadcast(['Workforce', 'WorkforceMovement'], function () use ($workforce, $data, $isOngoing, $daysCount) {
+            $movement = WorkforceMovement::create([
+                'workforce_id' => $workforce->id,
+                'type' => 'absence',
+                'start_date' => $data['start_date'],
+                'end_date' => $isOngoing ? null : ($data['end_date'] ?? null),
+                'days_count' => $daysCount,
+                'reason' => $data['reason'],
+                'notes' => $data['notes'] ?? null,
+                'metadata' => [
+                    'is_ongoing' => $isOngoing,
+                ],
+                'created_by' => Auth::id(),
+            ]);
 
-        if ($workforce->status !== 'left_company') {
-            $workforce->status = 'absent';
-            $workforce->save();
-        }
+            if ($workforce->status !== 'left_company') {
+                $workforce->status = 'absent';
+                $workforce->save();
+            }
+
+            return [$movement, $workforce];
+        });
 
         $this->broadcastChange('WorkforceMovement', 'created', $movement->id, $movement->toArray());
         $this->broadcastChange('Workforce', 'updated', $workforce->id, $workforce->toArray());
@@ -248,26 +252,30 @@ class WorkforceMovementController extends Controller
         // Capture previous team associations
         $teamIds = $workforce->teams->pluck('id')->toArray();
 
-        // Detach from all teams
-        $workforce->teams()->detach();
+        [$workforce, $movement] = $this->withoutObserverBroadcast(['Workforce', 'WorkforceMovement'], function () use ($workforce, $data, $teamIds) {
+            // Detach from all teams
+            $workforce->teams()->detach();
 
-        // Update workforce status
-        $workforce->status = 'left_company';
-        $workforce->departure_date = $data['departure_date'];
-        $workforce->departure_reason = $data['reason'];
-        $workforce->previous_team_ids = $teamIds;
-        $workforce->save();
+            // Update workforce status
+            $workforce->status = 'left_company';
+            $workforce->departure_date = $data['departure_date'];
+            $workforce->departure_reason = $data['reason'];
+            $workforce->previous_team_ids = $teamIds;
+            $workforce->save();
 
-        // Record movement
-        $movement = WorkforceMovement::create([
-            'workforce_id' => $workforce->id,
-            'type' => 'departure',
-            'start_date' => $data['departure_date'],
-            'reason' => $data['reason'],
-            'notes' => $data['notes'] ?? null,
-            'previous_team_ids' => $teamIds,
-            'created_by' => Auth::id(),
-        ]);
+            // Record movement
+            $movement = WorkforceMovement::create([
+                'workforce_id' => $workforce->id,
+                'type' => 'departure',
+                'start_date' => $data['departure_date'],
+                'reason' => $data['reason'],
+                'notes' => $data['notes'] ?? null,
+                'previous_team_ids' => $teamIds,
+                'created_by' => Auth::id(),
+            ]);
+
+            return [$workforce, $movement];
+        });
 
         $this->broadcastChange('Workforce', 'updated', $workforce->id, $workforce->toArray());
         $this->broadcastChange('WorkforceMovement', 'created', $movement->id, $movement->toArray());
@@ -294,37 +302,40 @@ class WorkforceMovementController extends Controller
 
         $workforce = Workforce::findOrFail($id);
 
-        $restoreTeams = $request->boolean('restore_teams', true);
-        $teamsRestored = false;
+        [$workforce, $movement, $teamsRestored] = $this->withoutObserverBroadcast(['Workforce', 'WorkforceMovement'], function () use ($workforce, $data, $restoreTeams) {
+            $teamsRestored = false;
 
-        if ($restoreTeams && !empty($workforce->previous_team_ids)) {
-            $workforce->teams()->syncWithoutDetaching($workforce->previous_team_ids);
-            $teamsRestored = true;
-        }
+            if ($restoreTeams && !empty($workforce->previous_team_ids)) {
+                $workforce->teams()->syncWithoutDetaching($workforce->previous_team_ids);
+                $teamsRestored = true;
+            }
 
-        // Close any ongoing absence movement if open
-        WorkforceMovement::where('workforce_id', $workforce->id)
-            ->where('type', 'absence')
-            ->whereNull('end_date')
-            ->update([
-                'end_date' => $data['return_date'],
+            // Close any ongoing absence movement if open
+            WorkforceMovement::where('workforce_id', $workforce->id)
+                ->where('type', 'absence')
+                ->whereNull('end_date')
+                ->update([
+                    'end_date' => $data['return_date'],
+                ]);
+
+            $workforce->status = 'active';
+            $workforce->return_date = $data['return_date'];
+            $workforce->save();
+
+            // Record return movement
+            $movement = WorkforceMovement::create([
+                'workforce_id' => $workforce->id,
+                'type' => 'return',
+                'start_date' => $data['return_date'],
+                'reason' => $data['reason'],
+                'notes' => $data['notes'] ?? null,
+                'restored_teams' => $teamsRestored,
+                'previous_team_ids' => $workforce->previous_team_ids,
+                'created_by' => Auth::id(),
             ]);
 
-        $workforce->status = 'active';
-        $workforce->return_date = $data['return_date'];
-        $workforce->save();
-
-        // Record return movement
-        $movement = WorkforceMovement::create([
-            'workforce_id' => $workforce->id,
-            'type' => 'return',
-            'start_date' => $data['return_date'],
-            'reason' => $data['reason'],
-            'notes' => $data['notes'] ?? null,
-            'restored_teams' => $teamsRestored,
-            'previous_team_ids' => $workforce->previous_team_ids,
-            'created_by' => Auth::id(),
-        ]);
+            return [$workforce, $movement, $teamsRestored];
+        });
 
         $workforce->load('teams:id,name,corporal_id');
 

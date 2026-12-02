@@ -561,11 +561,16 @@
 import { useMain } from '@/stores/Main';
 import { useCorporal } from '@/stores/Corporal';
 import { useSection } from '@/stores/Section';
+import mitt from '@/plugins/mitt.js';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'CorporalManagement',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       windowHeight: typeof window !== 'undefined' ? window.innerHeight : 800,
       loading: false,
       quickSearch: '',
@@ -672,11 +677,24 @@ export default {
   },
 
   mounted() {
+    this._isActive = true;
     this.fetchData();
     window.addEventListener('resize', this.onResize);
+    mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    this.onResize();
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchData(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   unmounted() {
     window.removeEventListener('resize', this.onResize);
+    mitt.off('model-changed', this._onMC);
     this.clearSnackbarTimers();
   },
 
@@ -724,9 +742,44 @@ export default {
     toggleSelectAll(v) {
       this.selectedIds = v ? this.filteredItems.map(i => i.id) : [];
     },
-    async fetchData() {
+    _onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model === 'Corporal') {
+        if (isBulk) {
+          this.fetchData(true);
+          return;
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive) {
+          const title = action === 'deleted'
+            ? (this.$t('corporal_deleted') || 'Corporal Deleted')
+            : action === 'created'
+              ? (this.$t('corporal_created') || 'Corporal Created')
+              : (this.$t('corporal_updated') || 'Corporal Updated');
+          this.triggerSummarySnackbar({
+            title,
+            icon: action === 'deleted' ? 'mdi-delete-sweep' : 'mdi-sync',
+            color: action === 'deleted' ? 'error' : 'info',
+            fields: [
+              { label: this.$t('corporal'), value: recordData?.full_name || `#${recordId}`, icon: 'mdi-account-tie' },
+            ],
+          });
+        }
+        return;
+      }
+      if (model === 'Section' && isBulk) {
+        this.fetchData(true);
+      }
+    },
+    async fetchData(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) {
+        return;
+      }
       this.loading = true;
       await Promise.all([this.corporalStore.fetch(), this.sectionStore.fetch()]);
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
       this.loading = false;
     },
     openDialog(item) {
@@ -750,7 +803,8 @@ export default {
       this.saving = true;
       try {
         let corp;
-        if (this.editing) {
+        const wasEdit = Boolean(this.editing);
+        if (wasEdit) {
           corp = await this.corporalStore.update(this.editing.id, this.form);
           this.triggerSummarySnackbar({
             title: this.$t('corporal_updated') || 'Corporal Updated',
@@ -776,7 +830,15 @@ export default {
           });
         }
         this.dialog = false;
-        await this.corporalStore.fetch();
+        if (corp && corp.id) {
+          mitt.emit('model-changed', {
+            model: 'Corporal',
+            action: wasEdit ? 'updated' : 'created',
+            record_id: Number(corp.id),
+            record_data: corp,
+            _local: true,
+          });
+        }
       } catch (e) {
         console.error(e);
         this.main.add_snackbar({ show: true, message: this.$t('corporal_save_error') || 'Error saving corporal', color: 'error' });

@@ -255,11 +255,15 @@ import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
 import { useBankName } from '@/stores/BankName';
+import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'BankNameManagement',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       items: [],
       loading: false,
       search: '',
@@ -306,8 +310,18 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.fetchItems();
     mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchItems(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this._onMC);
@@ -315,7 +329,31 @@ export default {
   },
   methods: {
     _onMC(d) {
-      if (d.model === 'BankName') this.fetchItems();
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model !== 'BankName') return;
+      if (isBulk || (action !== 'deleted' && !recordData)) {
+        this.fetchItems(true);
+        return;
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      const payload = { action, record_id: recordId, record_data: recordData };
+      patchUnscopedList(this.items, payload);
+      if (this.bankNameStore.list !== this.items && Array.isArray(this.bankNameStore.list)) {
+        patchUnscopedList(this.bankNameStore.list, payload);
+      }
+      if (!isLocal && this._isActive) {
+        const title = action === 'deleted'
+          ? this.$t('bank_name_deleted')
+          : action === 'created'
+            ? this.$t('bank_name_created')
+            : this.$t('bank_name_updated');
+        this.triggerSummarySnackbar(
+          title,
+          recordData?.name || (recordId ? `#${recordId}` : ''),
+          action === 'deleted' ? 'error' : 'info'
+        );
+      }
     },
     formatDate(d) {
       if (!d) return '-';
@@ -352,12 +390,15 @@ export default {
         }
       }, interval);
     },
-    async fetchItems() {
+    async fetchItems(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const r = await axios.get('/api/bank-names');
         this.items = r.data.bank_names || [];
         this.bankNameStore.list = this.items;
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) {
         console.error(e);
       }
@@ -372,15 +413,25 @@ export default {
       if (!this.form.name) return;
       this.saving = true;
       try {
-        if (this.editing) {
-          await axios.put(`/api/bank-names/${this.editing.id}`, this.form);
-          this.triggerSummarySnackbar(this.$t('bank_name_updated'), this.form.name, 'success');
-        } else {
-          await axios.post('/api/bank-names', this.form);
-          this.triggerSummarySnackbar(this.$t('bank_name_created'), this.form.name, 'success');
+        const wasEdit = Boolean(this.editing);
+        const res = wasEdit
+          ? await axios.put(`/api/bank-names/${this.editing.id}`, this.form)
+          : await axios.post('/api/bank-names', this.form);
+        const saved = res.data?.bank_name || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const payload = { action: wasEdit ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.items, payload);
+          if (this.bankNameStore.list !== this.items && Array.isArray(this.bankNameStore.list)) {
+            patchUnscopedList(this.bankNameStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'BankName', ...payload, _local: true });
         }
+        this.triggerSummarySnackbar(
+          this.$t(wasEdit ? 'bank_name_updated' : 'bank_name_created'),
+          this.form.name,
+          'success'
+        );
         this.dialog = false;
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         const msg = e.response?.data?.message || 'Error';
@@ -399,11 +450,17 @@ export default {
         this.deleting = false;
         return;
       }
+      const targetId = Number(this.deleteTarget.id);
       const targetName = this.deleteTarget.name;
       try {
-        await axios.delete(`/api/bank-names/${this.deleteTarget.id}`);
+        await axios.delete(`/api/bank-names/${targetId}`);
+        const payload = { action: 'deleted', record_id: targetId, record_data: null };
+        patchUnscopedList(this.items, payload);
+        if (this.bankNameStore.list !== this.items && Array.isArray(this.bankNameStore.list)) {
+          patchUnscopedList(this.bankNameStore.list, payload);
+        }
+        mitt.emit('model-changed', { model: 'BankName', ...payload, _local: true });
         this.triggerSummarySnackbar(this.$t('bank_name_deleted'), targetName, 'success');
-        this.fetchItems();
       } catch (e) {
         console.error(e);
         this.triggerSummarySnackbar(this.$t('error_occurred'), 'Delete failed', 'error');

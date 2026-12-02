@@ -7,6 +7,15 @@ import mitt from '@/plugins/mitt.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  normalizeYmd,
+  isDateInRange,
+  extractWsPayload,
+  patchDateScopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'ListSupplierInvoice',
@@ -16,6 +25,10 @@ export default {
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
     return {
       activeTab: 'invoices',
+      hasMountedPaymentOrders: false,
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       invoices: [],
       loading: false,
       selected: [],
@@ -38,6 +51,9 @@ export default {
       chartMode: 'daily',
       paymentOrderDialogOpen: false,
       paymentOrderInitialInvoices: [],
+      summarySnackbar: { show: false, isError: false, title: '', detail: '' },
+      snackbarProgress: 100,
+      snackbarTimer: null,
     };
   },
   computed: {
@@ -132,8 +148,14 @@ export default {
       return (this.invoices || []).map(inv => {
         const suppliers = new Set();
         if (inv.supplier?.name) suppliers.add(inv.supplier.name);
-        (inv.charges || []).forEach(c => (c.suppliers || []).forEach(s => suppliers.add(s.name)));
-        (inv.productions || []).forEach(p => (p.suppliers || []).forEach(s => suppliers.add(s.name)));
+        (inv.charges || []).forEach(c => {
+          if (c.supplier?.name) suppliers.add(c.supplier.name);
+          (c.suppliers || []).forEach(s => s?.name && suppliers.add(s.name));
+        });
+        (inv.productions || []).forEach(p => {
+          if (p.supplier?.name) suppliers.add(p.supplier.name);
+          (p.suppliers || []).forEach(s => s?.name && suppliers.add(s.name));
+        });
 
         const dueDate = inv.effective_due_date || inv.due_date || null;
         const effectiveTotal = Number(inv.effective_total_amount ?? inv.total_ttc ?? inv.total_price ?? 0);
@@ -208,8 +230,15 @@ export default {
       const map = {};
       this.colFilteredItems.forEach(inv => {
         const suppliers = new Set();
-        (inv.charges || []).forEach(c => (c.suppliers || []).forEach(s => suppliers.add(s.name)));
-        (inv.productions || []).forEach(p => (p.suppliers || []).forEach(s => suppliers.add(s.name)));
+        if (inv.supplier?.name) suppliers.add(inv.supplier.name);
+        (inv.charges || []).forEach(c => {
+          if (c.supplier?.name) suppliers.add(c.supplier.name);
+          (c.suppliers || []).forEach(s => s?.name && suppliers.add(s.name));
+        });
+        (inv.productions || []).forEach(p => {
+          if (p.supplier?.name) suppliers.add(p.supplier.name);
+          (p.suppliers || []).forEach(s => s?.name && suppliers.add(s.name));
+        });
         const names = [...suppliers];
         if (!names.length) names.push('-');
         names.forEach(name => {
@@ -270,20 +299,43 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     this.syncRouteState();
-    this.fetchInvoices();
+    this.fetchInvoices(true);
     mitt.on('model-changed', this.onMC);
   },
   activated() {
+    this._isActive = true;
     this.syncRouteState();
-    this.fetchInvoices();
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchInvoices(true);
+    }
   },
-  beforeUnmount() { mitt.off('model-changed', this.onMC); },
+  deactivated() {
+    this._isActive = false;
+  },
+  beforeUnmount() {
+    mitt.off('model-changed', this.onMC);
+    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+  },
   methods: {
+    triggerSummarySnackbar(isError, title, detail = '') {
+      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      this.summarySnackbar = { show: true, isError: Boolean(isError), title, detail };
+      this.snackbarProgress = 100;
+      this.snackbarTimer = setInterval(() => {
+        this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.5);
+        if (this.snackbarProgress <= 0) {
+          clearInterval(this.snackbarTimer);
+          this.summarySnackbar.show = false;
+        }
+      }, 90);
+    },
     syncRouteState() {
       if (this.$route.query.tab === 'payment_orders' || this.$route.name === 'supplier_payment_orders') {
         this.activeTab = 'payment_orders';
+        this.hasMountedPaymentOrders = true;
       } else {
         this.activeTab = 'invoices';
       }
@@ -294,6 +346,9 @@ export default {
     },
     onMainTabChange(val) {
       this.activeTab = val;
+      if (val === 'payment_orders') {
+        this.hasMountedPaymentOrders = true;
+      }
       const nextQuery = { ...this.$route.query };
       if (val === 'payment_orders') {
         nextQuery.tab = 'payment_orders';
@@ -322,9 +377,154 @@ export default {
       delete nextQuery.createPaymentOrderFor;
       this.$router.replace({ query: nextQuery }).catch(() => {});
     },
-    onMC(d) {
-      if (d && (d.model === 'SupplierInvoice' || d.model === 'SupplierPaymentOrder' || d.model === 'SupplierPayment')) {
-        this.fetchInvoices();
+    _applySettlementPatches(entries) {
+      if (!Array.isArray(entries) || !entries.length) return [];
+      const patchedIds = [];
+      const byId = new Map();
+      entries.forEach((s) => {
+        if (s && s.id) byId.set(Number(s.id), s);
+      });
+      for (let i = 0; i < this.invoices.length; i++) {
+        const inv = this.invoices[i];
+        if (!inv) continue;
+        const s = byId.get(Number(inv.id));
+        if (!s) continue;
+        const next = { ...inv };
+        if (s.paid_amount !== undefined) next.paid_amount = Number(s.paid_amount);
+        if (s.remaining_amount !== undefined) next.remaining_amount = s.remaining_amount !== null ? Number(s.remaining_amount) : null;
+        if (s.settlement_status !== undefined) next.settlement_status = s.settlement_status;
+        if (s.days_overdue !== undefined) next.days_overdue = Number(s.days_overdue);
+        if (s.days_until_due !== undefined) next.days_until_due = s.days_until_due !== null ? Number(s.days_until_due) : null;
+        if (s.effective_due_date !== undefined) next.effective_due_date = s.effective_due_date;
+        if (s.payment_orders_count !== undefined) next.payment_orders_count = Number(s.payment_orders_count);
+        this.invoices.splice(i, 1, next);
+        patchedIds.push(Number(inv.id));
+      }
+      return patchedIds;
+    },
+    _collectAffectedInvoiceIds(recordData) {
+      if (!recordData || typeof recordData !== 'object') return [];
+      const rawIds = [];
+      if (recordData.supplier_invoice_id) rawIds.push(Number(recordData.supplier_invoice_id));
+      if (Array.isArray(recordData.invoice_ids)) {
+        recordData.invoice_ids.forEach(id => rawIds.push(Number(id)));
+      }
+      if (Array.isArray(recordData.invoices)) {
+        recordData.invoices.forEach(inv => rawIds.push(Number(inv?.supplier_invoice_id ?? inv?.id)));
+      }
+      if (Array.isArray(recordData.invoice_items)) {
+        recordData.invoice_items.forEach(inv => rawIds.push(Number(inv?.supplier_invoice_id ?? inv?.id)));
+      }
+      return Array.from(new Set(rawIds.filter(n => Number.isFinite(n) && n > 0)));
+    },
+    async _fetchAndPatchSingleInvoices(ids) {
+      const cleanIds = Array.from(new Set((ids || []).map(Number).filter(n => Number.isFinite(n) && n > 0)));
+      if (!cleanIds.length) return [];
+      try {
+        const resData = await fetchSingleRecordCoalesced('/api/supplier_invoice/supplier-invoices-by-ids', {
+          params: { ids: cleanIds },
+        });
+        const fetched = resData?.supplier_invoices || [];
+        const updated = [];
+        for (const inv of fetched) {
+          if (!inv || !inv.id) continue;
+          const idx = this.invoices.findIndex(x => Number(x.id) === Number(inv.id));
+          if (isDateInRange(inv.date, this.dateRange)) {
+            if (idx !== -1) this.invoices.splice(idx, 1, { ...this.invoices[idx], ...inv });
+            else this.invoices.unshift(inv);
+            updated.push(inv);
+          } else if (idx !== -1) {
+            this.invoices.splice(idx, 1);
+          }
+        }
+        return updated;
+      } catch (e) {
+        console.warn('[ListSupplierInvoice] single invoice fetch failed:', e);
+        return [];
+      }
+    },
+    async onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+
+      if (model === 'SupplierInvoice') {
+        // Settlement-only update payload without date
+        if (action === 'updated' && recordData && !recordData.date && recordId) {
+          const existingIdx = this.invoices.findIndex(x => Number(x.id) === recordId);
+          if (existingIdx !== -1) {
+            this.invoices.splice(existingIdx, 1, { ...this.invoices[existingIdx], ...recordData });
+            this._lastWsSeq = getWsReconnectSeq();
+            if (!isLocal && this._isActive) {
+              const label = (recordData.tracking_numbers || []).join(', ') || `#${recordId}`;
+              this.triggerSummarySnackbar(false, this.$t('realtime_sync'), `${this.$t('supplier_invoice')} ${label}`);
+            }
+          }
+          return;
+        }
+
+        const res = patchDateScopedList(this.invoices, d, {
+          dateRange: this.dateRange,
+          mergeFieldsFn: (mapped, prev) => ({ ...prev, ...mapped }),
+        });
+
+        if (res.needsFullRefresh) {
+          await this.fetchInvoices(true);
+        } else if (res.needsSingleFetchId) {
+          await this._fetchAndPatchSingleInvoices([res.needsSingleFetchId]);
+        }
+
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && (res.changed || res.needsSingleFetchId)) {
+          const label = (recordData?.tracking_numbers || []).join(', ') || `#${recordId}`;
+          const actionText = action === 'deleted' ? this.$t('deleted') : action === 'created' ? this.$t('created') : this.$t('updated');
+          this.triggerSummarySnackbar(false, `${this.$t('supplier_invoice')} • ${actionText}`, label);
+        }
+        return;
+      }
+
+      if (model === 'SupplierPayment' || model === 'SupplierPaymentOrder') {
+        if (isBulk) {
+          await this.fetchInvoices(true);
+          return;
+        }
+
+        const settlements = [];
+        if (recordData?.invoice_settlement && recordData.invoice_settlement.id) {
+          settlements.push(recordData.invoice_settlement);
+        }
+        if (Array.isArray(recordData?.invoice_settlements)) {
+          recordData.invoice_settlements.forEach(s => {
+            if (s && s.id) settlements.push(s);
+          });
+        }
+        if (!settlements.length && recordData?.supplier_invoice && recordData.supplier_invoice.id && recordData.supplier_invoice.settlement_status !== undefined) {
+          settlements.push(recordData.supplier_invoice);
+        }
+
+        const patchedIds = this._applySettlementPatches(settlements);
+
+        const loadedSet = new Set(this.invoices.map(inv => Number(inv.id)));
+        const candidateIds = this._collectAffectedInvoiceIds(recordData).filter(id => loadedSet.has(id));
+        const patchedSet = new Set(patchedIds);
+        const missingIds = candidateIds.filter(id => !patchedSet.has(id));
+
+        let fetchedRows = [];
+        if (missingIds.length) {
+          fetchedRows = await this._fetchAndPatchSingleInvoices(missingIds);
+        }
+
+        this._lastWsSeq = getWsReconnectSeq();
+        const totalUpdated = patchedIds.length + fetchedRows.length;
+        if (!isLocal && this._isActive && totalUpdated > 0) {
+          const label = model === 'SupplierPaymentOrder'
+            ? (recordData?.order_number || `#${recordId}`)
+            : (recordData?.reference || `#${recordId}`);
+          this.triggerSummarySnackbar(
+            false,
+            `${this.$t('realtime_sync')} (${totalUpdated} ${this.$t('supplier_invoices')})`,
+            label
+          );
+        }
       }
     },
     onDatePresetChange(preset) {
@@ -332,10 +532,10 @@ export default {
       const range = getDatePresetRange(preset);
       if (range && range.start && range.end) {
         this.dateRange = [range.start, range.end];
-        this.fetchInvoices();
+        this.fetchInvoices(true);
       } else if (Array.isArray(range) && range.length === 2) {
         this.dateRange = [range[0], range[1]];
-        this.fetchInvoices();
+        this.fetchInvoices(true);
       }
     },
     onDateRangeChange(val) {
@@ -343,12 +543,15 @@ export default {
         this.dateRange = [val.start, val.end];
       }
       this.datePreset = detectMatchingPreset(this.dateRange[0], this.dateRange[1]);
-      this.fetchInvoices();
+      this.fetchInvoices(true);
     },
     onColFilterChange() {
       this.resetTableScroll?.();
     },
-    async fetchInvoices() {
+    async fetchInvoices(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) {
+        return;
+      }
       this.loading = true;
       try {
         const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
@@ -362,12 +565,14 @@ export default {
           items = r.data.supplier_invoices || [];
         }
         this.invoices = items || [];
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) {
         console.error(e);
       }
       this.loading = false;
     },
-    fmtDate(d) { if (!d) return ''; if (typeof d === 'string') return d; return d.toISOString().slice(0, 10); },
+    fmtDate(d) { return normalizeYmd(d); },
     cellText(key, item) {
       if (!item) return '-';
       if (key === 'date') return this.main.formateDate(item.date);
@@ -458,10 +663,16 @@ export default {
       this.paymentOrderInitialInvoices = Array.isArray(invoices) ? invoices : [invoices];
       this.paymentOrderDialogOpen = true;
     },
-    onPaymentOrderSaved() {
-      this.fetchInvoices();
-      if (this.$refs.paymentOrdersTabRef?.fetchOrders) {
-        this.$refs.paymentOrdersTabRef.fetchOrders();
+    async onPaymentOrderSaved(ev) {
+      const orders = Array.isArray(ev?.orders) ? ev.orders : [];
+      const loadedSet = new Set(this.invoices.map(i => Number(i.id)));
+      const affectedIds = [];
+      for (const ord of orders) {
+        const ids = this._collectAffectedInvoiceIds(ord);
+        ids.forEach(id => { if (loadedSet.has(id)) affectedIds.push(id); });
+      }
+      if (affectedIds.length) {
+        await this._fetchAndPatchSingleInvoices(affectedIds);
       }
     },
     settlementStatusColor(status) {
@@ -497,16 +708,32 @@ export default {
     async execDelete() {
       this.deleting = true;
       try {
-        const ids = this.deleteBulk ? this.selected : [this.deleteId];
+        const ids = (this.deleteBulk ? [...this.selected] : [this.deleteId]).map(Number).filter(Boolean);
         await this.store.deleteInvoices(ids);
+        const idSet = new Set(ids);
+        this.invoices = this.invoices.filter(inv => !idSet.has(Number(inv.id)));
         this.selected = [];
         this.deleteDialog = false;
-        this.fetchInvoices();
+        ids.forEach(id => {
+          mitt.emit('model-changed', {
+            model: 'SupplierInvoice',
+            action: 'deleted',
+            record_id: id,
+            _local: true,
+          });
+        });
+        this.triggerSummarySnackbar(false, `${this.$t('supplier_invoice')} • ${this.$t('deleted')}`, `${ids.length} ${this.$t('records')}`);
       } catch (e) { console.error(e); }
       this.deleting = false;
     },
-    supplierName(charge) {
-      return (charge.suppliers || []).map(s => s.name).join(', ') || '-';
+    supplierName(record) {
+      if (!record) return '-';
+      const names = [];
+      if (record.supplier?.name) names.push(record.supplier.name);
+      (record.suppliers || []).forEach(s => {
+        if (s?.name && !names.includes(s.name)) names.push(s.name);
+      });
+      return names.join(', ') || '-';
     },
     catName(charge) {
       const lang = this.main.lang?.code || 'en';

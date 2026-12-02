@@ -35,6 +35,12 @@
       supplierInvoice: () => useSupplierInvoice(),
       main: () => useMain(),
       items: function () {
+        if (this.supplierInvoice.g_items.length > 0 && Array.isArray(this.supplier_invoice_data.items)) {
+          return this.supplier_invoice_data.items;
+        }
+        if (Array.isArray(this.supplier_invoice_data.items)) {
+          return this.supplier_invoice_data.items;
+        }
         if (this.supplierInvoice.display_mode === 'charge') {
           return this.supplier_invoice_data.charge_items || [];
         }

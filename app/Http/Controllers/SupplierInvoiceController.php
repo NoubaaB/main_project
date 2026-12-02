@@ -172,6 +172,11 @@ class SupplierInvoiceController extends Controller
 
         app(InvoiceSettlementService::class)->enrichSupplierInvoice($supplier_invoice);
 
+        $linkedChargeIds = $supplier_invoice->charges->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $linkedProductionIds = $supplier_invoice->productions->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $supplier_invoice->setAttribute('charge_ids', $linkedChargeIds);
+        $supplier_invoice->setAttribute('production_ids', $linkedProductionIds);
+
         $this->broadcastChange('SupplierInvoice', 'created', $supplier_invoice->id, $supplier_invoice->toArray());
 
         return response()->json(['supplier_invoice' => $supplier_invoice], 200);
@@ -192,6 +197,10 @@ class SupplierInvoiceController extends Controller
 
         $deletedIds = [];
         foreach ($invoices as $invoice) {
+            // Capture linked IDs BEFORE unlinking so clients can clear invoice refs surgically
+            $chargeIds = Charge::where('invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $productionIds = Production::where('supplier_invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+
             // Unlink charges
             Charge::where('invoice_id', $invoice->id)->update(['invoice_id' => null]);
             // Unlink productions
@@ -201,7 +210,10 @@ class SupplierInvoiceController extends Controller
             $invoiceId = $invoice->id;
             $deletedIds[] = $invoiceId;
             $invoice->delete();
-            $this->broadcastChange('SupplierInvoice', 'deleted', $invoiceId);
+            $this->broadcastChange('SupplierInvoice', 'deleted', $invoiceId, [
+                'charge_ids' => $chargeIds,
+                'production_ids' => $productionIds,
+            ]);
         }
 
         if (!empty($deletedIds)) {

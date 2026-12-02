@@ -35,7 +35,7 @@ class ChargeCategoryController extends Controller
             'enable_quality_control' => 'boolean',
         ]);
 
-        $category = ChargeCategory::create($data);
+        $category = $this->withoutObserverBroadcast(['ChargeCategory'], fn () => ChargeCategory::create($data));
         $this->broadcastChange('ChargeCategory', 'created', $category->id, $category->toArray());
         return response()->json(['charge_category' => $category], 201);
     }
@@ -60,7 +60,7 @@ class ChargeCategoryController extends Controller
             'enable_quality_control' => 'boolean',
         ]);
 
-        $chargeCategory->update($data);
+        $this->withoutObserverBroadcast(['ChargeCategory'], fn () => $chargeCategory->update($data));
         $this->broadcastChange('ChargeCategory', 'updated', $chargeCategory->id, $chargeCategory->toArray());
         return response()->json(['charge_category' => $chargeCategory]);
     }
@@ -68,7 +68,7 @@ class ChargeCategoryController extends Controller
     public function destroy(ChargeCategory $chargeCategory)
     {
         $id = $chargeCategory->id;
-        $chargeCategory->delete();
+        $this->withoutObserverBroadcast(['ChargeCategory'], fn () => $chargeCategory->delete());
         $this->broadcastChange('ChargeCategory', 'deleted', $id);
         return response()->json(['message' => 'Deleted']);
     }

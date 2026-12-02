@@ -8,25 +8,25 @@
   >
     <v-card class="wh-print-modal-card rounded-2xl overflow-hidden d-flex flex-column" elevation="24">
       <!-- HERO HEADER (claude.md Warehouse Gradient) -->
-      <div class="wh-print-hero px-5 py-3 text-white d-flex align-center justify-space-between flex-shrink-0">
-        <div class="d-flex align-center ga-3">
-          <div class="wh-print-hero-icon">
+      <div class="wh-print-hero px-4 px-sm-5 py-3 text-white d-flex align-center justify-space-between flex-wrap ga-2 flex-shrink-0">
+        <div class="d-flex align-center ga-3 min-w-0">
+          <div class="wh-print-hero-icon flex-shrink-0">
             <v-icon size="24" color="white">mdi-printer</v-icon>
           </div>
-          <div>
-            <div class="text-subtitle-1 font-weight-bold d-flex align-center ga-2">
-              <span>{{ tLabel('warehouse_print_modal_title', 'Mise en Page d\'Impression des Entrepôts') }}</span>
+          <div class="min-w-0">
+            <div class="text-subtitle-1 font-weight-bold d-flex align-center ga-2 flex-wrap">
+              <span class="text-truncate">{{ tLabel('warehouse_print_modal_title', 'Warehouse Print Layout') }}</span>
               <v-chip size="x-small" color="white" variant="outlined" class="font-weight-bold text-uppercase">
                 {{ currentViewLabel }}
               </v-chip>
             </div>
-            <div class="text-caption text-white" style="opacity: 0.88; font-size: 11.5px !important;">
-              {{ tLabel('warehouse_print_modal_sub', 'Choisissez les colonnes, l\'orientation et personnalisez la mise en page d\'impression') }}
+            <div class="text-caption text-white text-truncate" style="opacity: 0.88; font-size: 11.5px !important;">
+              {{ tLabel('warehouse_print_modal_sub', 'Choose columns, orientation and customize your print layout') }}
             </div>
           </div>
         </div>
 
-        <div class="d-flex align-center ga-2">
+        <div class="d-flex align-center ga-2 flex-shrink-0">
           <!-- Print Button (Primary) with v-print -->
           <v-btn
             v-print="printConfig"
@@ -39,7 +39,7 @@
             style="color: #a21ee5 !important;"
             @click="onPrintTriggered"
           >
-            {{ tLabel('print_now', 'Imprimer') }}
+            {{ tLabel('print_now', 'Print') }}
           </v-btn>
 
           <v-btn icon variant="text" color="white" size="small" @click="close">
@@ -49,32 +49,34 @@
       </div>
 
       <!-- SPLIT MAIN BODY: CONTROLS (LEFT) + LIVE PRINT PREVIEW (RIGHT) -->
-      <div class="wh-print-split-body d-flex flex-column flex-md-row flex-grow-1 overflow-hidden">
+      <div class="wh-print-split-body d-flex flex-column flex-lg-row flex-grow-1 overflow-y-auto overflow-lg-hidden">
         <!-- ===================================================================== -->
         <!-- LEFT PANE: CONTROLS & COLUMN PICKER                                   -->
         <!-- ===================================================================== -->
-        <div class="wh-print-controls-pane d-flex flex-column border-e">
+        <div class="wh-print-controls-pane d-flex flex-column">
           <!-- Pinned Top: Target View Switcher -->
           <div class="pa-3 border-b bg-surface flex-shrink-0">
-            <div class="d-flex align-center justify-space-between mb-1.5">
-              <span class="text-caption font-weight-bold text-warehouse text-uppercase" style="letter-spacing: 0.04em;">
+            <div class="d-flex align-center justify-space-between mb-1.5 ga-2">
+              <span class="text-caption font-weight-bold text-uppercase" style="color: #a21ee5; letter-spacing: 0.04em;">
                 <v-icon size="14" color="#a21ee5" class="mr-1">mdi-view-headline</v-icon>
-                {{ tLabel('target_view_to_print', 'Vue à Imprimer') }}
+                {{ tLabel('target_view_to_print', 'View to Print') }}
               </span>
               <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold">
                 <v-progress-circular v-if="loadingData" size="10" width="2" indeterminate color="#a21ee5" class="mr-1" />
-                {{ printableRowsCount }} {{ tLabel('records', 'lignes') }}
+                {{ printableRowsCount }} {{ tLabel('records', 'rows') }}
               </v-chip>
             </div>
 
-            <SegmentedPillToggle
-              v-model="selectedView"
-              :items="viewOptions"
-              color="#a21ee5"
-              size="x-small"
-              block
-              @update:modelValue="onViewChanged"
-            />
+            <div class="overflow-x-auto">
+              <SegmentedPillToggle
+                v-model="selectedView"
+                :items="viewOptions"
+                color="#a21ee5"
+                size="x-small"
+                block
+                @update:modelValue="onViewChanged"
+              />
+            </div>
           </div>
 
           <!-- Controls Scrollable Form Area -->
@@ -82,17 +84,17 @@
             <!-- 1. COLUMN PICKER (Client Invoice Style) -->
             <div class="wh-control-section mb-4">
               <div class="d-flex align-center justify-space-between mb-2">
-                <div class="d-flex align-center ga-2 text-caption font-weight-bold text-warehouse">
+                <div class="d-flex align-center ga-2 text-caption font-weight-bold" style="color: #a21ee5;">
                   <v-icon size="16" color="#a21ee5">mdi-table-headers-eye</v-icon>
-                  <span>{{ tLabel('selected_columns_count', 'Colonnes à Imprimer') }}</span>
+                  <span>{{ tLabel('selected_columns_count', 'Columns to Print') }}</span>
                 </div>
                 <div class="d-flex align-center ga-1">
                   <v-btn size="x-small" variant="text" color="#a21ee5" class="font-weight-bold" @click="selectAllColumns">
-                    {{ tLabel('select_all_columns', 'Toutes') }}
+                    {{ tLabel('select_all_columns', 'All') }}
                   </v-btn>
-                  <span class="text-grey">•</span>
-                  <v-btn size="x-small" variant="text" color="grey" class="font-weight-bold" @click="deselectAllColumns">
-                    {{ tLabel('deselect_all_columns', 'Vider') }}
+                  <span class="text-medium-emphasis">•</span>
+                  <v-btn size="x-small" variant="text" color="red-lighten-1" class="font-weight-bold" @click="deselectAllColumns">
+                    {{ tLabel('deselect_all_columns', 'Clear') }}
                   </v-btn>
                 </div>
               </div>
@@ -108,10 +110,11 @@
                 closable-chips
                 density="compact"
                 variant="outlined"
-                rounded="lg"
+                rounded
                 color="#a21ee5"
                 hide-details
-                :placeholder="tLabel('choose_columns_to_print', 'Choisir les colonnes à imprimer...')"
+                clearable
+                :placeholder="tLabel('choose_columns_to_print', 'Choose columns to print...')"
                 prepend-inner-icon="mdi-view-column-outline"
                 class="mb-2"
               >
@@ -144,7 +147,7 @@
                     :key="col.key"
                     size="x-small"
                     rounded="lg"
-                    :color="activeColumnKeys.includes(col.key) ? '#a21ee5' : 'grey'"
+                    :color="activeColumnKeys.includes(col.key) ? '#a21ee5' : 'on-surface-variant'"
                     :variant="activeColumnKeys.includes(col.key) ? 'flat' : 'outlined'"
                     class="cursor-pointer font-weight-medium"
                     @click="toggleColumn(col.key)"
@@ -158,9 +161,9 @@
 
             <!-- 2. ORIENTATION & FONT SIZE -->
             <div class="wh-control-section mb-4">
-              <div class="d-flex align-center ga-2 text-caption font-weight-bold text-warehouse mb-2">
+              <div class="d-flex align-center ga-2 text-caption font-weight-bold mb-2" style="color: #a21ee5;">
                 <v-icon size="16" color="#a21ee5">mdi-page-layout-header</v-icon>
-                <span>{{ tLabel('print_orientation', 'Format & Orientation de Page') }}</span>
+                <span>{{ tLabel('print_orientation', 'Page Format & Orientation') }}</span>
               </div>
 
               <v-row dense class="mb-2">
@@ -281,11 +284,11 @@
             <div class="wh-control-section mb-3">
               <v-text-field
                 v-model="customTitle"
-                :label="tLabel('document_custom_title', 'Titre du Document')"
+                :label="tLabel('document_custom_title', 'Document Title')"
                 :placeholder="defaultDocumentTitle"
                 density="compact"
                 variant="outlined"
-                rounded="lg"
+                rounded
                 color="#a21ee5"
                 hide-details
                 clearable
@@ -295,10 +298,10 @@
 
               <v-textarea
                 v-model="customNotes"
-                :label="tLabel('document_notes', 'Remarques / Observations de Bas de Page')"
+                :label="tLabel('document_notes', 'Footer Notes / Observations')"
                 density="compact"
                 variant="outlined"
-                rounded="lg"
+                rounded
                 color="#a21ee5"
                 rows="2"
                 hide-details
@@ -309,16 +312,16 @@
           </div>
 
           <!-- Bottom Pinned Action Strip -->
-          <div class="pa-3 border-t bg-surface flex-shrink-0 d-flex align-center justify-space-between ga-2">
+          <div class="pa-3 border-t bg-surface flex-shrink-0 d-flex align-center justify-space-between flex-wrap ga-2">
             <v-btn
               variant="outlined"
-              color="grey"
+              color="red-lighten-1"
               rounded="lg"
               size="small"
               class="font-weight-bold"
               @click="close"
             >
-              {{ tLabel('close', 'Fermer') }}
+              {{ tLabel('close', 'Close') }}
             </v-btn>
 
             <div class="d-flex align-center ga-2">
@@ -329,6 +332,7 @@
                 size="small"
                 prepend-icon="mdi-file-excel"
                 class="font-weight-bold"
+                :loading="exportingExcel"
                 @click="exportExcelPreview"
               >
                 Excel
@@ -344,7 +348,7 @@
                 class="font-weight-bold text-white text-uppercase"
                 @click="onPrintTriggered"
               >
-                {{ tLabel('print_now', 'Imprimer') }}
+                {{ tLabel('print_now', 'Print') }}
               </v-btn>
             </div>
           </div>
@@ -353,19 +357,19 @@
         <!-- ===================================================================== -->
         <!-- RIGHT PANE: LIVE INTERACTIVE PRINT PREVIEW                             -->
         <!-- ===================================================================== -->
-        <div class="wh-print-preview-pane flex-grow-1 pa-4 pa-md-6 overflow-y-auto">
-          <div class="d-flex align-center justify-space-between mb-3">
-            <div class="d-flex align-center ga-2">
+        <div class="wh-print-preview-pane flex-grow-1 pa-3 pa-sm-4 pa-md-6 overflow-y-auto">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex align-center ga-2 flex-wrap">
               <v-icon size="18" color="#a21ee5">mdi-eye-check-outline</v-icon>
-              <span class="text-subtitle-2 font-weight-bold text-warehouse">
-                {{ tLabel('print_preview', 'Aperçu Avant Impression') }}
+              <span class="text-subtitle-2 font-weight-bold" style="color: #a21ee5;">
+                {{ tLabel('print_preview', 'Print Preview') }}
               </span>
               <v-chip size="x-small" color="#a21ee5" variant="tonal" class="font-weight-bold text-uppercase">
                 {{ orientation }} &bull; {{ fontSize }}
               </v-chip>
             </div>
             <span class="text-caption text-medium-emphasis">
-              {{ activeColumnKeys.length }} / {{ availableColumns.length }} {{ tLabel('selected_columns_count', 'colonnes actives') }}
+              {{ activeColumnKeys.length }} / {{ availableColumns.length }} {{ tLabel('selected_columns_count', 'active columns') }}
             </span>
           </div>
 
@@ -432,16 +436,16 @@
                 <span class="wh-kpi-val">{{ kpiBadge1Value }}</span>
               </div>
               <div class="wh-sheet-kpi-pill">
-                <span class="wh-kpi-lbl">{{ tLabel('remaining_weight_label', 'Poids Total Stock') }}</span>
-                <span class="wh-kpi-val text-teal">{{ main.formatDisplayNumber(totalRemainingWeightPreview) }} Kg</span>
+                <span class="wh-kpi-lbl">{{ tLabel('remaining_weight_label', 'Remaining Weight') }}</span>
+                <span class="wh-kpi-val" style="color: #00897B;">{{ main.formatDisplayNumber(totalRemainingWeightPreview) }} Kg</span>
               </div>
               <div class="wh-sheet-kpi-pill">
-                <span class="wh-kpi-lbl">{{ tLabel('caisses', 'Colis / Cartons') }}</span>
+                <span class="wh-kpi-lbl">{{ tLabel('boxes', 'Boxes') }}</span>
                 <span class="wh-kpi-val">{{ main.formatDisplayNumber(totalBoxesPreview) }}</span>
               </div>
               <div class="wh-sheet-kpi-pill">
-                <span class="wh-kpi-lbl">{{ tLabel('total_stock_value', 'Valorisation Stock') }}</span>
-                <span class="wh-kpi-val" style="color: #FF9800;">{{ main.formatDisplayNumber(totalValuationPreview) }} {{ main.currency }}</span>
+                <span class="wh-kpi-lbl">{{ tLabel('total_stock_value', 'Total Stock Value') }}</span>
+                <span class="wh-kpi-val" style="color: #E65100;">{{ main.formatDisplayNumber(totalValuationPreview) }} {{ main.currency }}</span>
               </div>
               <div v-if="totalSejourPreview > 0" class="wh-sheet-kpi-pill">
                 <span class="wh-kpi-lbl">{{ tLabel('sejour_system', 'Séjour Total') }}</span>
@@ -526,8 +530,8 @@
                     <v-icon size="14" color="#a21ee5">mdi-chart-areaspline</v-icon>
                     <span>{{ tLabel('stock_flow_evolution', 'Évolution Temporelle des Flux de Stock') }}</span>
                   </div>
-                  <span class="text-caption text-grey font-weight-medium" style="font-size: 9.5px;">
-                    {{ activeAnalyticsData.timeline.length }} {{ tLabel('days', 'jours enregistrés') }}
+                  <span class="text-caption text-medium-emphasis font-weight-medium" style="font-size: 9.5px;">
+                    {{ activeAnalyticsData.timeline.length }} {{ tLabel('days', 'days') }}
                   </span>
                 </div>
                 <div class="wh-chart-canvas-wrap">
@@ -541,16 +545,16 @@
               </div>
 
               <!-- 3. Side-by-side Secondary Charts (Species Donut + Chambers Bar) -->
-              <div class="wh-print-charts-row d-flex ga-3">
+              <div class="wh-print-charts-row d-flex flex-column flex-md-row ga-3">
                 <!-- Species Donut -->
                 <div class="wh-print-chart-box flex-grow-1 flex-basis-0" style="flex: 1 1 50%; min-width: 0;">
                   <div class="wh-chart-header d-flex align-center justify-space-between mb-1 pb-1 border-b">
                     <div class="d-flex align-center ga-2 font-weight-bold" style="font-size: 11px; color: #00897B;">
                       <v-icon size="14" color="#00897B">mdi-chart-donut</v-icon>
-                      <span>{{ tLabel('species_share_period', 'Répartition par Espèce') }}</span>
+                      <span>{{ tLabel('species_share_period', 'Species Distribution') }}</span>
                     </div>
-                    <span class="text-caption text-grey font-weight-medium" style="font-size: 9.5px;">
-                      {{ (activeAnalyticsData?.species || []).length }} {{ tLabel('species', 'espèces') }}
+                    <span class="text-caption text-medium-emphasis font-weight-medium" style="font-size: 9.5px;">
+                      {{ (activeAnalyticsData?.species || []).length }} {{ tLabel('species', 'species') }}
                     </span>
                   </div>
                   <div class="wh-chart-canvas-wrap">
@@ -562,7 +566,7 @@
                       :series="analyticsSpeciesDonutPrintSeries"
                     />
                     <div v-else class="text-center pa-4 text-medium-emphasis" style="font-size: 10px;">
-                      {{ tLabel('no_chart_data', 'Aucune donnée') }}
+                      {{ tLabel('no_chart_data', 'No data') }}
                     </div>
                   </div>
                 </div>
@@ -572,10 +576,10 @@
                   <div class="wh-chart-header d-flex align-center justify-space-between mb-1 pb-1 border-b">
                     <div class="d-flex align-center ga-2 font-weight-bold" style="font-size: 11px; color: #a21ee5;">
                       <v-icon size="14" color="#a21ee5">mdi-chart-bar</v-icon>
-                      <span>{{ tLabel('chambers_activity_period', 'Activité Chambres Froides') }}</span>
+                      <span>{{ tLabel('chambers_activity_period', 'Cold Chambers Activity') }}</span>
                     </div>
-                    <span class="text-caption text-grey font-weight-medium" style="font-size: 9.5px;">
-                      {{ (activeAnalyticsData?.chambers || []).length }} {{ tLabel('warehouses', 'chambres') }}
+                    <span class="text-caption text-medium-emphasis font-weight-medium" style="font-size: 9.5px;">
+                      {{ (activeAnalyticsData?.chambers || []).length }} {{ tLabel('warehouses', 'chambers') }}
                     </span>
                   </div>
                   <div class="wh-chart-canvas-wrap">
@@ -615,7 +619,7 @@
                 </thead>
                 <tbody>
                   <tr v-for="(row, rIdx) in previewDataRows" :key="rIdx">
-                    <td class="text-center font-weight-medium text-grey" style="font-size: 10px;">{{ rIdx + 1 }}</td>
+                    <td class="text-center font-weight-medium text-medium-emphasis" style="font-size: 10px;">{{ rIdx + 1 }}</td>
                     <td
                       v-for="col in activeColumnsList"
                       :key="col.key"
@@ -629,7 +633,7 @@
                         <span :class="['wh-print-tag', 'wh-tag-' + row.status]">{{ lotStatusLabel(row.status) }}</span>
                       </template>
                       <template v-else-if="col.key === 'first_date' || col.key === 'date'">
-                        <span>{{ row.first_date ? main.formateDate(row.first_date) : (row.date ? main.formateDate(row.date) : '-') }}</span>
+                        <span>{{ row.first_date ? main.formateDate(row.first_date) : ((row.date || row.label) ? main.formateDate(row.date || row.label) : '-') }}</span>
                       </template>
                       <template v-else-if="col.key === 'age_days'">
                         <span>{{ Math.round(row.age_days || 0) }} {{ tLabel('day_unit', 'j') }}</span>
@@ -669,13 +673,15 @@
 
                   <!-- Loading State in Table -->
                   <template v-if="loadingData">
-                    <tr v-for="sk in 8" :key="'wpd-skel-' + sk" class="skel-row">
+                    <tr v-for="sk in 8" :key="'wpd-skel-' + sk" class="app-skeleton-table-row">
                       <td class="text-center py-2 px-1">
-                        <div class="skel-bone skel-circle mx-auto" style="width: 18px; height: 18px;"></div>
+                        <v-skeleton-loader type="avatar" class="mx-auto app-skel-cell" />
                       </td>
                       <td v-for="(col, ci) in activeColumnsList" :key="'wpd-col-skel-' + ci" class="py-2 px-2">
-                        <div v-if="col.key && (col.key.includes('code') || col.key.includes('status'))" class="skel-bone" style="width: 70px; height: 20px; border-radius: 999px;"></div>
-                        <div v-else class="skel-bone" :style="{ width: (50 + (ci * 13) % 40) + '%', height: '16px', borderRadius: '4px' }"></div>
+                        <v-skeleton-loader
+                          :type="col.key && (col.key.includes('code') || col.key.includes('status')) ? 'chip' : 'text'"
+                          class="app-skel-cell"
+                        />
                       </td>
                     </tr>
                   </template>
@@ -730,15 +736,16 @@
 </template>
 
 <script>
+import { defineAsyncComponent } from 'vue';
 import axios from 'axios';
 import print from 'vue3-print-nb';
-import * as XLSX from 'xlsx';
 import moment from 'moment';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
-import VueApexCharts from 'vue3-apexcharts';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useCompanySettings } from '@/stores/CompanySettings';
+
+const VueApexCharts = defineAsyncComponent(() => import('vue3-apexcharts'));
 
 export default {
   name: 'WarehousePrintDialog',
@@ -794,6 +801,8 @@ export default {
     return {
       selectedView: 'stock_par_lot',
       loadingData: false,
+      exportingExcel: false,
+      _fetchController: null,
       internalLots: [],
       internalLotsSummary: null,
       internalChambers: [],
@@ -815,9 +824,12 @@ export default {
       customNotes: '',
       printConfig: {
         id: 'warehouse-printable-document',
-        popTitle: 'BluePrintFish - Rapport Entrepôts & Stock',
+        popTitle: 'BluePrintFish - Warehouse Stock Report',
       },
     };
+  },
+  beforeUnmount() {
+    this.abortFetch();
   },
   computed: {
     main() { return useMain(); },
@@ -891,66 +903,67 @@ export default {
     },
 
     allColumnsRegistry() {
+      const cur = this.main?.currency || 'MAD';
       return {
         stock_par_lot: [
-          { key: 'lot_number', label: this.tLabel('lot_number', 'N° Suivi Réception'), align: 'left', default: true },
+          { key: 'lot_number', label: this.tLabel('lot_number', 'Tracking No.'), align: 'left', default: true },
           { key: 'ownership_label', label: this.tLabel('stock_regime', 'Ownership'), align: 'left', default: true },
-          { key: 'status', label: this.tLabel('status', 'Statut'), align: 'center', default: true },
-          { key: 'first_date', label: this.tLabel('date', 'Date Réception'), align: 'center', default: true },
-          { key: 'age_days', label: this.tLabel('age_days', 'Âge'), align: 'center', default: true },
-          { key: 'supplier_name', label: this.tLabel('suppliers', 'Fournisseur'), align: 'left', default: true },
-          { key: 'primary_warehouse', label: this.tLabel('chamber_location', 'Chambre'), align: 'center', default: true },
-          { key: 'species_list', label: this.tLabel('contained_species', 'Espèces'), align: 'left', default: true },
-          { key: 'initial_weight', label: this.tLabel('initial_weight_label', 'Poids Init. (Kg)'), align: 'right', default: false },
-          { key: 'remaining_weight', label: this.tLabel('remaining_weight_label', 'Solde Stock (Kg)'), align: 'right', default: true },
-          { key: 'remaining_boxes', label: this.tLabel('package_count', 'Cartons'), align: 'center', default: true },
-          { key: 'avg_unit_price', label: this.tLabel('wap', 'PMP (DH/Kg)'), align: 'right', default: true },
-          { key: 'sejour_amount', label: this.tLabel('sejour_amount', 'Séjour (DH)'), align: 'right', default: true },
-          { key: 'total_valuation', label: this.tLabel('total_price', 'Valeur (DH)'), align: 'right', default: true },
-          { key: 'articles_count', label: this.tLabel('articles', 'Nbr Articles'), align: 'center', default: false },
+          { key: 'status', label: this.tLabel('status', 'Status'), align: 'center', default: true },
+          { key: 'first_date', label: this.tLabel('date', 'Reception Date'), align: 'center', default: true },
+          { key: 'age_days', label: this.tLabel('age_days', 'Age'), align: 'center', default: true },
+          { key: 'supplier_name', label: this.tLabel('suppliers', 'Supplier'), align: 'left', default: true },
+          { key: 'primary_warehouse', label: this.tLabel('chamber_location', 'Chamber'), align: 'center', default: true },
+          { key: 'species_list', label: this.tLabel('contained_species', 'Species'), align: 'left', default: true },
+          { key: 'initial_weight', label: this.tLabel('initial_weight_label', 'Initial Weight (Kg)'), align: 'right', default: false },
+          { key: 'remaining_weight', label: this.tLabel('remaining_weight_label', 'Remaining (Kg)'), align: 'right', default: true },
+          { key: 'remaining_boxes', label: this.tLabel('package_count', 'Boxes'), align: 'center', default: true },
+          { key: 'avg_unit_price', label: `${this.tLabel('wap', 'WAP')} (${cur}/Kg)`, align: 'right', default: true },
+          { key: 'sejour_amount', label: `${this.tLabel('sejour_amount', 'Séjour')} (${cur})`, align: 'right', default: true },
+          { key: 'total_valuation', label: `${this.tLabel('total_price', 'Valuation')} (${cur})`, align: 'right', default: true },
+          { key: 'articles_count', label: this.tLabel('articles', 'Articles'), align: 'center', default: false },
         ],
         chambers: [
-          { key: 'name', label: this.tLabel('warehouse', 'Chambre Froide'), align: 'left', default: true },
+          { key: 'name', label: this.tLabel('warehouse', 'Cold Chamber'), align: 'left', default: true },
           { key: 'ownership_label', label: this.tLabel('stock_regime', 'Ownership / Partner'), align: 'left', default: true },
-          { key: 'category_name', label: this.tLabel('type', 'Catégorie'), align: 'center', default: true },
-          { key: 'active_lots', label: this.tLabel('active_lots', 'N° Suivi Actifs'), align: 'center', default: true },
-          { key: 'total_weight', label: this.tLabel('remaining_weight_label', 'Poids Stock (Kg)'), align: 'right', default: true },
-          { key: 'total_boxes', label: this.tLabel('caisses', 'Colis / Cartons'), align: 'center', default: true },
+          { key: 'category_name', label: this.tLabel('type', 'Category'), align: 'center', default: true },
+          { key: 'active_lots', label: this.tLabel('active_lots', 'Active Lots'), align: 'center', default: true },
+          { key: 'total_weight', label: this.tLabel('remaining_weight_label', 'Stock Weight (Kg)'), align: 'right', default: true },
+          { key: 'total_boxes', label: this.tLabel('boxes', 'Boxes'), align: 'center', default: true },
           { key: 'sejour_status', label: this.tLabel('sejour_system', 'Séjour'), align: 'center', default: true },
-          { key: 'sejour_amount', label: this.tLabel('sejour_amount', 'Séjour (DH)'), align: 'right', default: true },
-          { key: 'valuation', label: this.tLabel('total_price', 'Valorisation (DH)'), align: 'right', default: true },
+          { key: 'sejour_amount', label: `${this.tLabel('sejour_amount', 'Séjour')} (${cur})`, align: 'right', default: true },
+          { key: 'valuation', label: `${this.tLabel('total_price', 'Valuation')} (${cur})`, align: 'right', default: true },
         ],
         species: [
-          { key: 'article_name', label: this.tLabel('article_type_name', 'Espèce / Article'), align: 'left', default: true },
-          { key: 'family_name', label: this.tLabel('fish_family', 'Famille'), align: 'center', default: true },
-          { key: 'process_name', label: this.tLabel('process', 'Traitement'), align: 'center', default: true },
-          { key: 'total_weight', label: this.tLabel('remaining_weight_label', 'Poids Stock (Kg)'), align: 'right', default: true },
-          { key: 'total_boxes', label: this.tLabel('package_count', 'Cartons'), align: 'center', default: true },
-          { key: 'configured_wap', label: this.tLabel('configured_wap_label', 'PMP Config.'), align: 'right', default: true },
-          { key: 'wap_source', label: this.tLabel('valuation_rule_mode', 'Règle PMP'), align: 'center', default: true },
-          { key: 'wap', label: this.tLabel('wap', 'PMP (DH/Kg)'), align: 'right', default: true },
-          { key: 'sejour_amount', label: this.tLabel('sejour_amount', 'Séjour (DH)'), align: 'right', default: false },
-          { key: 'total_valuation', label: this.tLabel('total_price', 'Valorisation (DH)'), align: 'right', default: true },
-          { key: 'lots_count', label: this.tLabel('active_lots', 'Nbr Lots'), align: 'center', default: true },
+          { key: 'article_name', label: this.tLabel('article_type_name', 'Species / Article'), align: 'left', default: true },
+          { key: 'family_name', label: this.tLabel('fish_family', 'Family'), align: 'center', default: true },
+          { key: 'process_name', label: this.tLabel('process', 'Process'), align: 'center', default: true },
+          { key: 'total_weight', label: this.tLabel('remaining_weight_label', 'Stock Weight (Kg)'), align: 'right', default: true },
+          { key: 'total_boxes', label: this.tLabel('package_count', 'Boxes'), align: 'center', default: true },
+          { key: 'configured_wap', label: this.tLabel('configured_wap_label', 'Configured WAP'), align: 'right', default: true },
+          { key: 'wap_source', label: this.tLabel('valuation_rule_mode', 'WAP Rule'), align: 'center', default: true },
+          { key: 'wap', label: `${this.tLabel('wap', 'WAP')} (${cur}/Kg)`, align: 'right', default: true },
+          { key: 'sejour_amount', label: `${this.tLabel('sejour_amount', 'Séjour')} (${cur})`, align: 'right', default: false },
+          { key: 'total_valuation', label: `${this.tLabel('total_price', 'Valuation')} (${cur})`, align: 'right', default: true },
+          { key: 'lots_count', label: this.tLabel('active_lots', 'Lots Count'), align: 'center', default: true },
         ],
         journal: [
           { key: 'date', label: this.tLabel('date', 'Date'), align: 'center', default: true },
-          { key: 'direction', label: this.tLabel('movement_direction', 'Sens (IN/OUT)'), align: 'center', default: true },
-          { key: 'lot_number', label: this.tLabel('lot_number', 'N° Suivi Réception'), align: 'center', default: true },
+          { key: 'direction', label: this.tLabel('movement_direction', 'Direction'), align: 'center', default: true },
+          { key: 'lot_number', label: this.tLabel('lot_number', 'Tracking No.'), align: 'center', default: true },
           { key: 'article_name', label: this.tLabel('article_type_name', 'Article'), align: 'left', default: true },
-          { key: 'warehouse_name', label: this.tLabel('warehouse', 'Chambre'), align: 'center', default: true },
-          { key: 'partner_name', label: this.tLabel('partner', 'Partenaire'), align: 'left', default: true },
-          { key: 'weight', label: this.tLabel('weight', 'Poids (Kg)'), align: 'right', default: true },
-          { key: 'boxes', label: this.tLabel('package_count', 'Cartons'), align: 'center', default: true },
+          { key: 'warehouse_name', label: this.tLabel('warehouse', 'Chamber'), align: 'center', default: true },
+          { key: 'partner_name', label: this.tLabel('partner', 'Partner'), align: 'left', default: true },
+          { key: 'weight', label: this.tLabel('weight', 'Weight (Kg)'), align: 'right', default: true },
+          { key: 'boxes', label: this.tLabel('package_count', 'Boxes'), align: 'center', default: true },
         ],
         analytics: [
           { key: 'date', label: this.tLabel('date', 'Date'), align: 'center', default: true },
-          { key: 'in_weight', label: this.tLabel('total_in', 'Entrées IN (Kg)'), align: 'right', default: true },
-          { key: 'out_weight', label: this.tLabel('total_out', 'Sorties OUT (Kg)'), align: 'right', default: true },
-          { key: 'net_weight', label: this.tLabel('net_balance', 'Solde Net (Kg)'), align: 'right', default: true },
-          { key: 'cumulative_net_weight', label: this.tLabel('cumulative_balance', 'Cumul Net (Kg)'), align: 'right', default: true },
-          { key: 'in_valuation', label: this.tLabel('financial_inflow', 'Valeur IN'), align: 'right', default: true },
-          { key: 'out_valuation', label: this.tLabel('financial_outflow', 'Valeur OUT'), align: 'right', default: true },
+          { key: 'in_weight', label: this.tLabel('total_in', 'Inflows IN (Kg)'), align: 'right', default: true },
+          { key: 'out_weight', label: this.tLabel('total_out', 'Outflows OUT (Kg)'), align: 'right', default: true },
+          { key: 'net_weight', label: this.tLabel('net_balance', 'Net Balance (Kg)'), align: 'right', default: true },
+          { key: 'cumulative_net_weight', label: this.tLabel('cumulative_balance', 'Cumulative (Kg)'), align: 'right', default: true },
+          { key: 'in_valuation', label: this.tLabel('financial_inflow', 'Value IN'), align: 'right', default: true },
+          { key: 'out_valuation', label: this.tLabel('financial_outflow', 'Value OUT'), align: 'right', default: true },
         ],
       };
     },
@@ -971,37 +984,42 @@ export default {
     },
 
     analyticsChartMetricOptions() {
+      const cur = this.main?.currency || 'MAD';
       return [
-        { value: 'flows', label: this.tLabel('movement_in_out', 'Flux (IN/OUT)') },
-        { value: 'cumulative', label: this.tLabel('cumulative_balance', 'Cumul (Kg)') },
-        { value: 'valuation', label: this.tLabel('valuation', 'Valeur (DH)') },
+        { value: 'flows', label: this.tLabel('movement_in_out', 'Flows (IN/OUT)') },
+        { value: 'cumulative', label: this.tLabel('cumulative_balance', 'Cumulative (Kg)') },
+        { value: 'valuation', label: `${this.tLabel('valuation', 'Valuation')} (${cur})` },
       ];
     },
 
     analyticsTimelinePrintSeries() {
       const tl = this.activeAnalyticsData?.timeline || [];
+      const cur = this.main?.currency || 'MAD';
       if (this.analyticsChartMetric === 'cumulative') {
         return [{
-          name: this.tLabel('cumulative_balance', 'Cumul Solde Net (Kg)'),
-          data: tl.map(t => Math.round(t.cumulative_net_weight || 0)),
+          name: this.tLabel('cumulative_balance', 'Cumulative Balance (Kg)'),
+          data: tl.map(t => Math.round(t.cumulative_net_weight ?? 0)),
         }];
       }
       if (this.analyticsChartMetric === 'valuation') {
         return [
-          { name: this.tLabel('financial_inflow', 'Valeur Entrées (DH)'), data: tl.map(t => Math.round(t.in_valuation || 0)) },
-          { name: this.tLabel('financial_outflow', 'Valeur Sorties (DH)'), data: tl.map(t => Math.round(t.out_valuation || 0)) },
+          { name: `${this.tLabel('financial_inflow', 'Value IN')} (${cur})`, data: tl.map(t => Math.round(t.in_valuation || 0)) },
+          { name: `${this.tLabel('financial_outflow', 'Value OUT')} (${cur})`, data: tl.map(t => Math.round(t.out_valuation || 0)) },
         ];
       }
       return [
-        { name: this.tLabel('movement_in', 'Entrées (IN) Kg'), data: tl.map(t => Math.round(t.in_weight || 0)) },
-        { name: this.tLabel('movement_out', 'Sorties (OUT) Kg'), data: tl.map(t => Math.round(t.out_weight || 0)) },
-        { name: this.tLabel('net_balance', 'Solde Net Kg'), data: tl.map(t => Math.round(t.net_weight || 0)) },
+        { name: this.tLabel('movement_in', 'Inflows (IN) Kg'), data: tl.map(t => Math.round(t.in_weight || 0)) },
+        { name: this.tLabel('movement_out', 'Outflows (OUT) Kg'), data: tl.map(t => Math.round(t.out_weight || 0)) },
+        { name: this.tLabel('net_balance', 'Net Balance Kg'), data: tl.map(t => Math.round(t.net_weight || 0)) },
       ];
     },
 
     analyticsTimelinePrintOptions() {
       const tl = this.activeAnalyticsData?.timeline || [];
-      const categories = tl.map(t => this.main.formateDate(t.date));
+      const categories = tl.map(t => {
+        const d = t.date || t.label;
+        return d ? this.main.formateDate(d) : '-';
+      });
       let colors = ['#00897B', '#D32F2F', '#a21ee5'];
       if (this.analyticsChartMetric === 'cumulative') {
         colors = ['#a21ee5'];
@@ -1057,7 +1075,7 @@ export default {
 
     analyticsSpeciesDonutPrintSeries() {
       const list = this.activeAnalyticsData?.species || [];
-      return list.slice(0, 8).map(s => Math.round(s.total_flow || 0));
+      return list.slice(0, 8).map(s => Math.round(s.total_flow ?? s.weight ?? 0));
     },
 
     analyticsSpeciesDonutPrintOptions() {
@@ -1069,7 +1087,7 @@ export default {
           toolbar: { show: false },
           animations: { enabled: false },
         },
-        labels: list.slice(0, 8).map(s => s.article_name || 'Article'),
+        labels: list.slice(0, 8).map(s => s.article_name || s.name || this.tLabel('species', 'Species')),
         colors: ['#a21ee5', '#00897B', '#1E88E5', '#FB8C00', '#6D4C41', '#E91E63', '#00ACC1', '#43A047'],
         dataLabels: {
           enabled: true,
@@ -1271,7 +1289,20 @@ export default {
       else if (ctx.stock_regime === 'third_party') parts.push(this.tLabel('client_partner_stock', 'Client / Partner Stock'));
       if (ctx.partner_label) parts.push(ctx.partner_label);
       if (ctx.date) parts.push(`${this.tLabel('valuation_reference_date', 'Date')}: ${this.main.formateDate(ctx.date)}`);
-      if (ctx.valuation_mode) parts.push(`${this.tLabel('valuation_rule_mode', 'Mode')}: ${this.tLabel('valuation_mode_' + ctx.valuation_mode, ctx.valuation_mode)}`);
+      if (ctx.date_from || ctx.date_to) {
+        const from = ctx.date_from ? this.main.formateDate(ctx.date_from) : '...';
+        const to = ctx.date_to ? this.main.formateDate(ctx.date_to) : '...';
+        parts.push(`${this.tLabel('period', 'Period')}: ${from} → ${to}`);
+      }
+      if (ctx.valuation_mode) {
+        const modeMap = {
+          auto: this.tLabel('valuation_mode_auto', 'Auto'),
+          ongoing: this.tLabel('valuation_mode_ongoing', 'Ongoing'),
+          dated: this.tLabel('valuation_mode_dated', 'Dated'),
+          historical: this.tLabel('valuation_mode_historical', 'Historical'),
+        };
+        parts.push(`${this.tLabel('valuation_rule_mode', 'Mode')}: ${modeMap[ctx.valuation_mode] || ctx.valuation_mode}`);
+      }
       return parts.join('  •  ');
     },
 
@@ -1324,15 +1355,19 @@ export default {
         this.internalChambers = [];
         this.internalSpecies = [];
         this.internalLots = [];
+        this.internalJournal = [];
+        this.internalAnalytics = null;
         this.initColumnsForView();
         try { moment.locale(this.currentLocale); } catch (e) {}
         if (this.printConfig) {
-          this.printConfig.popTitle = this.tLabel('print_pop_title', 'BluePrintFish - Rapport Entrepôts & Stock');
+          this.printConfig.popTitle = this.tLabel('print_pop_title', 'BluePrintFish - Warehouse Stock Report');
         }
         this.fetchViewData(this.selectedView);
         if (!this.companySettings || !Object.keys(this.companySettings).length) {
           this.companySettingsStore.fetchSettings();
         }
+      } else {
+        this.abortFetch();
       }
     },
     initialView(val) {
@@ -1483,6 +1518,13 @@ export default {
       this.customTitle = '';
     },
 
+    abortFetch() {
+      if (this._fetchController) {
+        this._fetchController.abort();
+        this._fetchController = null;
+      }
+    },
+
     async fetchViewData(view) {
       const v = view || this.selectedView;
       const hasData = (
@@ -1495,10 +1537,16 @@ export default {
 
       if (hasData) return;
 
+      this.abortFetch();
+      this._fetchController = new AbortController();
+      const { signal } = this._fetchController;
+
       this.loadingData = true;
       const ctx = this.filterContext || {};
       const sharedParams = {
         date: ctx.date || undefined,
+        date_from: ctx.date_from || undefined,
+        date_to: ctx.date_to || undefined,
         valuation_mode: ctx.valuation_mode || undefined,
         stock_regime: ctx.stock_regime || undefined,
         stock_type: ctx.stock_type || undefined,
@@ -1508,38 +1556,64 @@ export default {
       };
       try {
         if (v === 'chambers') {
-          const res = await axios.get('/api/warehouses/chambers-overview', { params: sharedParams });
+          const res = await axios.get('/api/warehouses/chambers-overview', { params: sharedParams, signal });
+          if (signal.aborted) return;
           this.internalChambers = res.data.chambers || [];
           this.$emit('data-loaded', { view: 'chambers', data: this.internalChambers });
         } else if (v === 'species') {
-          const res = await axios.get('/api/warehouses/species-overview', { params: sharedParams });
+          const res = await axios.get('/api/warehouses/species-overview', { params: sharedParams, signal });
+          if (signal.aborted) return;
           this.internalSpecies = res.data.species || [];
           this.$emit('data-loaded', { view: 'species', data: this.internalSpecies });
         } else if (v === 'journal') {
           const res = await axios.get('/api/warehouses/stock-movements-journal', {
-            params: { no_pagination: true, warehouse_ids: sharedParams.warehouse_ids }
+            params: {
+              ...sharedParams,
+              page: 1,
+              per_page: 250,
+              no_pagination: false,
+            },
+            signal,
           });
+          if (signal.aborted) return;
           this.internalJournal = res.data.movements || [];
           this.internalJournalTotals = res.data.totals || null;
           this.$emit('data-loaded', { view: 'journal', data: this.internalJournal, totals: res.data.totals });
         } else if (v === 'analytics') {
           const res = await axios.get('/api/warehouses/analytics', {
-            params: { warehouse_ids: sharedParams.warehouse_ids }
+            params: {
+              ...sharedParams,
+              granularity: ctx.granularity || 'daily',
+            },
+            signal,
           });
+          if (signal.aborted) return;
           this.internalAnalytics = res.data || {};
           this.$emit('data-loaded', { view: 'analytics', data: this.internalAnalytics });
         } else if (v === 'stock_par_lot') {
           const res = await axios.get('/api/warehouses/stock-par-lot', {
-            params: { ...sharedParams, status: 'in_stock', per_page: 100 }
+            params: {
+              ...sharedParams,
+              status: ctx.status || 'in_stock',
+              per_page: 100,
+              include_operations: false,
+            },
+            signal,
           });
+          if (signal.aborted) return;
           this.internalLots = res.data.lots || [];
           this.internalLotsSummary = res.data.summary || null;
           this.$emit('data-loaded', { view: 'stock_par_lot', data: this.internalLots, summary: res.data.summary });
         }
       } catch (err) {
+        if (axios.isCancel(err) || err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || signal.aborted) {
+          return;
+        }
         console.error(`[WarehousePrintDialog] Error fetching ${v}:`, err);
       } finally {
-        this.loadingData = false;
+        if (!signal.aborted) {
+          this.loadingData = false;
+        }
       }
     },
 
@@ -1578,24 +1652,32 @@ export default {
       });
     },
 
-    exportExcelPreview() {
-      if (!this.previewDataRows.length) return;
-      const headers = this.activeColumnsList.map(c => c.label);
-      const rows = this.previewDataRows.map((r) => {
-        return this.activeColumnsList.map(col => {
-          if (col.key === 'species_list') return (r.species_list || []).join(', ');
-          if (col.key === 'ownership_label') return this.formatRowOwnership(r);
-          if (col.key === 'wap_source') return this.formatRowWapSource(r);
-          if (col.key === 'sejour_status') return r.has_sejour ? (r.sejour_status || 'ongoing') : '-';
-          return r[col.key] !== undefined ? r[col.key] : '';
+    async exportExcelPreview() {
+      if (!this.previewDataRows.length || this.exportingExcel) return;
+      this.exportingExcel = true;
+      try {
+        const XLSX = await import('xlsx');
+        const headers = this.activeColumnsList.map(c => c.label);
+        const rows = this.previewDataRows.map((r) => {
+          return this.activeColumnsList.map(col => {
+            if (col.key === 'species_list') return (r.species_list || []).join(', ');
+            if (col.key === 'ownership_label') return this.formatRowOwnership(r);
+            if (col.key === 'wap_source') return this.formatRowWapSource(r);
+            if (col.key === 'sejour_status') return r.has_sejour ? (r.sejour_status || 'ongoing') : '-';
+            return r[col.key] !== undefined ? r[col.key] : '';
+          });
         });
-      });
 
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Stock_Export');
-      const filename = `Stock_${this.selectedView}_${moment().format('YYYY-MM-DD_HHmm')}.xlsx`;
-      XLSX.writeFile(wb, filename);
+        const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Stock_Export');
+        const filename = `Stock_${this.selectedView}_${moment().format('YYYY-MM-DD_HHmm')}.xlsx`;
+        XLSX.writeFile(wb, filename);
+      } catch (err) {
+        console.error('[WarehousePrintDialog] exportExcelPreview error:', err);
+      } finally {
+        this.exportingExcel = false;
+      }
     },
 
     close() {
@@ -1629,14 +1711,24 @@ export default {
   justify-content: center;
 }
 
-/* Left Pane: Controls */
+/* Left Pane: Controls (Responsive across 360 / 768 / 1280+) */
 .wh-print-controls-pane {
-  width: 480px;
-  min-width: 420px;
-  max-width: 520px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   flex-shrink: 0;
   min-height: 0;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   background: rgb(var(--v-theme-surface));
+}
+@media (min-width: 1280px) {
+  .wh-print-controls-pane {
+    width: 420px;
+    min-width: 340px;
+    max-width: 460px;
+    border-bottom: none;
+    border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  }
 }
 .wh-print-controls-scroll {
   min-height: 0;
@@ -1648,7 +1740,8 @@ export default {
 /* Right Pane: Live Preview */
 .wh-print-preview-pane {
   min-height: 0;
-  background: rgba(0, 0, 0, 0.04);
+  min-width: 0;
+  background: rgba(var(--v-theme-on-surface), 0.03);
 }
 
 /* THE PHYSICAL A4 SHEET SIMULATION */
@@ -1657,14 +1750,20 @@ export default {
   color: #1a1a1a;
   border-radius: 8px;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12);
-  padding: 24px 28px;
+  padding: 16px;
   margin: 0 auto;
+  width: 100%;
+  min-width: 0;
   transition: max-width 0.2s ease;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 }
+@media (min-width: 768px) {
+  .wh-print-sheet {
+    padding: 24px 28px;
+  }
+}
 .wh-print-sheet.wh-orientation-landscape {
   max-width: 1060px;
-  min-width: 900px;
 }
 .wh-print-sheet.wh-orientation-portrait {
   max-width: 780px;
@@ -1901,11 +2000,12 @@ export default {
 }
 .wh-analytics-kpi-grid {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
 }
 .wh-analytics-kpi-card {
-  flex: 1 1 25%;
+  flex: 1 1 160px;
   border-radius: 6px;
   border: 1px solid #e0e0e0;
   padding: 6px 10px;

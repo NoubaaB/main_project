@@ -27,7 +27,7 @@
     <v-divider class="mx-4 mt-3" color="#00897B"></v-divider>
 
     <div class="pa-4">
-      <ListOrderTransfer v-if="activeTab === 0" ref="listRef" @edit="onEdit" />
+      <ListOrderTransfer v-show="activeTab === 0" ref="listRef" @edit="onEdit" />
       <AddOrderTransfer v-if="activeTab === 1" :edit-data="editData" @saved="onSaved" @cancel-edit="editData = null" />
     </div>
   </v-card>
@@ -67,18 +67,12 @@ export default {
     onSaved() {
       this.editData = null;
       this.activeTab = 0;
-      this.$nextTick(() => {
-        if (this.$refs.listRef) this.$refs.listRef.fetchTransfers();
-      });
     },
   },
   watch: {
     activeTab(v) {
       if (v === 0) {
         this.editData = null;
-        this.$nextTick(() => {
-          if (this.$refs.listRef) this.$refs.listRef.fetchTransfers();
-        });
       }
     },
   },

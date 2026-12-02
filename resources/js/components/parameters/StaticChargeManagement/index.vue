@@ -636,14 +636,19 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import mitt from '@/plugins/mitt';
 import { useStaticCharge } from '@/stores/StaticCharge';
 import { useMain } from '@/stores/Main';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'StaticChargeManagement',
   components: { SegmentedPillToggle },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       search: '',
       activeTab: 'charges',
       columnFilters: {},
@@ -966,11 +971,57 @@ export default {
         if (this.snackbarProgress <= 0) { clearInterval(this.snackbarTimer); }
       }, 100);
     },
+    async fetchData(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
+      if (force || !this.store.list.length) {
+        await this.store.fetch();
+      }
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    },
+    _onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model !== 'StaticCharge') return;
+      if (isBulk || (action !== 'deleted' && !recordData)) {
+        this.fetchData(true);
+        return;
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      if (!isLocal && this._isActive && action) {
+        const title = action === 'created'
+          ? this.$t('static_charge_created')
+          : action === 'updated'
+            ? this.$t('static_charge_updated')
+            : this.$t('static_charge_deleted');
+        const snapshot = recordData
+          ? {
+              name: this.getLocalizedName(recordData),
+              amount: this.formatNumber(recordData.amount),
+              dateType: recordData.date_range_type ? this.$t(recordData.date_range_type) : '',
+            }
+          : (recordId ? { name: `#${recordId}` } : null);
+        this.showSnackbar(title, action !== 'deleted', snapshot);
+      }
+    },
   },
   async mounted() {
-    if (!this.store.list.length) {
-      await this.store.fetch();
+    this._isActive = true;
+    await this.fetchData();
+    mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchData(true);
     }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
+  beforeUnmount() {
+    mitt.off('model-changed', this._onMC);
+    clearInterval(this.snackbarTimer);
   },
 };
 </script>

@@ -251,6 +251,7 @@ type FortnightBreakdownWorkforceDrill {
     name: String
     matricule: String
     cin: String
+    cni: String
     cnss_id: String
     nationality: String
     sex: String
@@ -317,6 +318,7 @@ type FortnightBreakdownWorkforce {
     salary_statement: Boolean
     cnss_id: String
     cin: String
+    cni: String
     fixed_daily_pay: Boolean
     daily_price: Float
     q1_count: Int
@@ -380,6 +382,7 @@ type WorkforceLeagueItem {
     name: String
     matricule: String
     cin: String
+    cni: String
     section: String
     corporal: String
     total: Float

@@ -868,6 +868,7 @@ import { useWarehouse } from '@/stores/Warehouse';
 import { useFishProcessType } from '@/stores/FishProcessType';
 import { useFishFamily } from '@/stores/FishFamily';
 import { useFishType } from '@/stores/FishType';
+import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 
 export default {
@@ -907,6 +908,9 @@ export default {
       deleteEntityType: null,
       saving: false,
       // WAP Configuration state
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       wapDialog: false,
       wapChartModalDialog: false,
       selectedFishTypeForWap: null,
@@ -1102,16 +1106,34 @@ export default {
     hasActiveProcessFilters() { return Object.values(this.processColumnFilters).some(f => f && f.length > 0); },
   },
   mounted() {
-    this.fetchFamilies();
-    this.fetchTypes();
-    this.fetchProcessTypes();
+    this._isActive = true;
+    this.loadInitialData();
     mitt.on('model-changed', this._onModelChanged);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.loadInitialData(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this._onModelChanged);
     clearInterval(this.snackbarTimer);
   },
   methods: {
+    async loadInitialData(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
+      await Promise.all([
+        this.fetchFamilies(),
+        this.fetchTypes(),
+        this.fetchProcessTypes(),
+      ]);
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    },
     familyTitle(item) {
       return item['name_' + this.main.lang.short] || item.name_en;
     },
@@ -1125,26 +1147,67 @@ export default {
     getTypeColumnOptions(key) { const set = new Set(); this.fishTypes.forEach(i => set.add(this.getTypeCellValue(key, i))); return [...set].sort(); },
     getProcessColumnOptions(key) { const set = new Set(); this.processTypesList.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
     _onModelChanged(data) {
-      const isRemote = data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id);
-      if (data.model === 'FishFamily') {
-        this.fetchFamilies();
-        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', data.record_data?.name_en || this.$t('fish_families'), '#1565C0');
+      if (!data) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const isRemote = !isLocal && this._isActive && data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id);
+      if (model === 'FishFamily') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchFamilies();
+        } else {
+          this._lastWsSeq = getWsReconnectSeq();
+          const payload = { action, record_id: recordId, record_data: recordData };
+          patchUnscopedList(this.families, payload);
+          if (this.fishFamilyStore.list !== this.families && Array.isArray(this.fishFamilyStore.list)) {
+            patchUnscopedList(this.fishFamilyStore.list, payload);
+          }
+        }
+        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', recordData?.name_en || this.$t('fish_families'), '#1565C0');
+        return;
       }
-      if (data.model === 'FishType') {
-        this.fetchTypes();
-        this.fetchFamilies();
-        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', data.record_data?.name_en || this.$t('fish_types'), '#1565C0');
+      if (model === 'FishType') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchTypes();
+          this.fetchFamilies();
+        } else {
+          this._lastWsSeq = getWsReconnectSeq();
+          const payload = { action, record_id: recordId, record_data: recordData };
+          patchUnscopedList(this.fishTypes, payload);
+          if (this.fishTypeStore.list !== this.fishTypes && Array.isArray(this.fishTypeStore.list)) {
+            patchUnscopedList(this.fishTypeStore.list, payload);
+          }
+        }
+        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', recordData?.name_en || this.$t('fish_types'), '#1565C0');
+        return;
       }
-      if (data.model === 'FishProcessType') {
-        this.fetchProcessTypes();
-        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', data.record_data?.name || this.$t('process_types'), '#1565C0');
+      if (model === 'FishProcessType') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchProcessTypes();
+        } else {
+          this._lastWsSeq = getWsReconnectSeq();
+          const payload = { action, record_id: recordId, record_data: recordData };
+          patchUnscopedList(this.processTypesList, payload);
+          if (this.fishProcessTypeStore.list !== this.processTypesList && Array.isArray(this.fishProcessTypeStore.list)) {
+            patchUnscopedList(this.fishProcessTypeStore.list, payload);
+          }
+        }
+        if (isRemote) this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', recordData?.name || this.$t('process_types'), '#1565C0');
+        return;
       }
-      if (data.model === 'Warehouse') {
-        this.fetchWarehouses();
+      if (model === 'Warehouse') {
+        if (isBulk || (action !== 'deleted' && !recordData)) {
+          this.fetchWarehouses();
+        } else if (this.warehousesList.length) {
+          patchUnscopedList(this.warehousesList, { action, record_id: recordId, record_data: recordData });
+        }
+        return;
       }
-      if (data.model === 'FishTypeWap') {
+      if (model === 'FishTypeWap') {
         if (this.selectedFishTypeForWap) {
-          this.fetchWapRules(this.selectedFishTypeForWap.id);
+          if (isBulk || (action !== 'deleted' && !recordData)) {
+            this.fetchWapRules(this.selectedFishTypeForWap.id);
+          } else if (action === 'deleted' || Number(recordData?.fish_type_id) === Number(this.selectedFishTypeForWap.id)) {
+            patchUnscopedList(this.wapsList, { action, record_id: recordId, record_data: recordData });
+          }
         }
         if (isRemote) {
           this.showSnackbar(this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), 'success', this.$t('wap_config'), '#a21ee5');
@@ -1171,15 +1234,23 @@ export default {
     async saveFamily() {
       this.saving = true;
       try {
-        if (this.editingFamily) {
-          await axios.put(`/api/fish-families/${this.editingFamily.id}`, this.familyForm);
-          this.showSnackbar(this.$t('record_updated_success'), 'success', this.familyForm.name_en || this.familyForm.name_fr, '#1565C0');
+        const wasEditFam = Boolean(this.editingFamily);
+        const res = wasEditFam
+          ? await axios.put(`/api/fish-families/${this.editingFamily.id}`, this.familyForm)
+          : await axios.post('/api/fish-families', this.familyForm);
+        const saved = res.data?.fish_family || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const payload = { action: wasEditFam ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.families, payload);
+          if (this.fishFamilyStore.list !== this.families && Array.isArray(this.fishFamilyStore.list)) {
+            patchUnscopedList(this.fishFamilyStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'FishFamily', ...payload, _local: true });
         } else {
-          await axios.post('/api/fish-families', this.familyForm);
-          this.showSnackbar(this.$t('record_added_success'), 'success', this.familyForm.name_en || this.familyForm.name_fr, '#1565C0');
+          this.fetchFamilies();
         }
+        this.showSnackbar(this.$t(wasEditFam ? 'record_updated_success' : 'record_added_success'), 'success', this.familyForm.name_en || this.familyForm.name_fr, '#1565C0');
         this.familyDialog = false;
-        this.fetchFamilies();
       } catch (e) {
         console.error(e);
         this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
@@ -1231,16 +1302,24 @@ export default {
     async saveType() {
       this.saving = true;
       try {
-        if (this.editingType) {
-          await axios.put(`/api/fish-types/${this.editingType.id}`, this.typeForm);
-          this.showSnackbar(this.$t('record_updated_success'), 'success', this.typeForm.name_en || this.typeForm.name_fr, '#1565C0');
+        const wasEditType = Boolean(this.editingType);
+        const res = wasEditType
+          ? await axios.put(`/api/fish-types/${this.editingType.id}`, this.typeForm)
+          : await axios.post('/api/fish-types', this.typeForm);
+        const saved = res.data?.fish_type || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const payload = { action: wasEditType ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.fishTypes, payload);
+          if (this.fishTypeStore.list !== this.fishTypes && Array.isArray(this.fishTypeStore.list)) {
+            patchUnscopedList(this.fishTypeStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'FishType', ...payload, _local: true });
         } else {
-          await axios.post('/api/fish-types', this.typeForm);
-          this.showSnackbar(this.$t('record_added_success'), 'success', this.typeForm.name_en || this.typeForm.name_fr, '#1565C0');
+          this.fetchTypes();
+          this.fetchFamilies();
         }
+        this.showSnackbar(this.$t(wasEditType ? 'record_updated_success' : 'record_added_success'), 'success', this.typeForm.name_en || this.typeForm.name_fr, '#1565C0');
         this.typeDialog = false;
-        this.fetchTypes();
-        this.fetchFamilies(); // refresh counts
       } catch (e) {
         console.error(e);
         this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
@@ -1274,15 +1353,23 @@ export default {
     async saveProcess() {
       this.saving = true;
       try {
-        if (this.editingProcess) {
-          await axios.put(`/api/fish-process-types/${this.editingProcess.id}`, this.processForm);
-          this.showSnackbar(this.$t('record_updated_success'), 'success', this.processForm.name, '#1565C0');
+        const wasEditProc = Boolean(this.editingProcess);
+        const res = wasEditProc
+          ? await axios.put(`/api/fish-process-types/${this.editingProcess.id}`, this.processForm)
+          : await axios.post('/api/fish-process-types', this.processForm);
+        const saved = res.data?.fish_process_type || res.data?.data || res.data;
+        if (saved && saved.id) {
+          const payload = { action: wasEditProc ? 'updated' : 'created', record_id: Number(saved.id), record_data: saved };
+          patchUnscopedList(this.processTypesList, payload);
+          if (this.fishProcessTypeStore.list !== this.processTypesList && Array.isArray(this.fishProcessTypeStore.list)) {
+            patchUnscopedList(this.fishProcessTypeStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'FishProcessType', ...payload, _local: true });
         } else {
-          await axios.post('/api/fish-process-types', this.processForm);
-          this.showSnackbar(this.$t('record_added_success'), 'success', this.processForm.name, '#1565C0');
+          this.fetchProcessTypes();
         }
+        this.showSnackbar(this.$t(wasEditProc ? 'record_updated_success' : 'record_added_success'), 'success', this.processForm.name, '#1565C0');
         this.processDialog = false;
-        this.fetchProcessTypes();
       } catch (e) {
         console.error(e);
         this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#1565C0');
@@ -1329,16 +1416,30 @@ export default {
       try {
         if (this.deleteEntityType === 'family') {
           await axios.delete(`/api/fish-families/${item.id}`);
-          this.fetchFamilies();
+          const payload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+          patchUnscopedList(this.families, payload);
+          if (this.fishFamilyStore.list !== this.families && Array.isArray(this.fishFamilyStore.list)) {
+            patchUnscopedList(this.fishFamilyStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'FishFamily', ...payload, _local: true });
           this.showSnackbar(this.$t('deleted_successfully'), 'success', item.name_en || item.name_fr || '', '#1565C0');
         } else if (this.deleteEntityType === 'type') {
           await axios.delete(`/api/fish-types/${item.id}`);
-          this.fetchTypes();
-          this.fetchFamilies();
+          const payload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+          patchUnscopedList(this.fishTypes, payload);
+          if (this.fishTypeStore.list !== this.fishTypes && Array.isArray(this.fishTypeStore.list)) {
+            patchUnscopedList(this.fishTypeStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'FishType', ...payload, _local: true });
           this.showSnackbar(this.$t('deleted_successfully'), 'success', item.name_en || item.name_fr || '', '#1565C0');
         } else if (this.deleteEntityType === 'process') {
           await axios.delete(`/api/fish-process-types/${item.id}`);
-          this.fetchProcessTypes();
+          const payload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+          patchUnscopedList(this.processTypesList, payload);
+          if (this.fishProcessTypeStore.list !== this.processTypesList && Array.isArray(this.fishProcessTypeStore.list)) {
+            patchUnscopedList(this.fishProcessTypeStore.list, payload);
+          }
+          mitt.emit('model-changed', { model: 'FishProcessType', ...payload, _local: true });
           this.showSnackbar(this.$t('deleted_successfully'), 'success', item.name || '', '#1565C0');
         }
       } catch (e) {
@@ -1430,10 +1531,17 @@ export default {
           wap: Number(this.wapForm.wap),
         };
 
-        if (this.editingWapRule) {
-          await axios.put(`/api/fish-type-waps/${this.editingWapRule.id}`, payload);
+        const wasEditWap = Boolean(this.editingWapRule);
+        const res = wasEditWap
+          ? await axios.put(`/api/fish-type-waps/${this.editingWapRule.id}`, payload)
+          : await axios.post(`/api/fish-types/${this.selectedFishTypeForWap.id}/waps`, payload);
+        const savedWap = res.data?.wap || res.data?.fish_type_wap || res.data?.data;
+        if (savedWap && savedWap.id) {
+          const wsPayload = { action: wasEditWap ? 'updated' : 'created', record_id: Number(savedWap.id), record_data: savedWap };
+          patchUnscopedList(this.wapsList, wsPayload);
+          mitt.emit('model-changed', { model: 'FishTypeWap', ...wsPayload, _local: true });
         } else {
-          await axios.post(`/api/fish-types/${this.selectedFishTypeForWap.id}/waps`, payload);
+          this.fetchWapRules(this.selectedFishTypeForWap.id);
         }
         const scopeLabel = resolvedWarehouseId
           ? (this.warehousesList.find(w => Number(w.id) === resolvedWarehouseId)?.name || `#${resolvedWarehouseId}`)
@@ -1447,7 +1555,6 @@ export default {
           '#a21ee5'
         );
         this.resetWapForm();
-        this.fetchWapRules(this.selectedFishTypeForWap.id);
       } catch (e) {
         console.error(e);
         this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#a21ee5');
@@ -1457,11 +1564,11 @@ export default {
     async deleteWapRule(item) {
       try {
         await axios.delete(`/api/fish-type-waps/${item.id}`);
+        const wsPayload = { action: 'deleted', record_id: Number(item.id), record_data: null };
+        patchUnscopedList(this.wapsList, wsPayload);
+        mitt.emit('model-changed', { model: 'FishTypeWap', ...wsPayload, _local: true });
         const scopeLabel = item.warehouse ? item.warehouse.name : this.$t('global_default_rule');
         this.showSnackbar(this.$t('wap_rule_deleted'), 'success', `${scopeLabel} • ${this.main.formatDisplayNumber(item.wap)} MAD/Kg`, '#a21ee5');
-        if (this.selectedFishTypeForWap) {
-          this.fetchWapRules(this.selectedFishTypeForWap.id);
-        }
       } catch (e) {
         console.error(e);
         this.showSnackbar(this.$t('an_error_occurred'), 'error', e.response?.data?.message || '', '#a21ee5');

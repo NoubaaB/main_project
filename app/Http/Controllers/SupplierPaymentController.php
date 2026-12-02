@@ -53,11 +53,23 @@ class SupplierPaymentController extends Controller
             return response()->json(['message' => 'Fiscal year is closed. Cannot add payments.'], 403);
         }
 
-        $payment = SupplierPayment::create($data);
+        $payment = $this->withoutObserverBroadcast(['SupplierPayment'], function () use ($data) {
+            return SupplierPayment::create($data);
+        });
         $payment->load('supplierInvoice', 'supplier');
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
-        $this->broadcastChange('SupplierPayment', 'created', $payment->id, $payment->toArray());
+        $this->broadcastChange(
+            'SupplierPayment',
+            'created',
+            $payment->id,
+            $this->attachSettlementData(
+                $payment->toArray(),
+                array_filter([$payment->supplier_invoice_id]),
+                $payment->supplier_id,
+                $payment->supplier_invoice_id
+            )
+        );
 
         return response()->json(['payment' => $payment], 201);
     }
@@ -87,11 +99,26 @@ class SupplierPaymentController extends Controller
         }
 
         $oldData = $supplierPayment->toArray();
-        $supplierPayment->update($data);
+        $oldInvoiceId = $supplierPayment->supplier_invoice_id;
+        $oldSupplierId = $supplierPayment->supplier_id;
+
+        $this->withoutObserverBroadcast(['SupplierPayment'], function () use ($supplierPayment, $data) {
+            $supplierPayment->update($data);
+        });
         $supplierPayment->load('supplierInvoice', 'supplier');
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
-        $this->broadcastChange('SupplierPayment', 'updated', $supplierPayment->id, $supplierPayment->toArray(), $oldData);
+        $affectedInvoiceIds = array_values(array_unique(array_filter([
+            $oldInvoiceId,
+            $supplierPayment->supplier_invoice_id,
+        ])));
+        $broadcastPayload = $this->attachSettlementData(
+            $supplierPayment->toArray(),
+            $affectedInvoiceIds,
+            $supplierPayment->supplier_id ?: $oldSupplierId,
+            $supplierPayment->supplier_invoice_id
+        );
+        $this->broadcastChange('SupplierPayment', 'updated', $supplierPayment->id, $broadcastPayload, $oldData);
 
         return response()->json(['payment' => $supplierPayment]);
     }
@@ -115,15 +142,65 @@ class SupplierPaymentController extends Controller
             }
         }
 
-        SupplierPayment::whereIn('id', $ids)->delete();
+        $this->withoutObserverBroadcast(['SupplierPayment'], function () use ($ids) {
+            SupplierPayment::whereIn('id', $ids)->delete();
+        });
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
 
-        foreach ($ids as $id) {
-            $this->broadcastChange('SupplierPayment', 'deleted', (int) $id);
+        foreach ($payments as $p) {
+            $deletePayload = $this->attachSettlementData([
+                'id' => (int) $p->id,
+                'date' => $p->date ? $p->date->format('Y-m-d') : null,
+                'supplier_id' => $p->supplier_id ? (int) $p->supplier_id : null,
+                'supplier_invoice_id' => $p->supplier_invoice_id ? (int) $p->supplier_invoice_id : null,
+            ], array_filter([$p->supplier_invoice_id]), $p->supplier_id, $p->supplier_invoice_id);
+            $this->broadcastChange('SupplierPayment', 'deleted', (int) $p->id, $deletePayload);
         }
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
+    }
+
+    private function attachSettlementData(array $payload, array $invoiceIds, ?int $supplierId = null, ?int $primaryInvoiceId = null): array
+    {
+        $invoiceIds = array_values(array_unique(array_filter(array_map('intval', $invoiceIds))));
+        $invoices = collect();
+
+        if (!empty($invoiceIds)) {
+            $invoices = SupplierInvoice::whereIn('id', $invoiceIds)->get();
+        } elseif ($supplierId) {
+            $invoices = SupplierInvoice::where('supplier_id', $supplierId)->get();
+        }
+
+        if ($invoices->isEmpty()) {
+            return $payload;
+        }
+
+        app(InvoiceSettlementService::class)->enrichSupplierInvoices($invoices);
+
+        $settlements = [];
+        foreach ($invoices as $inv) {
+            $entry = [
+                'id' => (int) $inv->id,
+                'paid_amount' => (float) $inv->paid_amount,
+                'remaining_amount' => (float) $inv->remaining_amount,
+                'settlement_status' => $inv->settlement_status,
+                'days_overdue' => (int) $inv->days_overdue,
+                'days_until_due' => $inv->days_until_due,
+                'payment_orders_count' => (int) ($inv->payment_orders_count ?? 0),
+            ];
+            $settlements[] = $entry;
+            if ($primaryInvoiceId !== null && (int) $inv->id === (int) $primaryInvoiceId) {
+                $payload['invoice_settlement'] = $entry;
+            }
+        }
+
+        if (!isset($payload['invoice_settlement']) && count($settlements) === 1) {
+            $payload['invoice_settlement'] = $settlements[0];
+        }
+        $payload['invoice_settlements'] = $settlements;
+
+        return $payload;
     }
 
     /**

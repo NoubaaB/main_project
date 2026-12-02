@@ -4,11 +4,22 @@ import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useCompanySettings } from '@/stores/CompanySettings';
 import * as XLSX from 'xlsx';
+import {
+  extractWsPayload,
+  patchUnscopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'StorageInvoiceList',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _loadedFilterKey: '',
+      _lastWsSeq: 0,
       selectedWarehouses: [], selectedYear: new Date().getFullYear(), selectedMonth: new Date().getMonth() + 1,
       warehouses: [], invoices: [],
       loading: false, previewing: false, generating: false, deleting: false,
@@ -145,10 +156,22 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     this.tvaRateInput = this.defaultCompanyTvaRate;
     this.fetchWarehouses();
     mitt.on('model-changed', this._onModelChanged);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      if (!this.warehouses.length) this.fetchWarehouses();
+      if (this.selectedWarehouses.length) this.fetchInvoices(true);
+      else this._lastWsSeq = getWsReconnectSeq();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() { mitt.off('model-changed', this._onModelChanged); clearInterval(this.snackbarTimer); },
   methods: {
@@ -184,16 +207,111 @@ export default {
       const k = ['', 'month_january', 'month_february', 'month_march', 'month_april', 'month_may', 'month_june', 'month_july', 'month_august', 'month_september', 'month_october', 'month_november', 'month_december'];
       return this.$t(k[m] || '');
     },
-    _onModelChanged(data) { if (data.model === 'StorageInvoice') this.fetchInvoices(); },
+    _matchesCurrentScope(recordData) {
+      if (!recordData) return false;
+      const yearOk = Number(recordData.year) === Number(this.selectedYear);
+      const whOk = this.selectedWarehouses.some(id => Number(id) === Number(recordData.warehouse_id));
+      return yearOk && whOk;
+    },
+    async _onModelChanged(data) {
+      if (!data) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+
+      if (model === 'Warehouse') {
+        if (isBulk) {
+          await this.fetchWarehouses();
+        } else {
+          patchUnscopedList(this.warehouses, data);
+        }
+        return;
+      }
+
+      if (model !== 'StorageInvoice') return;
+
+      if (isBulk) {
+        if (this.selectedWarehouses.length) await this.fetchInvoices(true);
+        return;
+      }
+
+      if (action === 'deleted') {
+        const prev = this.invoices.find(i => Number(i.id) === recordId);
+        const res = patchUnscopedList(this.invoices, data);
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && res.changed && prev) {
+          this.showSnackbar(
+            false,
+            this.$t('invoice_deleted_success'),
+            prev._warehouse || prev.warehouse?.name || '',
+            `${this.monthName(prev.month)} ${prev.year}`,
+            ''
+          );
+        }
+        return;
+      }
+
+      let inv = recordData;
+      if ((!inv || inv._ws_details_omitted) && recordId && this.selectedWarehouses.length) {
+        try {
+          const fetched = await fetchSingleRecordCoalesced(`/api/storage-invoices/${recordId}`);
+          if (fetched?.storage_invoice) inv = fetched.storage_invoice;
+        } catch (e) { /* keep wire payload */ }
+      }
+
+      if (!inv || !inv.id) return;
+
+      if (this._matchesCurrentScope(inv)) {
+        const res = patchUnscopedList(this.invoices, {
+          action: action || 'updated',
+          record_id: Number(inv.id),
+          record_data: inv,
+        }, { mapFn: i => this.mapInvoice(i) });
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && res.changed) {
+          this.showSnackbar(
+            false,
+            action === 'created' ? this.$t('invoice_generated_success') : `${this.$t('storage_invoice')} • ${this.$t('updated')}`,
+            inv.warehouse?.name || '',
+            `${this.monthName(inv.month)} ${inv.year}`,
+            `${this.formatNum(inv.total_amount)} MAD`
+          );
+        }
+      } else if (recordId) {
+        const idx = this.invoices.findIndex(i => Number(i.id) === recordId);
+        if (idx !== -1) this.invoices.splice(idx, 1);
+      }
+    },
     mapInvoice(inv) {
       return { ...inv, _period: this.monthName(inv.month) + ' ' + inv.year, _warehouse: inv.warehouse?.name || '-' };
     },
     // Data
-    async fetchWarehouses() { try { const r = await axios.get('/api/warehouses'); this.warehouses = r.data.warehouses || []; } catch (e) { console.error(e); } },
-    async fetchInvoices() {
-      if (!this.selectedWarehouses.length) { this.invoices = []; return; }
+    async fetchWarehouses() {
+      try {
+        const r = await axios.get('/api/warehouses');
+        this.warehouses = r.data.warehouses || [];
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
+      } catch (e) { console.error(e); }
+    },
+    async fetchInvoices(force = false) {
+      if (!this.selectedWarehouses.length) {
+        this.invoices = [];
+        this._loadedFilterKey = '';
+        return;
+      }
+      const filterKey = `${[...this.selectedWarehouses].sort((a, b) => Number(a) - Number(b)).join(',')}@${this.selectedYear}`;
+      if (!force && this._hasLoaded && this._loadedFilterKey === filterKey && !hasMissedWsSince(this._lastWsSeq)) {
+        return;
+      }
       this.loading = true;
-      try { const r = await axios.get('/api/storage-invoices', { params: { warehouse_ids: this.selectedWarehouses.join(','), year: this.selectedYear } }); this.invoices = (r.data.storage_invoices || []).map(i => this.mapInvoice(i)); } catch (e) { console.error(e); }
+      try {
+        const r = await axios.get('/api/storage-invoices', {
+          params: { warehouse_ids: this.selectedWarehouses.join(','), year: this.selectedYear },
+        });
+        this.invoices = (r.data.storage_invoices || []).map(i => this.mapInvoice(i));
+        this._loadedFilterKey = filterKey;
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
+      } catch (e) { console.error(e); }
       this.loading = false;
     },
     async previewInvoice() {
@@ -214,7 +332,22 @@ export default {
         if (this.tvaOverridden) payload.tva_rate = this.effectiveTvaRate;
         const r = await axios.post('/api/storage-invoices/generate', payload);
         const inv = r.data.storage_invoice;
-        this.previewData = null; this.fetchInvoices();
+        this.previewData = null;
+        if (inv && inv.id) {
+          if (this._matchesCurrentScope(inv)) {
+            const mapped = this.mapInvoice(inv);
+            const idx = this.invoices.findIndex(x => Number(x.id) === Number(inv.id));
+            if (idx !== -1) this.invoices.splice(idx, 1, mapped);
+            else this.invoices.unshift(mapped);
+          }
+          mitt.emit('model-changed', {
+            model: 'StorageInvoice',
+            action: 'created',
+            record_id: Number(inv.id),
+            record_data: inv,
+            _local: true,
+          });
+        }
         const tvaRate = Number(inv.tva_rate || 0);
         this.showSnackbar(
           false,
@@ -239,7 +372,21 @@ export default {
     async executeDelete() {
       if (!this.deleteTarget) return;
       this.deleting = true;
-      try { await axios.delete(`/api/storage-invoices/${this.deleteTarget.id}`); this.deleteDialog = false; this.fetchInvoices(); this.showSnackbar(false, this.$t('invoice_deleted_success'), this.deleteTarget._warehouse, `${this.monthName(this.deleteTarget.month)} ${this.deleteTarget.year}`, ''); }
+      const target = { ...this.deleteTarget };
+      const targetId = Number(target.id);
+      try {
+        await axios.delete(`/api/storage-invoices/${targetId}`);
+        this.deleteDialog = false;
+        this.invoices = this.invoices.filter(i => Number(i.id) !== targetId);
+        this.selectedIds = this.selectedIds.filter(id => Number(id) !== targetId);
+        mitt.emit('model-changed', {
+          model: 'StorageInvoice',
+          action: 'deleted',
+          record_id: targetId,
+          _local: true,
+        });
+        this.showSnackbar(false, this.$t('invoice_deleted_success'), target._warehouse, `${this.monthName(target.month)} ${target.year}`, '');
+      }
       catch (e) { this.main.add_snackbar({ show: true, message: this.$t('error_occurred'), color: 'error' }); }
       this.deleting = false; this.deleteTarget = null;
     },

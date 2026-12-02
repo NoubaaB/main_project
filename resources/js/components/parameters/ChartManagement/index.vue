@@ -720,7 +720,9 @@
 </template>
 
 <script>
+import mitt from '@/plugins/mitt';
 import { useCustomChart } from '@/stores/CustomChart';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import ChartForm from './ChartForm.vue';
 import ChartPreview from './ChartPreview.vue';
@@ -734,6 +736,9 @@ export default {
   },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       activeViewTab: 'list', // 'list' | 'studio' | 'templates'
       listDisplayMode: 'gallery', // 'gallery' | 'table'
       searchQuery: '',
@@ -1017,12 +1022,47 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.fetchCharts();
     this.initWebSocket();
+    mitt.on('model-changed', this._onMC);
+  },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchCharts(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
+  beforeUnmount() {
+    mitt.off('model-changed', this._onMC);
   },
   methods: {
-    async fetchCharts() {
+    async fetchCharts(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       await this.store.fetch();
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
+    },
+
+    _onMC(d) {
+      if (!d) return;
+      const { model, action, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model !== 'CustomChart') return;
+      if (isBulk || (action !== 'deleted' && !recordData)) {
+        this.fetchCharts(true);
+        return;
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      if (!isLocal && this._isActive && action) {
+        this.snackbar = {
+          show: true,
+          text: `${this.$t('chart_updated_success') || 'Données synchronisées'}: ${action}`,
+          color: action === 'deleted' ? 'error' : 'info',
+        };
+      }
     },
 
     initWebSocket() {

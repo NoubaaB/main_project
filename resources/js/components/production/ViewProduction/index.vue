@@ -1,85 +1,368 @@
 <template>
   <v-card class="view-prod-card" elevation="0">
-    <div class="vp-hero"><div class="vp-hero-inner">
-      <div class="d-flex align-center ga-4"><div class="vp-hero-icon"><v-icon size="28" color="white">mdi-eye</v-icon></div><div><div class="vp-hero-title d-flex align-center">{{ $t('view_production') }} #{{ production?.id }} <v-chip v-if="production?.production_type" size="x-small" color="white" variant="tonal" class="font-weight-bold ml-2">{{ $t(production.production_type) }}</v-chip></div><div class="text-white text-caption" style="opacity:.7">{{ production ? main.formateDate(production.date) : '' }}</div></div></div>
-      <div class="d-flex ga-2">
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-arrow-left" @click="$router.push({ name: 'production_list' })">{{ $t('back') }}</v-btn>
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-flag-outline" @click="issueDialog = true" v-if="production">{{ $t('record_issues') }}</v-btn>
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-history" @click="auditDialog = true" v-if="production">{{ $t('audit_log') }}</v-btn>
+    <!-- Futuristic Command-Center Hero -->
+    <div class="vp-hero">
+      <div class="vp-hero-glow"></div>
+      <div class="vp-hero-inner">
+        <div class="d-flex align-center ga-4 flex-wrap">
+          <div class="vp-hero-icon">
+            <v-icon size="28" color="white">mdi-factory</v-icon>
+          </div>
+          <div>
+            <div class="d-flex align-center flex-wrap ga-2">
+              <span class="vp-hero-title">{{ $t('view_production') }} #{{ production?.id || $route.params.id }}</span>
+              <v-chip v-if="productionCategoryName" size="x-small" color="white" variant="tonal" class="font-weight-bold">
+                {{ productionCategoryName }}
+              </v-chip>
+              <v-chip v-if="production?.production_type" size="x-small" color="white" variant="outlined" class="font-weight-bold">
+                {{ $t(production.production_type) }}
+              </v-chip>
+              <v-chip
+                v-if="linkedChargeId"
+                size="x-small"
+                color="#42A5F5"
+                variant="elevated"
+                prepend-icon="mdi-receipt-text-outline"
+                class="font-weight-bold text-white cursor-pointer"
+                @click="$router.push({ name: 'view_charge', params: { id: linkedChargeId } })"
+              >
+                {{ $t('charge') }} #{{ linkedChargeId }}
+              </v-chip>
+            </div>
+            <div class="text-white text-caption mt-1 d-flex align-center ga-3 flex-wrap" style="opacity: .82">
+              <span v-if="production"><v-icon size="13" class="mr-1">mdi-calendar</v-icon>{{ main.formateDate(production.date) }}</span>
+              <span v-if="supplierNames.length"><v-icon size="13" class="mr-1">mdi-truck-delivery</v-icon>{{ supplierNames.join(', ') }}</span>
+              <span v-if="clientNames.length"><v-icon size="13" class="mr-1">mdi-account-group</v-icon>{{ clientNames.join(', ') }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hero Toolbar Icon Actions -->
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <v-btn icon variant="tonal" color="white" size="small" @click="$router.push({ name: 'production_list' })">
+            <v-icon size="18">mdi-arrow-left</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('back') }}</v-tooltip>
+          </v-btn>
+
+          <v-btn
+            v-if="production && canEdit"
+            icon
+            variant="tonal"
+            color="white"
+            size="small"
+            @click="$router.push({ name: 'edit_production', params: { id: production.id } })"
+          >
+            <v-icon size="18">mdi-pencil-outline</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('edit') }}</v-tooltip>
+          </v-btn>
+
+          <v-btn
+            v-if="production && canDelete"
+            icon
+            variant="tonal"
+            color="white"
+            size="small"
+            @click="deleteDialog = true"
+          >
+            <v-icon size="18">mdi-delete-outline</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('delete') }}</v-tooltip>
+          </v-btn>
+
+          <v-btn
+            v-if="production?.quality_controls?.length"
+            v-print="vpPrintCfg"
+            icon
+            variant="tonal"
+            color="white"
+            size="small"
+          >
+            <v-icon size="18">mdi-printer</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('qc_print_all') }}</v-tooltip>
+          </v-btn>
+
+          <v-btn v-if="production" icon variant="tonal" color="white" size="small" @click="issueDialog = true">
+            <v-icon size="18">mdi-flag-outline</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('record_issues') }}</v-tooltip>
+          </v-btn>
+
+          <v-btn v-if="production" icon variant="tonal" color="white" size="small" @click="auditDialog = true">
+            <v-icon size="18">mdi-history</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('audit_log') }}</v-tooltip>
+          </v-btn>
+        </div>
       </div>
-    </div></div>
+    </div>
 
-    <!-- Audit Log Dialog -->
+    <!-- Dialogs -->
     <AuditLogDialog v-model="auditDialog" auditable-type="Production" :auditable-id="Number($route.params.id)" module-color="#00897B" />
-
-    <!-- Record Issue Dialog -->
     <RecordIssueDialog v-model="issueDialog" record-type="Production" :record-id="Number($route.params.id)" module-color="#00897B" />
 
-    <v-card-text v-if="loading" class="pa-5">
-      <!-- Main Info Cards Skeleton -->
-      <v-row class="mb-4">
+    <!-- Delete Confirmation Dialog -->
+    <v-dialog v-model="deleteDialog" max-width="440">
+      <v-card class="rounded-xl pa-2">
+        <v-card-title class="d-flex align-center ga-2 text-error font-weight-bold">
+          <v-icon color="error">mdi-alert-circle-outline</v-icon>
+          {{ $t('delete') }} #{{ production?.id }}
+        </v-card-title>
+        <v-card-text class="text-body-2">{{ $t('delete_confirm') }}</v-card-text>
+        <v-card-actions class="justify-end ga-2 px-4 pb-3">
+          <v-btn variant="text" color="red-lighten-1" :disabled="deleting" @click="deleteDialog = false">{{ $t('cancel') }}</v-btn>
+          <v-btn variant="elevated" color="error" :loading="deleting" @click="confirmDelete">{{ $t('confirm') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Zero-CLS Native Vuetify Skeletons -->
+    <v-card-text v-if="loading" class="pa-4 pa-md-6">
+      <v-row dense class="mb-4">
         <v-col cols="12" sm="6" md="3" v-for="k in 4" :key="'vp-skel-' + k">
-          <div class="info-card d-flex flex-column ga-1">
-            <div class="skel-bone skel-circle mb-1" style="width: 24px; height: 24px;"></div>
-            <div class="skel-bone mb-1" style="width: 55%; height: 11px;"></div>
-            <div class="skel-bone" style="width: 80%; height: 18px;"></div>
+          <div class="vp-kpi-card">
+            <v-skeleton-loader type="avatar" width="32" height="32" class="mx-auto mb-2 app-skel-transparent" />
+            <v-skeleton-loader type="text" width="60%" class="mx-auto mb-1 app-skel-transparent" />
+            <v-skeleton-loader type="heading" width="80%" class="mx-auto app-skel-transparent" />
           </div>
         </v-col>
       </v-row>
-      <!-- Badges Row Skeleton -->
-      <div class="d-flex ga-2 mb-4">
-        <div class="skel-bone" style="width: 90px; height: 24px; border-radius: 999px;"></div>
-        <div class="skel-bone" style="width: 120px; height: 24px; border-radius: 999px;"></div>
-        <div class="skel-bone" style="width: 100px; height: 24px; border-radius: 999px;"></div>
+      <div class="vp-glass-panel overflow-hidden mb-4">
+        <table class="w-100">
+          <tbody>
+            <tr v-for="r in 4" :key="'vp-tbl-skel-' + r" class="app-skeleton-table-row">
+              <td class="pa-3"><v-skeleton-loader type="text" class="app-skel-cell" /></td>
+              <td class="pa-3"><v-skeleton-loader type="chip" class="app-skel-cell" /></td>
+              <td class="pa-3"><v-skeleton-loader type="text" class="app-skel-cell" /></td>
+              <td class="pa-3"><v-skeleton-loader type="chip" class="app-skel-cell" /></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-      <!-- Detail Table Skeleton -->
-      <div class="border rounded-lg overflow-hidden">
-        <div class="d-flex align-center justify-space-between pa-3 bg-surface-variant border-b">
-          <div class="skel-bone" style="width: 25%; height: 14px;"></div>
-          <div class="skel-bone" style="width: 20%; height: 14px;"></div>
-          <div class="skel-bone" style="width: 20%; height: 14px;"></div>
-          <div class="skel-bone" style="width: 15%; height: 14px;"></div>
-        </div>
-        <div v-for="r in 4" :key="'vp-tbl-skel-' + r" class="d-flex align-center justify-space-between pa-3 border-b">
-          <div class="skel-bone" style="width: 30%; height: 13px;"></div>
-          <div class="skel-bone" style="width: 18%; height: 13px;"></div>
-          <div class="skel-bone" style="width: 18%; height: 13px;"></div>
-          <div class="skel-bone" style="width: 12%; height: 13px;"></div>
-        </div>
-      </div>
-    </v-card-text>
-    <v-card-text v-else-if="production" class="pa-5">
-      <v-row>
-        <v-col cols="12" sm="6" md="3"><div class="info-card"><v-icon size="20" color="#00897B" class="mb-1">mdi-tag-outline</v-icon><div class="info-label">{{ $t('production_category') }}</div><div class="info-value">{{ production.production_category?.[`name_${lang}`] || production.production_category?.name || `#${production.production_category_id}` }}</div></div></v-col>
-        <v-col cols="12" sm="6" md="3"><div class="info-card"><v-icon size="20" color="#00897B" class="mb-1">mdi-calendar</v-icon><div class="info-label">{{ $t('date') }}</div><div class="info-value">{{ main.formateDate(production.date) }}</div></div></v-col>
-        <v-col cols="12" sm="6" md="3"><div class="info-card"><v-icon size="20" color="#00897B" class="mb-1">mdi-weight-kilogram</v-icon><div class="info-label">{{ $t('total_weight') }}</div><div class="info-value">{{ main.formatDisplayNumber(production.total_weight) }} Kg</div></div></v-col>
-        <v-col cols="12" sm="6" md="3"><div class="info-card"><v-icon size="20" color="success" class="mb-1">mdi-cash</v-icon><div class="info-label">{{ $t('total_price') }}</div><div class="info-value">{{ main.formatDisplayNumber(production.total_price) }} {{ main.currency }}</div></div></v-col>
+      <v-row dense>
+        <v-col cols="12" sm="6" lg="3" v-for="a in 4" :key="'vp-an-skel-' + a">
+          <div class="vp-stat-panel">
+            <v-skeleton-loader type="heading" width="55%" class="mb-3 app-skel-transparent" />
+            <v-skeleton-loader type="image" height="200" class="rounded-xl app-skel-transparent" />
+          </div>
+        </v-col>
       </v-row>
-      <div v-if="production.suppliers?.length" class="mt-4"><div class="text-subtitle-2 font-weight-bold mb-2"><v-icon size="18" color="orange" class="mr-2">mdi-truck-delivery</v-icon>{{ $t('suppliers') }}</div><div class="d-flex flex-wrap ga-2"><v-chip v-for="s in production.suppliers" :key="s.id" color="orange" variant="tonal">{{ s.name }}</v-chip></div></div>
-      <div v-if="production.production_tracking_number?.length" class="mt-4"><div class="text-subtitle-2 font-weight-bold mb-2"><v-icon size="18" color="#00897B" class="mr-2">mdi-factory</v-icon>{{ $t('production_tracking_numbers') }}</div><div class="d-flex flex-wrap ga-2"><v-chip v-for="tn in production.production_tracking_number" :key="tn" color="#00897B" variant="tonal">{{ tn }}</v-chip></div></div>
-      <div class="mt-5"><div class="text-subtitle-1 font-weight-bold mb-3"><v-icon size="20" color="#00897B" class="mr-2">mdi-table</v-icon>{{ $t('details') }}</div>
-        <v-data-table :headers="detailHeaders" :items="production.detail_productions || []" density="comfortable" class="rounded-lg" hover>
-          <template v-slot:[`item.article`]="{ item }"><span v-if="item.article_description">{{ item.article_description }}</span><span v-else-if="item.stockable_type">{{ main.getStockableName(item.stockable_id, item.stockable_type) }}</span><span v-else class="text-grey">-</span></template>
+    </v-card-text>
+
+    <!-- Loaded Content -->
+    <v-card-text v-else-if="production" class="pa-4 pa-md-6">
+      <!-- KPI Telemetry Cards -->
+      <v-row dense>
+        <v-col cols="12" sm="6" md="3">
+          <div class="vp-kpi-card">
+            <div class="vp-kpi-icon" style="background: rgba(0, 137, 123, 0.12);">
+              <v-icon size="20" color="#00897B">mdi-tag-outline</v-icon>
+            </div>
+            <div class="info-label">{{ $t('production_category') }}</div>
+            <div class="info-value">{{ productionCategoryName || `#${production.production_category_id}` }}</div>
+          </div>
+        </v-col>
+        <v-col cols="12" sm="6" md="3">
+          <div class="vp-kpi-card">
+            <div class="vp-kpi-icon" style="background: rgba(0, 137, 123, 0.12);">
+              <v-icon size="20" color="#00897B">mdi-weight-kilogram</v-icon>
+            </div>
+            <div class="info-label">{{ $t('total_weight') }}</div>
+            <div class="info-value">{{ main.formatDisplayNumber(production.total_weight) }} Kg</div>
+          </div>
+        </v-col>
+        <v-col cols="12" sm="6" md="3">
+          <div class="vp-kpi-card">
+            <div class="vp-kpi-icon" style="background: rgba(76, 175, 80, 0.12);">
+              <v-icon size="20" color="success">mdi-cash</v-icon>
+            </div>
+            <div class="info-label">{{ $t('total_price') }}</div>
+            <div class="info-value text-success">{{ main.formatDisplayNumber(production.total_price) }} {{ main.currency }}</div>
+          </div>
+        </v-col>
+        <v-col cols="12" sm="6" md="3">
+          <div class="vp-kpi-card">
+            <div class="vp-kpi-icon" style="background: rgba(0, 137, 123, 0.12);">
+              <v-icon size="20" color="#00897B">mdi-calculator-variant-outline</v-icon>
+            </div>
+            <div class="info-label">{{ $t('avg_price_per_kg') }}</div>
+            <div class="info-value">{{ main.formatDisplayNumber(avgUnitPrice) }} {{ main.currency }}/Kg</div>
+          </div>
+        </v-col>
+      </v-row>
+
+      <!-- Logistics Context & Tracking Numbers -->
+      <v-row dense class="mt-4">
+        <v-col cols="12" md="6">
+          <div class="vp-glass-panel pa-4 h-100">
+            <div class="vp-panel-title">
+              <v-icon size="18" color="#00897B" class="mr-2">mdi-compass-outline</v-icon>
+              {{ $t('operations_logistics') }}
+            </div>
+            <v-row dense class="mt-2">
+              <v-col cols="6" sm="4" v-if="supplierNames.length">
+                <div class="info-label">{{ $t('suppliers') }}</div>
+                <div class="text-body-2 font-weight-bold mt-1">{{ supplierNames.join(', ') }}</div>
+              </v-col>
+              <v-col cols="6" sm="4" v-if="clientNames.length">
+                <div class="info-label">{{ $t('clients') }}</div>
+                <div class="text-body-2 font-weight-bold mt-1">{{ clientNames.join(', ') }}</div>
+              </v-col>
+              <v-col cols="6" sm="4" v-if="production.fishery">
+                <div class="info-label">{{ $t('fishery') }}</div>
+                <div class="text-body-2 font-weight-bold mt-1">{{ production.fishery.name }}</div>
+              </v-col>
+              <v-col cols="6" sm="4" v-if="production.ship">
+                <div class="info-label">{{ $t('ship') }}</div>
+                <div class="text-body-2 font-weight-bold mt-1">{{ production.ship.name }}</div>
+              </v-col>
+              <v-col cols="6" sm="4" v-if="production.origin">
+                <div class="info-label">{{ $t('origin') }}</div>
+                <div class="text-body-2 font-weight-bold mt-1">{{ production.origin.name }}</div>
+              </v-col>
+              <v-col cols="12" v-if="production.description || production.notes">
+                <div class="info-label">{{ $t('notes') }}</div>
+                <div class="text-body-2 mt-1 text-medium-emphasis">{{ production.description || production.notes }}</div>
+              </v-col>
+            </v-row>
+          </div>
+        </v-col>
+
+        <v-col cols="12" md="6">
+          <div class="vp-glass-panel pa-4 h-100">
+            <div class="vp-panel-title">
+              <v-icon size="18" color="#00897B" class="mr-2">mdi-barcode-scan</v-icon>
+              {{ $t('production_tracking_numbers') }}
+            </div>
+            <div v-if="production.production_tracking_number?.length" class="d-flex flex-wrap ga-2 mt-2">
+              <v-chip
+                v-for="tn in production.production_tracking_number"
+                :key="'ptn-' + tn"
+                color="#00897B"
+                variant="tonal"
+                size="small"
+                append-icon="mdi-content-copy"
+                class="cursor-pointer font-weight-bold"
+                @click="copyTracking(tn)"
+              >
+                {{ tn }}
+              </v-chip>
+            </div>
+            <div v-else class="text-caption text-medium-emphasis mt-2">—</div>
+
+            <template v-if="production.reception_tracking_number?.length">
+              <div class="vp-panel-title mt-4">
+                <v-icon size="18" color="#42A5F5" class="mr-2">mdi-barcode</v-icon>
+                {{ $t('reception_tracking_number') }}
+              </div>
+              <div class="d-flex flex-wrap ga-2 mt-2">
+                <v-chip
+                  v-for="rtn in production.reception_tracking_number"
+                  :key="'rtn-' + rtn"
+                  color="#42A5F5"
+                  variant="tonal"
+                  size="small"
+                  append-icon="mdi-content-copy"
+                  class="cursor-pointer font-weight-bold"
+                  @click="copyTracking(rtn)"
+                >
+                  {{ rtn }}
+                </v-chip>
+              </div>
+            </template>
+          </div>
+        </v-col>
+      </v-row>
+
+      <!-- Warehouse Flow Summary -->
+      <div v-if="warehouseFlow.warehouses.length || warehouseFlow.stockIn > 0 || warehouseFlow.stockOut > 0" class="vp-glass-panel pa-4 mt-4">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+          <div class="vp-panel-title mb-0">
+            <v-icon size="18" color="#a21ee5" class="mr-2">mdi-warehouse</v-icon>
+            {{ $t('warehouses') }}
+          </div>
+          <div class="d-flex align-center flex-wrap ga-2">
+            <v-chip v-for="w in warehouseFlow.warehouses" :key="w" size="small" color="#a21ee5" variant="tonal" prepend-icon="mdi-warehouse">
+              {{ w }}
+            </v-chip>
+            <v-chip v-if="warehouseFlow.stockIn > 0" size="small" color="success" variant="tonal" prepend-icon="mdi-arrow-down-bold-circle-outline">
+              {{ $t('stock_in') }}: {{ main.formatDisplayNumber(warehouseFlow.stockIn) }} Kg
+            </v-chip>
+            <v-chip v-if="warehouseFlow.stockOut > 0" size="small" color="warning" variant="tonal" prepend-icon="mdi-arrow-up-bold-circle-outline">
+              {{ $t('stock_out') }}: {{ main.formatDisplayNumber(warehouseFlow.stockOut) }} Kg
+            </v-chip>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail Breakdown Table -->
+      <div class="mt-5">
+        <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center">
+          <v-icon size="20" color="#00897B" class="mr-2">mdi-table</v-icon>
+          {{ $t('details') }}
+          <v-chip size="x-small" color="#00897B" variant="tonal" class="ml-2 font-weight-bold">
+            {{ (production.detail_productions || []).length }}
+          </v-chip>
+        </div>
+        <v-data-table
+          :headers="detailHeaders"
+          :items="production.detail_productions || []"
+          density="comfortable"
+          class="rounded-xl border"
+          hover
+        >
+          <template v-slot:[`item.article`]="{ item }">
+            <span v-if="item.article_description" class="font-weight-medium">{{ item.article_description }}</span>
+            <span v-else-if="item.stockable?.name" class="font-weight-medium">{{ item.stockable.name }}</span>
+            <span v-else-if="item.stockable_type" class="font-weight-medium">{{ main.getStockableName(item.stockable_id, item.stockable_type) }}</span>
+            <span v-else class="text-medium-emphasis">-</span>
+          </template>
           <template v-slot:[`item.package_type`]="{ item }">
-            <span v-if="item.package_type">{{ item.package_type.name_fr || item.package_type.name_en || `#${item.package_type_id}` }}</span>
+            <v-chip v-if="item.package_type" size="x-small" color="#546E7A" variant="tonal">
+              {{ item.package_type.name_fr || item.package_type.name_en || `#${item.package_type_id}` }}
+            </v-chip>
             <span v-else-if="item.package_type_id">#{{ item.package_type_id }}</span>
-            <span v-else class="text-grey">-</span>
+            <span v-else class="text-medium-emphasis">-</span>
           </template>
           <template v-slot:[`item.nbr_box`]="{ item }">
-            <v-chip v-if="item.nbr_box != null" size="x-small" color="teal" variant="tonal" class="font-weight-bold">{{ item.nbr_box }} {{ $t('boxes') }}</v-chip>
-            <span v-else class="text-grey">-</span>
+            <v-chip v-if="item.nbr_box != null" size="x-small" color="#546E7A" variant="tonal" class="font-weight-bold">
+              {{ item.nbr_box }} {{ $t('boxes') }}
+            </v-chip>
+            <span v-else class="text-medium-emphasis">-</span>
           </template>
-          <template v-slot:[`item.weight`]="{ item }">{{ item.weight ? main.formatDisplayNumber(item.weight) + ' Kg' : '-' }}</template>
-          <template v-slot:[`item.total_price`]="{ item }">{{ item.total_price ? main.formatDisplayNumber(item.total_price) + ' ' + main.currency : '-' }}</template>
+          <template v-slot:[`item.weight`]="{ item }">
+            <span class="font-weight-bold">{{ item.weight ? main.formatDisplayNumber(item.weight) + ' Kg' : '-' }}</span>
+          </template>
+          <template v-slot:[`item.unit_price`]="{ item }">
+            <span>{{ item.unit_price ? main.formatDisplayNumber(item.unit_price) : '-' }}</span>
+          </template>
+          <template v-slot:[`item.total_price`]="{ item }">
+            <span class="font-weight-bold text-success">{{ item.total_price ? main.formatDisplayNumber(item.total_price) + ' ' + main.currency : '-' }}</span>
+          </template>
           <template v-slot:[`item.secondary_packaging_cost`]="{ item }">
-            <span v-if="item.secondary_packaging_cost > 0" class="font-weight-bold text-blue-grey">{{ main.formatDisplayNumber(item.secondary_packaging_cost) }} {{ main.currency }}</span>
-            <span v-else class="text-grey">-</span>
+            <span v-if="item.secondary_packaging_cost > 0" class="font-weight-bold" style="color: #546E7A">
+              {{ main.formatDisplayNumber(item.secondary_packaging_cost) }} {{ main.currency }}
+            </span>
+            <span v-else class="text-medium-emphasis">-</span>
           </template>
-          <template v-slot:[`item.warehouse`]="{ item }">{{ item.warehouse ? item.warehouse.name : '-' }}</template>
+          <template v-slot:[`item.truck`]="{ item }">
+            <v-chip v-if="item.truck" size="x-small" color="#00897B" variant="tonal">
+              {{ item.truck.registration_plate || item.truck.name }}
+            </v-chip>
+            <span v-else class="text-medium-emphasis">-</span>
+          </template>
+          <template v-slot:[`item.warehouse`]="{ item }">
+            <v-chip v-if="item.warehouse" size="x-small" color="#a21ee5" variant="tonal">
+              {{ item.warehouse.name }}
+            </v-chip>
+            <span v-else class="text-medium-emphasis">-</span>
+          </template>
+          <template v-slot:[`item.warehouse_operation`]="{ item }">
+            <v-chip v-if="item.warehouse_operation" :color="item.warehouse_operation === 'stock_in' ? 'success' : 'warning'" size="x-small" variant="tonal">
+              {{ $t(item.warehouse_operation) }}
+            </v-chip>
+            <span v-else class="text-medium-emphasis">-</span>
+          </template>
         </v-data-table>
       </div>
 
-      <!-- Analytics & Statistics -->
+      <!-- Analytics & Statistics (Preserved Intelligence) -->
       <div class="mt-5">
         <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center">
           <v-icon size="20" color="#00897B" class="mr-2">mdi-chart-box-outline</v-icon>{{ $t('analytics') }} & {{ $t('statistics') }}
@@ -92,13 +375,13 @@
               <div v-for="(grp, gi) in detailCategoryStats" :key="gi" class="vp-stat-item mb-2">
                 <div class="d-flex align-center justify-space-between mb-1">
                   <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">{{ grp.name }} ({{ grp.count }})</v-chip>
-                  <v-chip size="x-small" color="#00897B" variant="elevated" class="font-weight-bold">{{ vpTotalWeight > 0 ? Math.round(grp.weight / vpTotalWeight * 1000) / 10 : 0 }}%</v-chip>
+                  <v-chip size="x-small" color="#00897B" variant="elevated" class="font-weight-bold text-white">{{ vpTotalWeight > 0 ? Math.round(grp.weight / vpTotalWeight * 1000) / 10 : 0 }}%</v-chip>
                 </div>
                 <v-progress-linear :model-value="vpTotalWeight > 0 ? (grp.weight / vpTotalWeight * 100) : 0" color="#00897B" bg-color="#B2DFDB" height="5" rounded class="mb-1"></v-progress-linear>
                 <div class="d-flex flex-column ga-1 text-caption">
                   <div class="d-flex align-center ga-1"><v-icon size="12" color="#00897B">mdi-weight-kilogram</v-icon><span class="text-medium-emphasis">{{ $t('weight') }}:</span><b style="color:#00897B">{{ main.formatDisplayNumber(grp.weight) }} Kg</b></div>
-                  <div class="d-flex align-center ga-1"><v-icon size="12" color="deep-orange">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total_price') }}:</span><b class="text-deep-orange">{{ main.formatDisplayNumber(grp.price) }} {{ main.currency }}</b></div>
-                  <div v-if="grp.weight > 0" class="d-flex align-center ga-1"><v-icon size="12" color="blue">mdi-calculator</v-icon><span class="text-medium-emphasis">{{ $t('unit_price') }}:</span><b class="text-blue">{{ main.formatDisplayNumber(grp.price / grp.weight) }} {{ main.currency }}/Kg</b></div>
+                  <div class="d-flex align-center ga-1"><v-icon size="12" color="#E65100">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total_price') }}:</span><b style="color:#E65100">{{ main.formatDisplayNumber(grp.price) }} {{ main.currency }}</b></div>
+                  <div v-if="grp.weight > 0" class="d-flex align-center ga-1"><v-icon size="12" color="#42A5F5">mdi-calculator</v-icon><span class="text-medium-emphasis">{{ $t('unit_price') }}:</span><b style="color:#42A5F5">{{ main.formatDisplayNumber(grp.price / grp.weight) }} {{ main.currency }}/Kg</b></div>
                 </div>
               </div>
               <div v-if="!detailCategoryStats.length" class="text-center text-caption text-medium-emphasis pa-4">—</div>
@@ -109,7 +392,6 @@
           <v-col cols="12" sm="6" lg="3">
             <div class="vp-stat-panel" style="height:100%">
               <div class="vp-stat-panel-header"><v-icon size="16" color="#00897B" class="mr-1">mdi-scale-balance</v-icon>{{ $t('production_balance') }}</div>
-              <!-- Fresh Reception from Charge -->
               <div class="vp-stat-item mb-2">
                 <div class="d-flex align-center ga-2 mb-1">
                   <v-icon size="16" color="#42A5F5">mdi-fishbowl-outline</v-icon>
@@ -119,7 +401,6 @@
                 </div>
                 <v-progress-linear :model-value="vpFreshReception > 0 ? 100 : 0" color="#42A5F5" bg-color="#BBDEFB" height="4" rounded></v-progress-linear>
               </div>
-              <!-- Frozen Production -->
               <div class="vp-stat-item mb-2">
                 <div class="d-flex align-center ga-2 mb-1">
                   <v-icon size="16" color="#AB47BC">mdi-snowflake</v-icon>
@@ -129,7 +410,6 @@
                 </div>
                 <v-progress-linear :model-value="vpFreshReception > 0 ? (vpFrozenProduction / vpFreshReception * 100) : 0" color="#AB47BC" bg-color="#E1BEE7" height="4" rounded></v-progress-linear>
               </div>
-              <!-- Guano Production -->
               <div class="vp-stat-item mb-2">
                 <div class="d-flex align-center ga-2 mb-1">
                   <v-icon size="16" color="#8D6E63">mdi-leaf</v-icon>
@@ -140,7 +420,6 @@
                 <v-progress-linear :model-value="vpFreshReception > 0 ? (vpGuanoProduction / vpFreshReception * 100) : 0" color="#8D6E63" bg-color="#D7CCC8" height="4" rounded></v-progress-linear>
               </div>
               <v-divider class="my-2"></v-divider>
-              <!-- Equilibrium -->
               <div class="vp-stat-item" :style="{borderColor: vpEquilibrium >= 0 ? 'rgba(76,175,80,.3)' : 'rgba(239,83,80,.3)', background: vpEquilibrium >= 0 ? 'rgba(76,175,80,.05)' : 'rgba(239,83,80,.05)'}">
                 <div class="d-flex align-center ga-2">
                   <v-icon size="18" :color="vpEquilibrium >= 0 ? '#4CAF50' : '#EF5350'">{{ vpEquilibrium >= 0 ? 'mdi-arrow-up-bold-circle' : 'mdi-arrow-down-bold-circle' }}</v-icon>
@@ -151,13 +430,11 @@
                 </div>
               </div>
               <v-divider class="my-2"></v-divider>
-              <!-- Yield -->
               <div v-if="vpFreshReception > 0" class="d-flex flex-column ga-1">
                 <div class="d-flex align-center ga-1"><v-icon size="14" color="#FF9800">mdi-percent</v-icon><span class="text-caption font-weight-bold">{{ $t('yield') }} ({{ $t('frozen_production') }}):</span><b style="color:#FF9800" class="text-caption">{{ Math.round(vpFrozenProduction / vpFreshReception * 1000) / 10 }}%</b></div>
                 <div class="d-flex align-center ga-1"><v-icon size="14" color="#795548">mdi-percent</v-icon><span class="text-caption font-weight-bold">{{ $t('yield') }} ({{ $t('guano_production') }}):</span><b style="color:#795548" class="text-caption">{{ Math.round(vpGuanoProduction / vpFreshReception * 1000) / 10 }}%</b></div>
                 <div class="d-flex align-center ga-1"><v-icon size="14" color="#00897B">mdi-percent</v-icon><span class="text-caption font-weight-bold">{{ $t('yield') }} ({{ $t('total') }}):</span><b style="color:#00897B" class="text-caption">{{ Math.round((vpFrozenProduction + vpGuanoProduction) / vpFreshReception * 1000) / 10 }}%</b></div>
               </div>
-              <!-- Fish Process Type Breakdown -->
               <template v-if="vpProcessTypeStats.length">
                 <v-divider class="my-2"></v-divider>
                 <div class="vp-stat-panel-header" style="margin-bottom:6px"><v-icon size="14" color="#FF9800" class="mr-1">mdi-cog-outline</v-icon>{{ $t('fish_process_type') }}</div>
@@ -170,7 +447,7 @@
                   </div>
                   <v-progress-linear :model-value="vpTotalWeight > 0 ? (pt.productionWeight / vpTotalWeight * 100) : 0" :color="pt.color" bg-color="#E0E0E0" height="4" rounded class="mb-1"></v-progress-linear>
                   <div class="d-flex align-center ga-2 text-caption">
-                    <span class="text-medium-emphasis">{{ $t('charge') }}: <b :style="{color: '#42A5F5'}">{{ main.formatDisplayNumber(pt.chargeWeight) }} Kg</b></span>
+                    <span class="text-medium-emphasis">{{ $t('charge') }}: <b style="color:#42A5F5">{{ main.formatDisplayNumber(pt.chargeWeight) }} Kg</b></span>
                     <v-spacer></v-spacer>
                     <span class="text-medium-emphasis">{{ $t('yield') }}: <b :style="{color: pt.color}">{{ pt.chargeWeight > 0 ? Math.round(pt.productionWeight / pt.chargeWeight * 1000) / 10 : 0 }}%</b></span>
                   </div>
@@ -187,7 +464,7 @@
                   <v-icon size="16" color="#546E7A" class="mr-1">mdi-layers-outline</v-icon>
                   <span>{{ $t('secondary_packaging_config') }}</span>
                 </div>
-                <v-chip size="x-small" color="#546E7A" variant="elevated" class="font-weight-bold ml-1">
+                <v-chip size="x-small" color="#546E7A" variant="elevated" class="font-weight-bold text-white ml-1">
                   {{ main.formatDisplayNumber(secondaryPackagingStats.total_cost) }} {{ main.currency }}
                 </v-chip>
               </div>
@@ -200,12 +477,12 @@
                 >
                   <span class="text-caption font-weight-medium">
                     {{ comp.label }}
-                    <span v-if="comp.unit" class="text-grey text-caption font-weight-bold" style="opacity: 0.8">({{ comp.unit }})</span>
+                    <span v-if="comp.unit" class="text-medium-emphasis text-caption font-weight-bold" style="opacity: 0.8">({{ comp.unit }})</span>
                   </span>
                   <div class="d-flex align-center ga-2 text-caption">
                     <span v-if="comp.qte > 0" class="text-medium-emphasis"><b>{{ main.formatDisplayNumber(comp.qte) }}</b> {{ comp.unit || '' }}</span>
-                    <span v-else class="text-grey">-</span>
-                    <b class="text-blue-grey-darken-3">{{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}</b>
+                    <span v-else class="text-medium-emphasis">-</span>
+                    <b style="color:#546E7A">{{ main.formatDisplayNumber(comp.total_cost) }} {{ main.currency }}</b>
                   </div>
                 </div>
               </div>
@@ -225,21 +502,21 @@
 
       <!-- Quality Control -->
       <div v-if="production.production_category && production.production_category.enable_quality_control" class="mt-5">
-        <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center">
-          <v-icon size="20" color="#00838F" class="mr-2">mdi-clipboard-check-outline</v-icon>{{ $t('quality_control') }}
-          <v-chip v-if="production.quality_controls && production.quality_controls.length" size="small" color="#00838F" variant="tonal" class="ml-2">{{ production.quality_controls.length }}</v-chip>
+        <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center flex-wrap ga-2">
+          <v-icon size="20" color="#00838F" class="mr-1">mdi-clipboard-check-outline</v-icon>{{ $t('quality_control') }}
+          <v-chip v-if="production.quality_controls && production.quality_controls.length" size="small" color="#00838F" variant="tonal" class="ml-1">{{ production.quality_controls.length }}</v-chip>
           <v-spacer></v-spacer>
-          <v-btn v-if="production.quality_controls && production.quality_controls.length" v-print="vpPrintCfg" size="small" variant="tonal" color="#00838F" rounded prepend-icon="mdi-printer" class="mr-2">{{ $t('qc_print_all') }}</v-btn>
+          <v-btn v-if="production.quality_controls && production.quality_controls.length" v-print="vpPrintCfg" size="small" variant="tonal" color="#00838F" rounded prepend-icon="mdi-printer">{{ $t('qc_print_all') }}</v-btn>
           <v-btn size="small" variant="tonal" color="#00838F" rounded prepend-icon="mdi-plus" @click="qcDialogOpen = true">{{ $t('add_quality_control') }}</v-btn>
         </div>
 
         <div v-if="production.quality_controls && production.quality_controls.length">
           <div v-for="qc in production.quality_controls" :key="qc.id" class="qc-summary-card mb-3" style="cursor:pointer" @click="openEditQc(qc.id)">
-            <div class="d-flex align-center mb-2">
-              <v-icon size="20" color="#00838F" class="mr-2">mdi-fish</v-icon>
+            <div class="d-flex align-center mb-2 flex-wrap ga-2">
+              <v-icon size="20" color="#00838F">mdi-fish</v-icon>
               <span class="text-subtitle-2 font-weight-bold">{{ qc.species || '-' }}</span>
               <v-spacer></v-spacer>
-              <v-chip v-if="qc.overall_grade" :color="gradeColors[qc.overall_grade]" variant="flat" size="small" class="mr-2"><v-icon size="14" class="mr-1">{{ gradeIcons[qc.overall_grade] }}</v-icon>{{ $t('qc_grade_'+qc.overall_grade) }}</v-chip>
+              <v-chip v-if="qc.overall_grade" :color="gradeColors[qc.overall_grade]" variant="flat" size="small"><v-icon size="14" class="mr-1">{{ gradeIcons[qc.overall_grade] }}</v-icon>{{ $t('qc_grade_'+qc.overall_grade) }}</v-chip>
               <v-chip v-if="qc.decision" :color="decisionColors[qc.decision]" variant="tonal" size="small">{{ $t('qc_decision_'+qc.decision) }}</v-chip>
             </div>
             <v-row dense>
@@ -249,7 +526,7 @@
                 <div class="info-card" style="padding:6px">
                   <div class="info-label" style="font-size:9px">{{ $t('qc_'+c) }}</div>
                   <v-chip v-if="qc[c]" :color="gradeColors[qc[c]]" variant="tonal" size="x-small" class="mt-1">{{ $t('qc_grade_'+qc[c]) }}</v-chip>
-                  <span v-else class="text-grey text-caption">—</span>
+                  <span v-else class="text-medium-emphasis text-caption">—</span>
                 </div>
               </v-col>
             </v-row>
@@ -261,14 +538,62 @@
           </div>
         </div>
 
-        <div v-else class="text-center pa-6" style="border:1px dashed rgba(0,131,143,.2);border-radius:12px;background:rgba(0,131,143,.02)">
+        <div v-else class="text-center pa-6" style="border:1px dashed rgba(0,131,143,.25);border-radius:14px;background:rgba(0,131,143,.03)">
           <v-icon size="40" color="grey-lighten-1">mdi-clipboard-text-off-outline</v-icon>
           <div class="text-body-2 text-medium-emphasis mt-2">{{ $t('qc_no_record') }}</div>
         </div>
       </div>
     </v-card-text>
+
+    <!-- Not Found State -->
+    <v-card-text v-else class="pa-10 text-center">
+      <v-icon size="60" color="grey-lighten-1" class="mb-3">mdi-file-search-outline</v-icon>
+      <p class="text-body-1 text-medium-emphasis">{{ $t('record_not_found') }}</p>
+      <v-btn variant="tonal" color="#00897B" class="mt-3" prepend-icon="mdi-arrow-left" @click="$router.push({ name: 'production_list' })">
+        {{ $t('back') }}
+      </v-btn>
+    </v-card-text>
+
+    <!-- Summary Snackbar -->
+    <v-snackbar
+      v-model="summarySnackbar.show"
+      :timeout="8000"
+      location="top right"
+      color="surface"
+      rounded="lg"
+      elevation="12"
+      min-width="340"
+      max-width="430"
+      @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+    >
+      <v-progress-linear :model-value="snackbarProgress" color="#00897B" height="3" class="mb-2" rounded />
+      <div class="d-flex align-center mb-2">
+        <v-icon :color="summarySnackbar.isError ? 'error' : 'success'" class="mr-2">
+          {{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}
+        </v-icon>
+        <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
+      </div>
+      <v-divider class="mb-2" />
+      <div class="d-flex flex-column ga-1 text-body-2">
+        <div v-if="summarySnackbar.subtitle" class="text-medium-emphasis">{{ summarySnackbar.subtitle }}</div>
+        <div v-if="summarySnackbar.weight">
+          <v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon>
+          <span class="text-medium-emphasis">{{ $t('total_weight') }}:</span>
+          <strong> {{ summarySnackbar.weight }} Kg</strong>
+        </div>
+        <div v-if="summarySnackbar.totalPrice">
+          <v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon>
+          <span class="text-medium-emphasis">{{ $t('total_price') }}:</span>
+          <strong class="text-success"> {{ summarySnackbar.totalPrice }} {{ main.currency }}</strong>
+        </div>
+      </div>
+      <template #actions>
+        <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false" />
+      </template>
+    </v-snackbar>
   </v-card>
-  <QualityControlDialog v-model="qcDialogOpen" :production="production" @saved="fetchProduction" @deleted="fetchProduction" />
+
+  <QualityControlDialog v-model="qcDialogOpen" :production="production" @saved="fetchProduction(true)" @deleted="fetchProduction(true)" />
 
   <!-- Hidden print area - prints ALL QC records -->
   <div style="display:none"><div id="vp-qc-print" v-if="production && production.quality_controls && production.quality_controls.length">
@@ -312,8 +637,11 @@
 <script>
 import axios from 'axios';
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
 import { useCompanySettings } from '@/stores/CompanySettings';
 import { useFishProcessType } from '@/stores/FishProcessType';
+import mitt from '@/plugins/mitt.js';
+import { fetchSingleRecordCoalesced, extractWsPayload } from '@/utils/wsTablePatch.js';
 import QualityControlDialog from '../QualityControl/QualityControlDialog.vue';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
 import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
@@ -324,10 +652,34 @@ export default {
   name: 'ViewProduction',
   components: { QualityControlDialog, AuditLogDialog, RecordIssueDialog },
   directives: { print },
-  data() { return { production: null, loading: true, qcDialogOpen: false, auditDialog: false, issueDialog: false, vpPrintCfg: { id: 'vp-qc-print', popTitle: 'Quality Control Report' } }; },
+  data() {
+    return {
+      production: null,
+      loading: true,
+      qcDialogOpen: false,
+      auditDialog: false,
+      issueDialog: false,
+      deleteDialog: false,
+      deleting: false,
+      snackbarTimer: null,
+      snackbarProgress: 100,
+      summarySnackbar: {
+        show: false,
+        isError: false,
+        title: '',
+        subtitle: '',
+        weight: '',
+        totalPrice: '',
+      },
+      vpPrintCfg: { id: 'vp-qc-print', popTitle: 'Quality Control Report' },
+    };
+  },
   computed: {
     main() { return useMain(); },
+    auth() { return useAuth(); },
     lang() { return this.main.lang?.code || 'en'; },
+    canEdit() { return this.auth.hasPermission('production.edit'); },
+    canDelete() { return this.auth.hasPermission('production.delete'); },
     gradeColors() { return GRADE_COLORS; },
     gradeIcons() { return GRADE_ICONS; },
     decisionColors() { return DECISION_COLORS; },
@@ -335,6 +687,45 @@ export default {
     criteriaKeys() { return ['skin_grade','eye_grade','gills_grade','abdomen_grade','backbone_grade','organs_grade','texture_grade','odor_grade']; },
     vpCriteria() { return CRITERIA; },
     vpGrades() { return GRADES; },
+    productionCategoryName() {
+      const cat = this.production?.production_category;
+      return cat ? (cat[`name_${this.lang}`] || cat.name || '') : '';
+    },
+    linkedChargeId() {
+      return this.production?.charge?.id || this.production?.charge_id || null;
+    },
+    supplierNames() {
+      if (Array.isArray(this.production?.suppliers) && this.production.suppliers.length) {
+        return this.production.suppliers.map(s => s.name).filter(Boolean);
+      }
+      if (this.production?.supplier?.name) return [this.production.supplier.name];
+      return [];
+    },
+    clientNames() {
+      if (Array.isArray(this.production?.clients) && this.production.clients.length) {
+        return this.production.clients.map(c => c.name).filter(Boolean);
+      }
+      if (this.production?.client?.name) return [this.production.client.name];
+      return [];
+    },
+    avgUnitPrice() {
+      const w = Number(this.production?.total_weight || 0);
+      const p = Number(this.production?.total_price || 0);
+      return w > 0 ? p / w : 0;
+    },
+    warehouseFlow() {
+      const details = this.production?.detail_productions || [];
+      const wSet = new Set();
+      let stockIn = 0;
+      let stockOut = 0;
+      details.forEach(d => {
+        if (d.warehouse?.name) wSet.add(d.warehouse.name);
+        const w = Number(d.weight || 0);
+        if (d.warehouse_operation === 'stock_in') stockIn += w;
+        else if (d.warehouse_operation === 'stock_out') stockOut += w;
+      });
+      return { warehouses: Array.from(wSet), stockIn, stockOut };
+    },
     logoUrl() {
       const cs = useCompanySettings();
       if (cs.settings.logo_invoice_url) return cs.settings.logo_invoice_url;
@@ -346,24 +737,30 @@ export default {
       const date = this.production.date ? new Date(this.production.date).toLocaleDateString() : '';
       return `${cat} — ${date}`;
     },
-    vpSpeciesDisplay() {
-      const sp = this.production?.quality_control?.species;
-      return Array.isArray(sp) && sp.length ? sp.join(', ') : '-';
-    },
     detailHeaders() {
+      const details = this.production?.detail_productions || [];
       const h = [
-        { title: this.$t('type_article'), key: 'article', align: 'center', sortable: false },
+        { title: this.$t('type_article'), key: 'article', align: 'start', sortable: false },
       ];
-      if (this.production?.detail_productions?.some(d => d.package_type_id || d.nbr_box != null)) {
+      if (details.some(d => d.package_type_id || d.nbr_box != null)) {
         h.push({ title: this.$t('package_type'), key: 'package_type', align: 'center', sortable: false });
         h.push({ title: this.$t('nbr_boxes'), key: 'nbr_box', align: 'center' });
       }
-      h.push({ title: this.$t('weight'), key: 'weight', align: 'center' });
-      h.push({ title: this.$t('total_price'), key: 'total_price', align: 'center' });
-      if (this.production?.detail_productions?.some(d => Number(d.secondary_packaging_cost || 0) > 0)) {
-        h.push({ title: this.$t('secondary_packaging_cost'), key: 'secondary_packaging_cost', align: 'center' });
+      h.push({ title: this.$t('weight'), key: 'weight', align: 'end' });
+      if (details.some(d => d.unit_price != null)) {
+        h.push({ title: this.$t('unit_price'), key: 'unit_price', align: 'end' });
+      }
+      h.push({ title: this.$t('total_price'), key: 'total_price', align: 'end' });
+      if (details.some(d => Number(d.secondary_packaging_cost || 0) > 0)) {
+        h.push({ title: this.$t('secondary_packaging_cost'), key: 'secondary_packaging_cost', align: 'end' });
+      }
+      if (details.some(d => d.truck_id || d.truck)) {
+        h.push({ title: this.$t('truck'), key: 'truck', align: 'center', sortable: false });
       }
       h.push({ title: this.$t('warehouse'), key: 'warehouse', align: 'center', sortable: false });
+      if (details.some(d => d.warehouse_operation)) {
+        h.push({ title: this.$t('warehouse_operation'), key: 'warehouse_operation', align: 'center', sortable: false });
+      }
       return h;
     },
     secondaryPackagingStats() {
@@ -376,7 +773,7 @@ export default {
         scotch: { key: 'scotch', label: this.$t('scotch'), unit: 'Rouleau', qte: 0, total_cost: 0 },
       };
 
-      let directSum = Number(this.production?.total_secondary_packaging_cost || 0);
+      const directSum = Number(this.production?.total_secondary_packaging_cost || 0);
       const details = this.production?.detail_productions || [];
       details.forEach(dp => {
         let secDetails = dp.secondary_packaging_details;
@@ -421,10 +818,7 @@ export default {
       const calculatedTotal = items.reduce((sum, i) => sum + i.total_cost, 0);
       const grandTotal = Math.max(Math.round(calculatedTotal * 100) / 100, Math.round(directSum * 100) / 100);
 
-      return {
-        items,
-        total_cost: grandTotal,
-      };
+      return { items, total_cost: grandTotal };
     },
     vpTotalWeight() { return (this.production?.detail_productions || []).reduce((s, d) => s + Number(d.weight || 0), 0); },
     vpTotalPrice() { return (this.production?.detail_productions || []).reduce((s, d) => s + Number(d.total_price || 0), 0); },
@@ -444,7 +838,6 @@ export default {
       return Object.values(map).sort((a, b) => b.weight - a.weight);
     },
     vpFreshReception() {
-      // Fresh fish weight from the linked charge's detail_charges
       const charge = this.production?.charge;
       if (!charge || !charge.detail_charges) return 0;
       return charge.detail_charges
@@ -452,19 +845,16 @@ export default {
         .reduce((s, dc) => s + Number(dc.weight || 0), 0);
     },
     vpFrozenProduction() {
-      // Frozen fish weight from production detail_productions
       return (this.production?.detail_productions || [])
         .filter(dp => dp.stockable_type === 'FishType' && dp.stockable && dp.stockable.type === 'frozen')
         .reduce((s, dp) => s + Number(dp.weight || 0), 0);
     },
     vpGuanoProduction() {
-      // Guano weight from production detail_productions
       return (this.production?.detail_productions || [])
         .filter(dp => dp.stockable_type === 'GuanoType')
         .reduce((s, dp) => s + Number(dp.weight || 0), 0);
     },
     vpEquilibrium() {
-      // Equilibrium = (Frozen + Guano) - Fresh Reception
       return Math.round((this.vpFrozenProduction + this.vpGuanoProduction - this.vpFreshReception) * 100) / 100;
     },
     balanceDonutSeries() {
@@ -488,10 +878,8 @@ export default {
     },
     fishProcessTypes() { return useFishProcessType().list; },
     vpProcessTypeStats() {
-      // Yield per FishProcessType = (frozen production weight / fresh charge weight) * 100
       const ptMap = {};
       const lang = this.lang;
-      // Frozen production weight per process type (output)
       (this.production?.detail_productions || [])
         .filter(dp => dp.stockable_type === 'FishType' && dp.stockable && dp.stockable.type === 'frozen')
         .forEach(dp => {
@@ -503,7 +891,6 @@ export default {
           }
           ptMap[ptId].productionWeight += Number(dp.weight || 0);
         });
-      // Fresh charge weight per process type (input)
       const charge = this.production?.charge;
       if (charge && charge.detail_charges) {
         charge.detail_charges
@@ -521,36 +908,273 @@ export default {
       return Object.values(ptMap).sort((a, b) => b.productionWeight - a.productionWeight);
     },
   },
-  mounted() { this.fetchProduction(); },
+  watch: {
+    '$route.params.id'(newId, oldId) {
+      if (newId && newId !== oldId) {
+        this.fetchProduction();
+      }
+    },
+  },
+  mounted() {
+    this.fetchProduction();
+    mitt.on('model-changed', this.onMC);
+  },
+  beforeUnmount() {
+    mitt.off('model-changed', this.onMC);
+    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+  },
   methods: {
-    async fetchProduction() { this.loading = true; try { const res = await axios.get(`/api/productions/${this.$route.params.id}`); this.production = res.data.production; } catch (e) { this.production = null; } this.loading = false; },
+    async fetchProduction(silent = false) {
+      if (!silent) this.loading = true;
+      try {
+        const data = await fetchSingleRecordCoalesced(`/api/productions/${this.$route.params.id}`);
+        this.production = data?.production || null;
+      } catch (e) {
+        console.error(e);
+        if (!silent) this.production = null;
+      }
+      this.loading = false;
+    },
+    async copyTracking(val) {
+      try {
+        await navigator.clipboard.writeText(String(val));
+        this.main.add_snackbar({ show: true, message: `${this.$t('tracking_number_copied')}: ${val}`, color: 'success' });
+      } catch (e) {
+        console.error(e);
+      }
+    },
+    showSummarySnackbar({ isError = false, title = '', subtitle = '', weight = '', totalPrice = '' }) {
+      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      this.summarySnackbar = { show: true, isError, title, subtitle, weight, totalPrice };
+      this.snackbarProgress = 100;
+      this.snackbarTimer = setInterval(() => {
+        this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);
+        if (this.snackbarProgress <= 0) clearInterval(this.snackbarTimer);
+      }, 100);
+    },
+    async confirmDelete() {
+      if (!this.production?.id) return;
+      this.deleting = true;
+      const deletedId = Number(this.production.id);
+      try {
+        await axios.delete('/api/productions', { data: { ids: [deletedId] } });
+        this.deleteDialog = false;
+        this.main.add_snackbar({ show: true, message: this.$t('productions_deleted_successfully'), color: 'success' });
+        mitt.emit('model-changed', { model: 'Production', action: 'deleted', record_id: deletedId, _local: true });
+        this.$router.push({ name: 'production_list' });
+      } catch (e) {
+        console.error(e);
+        this.showSummarySnackbar({
+          isError: true,
+          title: e?.response?.data?.message || this.$t('error'),
+        });
+      } finally {
+        this.deleting = false;
+      }
+    },
     async approveQc(qcId, status) {
       try {
         await axios.post(`/api/quality-control/${qcId}/approve`, { approval_status: status });
         this.main.add_snackbar({ show: true, message: this.$t('qc_approval_updated'), color: 'success' });
-        this.fetchProduction();
-      } catch (e) { this.main.add_snackbar({ show: true, message: this.$t('qc_approval_error'), color: 'error' }); }
+        this.fetchProduction(true);
+      } catch (e) {
+        this.main.add_snackbar({ show: true, message: this.$t('qc_approval_error'), color: 'error' });
+      }
     },
-    openEditQc(qcId) {
+    openEditQc() {
       this.qcDialogOpen = true;
+    },
+    async onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      const currentId = Number(this.$route.params.id);
+
+      if (model === 'QualityControl') {
+        const prodId = Number(recordData?.production_id || d.production_id || 0);
+        if (prodId === currentId) {
+          await this.fetchProduction(true);
+        }
+        return;
+      }
+
+      if (model !== 'Production' || Number(recordId) !== currentId) return;
+
+      if (action === 'updated') {
+        if (recordData && !recordData._ws_details_omitted && Array.isArray(recordData.detail_productions)) {
+          this.production = recordData;
+        } else {
+          await this.fetchProduction(true);
+        }
+        if (!isLocal && this.production) {
+          this.showSummarySnackbar({
+            title: `${this.$t('realtime_sync')}: ${this.$t('record_updated')} #${currentId}`,
+            subtitle: this.productionCategoryName,
+            weight: this.main.formatDisplayNumber(this.production.total_weight),
+            totalPrice: this.main.formatDisplayNumber(this.production.total_price),
+          });
+        }
+      } else if (action === 'deleted') {
+        if (!isLocal) {
+          this.main.add_snackbar({
+            show: true,
+            message: `${this.$t('realtime_sync')}: ${this.$t('record_deleted')} #${currentId}`,
+            color: 'warning',
+          });
+          this.$router.push({ name: 'production_list' });
+        }
+      }
     },
   },
 };
 </script>
 
 <style scoped>
-.view-prod-card { border-radius: 20px !important; font-family: 'Inter', sans-serif; }
-.vp-hero { background: linear-gradient(135deg, rgb(0, 105, 92) 0%, rgb(0, 137, 123) 40%, rgb(38, 166, 154) 100%); border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; min-height: 80px; }
-.vp-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.vp-hero-icon { width: 48px; height: 48px; border-radius: 12px; background: rgba(255,255,255,.18); display: flex; align-items: center; justify-content: center; }
-.vp-hero-title { font-size: 18px; font-weight: 800; }
-.info-card { padding: 16px; border-radius: 14px; border: 1.5px solid rgba(var(--v-border-color), .1); text-align: center; }
-.info-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; color: rgba(var(--v-theme-on-surface), .5); }
-.info-value { font-size: 15px; font-weight: 800; margin-top: 2px; }
-.vp-stat-panel { border: 1.5px solid rgba(0,137,123,.12); border-radius: 14px; padding: 14px; background: rgba(var(--v-theme-surface),1); }
-.vp-stat-panel-header { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; margin-bottom: 10px; display: flex; align-items: center; }
-.vp-stat-item { padding: 8px 10px; border-radius: 10px; background: rgba(0,137,123,.03); border: 1px solid rgba(0,137,123,.06); }
-.vp-pt-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.view-prod-card {
+  border-radius: 20px !important;
+  font-family: 'Inter', sans-serif;
+  overflow: hidden;
+}
+.vp-hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgb(0, 105, 92) 0%, rgb(0, 137, 123) 40%, rgb(38, 166, 154) 100%);
+  border-radius: inherit;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  min-height: 88px;
+}
+.vp-hero-glow {
+  position: absolute;
+  top: -60px;
+  right: -40px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
+}
+.vp-hero-inner {
+  position: relative;
+  z-index: 1;
+  padding: 20px 24px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.vp-hero-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.vp-hero-title {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.2px;
+}
+.vp-kpi-card {
+  padding: 16px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(0, 137, 123, 0.18);
+  background: rgba(var(--v-theme-surface), 0.72);
+  backdrop-filter: blur(10px);
+  text-align: center;
+  height: 100%;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.vp-kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(0, 137, 123, 0.4);
+}
+.vp-kpi-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+.vp-glass-panel {
+  border-radius: 16px;
+  border: 1px solid rgba(0, 137, 123, 0.16);
+  background: rgba(var(--v-theme-surface), 0.75);
+  backdrop-filter: blur(10px);
+}
+.vp-panel-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+  display: flex;
+  align-items: center;
+}
+.info-card {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--v-border-color), 0.12);
+  text-align: center;
+}
+.info-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: rgba(var(--v-theme-on-surface), 0.55);
+}
+.info-value {
+  font-size: 15px;
+  font-weight: 800;
+  margin-top: 3px;
+}
+.vp-stat-panel {
+  border: 1px solid rgba(0, 137, 123, 0.18);
+  border-radius: 16px;
+  padding: 14px;
+  background: rgba(var(--v-theme-surface), 0.8);
+  backdrop-filter: blur(8px);
+}
+.vp-stat-panel-header {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  opacity: 0.75;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+}
+.vp-stat-item {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 137, 123, 0.04);
+  border: 1px solid rgba(0, 137, 123, 0.08);
+}
+.vp-pt-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.qc-summary-card {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(0, 131, 143, 0.22);
+  background: rgba(var(--v-theme-surface), 0.78);
+  transition: border-color 0.18s ease;
+}
+.qc-summary-card:hover {
+  border-color: rgba(0, 131, 143, 0.5);
+}
 </style>
 
 <style>

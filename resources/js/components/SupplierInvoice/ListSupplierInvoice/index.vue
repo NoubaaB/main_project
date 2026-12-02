@@ -47,7 +47,7 @@
       </div>
     </div>
     <div v-if="activeTab === 'invoices'" class="lc-hero-actions flex-wrap">
-      <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices" :loading="loading">{{ $t('refresh') }}</v-btn>
+      <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
       <v-btn
         v-if="selected.length && canCreatePaymentOrder"
         variant="flat"
@@ -81,11 +81,11 @@
     </v-chip>
   </div>
 
-  <v-card-text v-if="activeTab === 'payment_orders'" class="pa-4">
+  <v-card-text v-if="hasMountedPaymentOrders" v-show="activeTab === 'payment_orders'" class="pa-4">
     <PaymentOrderListTab ref="paymentOrdersTabRef" />
   </v-card-text>
 
-  <v-card-text v-else class="pa-4">
+  <v-card-text v-show="activeTab !== 'payment_orders'" class="pa-4">
     <!-- Analytics Row: Calendar | Chart | Statistics -->
     <v-row dense class="mb-3">
       <!-- Calendar (left) -->
@@ -805,7 +805,7 @@
                         <td>{{ main.formateDate(pr.date) }}</td>
                         <td><v-chip size="x-small" color="purple" variant="tonal">{{ prodCatName(pr) }}</v-chip></td>
                         <td><div class="d-flex flex-wrap ga-1 justify-center"><v-chip v-for="tn in (pr.production_tracking_number||[])" :key="tn" size="x-small" color="deep-orange" variant="tonal">{{ tn }}</v-chip><span v-if="!(pr.production_tracking_number||[]).length" class="text-grey">-</span></div></td>
-                        <td>{{ (pr.suppliers||[]).map(s=>s.name).join(', ') || '-' }}</td>
+                        <td>{{ supplierName(pr) }}</td>
                         <td class="fnm-currency-num">{{ main.formatDisplayNumber(pr.total_weight) }}</td>
                         <td class="fnm-currency-num">{{ main.formatDisplayNumber(pr.total_price) }} {{ main.currency }}</td>
                       </tr></tbody>
@@ -843,6 +843,31 @@
   />
 
   <!-- Summary Snackbar -->
+  <v-snackbar
+    v-model="summarySnackbar.show"
+    :timeout="6000"
+    location="top right"
+    color="surface"
+    rounded="lg"
+    elevation="12"
+    min-width="320"
+    max-width="420"
+    @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+  >
+    <v-progress-linear :model-value="snackbarProgress" color="#E65100" height="3" class="mb-2" rounded />
+    <div class="d-flex align-center mb-1">
+      <v-icon :color="summarySnackbar.isError ? 'error' : '#E65100'" class="mr-2">
+        {{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}
+      </v-icon>
+      <span class="text-subtitle-2 font-weight-bold">{{ summarySnackbar.title }}</span>
+    </div>
+    <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis ms-7">
+      {{ summarySnackbar.detail }}
+    </div>
+    <template #actions>
+      <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false" />
+    </template>
+  </v-snackbar>
   <v-snackbar v-for="(sb, i) in main.snackbars" :key="i" v-model="sb.show" :color="sb.color" :timeout="3000" location="bottom right">{{ sb.message }}</v-snackbar>
 </v-card>
 </template>

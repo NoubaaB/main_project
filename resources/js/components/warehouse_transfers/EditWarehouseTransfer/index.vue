@@ -410,7 +410,17 @@ export default {
         const t = JSON.parse(JSON.stringify(this.transferStore.transfer));
         t.details = t.details.map(d => { const { _uid, ...rest } = d; return rest; });
         const id = t.id; delete t.id;
-        await axios.put(`/api/warehouse-transfer/${id}`, t);
+        const res = await axios.put(`/api/warehouse-transfer/${id}`, t);
+        const updatedTransfer = res.data?.transfer || res.data?.warehouse_transfer || res.data?.data || null;
+        if (updatedTransfer?.id) {
+          mitt.emit('model-changed', {
+            model: 'WarehouseTransfer',
+            action: 'updated',
+            record_id: Number(updatedTransfer.id),
+            record_data: updatedTransfer,
+            _local: true,
+          });
+        }
         // Use global snackbar so notification persists after navigation
         this.main.add_snackbar({
           show: true,

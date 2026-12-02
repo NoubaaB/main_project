@@ -35,6 +35,12 @@
       clientInvoice: () => useClientInvoice(),
       main: () => useMain(),
       items: function () {
+        if (this.clientInvoice.g_items.length > 0 && Array.isArray(this.client_invoice_data.items)) {
+          return this.client_invoice_data.items;
+        }
+        if (Array.isArray(this.client_invoice_data.items)) {
+          return this.client_invoice_data.items;
+        }
         if (this.clientInvoice.display_mode === 'shipping') {
           return this.client_invoice_data.shipping_items || [];
         }

@@ -7,6 +7,13 @@ import mitt from '@/plugins/mitt.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  patchDateScopedList,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+  extractWsPayload,
+} from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'ListWarehouseTransfer',
@@ -18,6 +25,9 @@ export default {
     return {
       transfers: [],
       loading: false,
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       selected: [],
       dateRange: [sm, n],
       datePreset: 'this_month',
@@ -170,20 +180,79 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-    this.fetchTransfers();
+    this.fetchTransfers(true);
     mitt.on('model-changed', this.onMC);
   },
-  activated() { this.fetchTransfers(); },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchTransfers(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() { mitt.off('model-changed', this.onMC); },
   methods: {
-    onMC(d) { if (d && d.model === 'WarehouseTransfer') this.fetchTransfers(); },
+    mapTransfer(c) {
+      const details = c.detail_warehouse_transfers || [];
+      return {
+        ...c,
+        id: Number(c.id),
+        _tracking: (c.transfer_tracking_number || []).join(', ') || '-',
+        _trucks: (c.trucks || []).map(t => t.name || t.registration_plate).filter(Boolean).join(', ') || '-',
+        _details_count: details.length,
+      };
+    },
+    _notifyWsSync(action, recordId) {
+      if (!this._isActive) return;
+      const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+      this.main.add_snackbar({
+        show: true,
+        message: `${this.$t('realtime_sync')}: ${this.$t(actionKey)} #${recordId || ''}`,
+        color: 'info',
+      });
+    },
+    async _fetchAndPatchSingleTransfer(id, action, isLocal = false) {
+      try {
+        const res = await fetchSingleRecordCoalesced(`/api/warehouse-transfer/${id}`);
+        const raw = res?.transfer || res?.warehouse_transfer || res?.data?.transfer || res;
+        if (!raw || !raw.id) return;
+        const patchRes = patchDateScopedList(this.transfers, { model: 'WarehouseTransfer', action, record_id: id, record_data: raw }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapTransfer(r),
+        });
+        if (patchRes.changed && !isLocal) this._notifyWsSync(action, id);
+      } catch (e) { console.error('[ListWarehouseTransfer] single transfer fetch failed:', e); }
+    },
+    onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, isLocal } = extractWsPayload(d);
+      if (model !== 'WarehouseTransfer') return;
+      const res = patchDateScopedList(this.transfers, d, {
+        dateRange: this.dateRange,
+        mapFn: r => this.mapTransfer(r),
+      });
+      if (res.needsFullRefresh) {
+        this.fetchTransfers(true);
+        return;
+      }
+      if (res.needsSingleFetchId) {
+        this._fetchAndPatchSingleTransfer(res.needsSingleFetchId, action, isLocal);
+        return;
+      }
+      if (res.changed && !isLocal) {
+        this._notifyWsSync(action, recordId);
+      }
+    },
     onDatePresetChange(preset) {
       if (!preset) return;
       const range = getDatePresetRange(preset);
       if (range && range.length === 2) {
         this.dateRange = [range[0], range[1]];
-        this.fetchTransfers();
+        this.fetchTransfers(true);
       }
     },
     onDateRangeChange(val) {
@@ -191,23 +260,21 @@ export default {
         this.dateRange = [val.start, val.end];
       }
       this.datePreset = detectMatchingPreset(this.dateRange[0], this.dateRange[1]);
-      this.fetchTransfers();
+      this.fetchTransfers(true);
     },
     onColFilterChange() {
       this.resetTableScroll?.();
     },
-    async fetchTransfers() {
+    async fetchTransfers(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
         const p = { date_start: this.fmtDate(ds), date_end: this.fmtDate(de) };
         const r = await axios.get('/api/warehouse-transfers/get_transfers', { params: p });
-        this.transfers = (r.data.transfers || []).map(c => ({
-          ...c,
-          _tracking: (c.transfer_tracking_number || []).join(', ') || '-',
-          _trucks: (c.trucks || []).map(t => t.name).join(', ') || '-',
-          _details_count: (c.detail_warehouse_transfers || []).length,
-        }));
+        this.transfers = (r.data.transfers || []).map(c => this.mapTransfer(c));
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
       this.loading = false;
     },
@@ -321,6 +388,8 @@ export default {
         const trackingNumbers = deletedTransfers.flatMap(t => t.transfer_tracking_number || []).join(', ');
         const articleCount = deletedTransfers.reduce((s, t) => s + (t.details?.length || 0), 0);
         await axios.delete('/api/warehouse-transfer', { data: { ids } });
+        const idSet = new Set(ids.map(Number));
+        this.transfers = this.transfers.filter(t => !idSet.has(Number(t.id)));
         this.$emit('transfer-deleted', {
           date: dates,
           trackingNumbers,
@@ -330,7 +399,13 @@ export default {
         });
         this.selected = [];
         this.deleteDialog = false;
-        this.fetchTransfers();
+        mitt.emit('model-changed', {
+          model: 'WarehouseTransfer',
+          action: 'deleted',
+          record_id: ids.length === 1 ? Number(ids[0]) : 0,
+          record_ids: ids.map(Number),
+          _local: true,
+        });
       } catch (e) { console.error(e); }
       this.deleting = false;
     },

@@ -730,11 +730,15 @@ import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
 import { useCostConfiguration } from '@/stores/CostConfiguration';
+import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'CostConfigurationManagement',
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
       search: '',
       loading: false,
       columnFilters: {},
@@ -848,8 +852,20 @@ export default {
   },
 
   mounted() {
+    this._isActive = true;
     this.fetchData();
     mitt.on('model-changed', this._onMC);
+  },
+
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchData(true);
+    }
+  },
+
+  deactivated() {
+    this._isActive = false;
   },
 
   beforeUnmount() {
@@ -859,24 +875,36 @@ export default {
 
   methods: {
     _onMC(d) {
-      if (d.model === 'CostConfiguration') {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (['ChargeCategory', 'ProductionCategory', 'ShippingCategory'].includes(model)) {
+        if (isBulk) this.costStore.fetchCategoriesAndSources();
+        return;
+      }
+      if (model !== 'CostConfiguration') return;
+      if (isBulk || (action !== 'deleted' && !recordData)) {
         this.costStore.fetchAll();
-        // Show summary snackbar for other users when websocket arrives
-        if (d.data) {
-          this.triggerSummarySnackbar(
-            d.action === 'created' ? this.$t('record_added_success') : this.$t('record_updated_success'),
-            d.data
-          );
-        }
+        return;
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+      patchUnscopedList(this.costStore.list, { action, record_id: recordId, record_data: recordData });
+      if (!isLocal && this._isActive && recordData) {
+        this.triggerSummarySnackbar(
+          action === 'created' ? this.$t('record_added_success') : this.$t('record_updated_success'),
+          recordData
+        );
       }
     },
 
-    async fetchData() {
+    async fetchData(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       await Promise.all([
         this.costStore.fetchAll(),
         this.costStore.fetchCategoriesAndSources(),
       ]);
+      this._hasLoaded = true;
+      this._lastWsSeq = getWsReconnectSeq();
       this.loading = false;
     },
 

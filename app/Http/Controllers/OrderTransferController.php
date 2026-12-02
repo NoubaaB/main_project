@@ -51,33 +51,37 @@ class OrderTransferController extends Controller
             'beneficiaries.*.id'         => 'required|integer',
         ]);
 
-        return DB::transaction(function () use ($data) {
-            $transferNumber = $this->generateTransferNumber();
+        $transfer = $this->withoutObserverBroadcast(['OrderTransfer'], function () use ($data) {
+            return DB::transaction(function () use ($data) {
+                $transferNumber = $this->generateTransferNumber();
 
-            $transfer = OrderTransfer::create([
-                'transfer_number' => $transferNumber,
-                'date'            => $data['date'],
-                'motif'           => $data['motif'] ?? null,
-                'amount'          => $data['amount'],
-                'currency'        => $data['currency'],
-                'created_by'      => Auth::id(),
-            ]);
-
-            foreach ($data['beneficiaries'] as $ben) {
-                OrderTransferBeneficiary::create([
-                    'order_transfer_id' => $transfer->id,
-                    'beneficiary_type'  => $ben['type'],
-                    'beneficiary_id'    => $ben['id'],
+                $transfer = OrderTransfer::create([
+                    'transfer_number' => $transferNumber,
+                    'date'            => $data['date'],
+                    'motif'           => $data['motif'] ?? null,
+                    'amount'          => $data['amount'],
+                    'currency'        => $data['currency'],
+                    'created_by'      => Auth::id(),
                 ]);
-            }
 
-            $transfer->load(['beneficiaries', 'createdBy']);
-            $transfer->beneficiary_names = $this->resolveBeneficiaryNames($transfer);
+                foreach ($data['beneficiaries'] as $ben) {
+                    OrderTransferBeneficiary::create([
+                        'order_transfer_id' => $transfer->id,
+                        'beneficiary_type'  => $ben['type'],
+                        'beneficiary_id'    => $ben['id'],
+                    ]);
+                }
 
-            $this->broadcastChange('OrderTransfer', 'created', $transfer->id, $transfer->toArray());
-
-            return response()->json(['order_transfer' => $transfer], 201);
+                return $transfer;
+            });
         });
+
+        $transfer->load(['beneficiaries', 'createdBy']);
+        $transfer->beneficiary_names = $this->resolveBeneficiaryNames($transfer);
+
+        $this->broadcastChange('OrderTransfer', 'created', $transfer->id, $transfer->toArray());
+
+        return response()->json(['order_transfer' => $transfer], 201);
     }
 
     /**
@@ -106,31 +110,37 @@ class OrderTransferController extends Controller
             'beneficiaries.*.id'         => 'required|integer',
         ]);
 
-        return DB::transaction(function () use ($data, $orderTransfer) {
-            $orderTransfer->update([
-                'date'     => $data['date'],
-                'motif'    => $data['motif'] ?? null,
-                'amount'   => $data['amount'],
-                'currency' => $data['currency'],
-            ]);
+        $oldData = $orderTransfer->toArray();
 
-            // Sync beneficiaries
-            $orderTransfer->beneficiaries()->delete();
-            foreach ($data['beneficiaries'] as $ben) {
-                OrderTransferBeneficiary::create([
-                    'order_transfer_id' => $orderTransfer->id,
-                    'beneficiary_type'  => $ben['type'],
-                    'beneficiary_id'    => $ben['id'],
+        $orderTransfer = $this->withoutObserverBroadcast(['OrderTransfer'], function () use ($data, $orderTransfer) {
+            return DB::transaction(function () use ($data, $orderTransfer) {
+                $orderTransfer->update([
+                    'date'     => $data['date'],
+                    'motif'    => $data['motif'] ?? null,
+                    'amount'   => $data['amount'],
+                    'currency' => $data['currency'],
                 ]);
-            }
 
-            $orderTransfer->load(['beneficiaries', 'createdBy']);
-            $orderTransfer->beneficiary_names = $this->resolveBeneficiaryNames($orderTransfer);
+                // Sync beneficiaries
+                $orderTransfer->beneficiaries()->delete();
+                foreach ($data['beneficiaries'] as $ben) {
+                    OrderTransferBeneficiary::create([
+                        'order_transfer_id' => $orderTransfer->id,
+                        'beneficiary_type'  => $ben['type'],
+                        'beneficiary_id'    => $ben['id'],
+                    ]);
+                }
 
-            $this->broadcastChange('OrderTransfer', 'updated', $orderTransfer->id, $orderTransfer->toArray());
-
-            return response()->json(['order_transfer' => $orderTransfer]);
+                return $orderTransfer;
+            });
         });
+
+        $orderTransfer->load(['beneficiaries', 'createdBy']);
+        $orderTransfer->beneficiary_names = $this->resolveBeneficiaryNames($orderTransfer);
+
+        $this->broadcastChange('OrderTransfer', 'updated', $orderTransfer->id, $orderTransfer->toArray(), $oldData);
+
+        return response()->json(['order_transfer' => $orderTransfer]);
     }
 
     /**
@@ -143,10 +153,12 @@ class OrderTransferController extends Controller
             return response()->json(['message' => 'No IDs provided'], 400);
         }
 
-        DB::transaction(function () use ($ids) {
-            OrderTransfer::whereIn('id', $ids)->each(function ($t) {
-                $t->beneficiaries()->delete();
-                $t->delete();
+        $this->withoutObserverBroadcast(['OrderTransfer'], function () use ($ids) {
+            DB::transaction(function () use ($ids) {
+                OrderTransfer::whereIn('id', $ids)->each(function ($t) {
+                    $t->beneficiaries()->delete();
+                    $t->delete();
+                });
             });
         });
 

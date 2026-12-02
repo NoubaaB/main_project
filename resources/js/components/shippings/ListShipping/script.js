@@ -15,6 +15,14 @@ import mitt from '@/plugins/mitt.js';
 import * as XLSX from 'xlsx';
 import { createListWorker, extractAdvFilterOptions } from '@/utils/listDataWorker.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
+import {
+  patchDateScopedList,
+  patchLinkedInvoiceRefs,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+  extractWsPayload,
+} from '@/utils/wsTablePatch.js';
 export default {
   name: 'ListShipping',
   data() {
@@ -25,6 +33,10 @@ export default {
       tableModuleKey: 'shipping',
       moduleColor: '#4643a0',
       shippings: [], loading: false, selected: [],
+      _isActive: true,
+      _hasLoaded: false,
+      _lastWsSeq: 0,
+      showBulkEdit: false,
       searchQuery: '',
       dateRange: [start, end], dateMenu: false,
       datePreset: 'this_week',
@@ -329,17 +341,30 @@ export default {
       if (this.invMaxDate) rules.push({ start: new Date(this.invMaxDate.getTime() + 86400000), end: null });
       return rules;
     },
+    selectedShippingRecords() {
+      const idSet = new Set((this.selected || []).map(Number));
+      return (this.shippings || []).filter(s => idSet.has(Number(s.id)));
+    },
   },
   mounted() {
+    this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     if (!this.invTaxOverridden) {
       this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
     }
-    this.fetchShippings();
+    this.fetchShippings(true);
     mitt.on('model-changed', this.onMC);
   },
-  activated() { this.fetchShippings(); },
+  activated() {
+    this._isActive = true;
+    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+      this.fetchShippings(true);
+    }
+  },
+  deactivated() {
+    this._isActive = false;
+  },
   beforeUnmount() {
     mitt.off('model-changed', this.onMC);
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
@@ -396,43 +421,85 @@ export default {
         this.isWorkerFiltering = false;
       }
     },
+    _syncWorkerAfterPatch() {
+      this._cachedWorkerItems = toRaw(this.shippings);
+      this.dispatchWorkerFilter(0);
+    },
+    _notifyWsSync(action, recordId, extra = '') {
+      if (!this._isActive) return;
+      const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+      const label = `${this.$t('realtime_sync')}: ${this.$t(actionKey)} #${recordId || ''}${extra ? ' · ' + extra : ''}`;
+      if (typeof this.showSummarySnackbar === 'function') {
+        this.showSummarySnackbar({ title: label });
+      } else {
+        this.main.add_snackbar({ show: true, message: label, color: 'info' });
+      }
+    },
+    _mergeShippingFields(mapped, prev) {
+      if (!prev) return;
+      if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
+    },
+    async _fetchAndPatchSingleShipping(id, action, isLocal = false) {
+      try {
+        const res = await fetchSingleRecordCoalesced(`/api/shipping/${id}`);
+        const raw = res?.shipping || res?.data?.shipping || res;
+        if (!raw || !raw.id) return;
+        const patchRes = patchDateScopedList(this.shippings, { model: 'Shipping', action, record_id: id, record_data: raw }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapShipping(r),
+          mergeFieldsFn: (m, p) => this._mergeShippingFields(m, p),
+        });
+        if (patchRes.changed) {
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, id);
+        }
+      } catch (e) { console.error('[ListShipping] single shipping fetch failed:', e); }
+    },
     onMC(d) {
-      if (d.model === 'Shipping') {
-        const rd = d.record_data;
-        // If record_data is empty (AI Assistant bulk operation) or action is 'refresh', do full refetch
-        if (d.action === 'refresh' || !rd || (typeof rd === 'object' && Object.keys(rd).length === 0) || (Array.isArray(rd) && rd.length === 0)) {
-          this.fetchShippings();
+      if (!d) return;
+      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      if (model === 'Shipping') {
+        const res = patchDateScopedList(this.shippings, d, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapShipping(r),
+          mergeFieldsFn: (m, p) => this._mergeShippingFields(m, p),
+        });
+        if (res.needsFullRefresh) {
+          this.fetchShippings(true);
           return;
         }
-        if ((d.action === 'created' || d.action === 'updated') && rd && rd.date) {
-          const shipDate = typeof rd.date === 'string' ? rd.date.slice(0, 10) : rd.date;
-          const ds = this.fmtDate(this.dateRange[0]);
-          const de = this.fmtDate(this.dateRange[1] || this.dateRange[0]);
-          if (shipDate >= ds && shipDate <= de) {
-            const mapped = this.mapShipping(rd);
-            const idx = this.shippings.findIndex(c => c.id === rd.id);
-            if (idx !== -1) { this.shippings.splice(idx, 1, mapped); }
-            else { this.shippings.unshift(mapped); }
-          } else {
-            this.shippings = this.shippings.filter(c => c.id !== rd.id);
-          }
-          this._cachedWorkerItems = toRaw(this.shippings);
-          this.dispatchWorkerFilter(0);
-        } else if (d.action === 'deleted' && d.record_id) {
-          this.shippings = this.shippings.filter(c => c.id !== d.record_id);
-          this._cachedWorkerItems = toRaw(this.shippings);
-          this.dispatchWorkerFilter(0);
+        if (res.needsSingleFetchId) {
+          this._fetchAndPatchSingleShipping(res.needsSingleFetchId, action, isLocal);
+          return;
         }
-      } else if (d.model === 'ClientInvoice') {
-        this.fetchShippings();
-      } else if (d.model === 'RecordIssue') {
-        this._fetchIssueCounts('Shipping');
+        if (res.changed) {
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, recordId);
+        }
+      } else if (model === 'ClientInvoice') {
+        const patched = patchLinkedInvoiceRefs(this.shippings, d, {
+          targetIdsField: 'shipping_ids',
+          idKey: 'invoice_id',
+          relKey: 'client_invoice',
+          mappedRelKey: '_invoice_state',
+          isInvoicedKey: '_is_invoiced',
+        });
+        if (patched > 0) {
+          this._syncWorkerAfterPatch();
+          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+        }
+      } else if (model === 'RecordIssue') {
+        const rt = recordData?.record_type || d.record_type;
+        if (this._hasLoaded && (!rt || rt === 'Shipping')) {
+          this._fetchIssueCounts('Shipping');
+        }
       }
     },
     mapShipping(c) {
       const lang = this.main.lang?.code || 'en';
       return {
         ...c,
+        id: Number(c.id),
         _clients: c.client?.name || '-',
         _tracking: (c.shipping_tracking_number || []).join(', ') || '-',
         _origin: c.origin ? (c.origin[`name_${lang}`] || c.origin.name || '-') : '-',
@@ -445,7 +512,7 @@ export default {
       if (val && val.start && val.end) {
         this.dateRange = [val.start, val.end];
         this.datePreset = detectMatchingPreset(val.start, val.end);
-        this.fetchShippings();
+        this.fetchShippings(true);
       }
     },
     onDatePresetChange(val) {
@@ -454,9 +521,10 @@ export default {
       const range = getDatePresetRange(val);
       if (!range) return;
       this.dateRange = [range.start, range.end];
-      this.fetchShippings();
+      this.fetchShippings(true);
     },
-    async fetchShippings() {
+    async fetchShippings(force = false) {
+      if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
       try {
         const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
@@ -472,6 +540,8 @@ export default {
         this.shippings = (items || []).map(c => this.mapShipping(c));
         this._cachedWorkerItems = toRaw(this.shippings);
         this.dispatchWorkerFilter(0);
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
         // Fetch open issue counts and merge
         this._fetchIssueCounts('Shipping');
       } catch (e) { console.error(e) }
@@ -572,7 +642,56 @@ export default {
     },
     confirmDelete(id) { this.deleteId = id; this.deleteBulk = false; this.deleteDialog = true },
     confirmBulkDelete() { this.deleteBulk = true; this.deleteDialog = true },
-    async execDelete() { this.deleting = true; try { const ids = this.deleteBulk ? this.selected : [this.deleteId]; await axios.delete('/api/shipping', { data: { ids } }); this.main.add_snackbar({ show: true, message: this.$t('delete_many_shippings'), color: 'success' }); this.selected = []; this.deleteDialog = false; this.fetchShippings() } catch (e) { console.error(e) } this.deleting = false },
+    async execDelete() {
+      this.deleting = true;
+      try {
+        const ids = (this.deleteBulk ? this.selected : [this.deleteId]).map(Number).filter(Boolean);
+        await axios.delete('/api/shipping', { data: { ids } });
+        const idSet = new Set(ids);
+        this.shippings = this.shippings.filter(s => !idSet.has(Number(s.id)));
+        this._syncWorkerAfterPatch();
+        this.main.add_snackbar({ show: true, message: this.$t('delete_many_shippings'), color: 'success' });
+        this.selected = []; this.deleteDialog = false;
+        mitt.emit('model-changed', {
+          model: 'Shipping',
+          action: 'deleted',
+          record_id: ids.length === 1 ? ids[0] : 0,
+          record_ids: ids,
+          _local: true,
+        });
+      } catch (e) { console.error(e) }
+      this.deleting = false;
+    },
+    onBulkUpdated(payload) {
+      const updated = payload?.records || [];
+      let changed = false;
+      for (const rec of updated) {
+        const res = patchDateScopedList(this.shippings, {
+          model: 'Shipping',
+          action: 'updated',
+          record_id: rec.id,
+          record_data: rec,
+        }, {
+          dateRange: this.dateRange,
+          mapFn: r => this.mapShipping(r),
+          mergeFieldsFn: (m, p) => this._mergeShippingFields(m, p),
+        });
+        if (res.changed) changed = true;
+        mitt.emit('model-changed', {
+          model: 'Shipping',
+          action: 'updated',
+          record_id: Number(rec.id),
+          record_data: rec,
+          _local: true,
+        });
+      }
+      if (changed) this._syncWorkerAfterPatch();
+      this.selected = [];
+      const count = payload?.updated_count ?? updated.length;
+      this.showSummarySnackbar({
+        title: `${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`,
+      });
+    },
     getInvoiceYear() {
       if (this.invForm.date) {
         const d = typeof this.invForm.date === 'string' ? new Date(this.invForm.date) : this.invForm.date;
@@ -701,7 +820,26 @@ export default {
           ...snap,
           dueDate: resolvedDue ? this.main.formateDate(resolvedDue) : '',
         });
-        this.invForm = this.resetInvForm(); this.showInvoice = false; this.fetchShippings();
+        this.invForm = this.resetInvForm(); this.showInvoice = false;
+        if (created) {
+          const invoicePayload = {
+            model: 'ClientInvoice',
+            action: 'created',
+            record_id: Number(created.id),
+            record_data: { ...created, shipping_ids: uninvoicedIds },
+            _local: true,
+          };
+          patchLinkedInvoiceRefs(this.shippings, invoicePayload, {
+            targetIdsField: 'shipping_ids',
+            idKey: 'invoice_id',
+            relKey: 'client_invoice',
+            mappedRelKey: '_invoice_state',
+            isInvoicedKey: '_is_invoiced',
+          });
+          this._syncWorkerAfterPatch();
+          mitt.emit('model-changed', invoicePayload);
+        }
+        this.selected = [];
       } catch (e) {
         console.error(e);
         this.showSummarySnackbar({ isError: true, title: e.response?.data?.message || this.$t('error') });

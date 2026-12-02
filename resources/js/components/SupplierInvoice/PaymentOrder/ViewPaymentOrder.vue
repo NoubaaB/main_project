@@ -254,7 +254,7 @@
     <PaymentOrderDialog
       v-model="editDialogOpen"
       :edit-order="orderToEdit"
-      @saved="loadOrders"
+      @saved="onOrderEdited"
     />
 
     <!-- Mark as Executed Confirmation Dialog -->
@@ -328,6 +328,12 @@ import mitt from '@/plugins/mitt.js';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useSupplierPaymentOrder } from '@/stores/SupplierPaymentOrder';
+import {
+  extractWsPayload,
+  fetchSingleRecordCoalesced,
+  getWsReconnectSeq,
+  hasMissedWsSince,
+} from '@/utils/wsTablePatch.js';
 import DisplayPaymentOrder from './DisplayPaymentOrder.vue';
 import PaymentOrderDialog from './PaymentOrderDialog.vue';
 
@@ -337,6 +343,10 @@ export default {
   components: { DisplayPaymentOrder, PaymentOrderDialog },
   data() {
     return {
+      _isActive: true,
+      _hasLoaded: false,
+      _loadedIdsKey: '',
+      _lastWsSeq: 0,
       orders: [],
       loading: false,
       statusUpdating: false,
@@ -380,11 +390,19 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.loadOrders();
     mitt.on('model-changed', this.onMC);
   },
   activated() {
-    this.loadOrders();
+    this._isActive = true;
+    const currentKey = JSON.stringify(this.parseQueryIds());
+    if (!this._hasLoaded || this._loadedIdsKey !== currentKey || hasMissedWsSince(this._lastWsSeq)) {
+      this.loadOrders();
+    }
+  },
+  deactivated() {
+    this._isActive = false;
   },
   beforeUnmount() {
     mitt.off('model-changed', this.onMC);
@@ -410,13 +428,18 @@ export default {
     },
     async loadOrders() {
       const ids = this.parseQueryIds();
+      this._loadedIdsKey = JSON.stringify(ids);
       if (!ids.length) {
         this.orders = [];
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
         return;
       }
       this.loading = true;
       try {
         this.orders = await this.orderStore.getOrdersByIds(ids);
+        this._hasLoaded = true;
+        this._lastWsSeq = getWsReconnectSeq();
         if (String(this.$route.query.autoPrint) === '1' && !this.autoPrintDone && this.orders.length) {
           this.autoPrintDone = true;
           this.$nextTick(() => {
@@ -432,12 +455,71 @@ export default {
         this.loading = false;
       }
     },
-    onMC(d) {
-      if (d && d.model === 'SupplierPaymentOrder') {
-        const ids = this.parseQueryIds();
-        if (!d.record_id || ids.includes(Number(d.record_id))) {
-          this.loadOrders();
+    onOrderEdited(ev) {
+      const savedOrders = Array.isArray(ev?.orders) ? ev.orders : [];
+      if (!savedOrders.length) {
+        this.loadOrders();
+        return;
+      }
+      for (const ord of savedOrders) {
+        if (!ord || !ord.id) continue;
+        const idx = this.orders.findIndex(o => Number(o.id) === Number(ord.id));
+        if (idx !== -1) {
+          this.orders.splice(idx, 1, { ...this.orders[idx], ...ord });
         }
+      }
+    },
+    async onMC(d) {
+      if (!d) return;
+      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      if (model !== 'SupplierPaymentOrder') return;
+
+      const ids = this.parseQueryIds();
+      if (isBulk) {
+        await this.loadOrders();
+        return;
+      }
+      if (recordId && !ids.includes(recordId)) return;
+
+      if (action === 'deleted') {
+        const idx = this.orders.findIndex(o => Number(o.id) === recordId);
+        if (idx !== -1) this.orders.splice(idx, 1);
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && idx !== -1) {
+          this.showSnackbar(false, this.$t('payment_order_deleted_success'), `#${recordId}`);
+        }
+        return;
+      }
+
+      if (recordData && !recordData._ws_details_omitted && (recordId || recordData.id)) {
+        const targetId = recordId || Number(recordData.id);
+        const idx = this.orders.findIndex(o => Number(o.id) === targetId);
+        if (idx !== -1) {
+          this.orders.splice(idx, 1, { ...this.orders[idx], ...recordData });
+          this._lastWsSeq = getWsReconnectSeq();
+          if (!isLocal && this._isActive) {
+            this.showSnackbar(
+              false,
+              this.$t('payment_order_status_updated'),
+              `${recordData.order_number || '#' + targetId}${recordData.status ? ' → ' + this.$t(recordData.status) : ''}`
+            );
+          }
+          return;
+        }
+      }
+
+      if (recordId) {
+        try {
+          const fetched = await fetchSingleRecordCoalesced(`/api/supplier-payment-orders/${recordId}`);
+          const ord = fetched?.payment_order || fetched?.supplier_payment_order || fetched?.order || null;
+          if (ord && ord.id) {
+            const idx = this.orders.findIndex(o => Number(o.id) === Number(ord.id));
+            if (idx !== -1) this.orders.splice(idx, 1, ord);
+          }
+        } catch (e) {
+          await this.loadOrders();
+        }
+        this._lastWsSeq = getWsReconnectSeq();
       }
     },
     async handleAfterPrint() {
@@ -472,11 +554,22 @@ export default {
         const res = await this.orderStore.updateStatus(order.id, status, recordSupplierPayment);
         const updated = res?.payment_order || res?.supplier_payment_order || res?.order;
         if (updated) {
-          const idx = this.orders.findIndex(o => o.id === order.id);
+          const idx = this.orders.findIndex(o => Number(o.id) === Number(order.id));
           if (idx !== -1) this.orders.splice(idx, 1, updated);
         } else {
           await this.loadOrders();
         }
+        const emitOrder = updated || { ...order, status };
+        const emitPayload = res?.invoice_settlements
+          ? { ...emitOrder, invoice_settlements: res.invoice_settlements }
+          : emitOrder;
+        mitt.emit('model-changed', {
+          model: 'SupplierPaymentOrder',
+          action: 'updated',
+          record_id: Number(emitOrder.id || order.id),
+          record_data: emitPayload,
+          _local: true,
+        });
         this.showSnackbar(
           false,
           this.$t('payment_order_status_updated'),

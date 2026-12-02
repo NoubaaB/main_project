@@ -22,12 +22,15 @@ class WarehouseBalanceOperation extends Model
 
         static::created($recalc);
         static::updated($recalc);
+        static::saved(fn () => \App\Services\WarehouseCacheService::bumpVersion());
         static::deleted(function (WarehouseBalanceOperation $op) {
             $balance = WarehouseBalance::find($op->warehouse_balance_id);
             if ($balance) {
                 $balance->recalculateRemaining();
             }
+            \App\Services\WarehouseCacheService::bumpVersion();
         });
+        static::restored(fn () => \App\Services\WarehouseCacheService::bumpVersion());
     }
 
     protected $fillable = [

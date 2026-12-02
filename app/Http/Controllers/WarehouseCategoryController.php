@@ -20,7 +20,7 @@ class WarehouseCategoryController extends Controller
             'name' => 'required|string|max:255|unique:warehouse_categories,name',
             'description' => 'nullable|string',
         ]);
-        $cat = WarehouseCategory::create($data);
+        $cat = $this->withoutObserverBroadcast(['WarehouseCategory'], fn () => WarehouseCategory::create($data));
         $this->broadcastChange('WarehouseCategory', 'created', $cat->id, $cat->toArray());
         return response()->json(['warehouse_category' => $cat], 201);
     }
@@ -32,7 +32,7 @@ class WarehouseCategoryController extends Controller
             'name' => 'required|string|max:255|unique:warehouse_categories,name,' . $id,
             'description' => 'nullable|string',
         ]);
-        $item->update($data);
+        $this->withoutObserverBroadcast(['WarehouseCategory'], fn () => $item->update($data));
         $this->broadcastChange('WarehouseCategory', 'updated', $item->id, $item->toArray());
         return response()->json(['warehouse_category' => $item]);
     }
@@ -40,7 +40,7 @@ class WarehouseCategoryController extends Controller
     public function destroy($id)
     {
         $item = WarehouseCategory::findOrFail($id);
-        $item->delete();
+        $this->withoutObserverBroadcast(['WarehouseCategory'], fn () => $item->delete());
         $this->broadcastChange('WarehouseCategory', 'deleted', (int)$id);
         return response()->json(['message' => 'Deleted']);
     }

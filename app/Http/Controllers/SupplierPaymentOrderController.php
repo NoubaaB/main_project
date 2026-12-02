@@ -132,12 +132,14 @@ class SupplierPaymentOrderController extends Controller
 
         $supplier = $supplierId ? Supplier::find($supplierId) : null;
 
-        $order = DB::transaction(function () use ($data, $invoiceLines, $invoicesMap, $supplier) {
-            return $this->persistSingleOrder($data, $invoiceLines, $invoicesMap, $supplier);
+        $order = $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($data, $invoiceLines, $invoicesMap, $supplier) {
+            return DB::transaction(function () use ($data, $invoiceLines, $invoicesMap, $supplier) {
+                return $this->persistSingleOrder($data, $invoiceLines, $invoicesMap, $supplier);
+            });
         });
 
         $order->load(self::ORDER_RELATIONS);
-        $this->broadcastChange('SupplierPaymentOrder', 'created', $order->id, $order->toArray());
+        $this->broadcastOrderChange('created', $order);
 
         return response()->json(['payment_order' => $order], 201);
     }
@@ -197,26 +199,28 @@ class SupplierPaymentOrderController extends Controller
         $suppliersMap = Supplier::whereIn('id', array_keys($grouped))->get()->keyBy('id');
         $perSupplierOverrides = is_array($data['per_supplier'] ?? null) ? $data['per_supplier'] : [];
 
-        $createdOrders = DB::transaction(function () use ($grouped, $suppliersMap, $perSupplierOverrides, $data, $invoicesMap) {
-            $orders = [];
-            foreach ($grouped as $sid => $lines) {
-                $supplier = $suppliersMap->get($sid);
-                $override = is_array($perSupplierOverrides[$sid] ?? null)
-                    ? $perSupplierOverrides[$sid]
-                    : (is_array($perSupplierOverrides[(string) $sid] ?? null) ? $perSupplierOverrides[(string) $sid] : []);
+        $createdOrders = $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($grouped, $suppliersMap, $perSupplierOverrides, $data, $invoicesMap) {
+            return DB::transaction(function () use ($grouped, $suppliersMap, $perSupplierOverrides, $data, $invoicesMap) {
+                $orders = [];
+                foreach ($grouped as $sid => $lines) {
+                    $supplier = $suppliersMap->get($sid);
+                    $override = is_array($perSupplierOverrides[$sid] ?? null)
+                        ? $perSupplierOverrides[$sid]
+                        : (is_array($perSupplierOverrides[(string) $sid] ?? null) ? $perSupplierOverrides[(string) $sid] : []);
 
-                $orderData = array_merge($data, $override);
-                unset($orderData['order_number'], $orderData['invoice_ids'], $orderData['invoices'], $orderData['per_supplier']);
-                $orderData['date'] = $orderData['date'] ?? Carbon::today()->toDateString();
+                    $orderData = array_merge($data, $override);
+                    unset($orderData['order_number'], $orderData['invoice_ids'], $orderData['invoices'], $orderData['per_supplier']);
+                    $orderData['date'] = $orderData['date'] ?? Carbon::today()->toDateString();
 
-                $orders[] = $this->persistSingleOrder($orderData, $lines, $invoicesMap, $supplier);
-            }
-            return $orders;
+                    $orders[] = $this->persistSingleOrder($orderData, $lines, $invoicesMap, $supplier);
+                }
+                return $orders;
+            });
         });
 
         foreach ($createdOrders as $order) {
             $order->load(self::ORDER_RELATIONS);
-            $this->broadcastChange('SupplierPaymentOrder', 'created', $order->id, $order->toArray());
+            $this->broadcastOrderChange('created', $order);
         }
 
         return response()->json([
@@ -246,63 +250,69 @@ class SupplierPaymentOrderController extends Controller
             ? $this->loadEnrichedInvoicesMap(array_column($invoiceLines, 'supplier_invoice_id'))
             : collect();
 
-        DB::transaction(function () use ($supplierPaymentOrder, $data, $hasInvoicesPayload, $invoiceLines, $invoicesMap) {
-            $updateFields = collect($data)->except(['invoices', 'invoice_ids'])->toArray();
+        $oldInvoiceIds = $hasInvoicesPayload
+            ? $supplierPaymentOrder->invoiceItems()->pluck('supplier_invoice_id')->map(fn ($id) => (int) $id)->all()
+            : [];
 
-            if ($hasInvoicesPayload) {
-                $computedTotal = 0.0;
-                $pivotRows = [];
-                $now = now();
+        $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($supplierPaymentOrder, $data, $hasInvoicesPayload, $invoiceLines, $invoicesMap) {
+            DB::transaction(function () use ($supplierPaymentOrder, $data, $hasInvoicesPayload, $invoiceLines, $invoicesMap) {
+                $updateFields = collect($data)->except(['invoices', 'invoice_ids'])->toArray();
 
-                foreach ($invoiceLines as $line) {
-                    $inv = $invoicesMap->get($line['supplier_invoice_id']);
-                    if (!$inv) {
-                        continue;
+                if ($hasInvoicesPayload) {
+                    $computedTotal = 0.0;
+                    $pivotRows = [];
+                    $now = now();
+
+                    foreach ($invoiceLines as $line) {
+                        $inv = $invoicesMap->get($line['supplier_invoice_id']);
+                        if (!$inv) {
+                            continue;
+                        }
+                        $allocated = $line['allocated_amount'] !== null
+                            ? round((float) $line['allocated_amount'], 2)
+                            : ($inv->remaining_amount > 0 ? (float) $inv->remaining_amount : (float) $inv->effective_total_amount);
+
+                        $computedTotal += $allocated;
+                        $refs = is_array($inv->tracking_numbers) ? implode(', ', $inv->tracking_numbers) : '';
+
+                        $pivotRows[] = [
+                            'supplier_payment_order_id' => $supplierPaymentOrder->id,
+                            'supplier_invoice_id' => $inv->id,
+                            'allocated_amount' => $allocated,
+                            'invoice_reference' => $refs !== '' ? $refs : ('#' . $inv->id),
+                            'invoice_date' => $inv->date ? Carbon::parse($inv->date)->toDateString() : null,
+                            'invoice_due_date' => $inv->effective_due_date,
+                            'invoice_total_ttc' => (float) $inv->effective_total_amount,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ];
                     }
-                    $allocated = $line['allocated_amount'] !== null
-                        ? round((float) $line['allocated_amount'], 2)
-                        : ($inv->remaining_amount > 0 ? (float) $inv->remaining_amount : (float) $inv->effective_total_amount);
 
-                    $computedTotal += $allocated;
-                    $refs = is_array($inv->tracking_numbers) ? implode(', ', $inv->tracking_numbers) : '';
+                    $supplierPaymentOrder->invoiceItems()->delete();
+                    if (!empty($pivotRows)) {
+                        SupplierPaymentOrderInvoice::insert($pivotRows);
+                    }
 
-                    $pivotRows[] = [
-                        'supplier_payment_order_id' => $supplierPaymentOrder->id,
-                        'supplier_invoice_id' => $inv->id,
-                        'allocated_amount' => $allocated,
-                        'invoice_reference' => $refs !== '' ? $refs : ('#' . $inv->id),
-                        'invoice_date' => $inv->date ? Carbon::parse($inv->date)->toDateString() : null,
-                        'invoice_due_date' => $inv->effective_due_date,
-                        'invoice_total_ttc' => (float) $inv->effective_total_amount,
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ];
+                    if (!isset($updateFields['total_amount']) || $computedTotal > 0) {
+                        $updateFields['total_amount'] = round($computedTotal, 2);
+                    }
                 }
 
-                $supplierPaymentOrder->invoiceItems()->delete();
-                if (!empty($pivotRows)) {
-                    SupplierPaymentOrderInvoice::insert($pivotRows);
+                if (array_key_exists('beneficiary_name', $updateFields) && trim((string) $updateFields['beneficiary_name']) === '') {
+                    $updateFields['beneficiary_name'] = $supplierPaymentOrder->beneficiary_name ?: 'Fournisseur';
                 }
 
-                if (!isset($updateFields['total_amount']) || $computedTotal > 0) {
-                    $updateFields['total_amount'] = round($computedTotal, 2);
+                if (empty($updateFields['amount_in_words']) && isset($updateFields['total_amount'])) {
+                    $currency = $updateFields['currency'] ?? $supplierPaymentOrder->currency ?? 'MAD';
+                    $updateFields['amount_in_words'] = $this->formatSimpleAmountSummary((float) $updateFields['total_amount'], $currency);
                 }
-            }
 
-            if (array_key_exists('beneficiary_name', $updateFields) && trim((string) $updateFields['beneficiary_name']) === '') {
-                $updateFields['beneficiary_name'] = $supplierPaymentOrder->beneficiary_name ?: 'Fournisseur';
-            }
-
-            if (empty($updateFields['amount_in_words']) && isset($updateFields['total_amount'])) {
-                $currency = $updateFields['currency'] ?? $supplierPaymentOrder->currency ?? 'MAD';
-                $updateFields['amount_in_words'] = $this->formatSimpleAmountSummary((float) $updateFields['total_amount'], $currency);
-            }
-
-            $supplierPaymentOrder->update($updateFields);
+                $supplierPaymentOrder->update($updateFields);
+            });
         });
 
         $supplierPaymentOrder->load(self::ORDER_RELATIONS);
-        $this->broadcastChange('SupplierPaymentOrder', 'updated', $supplierPaymentOrder->id, $supplierPaymentOrder->toArray(), $oldData);
+        $this->broadcastOrderChange('updated', $supplierPaymentOrder, $oldData, $oldInvoiceIds);
 
         return response()->json(['payment_order' => $supplierPaymentOrder], 200);
     }
@@ -325,14 +335,16 @@ class SupplierPaymentOrderController extends Controller
         $oldData = $supplierPaymentOrder->toArray();
         $createdPayments = [];
 
-        DB::transaction(function () use ($supplierPaymentOrder, $data, $recordPayment, $paymentDate, &$createdPayments) {
-            $createdPayments = $this->applyStatusUpdate($supplierPaymentOrder, $data, $recordPayment, $paymentDate);
+        $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($supplierPaymentOrder, $data, $recordPayment, $paymentDate, &$createdPayments) {
+            DB::transaction(function () use ($supplierPaymentOrder, $data, $recordPayment, $paymentDate, &$createdPayments) {
+                $createdPayments = $this->applyStatusUpdate($supplierPaymentOrder, $data, $recordPayment, $paymentDate);
+            });
         });
 
         $this->dispatchStatusSideEffects($createdPayments);
 
         $supplierPaymentOrder->load(self::ORDER_RELATIONS);
-        $this->broadcastChange('SupplierPaymentOrder', 'updated', $supplierPaymentOrder->id, $supplierPaymentOrder->toArray(), $oldData);
+        $this->broadcastOrderChange('updated', $supplierPaymentOrder, $oldData);
 
         return response()->json([
             'payment_order' => $supplierPaymentOrder,
@@ -377,31 +389,27 @@ class SupplierPaymentOrderController extends Controller
 
         $createdPayments = [];
 
-        DB::transaction(function () use ($orders, $data, $recordPayment, $paymentDates, &$createdPayments) {
-            foreach ($orders as $order) {
-                $payments = $this->applyStatusUpdate(
-                    $order,
-                    $data,
-                    $recordPayment,
-                    $paymentDates[$order->id]
-                );
-                if (!empty($payments)) {
-                    array_push($createdPayments, ...$payments);
+        $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($orders, $data, $recordPayment, $paymentDates, &$createdPayments) {
+            DB::transaction(function () use ($orders, $data, $recordPayment, $paymentDates, &$createdPayments) {
+                foreach ($orders as $order) {
+                    $payments = $this->applyStatusUpdate(
+                        $order,
+                        $data,
+                        $recordPayment,
+                        $paymentDates[$order->id]
+                    );
+                    if (!empty($payments)) {
+                        array_push($createdPayments, ...$payments);
+                    }
                 }
-            }
+            });
         });
 
         $this->dispatchStatusSideEffects($createdPayments);
 
         $orders->load(self::ORDER_RELATIONS);
         foreach ($orders as $order) {
-            $this->broadcastChange(
-                'SupplierPaymentOrder',
-                'updated',
-                $order->id,
-                $order->toArray(),
-                $oldDataById[$order->id] ?? []
-            );
+            $this->broadcastOrderChange('updated', $order, $oldDataById[$order->id] ?? []);
         }
 
         return response()->json([
@@ -541,14 +549,31 @@ class SupplierPaymentOrderController extends Controller
      */
     private function dispatchStatusSideEffects(array $createdPayments): void
     {
-        foreach ($createdPayments as $payment) {
-            $payment->load('supplierInvoice', 'supplier');
-            $this->broadcastChange('SupplierPayment', 'created', $payment->id, $payment->toArray());
+        if (empty($createdPayments)) {
+            return;
         }
 
-        if (!empty($createdPayments)) {
-            app(InvoiceSettlementService::class)->resolveSettledNotifications();
+        $invoiceIds = [];
+        foreach ($createdPayments as $payment) {
+            $payment->load('supplierInvoice', 'supplier');
+            if ($payment->supplier_invoice_id) {
+                $invoiceIds[] = (int) $payment->supplier_invoice_id;
+            }
         }
+
+        $settlementsById = $this->buildInvoiceSettlementsMap($invoiceIds);
+
+        foreach ($createdPayments as $payment) {
+            $payload = $payment->toArray();
+            $invId = $payment->supplier_invoice_id ? (int) $payment->supplier_invoice_id : null;
+            if ($invId && isset($settlementsById[$invId])) {
+                $payload['invoice_settlement'] = $settlementsById[$invId];
+                $payload['invoice_settlements'] = [$settlementsById[$invId]];
+            }
+            $this->broadcastChange('SupplierPayment', 'created', $payment->id, $payload);
+        }
+
+        app(InvoiceSettlementService::class)->resolveSettledNotifications();
     }
 
     /**
@@ -569,12 +594,18 @@ class SupplierPaymentOrderController extends Controller
     public function destroySingle(SupplierPaymentOrder $supplierPaymentOrder)
     {
         $id = $supplierPaymentOrder->id;
-        DB::transaction(function () use ($supplierPaymentOrder) {
-            $supplierPaymentOrder->invoiceItems()->delete();
-            $supplierPaymentOrder->delete();
+        $affectedInvoiceIds = $supplierPaymentOrder->invoiceItems()->pluck('supplier_invoice_id')->map(fn ($v) => (int) $v)->all();
+
+        $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($supplierPaymentOrder) {
+            DB::transaction(function () use ($supplierPaymentOrder) {
+                $supplierPaymentOrder->invoiceItems()->delete();
+                $supplierPaymentOrder->delete();
+            });
         });
 
-        $this->broadcastChange('SupplierPaymentOrder', 'deleted', $id);
+        $settlements = array_values($this->buildInvoiceSettlementsMap($affectedInvoiceIds));
+        $deletePayload = !empty($settlements) ? ['invoice_settlements' => $settlements] : [];
+        $this->broadcastChange('SupplierPaymentOrder', 'deleted', $id, $deletePayload);
 
         return response()->json(['message' => 'Deleted', 'count' => 1], 200);
     }
@@ -594,18 +625,87 @@ class SupplierPaymentOrderController extends Controller
             return response()->json(['message' => 'No IDs provided'], 400);
         }
 
-        DB::transaction(function () use ($ids) {
-            SupplierPaymentOrder::whereIn('id', $ids)->each(function (SupplierPaymentOrder $order) {
-                $order->invoiceItems()->delete();
-                $order->delete();
+        $affectedByOrder = [];
+        $orders = SupplierPaymentOrder::with('invoiceItems')->whereIn('id', $ids)->get();
+        foreach ($orders as $order) {
+            $affectedByOrder[$order->id] = $order->invoiceItems->pluck('supplier_invoice_id')->map(fn ($v) => (int) $v)->all();
+        }
+
+        $this->withoutObserverBroadcast(['SupplierPaymentOrder', 'SupplierPayment'], function () use ($orders) {
+            DB::transaction(function () use ($orders) {
+                foreach ($orders as $order) {
+                    $order->invoiceItems()->delete();
+                    $order->delete();
+                }
             });
         });
 
+        $allAffectedIds = [];
+        foreach ($affectedByOrder as $invIds) {
+            array_push($allAffectedIds, ...$invIds);
+        }
+        $settlementsById = $this->buildInvoiceSettlementsMap($allAffectedIds);
+
         foreach ($ids as $id) {
-            $this->broadcastChange('SupplierPaymentOrder', 'deleted', $id);
+            $orderSettlements = [];
+            foreach ($affectedByOrder[$id] ?? [] as $invId) {
+                if (isset($settlementsById[$invId])) {
+                    $orderSettlements[] = $settlementsById[$invId];
+                }
+            }
+            $deletePayload = !empty($orderSettlements) ? ['invoice_settlements' => $orderSettlements] : [];
+            $this->broadcastChange('SupplierPaymentOrder', 'deleted', $id, $deletePayload);
         }
 
         return response()->json(['message' => 'Deleted', 'count' => count($ids)], 200);
+    }
+
+    private function broadcastOrderChange(string $action, SupplierPaymentOrder $order, array $oldData = [], array $extraInvoiceIds = []): void
+    {
+        $payload = $order->toArray();
+        $invIds = array_merge(
+            $extraInvoiceIds,
+            $order->invoiceItems->pluck('supplier_invoice_id')->map(fn ($v) => (int) $v)->all()
+        );
+        $settlements = array_values($this->buildInvoiceSettlementsMap($invIds));
+        if (!empty($settlements)) {
+            $payload['invoice_settlements'] = $settlements;
+            if (count($settlements) === 1) {
+                $payload['invoice_settlement'] = $settlements[0];
+            }
+        }
+
+        $this->broadcastChange('SupplierPaymentOrder', $action, $order->id, $payload, $oldData);
+    }
+
+    private function buildInvoiceSettlementsMap(array $invoiceIds): array
+    {
+        $invoiceIds = array_values(array_unique(array_filter(array_map('intval', $invoiceIds))));
+        if (empty($invoiceIds)) {
+            return [];
+        }
+
+        $invoices = SupplierInvoice::whereIn('id', $invoiceIds)->get();
+        if ($invoices->isEmpty()) {
+            return [];
+        }
+
+        app(InvoiceSettlementService::class)->enrichSupplierInvoices($invoices);
+
+        $map = [];
+        foreach ($invoices as $inv) {
+            $map[(int) $inv->id] = [
+                'id' => (int) $inv->id,
+                'paid_amount' => (float) $inv->paid_amount,
+                'remaining_amount' => (float) $inv->remaining_amount,
+                'settlement_status' => $inv->settlement_status,
+                'days_overdue' => (int) $inv->days_overdue,
+                'days_until_due' => $inv->days_until_due,
+                'payment_orders_count' => (int) ($inv->payment_orders_count ?? 0),
+            ];
+        }
+
+        return $map;
     }
 
     /**
