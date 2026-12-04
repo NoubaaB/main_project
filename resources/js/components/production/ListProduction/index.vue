@@ -31,9 +31,9 @@
       </div>
 
       <div class="lp-hero-actions">
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchProductions(true); fetchAnalytics()" :loading="loading">{{ $t('refresh') }}</v-btn>
-        <v-btn v-if="selected.length && auth.hasPermission('production.edit')" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-pencil-box-multiple-outline" @click="showBulkEdit = true">{{ $t('bulk_edit') }} ({{ selected.length }})</v-btn>
-        <v-btn v-if="selected.length && auth.hasPermission('production.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
+        <v-btn variant="tonal" color="white" rounded size="small" class="text-none flex-shrink-0" style="white-space: nowrap;" prepend-icon="mdi-refresh" @click="fetchProductions(true); fetchAnalytics()" :loading="loading">{{ $t('refresh') }}</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('production.edit')" variant="tonal" color="white" rounded size="small" class="text-none flex-shrink-0" style="white-space: nowrap;" prepend-icon="mdi-pencil-box-multiple-outline" :disabled="loading" @click="showBulkEdit = true">{{ $t('bulk_edit') }} ({{ selected.length }})</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('production.delete')" variant="tonal" color="error" rounded size="small" class="text-none flex-shrink-0" style="white-space: nowrap;" prepend-icon="mdi-delete" :disabled="loading" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
       </div>
     </div>
   </div>
@@ -326,6 +326,21 @@
               inline
               class="ml-1"
             ></v-badge>
+          </v-btn>
+
+          <v-btn
+            v-if="selected.length && auth.hasPermission('production.edit')"
+            variant="flat"
+            color="#00897B"
+            rounded="lg"
+            size="small"
+            class="lp-filter-btn text-white font-weight-bold text-none flex-shrink-0"
+            style="white-space: nowrap;"
+            prepend-icon="mdi-pencil-box-multiple-outline"
+            :disabled="loading"
+            @click="showBulkEdit = true"
+          >
+            {{ $t('bulk_edit') }} ({{ selected.length }})
           </v-btn>
 
           <v-btn
@@ -1231,7 +1246,10 @@
               color="#00897B"
               rounded="lg"
               size="small"
+              class="text-none flex-shrink-0"
+              style="white-space: nowrap;"
               prepend-icon="mdi-pencil-box-multiple-outline"
+              :disabled="loading"
               @click="showBulkEdit = true"
             >
               {{ $t('bulk_edit') }} ({{ selected.length }})
@@ -1244,7 +1262,10 @@
               color="error"
               rounded="lg"
               size="small"
+              class="text-none flex-shrink-0"
+              style="white-space: nowrap;"
               prepend-icon="mdi-delete"
+              :disabled="loading"
               @click="confirmBulkDelete"
             >
               {{ $t('delete_selected') }} ({{ selected.length }})
@@ -1514,7 +1535,7 @@
   <v-card-text v-if="activeTab === 1" class="pa-0">
     <AddProduction />
   </v-card-text>
-  <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_production_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn @click="deleteDialog=false" variant="text">{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
+  <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_production_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn color="red-lighten-1" @click="deleteDialog=false" variant="text" rounded>{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
 </v-card>
 <BulkUpdateDialog v-model="showBulkEdit" module="production" :selected-records="selectedProductionRecords" module-color="#00897B" @updated="onBulkUpdated" />
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Production" :auditable-id="auditLogRecordId" module-color="#00897B" />
@@ -1531,7 +1552,7 @@
   elevation="12"
   min-width="360"
   max-width="430"
-  @update:modelValue="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+  @update:model-value="onSnackbarModelUpdate"
 >
   <v-progress-linear :model-value="snackbarProgress" color="#00897B" height="3" class="mb-2" rounded></v-progress-linear>
   <div class="d-flex align-center mb-2">
@@ -1876,7 +1897,7 @@ export default {
 .lp-hero{background:linear-gradient(135deg,rgb(0, 105, 92) 0%,rgb(0, 137, 123) 40%,rgb(38, 166, 154) 100%);border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0;min-height:100px}
 .lp-hero-inner{position:relative;z-index:1;padding:22px 26px;color:#fff;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
 .lp-hero-title{font-size:19px;font-weight:800}
-.lp-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+.lp-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .lp-hero-kpi{display:flex;flex-direction:column;align-items:flex-start;padding:6px 14px;background:rgba(255,255,255,.14);backdrop-filter:blur(8px);border-radius:12px;border:1px solid rgba(255,255,255,.2);min-width:90px}
 .lp-kpi-val{font-size:14px;font-weight:800;line-height:1.2;color:#ffffff}
 .lp-kpi-lbl{font-size:10px;text-transform:uppercase;letter-spacing:.5px;opacity:.85;color:#e0f2f1}

@@ -35,6 +35,15 @@ export default {
       productions: [], loading: false, selected: [],
       _isActive: true,
       _hasLoaded: false,
+      _skipInitialActivated: false,
+      _suppressNextDateRangeFetch: false,
+      _lastRequestedRangeKey: '',
+      _fetchInFlight: null,
+      _fetchInFlightKey: '',
+      _fetchSeq: 0,
+      _analyticsInFlight: null,
+      _analyticsInFlightKey: '',
+      _analyticsSeq: 0,
       _lastWsSeq: 0,
       _closedYearsLoadedAt: 0,
       showBulkEdit: false,
@@ -438,7 +447,10 @@ export default {
       const yieldLines = (d.yield_series || []).map(ys => ({
         name: ys.name + ' ' + this.$t('yield') + ' (%)',
         type: 'line',
-        data: ys.data || [],
+        data: (ys.data || []).map(pt => ({
+          x: pt?.x,
+          y: Number.isFinite(Number(pt?.y)) ? Number(pt.y) : 0,
+        })),
       }));
       return [...barSeries, ...yieldLines];
     },
@@ -466,14 +478,19 @@ export default {
         { seriesName: firstBarName, show: false, labels: { formatter: v => '' } },
         { seriesName: firstBarName, show: false, labels: { formatter: v => '' } },
       ];
+      const hasPositiveYield = yieldSeries.some(ys => (ys.data || []).some(pt => Number(pt?.y || 0) > 0));
       yieldSeries.forEach((ys, i) => {
         yaxisArr.push({
           opposite: true,
           seriesName: ys.name + ' ' + this.$t('yield') + ' (%)',
           show: i === 0,
           title: i === 0 ? { text: this.$t('yield') + ' (%)', style: { fontSize: '11px', fontWeight: 700, color: '#FF9800' } } : undefined,
-          labels: { style: { fontSize: '10px' }, formatter: v => Math.round(v) + '%' },
+          labels: {
+            style: { fontSize: '10px' },
+            formatter: v => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Math.round(Number(v)) + '%' : '0%'),
+          },
           min: 0,
+          ...(hasPositiveYield ? {} : { max: 100 }),
         });
       });
       return {
@@ -486,8 +503,11 @@ export default {
         tooltip: {
           shared: true, intersect: false, y: {
             formatter: (v, { seriesIndex, dataPointIndex }) => {
-              if (seriesIndex >= 4) return Math.round(v) + '%';
-              let txt = this.main.formatDisplayNumber(v) + ' Kg';
+              if (seriesIndex >= 4) {
+                return v !== null && v !== undefined && Number.isFinite(Number(v)) ? Math.round(Number(v)) + '%' : '0%';
+              }
+              const safeVal = v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : 0;
+              let txt = this.main.formatDisplayNumber(safeVal) + ' Kg';
               if (seriesIndex === 3 && eqData[dataPointIndex]) {
                 txt += ' (' + this.$t(eqData[dataPointIndex].label || 'equilibrium') + ')';
               }
@@ -568,12 +588,17 @@ export default {
   },
   mounted() {
     this._isActive = true;
+    this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     this.fetchProductions(true); this.fetchAnalytics(); this.fetchClosedYears(); mitt.on('model-changed', this.onMC);
   },
   activated() {
     this._isActive = true;
+    if (this._skipInitialActivated) {
+      this._skipInitialActivated = false;
+      return;
+    }
     if (!this._closedYearsLoadedAt || Date.now() - this._closedYearsLoadedAt > 300000) {
       this.fetchClosedYears();
     }
@@ -586,7 +611,10 @@ export default {
     this._isActive = false;
   },
   beforeUnmount() {
-    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+    if (this.snackbarTimer) {
+      clearInterval(this.snackbarTimer);
+      this.snackbarTimer = null;
+    }
     mitt.off('model-changed', this.onMC);
     if (this._listWorker) {
       this._listWorker.terminate();
@@ -691,9 +719,51 @@ export default {
         this.main.add_snackbar({ show: true, message: msg, color: 'info' });
       }
     },
+    _formatBulkSummaryDetail(payload) {
+      const count = Number(payload?.updated_count ?? (Array.isArray(payload?.updated_ids) ? payload.updated_ids.length : (Array.isArray(payload?.records) ? payload.records.length : 0)));
+      const detailUpd = Number(payload?.detail_updated_count || 0);
+      const detailAdd = Number(payload?.detail_added_count || 0);
+      const skipped = Array.isArray(payload?.skipped_invoiced_ids) ? payload.skipped_invoiced_ids.length : 0;
+      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('productions') })];
+      if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
+      if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
+      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
+      if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
+      return { count, detail: detailParts.join(' • ') };
+    },
+    _notifyBulkWsSummary(d, recordData) {
+      if (!this._isActive) return;
+      const actor = d?.user_name || this.$t('system');
+      const { detail } = this._formatBulkSummaryDetail(recordData);
+      const title = `${this.$t('realtime_sync')}: ${this.$t('bulk_edit')} (${actor})`;
+      if (typeof this.triggerSummarySnackbar === 'function') {
+        this.triggerSummarySnackbar(title, detail, 'info');
+      } else {
+        this.main.add_snackbar({ show: true, message: `${title} — ${detail}`, color: 'info' });
+      }
+    },
+    _closeExpandedForIds(ids = []) {
+      if (!this.expanded || !Object.keys(this.expanded).length) return;
+      const validIds = new Set((this.productions || []).map(p => Number(p.id)));
+      const dropIds = new Set((ids || []).map(Number).filter(Boolean));
+      const next = {};
+      let changed = false;
+      for (const [k, v] of Object.entries(this.expanded)) {
+        const numId = Number(k);
+        if (!v || dropIds.has(numId) || !validIds.has(numId)) {
+          changed = true;
+          continue;
+        }
+        next[k] = v;
+      }
+      if (changed) {
+        this.expanded = next;
+      }
+    },
     _mergeProductionFields(mapped, prev) {
       if (mapped && mapped._cachedGroupDetails) delete mapped._cachedGroupDetails;
       if (!prev) return;
+      if (prev._cachedGroupDetails) delete prev._cachedGroupDetails;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
       if (mapped.quality_control === undefined && prev.quality_control !== undefined) {
         mapped.quality_control = prev.quality_control;
@@ -747,6 +817,9 @@ export default {
           mergeFieldsFn: (m, p) => this._mergeProductionFields(m, p),
         });
         if (patchRes.changed) {
+          if (patchRes.op === 'deleted' || patchRes.op === 'removed_out_of_range') {
+            this._closeExpandedForIds([id]);
+          }
           this._syncWorkerAfterPatch();
           this._recomputeAnalyticsFromProductions();
           if (!isLocal && !suppressNotify) this._notifyWsSync(action, id);
@@ -757,7 +830,26 @@ export default {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
       if (model === 'Production') {
-        if (recordData?.is_bulk_summary || Number(recordId || 0) === 0) return;
+        const isBulkSummary = Boolean(recordData?.is_bulk_summary || d.is_bulk_summary);
+        if (isBulkSummary) {
+          if (!isLocal) {
+            this._recomputeAnalyticsFromProductions();
+            const rd = recordData || {};
+            const changedFields = Array.isArray(rd.changed_fields) ? rd.changed_fields : [];
+            if (
+              Number(rd.detail_updated_count || 0) > 0 ||
+              Number(rd.detail_added_count || 0) > 0 ||
+              changedFields.some(f => ['date', 'charge_id', 'production_type'].includes(f))
+            ) {
+              this.fetchAnalytics();
+            }
+            if (this._isActive) {
+              this._notifyBulkWsSummary(d, rd);
+            }
+          }
+          return;
+        }
+        if (Number(recordId || 0) === 0) return;
         const isBulkPart = Boolean(recordData?._is_bulk_part || d._is_bulk_part);
         const res = patchDateScopedList(this.productions, d, {
           dateRange: this.dateRange,
@@ -774,6 +866,9 @@ export default {
           return;
         }
         if (res.changed) {
+          if (res.op === 'deleted' || res.op === 'removed_out_of_range') {
+            this._closeExpandedForIds([recordId]);
+          }
           this._syncWorkerAfterPatch();
           this._recomputeAnalyticsFromProductions();
           if (!isLocal && !isBulkPart) this._notifyWsSync(action, recordId);
@@ -834,9 +929,18 @@ export default {
       if (model === 'FiscalYearClosing') this.fetchClosedYears();
     },
     mapProduction(c) {
+      const totWeight = Number(c.total_weight ?? 0) > 0
+        ? Number(c.total_weight)
+        : (c.detail_productions || []).reduce((s, dp) => s + Number(dp.weight || 0), 0);
+      const totPrice = Number(c.total_price ?? 0) > 0
+        ? Number(c.total_price)
+        : (c.detail_productions || []).reduce((s, dp) => s + Number(dp.total_price || (Number(dp.weight || dp.nbr_box || 0) * Number(dp.unit_price || 0)) || 0), 0);
+
       return {
         ...c,
         id: Number(c.id),
+        total_weight: totWeight,
+        total_price: totPrice,
         _suppliers: c.supplier?.name || c.client?.name || '-',
         _tracking: (c.production_tracking_number || []).join(', ') || '-',
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',
@@ -849,8 +953,17 @@ export default {
     },
     onDateRangeChange(val) {
       if (val && val.start && val.end) {
+        const newKey = `${this.fmtDate(val.start)}|${this.fmtDate(val.end)}`;
         this.dateRange = [val.start, val.end];
         this.datePreset = detectMatchingPreset(val.start, val.end);
+        if (this._suppressNextDateRangeFetch) {
+          this._suppressNextDateRangeFetch = false;
+          if (newKey === this._lastRequestedRangeKey) return;
+        }
+        if (newKey === this._lastRequestedRangeKey && (this._hasLoaded || this._fetchInFlight)) {
+          return;
+        }
+        this._lastRequestedRangeKey = newKey;
         this.fetchProductions(true);
         this.fetchAnalytics();
       }
@@ -860,29 +973,62 @@ export default {
       this.datePreset = val;
       const range = getDatePresetRange(val);
       if (!range) return;
+      const newKey = `${this.fmtDate(range.start)}|${this.fmtDate(range.end)}`;
+      if (newKey === this._lastRequestedRangeKey && (this._hasLoaded || this._fetchInFlight)) {
+        return;
+      }
+      this._suppressNextDateRangeFetch = true;
+      this._lastRequestedRangeKey = newKey;
       this.dateRange = [range.start, range.end];
+      this.$nextTick(() => {
+        this._suppressNextDateRangeFetch = false;
+      });
       this.fetchProductions(true);
       this.fetchAnalytics();
     },
     async fetchAnalytics() {
+      const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
+      const date_start = this.fmtDate(ds), date_end = this.fmtDate(de);
+      const reqKey = `${date_start}|${date_end}|${this.chartMode}`;
+      if (this._analyticsInFlight && this._analyticsInFlightKey === reqKey) {
+        return this._analyticsInFlight;
+      }
+      const seq = ++this._analyticsSeq;
       this.analyticsLoading = true;
-      try {
-        const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
-        const date_start = this.fmtDate(ds), date_end = this.fmtDate(de);
+      const task = (async () => {
         try {
-          const analytics = await gqlGetProductionAnalytics({ date_start, date_end, mode: this.chartMode });
-          if (analytics) {
-            this.analyticsData = analytics;
-          } else {
-            throw new Error('GraphQL returned null');
+          let data = null;
+          try {
+            const analytics = await gqlGetProductionAnalytics({ date_start, date_end, mode: this.chartMode });
+            if (analytics) {
+              data = analytics;
+            } else {
+              throw new Error('GraphQL returned null');
+            }
+          } catch (gqlErr) {
+            console.warn('[ListProduction] GraphQL analytics failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/productions/analytics', { params: { date_start, date_end, mode: this.chartMode } });
+            data = r.data;
           }
-        } catch (gqlErr) {
-          console.warn('[ListProduction] GraphQL analytics failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/productions/analytics', { params: { date_start, date_end, mode: this.chartMode } });
-          this.analyticsData = r.data;
+          if (seq === this._analyticsSeq) {
+            this.analyticsData = data;
+          }
+        } catch (e) {
+          console.error(e);
+          if (seq === this._analyticsSeq) {
+            this.analyticsData = null;
+          }
+        } finally {
+          if (seq === this._analyticsSeq) {
+            this.analyticsLoading = false;
+            this._analyticsInFlight = null;
+            this._analyticsInFlightKey = '';
+          }
         }
-      } catch (e) { console.error(e); this.analyticsData = null }
-      this.analyticsLoading = false;
+      })();
+      this._analyticsInFlight = task;
+      this._analyticsInFlightKey = reqKey;
+      return task;
     },
     async fetchClosedYears() {
       try {
@@ -893,27 +1039,46 @@ export default {
     },
     async fetchProductions(force = false) {
       if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
+      const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
+      const date_start = this.fmtDate(ds), date_end = this.fmtDate(de);
+      const reqKey = `${date_start}|${date_end}`;
+      if (this._fetchInFlight && this._fetchInFlightKey === reqKey) {
+        return this._fetchInFlight;
+      }
+      this._lastRequestedRangeKey = reqKey;
+      const seq = ++this._fetchSeq;
       this.loading = true;
-      try {
-        const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
-        const date_start = this.fmtDate(ds), date_end = this.fmtDate(de);
-        let prods = [];
+      const task = (async () => {
         try {
-          prods = await gqlGetProductions({ date_start, date_end });
-        } catch (gqlErr) {
-          console.warn('[ListProduction] GraphQL fetch failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/productions', { params: { date_start, date_end } });
-          prods = r.data.productions || [];
+          let prods = [];
+          try {
+            prods = await gqlGetProductions({ date_start, date_end });
+          } catch (gqlErr) {
+            console.warn('[ListProduction] GraphQL fetch failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/productions', { params: { date_start, date_end } });
+            prods = r.data.productions || [];
+          }
+          if (seq !== this._fetchSeq) return;
+          this.productions = (prods || []).map(c => this.mapProduction(c));
+          this._cachedWorkerItems = toRaw(this.productions);
+          this.dispatchWorkerFilter(0);
+          this._hasLoaded = true;
+          this._lastWsSeq = getWsReconnectSeq();
+          // Fetch open issue counts and merge
+          this._fetchIssueCounts('Production');
+        } catch (e) {
+          console.error(e);
+        } finally {
+          if (seq === this._fetchSeq) {
+            this.loading = false;
+            this._fetchInFlight = null;
+            this._fetchInFlightKey = '';
+          }
         }
-        this.productions = (prods || []).map(c => this.mapProduction(c));
-        this._cachedWorkerItems = toRaw(this.productions);
-        this.dispatchWorkerFilter(0);
-        this._hasLoaded = true;
-        this._lastWsSeq = getWsReconnectSeq();
-        // Fetch open issue counts and merge
-        this._fetchIssueCounts('Production');
-      } catch (e) { console.error(e) }
-      this.loading = false;
+      })();
+      this._fetchInFlight = task;
+      this._fetchInFlightKey = reqKey;
+      return task;
     },
     async _fetchIssueCounts(type) {
       try {
@@ -1044,7 +1209,9 @@ export default {
       const updated = payload?.records || [];
       const isMulti = updated.length > 1;
       let changed = false;
+      const updatedIds = [];
       for (const rec of updated) {
+        updatedIds.push(Number(rec.id));
         const res = patchDateScopedList(this.productions, {
           model: 'Production',
           action: 'updated',
@@ -1073,24 +1240,21 @@ export default {
           _local: true,
         });
       }
-      if (changed) {
+      this._closeExpandedForIds(updatedIds);
+      for (const p of this.productions) {
+        if (p && p._cachedGroupDetails) delete p._cachedGroupDetails;
+      }
+      if (changed || updated.length > 0) {
         this._syncWorkerAfterPatch();
         this._recomputeAnalyticsFromProductions();
+        this.fetchAnalytics();
       }
       this.selected = [];
-      const count = payload?.updated_count ?? updated.length;
-      const detailUpd = Number(payload?.detail_updated_count || 0);
-      const detailAdd = Number(payload?.detail_added_count || 0);
-      const skipped = (payload?.skipped_invoiced_ids || []).length;
-      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('productions') })];
-      if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
-      if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
-      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
-      if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
+      const { count, detail } = this._formatBulkSummaryDetail(payload);
       if (typeof this.triggerSummarySnackbar === 'function') {
-        this.triggerSummarySnackbar(this.$t('bulk_edit'), detailParts.join(' • '), 'success');
+        this.triggerSummarySnackbar(`${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`, detail, 'success');
       } else {
-        this.main.add_snackbar({ show: true, message: detailParts.join(' • '), color: 'success' });
+        this.main.add_snackbar({ show: true, message: detail, color: 'success' });
       }
     },
     getInvoiceYear() {
@@ -1292,8 +1456,17 @@ export default {
       this.summarySnackbar.show = false;
     },
     exportExcel() { const data = this.colFilteredItems.map(c => { const row = {}; this.headers.filter(h => h.key !== 'actions' && h.key !== 'expand').forEach(h => { row[h.title] = this.cellText(h.key, c) }); return row }); const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Productions'); XLSX.writeFile(wb, `productions_${this.today}.xlsx`) },
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     showInvoiceSummarySnackbar({ isError = false, title = '', tracking = '', partnerLabel = '', partner = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', dueDate = '', createdSupplierInvoice = null }) {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = {
         show: true,
         isError,
@@ -1314,11 +1487,17 @@ export default {
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);
-        if (this.snackbarProgress <= 0) clearInterval(this.snackbarTimer);
+        if (this.snackbarProgress <= 0) {
+          clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
+        }
       }, 100);
     },
     triggerSummarySnackbar(title, detail = '', color = 'success') {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = {
         show: true,
         title,
@@ -1344,6 +1523,7 @@ export default {
         this.snackbarProgress -= step;
         if (this.snackbarProgress <= 0) {
           clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
           this.summarySnackbar.show = false;
         }
       }, interval);

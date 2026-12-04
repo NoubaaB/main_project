@@ -40,6 +40,7 @@ class BulkRecordUpdateService
             'response_key' => 'charges',
             'detail_relation' => 'detailCharges',
             'detail_model' => 'DetailCharge',
+            'detail_table' => 'detail_charges',
             'detail_category_fk' => 'detail_charge_category_id',
             'detail_category_table' => 'detail_charge_categories',
             'source_type' => 'DetailCharge',
@@ -80,6 +81,7 @@ class BulkRecordUpdateService
             'response_key' => 'productions',
             'detail_relation' => 'detailProductions',
             'detail_model' => 'DetailProduction',
+            'detail_table' => 'detail_productions',
             'detail_category_fk' => 'detail_production_category_id',
             'detail_category_table' => 'detail_production_categories',
             'source_type' => 'DetailProduction',
@@ -121,6 +123,7 @@ class BulkRecordUpdateService
             'response_key' => 'shippings',
             'detail_relation' => 'detailShippings',
             'detail_model' => 'DetailShipping',
+            'detail_table' => 'detail_shippings',
             'detail_category_fk' => 'detail_shipping_category_id',
             'detail_category_table' => 'detail_shipping_categories',
             'source_type' => 'DetailShipping',
@@ -174,58 +177,65 @@ class BulkRecordUpdateService
         $cfg = self::MODULE_CONFIG[$module] ?? throw new \InvalidArgumentException("Unsupported bulk module: {$module}");
 
         $base = $request->validate([
-            'ids' => 'required|array|min:1',
+            'ids' => 'required_without:record_updates|nullable|array|min:1',
             'ids.*' => "integer|exists:{$cfg['table']},id",
             'field' => 'nullable|string',
             'fields' => 'nullable|array',
+            'record_updates' => 'nullable|array',
+            'record_updates.*.id' => "required|integer|exists:{$cfg['table']},id",
+            'record_updates.*.fields' => 'required|array',
             'detail_operations' => 'nullable|array',
         ]);
 
         $rawFields = is_array($request->input('fields'))
             ? $request->input('fields')
             : ($request->filled('field') ? [$request->input('field') => $request->input('value')] : []);
-
+        $rawRecordUpdates = is_array($request->input('record_updates')) ? $request->input('record_updates') : [];
         $rawDetailOps = is_array($request->input('detail_operations')) ? $request->input('detail_operations') : [];
 
-        if (empty($rawFields) && empty($rawDetailOps)) {
+        if (empty($rawFields) && !$this->hasNonEmptyRecordUpdates($rawRecordUpdates) && empty($rawDetailOps)) {
             return response()->json(['message' => 'No fields or detail operations provided for bulk update.'], 422);
         }
 
-        $validatedFields = !empty($rawFields)
+        $globalValidatedFields = !empty($rawFields)
             ? $this->validateParentFields($module, $cfg, $rawFields)
             : [];
+        if ($globalValidatedFields instanceof JsonResponse) {
+            return $globalValidatedFields;
+        }
+
+        $perRecordValidatedFields = $this->validateRecordUpdates($module, $cfg, $rawRecordUpdates);
+        if ($perRecordValidatedFields instanceof JsonResponse) {
+            return $perRecordValidatedFields;
+        }
 
         $detailOps = !empty($rawDetailOps)
             ? $this->validateAndNormalizeDetailOps($module, $cfg, $rawDetailOps)
             : null;
 
-        if ($validatedFields instanceof JsonResponse) {
-            return $validatedFields;
+        $ids = !empty($base['ids'])
+            ? array_values(array_unique(array_map('intval', $base['ids'])))
+            : array_values(array_unique(array_map(fn ($ru) => (int) $ru['id'], $rawRecordUpdates)));
+
+        if (empty($ids)) {
+            return response()->json(['message' => 'No records provided for bulk update.'], 422);
         }
 
-        if ($fiscalError = $this->checkClosedFiscalYears($module, $validatedFields)) {
+        if ($fiscalError = $this->checkClosedFiscalYearsForBatch($module, $ids, $globalValidatedFields, $perRecordValidatedFields)) {
             return $fiscalError;
         }
 
-        $ids = array_values(array_unique(array_map('intval', $base['ids'])));
         $modelClass = $cfg['model_class'];
         $detailRelation = $cfg['detail_relation'];
-
         $records = $modelClass::with([$detailRelation])->whereIn('id', $ids)->get();
 
-        $onlyNoteUpdate = ($detailOps === null)
-            && !empty($validatedFields)
-            && empty(array_diff(array_keys($validatedFields), ['observation', 'description']));
-
-        $skippedInvoicedIds = [];
-        $updatable = collect();
-        foreach ($records as $rec) {
-            if ($this->isRecordLockedByInvoice($module, $rec, $onlyNoteUpdate)) {
-                $skippedInvoicedIds[] = (int) $rec->id;
-                continue;
-            }
-            $updatable->push($rec);
-        }
+        [$updatable, $skippedInvoicedIds, $effectiveFieldsById] = $this->partitionUpdatableRecords(
+            $module,
+            $records,
+            $globalValidatedFields,
+            $perRecordValidatedFields,
+            $detailOps !== null
+        );
 
         if ($updatable->isEmpty()) {
             $invoiceLabel = match ($module) {
@@ -240,222 +250,386 @@ class BulkRecordUpdateService
             ], 422);
         }
 
-        $oldDataById = [];
-        $actuallyUpdated = collect();
-        $detailUpdatedCount = 0;
-        $detailAddedCount = 0;
-        $warehouseTouched = false;
+        $state = [
+            'old_data_by_id' => [],
+            'actually_updated' => collect(),
+            'detail_updated_count' => 0,
+            'detail_added_count' => 0,
+            'warehouse_touched' => false,
+            'applied_parent_keys' => [],
+            'applied_detail_keys' => [],
+        ];
 
-        $overrides = $this->resolveNameOverrides($validatedFields);
-        $taxService = app(MoroccanTaxService::class);
-        $secService = $module === 'Production' ? app(SecondaryPackagingService::class) : null;
-        $secCategories = ($module === 'Production' && ($detailOps !== null || array_key_exists('date', $validatedFields)))
-            ? DetailProductionCategory::all()->keyBy('id')
-            : null;
-        $secConfigs = ($module === 'Production' && ($detailOps !== null || array_key_exists('date', $validatedFields)))
-            ? PackageSecondaryConfig::orderBy('date_start', 'desc')->orderBy('id', 'desc')->get()
-            : null;
+        $needsSecMeta = $module === 'Production' && ($detailOps !== null || $this->batchTouchesField($updatable, $effectiveFieldsById, 'date'));
+        $context = [
+            'name_lookup' => $this->preloadNameLookup($effectiveFieldsById),
+            'tax_service' => app(MoroccanTaxService::class),
+            'sec_service' => $module === 'Production' ? app(SecondaryPackagingService::class) : null,
+            'sec_categories' => $needsSecMeta ? DetailProductionCategory::all()->keyBy('id') : null,
+            'sec_configs' => $needsSecMeta ? PackageSecondaryConfig::orderBy('date_start', 'desc')->orderBy('id', 'desc')->get() : null,
+        ];
 
         ModelChangeObserver::withoutBroadcast(
             [$module, $cfg['detail_model'], 'WarehouseBalance', 'WarehouseBalanceOperation'],
-            function () use (
-                $module,
-                $cfg,
-                $updatable,
-                $validatedFields,
-                $detailOps,
-                $hooks,
-                $overrides,
-                $taxService,
-                $secService,
-                $secCategories,
-                $secConfigs,
-                &$oldDataById,
-                &$actuallyUpdated,
-                &$detailUpdatedCount,
-                &$detailAddedCount,
-                &$warehouseTouched
-            ) {
-                DB::transaction(function () use (
-                    $module,
-                    $cfg,
-                    $updatable,
-                    $validatedFields,
-                    $detailOps,
-                    $hooks,
-                    $overrides,
-                    $taxService,
-                    $secService,
-                    $secCategories,
-                    $secConfigs,
-                    &$oldDataById,
-                    &$actuallyUpdated,
-                    &$detailUpdatedCount,
-                    &$detailAddedCount,
-                    &$warehouseTouched
-                ) {
-                    $detailRelation = $cfg['detail_relation'];
-                    $mode = $detailOps['mode'] ?? null;
-                    $hasParentChanges = !empty($validatedFields);
-
+            function () use ($module, $cfg, $updatable, $effectiveFieldsById, $detailOps, $hooks, $context, &$state) {
+                DB::transaction(function () use ($module, $cfg, $updatable, $effectiveFieldsById, $detailOps, $hooks, $context, &$state) {
                     foreach ($updatable as $record) {
-                        $matchedDetails = ($mode === 'update_matching')
-                            ? $this->filterMatchingDetails($record->{$detailRelation}, $detailOps['filter'] ?? [], $cfg['detail_category_fk'])
-                            : collect();
-
-                        $willModifyDetails = ($mode === 'add_line') || ($mode === 'update_matching' && $matchedDetails->isNotEmpty());
-
-                        if (!$hasParentChanges && !$willModifyDetails) {
-                            continue;
-                        }
-
-                        $oldDataById[$record->id] = $record->toArray();
-
-                        if ($willModifyDetails) {
-                            if ($this->hasWarehouseImpact($module, $record->{$detailRelation})) {
-                                $warehouseTouched = true;
-                            }
-                            ($hooks['reverseWarehouse'])($record);
-                        }
-
-                        if ($hasParentChanges) {
-                            $this->applyParentFields($module, $record, $validatedFields, $taxService, !$willModifyDetails);
-                        }
-
-                        if ($willModifyDetails) {
-                            $recordDateStr = $record->date instanceof \DateTimeInterface
-                                ? $record->date->format('Y-m-d')
-                                : substr((string) $record->date, 0, 10);
-
-                            if ($mode === 'update_matching') {
-                                $detailUpdatedCount += $this->applyMatchingDetailUpdates(
-                                    $module,
-                                    $matchedDetails,
-                                    $detailOps['updates'],
-                                    $detailOps['recalculate_prices'],
-                                    $recordDateStr,
-                                    $secService,
-                                    $secCategories,
-                                    $secConfigs
-                                );
-                            } elseif ($mode === 'add_line') {
-                                $this->createNewDetailLine(
-                                    $module,
-                                    $record,
-                                    $detailRelation,
-                                    $detailOps['new_detail'],
-                                    $detailOps['recalculate_prices'],
-                                    $recordDateStr,
-                                    $secService,
-                                    $secCategories,
-                                    $secConfigs
-                                );
-                                $detailAddedCount++;
-                            }
-
-                            $this->recomputeParentTotals($module, $record, $detailRelation, $validatedFields, $taxService);
-
-                            // Reload fresh details and parent relations before equilibrium & warehouse reprocessing
-                            $this->reloadRecordForWarehouse($module, $record, $detailRelation);
-
-                            if ($module === 'Production' && isset($hooks['computeEquilibrium'])) {
-                                ($hooks['computeEquilibrium'])($record);
-                            }
-
-                            $newDetailExtra = $mode === 'add_line'
-                                ? array_intersect_key($detailOps['new_detail'], ['selected_balance_id' => true])
-                                : array_intersect_key($detailOps['updates'] ?? [], ['selected_balance_id' => true]);
-
-                            foreach ($record->{$detailRelation} as $detail) {
-                                ($hooks['processWarehouse'])($detail, $record, $newDetailExtra);
-                            }
-
-                            if ($this->hasWarehouseImpact($module, $record->{$detailRelation})) {
-                                $warehouseTouched = true;
-                            }
-                        } else {
-                            if ($module === 'Production') {
-                                if (array_key_exists('charge_id', $validatedFields) && isset($hooks['computeEquilibrium'])) {
-                                    $this->reloadRecordForWarehouse($module, $record, $detailRelation);
-                                    ($hooks['computeEquilibrium'])($record);
-                                }
-                                if (array_key_exists('date', $validatedFields) && $secService && $record->{$detailRelation}->isNotEmpty()) {
-                                    $secService->recalculateProduction($record, $secCategories, $secConfigs);
-                                }
-                            }
-
-                            if ($this->syncWarehouseMetadata($module, $cfg['source_type'], $record, $detailRelation, $validatedFields, $overrides)) {
-                                $warehouseTouched = true;
-                            }
-                        }
-
-                        $actuallyUpdated->push($record);
+                        $this->processSingleRecordInBatch(
+                            $module,
+                            $cfg,
+                            $record,
+                            $effectiveFieldsById[(int) $record->id] ?? [],
+                            $detailOps,
+                            $hooks,
+                            $context,
+                            $state
+                        );
                     }
                 });
             }
         );
 
+        $actuallyUpdated = $state['actually_updated'];
         $updatedCount = $actuallyUpdated->count();
         $updatedIds = $actuallyUpdated->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
-        $detailFieldKeys = [];
-        if ($detailOps !== null) {
-            $detailPayload = ($detailOps['mode'] === 'add_line')
-                ? ($detailOps['new_detail'] ?? [])
-                : ($detailOps['updates'] ?? []);
-            $catFk = $cfg['detail_category_fk'];
-            foreach (array_keys($detailPayload) as $dk) {
-                if ($dk === 'selected_balance_id') {
-                    continue;
-                }
-                $detailFieldKeys[] = ($dk === $catFk) ? 'detail_category_id' : $dk;
-            }
-        }
-        $changedFields = array_values(array_unique(array_merge(array_keys($validatedFields), $detailFieldKeys)));
+        $changedFields = $this->collectChangedFieldNames(
+            $cfg['detail_category_fk'],
+            $state['applied_parent_keys'],
+            $state['applied_detail_keys']
+        );
 
         if ($updatedCount > 0) {
-            $isBulkBatch = $updatedCount > 1;
-            foreach ($actuallyUpdated as $rec) {
-                $rec->load(($hooks['broadcastRelations'])($rec));
-                $recData = $rec->toArray();
-                if ($isBulkBatch) {
-                    $recData['_is_bulk_part'] = true;
-                }
-                $this->broadcastChange($module, 'updated', (int) $rec->id, $recData, $oldDataById[$rec->id] ?? []);
-            }
-
-            if ($warehouseTouched) {
-                $this->broadcastChange('WarehouseBalance', 'updated', 0, [
-                    'warehouse_touched' => true,
-                    'source_model' => $module,
-                    'updated_ids' => $updatedIds,
-                ]);
-            }
-
-            if ($isBulkBatch) {
-                $this->broadcastBulkSummary($module, 'updated', [
-                    'updated_ids' => $updatedIds,
-                    'updated_count' => $updatedCount,
-                    'skipped_invoiced_ids' => $skippedInvoicedIds,
-                    'changed_fields' => $changedFields,
-                    'detail_updated_count' => $detailUpdatedCount,
-                    'detail_added_count' => $detailAddedCount,
-                    'detail_mode' => $detailOps['mode'] ?? null,
-                ], $warehouseTouched);
-            }
+            $this->dispatchBulkBroadcasts(
+                $module,
+                $actuallyUpdated,
+                $hooks,
+                $state['old_data_by_id'],
+                $updatedIds,
+                $skippedInvoicedIds,
+                $changedFields,
+                $state['detail_updated_count'],
+                $state['detail_added_count'],
+                $detailOps['mode'] ?? null,
+                $state['warehouse_touched']
+            );
         }
 
         return response()->json([
             'message' => "{$updatedCount} {$module} record(s) updated successfully.",
             'updated_count' => $updatedCount,
             'updated_ids' => $updatedIds,
-            'detail_updated_count' => $detailUpdatedCount,
-            'detail_added_count' => $detailAddedCount,
+            'detail_updated_count' => $state['detail_updated_count'],
+            'detail_added_count' => $state['detail_added_count'],
             'skipped_invoiced_ids' => $skippedInvoicedIds,
             'changed_fields' => $changedFields,
-            'warehouse_touched' => $warehouseTouched,
+            'warehouse_touched' => $state['warehouse_touched'],
             $cfg['response_key'] => $actuallyUpdated->values(),
             'records' => $actuallyUpdated->values(),
         ]);
+    }
+
+    private function hasNonEmptyRecordUpdates(array $rawRecordUpdates): bool
+    {
+        foreach ($rawRecordUpdates as $ru) {
+            if (!empty($ru['fields']) && is_array($ru['fields'])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Validate each per-record fields payload using validateParentFields and merge duplicates by ID.
+     */
+    private function validateRecordUpdates(string $module, array $cfg, array $rawRecordUpdates): array|JsonResponse
+    {
+        $perRecord = [];
+        foreach ($rawRecordUpdates as $ru) {
+            $rid = (int) $ru['id'];
+            $rowRawFields = $ru['fields'] ?? [];
+            if (empty($rowRawFields)) {
+                continue;
+            }
+            $validatedRow = $this->validateParentFields($module, $cfg, $rowRawFields);
+            if ($validatedRow instanceof JsonResponse) {
+                return $validatedRow;
+            }
+            $perRecord[$rid] = array_merge($perRecord[$rid] ?? [], $validatedRow);
+        }
+        return $perRecord;
+    }
+
+    private function checkClosedFiscalYearsForBatch(
+        string $module,
+        array $ids,
+        array $globalFields,
+        array $perRecordFields
+    ): ?JsonResponse {
+        if ($fiscalError = $this->checkClosedFiscalYears($module, $globalFields)) {
+            return $fiscalError;
+        }
+        foreach ($ids as $rid) {
+            if (!empty($perRecordFields[$rid])) {
+                if ($fiscalError = $this->checkClosedFiscalYears($module, $perRecordFields[$rid])) {
+                    return $fiscalError;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Merge global + per-record parent fields and separate updatable vs invoice-locked records.
+     *
+     * @return array{0: Collection, 1: array<int, int>, 2: array<int, array<string, mixed>>}
+     */
+    private function partitionUpdatableRecords(
+        string $module,
+        Collection $records,
+        array $globalFields,
+        array $perRecordFields,
+        bool $hasDetailOps
+    ): array {
+        $effectiveFieldsById = [];
+        $skippedInvoicedIds = [];
+        $updatable = collect();
+
+        foreach ($records as $rec) {
+            $rid = (int) $rec->id;
+            $recOverride = $perRecordFields[$rid] ?? [];
+            $recFields = array_merge($globalFields, $recOverride);
+
+            // Preserve per-record Production note override regardless of observation vs description alias
+            if ($module === 'Production') {
+                if (array_key_exists('observation', $recOverride) && !array_key_exists('description', $recOverride)) {
+                    unset($recFields['description']);
+                } elseif (array_key_exists('description', $recOverride) && !array_key_exists('observation', $recOverride)) {
+                    unset($recFields['observation']);
+                }
+            }
+
+            $effectiveFieldsById[$rid] = $recFields;
+
+            $onlyNoteUpdate = !$hasDetailOps
+                && !empty($recFields)
+                && empty(array_diff(array_keys($recFields), ['observation', 'description']));
+
+            if ($this->isRecordLockedByInvoice($module, $rec, $onlyNoteUpdate)) {
+                $skippedInvoicedIds[] = $rid;
+                continue;
+            }
+            $updatable->push($rec);
+        }
+
+        return [$updatable, $skippedInvoicedIds, $effectiveFieldsById];
+    }
+
+    private function batchTouchesField(Collection $updatable, array $effectiveFieldsById, string $field): bool
+    {
+        foreach ($updatable as $rec) {
+            if (array_key_exists($field, $effectiveFieldsById[(int) $rec->id] ?? [])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function processSingleRecordInBatch(
+        string $module,
+        array $cfg,
+        Model $record,
+        array $recFields,
+        ?array $detailOps,
+        array $hooks,
+        array $context,
+        array &$state
+    ): void {
+        $detailRelation = $cfg['detail_relation'];
+        $mode = $detailOps['mode'] ?? null;
+        $hasParentChanges = !empty($recFields);
+
+        $matchedDetails = collect();
+        if ($mode === 'update_matching') {
+            $matchedDetails = $this->filterMatchingDetails(
+                $record->{$detailRelation},
+                $detailOps['filter'] ?? [],
+                $cfg['detail_category_fk'],
+                $detailOps['detail_ids'] ?? null
+            );
+            if (empty($detailOps['updates']) && !empty($detailOps['detail_updates'])) {
+                $detailUpdatesMap = $detailOps['detail_updates'];
+                $matchedDetails = $matchedDetails
+                    ->filter(fn ($d) => isset($detailUpdatesMap[(int) $d->id]))
+                    ->values();
+            }
+        }
+
+        $willModifyDetails = ($mode === 'add_line') || ($mode === 'update_matching' && $matchedDetails->isNotEmpty());
+        if (!$hasParentChanges && !$willModifyDetails) {
+            return;
+        }
+
+        $state['old_data_by_id'][$record->id] = $record->toArray();
+
+        if ($willModifyDetails) {
+            if ($this->hasWarehouseImpact($module, $record->{$detailRelation})) {
+                $state['warehouse_touched'] = true;
+            }
+            ($hooks['reverseWarehouse'])($record);
+        }
+
+        $directionChanged = false;
+        if ($hasParentChanges) {
+            foreach (array_keys($recFields) as $pfk) {
+                $state['applied_parent_keys'][$pfk] = true;
+            }
+            $oldDirection = $module === 'Shipping' ? $record->direction : null;
+            $directionChanged = $module === 'Shipping'
+                && array_key_exists('direction', $recFields)
+                && ($recFields['direction'] ?? null) !== $oldDirection;
+            $this->applyParentFields($module, $record, $recFields, $context['tax_service'], !$willModifyDetails, $directionChanged);
+        }
+
+        if ($willModifyDetails) {
+            $recordDateStr = $record->date instanceof \DateTimeInterface
+                ? $record->date->format('Y-m-d')
+                : substr((string) $record->date, 0, 10);
+
+            $detailExtraById = [];
+            if ($mode === 'update_matching') {
+                $state['detail_updated_count'] += $this->applyMatchingDetailUpdates(
+                    $module,
+                    $matchedDetails,
+                    $detailOps['updates'] ?? [],
+                    $detailOps['detail_updates'] ?? [],
+                    $detailOps['recalculate_prices'],
+                    $recordDateStr,
+                    $context['sec_service'],
+                    $context['sec_categories'],
+                    $context['sec_configs'],
+                    $state['applied_detail_keys'],
+                    $detailExtraById
+                );
+            } elseif ($mode === 'add_line') {
+                $createdDetail = $this->createNewDetailLine(
+                    $module,
+                    $record,
+                    $detailRelation,
+                    $detailOps['new_detail'],
+                    $detailOps['recalculate_prices'],
+                    $recordDateStr,
+                    $context['sec_service'],
+                    $context['sec_categories'],
+                    $context['sec_configs']
+                );
+                foreach (array_keys($detailOps['new_detail']) as $dk) {
+                    $state['applied_detail_keys'][$dk] = true;
+                }
+                if (array_key_exists('selected_balance_id', $detailOps['new_detail'])) {
+                    $detailExtraById[(int) $createdDetail->id] = [
+                        'selected_balance_id' => $detailOps['new_detail']['selected_balance_id'],
+                    ];
+                }
+                $state['detail_added_count']++;
+            }
+
+            if ($module === 'Production' && array_key_exists('date', $recFields) && $context['sec_service']) {
+                $record->load($detailRelation);
+                $context['sec_service']->recalculateProduction($record, $context['sec_categories'], $context['sec_configs']);
+            }
+
+            $this->recomputeParentTotals($module, $record, $detailRelation, $recFields, $context['tax_service'], $directionChanged);
+            $this->reloadRecordForWarehouse($module, $record, $detailRelation);
+
+            if ($module === 'Production' && isset($hooks['computeEquilibrium'])) {
+                ($hooks['computeEquilibrium'])($record);
+            }
+
+            foreach ($record->{$detailRelation} as $detail) {
+                // Pass selected_balance_id strictly to the detail row(s) that requested it
+                $extra = $detailExtraById[(int) $detail->id] ?? [];
+                ($hooks['processWarehouse'])($detail, $record, $extra);
+            }
+
+            if ($this->hasWarehouseImpact($module, $record->{$detailRelation})) {
+                $state['warehouse_touched'] = true;
+            }
+        } else {
+            if ($module === 'Production') {
+                if (array_key_exists('charge_id', $recFields) && isset($hooks['computeEquilibrium'])) {
+                    $this->reloadRecordForWarehouse($module, $record, $detailRelation);
+                    ($hooks['computeEquilibrium'])($record);
+                }
+                if (array_key_exists('date', $recFields) && $context['sec_service'] && $record->{$detailRelation}->isNotEmpty()) {
+                    $context['sec_service']->recalculateProduction($record, $context['sec_categories'], $context['sec_configs']);
+                }
+            }
+
+            $recOverrides = $this->resolveNameOverrides($recFields, $context['name_lookup']);
+            if ($this->syncWarehouseMetadata($module, $cfg['source_type'], $record, $detailRelation, $recFields, $recOverrides)) {
+                $state['warehouse_touched'] = true;
+            }
+        }
+
+        $state['actually_updated']->push($record);
+    }
+
+    private function collectChangedFieldNames(string $catFk, array $appliedParentKeys, array $appliedDetailKeys): array
+    {
+        $detailFieldKeys = [];
+        foreach (array_keys($appliedDetailKeys) as $dk) {
+            if ($dk === 'selected_balance_id') {
+                continue;
+            }
+            $detailFieldKeys[] = ($dk === $catFk) ? 'detail_category_id' : $dk;
+        }
+
+        return array_values(array_unique(array_merge(array_keys($appliedParentKeys), $detailFieldKeys)));
+    }
+
+    private function dispatchBulkBroadcasts(
+        string $module,
+        Collection $actuallyUpdated,
+        array $hooks,
+        array $oldDataById,
+        array $updatedIds,
+        array $skippedInvoicedIds,
+        array $changedFields,
+        int $detailUpdatedCount,
+        int $detailAddedCount,
+        ?string $detailMode,
+        bool $warehouseTouched
+    ): void {
+        $isBulkBatch = $actuallyUpdated->count() > 1 || ($detailUpdatedCount + $detailAddedCount) > 1;
+
+        foreach ($actuallyUpdated as $rec) {
+            $rec->load(($hooks['broadcastRelations'])($rec));
+            $recData = $rec->toArray();
+            if ($isBulkBatch) {
+                $recData['_is_bulk_part'] = true;
+            }
+            $this->broadcastChange($module, 'updated', (int) $rec->id, $recData, $oldDataById[$rec->id] ?? []);
+        }
+
+        if ($warehouseTouched) {
+            $this->broadcastChange('WarehouseBalance', 'updated', 0, [
+                'warehouse_touched' => true,
+                'source_model' => $module,
+                'updated_ids' => $updatedIds,
+            ]);
+        }
+
+        if ($isBulkBatch) {
+            $this->broadcastBulkSummary($module, 'updated', [
+                'updated_ids' => $updatedIds,
+                'updated_count' => $actuallyUpdated->count(),
+                'skipped_invoiced_ids' => $skippedInvoicedIds,
+                'changed_fields' => $changedFields,
+                'detail_updated_count' => $detailUpdatedCount,
+                'detail_added_count' => $detailAddedCount,
+                'detail_mode' => $detailMode,
+            ], $warehouseTouched);
+        }
     }
 
     /**
@@ -573,11 +747,17 @@ class BulkRecordUpdateService
 
     private function validateAndNormalizeDetailOps(string $module, array $cfg, array $rawOps): array
     {
+        $detailTable = $cfg['detail_table'];
         $envelope = Validator::make($rawOps, [
             'mode' => 'required|string|in:update_matching,add_line',
             'recalculate_prices' => 'sometimes|boolean',
             'filter' => 'sometimes|nullable|array',
+            'detail_ids' => 'sometimes|nullable|array',
+            'detail_ids.*' => 'integer|min:1',
             'updates' => 'sometimes|nullable|array',
+            'detail_updates' => 'sometimes|nullable|array',
+            'detail_updates.*.id' => "required|integer|exists:{$detailTable},id,deleted_at,NULL",
+            'detail_updates.*.updates' => 'required|array',
             'new_detail' => 'sometimes|nullable|array',
         ])->validate();
 
@@ -611,7 +791,6 @@ class BulkRecordUpdateService
             $detailRules['selected_balance_id'] = 'sometimes|nullable|integer';
         }
 
-        $filter = [];
         if ($mode === 'update_matching') {
             $rawFilter = is_array($envelope['filter'] ?? null) ? $envelope['filter'] : [];
             if (array_key_exists($catFk, $rawFilter) && !array_key_exists('detail_category_id', $rawFilter)) {
@@ -628,37 +807,46 @@ class BulkRecordUpdateService
             if (array_key_exists('stockable_type', $validatedFilter)) {
                 $validatedFilter['stockable_type'] = $this->normalizeMorphType($validatedFilter['stockable_type'], true);
             }
-            $filter = $validatedFilter;
+
+            $detailIds = (array_key_exists('detail_ids', $envelope) && $envelope['detail_ids'] !== null)
+                ? array_values(array_unique(array_map('intval', $envelope['detail_ids'])))
+                : null;
 
             $rawUpdates = $envelope['updates'] ?? [];
-            if (!is_array($rawUpdates) || empty($rawUpdates)) {
-                throw ValidationException::withMessages([
-                    'detail_operations.updates' => ['At least one detail field must be provided in detail_operations.updates.'],
-                ]);
-            }
+            $validatedUpdates = (is_array($rawUpdates) && !empty($rawUpdates))
+                ? $this->validateDetailPayload($rawUpdates, $cfg, $detailRules, 'detail_operations.updates')
+                : [];
 
-            if (array_key_exists('detail_category_id', $rawUpdates)) {
-                if (!array_key_exists($catFk, $rawUpdates)) {
-                    $rawUpdates[$catFk] = $rawUpdates['detail_category_id'];
+            $detailUpdatesById = [];
+            $rawDetailUpdates = is_array($envelope['detail_updates'] ?? null) ? $envelope['detail_updates'] : [];
+            foreach ($rawDetailUpdates as $idx => $item) {
+                $rowRawUpdates = $item['updates'] ?? [];
+                if (empty($rowRawUpdates)) {
+                    continue;
                 }
-                unset($rawUpdates['detail_category_id']);
+                $validatedRow = $this->validateDetailPayload(
+                    $rowRawUpdates,
+                    $cfg,
+                    $detailRules,
+                    "detail_operations.detail_updates.{$idx}.updates"
+                );
+                $did = (int) $item['id'];
+                $detailUpdatesById[$did] = array_merge($detailUpdatesById[$did] ?? [], $validatedRow);
             }
 
-            $unknownDetailFields = array_diff(array_keys($rawUpdates), $cfg['allowed_detail_fields']);
-            if (!empty($unknownDetailFields)) {
+            if (empty($validatedUpdates) && empty($detailUpdatesById)) {
                 throw ValidationException::withMessages([
-                    'detail_operations.updates' => ['Unsupported detail field(s): ' . implode(', ', $unknownDetailFields)],
+                    'detail_operations.updates' => ['At least one detail field must be provided in detail_operations.updates or detail_operations.detail_updates.'],
                 ]);
             }
-
-            $validatedUpdates = Validator::make($rawUpdates, $detailRules)->validate();
-            $validatedUpdates = $this->normalizeAndVerifyStockable($validatedUpdates, 'detail_operations.updates');
 
             return [
                 'mode' => 'update_matching',
                 'recalculate_prices' => $recalculatePrices,
-                'filter' => $filter,
+                'filter' => $validatedFilter,
+                'detail_ids' => $detailIds,
                 'updates' => $validatedUpdates,
+                'detail_updates' => $detailUpdatesById,
             ];
         }
 
@@ -670,25 +858,9 @@ class BulkRecordUpdateService
             ]);
         }
 
-        if (array_key_exists('detail_category_id', $rawNew)) {
-            if (!array_key_exists($catFk, $rawNew)) {
-                $rawNew[$catFk] = $rawNew['detail_category_id'];
-            }
-            unset($rawNew['detail_category_id']);
-        }
-
-        $unknownNewFields = array_diff(array_keys($rawNew), $cfg['allowed_detail_fields']);
-        if (!empty($unknownNewFields)) {
-            throw ValidationException::withMessages([
-                'detail_operations.new_detail' => ['Unsupported detail field(s): ' . implode(', ', $unknownNewFields)],
-            ]);
-        }
-
         $addRules = $detailRules;
         $addRules[$catFk] = "required|integer|exists:{$catTable},id";
-
-        $validatedNew = Validator::make($rawNew, $addRules)->validate();
-        $validatedNew = $this->normalizeAndVerifyStockable($validatedNew, 'detail_operations.new_detail', true);
+        $validatedNew = $this->validateDetailPayload($rawNew, $cfg, $addRules, 'detail_operations.new_detail', true);
 
         return [
             'mode' => 'add_line',
@@ -696,6 +868,36 @@ class BulkRecordUpdateService
             'filter' => [],
             'new_detail' => $validatedNew,
         ];
+    }
+
+    /**
+     * Validate a single detail payload (updates, per-detail override, or new_detail) uniformly.
+     */
+    private function validateDetailPayload(
+        array $rawDetail,
+        array $cfg,
+        array $rules,
+        string $errorPrefix,
+        bool $isCreate = false
+    ): array {
+        $catFk = $cfg['detail_category_fk'];
+        if (array_key_exists('detail_category_id', $rawDetail)) {
+            if (!array_key_exists($catFk, $rawDetail)) {
+                $rawDetail[$catFk] = $rawDetail['detail_category_id'];
+            }
+            unset($rawDetail['detail_category_id']);
+        }
+
+        $unknownDetailFields = array_diff(array_keys($rawDetail), $cfg['allowed_detail_fields']);
+        if (!empty($unknownDetailFields)) {
+            throw ValidationException::withMessages([
+                $errorPrefix => ['Unsupported detail field(s): ' . implode(', ', $unknownDetailFields)],
+            ]);
+        }
+
+        $validated = Validator::make($rawDetail, $rules)->validate();
+
+        return $this->normalizeAndVerifyStockable($validated, $errorPrefix, $isCreate);
     }
 
     private function normalizeAndVerifyStockable(array $data, string $prefix, bool $isCreate = false): array
@@ -771,28 +973,70 @@ class BulkRecordUpdateService
         return !empty($record->invoice_id);
     }
 
-    private function resolveNameOverrides(array $validatedFields): array
+    /**
+     * Batch-load partner/origin/fishery display names for all parent field sets in the request.
+     */
+    private function preloadNameLookup(array $fieldSets): array
+    {
+        $supplierIds = [];
+        $clientIds = [];
+        $originIds = [];
+        $fisheryIds = [];
+
+        foreach ($fieldSets as $fields) {
+            if (!empty($fields['supplier_id'])) {
+                $supplierIds[(int) $fields['supplier_id']] = true;
+            }
+            if (!empty($fields['client_id'])) {
+                $clientIds[(int) $fields['client_id']] = true;
+            }
+            if (!empty($fields['origin_id'])) {
+                $originIds[(int) $fields['origin_id']] = true;
+            }
+            if (!empty($fields['fishery_id'])) {
+                $fisheryIds[(int) $fields['fishery_id']] = true;
+            }
+        }
+
+        return [
+            'supplier' => !empty($supplierIds) ? Supplier::whereIn('id', array_keys($supplierIds))->pluck('name', 'id')->all() : [],
+            'client' => !empty($clientIds) ? Client::whereIn('id', array_keys($clientIds))->pluck('name', 'id')->all() : [],
+            'origin' => !empty($originIds) ? Origin::whereIn('id', array_keys($originIds))->pluck('name', 'id')->all() : [],
+            'fishery' => !empty($fisheryIds) ? Fishery::whereIn('id', array_keys($fisheryIds))->pluck('name', 'id')->all() : [],
+        ];
+    }
+
+    private function resolveNameOverrides(array $validatedFields, array $nameLookup): array
     {
         return [
             'supplier_name' => array_key_exists('supplier_id', $validatedFields)
-                ? ($validatedFields['supplier_id'] ? (Supplier::find($validatedFields['supplier_id'])?->name ?: null) : null)
+                ? ($validatedFields['supplier_id'] ? ($nameLookup['supplier'][(int) $validatedFields['supplier_id']] ?? null) : null)
                 : null,
             'client_name' => array_key_exists('client_id', $validatedFields)
-                ? ($validatedFields['client_id'] ? (Client::find($validatedFields['client_id'])?->name ?: null) : null)
+                ? ($validatedFields['client_id'] ? ($nameLookup['client'][(int) $validatedFields['client_id']] ?? null) : null)
                 : null,
             'origin_name' => array_key_exists('origin_id', $validatedFields)
-                ? ($validatedFields['origin_id'] ? (Origin::find($validatedFields['origin_id'])?->name ?: null) : null)
+                ? ($validatedFields['origin_id'] ? ($nameLookup['origin'][(int) $validatedFields['origin_id']] ?? null) : null)
                 : null,
             'fishery_name' => array_key_exists('fishery_id', $validatedFields)
-                ? ($validatedFields['fishery_id'] ? (Fishery::find($validatedFields['fishery_id'])?->name ?: null) : null)
+                ? ($validatedFields['fishery_id'] ? ($nameLookup['fishery'][(int) $validatedFields['fishery_id']] ?? null) : null)
                 : null,
         ];
     }
 
-    private function filterMatchingDetails(Collection $details, array $filter, string $catFk): Collection
-    {
+    private function filterMatchingDetails(
+        Collection $details,
+        array $filter,
+        string $catFk,
+        ?array $detailIds = null
+    ): Collection {
+        if ($detailIds !== null) {
+            $idSet = array_flip($detailIds);
+            $details = $details->filter(fn ($d) => isset($idSet[(int) $d->id]));
+        }
+
         if (empty($filter)) {
-            return $details;
+            return $details->values();
         }
 
         return $details->filter(function ($detail) use ($filter, $catFk) {
@@ -827,7 +1071,8 @@ class BulkRecordUpdateService
         Model $record,
         array $validatedFields,
         MoroccanTaxService $taxService,
-        bool $recomputeTaxImmediately
+        bool $recomputeTaxImmediately,
+        bool $directionChanged = false
     ): void {
         $scalarUpdates = array_diff_key($validatedFields, array_flip(['truck_ids', 'tva_rate', 'observation', 'description']));
         if (!empty($scalarUpdates)) {
@@ -851,10 +1096,10 @@ class BulkRecordUpdateService
 
             if ($hasTaxChange) {
                 if ($recomputeTaxImmediately) {
-                    $this->applyTaxFields($module, $record, $validatedFields, $taxService);
-                } elseif (array_key_exists('tva_rate', $validatedFields)) {
+                    $this->applyTaxFields($module, $record, $validatedFields, $taxService, $directionChanged);
+                } elseif (array_key_exists('tva_rate', $validatedFields) && $validatedFields['tva_rate'] !== null) {
                     $record->forceFill([
-                        'tva_rate' => $validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null,
+                        'tva_rate' => (float) $validatedFields['tva_rate'],
                     ]);
                 }
             }
@@ -876,16 +1121,26 @@ class BulkRecordUpdateService
         }
     }
 
-    private function applyTaxFields(string $module, Model $record, array $validatedFields, MoroccanTaxService $taxService): void
-    {
+    private function applyTaxFields(
+        string $module,
+        Model $record,
+        array $validatedFields,
+        MoroccanTaxService $taxService,
+        bool $directionChanged = false
+    ): void {
         $table = $module === 'Charge' ? 'charges' : 'shippings';
         if (!Schema::hasColumn($table, 'tva_amount') || !Schema::hasColumn($table, 'total_ttc')) {
             return;
         }
 
-        $explicitRate = array_key_exists('tva_rate', $validatedFields)
-            ? ($validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null)
-            : ($record->tva_rate !== null ? (float) $record->tva_rate : null);
+        if (array_key_exists('tva_rate', $validatedFields)) {
+            $explicitRate = $validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null;
+        } elseif ($directionChanged) {
+            // When Shipping direction flips (local <-> export) without an explicit tva_rate, let MoroccanTaxService derive the regime rate
+            $explicitRate = null;
+        } else {
+            $explicitRate = $record->tva_rate !== null ? (float) $record->tva_rate : null;
+        }
 
         $direction = $module === 'Shipping'
             ? ($validatedFields['direction'] ?? ($record->direction ?: 'local'))
@@ -908,21 +1163,47 @@ class BulkRecordUpdateService
     private function applyMatchingDetailUpdates(
         string $module,
         Collection $matchedDetails,
-        array $updates,
+        array $baseUpdates,
+        array $perDetailUpdates,
         bool $recalculatePrices,
         string $recordDateStr,
         ?SecondaryPackagingService $secService,
         ?Collection $secCategories,
-        ?Collection $secConfigs
+        ?Collection $secConfigs,
+        array &$appliedDetailFieldKeys = [],
+        array &$detailExtraById = []
     ): int {
-        $fillUpdates = array_diff_key($updates, ['selected_balance_id' => true]);
-        $priceDriversUpdated = array_key_exists('weight', $updates)
-            || array_key_exists('nbr_box', $updates)
-            || array_key_exists('unit_price', $updates);
-        $explicitTotalSupplied = array_key_exists('total_price', $updates) && $updates['total_price'] !== null;
-
         $count = 0;
         foreach ($matchedDetails as $detail) {
+            $rowUpdates = array_merge($baseUpdates, $perDetailUpdates[(int) $detail->id] ?? []);
+            if (empty($rowUpdates)) {
+                continue;
+            }
+
+            foreach (array_keys($rowUpdates) as $dk) {
+                $appliedDetailFieldKeys[$dk] = true;
+            }
+            if (array_key_exists('selected_balance_id', $rowUpdates)) {
+                $detailExtraById[(int) $detail->id] = [
+                    'selected_balance_id' => $rowUpdates['selected_balance_id'],
+                ];
+            }
+
+            $fillUpdates = array_diff_key($rowUpdates, ['selected_balance_id' => true]);
+            if (empty($fillUpdates)) {
+                // Only selected_balance_id was updated -> still triggers warehouse reprocess on this row
+                $count++;
+                continue;
+            }
+
+            $priceDriversUpdated = array_key_exists('weight', $rowUpdates)
+                || array_key_exists('nbr_box', $rowUpdates)
+                || array_key_exists('unit_price', $rowUpdates);
+            $explicitTotalSupplied = array_key_exists('total_price', $rowUpdates) && $rowUpdates['total_price'] !== null;
+
+            $oldWeight = (float) ($detail->weight ?? 0);
+            $oldWeightInvoice = $detail->weight_invoice;
+
             // If stockable_id is updated without stockable_type, verify against existing row's morph type
             if (array_key_exists('stockable_id', $fillUpdates) && $fillUpdates['stockable_id'] !== null && !array_key_exists('stockable_type', $fillUpdates)) {
                 $existingType = $this->normalizeExistingMorph($detail->stockable_type);
@@ -933,6 +1214,19 @@ class BulkRecordUpdateService
                 }
                 $this->assertStockableExists($existingType, (int) $fillUpdates['stockable_id'], 'detail_operations.updates');
                 $detail->stockable_type = $existingType;
+            }
+
+            // If stockable_type switches to a different non-null morph without stockable_id, ensure existing stockable_id isn't silently paired with the wrong model
+            if (
+                array_key_exists('stockable_type', $fillUpdates)
+                && $fillUpdates['stockable_type'] !== null
+                && !array_key_exists('stockable_id', $fillUpdates)
+                && $detail->stockable_id !== null
+                && $this->normalizeExistingMorph($detail->stockable_type) !== $fillUpdates['stockable_type']
+            ) {
+                throw ValidationException::withMessages([
+                    'detail_operations.updates.stockable_id' => ['stockable_id is required when changing stockable_type.'],
+                ]);
             }
 
             $detail->fill($fillUpdates);
@@ -946,17 +1240,32 @@ class BulkRecordUpdateService
             if ($recalculatePrices && !$explicitTotalSupplied) {
                 $needsRecalc = $priceDriversUpdated || !$detail->total_price || (float) $detail->total_price == 0;
                 if ($needsRecalc) {
-                    $detail->total_price = $this->computeLineTotalPrice(
-                        $detail->weight,
-                        $detail->nbr_box,
-                        $detail->unit_price,
-                        $detail->total_price
-                    );
+                    $zeroedByExplicitUnitPrice = array_key_exists('unit_price', $rowUpdates)
+                        && $rowUpdates['unit_price'] !== null
+                        && (float) $rowUpdates['unit_price'] == 0.0;
+                    $detail->total_price = $zeroedByExplicitUnitPrice
+                        ? 0.0
+                        : $this->computeLineTotalPrice(
+                            $detail->weight,
+                            $detail->nbr_box,
+                            $detail->unit_price,
+                            $detail->total_price
+                        );
                 }
             }
 
             if ($module === 'Charge') {
-                if (($detail->weight_invoice === null || $detail->weight_invoice === '') && (float) ($detail->weight ?? 0) > 0) {
+                $weightWasNullOrMatched = $oldWeightInvoice === null
+                    || $oldWeightInvoice === ''
+                    || abs((float) $oldWeightInvoice - $oldWeight) < 0.009;
+                if (
+                    array_key_exists('weight', $fillUpdates)
+                    && !array_key_exists('weight_invoice', $fillUpdates)
+                    && $weightWasNullOrMatched
+                ) {
+                    // Sync weight_invoice only when it wasn't customized away from weight
+                    $detail->weight_invoice = (float) ($detail->weight ?? 0) > 0 ? $detail->weight : null;
+                } elseif (($detail->weight_invoice === null || $detail->weight_invoice === '') && (float) ($detail->weight ?? 0) > 0) {
                     $detail->weight_invoice = $detail->weight;
                 }
             }
@@ -1040,7 +1349,8 @@ class BulkRecordUpdateService
         Model $record,
         string $detailRelation,
         array $validatedFields,
-        MoroccanTaxService $taxService
+        MoroccanTaxService $taxService,
+        bool $directionChanged = false
     ): void {
         $details = $record->{$detailRelation}()->whereNull('deleted_at')->get();
 
@@ -1062,7 +1372,7 @@ class BulkRecordUpdateService
             $totalSec = $details->isEmpty() ? 0.0 : round((float) $details->sum('secondary_packaging_cost'), 2);
             $record->total_secondary_packaging_cost = $totalSec;
         } elseif ($module === 'Shipping') {
-            $this->applyTaxFields('Shipping', $record, $validatedFields, $taxService);
+            $this->applyTaxFields('Shipping', $record, $validatedFields, $taxService, $directionChanged);
         }
 
         $record->save();

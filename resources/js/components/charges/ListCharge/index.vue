@@ -36,9 +36,9 @@
       </div>
 
       <div class="lc-hero-actions">
-        <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchCharges(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
-        <v-btn v-if="selected.length && auth.hasPermission('charges.edit')" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-pencil-box-multiple-outline" @click="showBulkEdit = true">{{ $t('bulk_edit') }} ({{ selected.length }})</v-btn>
-        <v-btn v-if="selected.length && auth.hasPermission('charges.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
+        <v-btn variant="tonal" color="white" rounded size="small" class="text-none flex-shrink-0" style="white-space: nowrap;" prepend-icon="mdi-refresh" @click="fetchCharges(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('charges.edit')" variant="tonal" color="white" rounded size="small" class="text-none flex-shrink-0" style="white-space: nowrap;" prepend-icon="mdi-pencil-box-multiple-outline" :disabled="loading" @click="showBulkEdit = true">{{ $t('bulk_edit') }} ({{ selected.length }})</v-btn>
+        <v-btn v-if="selected.length && auth.hasPermission('charges.delete')" variant="tonal" color="error" rounded size="small" class="text-none flex-shrink-0" style="white-space: nowrap;" prepend-icon="mdi-delete" :disabled="loading" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
       </div>
     </div>
   </div>
@@ -48,7 +48,7 @@
     <SegmentedPillToggle
       v-model="activeTab"
       :items="chargeTabs.map(t => ({ value: t.value, label: $t(t.label), icon: t.icon }))"
-      color="#1976D2"
+      color="#42A5F5"
     />
   </div>
 
@@ -244,6 +244,21 @@
               inline
               class="ml-1"
             ></v-badge>
+          </v-btn>
+
+          <v-btn
+            v-if="selected.length && auth.hasPermission('charges.edit')"
+            variant="flat"
+            color="#42A5F5"
+            rounded="lg"
+            size="small"
+            class="lc-filter-btn text-white font-weight-bold text-none flex-shrink-0"
+            style="white-space: nowrap;"
+            prepend-icon="mdi-pencil-box-multiple-outline"
+            :disabled="loading"
+            @click="showBulkEdit = true"
+          >
+            {{ $t('bulk_edit') }} ({{ selected.length }})
           </v-btn>
 
           <v-btn
@@ -1171,7 +1186,10 @@
               color="#42A5F5"
               rounded="lg"
               size="small"
+              class="text-none flex-shrink-0"
+              style="white-space: nowrap;"
               prepend-icon="mdi-pencil-box-multiple-outline"
+              :disabled="loading"
               @click="showBulkEdit = true"
             >
               {{ $t('bulk_edit') }} ({{ selected.length }})
@@ -1184,7 +1202,10 @@
               color="error"
               rounded="lg"
               size="small"
+              class="text-none flex-shrink-0"
+              style="white-space: nowrap;"
               prepend-icon="mdi-delete"
+              :disabled="loading"
               @click="confirmBulkDelete"
             >
               {{ $t('delete_selected') }} ({{ selected.length }})
@@ -1376,7 +1397,7 @@
                 <!-- date -->
                 <template v-else-if="h.key==='date'">{{ main.formateDate(item.date) }}</template>
                 <!-- category -->
-                <template v-else-if="h.key==='charge_category_id'"><v-chip size="small" color="info" variant="tonal">{{ catName(item.charge_category_id) }}</v-chip></template>
+                <template v-else-if="h.key==='charge_category_id'"><v-chip size="small" color="#42A5F5" variant="tonal">{{ catName(item.charge_category_id) }}</v-chip></template>
                 <!-- tracking chips -->
                 <template v-else-if="h.key==='_tracking'"><div class="d-flex flex-wrap ga-1 justify-center"><v-chip v-for="tn in (item.reception_tracking_number||[])" :key="tn" size="x-small" color="teal" variant="tonal">{{ tn }}</v-chip><span v-if="!(item.reception_tracking_number||[]).length" class="text-grey">-</span></div></template>
                 <!-- onp tracking chips -->
@@ -1452,10 +1473,10 @@
             <tr v-if="expanded[item.id]"><td :colspan="headers.length+1" class="pa-0">
               <div class="lc-expand-content">
                 <div v-for="(grp,gi) in groupDetails(item)" :key="gi" class="lc-detail-group mb-2">
-                  <div class="lc-detail-group-header"><v-icon size="16" color="info" class="mr-1">mdi-tag</v-icon><b>{{ grp.category?grp.category[`name_${currentLang}`]||grp.category.name:'-' }}</b></div>
+                  <div class="lc-detail-group-header"><v-icon size="16" color="#42A5F5" class="mr-1">mdi-tag</v-icon><b>{{ grp.category?grp.category[`name_${currentLang}`]||grp.category.name:'-' }}</b></div>
                   <table class="lc-detail-table"><thead><tr><th>{{ $t('classification') }}</th><th>{{ $t('product') }}</th><th>{{ $t('product_family') }}</th><th>{{ $t('warehouse') }}</th><th>{{ $t('total_weight') }} (Kg)</th><th>{{ $t('total_weight_invoice') }} (Kg)</th><th>{{ $t('gap') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th><th>{{ $t('package_type') }}</th><th>{{ $t('total_package_count') }}</th></tr></thead>
                   <tbody><tr v-for="dc in grp.items" :key="dc.id">
-                    <td><v-chip size="x-small" color="info" variant="tonal">{{ dc.stockable_type||$t('text') }}</v-chip></td>
+                    <td><v-chip size="x-small" color="#42A5F5" variant="tonal">{{ dc.stockable_type||$t('text') }}</v-chip></td>
                     <td class="font-weight-bold">{{ articleName(dc) }}</td><td>{{ articleFamily(dc) }}</td>
                     <td><v-chip v-if="dc.warehouse" size="x-small" variant="tonal">{{ dc.warehouse[`name_${currentLang}`]||dc.warehouse.name }}</v-chip><span v-else>{{ $t('non_stockable') }}</span></td>
                     <td>{{ main.formatDisplayNumber(dc.weight) }}</td>
@@ -1485,7 +1506,7 @@
   <v-card-text v-if="activeTab === 1" class="pa-0">
     <AddCharge />
   </v-card-text>
-  <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_charge_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn @click="deleteDialog=false" variant="text">{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
+  <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_charge_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn color="red-lighten-1" @click="deleteDialog=false" variant="text" rounded>{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
 </v-card>
 <!-- Bulk Update Dialog -->
 <BulkUpdateDialog v-model="showBulkEdit" module="charge" :selected-records="selectedChargeRecords" module-color="#42A5F5" @updated="onBulkUpdated" />
@@ -1508,9 +1529,9 @@
   elevation="12"
   min-width="360"
   max-width="430"
-  @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+  @update:model-value="onSnackbarModelUpdate"
 >
-  <v-progress-linear :model-value="snackbarProgress" color="#00897B" height="3" class="mb-2" rounded />
+  <v-progress-linear :model-value="snackbarProgress" color="#42A5F5" height="3" class="mb-2" rounded />
   <div class="d-flex align-center mb-2">
     <v-icon :color="summarySnackbar.isError ? 'error' : 'success'" class="mr-2">{{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
     <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
@@ -1521,30 +1542,30 @@
   <v-divider v-if="summarySnackbar.tracking || summarySnackbar.supplier || summarySnackbar.weight || summarySnackbar.subtotalHt || summarySnackbar.dueDate" class="mb-2" />
   <div class="d-flex flex-column ga-1 text-body-2">
     <div v-if="summarySnackbar.tracking">
-      <v-icon size="14" color="#00897B" class="mr-1">mdi-barcode</v-icon>
+      <v-icon size="14" color="#42A5F5" class="mr-1">mdi-barcode</v-icon>
       <span class="text-medium-emphasis">{{ $t('invoice_tracking_number') }}:</span>
       <strong>{{ summarySnackbar.tracking }}</strong>
     </div>
     <div v-if="summarySnackbar.supplier">
-      <v-icon size="14" color="#00897B" class="mr-1">mdi-account</v-icon>
+      <v-icon size="14" color="#42A5F5" class="mr-1">mdi-account</v-icon>
       <span class="text-medium-emphasis">{{ $t('supplier') }}:</span>
       <strong>{{ summarySnackbar.supplier }}</strong>
     </div>
     <div v-if="summarySnackbar.weight">
-      <v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon>
+      <v-icon size="14" color="#42A5F5" class="mr-1">mdi-weight-kilogram</v-icon>
       <span class="text-medium-emphasis">{{ $t('invoice_weight') }}:</span>
       <strong>{{ summarySnackbar.weight }} Kg</strong>
     </div>
     <template v-if="summarySnackbar.tvaRate > 0">
       <div>
-        <v-icon size="14" color="#00897B" class="mr-1">mdi-cash</v-icon>
+        <v-icon size="14" color="#42A5F5" class="mr-1">mdi-cash</v-icon>
         <span class="text-medium-emphasis">{{ $t('subtotal_ht') }}:</span>
         <strong>{{ summarySnackbar.subtotalHt }} {{ main.currency }}</strong>
       </div>
       <div>
-        <v-icon size="14" color="#00897B" class="mr-1">mdi-percent-outline</v-icon>
+        <v-icon size="14" color="#42A5F5" class="mr-1">mdi-percent-outline</v-icon>
         <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span>
-        <strong class="text-teal">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
+        <strong style="color: #42A5F5">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
       </div>
       <div>
         <v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon>
@@ -1632,7 +1653,7 @@ export default {
 .lc-hero-inner{position:relative;z-index:1;padding:22px 26px;color:#fff;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
 .lc-hero-icon{width:52px;height:52px;border-radius:14px;background:rgba(255,255,255,.18);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.15)}
 .lc-hero-title{font-size:19px;font-weight:800;letter-spacing:.3px}
-.lc-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
+.lc-hero-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .lc-hero-kpi{display:flex;flex-direction:column;align-items:flex-start;padding:6px 14px;background:rgba(255,255,255,.14);backdrop-filter:blur(8px);border-radius:12px;border:1px solid rgba(255,255,255,.2);min-width:90px}
 .lc-kpi-val{font-size:14px;font-weight:800;line-height:1.2;color:#ffffff}
 .lc-kpi-lbl{font-size:10px;text-transform:uppercase;letter-spacing:.5px;opacity:.85;color:#e3f2fd}
@@ -1696,7 +1717,7 @@ export default {
 .lc-th-inner{display:flex;align-items:center;justify-content:center;gap:2px}
 .lc-th-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;opacity:.7;cursor:pointer}
 .drag-handle{cursor:grab;opacity:.5;transition:opacity .15s}.drag-handle:hover{opacity:1}
-.sort-badge{font-size:9px;background:#1976D2;color:#fff;border-radius:50%;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center}
+.sort-badge{font-size:9px;background:#42A5F5;color:#fff;border-radius:50%;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center}
 .lc-row:hover{background:rgba(25,118,210,.04)}
 .lc-row-expanded{background:rgba(25,118,210,.06)}
 .lc-row-invoiced{background:rgba(76,175,80,.08)!important}

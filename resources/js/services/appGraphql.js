@@ -207,6 +207,8 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
       shippings(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all) {
         id
         date
+        total_weight
+        total_price
         shipping_category_id
         shipping_category { id name name_fr name_en name_es description }
         client_id

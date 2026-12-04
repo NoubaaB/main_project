@@ -35,6 +35,12 @@ export default {
       shippings: [], loading: false, selected: [],
       _isActive: true,
       _hasLoaded: false,
+      _skipInitialActivated: false,
+      _suppressNextDateRangeFetch: false,
+      _lastRequestedRangeKey: '',
+      _fetchInFlight: null,
+      _fetchInFlightKey: '',
+      _fetchSeq: 0,
       _lastWsSeq: 0,
       showBulkEdit: false,
       searchQuery: '',
@@ -348,6 +354,7 @@ export default {
   },
   mounted() {
     this._isActive = true;
+    this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     if (this.loadTableConfig) this.loadTableConfig();
     if (!this.invTaxOverridden) {
@@ -358,6 +365,10 @@ export default {
   },
   activated() {
     this._isActive = true;
+    if (this._skipInitialActivated) {
+      this._skipInitialActivated = false;
+      return;
+    }
     if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
       this.fetchShippings(true);
     }
@@ -367,7 +378,10 @@ export default {
   },
   beforeUnmount() {
     mitt.off('model-changed', this.onMC);
-    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+    if (this.snackbarTimer) {
+      clearInterval(this.snackbarTimer);
+      this.snackbarTimer = null;
+    }
     if (this._listWorker) {
       this._listWorker.terminate();
     }
@@ -435,9 +449,51 @@ export default {
         this.main.add_snackbar({ show: true, message: label, color: 'info' });
       }
     },
+    _formatBulkSummaryDetail(payload) {
+      const count = Number(payload?.updated_count ?? (Array.isArray(payload?.updated_ids) ? payload.updated_ids.length : (Array.isArray(payload?.records) ? payload.records.length : 0)));
+      const detailUpd = Number(payload?.detail_updated_count || 0);
+      const detailAdd = Number(payload?.detail_added_count || 0);
+      const skipped = Array.isArray(payload?.skipped_invoiced_ids) ? payload.skipped_invoiced_ids.length : 0;
+      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('shippings') })];
+      if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
+      if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
+      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
+      if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
+      return { count, detail: detailParts.join(' • ') };
+    },
+    _notifyBulkWsSummary(d, recordData) {
+      if (!this._isActive) return;
+      const actor = d?.user_name || this.$t('system');
+      const { detail } = this._formatBulkSummaryDetail(recordData);
+      const title = `${this.$t('realtime_sync')}: ${this.$t('bulk_edit')} (${actor})`;
+      if (typeof this.showSummarySnackbar === 'function') {
+        this.showSummarySnackbar({ title, detail });
+      } else {
+        this.main.add_snackbar({ show: true, message: `${title} — ${detail}`, color: 'info' });
+      }
+    },
+    _closeExpandedForIds(ids = []) {
+      if (!this.expanded || !Object.keys(this.expanded).length) return;
+      const validIds = new Set((this.shippings || []).map(s => Number(s.id)));
+      const dropIds = new Set((ids || []).map(Number).filter(Boolean));
+      const next = {};
+      let changed = false;
+      for (const [k, v] of Object.entries(this.expanded)) {
+        const numId = Number(k);
+        if (!v || dropIds.has(numId) || !validIds.has(numId)) {
+          changed = true;
+          continue;
+        }
+        next[k] = v;
+      }
+      if (changed) {
+        this.expanded = next;
+      }
+    },
     _mergeShippingFields(mapped, prev) {
       if (mapped && mapped._cachedGroupDetails) delete mapped._cachedGroupDetails;
       if (!prev) return;
+      if (prev._cachedGroupDetails) delete prev._cachedGroupDetails;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
     },
     async _fetchAndPatchSingleShipping(id, action, isLocal = false, suppressNotify = false) {
@@ -451,6 +507,9 @@ export default {
           mergeFieldsFn: (m, p) => this._mergeShippingFields(m, p),
         });
         if (patchRes.changed) {
+          if (patchRes.op === 'deleted' || patchRes.op === 'removed_out_of_range') {
+            this._closeExpandedForIds([id]);
+          }
           this._syncWorkerAfterPatch();
           if (!isLocal && !suppressNotify) this._notifyWsSync(action, id);
         }
@@ -460,7 +519,14 @@ export default {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
       if (model === 'Shipping') {
-        if (recordData?.is_bulk_summary || Number(recordId || 0) === 0) return;
+        const isBulkSummary = Boolean(recordData?.is_bulk_summary || d.is_bulk_summary);
+        if (isBulkSummary) {
+          if (!isLocal && this._isActive) {
+            this._notifyBulkWsSummary(d, recordData);
+          }
+          return;
+        }
+        if (Number(recordId || 0) === 0) return;
         const isBulkPart = Boolean(recordData?._is_bulk_part || d._is_bulk_part);
         const res = patchDateScopedList(this.shippings, d, {
           dateRange: this.dateRange,
@@ -476,6 +542,9 @@ export default {
           return;
         }
         if (res.changed) {
+          if (res.op === 'deleted' || res.op === 'removed_out_of_range') {
+            this._closeExpandedForIds([recordId]);
+          }
           this._syncWorkerAfterPatch();
           if (!isLocal && !isBulkPart) this._notifyWsSync(action, recordId);
         }
@@ -500,21 +569,39 @@ export default {
     },
     mapShipping(c) {
       const lang = this.main.lang?.code || 'en';
+      const totWeight = Number(c.total_weight ?? 0) > 0
+        ? Number(c.total_weight)
+        : (c.detail_shippings || []).reduce((s, ds) => s + Number(ds.weight || 0), 0);
+      const totPrice = Number(c.total_price ?? 0) > 0
+        ? Number(c.total_price)
+        : (c.detail_shippings || []).reduce((s, ds) => s + Number(ds.total_price || (Number(ds.weight || ds.nbr_box || 0) * Number(ds.unit_price || 0)) || 0), 0);
+
       return {
         ...c,
         id: Number(c.id),
+        total_weight: totWeight,
+        total_price: totPrice,
         _clients: c.client?.name || '-',
         _tracking: (c.shipping_tracking_number || []).join(', ') || '-',
         _origin: c.origin ? (c.origin[`name_${lang}`] || c.origin.name || '-') : '-',
-        _trucks: (c.trucks || []).map(t => t.name || t[`name_${lang}`]).join(', ') || '-',
+        _trucks: (c.trucks || []).map(t => t.registration_plate || t.name || t[`name_${lang}`] || t.matricule || '').filter(Boolean).join(', ') || '-',
         _invoice_state: c.client_invoice ? (c.client_invoice.tracking_numbers || []).join(', ') : null,
         _is_invoiced: !!c.invoice_id,
       };
     },
     onDateRangeChange(val) {
       if (val && val.start && val.end) {
+        const newKey = `${this.fmtDate(val.start)}|${this.fmtDate(val.end)}`;
         this.dateRange = [val.start, val.end];
         this.datePreset = detectMatchingPreset(val.start, val.end);
+        if (this._suppressNextDateRangeFetch) {
+          this._suppressNextDateRangeFetch = false;
+          if (newKey === this._lastRequestedRangeKey) return;
+        }
+        if (newKey === this._lastRequestedRangeKey && (this._hasLoaded || this._fetchInFlight)) {
+          return;
+        }
+        this._lastRequestedRangeKey = newKey;
         this.fetchShippings(true);
       }
     },
@@ -523,32 +610,60 @@ export default {
       this.datePreset = val;
       const range = getDatePresetRange(val);
       if (!range) return;
+      const newKey = `${this.fmtDate(range.start)}|${this.fmtDate(range.end)}`;
+      if (newKey === this._lastRequestedRangeKey && (this._hasLoaded || this._fetchInFlight)) {
+        return;
+      }
+      this._suppressNextDateRangeFetch = true;
+      this._lastRequestedRangeKey = newKey;
       this.dateRange = [range.start, range.end];
+      this.$nextTick(() => {
+        this._suppressNextDateRangeFetch = false;
+      });
       this.fetchShippings(true);
     },
     async fetchShippings(force = false) {
       if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
+      const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
+      const date_start = this.fmtDate(ds), date_end = this.fmtDate(de);
+      const reqKey = `${date_start}|${date_end}`;
+      if (this._fetchInFlight && this._fetchInFlightKey === reqKey) {
+        return this._fetchInFlight;
+      }
+      this._lastRequestedRangeKey = reqKey;
+      const seq = ++this._fetchSeq;
       this.loading = true;
-      try {
-        const ds = this.dateRange[0], de = this.dateRange[1] || this.dateRange[0];
-        const date_start = this.fmtDate(ds), date_end = this.fmtDate(de);
-        let items = [];
+      const task = (async () => {
         try {
-          items = await gqlGetShippings({ date_start, date_end });
-        } catch (gqlErr) {
-          console.warn('[ListShipping] GraphQL fetch failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/shippings/get_shippings', { params: { date_start, date_end } });
-          items = r.data.shippings || r.data.sells || [];
+          let items = [];
+          try {
+            items = await gqlGetShippings({ date_start, date_end });
+          } catch (gqlErr) {
+            console.warn('[ListShipping] GraphQL fetch failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/shippings/get_shippings', { params: { date_start, date_end } });
+            items = r.data.shippings || r.data.sells || [];
+          }
+          if (seq !== this._fetchSeq) return;
+          this.shippings = (items || []).map(c => this.mapShipping(c));
+          this._cachedWorkerItems = toRaw(this.shippings);
+          this.dispatchWorkerFilter(0);
+          this._hasLoaded = true;
+          this._lastWsSeq = getWsReconnectSeq();
+          // Fetch open issue counts and merge
+          this._fetchIssueCounts('Shipping');
+        } catch (e) {
+          console.error(e);
+        } finally {
+          if (seq === this._fetchSeq) {
+            this.loading = false;
+            this._fetchInFlight = null;
+            this._fetchInFlightKey = '';
+          }
         }
-        this.shippings = (items || []).map(c => this.mapShipping(c));
-        this._cachedWorkerItems = toRaw(this.shippings);
-        this.dispatchWorkerFilter(0);
-        this._hasLoaded = true;
-        this._lastWsSeq = getWsReconnectSeq();
-        // Fetch open issue counts and merge
-        this._fetchIssueCounts('Shipping');
-      } catch (e) { console.error(e) }
-      this.loading = false;
+      })();
+      this._fetchInFlight = task;
+      this._fetchInFlightKey = reqKey;
+      return task;
     },
     async _fetchIssueCounts(type) {
       try {
@@ -669,7 +784,9 @@ export default {
       const updated = payload?.records || [];
       const isMulti = updated.length > 1;
       let changed = false;
+      const updatedIds = [];
       for (const rec of updated) {
+        updatedIds.push(Number(rec.id));
         const res = patchDateScopedList(this.shippings, {
           model: 'Shipping',
           action: 'updated',
@@ -698,20 +815,16 @@ export default {
           _local: true,
         });
       }
-      if (changed) this._syncWorkerAfterPatch();
+      this._closeExpandedForIds(updatedIds);
+      for (const s of this.shippings) {
+        if (s && s._cachedGroupDetails) delete s._cachedGroupDetails;
+      }
+      if (changed || updated.length > 0) this._syncWorkerAfterPatch();
       this.selected = [];
-      const count = payload?.updated_count ?? updated.length;
-      const detailUpd = Number(payload?.detail_updated_count || 0);
-      const detailAdd = Number(payload?.detail_added_count || 0);
-      const skipped = (payload?.skipped_invoiced_ids || []).length;
-      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('shippings') })];
-      if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
-      if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
-      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
-      if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
+      const { count, detail } = this._formatBulkSummaryDetail(payload);
       this.showSummarySnackbar({
         title: `${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`,
-        detail: detailParts.join(' • '),
+        detail,
       });
     },
     getInvoiceYear() {
@@ -758,13 +871,25 @@ export default {
       this.invTaxOverridden = false;
       this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
     },
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     showSummarySnackbar({ isError = false, title = '', detail = '', tracking = '', client = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', currency = '', dueDate = '' }) {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = { show: true, isError, title, detail, tracking, client, weight, subtotalHt, tvaRate, tvaAmount, totalTtc, currency: currency || this.main.currency, dueDate };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);
-        if (this.snackbarProgress <= 0) clearInterval(this.snackbarTimer);
+        if (this.snackbarProgress <= 0) {
+          clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
+        }
       }, 100);
     },
     async onTrackingUpdate(val) {
