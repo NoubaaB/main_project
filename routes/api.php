@@ -307,6 +307,14 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("client_fiscal_year_closings", [\App\Http\Controllers\ClientFiscalYearClosingController::class, "store"]);
         Route::put("client_fiscal_year_closings/{clientFiscalYearClosing}/reopen", [\App\Http\Controllers\ClientFiscalYearClosingController::class, "reopen"]);
 
+        // Le Rapport à Nouveau (Accounting carry-forward for Suppliers & Clients)
+        Route::get("rapport-a-nouveau", [\App\Http\Controllers\RapportANouveauController::class, "index"]);
+        Route::post("rapport-a-nouveau/set-mode", [\App\Http\Controllers\RapportANouveauController::class, "setMode"]);
+        Route::post("rapport-a-nouveau/recalculate", [\App\Http\Controllers\RapportANouveauController::class, "recalculateAutomatic"]);
+        Route::post("rapport-a-nouveau", [\App\Http\Controllers\RapportANouveauController::class, "store"]);
+        Route::match(["patch", "post"], "rapport-a-nouveau/{rapportANouveau}/mode", [\App\Http\Controllers\RapportANouveauController::class, "updateMode"]);
+        Route::delete("rapport-a-nouveau/{rapportANouveau}", [\App\Http\Controllers\RapportANouveauController::class, "destroy"]);
+
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  CHAT ROUTES
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•

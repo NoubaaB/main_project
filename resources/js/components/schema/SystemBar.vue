@@ -1089,17 +1089,90 @@
                   :class="{ 'notif-item--unread': !notif.read_at }"
                   @click="onNotifClick(notif)"
                 >
-                  <div class="notif-item-icon" :style="{ background: notifCenter.getColorForModule(notif.type) + '18' }">
-                    <v-icon size="17" :color="notifCenter.getColorForModule(notif.type)">{{ notifCenter.getIconForModule(notif.type) }}</v-icon>
+                  <div class="notif-item-icon" :style="{ background: (notif.data?.color || notifCenter.getColorForModule(notif.type)) + '18' }">
+                    <v-icon size="17" :color="notif.data?.color || notifCenter.getColorForModule(notif.type)">{{ notifCenter.getIconForModule(notif.type) }}</v-icon>
                   </div>
                   <div class="notif-item-body">
                     <div class="notif-item-title">
                       <strong>{{ notif.actor_name || $t('system') }}</strong>
-                      {{ getNotifActionText(notif.action) }}
-                      <v-chip size="x-small" :color="notifCenter.getColorForModule(notif.type)" variant="tonal" class="ml-1">{{ $t(notifCenter.getI18nKeyForModule(notif.type)) }}</v-chip>
+                      {{ notif.data?.is_bulk_summary ? $t('bulk_updated_label') : getNotifActionText(notif.action) }}
+                      <v-chip size="x-small" :color="notif.data?.color || notifCenter.getColorForModule(notif.type)" variant="tonal" class="ml-1">{{ $t(notifCenter.getI18nKeyForModule(notif.type)) }}</v-chip>
+                      <v-chip
+                        v-if="notif.type === 'RapportANouveau' && notif.data?.label"
+                        size="x-small"
+                        variant="flat"
+                        class="ml-1 font-weight-bold text-white"
+                        :style="{ backgroundColor: notif.data.color || (notif.data.mode === 'manual' ? '#7B1FA2' : '#2E7D32') }"
+                      >
+                        {{ notif.data.label }}
+                      </v-chip>
+                      <v-chip
+                        v-if="notif.type === 'RapportANouveau' && notif.data?.year"
+                        size="x-small"
+                        variant="outlined"
+                        color="grey"
+                        class="ml-1 font-weight-bold"
+                      >
+                        {{ notif.data.year }}
+                      </v-chip>
                     </div>
                     <div
-                      v-if="hasRichNotifDetails(notif)"
+                      v-if="notif.data && notif.data.is_bulk_summary"
+                      class="notif-item-details d-flex align-center flex-wrap ga-1.5 mt-1"
+                    >
+                      <v-chip
+                        size="x-small"
+                        :color="notifCenter.getColorForModule(notif.type)"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="11">mdi-layers-edit</v-icon>
+                        {{ $t('bulk_summary_records_chip', { count: Number(notif.data.updated_count ?? (notif.data.updated_ids?.length || 0)) }) }}
+                      </v-chip>
+                      <v-chip
+                        v-if="Number(notif.data.detail_updated_count || 0) > 0"
+                        size="x-small"
+                        color="success"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('bulk_summary_details_updated_chip', { count: Number(notif.data.detail_updated_count) }) }}
+                      </v-chip>
+                      <v-chip
+                        v-if="Number(notif.data.detail_added_count || 0) > 0"
+                        size="x-small"
+                        color="success"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('bulk_summary_details_added_chip', { count: Number(notif.data.detail_added_count) }) }}
+                      </v-chip>
+                      <v-chip
+                        v-if="notif.data.warehouse_touched"
+                        size="x-small"
+                        color="#a21ee5"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="11">mdi-warehouse</v-icon>
+                        {{ $t('bulk_warehouse_synced') }}
+                      </v-chip>
+                      <span
+                        v-for="fieldKey in (notif.data.changed_fields || []).slice(0, 4)"
+                        :key="fieldKey"
+                        class="notif-detail-pill"
+                      >
+                        {{ formatNotifBulkField(fieldKey) }}
+                      </span>
+                      <span
+                        v-if="(notif.data.changed_fields || []).length > 4"
+                        class="notif-detail-pill"
+                      >
+                        +{{ notif.data.changed_fields.length - 4 }}
+                      </span>
+                    </div>
+                    <div
+                      v-else-if="hasRichNotifDetails(notif)"
                       class="notif-item-details d-flex align-center flex-wrap ga-1.5 mt-1"
                     >
                       <span v-if="getNotifRef(notif)" class="notif-detail-pill">
@@ -1550,13 +1623,62 @@ export default {
       const d = notif?.data;
       if (!d || typeof d !== 'object') return false;
       return Boolean(
+        d.is_bulk_summary ||
         this.getNotifRef(notif) ||
         this.getNotifPartner(notif) ||
         this.getNotifAmount(notif) !== null ||
         notif.type === 'SupplierInvoiceDue' ||
         notif.type === 'ClientInvoiceDue' ||
-        notif.type === 'SupplierPaymentOrder'
+        notif.type === 'SupplierPaymentOrder' ||
+        notif.type === 'RapportANouveau'
       );
+    },
+    formatNotifBulkField(fieldKey) {
+      const map = {
+        date: 'date',
+        charge_category_id: 'category',
+        production_category_id: 'category',
+        shipping_category_id: 'category',
+        supplier_id: 'supplier',
+        supplier_ids: 'suppliers',
+        client_id: 'client',
+        client_ids: 'clients',
+        fishery_id: 'fishery',
+        fishery_ids: 'fisheries',
+        ship_id: 'ship',
+        ship_ids: 'ships',
+        origin_id: 'origin',
+        truck_ids: 'trucks',
+        reception_tracking_number: 'reception_tracking_number',
+        tracking_numbers: 'tracking_numbers',
+        tracking_number: 'tracking_number',
+        production_tracking_number: 'production_tracking_number',
+        production_tracking_numbers: 'production_tracking_numbers',
+        shipping_tracking_number: 'shipping_tracking_number',
+        direction: 'direction',
+        production_type: 'production_type',
+        charge_id: 'charge',
+        tva_rate: 'tva_rate',
+        description: 'description',
+        observation: 'observation',
+        allow_invoice: 'allow_invoice',
+        detail_category_id: 'detail_category',
+        stockable_type: 'bulk_article_kind',
+        stockable_id: 'article',
+        article_description: 'article_description',
+        package_type_id: 'package_type',
+        nbr_box: 'nbr_boxes',
+        weight: 'weight',
+        weight_invoice: 'weight_invoice',
+        unit_price: 'unit_price',
+        total_price: 'total_price',
+        warehouse_id: 'warehouse',
+        warehouse_operation: 'warehouse_operation',
+        truck_id: 'truck',
+        recalculate_prices: 'bulk_recalculate_prices',
+      };
+      const key = map[fieldKey];
+      return key ? this.$t(key) : fieldKey;
     },
     getNotifRef(notif) {
       const d = notif?.data || {};
@@ -1564,6 +1686,9 @@ export default {
       if (d.tracking) return d.tracking;
       if (d.tracking_number) return d.tracking_number;
       if (Array.isArray(d.tracking_numbers) && d.tracking_numbers.length) {
+        if (d.is_bulk_summary && d.tracking_numbers.length > 3) {
+          return `${d.tracking_numbers.slice(0, 3).join(', ')} (+${d.tracking_numbers.length - 3})`;
+        }
         return d.tracking_numbers.join(', ');
       }
       if (d.invoice_reference) return d.invoice_reference;
@@ -1575,7 +1700,7 @@ export default {
     },
     getNotifAmount(notif) {
       const d = notif?.data || {};
-      const val = d.remaining_amount ?? d.total_amount ?? d.total_ttc ?? d.price ?? d.total_price ?? null;
+      const val = d.remaining_amount ?? d.effective_amount ?? d.total_amount ?? d.total_ttc ?? d.price ?? d.total_price ?? null;
       return val !== null && val !== undefined && val !== '' ? Number(val) : null;
     },
     onNotifClick(notif) {

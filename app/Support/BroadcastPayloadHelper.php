@@ -83,6 +83,17 @@ class BroadcastPayloadHelper
         'is_production',
     ];
 
+    private const BULK_METADATA_KEYS = [
+        '_is_bulk_part',
+        'is_bulk_summary',
+        'updated_ids',
+        'updated_count',
+        'changed_fields',
+        'detail_updated_count',
+        'detail_added_count',
+        'warehouse_touched',
+    ];
+
     /**
      * Compact a record payload for WebSocket broadcasting ONLY.
      * Audit logs and notification snapshots keep the full uncompacted data.
@@ -94,6 +105,7 @@ class BroadcastPayloadHelper
         }
 
         $modelName = class_basename($model);
+        $bulkMeta = array_intersect_key($recordData, array_flip(self::BULK_METADATA_KEYS));
         $payload = self::normalizeDatesRecursive($recordData);
 
         if ($modelName === 'SupplierInvoice' || $modelName === 'ClientInvoice') {
@@ -101,20 +113,20 @@ class BroadcastPayloadHelper
         }
 
         if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return $payload;
+            return array_merge($payload, $bulkMeta);
         }
 
         // Pass 1: strip created_at / updated_at / deleted_at inside nested relations (and deleted_at at root)
         $payload = self::stripNestedTimestamps($payload, true);
         if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return $payload;
+            return array_merge($payload, $bulkMeta);
         }
 
         // Pass 2: strip top-level timestamps and nested verbose descriptive fields
         unset($payload['created_at'], $payload['updated_at'], $payload['deleted_at']);
         $payload = self::stripNestedKeys($payload, self::NESTED_VERBOSE_KEYS, true);
         if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return $payload;
+            return array_merge($payload, $bulkMeta);
         }
 
         // Pass 3: drop verbose detail/line collection arrays ONLY from wire payload & flag _ws_details_omitted
@@ -131,7 +143,7 @@ class BroadcastPayloadHelper
             $payload['_ws_details_omitted'] = true;
         }
         if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return $payload;
+            return array_merge($payload, $bulkMeta);
         }
 
         // Pass 4: emergency trim of huge array/string fields so frame never breaches Reverb max_message_size
@@ -140,21 +152,26 @@ class BroadcastPayloadHelper
             if (array_key_exists($heavyKey, $payload)) {
                 unset($payload[$heavyKey]);
                 if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-                    return $payload;
+                    return array_merge($payload, $bulkMeta);
                 }
             }
         }
 
         foreach ($payload as $key => $val) {
-            if (is_array($val) && !in_array($key, ['tracking_numbers', 'reception_tracking_number', 'production_tracking_number', 'shipping_tracking_number', 'inventory_tracking_number', 'transfer_tracking_number', 'charge_ids', 'shipping_ids', 'production_ids', 'invoice_settlement', 'invoice_settlements'], true)) {
+            if (is_array($val) && !in_array($key, [
+                'tracking_numbers', 'reception_tracking_number', 'production_tracking_number',
+                'shipping_tracking_number', 'inventory_tracking_number', 'transfer_tracking_number',
+                'charge_ids', 'shipping_ids', 'production_ids', 'invoice_settlement', 'invoice_settlements',
+                'updated_ids', 'changed_fields', 'skipped_invoiced_ids',
+            ], true)) {
                 unset($payload[$key]);
                 if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-                    return $payload;
+                    return array_merge($payload, $bulkMeta);
                 }
             }
         }
 
-        return $payload;
+        return array_merge($payload, $bulkMeta);
     }
 
     /**

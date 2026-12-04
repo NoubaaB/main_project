@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\FiscalYearClosing;
-use App\Models\FiscalYearClosingLine;
+use App\Models\RapportANouveau;
 use App\Models\SupplierInvoice;
-use App\Models\SupplierPayment;
+use App\Services\RapportANouveauService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +28,7 @@ class FiscalYearClosingController extends Controller
      */
     public function show(FiscalYearClosing $fiscalYearClosing)
     {
-        $fiscalYearClosing->load('lines.supplier');
+        $fiscalYearClosing->load(['lines.supplier' => fn ($q) => $q->withTrashed()]);
         return response()->json(['closing' => $fiscalYearClosing]);
     }
 
@@ -39,69 +39,48 @@ class FiscalYearClosingController extends Controller
     public function close(Request $request)
     {
         $data = $request->validate([
-            'year' => 'required|integer|min:2020',
+            'year' => 'required|integer|min:2000|max:2100',
         ]);
 
-        $year = $data['year'];
+        $year = (int) $data['year'];
 
-        // Check if already closed
-        $existing = FiscalYearClosing::where('year', $year)->first();
-        if ($existing && $existing->is_closed) {
+        // Check if already closed (include soft-deleted rows because year has a unique constraint)
+        $existing = FiscalYearClosing::withTrashed()->where('year', $year)->first();
+        if ($existing && !$existing->trashed() && $existing->is_closed) {
             return response()->json(['message' => 'Year is already closed.'], 422);
         }
 
-        // Previous year carry-forward (only from closed years)
-        $prevClosing = FiscalYearClosing::where('year', $year - 1)->where('is_closed', true)->first();
-        $carryForward = [];
-        if ($prevClosing) {
-            $carryForward = $prevClosing->lines()->pluck('balance', 'supplier_id')->toArray();
-        }
+        $ranService = app(RapportANouveauService::class);
 
-        // Compute per-supplier invoice totals (resolving supplier from charges/productions)
+        // Carry-forward from Le Rapport à Nouveau (honors Manual overrides & Automatic history)
+        $carryForward = $ranService->getEffectiveCarryForwardMap(RapportANouveau::PARTNER_SUPPLIER, $year);
+
+        // Compute per-supplier invoice totals (direct FK + fallback via charges/detailCharges/productions)
         $yearInvoices = SupplierInvoice::whereYear('date', $year)
-            ->with(['charges.suppliers', 'productions.suppliers'])
+            ->with(RapportANouveauService::SUPPLIER_INVOICE_PARTNER_RELATIONS)
             ->get();
 
-        $invoices = [];
-        foreach ($yearInvoices as $inv) {
-            $sids = collect();
-            if ($inv->supplier_id) {
-                $sids->push($inv->supplier_id);
-            } else {
-                foreach ($inv->charges as $c) {
-                    foreach ($c->suppliers as $s) { $sids->push($s->id); }
-                }
-                foreach ($inv->productions as $p) {
-                    foreach ($p->suppliers as $s) { $sids->push($s->id); }
-                }
-            }
-            $sids = $sids->unique();
-            $count = $sids->count();
-            if ($count === 0) continue;
-            $share = (float) $inv->total_price / $count;
-            foreach ($sids as $sid) {
-                $invoices[$sid] = ($invoices[$sid] ?? 0) + $share;
-            }
-        }
+        $invoices = $ranService->aggregateSupplierInvoices($yearInvoices);
 
         // Compute per-supplier payment totals for the year
         $payments = DB::table('supplier_payments')
             ->whereYear('date', $year)
             ->whereNull('deleted_at')
+            ->whereNotNull('supplier_id')
             ->select('supplier_id', DB::raw('SUM(amount) as total'))
             ->groupBy('supplier_id')
             ->pluck('total', 'supplier_id')
             ->toArray();
 
-        $allSupplierIds = array_unique(array_merge(
+        $allSupplierIds = array_values(array_unique(array_filter(array_map('intval', array_merge(
             array_keys($invoices),
             array_keys($payments),
             array_keys($carryForward)
-        ));
+        )), fn ($id) => $id > 0)));
 
-        $totalInvoices = 0;
-        $totalPayments = 0;
-        $totalCarryForward = 0;
+        $totalInvoices = 0.0;
+        $totalPayments = 0.0;
+        $totalCarryForward = 0.0;
 
         $lines = [];
         foreach ($allSupplierIds as $sid) {
@@ -122,8 +101,14 @@ class FiscalYearClosingController extends Controller
             ];
         }
 
-        return DB::transaction(function () use ($year, $totalInvoices, $totalPayments, $totalCarryForward, $lines, $existing) {
-            // Update or create the closing
+        $wasTrashed = $existing && $existing->trashed();
+        $oldData = ($existing && !$wasTrashed) ? $existing->toArray() : [];
+        $action = ($existing && !$wasTrashed) ? 'updated' : 'created';
+
+        $closing = DB::transaction(function () use ($year, $totalInvoices, $totalPayments, $totalCarryForward, $lines, $existing, $wasTrashed) {
+            if ($wasTrashed) {
+                $existing->restore();
+            }
             $closing = $existing ?: new FiscalYearClosing();
             $closing->fill([
                 'year' => $year,
@@ -141,12 +126,14 @@ class FiscalYearClosingController extends Controller
                 $closing->lines()->create($line);
             }
 
-            $closing->load('lines.supplier');
+            $closing->load(['lines.supplier' => fn ($q) => $q->withTrashed()]);
 
-            $this->broadcastChange('FiscalYearClosing', 'created', $closing->id, $closing->toArray());
-
-            return response()->json(['closing' => $closing], 201);
+            return $closing;
         });
+
+        $this->broadcastChange('FiscalYearClosing', $action, $closing->id, $closing->toArray(), $oldData);
+
+        return response()->json(['closing' => $closing], 201);
     }
 
     /**
@@ -158,9 +145,10 @@ class FiscalYearClosingController extends Controller
             return response()->json(['message' => 'Year is not closed.'], 422);
         }
 
+        $oldData = $fiscalYearClosing->toArray();
         $fiscalYearClosing->update(['is_closed' => false]);
 
-        $this->broadcastChange('FiscalYearClosing', 'updated', $fiscalYearClosing->id, $fiscalYearClosing->toArray());
+        $this->broadcastChange('FiscalYearClosing', 'updated', $fiscalYearClosing->id, $fiscalYearClosing->toArray(), $oldData);
 
         return response()->json(['closing' => $fiscalYearClosing]);
     }

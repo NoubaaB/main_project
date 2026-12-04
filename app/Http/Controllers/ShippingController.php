@@ -225,185 +225,10 @@ class ShippingController extends Controller
      */
     public function bulkUpdate(Request $request)
     {
-        $base = $request->validate([
-            'ids' => 'required|array|min:1',
-            'ids.*' => 'integer|exists:shippings,id',
-            'field' => 'nullable|string',
-            'fields' => 'nullable|array',
-        ]);
-
-        $rawFields = is_array($request->input('fields'))
-            ? $request->input('fields')
-            : ($request->filled('field') ? [$request->input('field') => $request->input('value')] : []);
-
-        if (empty($rawFields)) {
-            return response()->json(['message' => 'No fields provided for bulk update.'], 422);
-        }
-
-        $allowedFields = [
-            'date',
-            'shipping_category_id',
-            'client_id',
-            'fishery_id',
-            'ship_id',
-            'origin_id',
-            'truck_ids',
-            'direction',
-            'description',
-            'tva_rate',
-            'allow_invoice',
-        ];
-
-        $unknownFields = array_diff(array_keys($rawFields), $allowedFields);
-        if (!empty($unknownFields)) {
-            return response()->json([
-                'message' => 'Unsupported field(s) for bulk update: ' . implode(', ', $unknownFields),
-            ], 422);
-        }
-
-        $validatedFields = Validator::make($rawFields, [
-            'date' => 'sometimes|required|date|before_or_equal:today',
-            'shipping_category_id' => 'sometimes|required|exists:shipping_categories,id',
-            'client_id' => 'sometimes|nullable|exists:clients,id',
-            'fishery_id' => 'sometimes|nullable|exists:fisheries,id',
-            'ship_id' => 'sometimes|nullable|exists:ships,id',
-            'origin_id' => 'sometimes|nullable|exists:origins,id',
-            'truck_ids' => 'sometimes|nullable|array',
-            'truck_ids.*' => 'integer|exists:trucks,id',
-            'direction' => 'sometimes|nullable|string|in:local,export',
-            'description' => 'sometimes|nullable|string|max:1000',
-            'tva_rate' => 'sometimes|nullable|numeric|min:0|max:100',
-            'allow_invoice' => 'sometimes|boolean',
-        ])->validate();
-
-        if (array_key_exists('date', $validatedFields)) {
-            $targetYear = (int) date('Y', strtotime($validatedFields['date']));
-            if (ClientFiscalYearClosing::where('year', $targetYear)->where('is_closed', true)->exists()) {
-                return response()->json([
-                    'message' => "Fiscal year {$targetYear} is closed. Cannot update shipping date.",
-                ], 403);
-            }
-        }
-
-        $ids = array_values(array_unique(array_map('intval', $base['ids'])));
-        $shippings = Shipping::with(['detailShippings'])->whereIn('id', $ids)->get();
-
-        $skippedInvoicedIds = [];
-        $updatable = collect();
-        foreach ($shippings as $shipping) {
-            if (!empty($shipping->invoice_id)) {
-                $skippedInvoicedIds[] = (int) $shipping->id;
-                continue;
-            }
-            $updatable->push($shipping);
-        }
-
-        if ($updatable->isEmpty()) {
-            return response()->json([
-                'message' => 'Selected shippings are linked to client invoices and cannot be modified.',
-                'skipped_invoiced_ids' => $skippedInvoicedIds,
-                'updated_count' => 0,
-            ], 422);
-        }
-
-        $oldDataById = [];
-        $taxService = app(MoroccanTaxService::class);
-        $clientNameOverride = array_key_exists('client_id', $validatedFields)
-            ? ($validatedFields['client_id'] ? (Client::find($validatedFields['client_id'])?->name ?: null) : null)
-            : null;
-        $originNameOverride = array_key_exists('origin_id', $validatedFields)
-            ? ($validatedFields['origin_id'] ? (Origin::find($validatedFields['origin_id'])?->name ?: null) : null)
-            : null;
-
-        $this->withoutObserverBroadcast(['Shipping', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use (
-            $updatable,
-            $validatedFields,
-            &$oldDataById,
-            $taxService,
-            $clientNameOverride,
-            $originNameOverride
-        ) {
-            DB::transaction(function () use (
-                $updatable,
-                $validatedFields,
-                &$oldDataById,
-                $taxService,
-                $clientNameOverride,
-                $originNameOverride
-            ) {
-                $scalarUpdates = array_diff_key($validatedFields, array_flip(['truck_ids', 'tva_rate']));
-
-                foreach ($updatable as $shipping) {
-                    $oldDataById[$shipping->id] = $shipping->toArray();
-
-                    if (!empty($scalarUpdates)) {
-                        $shipping->fill($scalarUpdates);
-                    }
-
-                    if (array_key_exists('tva_rate', $validatedFields) || array_key_exists('direction', $validatedFields)) {
-                        $explicitRate = array_key_exists('tva_rate', $validatedFields)
-                            ? ($validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null)
-                            : ($shipping->tva_rate !== null ? (float) $shipping->tva_rate : null);
-                        $direction = $validatedFields['direction'] ?? ($shipping->direction ?: 'local');
-                        $tax = $taxService->calculateTaxForAmount(
-                            (float) $shipping->total_price,
-                            'shipping',
-                            $direction,
-                            $explicitRate
-                        );
-                        $shipping->forceFill([
-                            'tva_rate' => $tax['tva_rate'],
-                            'tva_amount' => $tax['tva_amount'],
-                            'total_ttc' => $tax['total_ttc'],
-                        ]);
-                    }
-
-                    $shipping->save();
-
-                    if (array_key_exists('truck_ids', $validatedFields)) {
-                        $shipping->trucks()->sync($validatedFields['truck_ids'] ?? []);
-                    }
-
-                    $detailIds = $shipping->detailShippings->pluck('id')->all();
-                    if (!empty($detailIds)) {
-                        $balanceUpdates = [];
-                        $opUpdates = [];
-                        if (array_key_exists('date', $validatedFields)) {
-                            $balanceUpdates['date'] = $validatedFields['date'];
-                            $opUpdates['date'] = $validatedFields['date'];
-                        }
-                        if (array_key_exists('client_id', $validatedFields)) {
-                            $balanceUpdates['client_name'] = $clientNameOverride;
-                            $opUpdates['client_name'] = $clientNameOverride;
-                        }
-                        if (array_key_exists('origin_id', $validatedFields)) {
-                            $balanceUpdates['origin_name'] = $originNameOverride;
-                        }
-                        if (!empty($balanceUpdates)) {
-                            WarehouseBalance::where('source_type', 'DetailShipping')
-                                ->whereIn('source_id', $detailIds)
-                                ->update($balanceUpdates);
-                        }
-                        if (!empty($opUpdates)) {
-                            WarehouseBalanceOperation::where('source_type', 'DetailShipping')
-                                ->whereIn('source_id', $detailIds)
-                                ->update($opUpdates);
-                        }
-                    }
-                }
-            });
-        });
-
-        foreach ($updatable as $shipping) {
-            $shipping->load($this->shippingBroadcastRelations());
-            $this->broadcastChange('Shipping', 'updated', $shipping->id, $shipping->toArray(), $oldDataById[$shipping->id] ?? []);
-        }
-        $this->broadcastChange('WarehouseBalance', 'updated', 0);
-
-        return response()->json([
-            'updated_count' => $updatable->count(),
-            'skipped_invoiced_ids' => $skippedInvoicedIds,
-            'shippings' => $updatable->values(),
+        return app(\App\Services\BulkRecordUpdateService::class)->handle('Shipping', $request, [
+            'reverseWarehouse' => fn (Shipping $shipping) => $this->reverseWarehouseOperations($shipping),
+            'processWarehouse' => fn (DetailShipping $ds, Shipping $shipping, array $detailData = []) => $this->processWarehouseOperation($ds, $shipping, $detailData),
+            'broadcastRelations' => fn () => $this->shippingBroadcastRelations(),
         ]);
     }
 
@@ -445,6 +270,7 @@ class ShippingController extends Controller
             'detailShippings.stockable',
             'detailShippings.warehouse',
             'detailShippings.packageType',
+            'detailShippings.truck',
         ];
     }
 
@@ -454,12 +280,15 @@ class ShippingController extends Controller
             'shippingCategory',
             'client',
             'trucks',
+            'fishery',
+            'ship',
             'origin',
             'clientInvoice',
             'detailShippings.detailShippingCategory',
             'detailShippings.stockable',
             'detailShippings.warehouse',
             'detailShippings.packageType',
+            'detailShippings.truck',
         ]);
 
         if ($request->has('date_start') && $request->has('date_end')) {

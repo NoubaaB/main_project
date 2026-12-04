@@ -31,8 +31,17 @@ type Shipping {
     shipping_category: ShippingCategory
     client_id: Int
     client: Client
+    fishery_id: Int
+    fishery: Fishery
+    ship_id: Int
+    ship: Ship
     origin_id: Int
     origin: Origin
+    direction: String
+    tva_rate: Float
+    tva_amount: Float
+    total_ttc: Float
+    allow_invoice: Boolean
     invoice_id: Int
     client_invoice_id: Int
     client_invoice: InvoiceSummary
@@ -41,6 +50,7 @@ type Shipping {
     trucks: [Truck]
     detail_shippings: [DetailShipping]
     observation: String
+    description: String
     created_at: String
     updated_at: String
 }
@@ -65,8 +75,12 @@ type DetailShipping {
     stockable: StockableItem
     warehouse_id: Int
     warehouse: Warehouse
+    warehouse_operation: String
+    truck_id: Int
+    truck: Truck
     package_type_id: Int
     package_type: PackageType
+    nbr_box: Float
     weight: Float
     package_count: Float
     unit_price: Float
@@ -98,12 +112,15 @@ GQL;
                     'shippingCategory',
                     'client',
                     'trucks',
+                    'fishery',
+                    'ship',
                     'origin',
                     'clientInvoice',
                     'detailShippings.detailShippingCategory',
                     'detailShippings.stockable',
                     'detailShippings.warehouse',
                     'detailShippings.packageType',
+                    'detailShippings.truck',
                 ])->find($args['id'] ?? null);
 
                 return $shipping ? $shipping->toArray() : null;

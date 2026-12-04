@@ -1515,7 +1515,10 @@
     <v-icon :color="summarySnackbar.isError ? 'error' : 'success'" class="mr-2">{{ summarySnackbar.isError ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
     <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
   </div>
-  <v-divider class="mb-2" />
+  <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis ms-7 mb-1">
+    {{ summarySnackbar.detail }}
+  </div>
+  <v-divider v-if="summarySnackbar.tracking || summarySnackbar.supplier || summarySnackbar.weight || summarySnackbar.subtotalHt || summarySnackbar.dueDate" class="mb-2" />
   <div class="d-flex flex-column ga-1 text-body-2">
     <div v-if="summarySnackbar.tracking">
       <v-icon size="14" color="#00897B" class="mr-1">mdi-barcode</v-icon>

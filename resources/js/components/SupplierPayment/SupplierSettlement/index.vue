@@ -161,7 +161,7 @@
           :placeholder="$t('all')"
         >
           <template #chip="{ item }">
-            <v-chip color="deep-orange" variant="tonal" size="small">{{ item.title }}</v-chip>
+            <v-chip color="#E65100" variant="tonal" size="small">{{ item.title }}</v-chip>
           </template>
         </v-autocomplete>
 
@@ -216,6 +216,18 @@
           <v-icon size="18">mdi-printer-outline</v-icon>
           <v-tooltip activator="parent" location="top">{{ $t('print') }}</v-tooltip>
         </v-btn>
+      </div>
+
+      <!-- Partnerless Invoices Notice -->
+      <div
+        v-if="unassignedInvoicesMeta.count > 0"
+        class="d-flex align-center ga-2 px-3 py-2 mb-3 rounded-lg border text-caption"
+        style="background: rgba(245, 124, 0, 0.08); border-color: rgba(245, 124, 0, 0.25) !important;"
+      >
+        <v-icon size="16" color="#E65100">mdi-information-outline</v-icon>
+        <span>
+          {{ $t('unassigned_invoices_excluded_hint', { count: unassignedInvoicesMeta.count, amount: `${main.formatDisplayNumber(unassignedInvoicesMeta.total)} ${main.currency}` }) }}
+        </span>
       </div>
 
       <!-- Loading Month Rows Skeleton -->
@@ -293,6 +305,7 @@
         <div
           v-for="m in months"
           :key="m.num"
+          :id="'month-row-' + m.num"
           class="ss-month-row"
           :class="{'ss-month-disabled': isFutureMonth(m.num), 'ss-month-active': expandedMonths[m.num] && !isFutureMonth(m.num)}"
         >
@@ -418,7 +431,7 @@
                       <div class="d-flex align-center ga-2 min-w-0">
                         <v-icon size="16" color="#E65100">mdi-file-document-outline</v-icon>
                         <span class="text-truncate">{{ $t('supplier_invoices') }}</span>
-                        <v-chip size="x-small" color="deep-orange" variant="tonal" class="font-weight-bold ml-1">
+                        <v-chip size="x-small" color="#E65100" variant="tonal" class="font-weight-bold ml-1">
                           {{ invoicesByMonth[m.num].length }}
                         </v-chip>
                       </div>
@@ -484,16 +497,21 @@
                             </td>
                             <td class="ss-td text-right font-monospace tabular-nums fnm-currency-num">{{ main.formatDisplayNumber(inv.total_weight) }}</td>
                             <td class="ss-td text-right font-weight-bold text-deep-orange font-monospace tabular-nums fnm-currency-num">
-                              {{ main.formatDisplayNumber(inv.total_price) }}
+                              {{ main.formatDisplayNumber(getEffectiveInvoiceAmount(inv)) }}
                             </td>
                             <td class="ss-td text-center">
-                              <v-btn icon size="x-small" variant="tonal" color="info" rounded="lg" @click="viewInvoiceSource(inv)">
+                              <v-btn icon size="x-small" variant="tonal" color="#E65100" rounded="lg" @click="viewInvoiceSource(inv)">
                                 <v-icon size="14">mdi-eye</v-icon>
                                 <v-tooltip activator="parent" location="top">{{ $t('view') }}</v-tooltip>
                               </v-btn>
                             </td>
                           </tr>
-                          <tr class="ss-foot">
+                          <tr v-if="!filteredYearSummary.length">
+                <td colspan="5" class="ss-td text-center py-6 text-medium-emphasis">
+                  {{ $t('no_data_available') }}
+                </td>
+              </tr>
+              <tr class="ss-foot">
                             <td colspan="5" class="font-weight-bold text-right">{{ $t('total') }}</td>
                             <td class="font-weight-bold text-deep-orange text-right font-monospace tabular-nums fnm-currency-num">
                               {{ main.formatDisplayNumber(monthTotals[m.num].invoices) }}
@@ -577,12 +595,17 @@
                                 @click.stop="togglePayment(p.id)"
                               ></v-checkbox-btn>
                             </td>
-                            <td class="ss-td text-center text-caption font-monospace fnm-currency-num">{{ fmtDate(p.date) }}</td>
+                            <td class="ss-td text-center text-caption font-monospace fnm-currency-num">
+                              <div>{{ fmtDate(p.date) }}</div>
+                              <div v-if="p.due_date" class="text-medium-emphasis" style="font-size: 10px;">
+                                {{ $t('due_date') }}: {{ fmtDate(p.due_date) }}
+                              </div>
+                            </td>
                             <td class="ss-td text-left font-weight-medium text-truncate" style="max-width:140px">{{ p._supplierName }}</td>
                             <td class="ss-td text-center">
                               <v-chip
                                 size="x-small"
-                                :color="p.payment_type==='cash'?'success':p.payment_type==='check'?'blue':p.payment_type==='bank_transfer'?'deep-purple':'orange'"
+                                :color="p.payment_type==='cash'?'success':p.payment_type==='check'?'blue':p.payment_type==='bank_transfer'?'deep-purple':p.payment_type==='offset'?'indigo':'orange'"
                                 variant="tonal"
                               >
                                 {{ paymentTypeLabel(p.payment_type) }}
@@ -607,7 +630,12 @@
                               </v-btn>
                             </td>
                           </tr>
-                          <tr class="ss-foot">
+                          <tr v-if="!filteredYearSummary.length">
+                <td colspan="5" class="ss-td text-center py-6 text-medium-emphasis">
+                  {{ $t('no_data_available') }}
+                </td>
+              </tr>
+              <tr class="ss-foot">
                             <td colspan="5" class="font-weight-bold text-right">{{ $t('total') }}</td>
                             <td class="font-weight-bold text-teal text-right font-monospace tabular-nums fnm-currency-num">
                               {{ main.formatDisplayNumber(monthTotals[m.num].payments) }}
@@ -654,21 +682,37 @@
                     <v-chip
                       v-if="s.enable_plafond"
                       size="x-small"
-                      :color="s.balance >= s.plafond_amount ? 'error' : '#E65100'"
+                      :color="(s.plafond_amount > 0 && s.balance >= s.plafond_amount) ? 'error' : '#E65100'"
                       variant="tonal"
                       class="ml-1 font-weight-bold"
                       :title="$t('debt_plafond')"
                     >
-                      <v-icon start size="10">{{ s.balance >= s.plafond_amount ? 'mdi-alert' : 'mdi-shield-check' }}</v-icon>
+                      <v-icon start size="10">{{ (s.plafond_amount > 0 && s.balance >= s.plafond_amount) ? 'mdi-alert' : 'mdi-shield-check' }}</v-icon>
                       {{ main.formatDisplayNumber(s.plafond_amount) }}
                     </v-chip>
                   </div>
                 </td>
-                <td class="ss-td text-right font-monospace tabular-nums">{{ main.formatDisplayNumber(s.carry_forward) }}</td>
+                <td class="ss-td text-right font-monospace tabular-nums">
+                  <div>{{ main.formatDisplayNumber(s.carry_forward) }}</div>
+                  <v-chip
+                    v-if="s.rapport_configured || Number(s.carry_forward) !== 0"
+                    size="x-small"
+                    variant="flat"
+                    class="text-white font-weight-bold mt-1"
+                    :style="{ backgroundColor: s.rapport_color || '#2E7D32' }"
+                  >
+                    {{ s.rapport_label || (s.rapport_mode === 'manual' ? $t('rapport_mode_manual') : $t('rapport_mode_automatic')) }}
+                  </v-chip>
+                </td>
                 <td class="ss-td text-right text-deep-orange font-weight-medium font-monospace tabular-nums">{{ main.formatDisplayNumber(s.total_invoices) }}</td>
                 <td class="ss-td text-right text-teal font-weight-medium font-monospace tabular-nums">{{ main.formatDisplayNumber(s.total_payments) }}</td>
                 <td class="ss-td text-right font-weight-bold font-monospace tabular-nums" :class="{'text-success': s.balance <= 0, 'text-deep-orange': s.balance > 0}">
                   {{ main.formatDisplayNumber(s.balance) }} {{ main.currency }}
+                </td>
+              </tr>
+              <tr v-if="!filteredYearSummary.length">
+                <td colspan="5" class="ss-td text-center py-6 text-medium-emphasis">
+                  {{ $t('no_data_available') }}
                 </td>
               </tr>
               <tr class="ss-foot">
@@ -735,7 +779,7 @@
             :placeholder="$t('all')"
           >
             <template #chip="{ item }">
-              <v-chip color="deep-orange" variant="tonal" size="small">{{ item.title }}</v-chip>
+              <v-chip color="#E65100" variant="tonal" size="small">{{ item.title }}</v-chip>
             </template>
           </v-autocomplete>
         </div>
@@ -775,7 +819,7 @@
           <v-card class="ss-kpi-card pa-4" rounded="xl" elevation="0">
             <div class="d-flex align-center justify-space-between mb-2">
               <span class="text-caption font-weight-bold text-medium-emphasis text-uppercase">{{ $t('supplier_invoices') }}</span>
-              <v-avatar size="36" color="orange-lighten-5">
+              <v-avatar size="36" style="background: rgba(230, 81, 0, 0.14);">
                 <v-icon size="20" color="#E65100">mdi-file-document-multiple-outline</v-icon>
               </v-avatar>
             </div>
@@ -795,7 +839,7 @@
           <v-card class="ss-kpi-card pa-4" rounded="xl" elevation="0">
             <div class="d-flex align-center justify-space-between mb-2">
               <span class="text-caption font-weight-bold text-medium-emphasis text-uppercase">{{ $t('payments') }}</span>
-              <v-avatar size="36" color="teal-lighten-5">
+              <v-avatar size="36" style="background: rgba(0, 137, 123, 0.14);">
                 <v-icon size="20" color="#00897B">mdi-cash-check</v-icon>
               </v-avatar>
             </div>
@@ -832,7 +876,7 @@
           <v-card class="ss-kpi-card pa-4" rounded="xl" elevation="0">
             <div class="d-flex align-center justify-space-between mb-2">
               <span class="text-caption font-weight-bold text-medium-emphasis text-uppercase">{{ $t('outstanding_balance') }}</span>
-              <v-avatar size="36" :color="totalBalance > 0 ? 'red-lighten-5' : 'green-lighten-5'">
+              <v-avatar size="36" :style="totalBalance > 0 ? 'background: rgba(211, 47, 47, 0.14);' : 'background: rgba(46, 125, 50, 0.14);'">
                 <v-icon size="20" :color="totalBalance > 0 ? '#C62828' : '#2E7D32'">mdi-scale-balance</v-icon>
               </v-avatar>
             </div>
@@ -861,7 +905,7 @@
           </span>
         </div>
         <apexchart
-          :key="analyticsChartType + analyticsPeriod + main.is_dark"
+          :key="analyticsChartType + analyticsPeriod + main.is_dark + (main.lang?.short || '')"
           :type="analyticsChartType === 'cumulative' ? 'area' : (analyticsChartType === 'rate' ? 'bar' : 'line')"
           :height="330"
           :options="primaryChartOptions"
@@ -890,7 +934,7 @@
               >
                 <div class="d-flex align-center justify-space-between mb-1">
                   <div class="d-flex align-center ga-2">
-                    <v-avatar size="24" :color="sup.rank === 1 ? 'amber-darken-2' : (sup.rank === 2 ? 'blue-grey-darken-1' : (sup.rank === 3 ? 'brown-darken-1' : 'grey-lighten-2'))" class="text-white text-caption font-weight-bold">
+                    <v-avatar size="24" :color="sup.rank === 1 ? 'amber-darken-2' : (sup.rank === 2 ? 'blue-grey-darken-1' : (sup.rank === 3 ? 'brown-darken-1' : 'grey-darken-1'))" class="text-white text-caption font-weight-bold">
                       {{ sup.rank }}
                     </v-avatar>
                     <span class="text-body-2 font-weight-bold">{{ sup.name }}</span>
@@ -928,7 +972,7 @@
 
             <div v-if="paymentMethodsDistribution.hasData">
               <apexchart
-                :key="'donut-' + analyticsPeriod + main.is_dark"
+                :key="'donut-' + analyticsPeriod + main.is_dark + (main.lang?.short || '')"
                 type="donut"
                 :height="240"
                 :options="donutChartOptions"
@@ -1056,56 +1100,178 @@
         </div>
 
         <!-- AddCharge Form Fields -->
-        <v-row dense>
-          <v-col cols="12" sm="6">
-            <v-autocomplete v-model="payForm.payment_type" :items="paymentTypes" :label="$t('payment_type')" variant="outlined" density="compact" rounded="lg" color="#E65100" hide-details></v-autocomplete>
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-autocomplete v-model="payForm.supplier_id" :items="supplierItems" :label="$t('suppliers')" variant="outlined" density="compact" rounded="lg" color="#E65100" hide-details @update:model-value="onSupplierChange"></v-autocomplete>
-          </v-col>
-          <v-col cols="12" sm="6" v-if="supplierInvoices.length">
-            <v-autocomplete v-model="payForm.supplier_invoice_id" :items="supplierInvoices.map(i => ({ title: `${i.tracking_numbers?.join(', ') || i.id} (${main.formatDisplayNumber(i.total_price)} ${main.currency})`, value: i.id }))" :label="$t('supplier_invoices')" variant="outlined" density="compact" rounded="lg" color="#E65100" hide-details clearable :placeholder="$t('all')"></v-autocomplete>
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field v-model.number="payForm.amount" :label="$t('payment_amount')" type="number" variant="outlined" density="compact" rounded="lg" color="#E65100" :rules="[v => v > 0 || $t('amount_must_be_positive')]" min="0.01" step="0.01" :suffix="main.currency"></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-autocomplete
-              ref="bankNameInput"
-              v-model="payForm.bank_name"
-              :items="bankNameItems"
-              :label="$t('bank_name')"
-              variant="outlined"
-              density="compact"
-              rounded="lg"
-              color="#E65100"
-              hide-details
-              clearable
-              @update:search="val => bankNameSearch = val"
-              @keydown.enter.prevent="createBankNameIfNew"
-            >
-              <template #no-data>
-                <v-list-item v-if="bankNameSearch?.trim()">
-                  <v-list-item-title class="text-caption">
-                    <v-icon size="16" class="mr-1">mdi-plus-circle-outline</v-icon>
-                    {{ $t('press_enter_to_create') }} "<strong>{{ bankNameSearch }}</strong>"
-                  </v-list-item-title>
-                </v-list-item>
-              </template>
-            </v-autocomplete>
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field v-model="payForm.reference" :label="$t('payment_reference')" variant="outlined" density="compact" rounded="lg" color="#E65100" hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12">
-            <v-text-field v-model="payForm.notes" :label="$t('notes')" variant="outlined" density="compact" rounded="lg" color="#E65100" hide-details></v-text-field>
-          </v-col>
-        </v-row>
+        <v-form ref="payFormRef" v-model="payValid" @submit.prevent="savePayment">
+          <!-- Partner Plafond & Balance Status Banner -->
+          <div
+            v-if="selectedPartnerPlafondInfo"
+            class="d-flex flex-wrap align-center justify-space-between ga-2 pa-3 mb-4 rounded-lg border"
+            :style="selectedPartnerPlafondInfo.exceeded ? 'background: rgba(211, 47, 47, 0.08); border-color: rgba(211, 47, 47, 0.35) !important;' : 'background: rgba(230, 81, 0, 0.06); border-color: rgba(230, 81, 0, 0.22) !important;'"
+          >
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-icon size="18" :color="selectedPartnerPlafondInfo.exceeded ? 'error' : '#E65100'">
+                {{ selectedPartnerPlafondInfo.exceeded ? 'mdi-alert-circle-outline' : 'mdi-shield-check-outline' }}
+              </v-icon>
+              <span class="text-caption font-weight-bold">
+                {{ $t('outstanding_balance') }}:
+                <span class="font-monospace fnm-currency-num" :class="selectedPartnerPlafondInfo.currentBalance > 0 ? 'text-error' : 'text-success'">
+                  {{ main.formatDisplayNumber(selectedPartnerPlafondInfo.currentBalance) }} {{ main.currency }}
+                </span>
+              </span>
+            </div>
+            <div v-if="selectedPartnerPlafondInfo.enabled && selectedPartnerPlafondInfo.plafondAmount > 0" class="d-flex align-center ga-1 flex-wrap">
+              <v-chip
+                size="x-small"
+                :color="selectedPartnerPlafondInfo.exceeded ? 'error' : '#E65100'"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ $t('debt_plafond') }} ({{ selectedPartnerPlafondInfo.plafondMode === 'annual' ? $t('annual_plafond') : $t('monthly_plafond') }}):
+                {{ main.formatDisplayNumber(selectedPartnerPlafondInfo.plafondAmount) }} {{ main.currency }}
+              </v-chip>
+            </div>
+          </div>
+
+          <v-row dense>
+            <v-col cols="12" sm="6">
+              <v-autocomplete
+                v-model="payForm.payment_type"
+                :items="paymentTypes"
+                :label="$t('payment_type')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-credit-card-outline"
+                hide-details="auto"
+              ></v-autocomplete>
+            </v-col>
+            <v-col cols="12" sm="6">
+              <v-autocomplete
+                v-model="payForm.supplier_id"
+                :items="supplierItems"
+                :label="$t('suppliers')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-account-tie-outline"
+                hide-details="auto"
+                @update:model-value="onSupplierChange"
+              ></v-autocomplete>
+            </v-col>
+            <v-col cols="12" v-if="supplierInvoices.length || payForm.supplier_invoice_id">
+              <v-autocomplete
+                v-model="payForm.supplier_invoice_id"
+                :items="supplierInvoiceOptions"
+                :label="$t('supplier_invoices')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-file-document-outline"
+                hide-details="auto"
+                clearable
+                :placeholder="$t('all')"
+                @update:model-value="onInvoiceChange"
+              ></v-autocomplete>
+              <div
+                v-if="selectedInvoiceSummary"
+                class="d-flex flex-wrap align-center ga-3 mt-1 px-2 py-1 rounded border text-caption"
+                style="background: rgba(var(--v-theme-on-surface), 0.03);"
+              >
+                <span>{{ $t('paid_amount') }}: <b class="text-teal">{{ main.formatDisplayNumber(selectedInvoiceSummary.paidAmount) }} {{ main.currency }}</b></span>
+                <span>{{ $t('remaining_amount') }}: <b class="text-deep-orange">{{ main.formatDisplayNumber(selectedInvoiceSummary.remainingAmount) }} {{ main.currency }}</b></span>
+                <span v-if="selectedInvoiceSummary.dueDate">{{ $t('due_date') }}: <b>{{ fmtDate(selectedInvoiceSummary.dueDate) }}</b></span>
+              </div>
+            </v-col>
+            <v-col cols="12" sm="6">
+              <v-text-field
+                v-model.number="payForm.amount"
+                :label="$t('payment_amount')"
+                type="number"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-currency-usd"
+                :rules="[v => Number(v) > 0 || $t('amount_must_be_positive')]"
+                min="0.01"
+                step="0.01"
+                :suffix="main.currency"
+                hide-details="auto"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12" sm="6">
+              <v-autocomplete
+                ref="bankNameInput"
+                v-model="payForm.bank_name"
+                :items="bankNameItems"
+                :label="$t('bank_name')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-bank-outline"
+                hide-details="auto"
+                clearable
+                @update:search="val => bankNameSearch = val"
+                @keydown.enter.prevent="createBankNameIfNew"
+              >
+                <template #no-data>
+                  <v-list-item v-if="bankNameSearch?.trim()">
+                    <v-list-item-title class="text-caption">
+                      <v-icon size="16" class="mr-1">mdi-plus-circle-outline</v-icon>
+                      {{ $t('press_enter_to_create') }} "<strong>{{ bankNameSearch }}</strong>"
+                    </v-list-item-title>
+                  </v-list-item>
+                </template>
+              </v-autocomplete>
+            </v-col>
+            <v-col cols="12" sm="6">
+              <v-text-field
+                v-model="payForm.reference"
+                :label="$t('payment_reference')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-pound"
+                hide-details="auto"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12" sm="6">
+              <v-text-field
+                v-model="payForm.due_date"
+                type="date"
+                :label="$t('due_date')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-calendar-clock"
+                clearable
+                hide-details="auto"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12">
+              <v-text-field
+                v-model="payForm.notes"
+                :label="$t('notes')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#E65100"
+                prepend-inner-icon="mdi-note-text-outline"
+                hide-details="auto"
+              ></v-text-field>
+            </v-col>
+          </v-row>
+        </v-form>
       </v-card-text>
       <v-divider/>
       <v-card-actions class="pa-4">
         <v-spacer/>
-        <v-btn variant="text" rounded="lg" @click="showPayForm=false;resetPayForm()">{{ $t('cancel') }}</v-btn>
+        <v-btn color="red-lighten-1" variant="text" rounded="lg" @click="showPayForm=false;resetPayForm()">{{ $t('cancel') }}</v-btn>
         <v-btn color="#E65100" variant="flat" rounded="lg" prepend-icon="mdi-content-save" :loading="saving" @click="savePayment" :disabled="!payForm.supplier_id||!payForm.amount||payForm.amount<=0||!payForm.date" class="font-weight-bold">
           {{ $t('save') }}
         </v-btn>
@@ -1125,7 +1291,7 @@
       </v-card-text>
       <v-card-actions class="pa-5 pt-0">
         <v-spacer/>
-        <v-btn @click="deleteDialog=false" variant="text" rounded="lg">{{ $t('cancel') }}</v-btn>
+        <v-btn @click="deleteDialog=false" color="red-lighten-1" variant="text" rounded="lg">{{ $t('cancel') }}</v-btn>
         <v-btn color="error" variant="flat" rounded="lg" @click="execDelete" :loading="deleting" class="font-weight-bold">{{ $t('delete') }}</v-btn>
       </v-card-actions>
     </v-card>
@@ -1143,7 +1309,7 @@
       </v-card-text>
       <v-card-actions class="pa-5 pt-0">
         <v-spacer/>
-        <v-btn @click="closeYearDialog=false" variant="text" rounded="lg">{{ $t('cancel') }}</v-btn>
+        <v-btn @click="closeYearDialog=false" color="red-lighten-1" variant="text" rounded="lg">{{ $t('cancel') }}</v-btn>
         <v-btn color="#E65100" variant="flat" rounded="lg" @click="doCloseYear" :loading="closingYear" class="font-weight-bold">{{ $t('close_year') }}</v-btn>
       </v-card-actions>
     </v-card>
@@ -1161,13 +1327,13 @@
       </v-card-text>
       <v-card-actions class="pa-5 pt-0">
         <v-spacer/>
-        <v-btn @click="reopenDialog=false" variant="text" rounded="lg">{{ $t('cancel') }}</v-btn>
+        <v-btn @click="reopenDialog=false" color="red-lighten-1" variant="text" rounded="lg">{{ $t('cancel') }}</v-btn>
         <v-btn color="warning" variant="flat" rounded="lg" @click="doReopenYear" :loading="reopening" class="font-weight-bold">{{ $t('reopen_year') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
 
-  <!-- Summary Snackbar with Countdown Progress Bar (Rule 5 & AddCharge style) -->
+  <!-- Summary Snackbar -->
   <v-snackbar
     v-model="summarySnackbar.show"
     :timeout="5000"
@@ -1177,17 +1343,20 @@
     elevation="12"
     min-width="340"
     max-width="400"
-    @update:modelValue="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+    @update:modelValue="onSnackbarModelUpdate"
   >
     <v-progress-linear :model-value="snackbarProgress" color="#E65100" height="3" class="mb-2" rounded></v-progress-linear>
-    <div class="d-flex align-center mb-1">
-      <v-icon :color="summarySnackbar.color || 'success'" class="mr-2">
+    <div class="d-flex align-start">
+      <v-icon :color="summarySnackbar.color || 'success'" class="mr-2 mt-1">
         {{ summarySnackbar.color === 'error' ? 'mdi-alert-circle' : summarySnackbar.color === 'info' ? 'mdi-information-outline' : 'mdi-check-circle' }}
       </v-icon>
-      <span class="text-subtitle-2 font-weight-bold">{{ summarySnackbar.title }}</span>
-    </div>
-    <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis ms-7">
-      {{ summarySnackbar.detail }}
+      <div class="flex-grow-1 min-w-0">
+        <div class="text-subtitle-2 font-weight-bold">{{ summarySnackbar.title }}</div>
+        <v-divider v-if="summarySnackbar.detail" class="my-1"></v-divider>
+        <div v-if="summarySnackbar.detail" class="text-caption text-medium-emphasis">
+          {{ summarySnackbar.detail }}
+        </div>
+      </div>
     </div>
     <template #actions>
       <v-btn variant="text" size="small" icon="mdi-close" @click="summarySnackbar.show = false"></v-btn>
@@ -1208,7 +1377,7 @@
     <v-card class="rounded-xl shadow-lg ss-dialog-card">
       <v-card-title class="pa-4 d-flex align-center ss-modal-title" style="background: linear-gradient(135deg, #E65100 0%, #F57C00 100%); color: white;">
         <div class="ss-modal-icon-wrap mr-3" style="background: rgba(255,255,255,.2)">
-          <v-icon color="white" size="22">mdi-printer-cog</v-icon>
+          <v-icon color="white" size="22">mdi-printer-outline</v-icon>
         </div>
         <div class="flex-grow-1">
           <div class="font-weight-bold text-subtitle-1 text-white">{{ $t('print_customizer') }}</div>
@@ -1301,7 +1470,7 @@
                   :placeholder="$t('all')"
                 >
                   <template #chip="{ item }">
-                    <v-chip color="deep-orange" variant="tonal" size="small">{{ item.title }}</v-chip>
+                    <v-chip color="#E65100" variant="tonal" size="small">{{ item.title }}</v-chip>
                   </template>
                 </v-autocomplete>
               </div>
@@ -1316,12 +1485,11 @@
                   rounded="lg"
                   color="#E65100"
                   variant="outlined"
-                  divided
-                  class="w-100"
+                  class="w-100 ss-month-mode-toggle"
                 >
-                  <v-btn value="active" size="small" class="flex-grow-1 font-weight-bold">{{ $t('active_months_only') }}</v-btn>
-                  <v-btn value="all" size="small" class="flex-grow-1 font-weight-bold">{{ $t('all_months') }}</v-btn>
-                  <v-btn value="custom" size="small" class="flex-grow-1 font-weight-bold">{{ $t('custom_months') }}</v-btn>
+                  <v-btn value="active" size="small" class="font-weight-bold">{{ $t('active_months_only') }}</v-btn>
+                  <v-btn value="all" size="small" class="font-weight-bold">{{ $t('all_months') }}</v-btn>
+                  <v-btn value="custom" size="small" class="font-weight-bold">{{ $t('custom_months') }}</v-btn>
                 </v-btn-toggle>
               </div>
 
@@ -1372,7 +1540,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_header') }}</div>
-                    <div class="text-caption text-medium-emphasis">Logo, company identity & document number</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_header') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includeHeader" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1380,7 +1548,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_kpis') }}</div>
-                    <div class="text-caption text-medium-emphasis">Carry forward, invoiced, payments & balance</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_kpis') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includeKpis" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1388,7 +1556,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_invoices') }}</div>
-                    <div class="text-caption text-medium-emphasis">Itemized invoice list per month</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_invoices') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includeInvoices" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1396,7 +1564,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_payments') }}</div>
-                    <div class="text-caption text-medium-emphasis">Itemized payment receipts per month</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_payments') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includePayments" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1404,7 +1572,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_year_summary') }}</div>
-                    <div class="text-caption text-medium-emphasis">Matrix summary table by supplier</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_year_summary_supplier') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includeYearSummary" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1412,7 +1580,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_analytics') }}</div>
-                    <div class="text-caption text-medium-emphasis">Invoice count, weights & payment methods</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_analytics') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includeAnalytics" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1420,7 +1588,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('include_signatures') }}</div>
-                    <div class="text-caption text-medium-emphasis">Official management and partner stamps</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_signatures') }}</div>
                   </div>
                   <v-switch v-model="printOptions.includeSignatures" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1428,7 +1596,7 @@
                 <div class="d-flex align-center justify-space-between pa-2 rounded-lg border">
                   <div>
                     <div class="text-body-2 font-weight-bold">{{ $t('compact_print_mode') }}</div>
-                    <div class="text-caption text-medium-emphasis">Dense rows for paper-saving</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('print_desc_compact') }}</div>
                   </div>
                   <v-switch v-model="printOptions.compactMode" color="#E65100" density="compact" hide-details></v-switch>
                 </div>
@@ -1453,7 +1621,7 @@
 
       <v-divider/>
       <v-card-actions class="pa-4 d-flex align-center justify-space-between">
-        <v-btn variant="text" rounded="lg" @click="printOptionsDialog = false">{{ $t('cancel') }}</v-btn>
+        <v-btn color="red-lighten-1" variant="text" rounded="lg" @click="printOptionsDialog = false">{{ $t('cancel') }}</v-btn>
         <v-btn
           v-print="printCfg"
           color="#E65100"
@@ -1537,7 +1705,7 @@
           <table class="ss-print-side-table">
             <tr>
               <!-- Invoices Side -->
-              <td v-if="printOptions.includeInvoices" :style="{ width: printOptions.includePayments ? '50%' : '100%' }" style="vertical-align:top;padding:0;border-right:1px solid #CBD5E1">
+              <td v-if="printOptions.includeInvoices" :style="{ width: printOptions.includePayments ? '50%' : '100%', verticalAlign: 'top', padding: '0', borderRight: printOptions.includePayments ? '1px solid #CBD5E1' : 'none' }">
                 <table class="ss-print-subtable">
                   <thead>
                     <tr style="background:#FFF3E0">
@@ -1555,7 +1723,7 @@
                       <td>{{ fmtDate(inv.date) }}</td>
                       <td style="font-weight:600">{{ inv._supplierNames }}</td>
                       <td style="text-align:right">{{ main.formatDisplayNumber(inv.total_weight) }}</td>
-                      <td style="text-align:right;font-weight:700;color:#BF360C">{{ main.formatDisplayNumber(inv.total_price) }}</td>
+                      <td style="text-align:right;font-weight:700;color:#BF360C">{{ main.formatDisplayNumber(getEffectiveInvoiceAmount(inv)) }}</td>
                     </tr>
                     <tr v-if="!invoicesByMonth[m.num].length">
                       <td colspan="4" style="text-align:center;color:#94a3b8;padding:6px">—</td>
@@ -2049,6 +2217,51 @@ export default {
   background: rgba(0,137,123, .05);
   color: #00695C;
 }
+:global(.v-theme--dark) .ss-metric-pill--invoices {
+  background: linear-gradient(135deg, rgba(230, 81, 0, 0.14) 0%, rgba(255, 167, 38, 0.1) 100%);
+  border-color: rgba(255, 167, 38, 0.35);
+  color: #FFB74D;
+}
+:global(.v-theme--dark) .ss-metric-pill--payments {
+  background: linear-gradient(135deg, rgba(0, 137, 123, 0.14) 0%, rgba(77, 182, 172, 0.1) 100%);
+  border-color: rgba(77, 182, 172, 0.35);
+  color: #80CBC4;
+}
+:global(.v-theme--dark) .ss-pill-bal--due {
+  background: linear-gradient(135deg, rgba(229, 57, 53, 0.16) 0%, rgba(239, 83, 80, 0.1) 100%);
+  border-color: rgba(239, 154, 154, 0.35);
+  color: #EF9A9A;
+}
+:global(.v-theme--dark) .ss-pill-bal--settled {
+  background: linear-gradient(135deg, rgba(67, 160, 71, 0.16) 0%, rgba(129, 199, 132, 0.1) 100%);
+  border-color: rgba(165, 214, 167, 0.35);
+  color: #A5D6A7;
+}
+:global(.v-theme--dark) .ss-metric-pill--carry {
+  background: linear-gradient(135deg, rgba(144, 164, 174, 0.14) 0%, rgba(176, 190, 197, 0.1) 100%);
+  border-color: rgba(176, 190, 197, 0.32);
+  color: #E2E8F0;
+}
+:global(.v-theme--dark) .ss-icon--slate {
+  background: rgba(148, 163, 184, 0.16);
+  color: #CBD5E1;
+}
+:global(.v-theme--dark) .ss-sub-header-inv {
+  background: rgba(230, 81, 0, 0.14);
+  color: #FFB74D;
+}
+:global(.v-theme--dark) .ss-sub-header-pay {
+  background: rgba(0, 137, 123, 0.14);
+  color: #80CBC4;
+}
+:global(.v-theme--dark) .text-deep-orange,
+:global(.v-theme--dark) .text-deep-orange-darken-3,
+:global(.v-theme--dark) .text-amber-darken-3 {
+  color: #FFB74D !important;
+}
+:global(.v-theme--dark) .text-teal-darken-2 {
+  color: #4DB6AC !important;
+}
 .ss-selected-badge {
   background: rgba(var(--v-theme-surface), 0.95);
   border: 1px solid rgba(var(--v-border-color), 0.18);
@@ -2209,6 +2422,26 @@ export default {
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
+}
+.ss-month-mode-toggle {
+  height: auto !important;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: none !important;
+  overflow: visible !important;
+}
+.ss-month-mode-toggle :deep(.v-btn) {
+  flex: 1 1 auto;
+  min-width: fit-content;
+  height: auto !important;
+  min-height: 34px;
+  padding: 6px 10px !important;
+  white-space: normal;
+  line-height: 1.25;
+  text-transform: none;
+  letter-spacing: 0;
+  border-radius: 8px !important;
+  border: 1px solid rgba(var(--v-border-color), 0.22) !important;
 }
 </style>
 

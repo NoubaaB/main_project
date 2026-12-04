@@ -842,7 +842,7 @@
     elevation="12"
     min-width="360"
     max-width="440"
-    @update:modelValue="val => { if (!val) clearInterval(snackbarTimer); }"
+    @update:modelValue="onSnackbarModelUpdate"
   >
     <v-progress-linear
       :model-value="snackbarProgress"
@@ -1757,8 +1757,17 @@ export default {
       }
     },
 
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     triggerSummarySnackbar(options) {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = {
         show: true,
         title: options.title || this.$t('new_activity_toast'),
@@ -1776,6 +1785,7 @@ export default {
         this.snackbarProgress -= step;
         if (this.snackbarProgress <= 0) {
           clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
           this.summarySnackbar.show = false;
         }
       }, 100);

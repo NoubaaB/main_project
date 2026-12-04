@@ -94,6 +94,7 @@ type Origin {
 
 type Truck {
     id: ID!
+    registration_plate: String
     name: String
     name_fr: String
     name_en: String

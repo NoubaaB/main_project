@@ -95,6 +95,7 @@ class Notification extends Model
             'OrderTransfer'      => 'supplier_invoices.view',
             'FortnightActivity'  => 'workforce.view',
             'CostConfiguration'  => 'settings.charges',
+            'RapportANouveau'    => 'accounting.chef',
             'RecordIssue'        => '',
         ];
     }
@@ -119,6 +120,7 @@ class Notification extends Model
             'OrderTransfer'      => 'order_transfers_page',
             'FortnightActivity'  => 'fortnight_management',
             'CostConfiguration'  => 'cost_configuration_management',
+            'RapportANouveau'    => 'list_supplier_invoice',
             'RecordIssue'        => '',
         ];
     }

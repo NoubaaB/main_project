@@ -47,8 +47,11 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         production_tracking_number
         production_type
         fishery_id
+        fishery { id name name_fr name_en name_es }
         ship_id
+        ship { id name name_fr name_en name_es }
         origin_id
+        origin { id name name_fr name_en name_es }
         charge_id
         supplier_id
         client_id
@@ -60,25 +63,38 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         supplier_invoice { id date tracking_numbers }
         client_invoice { id date tracking_numbers }
         observation
+        description
+        allow_invoice
         total_weight
         total_price
         total_secondary_packaging_cost
+        fresh_reception_weight
+        frozen_production_weight
+        guano_production_weight
+        equilibrium
+        equilibrium_status
         detail_productions {
           id
           production_id
           detail_production_category_id
           detail_production_category { id name }
+          article_description
           stockable_id
           stockable_type
           stockable { id name name_fr name_en name_es name_in_invoice type }
           warehouse_id
           warehouse { id name }
+          warehouse_operation
+          truck_id
+          truck { id registration_plate name }
           package_type_id
           package_type { id name weight }
+          nbr_box
           weight
           package_count
           unit_price
           total_price
+          secondary_packaging_cost
           temperature
           is_rejected
         }
@@ -122,6 +138,10 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         total_price
         total_weight
         total_weight_invoice
+        tva_rate
+        tva_amount
+        total_ttc
+        allow_invoice
         charge_category_id
         charge_category { id name name_fr name_en name_es is_production description }
         supplier_id
@@ -138,9 +158,10 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         supplier_invoice { id date tracking_numbers }
         reception_tracking_number
         tracking_onp_numbers
-        trucks { id name name_fr name_en name_es }
+        trucks { id registration_plate name name_fr name_en name_es }
         quality_control { id status overall_score }
         observation
+        description
         detail_charges {
           id
           charge_id
@@ -152,6 +173,11 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
           stockable { id name name_fr name_en name_es name_in_invoice type }
           warehouse_id
           warehouse { id name }
+          warehouse_operation
+          truck_id
+          truck { id registration_plate name }
+          supplier_id
+          supplier { id name }
           package_type_id
           package_type { id name weight }
           nbr_box
@@ -185,27 +211,42 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
         shipping_category { id name name_fr name_en name_es description }
         client_id
         client { id name phone email balance ice address city bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
+        fishery_id
+        fishery { id name name_fr name_en name_es }
+        ship_id
+        ship { id name name_fr name_en name_es }
         origin_id
         origin { id name name_fr name_en name_es }
+        direction
+        tva_rate
+        tva_amount
+        total_ttc
+        allow_invoice
         invoice_id
         client_invoice_id
         client_invoice { id date tracking_numbers }
         shipping_tracking_number
         tracking_onp_numbers
-        trucks { id name name_fr name_en name_es }
+        trucks { id registration_plate name name_fr name_en name_es }
         observation
+        description
         detail_shippings {
           id
           shipping_id
           detail_shipping_category_id
           detail_shipping_category { id name name_fr name_en name_es }
+          article_description
           stockable_id
           stockable_type
           stockable { id name name_fr name_en name_es name_in_invoice type }
           warehouse_id
           warehouse { id name }
+          warehouse_operation
+          truck_id
+          truck { id registration_plate name }
           package_type_id
           package_type { id name weight }
+          nbr_box
           weight
           package_count
           unit_price
@@ -276,7 +317,7 @@ export async function gqlGetSupplierInvoices({ date_start = null, date_end = nul
           fishery { id name name_fr name_en name_es }
           ship { id name name_fr name_en name_es }
           origin { id name name_fr name_en name_es }
-          trucks { id name name_fr name_en name_es }
+          trucks { id registration_plate name name_fr name_en name_es }
           total_weight
           total_price
           detail_charges {
@@ -355,6 +396,10 @@ export async function gqlGetSupplierBalance(year) {
           supplier_id
           name
           carry_forward
+          rapport_mode
+          rapport_label
+          rapport_color
+          rapport_configured
           months {
             month
             invoices
@@ -383,6 +428,10 @@ export async function gqlGetSupplierBalance(year) {
     return {
       supplier_id: row.supplier_id || row.id,
       carry_forward: row.carry_forward,
+      rapport_mode: row.rapport_mode,
+      rapport_label: row.rapport_label,
+      rapport_color: row.rapport_color,
+      rapport_configured: row.rapport_configured,
       months: monthsObj,
     };
   });
@@ -403,7 +452,15 @@ export async function gqlGetSupplierYearSummary(year) {
           supplier_id
           name
           supplier_name
+          enable_plafond
+          plafond_amount
+          block_on_plafond
+          plafond_mode
           carry_forward
+          rapport_mode
+          rapport_label
+          rapport_color
+          rapport_configured
           total_invoices
           total_payments
           balance
@@ -414,6 +471,10 @@ export async function gqlGetSupplierYearSummary(year) {
           id
           year
           is_closed
+          closing_date
+          total_invoices
+          total_payments
+          carried_forward
           closed_at
           closed_by
           notes
@@ -560,6 +621,10 @@ export async function gqlGetClientBalance(year) {
           client_id
           name
           carry_forward
+          rapport_mode
+          rapport_label
+          rapport_color
+          rapport_configured
           months {
             month
             invoices
@@ -588,6 +653,10 @@ export async function gqlGetClientBalance(year) {
     return {
       client_id: row.client_id || row.id,
       carry_forward: row.carry_forward,
+      rapport_mode: row.rapport_mode,
+      rapport_label: row.rapport_label,
+      rapport_color: row.rapport_color,
+      rapport_configured: row.rapport_configured,
       months: monthsObj,
     };
   });
@@ -608,7 +677,15 @@ export async function gqlGetClientYearSummary(year) {
           client_id
           name
           client_name
+          enable_plafond
+          plafond_amount
+          block_on_plafond
+          plafond_mode
           carry_forward
+          rapport_mode
+          rapport_label
+          rapport_color
+          rapport_configured
           total_invoices
           total_payments
           balance
@@ -619,6 +696,10 @@ export async function gqlGetClientYearSummary(year) {
           id
           year
           is_closed
+          closing_date
+          total_invoices
+          total_payments
+          carried_forward
           closed_at
           closed_by
           notes

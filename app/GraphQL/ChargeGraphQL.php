@@ -48,6 +48,11 @@ type Charge {
     detail_charges: [DetailCharge]
     quality_control: QualityControlSummary
     observation: String
+    description: String
+    tva_rate: Float
+    tva_amount: Float
+    total_ttc: Float
+    allow_invoice: Boolean
     created_at: String
     updated_at: String
 }
@@ -73,6 +78,11 @@ type DetailCharge {
     stockable: StockableItem
     warehouse_id: Int
     warehouse: Warehouse
+    warehouse_operation: String
+    truck_id: Int
+    truck: Truck
+    supplier_id: Int
+    supplier: Supplier
     package_type_id: Int
     package_type: PackageType
     nbr_box: Float
@@ -119,6 +129,8 @@ GQL;
                     'detailCharges.stockable',
                     'detailCharges.warehouse',
                     'detailCharges.packageType',
+                    'detailCharges.truck',
+                    'detailCharges.supplier',
                 ])->find($args['id'] ?? null);
 
                 return $charge ? $charge->toArray() : null;

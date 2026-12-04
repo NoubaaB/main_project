@@ -56,6 +56,8 @@ export function resolveSocketConfig() {
     };
 }
 
+const _inFlightChannelAuths = new Map();
+
 /**
  * Initialize the WebSocket connection via Laravel Echo + Reverb.
  * Must be called AFTER the user is authenticated (token in localStorage).
@@ -67,10 +69,13 @@ export function initSocket() {
         return null;
     }
 
-    // If Echo is already connected with valid socket, reuse it
+    // If Echo is already connected/connecting/initialized for this token, reuse it
     if (window.Echo && window.Echo.connector && window.Echo.connector.pusher) {
         const state = window.Echo.connector.pusher.connection.state;
-        if (state === 'connected' || state === 'connecting') {
+        if (
+            (state === 'connected' || state === 'connecting' || state === 'initialized') &&
+            window.Echo._authToken === token
+        ) {
             return window.Echo;
         }
     }
@@ -108,22 +113,32 @@ export function initSocket() {
                         return;
                     }
 
-                    axios.post('/api/broadcasting/auth', {
-                        socket_id: socketId,
-                        channel_name: channel.name,
-                    }, {
-                        headers: {
-                            'Authorization': 'Bearer ' + currentToken,
-                            'Accept': 'application/json',
-                        },
-                    })
-                    .then(response => {
-                        callback(null, response.data);
-                    })
-                    .catch(error => {
-                        console.error('[WebSocket Auth Error]', error?.response?.data || error.message);
-                        callback(error, null);
-                    });
+                    const authKey = `${socketId}:${channel.name}`;
+                    let authPromise = _inFlightChannelAuths.get(authKey);
+                    if (!authPromise) {
+                        authPromise = axios.post('/api/broadcasting/auth', {
+                            socket_id: socketId,
+                            channel_name: channel.name,
+                        }, {
+                            headers: {
+                                'Authorization': 'Bearer ' + currentToken,
+                                'Accept': 'application/json',
+                            },
+                        }).then(response => response.data)
+                          .finally(() => {
+                              _inFlightChannelAuths.delete(authKey);
+                          });
+                        _inFlightChannelAuths.set(authKey, authPromise);
+                    }
+
+                    authPromise
+                        .then(data => {
+                            callback(null, data);
+                        })
+                        .catch(error => {
+                            console.error('[WebSocket Auth Error]', error?.response?.data || error.message);
+                            callback(error, null);
+                        });
                 }
             };
         },
@@ -135,6 +150,7 @@ export function initSocket() {
         },
         enabledTransports: ['ws', 'wss'],
     });
+    window.Echo._authToken = token;
 
     // Register connection status listeners
     if (window.Echo.connector && window.Echo.connector.pusher) {
@@ -169,6 +185,7 @@ export function initSocket() {
  * Disconnect the WebSocket connection (on logout).
  */
 export function disconnectSocket() {
+    _inFlightChannelAuths.clear();
     if (window.Echo) {
         try {
             window.Echo.disconnect();

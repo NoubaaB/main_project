@@ -157,6 +157,54 @@ class WebPushService
             default   => $action,
         };
 
+        if (!empty($recordData['is_bulk_summary'])) {
+            $count = (int) ($recordData['updated_count'] ?? count($recordData['updated_ids'] ?? []));
+            $bulkDetails = [];
+            if (!empty($recordData['detail_updated_count'])) {
+                $dUpd = (int) $recordData['detail_updated_count'];
+                $bulkDetails[] = "{$dUpd} detail" . ($dUpd === 1 ? '' : 's') . ' updated';
+            }
+            if (!empty($recordData['detail_added_count'])) {
+                $dAdd = (int) $recordData['detail_added_count'];
+                $bulkDetails[] = "{$dAdd} detail" . ($dAdd === 1 ? '' : 's') . ' added';
+            }
+            if (!empty($recordData['changed_fields']) && is_array($recordData['changed_fields'])) {
+                $shownFields = array_slice($recordData['changed_fields'], 0, 4);
+                $suffix = count($recordData['changed_fields']) > 4 ? '…' : '';
+                $bulkDetails[] = 'Fields: ' . implode(', ', $shownFields) . $suffix;
+            }
+            if (!empty($recordData['warehouse_touched'])) {
+                $bulkDetails[] = 'Stock synced';
+            }
+
+            $bulkSuffix = !empty($bulkDetails) ? ' (' . implode(' • ', $bulkDetails) . ')' : '';
+            $title = "Jupiter ERP • Bulk {$model} {$actionPast}";
+            $body = "{$actorName} {$actionPast} {$count} {$model} record" . ($count === 1 ? '' : 's') . $bulkSuffix;
+            $url = $this->determineTargetUrl($model, $recordId, $recordData);
+
+            return [
+                'title'    => $title,
+                'body'     => $body,
+                'icon'     => '/images/jupiter-logo.png',
+                'badge'    => '/favicon.ico',
+                'tag'      => "jupiter-bulk-{$model}-{$action}",
+                'renotify' => true,
+                'data'     => [
+                    'model'                => $model,
+                    'action'               => $action,
+                    'record_id'            => $recordId,
+                    'actor'                => $actorName,
+                    'url'                  => $url,
+                    'is_bulk_summary'      => true,
+                    'updated_count'        => $count,
+                    'detail_updated_count' => (int) ($recordData['detail_updated_count'] ?? 0),
+                    'detail_added_count'   => (int) ($recordData['detail_added_count'] ?? 0),
+                    'warehouse_touched'    => !empty($recordData['warehouse_touched']),
+                    'timestamp'            => time() * 1000,
+                ],
+            ];
+        }
+
         // Determine specific details
         $details = [];
         if (!empty($recordData['order_number'])) {
@@ -225,13 +273,29 @@ class WebPushService
             $kindLabel = $model === 'SupplierInvoiceDue' ? 'Supplier Invoice Due' : 'Client Invoice Due';
             $title = "Jupiter ERP • {$kindLabel} ({$statusLabel})";
             $body  = "Settlement required{$detailStr}";
+        } elseif ($model === 'RapportANouveau') {
+            $modeRaw = $recordData['mode'] ?? 'automatic';
+            $modeTag = $recordData['label'] ?? ($modeRaw === 'manual' ? 'Manuel' : 'Automatique');
+            $partnerTypeLabel = ($recordData['partner_type'] ?? 'supplier') === 'client' ? 'Client' : 'Supplier';
+            $yearLabel = !empty($recordData['year']) ? (' ' . $recordData['year']) : '';
+            $title = "Jupiter ERP • Chef Accounting: Rapport à Nouveau ({$modeTag})";
+            if (!empty($recordData['is_bulk_summary'])) {
+                $cnt = (int) ($recordData['updated_count'] ?? 0);
+                $body = "{$actorName} recalculated {$cnt} {$partnerTypeLabel} entries for{$yearLabel} [{$modeTag}]";
+            } else {
+                $effAmt = isset($recordData['effective_amount'])
+                    ? (' • ' . number_format((float) $recordData['effective_amount'], 2) . " {$currency}")
+                    : '';
+                $pName = $recordData['partner_name'] ?? "{$partnerTypeLabel}";
+                $body = "{$actorName} set {$pName}{$yearLabel} to {$modeTag}{$effAmt}";
+            }
         } else {
             $title = "Jupiter ERP • {$model} {$actionPast}";
             $body  = "{$actorName} {$actionPast} a {$model} record{$detailStr}";
         }
 
         // Determine front-end navigation URL
-        $url = $this->determineTargetUrl($model, $recordId);
+        $url = $this->determineTargetUrl($model, $recordId, $recordData);
 
         return [
             'title'   => $title,
@@ -254,8 +318,30 @@ class WebPushService
     /**
      * Map model to application frontend route URL.
      */
-    protected function determineTargetUrl(string $model, int $recordId): string
+    protected function determineTargetUrl(string $model, int $recordId, array $recordData = []): string
     {
+        if (!empty($recordData['is_bulk_summary']) || $recordId <= 0) {
+            return match ($model) {
+                'Charge'            => '/charges/list_charge',
+                'Production'        => '/production/list',
+                'Shipping'          => '/shippings/list_shipping',
+                'Inventory'         => '/inventory/list',
+                'WarehouseTransfer' => '/warehouse-transfers/list',
+                'WarehouseBalance'  => '/warehouses',
+                default             => match ($model) {
+                    'SupplierInvoice', 'SupplierInvoiceDue' => '/list_supplier_invoice',
+                    'SupplierPaymentOrder' => '/supplier_invoice/payment_orders',
+                    'ClientInvoice', 'ClientInvoiceDue' => '/list_client_invoice',
+                    'StorageInvoice' => '/storage_invoices',
+                    'OrderTransfer' => '/order_transfers_page',
+                    'FortnightActivity' => '/fortnight_management',
+                    'CostConfiguration' => '/cost_configuration_management',
+                    'RapportANouveau'   => $this->rapportANouveauTargetUrl($recordData),
+                    default => '/',
+                },
+            };
+        }
+
         return match ($model) {
             'Charge'            => "/view_charge/{$recordId}",
             'Production'        => "/view_production/{$recordId}",
@@ -271,8 +357,21 @@ class WebPushService
             'OrderTransfer'     => "/order_transfers_page",
             'FortnightActivity' => "/fortnight_management",
             'CostConfiguration' => "/cost_configuration_management",
+            'RapportANouveau'   => $this->rapportANouveauTargetUrl($recordData),
             default             => "/",
         };
+    }
+
+    protected function rapportANouveauTargetUrl(array $recordData = []): string
+    {
+        $base = ($recordData['partner_type'] ?? 'supplier') === 'client'
+            ? '/client_invoice/list_client_invoice'
+            : '/supplier_invoice/list_supplier_invoice';
+        $params = ['tab' => 'rapport_a_nouveau'];
+        if (!empty($recordData['year'])) {
+            $params['year'] = (int) $recordData['year'];
+        }
+        return $base . '?' . http_build_query($params);
     }
 
     /**

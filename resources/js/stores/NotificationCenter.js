@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import axios from 'axios';
 import { useAuth } from './Auth';
+import { isChefAccountingUser } from '@/utils/chefAccounting.js';
 
 export const useNotificationCenter = defineStore('notificationCenter', () => {
   /* ── State ────────────────────────────────────── */
@@ -26,13 +27,21 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     StorageInvoice:       { name: 'storage_invoices',         paramKey: null },
     OrderTransfer:        { name: 'order_transfers_page',     paramKey: null },
     FortnightActivity:    { name: 'fortnight_management',     paramKey: null },
+    RapportANouveau:      { name: 'list_supplier_invoice',    paramKey: null },
+  };
+
+  /* ── Module → List route mapping for bulk summary notifications ── */
+  const listRouteMap = {
+    Charge:     { name: 'list_charge' },
+    Production: { name: 'production_list' },
+    Shipping:   { name: 'list_shipping' },
   };
 
   /* ── Module → Color mapping from claude.md design system ── */
   const colorMap = {
     Charge:               '#42A5F5',
     Production:           '#00897B',
-    Shipping:             '#FB8C00',
+    Shipping:             '#4643a0',
     Inventory:            '#8D6E63',
     WarehouseTransfer:    '#78909C',
     SupplierInvoice:      '#E65100',
@@ -43,6 +52,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     StorageInvoice:       '#7E57C2',
     OrderTransfer:        '#EF5350',
     FortnightActivity:    '#66BB6A',
+    RapportANouveau:      '#7B1FA2',
   };
 
   /* ── Module → Icon mapping ── */
@@ -60,6 +70,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     StorageInvoice:       'mdi-warehouse',
     OrderTransfer:        'mdi-transfer',
     FortnightActivity:    'mdi-account-hard-hat',
+    RapportANouveau:      'mdi-book-open-page-variant-outline',
   };
 
   /* ── Module → i18n key mapping ── */
@@ -77,6 +88,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     StorageInvoice:       'notification_storage_invoice',
     OrderTransfer:        'notification_order_transfer',
     FortnightActivity:    'notification_fortnight_activity',
+    RapportANouveau:      'notification_rapport_a_nouveau',
   };
 
   /* ── Actions ─────────────────────────────────── */
@@ -111,11 +123,23 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
   }
 
   async function markAsRead(id) {
+    if (String(id).startsWith('rt_')) {
+      const n = notifications.value.find(item => item.id === id);
+      if (n && !n.read_at) {
+        n.read_at = new Date().toISOString();
+        unreadCount.value = Math.max(0, unreadCount.value - 1);
+      }
+      return;
+    }
     try {
       await axios.put(`/api/notifications/${id}/read`);
-      const n = notifications.value.find(n => n.id === id);
-      if (n) n.read_at = new Date().toISOString();
-      unreadCount.value = Math.max(0, unreadCount.value - 1);
+      const n = notifications.value.find(item => item.id === id);
+      if (n && !n.read_at) {
+        n.read_at = new Date().toISOString();
+        unreadCount.value = Math.max(0, unreadCount.value - 1);
+      } else if (n) {
+        n.read_at = new Date().toISOString();
+      }
     } catch (err) {
       console.warn('[NotificationCenter] markAsRead failed:', err);
     }
@@ -138,27 +162,48 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
    * Called from OnlineUsers store when a model change event arrives.
    */
   function handleRealtimeNotification(eventData) {
+    if (!eventData) return;
     const auth = useAuth();
 
     // Don't notify the actor
-    if (eventData.actor_id === auth.user?.id) return;
+    if (eventData.actor_id && auth.user?.id && Number(eventData.actor_id) === Number(auth.user.id)) return;
 
-    // Check if user has permission
-    if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) return;
+    const rd = (eventData.record_data && typeof eventData.record_data === 'object') ? eventData.record_data : {};
+    // Suppress noisy per-record bulk part broadcasts; wait for single is_bulk_summary
+    if (rd._is_bulk_part || eventData._is_bulk_part) return;
+
+    // Check if user has permission (Chef Accounting special routing for RapportANouveau)
+    if (eventData.model === 'RapportANouveau') {
+      if (eventData.action === 'deleted') return;
+      if (!isChefAccountingUser(auth, eventData)) return;
+    } else if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
+      return;
+    }
+
+    const createdAt = eventData.timestamp || new Date().toISOString();
+    const isDuplicate = notifications.value.slice(0, 15).some(n =>
+      n.type === eventData.model &&
+      n.action === eventData.action &&
+      Number(n.record_id || 0) === Number(eventData.record_id || 0) &&
+      Number(n.actor_id || 0) === Number(eventData.actor_id || 0) &&
+      Boolean(n.data?.is_bulk_summary) === Boolean(rd.is_bulk_summary) &&
+      n.created_at === createdAt
+    );
+    if (isDuplicate) return;
 
     // Build a notification object matching the DB format
     const notification = {
-      id: `rt_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      id: `rt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       user_id: auth.user?.id,
       type: eventData.model,
       action: eventData.action,
-      record_id: eventData.record_id,
-      data: eventData.record_data || {},
+      record_id: eventData.record_id ?? 0,
+      data: rd,
       actor_name: eventData.user_name,
       actor_id: eventData.actor_id,
       permission_key: eventData.permission_key,
       read_at: null,
-      created_at: eventData.timestamp || new Date().toISOString(),
+      created_at: createdAt,
     };
 
     // Prepend to the list
@@ -177,9 +222,23 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
    * Get the router location for a notification click.
    */
   function getRouteForNotification(notification) {
+    if (!notification) return null;
+    const rd = notification.data || {};
+    if (notification.type === 'RapportANouveau') {
+      const routeName = rd.partner_type === 'client' ? 'list_client_invoice' : 'list_supplier_invoice';
+      const q = { tab: 'rapport_a_nouveau' };
+      if (rd.year) q.year = rd.year;
+      return { name: routeName, query: q };
+    }
+    const isBulkSummary = Boolean(rd.is_bulk_summary || notification.action === 'bulk_updated');
+    const recId = Number(notification.record_id || 0);
+    if ((isBulkSummary || !recId) && listRouteMap[notification.type]) {
+      return { ...listRouteMap[notification.type] };
+    }
+
     const route = routeMap[notification.type];
     if (!route) return null;
-    if (route.paramKey && notification.record_id) {
+    if (route.paramKey && recId) {
       return {
         name: route.name,
         params: { [route.paramKey]: notification.record_id },

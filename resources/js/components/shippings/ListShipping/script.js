@@ -436,10 +436,11 @@ export default {
       }
     },
     _mergeShippingFields(mapped, prev) {
+      if (mapped && mapped._cachedGroupDetails) delete mapped._cachedGroupDetails;
       if (!prev) return;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
     },
-    async _fetchAndPatchSingleShipping(id, action, isLocal = false) {
+    async _fetchAndPatchSingleShipping(id, action, isLocal = false, suppressNotify = false) {
       try {
         const res = await fetchSingleRecordCoalesced(`/api/shipping/${id}`);
         const raw = res?.shipping || res?.data?.shipping || res;
@@ -451,7 +452,7 @@ export default {
         });
         if (patchRes.changed) {
           this._syncWorkerAfterPatch();
-          if (!isLocal) this._notifyWsSync(action, id);
+          if (!isLocal && !suppressNotify) this._notifyWsSync(action, id);
         }
       } catch (e) { console.error('[ListShipping] single shipping fetch failed:', e); }
     },
@@ -459,6 +460,8 @@ export default {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
       if (model === 'Shipping') {
+        if (recordData?.is_bulk_summary || Number(recordId || 0) === 0) return;
+        const isBulkPart = Boolean(recordData?._is_bulk_part || d._is_bulk_part);
         const res = patchDateScopedList(this.shippings, d, {
           dateRange: this.dateRange,
           mapFn: r => this.mapShipping(r),
@@ -469,12 +472,12 @@ export default {
           return;
         }
         if (res.needsSingleFetchId) {
-          this._fetchAndPatchSingleShipping(res.needsSingleFetchId, action, isLocal);
+          this._fetchAndPatchSingleShipping(res.needsSingleFetchId, action, isLocal, isBulkPart);
           return;
         }
         if (res.changed) {
           this._syncWorkerAfterPatch();
-          if (!isLocal) this._notifyWsSync(action, recordId);
+          if (!isLocal && !isBulkPart) this._notifyWsSync(action, recordId);
         }
       } else if (model === 'ClientInvoice') {
         const patched = patchLinkedInvoiceRefs(this.shippings, d, {
@@ -664,6 +667,7 @@ export default {
     },
     onBulkUpdated(payload) {
       const updated = payload?.records || [];
+      const isMulti = updated.length > 1;
       let changed = false;
       for (const rec of updated) {
         const res = patchDateScopedList(this.shippings, {
@@ -681,15 +685,33 @@ export default {
           model: 'Shipping',
           action: 'updated',
           record_id: Number(rec.id),
-          record_data: rec,
+          record_data: isMulti ? { ...rec, _is_bulk_part: true } : rec,
+          _local: true,
+        });
+      }
+      if (payload?.warehouse_touched) {
+        mitt.emit('model-changed', {
+          model: 'WarehouseBalance',
+          action: 'updated',
+          record_id: 0,
+          record_data: { warehouse_touched: true, is_bulk_summary: true },
           _local: true,
         });
       }
       if (changed) this._syncWorkerAfterPatch();
       this.selected = [];
       const count = payload?.updated_count ?? updated.length;
+      const detailUpd = Number(payload?.detail_updated_count || 0);
+      const detailAdd = Number(payload?.detail_added_count || 0);
+      const skipped = (payload?.skipped_invoiced_ids || []).length;
+      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('shippings') })];
+      if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
+      if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
+      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
+      if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
       this.showSummarySnackbar({
         title: `${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`,
+        detail: detailParts.join(' • '),
       });
     },
     getInvoiceYear() {
@@ -736,9 +758,9 @@ export default {
       this.invTaxOverridden = false;
       this.invForm.tax_percentage = this.invForm.type_invoice === 'export' ? 0 : this.csStore.defaultTvaRate;
     },
-    showSummarySnackbar({ isError = false, title = '', tracking = '', client = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', currency = '', dueDate = '' }) {
+    showSummarySnackbar({ isError = false, title = '', detail = '', tracking = '', client = '', weight = '', subtotalHt = '', tvaRate = 0, tvaAmount = '', totalTtc = '', currency = '', dueDate = '' }) {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
-      this.summarySnackbar = { show: true, isError, title, tracking, client, weight, subtotalHt, tvaRate, tvaAmount, totalTtc, currency: currency || this.main.currency, dueDate };
+      this.summarySnackbar = { show: true, isError, title, detail, tracking, client, weight, subtotalHt, tvaRate, tvaAmount, totalTtc, currency: currency || this.main.currency, dueDate };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.25);

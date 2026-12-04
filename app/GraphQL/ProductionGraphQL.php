@@ -37,8 +37,11 @@ type Production {
     production_tracking_number: [String]
     production_type: String
     fishery_id: Int
+    fishery: Fishery
     ship_id: Int
+    ship: Ship
     origin_id: Int
+    origin: Origin
     charge_id: Int
     supplier_id: Int
     client_id: Int
@@ -50,9 +53,16 @@ type Production {
     supplier_invoice: InvoiceSummary
     client_invoice: InvoiceSummary
     observation: String
+    description: String
+    allow_invoice: Boolean
     total_weight: Float
     total_price: Float
     total_secondary_packaging_cost: Float
+    fresh_reception_weight: Float
+    frozen_production_weight: Float
+    guano_production_weight: Float
+    equilibrium: Float
+    equilibrium_status: String
     detail_productions: [DetailProduction]
     created_at: String
     updated_at: String
@@ -78,12 +88,17 @@ type DetailProduction {
     stockable: StockableItem
     warehouse_id: Int
     warehouse: Warehouse
+    warehouse_operation: String
+    truck_id: Int
+    truck: Truck
     package_type_id: Int
     package_type: PackageType
+    nbr_box: Float
     weight: Float
     package_count: Float
     unit_price: Float
     total_price: Float
+    secondary_packaging_cost: Float
     temperature: Float
     is_rejected: Boolean
 }
@@ -126,6 +141,9 @@ GQL;
                     'productionCategory',
                     'supplier',
                     'client',
+                    'fishery',
+                    'ship',
+                    'origin',
                     'charge',
                     'supplierInvoice',
                     'clientInvoice',
@@ -133,6 +151,7 @@ GQL;
                     'detailProductions.stockable',
                     'detailProductions.warehouse',
                     'detailProductions.packageType',
+                    'detailProductions.truck',
                 ])->find($args['id'] ?? null);
 
                 return $prod ? $prod->toArray() : null;

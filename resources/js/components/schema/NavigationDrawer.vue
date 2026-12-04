@@ -114,6 +114,7 @@
       <!-- Expanded Search Input -->
       <div v-show="!main.sidebar_mini" class="pro-search-input-wrap">
         <v-text-field
+          ref="searchInput"
           v-model="filterQuery"
           :placeholder="t('filter_menu')"
           prepend-inner-icon="mdi-magnify"
@@ -1041,7 +1042,9 @@ export default {
     openSearchFromRail() {
       this.main.sidebar_mini = false;
       this.$nextTick(() => {
-        const input = this.$el?.querySelector('.pro-search-text-field input');
+        const input = this.$refs.searchInput?.$el?.querySelector?.('input')
+          || this.$refs.drawerRoot?.$el?.querySelector?.('.pro-search-text-field input')
+          || (typeof this.$el?.querySelector === 'function' ? this.$el.querySelector('.pro-search-text-field input') : null);
         if (input) input.focus();
       });
     },

@@ -85,7 +85,16 @@
     <PaymentOrderListTab ref="paymentOrdersTabRef" />
   </v-card-text>
 
-  <v-card-text v-show="activeTab !== 'payment_orders'" class="pa-4">
+  <v-card-text v-if="hasMountedRapportANouveau" v-show="activeTab === 'rapport_a_nouveau'" class="pa-4">
+    <RapportANouveauPanel
+      partner-type="supplier"
+      module-color="#E65100"
+      :suppress-local-snackbar="true"
+      @notify-summary="e => triggerSummarySnackbar(e.isError, e.title, e.detail)"
+    />
+  </v-card-text>
+
+  <v-card-text v-show="activeTab === 'invoices'" class="pa-4">
     <!-- Analytics Row: Calendar | Chart | Statistics -->
     <v-row dense class="mb-3">
       <!-- Calendar (left) -->
@@ -852,7 +861,7 @@
     elevation="12"
     min-width="320"
     max-width="420"
-    @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+    @update:model-value="onSnackbarModelUpdate"
   >
     <v-progress-linear :model-value="snackbarProgress" color="#E65100" height="3" class="mb-2" rounded />
     <div class="d-flex align-center mb-1">
@@ -879,6 +888,7 @@ import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import PaymentOrderDialog from '../PaymentOrder/PaymentOrderDialog.vue';
 import PaymentOrderListTab from '../PaymentOrder/PaymentOrderListTab.vue';
+import RapportANouveauPanel from '@/components/shared/RapportANouveauPanel.vue';
 
 export default {
   ...script,
@@ -889,6 +899,7 @@ export default {
     TableColumnManager,
     PaymentOrderDialog,
     PaymentOrderListTab,
+    RapportANouveauPanel,
   },
 };
 </script>

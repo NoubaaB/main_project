@@ -22,10 +22,16 @@ export default {
   data() {
     return {
       _isActive: true,
+      _skipInitialActivated: false,
       _hasLoaded: false,
       _loadedYear: null,
       _loadedInvoicesYear: null,
       _yearInvoicesCache: {},
+      _yearInvoicesInFlight: {},
+      _yearInvoicesReqSeq: {},
+      _yearInvoicesError: null,
+      _loadYearInFlight: null,
+      _loadYearInFlightYear: null,
       _lastWsSeq: 0,
       currentYear: new Date().getFullYear(),
       yearInvoices: [],
@@ -43,6 +49,8 @@ export default {
         due_date: null,
         notes: '',
       },
+      payValid: true,
+      bankNameSearch: '',
       editId: null,
       showPayForm: false,
       saving: false,
@@ -146,12 +154,14 @@ export default {
     maxPayDate() {
       const now = new Date();
       const yearEnd = new Date(this.currentYear, 11, 31);
+      if (this.currentYear > now.getFullYear()) return yearEnd;
       return yearEnd < now ? yearEnd : now;
     },
     payDateModel: {
       get() {
-        if (!this.payForm.date) return null;
-        const d = new Date(this.payForm.date + 'T00:00:00');
+        const ymd = normalizeYmd(this.payForm.date);
+        if (!ymd) return null;
+        const d = new Date(ymd + 'T00:00:00');
         return isNaN(d) ? null : d;
       },
       set(val) {
@@ -210,10 +220,74 @@ export default {
       if (!this.payForm.supplier_id) return [];
       return this.supplierInvoices;
     },
+    supplierInvoiceOptions() {
+      return (this.supplierInvoices || []).map(i => {
+        const track = i.tracking_numbers?.length ? i.tracking_numbers.join(', ') : `#${i.id}`;
+        const effTotal = this.getEffectiveInvoiceAmount(i);
+        const rem = i.remaining_amount !== undefined && i.remaining_amount !== null ? Number(i.remaining_amount) : null;
+        const statusLabel = i.settlement_status === 'settled'
+          ? this.$t('settled')
+          : i.settlement_status === 'partial'
+            ? this.$t('partial')
+            : '';
+        const remPart = rem !== null && rem > 0 && rem < effTotal
+          ? ` • ${this.$t('remaining_amount')}: ${this.main.formatDisplayNumber(rem)} ${this.main.currency}`
+          : '';
+        const statusPart = statusLabel ? ` [${statusLabel}]` : '';
+        return {
+          title: `${track} (${this.main.formatDisplayNumber(effTotal)} ${this.main.currency}${remPart})${statusPart}`,
+          value: i.id,
+        };
+      });
+    },
+    selectedInvoiceSummary() {
+      if (!this.payForm.supplier_invoice_id) return null;
+      const id = Number(this.payForm.supplier_invoice_id);
+      const inv = (this.supplierInvoices || []).find(i => Number(i.id) === id)
+        || (this.yearInvoices || []).find(i => Number(i.id) === id);
+      if (!inv) return null;
+      const effectiveTotal = this.getEffectiveInvoiceAmount(inv);
+      const paidAmount = Number(inv.paid_amount || 0);
+      const remainingAmount = inv.remaining_amount !== undefined && inv.remaining_amount !== null
+        ? Number(inv.remaining_amount)
+        : Math.max(0, effectiveTotal - paidAmount);
+      return {
+        id: inv.id,
+        tracking: inv.tracking_numbers?.join(', ') || `#${inv.id}`,
+        effectiveTotal,
+        paidAmount,
+        remainingAmount,
+        status: inv.settlement_status || null,
+        dueDate: inv.effective_due_date || inv.due_date || null,
+      };
+    },
+    selectedPartnerPlafondInfo() {
+      const sid = Number(this.payForm.supplier_id || 0);
+      if (!sid) return null;
+      const summaryRow = (this.store.yearSummary || []).find(r => Number(r.supplier_id) === sid);
+      const partner = (this.suppliers || []).find(s => Number(s.id) === sid);
+      const enabled = Boolean(summaryRow?.enable_plafond ?? partner?.enable_plafond);
+      const plafondAmount = Number(summaryRow?.plafond_amount ?? partner?.plafond_amount ?? 0);
+      const blockOnPlafond = Boolean(summaryRow?.block_on_plafond ?? partner?.block_on_plafond);
+      const plafondMode = summaryRow?.plafond_mode || partner?.plafond_mode || 'monthly';
+      const currentBalance = Number(summaryRow?.balance || 0);
+      const payAmt = Number(this.payForm.amount || 0);
+      const projectedBalance = currentBalance - payAmt;
+      return {
+        name: summaryRow?.supplier_name || partner?.name || this.supplierName(sid),
+        enabled,
+        plafondAmount,
+        blockOnPlafond,
+        plafondMode,
+        currentBalance,
+        projectedBalance,
+        exceeded: enabled && plafondAmount > 0 && currentBalance >= plafondAmount,
+      };
+    },
     filteredYearSummary() {
-      const sel = this.selectedSupplierIds;
+      const sel = this.selectedSupplierIds.map(Number);
       if (!sel.length) return this.store.yearSummary;
-      return this.store.yearSummary.filter(r => sel.includes(r.supplier_id));
+      return this.store.yearSummary.filter(r => sel.includes(Number(r.supplier_id)));
     },
     totalInvoices() {
       return this.filteredYearSummary.reduce((s, r) => s + Number(r.total_invoices || 0), 0);
@@ -227,20 +301,36 @@ export default {
     totalBalance() {
       return this.filteredYearSummary.reduce((s, r) => s + Number(r.balance || 0), 0);
     },
-    // Extract supplier IDs from an invoice
-    // Group invoices by month, filtered by selected suppliers
+    // Extract supplier IDs from an invoice and group by month, filtered by selected suppliers
+    // Partnerless invoices are excluded so Monthly Accordions & Analytics match Year Summary & Closing
+    unassignedInvoicesMeta() {
+      let count = 0;
+      let total = 0;
+      (this.yearInvoices || []).forEach(inv => {
+        const m = this.getMonthFromYmd(inv.date, this.currentYear);
+        if (m < 1 || m > 12) return;
+        const invIds = this.getInvoiceSuppliers(inv).map(s => Number(s.id)).filter(Boolean);
+        if (!invIds.length) {
+          count += 1;
+          total += this.getEffectiveInvoiceAmount(inv);
+        }
+      });
+      return { count, total: Math.round(total * 100) / 100 };
+    },
     invoicesByMonth() {
-      const sel = this.selectedSupplierIds;
+      const sel = this.selectedSupplierIds.map(Number);
       const grouped = {};
       for (let m = 1; m <= 12; m++) grouped[m] = [];
       (this.yearInvoices || []).forEach(inv => {
-        const d = new Date(inv.date);
-        const m = d.getMonth() + 1;
+        const m = this.getMonthFromYmd(inv.date, this.currentYear);
         if (!grouped[m]) return;
-        const sId = inv.supplier_id;
-        const sName = inv.supplier?.name || '-';
-        // Filter: if suppliers selected, invoice must match
-        if (sel.length && (!sId || !sel.includes(sId))) return;
+        const invSuppliers = this.getInvoiceSuppliers(inv);
+        const invIds = invSuppliers.map(s => Number(s.id)).filter(Boolean);
+        if (!invIds.length) return;
+        if (sel.length && !sel.some(id => invIds.includes(id))) return;
+        const sName = inv.supplier?.name
+          || invSuppliers.map(s => s.name).filter(Boolean).join(', ')
+          || '-';
         grouped[m].push({
           ...inv,
           _supplierNames: sName,
@@ -251,17 +341,16 @@ export default {
     },
     // Group payments by month, filtered by selected suppliers
     paymentsByMonth() {
-      const sel = this.selectedSupplierIds;
+      const sel = this.selectedSupplierIds.map(Number);
       const grouped = {};
       for (let m = 1; m <= 12; m++) grouped[m] = [];
       (this.store.payments || []).forEach(p => {
-        const d = new Date(p.date);
-        const m = d.getMonth() + 1;
+        const m = this.getMonthFromYmd(p.date, this.currentYear);
         if (!grouped[m]) return;
-        if (sel.length && !sel.includes(p.supplier_id)) return;
+        if (sel.length && !sel.includes(Number(p.supplier_id))) return;
         grouped[m].push({
           ...p,
-          _supplierName: p.supplier?.name || '-',
+          _supplierName: p.supplier?.name || this.supplierName(p.supplier_id),
           _trackingStr: p.supplier_invoice?.tracking_numbers?.join(', ') || '-',
         });
       });
@@ -271,7 +360,7 @@ export default {
     monthTotals() {
       const totals = {};
       for (let m = 1; m <= 12; m++) {
-        const invTotal = this.invoicesByMonth[m].reduce((s, inv) => s + Number(inv.total_price || 0), 0);
+        const invTotal = this.invoicesByMonth[m].reduce((s, inv) => s + this.getEffectiveInvoiceAmount(inv), 0);
         const payTotal = this.paymentsByMonth[m].reduce((s, p) => s + Number(p.amount || 0), 0);
         totals[m] = { invoices: invTotal, payments: payTotal, balance: invTotal - payTotal };
       }
@@ -297,31 +386,37 @@ export default {
         invoice_tracking: p.supplier_invoice?.tracking_numbers?.join(', ') || '-',
       }));
     },
-    // Analytics month totals filtered by analyticsSupplierIds
+    // Analytics month totals filtered by selectedSupplierIds
     analyticsMonthTotals() {
-      const sel = this.selectedSupplierIds;
+      const sel = this.selectedSupplierIds.map(Number);
       const totals = {};
       for (let m = 1; m <= 12; m++) {
         let invTotal = 0;
         let payTotal = 0;
-        // Filter invoices
         (this.yearInvoices || []).forEach(inv => {
-          const d = new Date(inv.date);
-          if (d.getMonth() + 1 !== m) return;
-          const sId = inv.supplier_id;
-          if (sel.length && (!sId || !sel.includes(sId))) return;
-          invTotal += Number(inv.total_price || 0);
+          if (this.getMonthFromYmd(inv.date, this.currentYear) !== m) return;
+          const invIds = this.getInvoiceSuppliers(inv).map(s => Number(s.id)).filter(Boolean);
+          if (!invIds.length) return;
+          if (sel.length && !sel.some(id => invIds.includes(id))) return;
+          invTotal += this.getEffectiveInvoiceAmount(inv);
         });
-        // Filter payments
         (this.store.payments || []).forEach(p => {
-          const d = new Date(p.date);
-          if (d.getMonth() + 1 !== m) return;
-          if (sel.length && !sel.includes(p.supplier_id)) return;
+          if (this.getMonthFromYmd(p.date, this.currentYear) !== m) return;
+          if (sel.length && !sel.includes(Number(p.supplier_id))) return;
           payTotal += Number(p.amount || 0);
         });
         totals[m] = { invoices: invTotal, payments: payTotal, balance: invTotal - payTotal };
       }
       return totals;
+    },
+    analyticsMonthlyRunningBalance() {
+      let running = this.totalCarryForward;
+      const map = {};
+      for (let m = 1; m <= 12; m++) {
+        running += (this.analyticsMonthTotals[m]?.invoices || 0) - (this.analyticsMonthTotals[m]?.payments || 0);
+        map[m] = Math.round(running * 100) / 100;
+      }
+      return map;
     },
     activeMonthsList() {
       return this.months
@@ -457,14 +552,21 @@ export default {
       return { details, hasData, series, labels, totalAmount };
     },
     donutChartOptions() {
+      const isDark = this.main.is_dark;
       return {
-        chart: { type: 'donut', height: 260, fontFamily: 'Inter, sans-serif', background: 'transparent' },
+        chart: {
+          type: 'donut',
+          height: 260,
+          fontFamily: 'Inter, sans-serif',
+          background: 'transparent',
+          foreColor: isDark ? '#CBD5E1' : '#334155',
+        },
         labels: this.paymentMethodsDistribution.labels,
         colors: ['#E65100', '#00897B', '#1E88E5', '#8E24AA', '#546E7A'],
         legend: { position: 'bottom', fontSize: '11px', fontWeight: 600 },
         dataLabels: { enabled: true, formatter: val => `${val.toFixed(1)}%` },
         tooltip: {
-          theme: this.main.is_dark ? 'dark' : 'light',
+          theme: isDark ? 'dark' : 'light',
           y: { formatter: v => `${this.main.formatDisplayNumber(v)} ${this.main.currency}` }
         },
         plotOptions: {
@@ -478,13 +580,14 @@ export default {
                   label: this.$t('payments'),
                   fontSize: '11px',
                   fontWeight: 600,
+                  color: isDark ? '#CBD5E1' : '#334155',
                   formatter: () => `${this.main.formatDisplayNumber(this.paymentMethodsDistribution.totalAmount)} ${this.main.currency}`
                 }
               }
             }
           }
         },
-        theme: { mode: this.main.is_dark ? 'dark' : 'light' },
+        theme: { mode: isDark ? 'dark' : 'light' },
       };
     },
     primaryChartSeries() {
@@ -503,22 +606,14 @@ export default {
       }
 
       if (this.analyticsChartType === 'cumulative') {
-        let running = this.totalCarryForward;
-        const data = months.map(m => {
-          running += (this.analyticsMonthTotals[m].invoices - this.analyticsMonthTotals[m].payments);
-          return r(running);
-        });
+        const data = months.map(m => r(this.analyticsMonthlyRunningBalance[m] ?? 0));
         return [{ name: this.$t('chart_cumulative_mode'), type: 'area', data }];
       }
 
       // Default: 'flow' (Comparison)
-      let running = this.totalCarryForward;
       const invData = months.map(m => r(this.analyticsMonthTotals[m].invoices));
       const payData = months.map(m => r(this.analyticsMonthTotals[m].payments));
-      const balData = months.map(m => {
-        running += (this.analyticsMonthTotals[m].invoices - this.analyticsMonthTotals[m].payments);
-        return r(running);
-      });
+      const balData = months.map(m => r(this.analyticsMonthlyRunningBalance[m] ?? 0));
 
       return [
         { name: this.$t('supplier_invoices'), type: 'bar', data: invData },
@@ -529,10 +624,11 @@ export default {
     primaryChartOptions() {
       const categories = this.analyticsPeriodMonths.map(m => this.months[m - 1].short);
       const isDark = this.main.is_dark;
+      const foreColor = isDark ? '#CBD5E1' : '#334155';
 
       if (this.analyticsChartType === 'rate') {
         return {
-          chart: { type: 'bar', height: 330, toolbar: { show: false }, fontFamily: 'Inter, sans-serif', background: 'transparent' },
+          chart: { type: 'bar', height: 330, toolbar: { show: false }, fontFamily: 'Inter, sans-serif', background: 'transparent', foreColor },
           plotOptions: { bar: { borderRadius: 6, columnWidth: '40%', dataLabels: { position: 'top' } } },
           colors: ['#00897B'],
           xaxis: { categories, labels: { style: { fontSize: '11px', fontWeight: 600 } } },
@@ -546,7 +642,7 @@ export default {
 
       if (this.analyticsChartType === 'cumulative') {
         return {
-          chart: { type: 'area', height: 330, toolbar: { show: false }, fontFamily: 'Inter, sans-serif', background: 'transparent' },
+          chart: { type: 'area', height: 330, toolbar: { show: false }, fontFamily: 'Inter, sans-serif', background: 'transparent', foreColor },
           stroke: { curve: 'smooth', width: 3 },
           colors: ['#E65100'],
           fill: {
@@ -564,7 +660,7 @@ export default {
 
       // Default: 'flow'
       return {
-        chart: { type: 'line', height: 330, toolbar: { show: false }, fontFamily: 'Inter, sans-serif', background: 'transparent' },
+        chart: { type: 'line', height: 330, toolbar: { show: false }, fontFamily: 'Inter, sans-serif', background: 'transparent', foreColor },
         stroke: { width: [0, 0, 3], curve: 'smooth' },
         plotOptions: { bar: { borderRadius: 4, columnWidth: '45%' } },
         colors: ['#F57C00', '#26A69A', '#E53935'],
@@ -585,12 +681,11 @@ export default {
       };
     },
     monthlyLedgerData() {
-      let running = this.totalCarryForward;
       return this.analyticsPeriodMonths.map(m => {
         const invTotal = this.analyticsMonthTotals[m]?.invoices || 0;
         const payTotal = this.analyticsMonthTotals[m]?.payments || 0;
         const net = invTotal - payTotal;
-        running += net;
+        const running = this.analyticsMonthlyRunningBalance[m] ?? this.totalCarryForward;
         const invs = this.invoicesByMonth[m] || [];
         const pays = this.paymentsByMonth[m] || [];
         const rate = invTotal > 0 ? Math.min(100, Math.round((payTotal / invTotal) * 100)) : (payTotal > 0 ? 100 : 0);
@@ -615,15 +710,34 @@ export default {
       return this.primaryChartOptions;
     },
   },
+  watch: {
+    '$route.query': {
+      deep: true,
+      handler(q) {
+        if (!this._isActive) return;
+        const changed = this.applyRouteQuery(q);
+        if (changed) {
+          this.loadYear();
+        }
+      },
+    },
+  },
   mounted() {
     this._isActive = true;
+    this._skipInitialActivated = true;
+    this.applyRouteQuery(this.$route?.query, { skipLoad: true });
     this.loadYear();
     this.bankNameStore.fetchAll();
     mitt.on('model-changed', this.onMC);
   },
   activated() {
     this._isActive = true;
-    if (!this._hasLoaded || this._loadedYear !== this.currentYear || hasMissedWsSince(this._lastWsSeq)) {
+    if (this._skipInitialActivated) {
+      this._skipInitialActivated = false;
+      return;
+    }
+    const queryChanged = this.applyRouteQuery(this.$route?.query, { skipLoad: true });
+    if (queryChanged || !this._hasLoaded || this._loadedYear !== Number(this.currentYear) || hasMissedWsSince(this._lastWsSeq)) {
       this.loadYear();
     }
   },
@@ -635,8 +749,100 @@ export default {
     mitt.off('model-changed', this.onMC);
   },
   methods: {
+    extractApiError(e) {
+      const errors = e?.response?.data?.errors;
+      if (errors && typeof errors === 'object') {
+        const msgs = Object.values(errors).flat().filter(Boolean);
+        if (msgs.length) return msgs.join(' • ');
+      }
+      return e?.response?.data?.message || e?.message || this.$t('an_error_occurred') || this.$t('error');
+    },
+    getEffectiveInvoiceAmount(inv) {
+      if (!inv) return 0;
+      const eff = Number(inv.effective_total_amount || 0);
+      if (eff > 0) return eff;
+      const ttc = Number(inv.total_ttc || 0);
+      if (ttc > 0) return ttc;
+      return Number(inv.total_price || 0);
+    },
+    getInvoiceSuppliers(inv) {
+      if (!inv) return [];
+      const map = new Map();
+      if (inv.supplier_id) {
+        const sid = Number(inv.supplier_id);
+        map.set(sid, inv.supplier?.name || this.supplierName(sid));
+      }
+      if (!map.size) {
+        for (const c of (inv.charges || [])) {
+          const sid = Number(c?.supplier?.id || c?.supplier_id || 0);
+          if (sid && !map.has(sid)) {
+            map.set(sid, c?.supplier?.name || this.supplierName(sid));
+          }
+        }
+        for (const p of (inv.productions || [])) {
+          const sid = Number(p?.supplier?.id || p?.supplier_id || 0);
+          if (sid && !map.has(sid)) {
+            map.set(sid, p?.supplier?.name || this.supplierName(sid));
+          }
+        }
+      }
+      return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    },
+    getMonthFromYmd(dateVal, targetYear = this.currentYear) {
+      const ymd = normalizeYmd(dateVal);
+      if (!ymd || ymd.length < 7) return 0;
+      const y = Number(ymd.slice(0, 4));
+      if (y !== Number(targetYear)) return 0;
+      return Number(ymd.slice(5, 7));
+    },
+    applyRouteQuery(query, { skipLoad = false } = {}) {
+      if (!query) return false;
+      let yearChanged = false;
+      if (query.year !== undefined && query.year !== null && query.year !== '') {
+        const qYear = Number(query.year);
+        if (!Number.isNaN(qYear) && qYear >= 2000 && qYear !== Number(this.currentYear)) {
+          this.currentYear = qYear;
+          yearChanged = true;
+        }
+      }
+      if (query.supplier_id !== undefined && query.supplier_id !== null && query.supplier_id !== '') {
+        const sid = Number(query.supplier_id);
+        if (sid > 0 && !this.selectedSupplierIds.map(Number).includes(sid)) {
+          this.selectedSupplierIds = [sid];
+        }
+      }
+      if (query.invoice_id !== undefined && query.invoice_id !== null && query.invoice_id !== '') {
+        const invId = Number(query.invoice_id);
+        if (invId > 0) {
+          this.activeTab = 'balance';
+          if (!this.selectedInvoices.includes(invId)) {
+            this.selectedInvoices = [invId];
+          }
+          const matchedInv = (this.yearInvoices || []).find(i => Number(i.id) === invId);
+          if (matchedInv) {
+            const mNum = this.getMonthFromYmd(matchedInv.date, this.currentYear);
+            if (mNum >= 1 && mNum <= 12) {
+              this.jumpToMonthInGrid(mNum);
+            }
+          }
+        }
+      }
+      if (yearChanged && !skipLoad) {
+        return true;
+      }
+      return yearChanged;
+    },
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     triggerSummarySnackbar(title, detail = '', color = 'success') {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = { show: true, title, detail, color };
       this.snackbarProgress = 100;
       const duration = 5000;
@@ -646,6 +852,7 @@ export default {
         this.snackbarProgress -= step;
         if (this.snackbarProgress <= 0) {
           clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
           this.summarySnackbar.show = false;
         }
       }, interval);
@@ -761,6 +968,14 @@ export default {
       const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
 
       if (model === 'SupplierPayment') {
+        if (isLocal) {
+          this.store.applyInvoiceSettlement(d, this.yearInvoices);
+          if (Array.isArray(this.supplierInvoices) && this.supplierInvoices.length) {
+            this.store.applyInvoiceSettlement(d, this.supplierInvoices);
+          }
+          this._lastWsSeq = getWsReconnectSeq();
+          return;
+        }
         const res = this.store.handlePaymentWs(d, this.currentYear);
         if (res?.needsFullRefresh) {
           await Promise.all([
@@ -827,26 +1042,37 @@ export default {
 
         if (!res.needsFullRefresh) {
           if (prevInv && (res.op === 'deleted' || res.op === 'removed_out_of_year' || res.op === 'updated')) {
-            this._applyInvoiceDeltaToSummaryAndBalance(
-              this.currentYear,
-              prevInv.supplier_id,
-              prevInv.date,
-              -Number(prevInv.total_ttc ?? prevInv.total_price ?? 0),
-              -1
-            );
+            const prevAmt = this.getEffectiveInvoiceAmount(prevInv);
+            const prevSups = this.getInvoiceSuppliers(prevInv);
+            prevSups.forEach((s, idx) => {
+              this._applyInvoiceDeltaToSummaryAndBalance(
+                this.currentYear,
+                s.id,
+                prevInv.date,
+                idx === 0 ? -prevAmt : 0,
+                -1
+              );
+            });
           }
           if (latestInv && (res.op === 'created' || res.op === 'updated')) {
-            this._applyInvoiceDeltaToSummaryAndBalance(
-              this.currentYear,
-              latestInv.supplier_id,
-              latestInv.date,
-              Number(latestInv.total_ttc ?? latestInv.total_price ?? 0),
-              1,
-              latestInv.supplier?.name
-            );
+            const nextAmt = this.getEffectiveInvoiceAmount(latestInv);
+            const nextSups = this.getInvoiceSuppliers(latestInv);
+            nextSups.forEach((s, idx) => {
+              this._applyInvoiceDeltaToSummaryAndBalance(
+                this.currentYear,
+                s.id,
+                latestInv.date,
+                idx === 0 ? nextAmt : 0,
+                1,
+                s.name
+              );
+            });
           }
           if (this.payForm.supplier_id) {
-            this.supplierInvoices = this.yearInvoices.filter(inv => Number(inv.supplier_id) === Number(this.payForm.supplier_id));
+            const sid = Number(this.payForm.supplier_id);
+            this.supplierInvoices = (this.yearInvoices || []).filter(inv =>
+              this.getInvoiceSuppliers(inv).some(s => Number(s.id) === sid)
+            );
           }
         }
 
@@ -858,16 +1084,48 @@ export default {
       }
 
       if (model === 'FiscalYearClosing') {
-        delete this.store.loadedYears[this.currentYear];
+        if (isLocal) {
+          this._lastWsSeq = getWsReconnectSeq();
+          return;
+        }
+        const closedYear = Number(recordData?.year || 0);
+        if (closedYear > 0) {
+          this.store.invalidateYearCache(closedYear);
+          this.store.invalidateYearCache(closedYear + 1);
+        } else {
+          this.store.loadedYears = {};
+        }
         this.store.closingsLoaded = false;
-        await Promise.all([
-          this.store.fetchYearSummary(this.currentYear, { force: true }),
-          this.store.fetchBalance(this.currentYear, { force: true }),
-          this.store.fetchClosings({ force: true }),
-        ]);
+        const curY = Number(this.currentYear);
+        const affectsCurrent = !closedYear || closedYear === curY || closedYear + 1 === curY;
+        const tasks = [this.store.fetchClosings({ force: true })];
+        if (affectsCurrent) {
+          tasks.push(
+            this.store.fetchYearSummary(curY, { force: true }),
+            this.store.fetchBalance(curY, { force: true })
+          );
+        }
+        await Promise.all(tasks);
         this._lastWsSeq = getWsReconnectSeq();
-        if (!isLocal && this._isActive) {
+        if (!isLocal && this._isActive && affectsCurrent) {
           this.triggerSummarySnackbar(this.$t('realtime_sync'), this.$t('fiscal_year_closing'), 'info');
+        }
+        return;
+      }
+
+      if (model === 'RapportANouveau') {
+        if (recordData?.partner_type && recordData.partner_type !== 'supplier') return;
+        const res = this.store.handleRapportANouveauWs(d);
+        if (res?.needsFullRefresh && Number(recordData?.year || this.currentYear) === Number(this.currentYear)) {
+          await Promise.all([
+            this.store.fetchYearSummary(this.currentYear, { force: true }),
+            this.store.fetchBalance(this.currentYear, { force: true }),
+          ]);
+        }
+        this._lastWsSeq = getWsReconnectSeq();
+        if (!isLocal && this._isActive && Number(recordData?.year || this.currentYear) === Number(this.currentYear)) {
+          const detail = [recordData?.partner_name, recordData?.label].filter(Boolean).join(' • ');
+          this.triggerSummarySnackbar(this.$t('rapport_a_nouveau'), detail || this.$t('realtime_sync'), 'info');
         }
         return;
       }
@@ -881,71 +1139,155 @@ export default {
       }
     },
     async loadYear(force = false) {
-      this.store.currentYear = this.currentYear;
-      await Promise.all([
-        this.store.refreshAll(this.currentYear, { force }),
-        this.fetchYearInvoices(force),
-      ]);
-      this._hasLoaded = true;
-      this._loadedYear = this.currentYear;
-      this._lastWsSeq = getWsReconnectSeq();
+      const y = Number(this.currentYear);
+      if (!force && this._loadYearInFlight && this._loadYearInFlightYear === y) {
+        return this._loadYearInFlight;
+      }
+      this.store.currentYear = y;
+      const task = (async () => {
+        await Promise.all([
+          this.store.refreshAll(y, { force }),
+          this.fetchYearInvoices(force),
+        ]);
+        if (Number(this.currentYear) !== y) return;
+        this._hasLoaded = true;
+        this._loadedYear = y;
+        this._lastWsSeq = getWsReconnectSeq();
+        if (this.payForm.supplier_id && this.showPayForm) {
+          await this.fetchSupplierInvoices();
+        }
+        const qInvId = Number(this.$route?.query?.invoice_id || 0);
+        if (qInvId > 0) {
+          const matched = (this.yearInvoices || []).find(i => Number(i.id) === qInvId);
+          if (matched) {
+            const mNum = this.getMonthFromYmd(matched.date, y);
+            if (mNum >= 1 && mNum <= 12) this.jumpToMonthInGrid(mNum);
+          }
+        }
+        const err = this.store.loadError || this._yearInvoicesError;
+        if (err && this._isActive) {
+          this.triggerSummarySnackbar(this.$t('error'), err, 'error');
+        }
+      })();
+      this._loadYearInFlight = task;
+      this._loadYearInFlightYear = y;
+      try {
+        return await task;
+      } finally {
+        if (this._loadYearInFlight === task) {
+          this._loadYearInFlight = null;
+          this._loadYearInFlightYear = null;
+        }
+      }
     },
     async fetchYearInvoices(force = false) {
       const y = Number(this.currentYear);
       if (!force && this._loadedInvoicesYear === y && Array.isArray(this._yearInvoicesCache[y]) && !hasMissedWsSince(this._lastWsSeq)) {
         this.yearInvoices = this._yearInvoicesCache[y];
+        this._yearInvoicesError = null;
         return this.yearInvoices;
       }
       if (!force && Array.isArray(this._yearInvoicesCache[y]) && this._loadedInvoicesYear !== y && !hasMissedWsSince(this._lastWsSeq)) {
         this.yearInvoices = this._yearInvoicesCache[y];
         this._loadedInvoicesYear = y;
+        this._yearInvoicesError = null;
         return this.yearInvoices;
       }
+      if (!force && this._yearInvoicesInFlight[y]) {
+        return this._yearInvoicesInFlight[y];
+      }
+
+      const seq = (this._yearInvoicesReqSeq[y] || 0) + 1;
+      this._yearInvoicesReqSeq[y] = seq;
       this.yearInvoicesLoading = true;
+      this._yearInvoicesError = null;
+
       const date_start = `${y}-01-01`;
       const date_end = `${y}-12-31`;
-      try {
-        let items = [];
+      const promise = (async () => {
         try {
-          items = await gqlGetSupplierInvoices({ date_start, date_end });
-        } catch (gqlErr) {
-          console.warn('[SupplierSettlement] GraphQL fetchYearInvoices failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/supplier_invoice', {
-            params: { date_start, date_end },
-          });
-          items = r.data.supplier_invoices || [];
+          let items = [];
+          try {
+            items = await gqlGetSupplierInvoices({ date_start, date_end });
+          } catch (gqlErr) {
+            console.warn('[SupplierSettlement] GraphQL fetchYearInvoices failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/supplier_invoice', {
+              params: { date_start, date_end },
+            });
+            items = r.data.supplier_invoices || [];
+          }
+          const resolved = items || [];
+          this._yearInvoicesCache[y] = resolved;
+          if (seq === this._yearInvoicesReqSeq[y] && Number(this.currentYear) === y) {
+            this.yearInvoices = resolved;
+            this._loadedInvoicesYear = y;
+          }
+          return resolved;
+        } catch (e) {
+          console.error(e);
+          this._yearInvoicesError = this.extractApiError(e);
+          if (seq === this._yearInvoicesReqSeq[y] && Number(this.currentYear) === y) {
+            this.yearInvoices = [];
+          }
+          return this.yearInvoices;
+        } finally {
+          if (seq === this._yearInvoicesReqSeq[y] && Number(this.currentYear) === y) {
+            this.yearInvoicesLoading = false;
+          }
+          if (this._yearInvoicesInFlight[y] === promise) {
+            delete this._yearInvoicesInFlight[y];
+          }
         }
-        this.yearInvoices = items || [];
-        this._yearInvoicesCache[y] = this.yearInvoices;
-        this._loadedInvoicesYear = y;
-      } catch (e) { console.error(e) }
-      this.yearInvoicesLoading = false;
-      return this.yearInvoices;
+      })();
+      this._yearInvoicesInFlight[y] = promise;
+      return promise;
     },
     async fetchSupplierInvoices() {
       if (!this.payForm.supplier_id) { this.supplierInvoices = []; return; }
       const sid = Number(this.payForm.supplier_id);
-      if (this._loadedInvoicesYear === Number(this.currentYear)) {
-        this.supplierInvoices = (this.yearInvoices || []).filter(inv => Number(inv.supplier_id) === sid);
-        return;
+      if (this._loadedInvoicesYear !== Number(this.currentYear)) {
+        await this.fetchYearInvoices();
       }
-      await this.fetchYearInvoices();
-      this.supplierInvoices = (this.yearInvoices || []).filter(inv => Number(inv.supplier_id) === sid);
+      this.supplierInvoices = (this.yearInvoices || []).filter(inv =>
+        this.getInvoiceSuppliers(inv).some(s => Number(s.id) === sid)
+      );
     },
     onSupplierChange() {
       this.payForm.supplier_invoice_id = null;
       this.fetchSupplierInvoices();
     },
+    onInvoiceChange(invId) {
+      if (!invId || this.editId) return;
+      const curAmt = Number(this.payForm.amount || 0);
+      if (curAmt > 0) return;
+      const inv = (this.supplierInvoices || []).find(i => Number(i.id) === Number(invId));
+      if (!inv) return;
+      const eff = this.getEffectiveInvoiceAmount(inv);
+      const rem = inv.remaining_amount !== undefined && inv.remaining_amount !== null
+        ? Number(inv.remaining_amount)
+        : eff;
+      const targetAmt = rem > 0 ? rem : eff;
+      if (targetAmt > 0) {
+        this.payForm.amount = Math.round(targetAmt * 100) / 100;
+      }
+    },
     resetPayForm() {
       this.payForm = { date: null, supplier_id: null, supplier_invoice_id: null, payment_type: 'cash', amount: null, reference: '', bank_name: '', due_date: null, notes: '' };
       this.editId = null;
+      this.bankNameSearch = '';
     },
     changeYear(delta) {
       this.currentYear += delta;
+      this.selected = [];
+      this.selectedPayments = [];
+      this.selectedInvoices = [];
+      this.expandedMonths = {};
       this.loadYear();
     },
-    openAddPayment() {
+    async openAddPayment() {
+      if (this.isClosed) return;
       this.resetPayForm();
+      this.setPayDateToday();
       // Default supplier: first from filter, then from year summary, then from supplier list
       if (this.selectedSupplierIds.length) {
         this.payForm.supplier_id = this.selectedSupplierIds[0];
@@ -955,6 +1297,8 @@ export default {
         this.payForm.supplier_id = this.suppliers[0].id;
       }
       this.showPayForm = true;
+      await this.fetchSupplierInvoices();
+      this.$nextTick(() => { this.$refs.payFormRef?.resetValidation(); });
     },
     async createBankNameIfNew() {
       const search = (this.bankNameSearch || '').trim();
@@ -971,42 +1315,60 @@ export default {
         const created = await this.bankNameStore.create(search);
         this.payForm.bank_name = created.name;
         this.bankNameSearch = '';
-        this.main.add_snackbar({ show: true, message: this.$t('bank_name_created'), color: 'success' });
+        this.triggerSummarySnackbar(this.$t('bank_name_created'), created.name, 'success');
         this.$nextTick(() => { this.$refs.bankNameInput?.blur(); });
       } catch (e) {
         console.error(e);
-        this.main.add_snackbar({ show: true, message: this.$t('error'), color: 'error' });
+        this.triggerSummarySnackbar(this.$t('error'), this.extractApiError(e), 'error');
       }
     },
-    editPayment(p) {
+    async editPayment(p) {
+      if (this.isClosed) return;
       this.payForm = {
-        date: p.date ? p.date.slice(0, 10) : null,
+        date: normalizeYmd(p.date) || null,
         supplier_id: p.supplier_id,
-        supplier_invoice_id: p.supplier_invoice_id,
+        supplier_invoice_id: p.supplier_invoice_id || null,
         payment_type: p.payment_type,
         amount: p.amount,
         reference: p.reference || '',
         bank_name: p.bank_name || '',
-        due_date: p.due_date ? p.due_date.slice(0, 10) : null,
+        due_date: normalizeYmd(p.due_date) || null,
         notes: p.notes || '',
       };
       this.editId = p.id;
       this.showPayForm = true;
-      this.fetchSupplierInvoices();
+      await this.fetchSupplierInvoices();
+      if (p.supplier_invoice_id && p.supplier_invoice && !this.supplierInvoices.some(i => Number(i.id) === Number(p.supplier_invoice_id))) {
+        this.supplierInvoices = [p.supplier_invoice, ...this.supplierInvoices];
+      }
+      this.$nextTick(() => { this.$refs.payFormRef?.resetValidation(); });
     },
     async savePayment() {
-      if (!this.payForm.supplier_id || !this.payForm.amount || !this.payForm.date) return;
+      if (this.isClosed) return;
+      if (this.$refs.payFormRef) {
+        const res = await this.$refs.payFormRef.validate();
+        if (res && res.valid === false) return;
+      }
+      if (!this.payForm.supplier_id || !this.payForm.amount || Number(this.payForm.amount) <= 0 || !this.payForm.date) return;
       this.saving = true;
       try {
-        const sName = this.supplierName(this.payForm.supplier_id);
-        const amtStr = `${this.main.formatDisplayNumber(this.payForm.amount)} ${this.main.currency}`;
+        const payload = {
+          ...this.payForm,
+          supplier_invoice_id: this.payForm.supplier_invoice_id || null,
+          due_date: this.payForm.due_date || null,
+          bank_name: this.payForm.bank_name || null,
+          reference: this.payForm.reference || null,
+          notes: this.payForm.notes || null,
+        };
+        const sName = this.supplierName(payload.supplier_id);
+        const amtStr = `${this.main.formatDisplayNumber(payload.amount)} ${this.main.currency}`;
         let saved;
         const wasEdit = Boolean(this.editId);
         if (wasEdit) {
-          saved = await this.store.updatePayment(this.editId, this.payForm);
+          saved = await this.store.updatePayment(this.editId, payload);
           this.triggerSummarySnackbar(this.$t('payment_updated'), `${sName} • ${amtStr}`, 'success');
         } else {
-          saved = await this.store.createPayment(this.payForm);
+          saved = await this.store.createPayment(payload);
           this.triggerSummarySnackbar(this.$t('payment_created'), `${sName} • ${amtStr}`, 'success');
         }
         if (saved && saved.id) {
@@ -1017,13 +1379,19 @@ export default {
             record_data: saved,
             _local: true,
           });
+          if (saved.supplier_invoice_id) {
+            const refreshedInv = await this._fetchSingleYearInvoice(saved.supplier_invoice_id);
+            if (refreshedInv) {
+              const idx = this.yearInvoices.findIndex(i => Number(i.id) === Number(refreshedInv.id));
+              if (idx !== -1) this.yearInvoices.splice(idx, 1, refreshedInv);
+            }
+          }
         }
         this.showPayForm = false;
         this.resetPayForm();
       } catch (e) {
         console.error(e);
-        const msg = e.response?.data?.message || this.$t('error');
-        this.triggerSummarySnackbar(this.$t('error'), msg, 'error');
+        this.triggerSummarySnackbar(this.$t('error'), this.extractApiError(e), 'error');
       }
       this.saving = false;
     },
@@ -1070,7 +1438,7 @@ export default {
       const monthInvs = this.invoicesByMonth[mNum] || [];
       return monthInvs
         .filter(i => this.selectedInvoices.includes(i.id))
-        .reduce((acc, i) => acc + (parseFloat(i.total_price) || 0), 0);
+        .reduce((acc, i) => acc + this.getEffectiveInvoiceAmount(i), 0);
     },
     viewSelectedInvoices(mNum) {
       const monthInvs = this.invoicesByMonth[mNum] || [];
@@ -1133,19 +1501,22 @@ export default {
           .filter(p => this.selected.includes(p.id))
           .reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
       }
-      const single = this.store.payments.find(p => p.id === this.deleteId);
+      const single = this.store.payments.find(p => Number(p.id) === Number(this.deleteId));
       return single ? (parseFloat(single.amount) || 0) : 0;
     },
     confirmDelete(id) {
+      if (this.isClosed) return;
       this.deleteId = id;
       this.deleteBulk = false;
       this.deleteDialog = true;
     },
     confirmBulkDelete() {
+      if (this.isClosed) return;
       this.deleteBulk = true;
       this.deleteDialog = true;
     },
     confirmBulkDeleteMonth(mNum) {
+      if (this.isClosed) return;
       const monthPays = this.paymentsByMonth[mNum] || [];
       const ids = monthPays.filter(p => this.selectedPayments.includes(p.id)).map(p => p.id);
       if (!ids.length) return;
@@ -1154,12 +1525,13 @@ export default {
       this.deleteDialog = true;
     },
     async execDelete() {
+      if (this.isClosed) return;
       this.deleting = true;
       try {
         const ids = (this.deleteBulk ? [...this.selected] : [this.deleteId]).map(Number).filter(Boolean);
         const affectedPayments = this.store.payments.filter(p => ids.includes(Number(p.id)));
         await this.store.deletePayments(ids);
-        this.triggerSummarySnackbar(this.$t('payment_deleted'), '', 'success');
+        this.triggerSummarySnackbar(this.$t('payment_deleted'), `${ids.length} ${this.$t('payments').toLowerCase()}`, 'success');
         this.selectedPayments = this.selectedPayments.filter(id => !ids.includes(Number(id)));
         this.selected = [...this.selectedPayments];
         this.deleteDialog = false;
@@ -1173,43 +1545,62 @@ export default {
             _local: true,
           });
         });
+        const invIds = [...new Set(affectedPayments.map(p => p.supplier_invoice_id).filter(Boolean))];
+        for (const invId of invIds) {
+          const refreshedInv = await this._fetchSingleYearInvoice(invId);
+          if (refreshedInv) {
+            const idx = this.yearInvoices.findIndex(i => Number(i.id) === Number(refreshedInv.id));
+            if (idx !== -1) this.yearInvoices.splice(idx, 1, refreshedInv);
+          }
+        }
       } catch (e) {
         console.error(e);
-        this.triggerSummarySnackbar(this.$t('error'), '', 'error');
+        this.triggerSummarySnackbar(this.$t('error'), this.extractApiError(e), 'error');
       }
       this.deleting = false;
     },
     async doCloseYear() {
       this.closingYear = true;
+      const y = Number(this.currentYear);
       try {
-        await this.store.closeYear(this.currentYear);
-        this.triggerSummarySnackbar(this.$t('year_closed_success', { year: this.currentYear }), '', 'success');
+        await this.store.closeYear(y);
+        this.store.invalidateYearCache(y + 1);
+        this.triggerSummarySnackbar(this.$t('year_closed_success', { year: y }), '', 'success');
         this.closeYearDialog = false;
-        // Reload current year (closing status + data) and preload next year (carry-forward propagation)
-        await this.loadYear();
-        this.store.fetchYearSummary(this.currentYear + 1);
-        this.store.fetchBalance(this.currentYear + 1);
+        mitt.emit('model-changed', {
+          model: 'FiscalYearClosing',
+          action: 'created',
+          record_data: { year: y },
+          _local: true,
+        });
+        await this.loadYear(true);
       } catch (e) {
         console.error(e);
-        const msg = e.response?.data?.message || this.$t('error');
-        this.triggerSummarySnackbar(this.$t('error'), msg, 'error');
+        this.triggerSummarySnackbar(this.$t('error'), this.extractApiError(e), 'error');
       }
       this.closingYear = false;
     },
     async doReopenYear() {
       if (!this.store.currentClosing) return;
       this.reopening = true;
+      const y = Number(this.currentYear);
+      const closingId = this.store.currentClosing.id;
       try {
-        await this.store.reopenYear(this.store.currentClosing.id);
-        this.triggerSummarySnackbar(this.$t('reopen_year') + ' ✓', '', 'success');
+        await this.store.reopenYear(closingId);
+        this.store.invalidateYearCache(y + 1);
+        this.triggerSummarySnackbar(this.$t('year_reopened_success', { year: y }), '', 'success');
         this.reopenDialog = false;
-        // Reload current year (closing status + data) and preload next year (carry-forward propagation)
-        await this.loadYear();
-        this.store.fetchYearSummary(this.currentYear + 1);
-        this.store.fetchBalance(this.currentYear + 1);
+        mitt.emit('model-changed', {
+          model: 'FiscalYearClosing',
+          action: 'deleted',
+          record_id: closingId,
+          record_data: { year: y },
+          _local: true,
+        });
+        await this.loadYear(true);
       } catch (e) {
         console.error(e);
-        this.triggerSummarySnackbar(this.$t('error'), '', 'error');
+        this.triggerSummarySnackbar(this.$t('error'), this.extractApiError(e), 'error');
       }
       this.reopening = false;
     },
@@ -1241,7 +1632,7 @@ export default {
       return found ? found.title : type;
     },
     supplierName(id) {
-      return this.store.suppliers[id] || this.suppliers.find(s => s.id === id)?.name || '-';
+      return this.store.suppliers[id] || this.suppliers.find(s => Number(s.id) === Number(id))?.name || '-';
     },
     exportExcel() {
       const wb = XLSX.utils.book_new();
@@ -1261,9 +1652,10 @@ export default {
         const invBySup = {}, payBySup = {};
 
         (this.invoicesByMonth[m] || []).forEach(inv => {
-          const sId = inv.supplier_id;
-          const sName = inv.supplier?.name || inv._supplierNames || '-';
-          if (sId) { if (!invBySup[sId]) invBySup[sId] = { name: sName, total: 0 }; invBySup[sId].total += fmt(inv.total_price); }
+          const sups = this.getInvoiceSuppliers(inv);
+          const sId = sups[0]?.id || inv.supplier_id;
+          const sName = sups.map(s => s.name).join(', ') || inv._supplierNames || '-';
+          if (sId) { if (!invBySup[sId]) invBySup[sId] = { name: sName, total: 0 }; invBySup[sId].total += this.getEffectiveInvoiceAmount(inv); }
         });
         (this.paymentsByMonth[m] || []).forEach(p => {
           if (!payBySup[p.supplier_id]) payBySup[p.supplier_id] = { name: p._supplierName, total: 0 };
@@ -1278,8 +1670,8 @@ export default {
         for (let pm = 1; pm < m; pm++) {
           const pInv = {}, pPay = {};
           (this.invoicesByMonth[pm] || []).forEach(inv => {
-            const sId = inv.supplier_id;
-            if (sId) { if (!pInv[sId]) pInv[sId] = 0; pInv[sId] += fmt(inv.total_price); }
+            const sId = this.getInvoiceSuppliers(inv)[0]?.id || inv.supplier_id;
+            if (sId) { if (!pInv[sId]) pInv[sId] = 0; pInv[sId] += this.getEffectiveInvoiceAmount(inv); }
           });
           (this.paymentsByMonth[pm] || []).forEach(p => {
             pPay[p.supplier_id] = (pPay[p.supplier_id] || 0) + fmt(p.amount);
@@ -1334,7 +1726,7 @@ export default {
           [t('suppliers')]: inv._supplierNames,
           [t('invoice_tracking_number')]: inv._trackingStr,
           [t('weight')]: fmt(inv.total_weight),
-          [t('price')]: fmt(inv.total_price),
+          [t('price')]: this.getEffectiveInvoiceAmount(inv),
           [t('payment_type')]: '',
           [t('payment_reference')]: '',
           [t('payment_amount')]: '',

@@ -9,8 +9,34 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 import { useClientInvoice } from './ClientInvoice';
+import { useClient } from './Client';
 
 const _wsEventResultCache = new WeakMap();
+const _inFlightPayments = new Map();
+const _inFlightBalance = new Map();
+const _inFlightSummary = new Map();
+let _inFlightClosings = null;
+
+const _seqPayments = new Map();
+const _seqBalance = new Map();
+const _seqSummary = new Map();
+let _seqClosings = 0;
+
+function extractStoreErrorMessage(err) {
+  const data = err?.response?.data;
+  if (data) {
+    if (data.errors && typeof data.errors === 'object') {
+      const firstKey = Object.keys(data.errors)[0];
+      const firstVal = firstKey ? data.errors[firstKey] : null;
+      if (Array.isArray(firstVal) && firstVal[0]) return String(firstVal[0]);
+      if (typeof firstVal === 'string' && firstVal) return firstVal;
+    }
+    if (typeof data.message === 'string' && data.message.trim()) {
+      return data.message.trim();
+    }
+  }
+  return err?.message || 'Error';
+}
 
 export const useClientPayment = defineStore('clientPayment', {
   state: () => ({
@@ -31,9 +57,40 @@ export const useClientPayment = defineStore('clientPayment', {
     activeSummaryYear: null,
     closingsLoaded: false,
     closingsSeq: null,
+    loadError: null,
     _yearCache: {},
   }),
   actions: {
+    _enrichSummaryPartnerMeta(summaryList) {
+      if (!Array.isArray(summaryList)) return [];
+      let partnerMap = null;
+      try {
+        const list = useClient().list || [];
+        if (list.length) {
+          partnerMap = new Map(list.map((c) => [Number(c.id), c]));
+        }
+      } catch (e) { /* ignore */ }
+
+      return summaryList.map((row) => {
+        const cid = Number(row.client_id ?? row.id ?? 0);
+        const partner = partnerMap ? partnerMap.get(cid) : null;
+        const name = row.client_name || row.name || partner?.name || this.clients?.[cid] || '—';
+        if (cid && name && name !== '—' && !this.clients?.[cid]) {
+          this.clients = { ...(this.clients || {}), [cid]: name };
+        }
+        return {
+          ...row,
+          client_id: cid || row.client_id,
+          client_name: name,
+          enable_plafond: row.enable_plafond !== undefined ? Boolean(row.enable_plafond) : Boolean(partner?.enable_plafond),
+          plafond_amount: row.plafond_amount !== undefined
+            ? (row.plafond_amount !== null ? Number(row.plafond_amount) : null)
+            : (partner?.plafond_amount !== null && partner?.plafond_amount !== undefined ? Number(partner.plafond_amount) : null),
+          block_on_plafond: row.block_on_plafond !== undefined ? Boolean(row.block_on_plafond) : Boolean(partner?.block_on_plafond),
+          plafond_mode: row.plafond_mode || partner?.plafond_mode || 'monthly',
+        };
+      });
+    },
     _ensureYearCache(year) {
       if (!this._yearCache[year]) {
         this._yearCache[year] = {};
@@ -81,13 +138,21 @@ export const useClientPayment = defineStore('clientPayment', {
             balance: Math.round((cf + totalInvoices - totalPayments) * 100) / 100,
           });
         } else if (cnt > 0) {
+          let partner = null;
+          try {
+            partner = (useClient().list || []).find((c) => Number(c.id) === cid) || null;
+          } catch (e) { /* ignore */ }
+          const resolvedName = partnerName || partner?.name || this.clients?.[cid] || '—';
+          if (resolvedName !== '—' && !this.clients?.[cid]) {
+            this.clients = { ...(this.clients || {}), [cid]: resolvedName };
+          }
           summaryArr.push({
             client_id: cid,
-            client_name: partnerName || this.clients?.[cid] || '—',
-            enable_plafond: false,
-            plafond_amount: null,
-            block_on_plafond: false,
-            plafond_mode: 'monthly',
+            client_name: resolvedName,
+            enable_plafond: Boolean(partner?.enable_plafond),
+            plafond_amount: partner?.plafond_amount !== null && partner?.plafond_amount !== undefined ? Number(partner.plafond_amount) : null,
+            block_on_plafond: Boolean(partner?.block_on_plafond),
+            plafond_mode: partner?.plafond_mode || 'monthly',
             carry_forward: 0,
             total_invoices: 0,
             total_payments: Math.round(amt * 100) / 100,
@@ -138,33 +203,58 @@ export const useClientPayment = defineStore('clientPayment', {
         return this.payments;
       }
 
+      if (!force && _inFlightPayments.has(targetYear)) {
+        return _inFlightPayments.get(targetYear);
+      }
+
+      const reqSeq = (_seqPayments.get(targetYear) || 0) + 1;
+      _seqPayments.set(targetYear, reqSeq);
       this.loading = true;
-      try {
-        let rows = [];
+
+      const promise = (async () => {
         try {
-          rows = await gqlGetClientPayments(targetYear);
-        } catch (gqlErr) {
-          console.warn('[ClientPaymentStore] GraphQL fetchPayments failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/client_payments', { params: { year: targetYear } });
-          rows = r.data.payments || [];
+          let rows = [];
+          try {
+            rows = await gqlGetClientPayments(targetYear);
+          } catch (gqlErr) {
+            console.warn('[ClientPaymentStore] GraphQL fetchPayments failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/client_payments', { params: { year: targetYear } });
+            rows = r.data.payments || [];
+          }
+          if (_seqPayments.get(targetYear) !== reqSeq) {
+            return this.payments;
+          }
+          this.payments = Array.isArray(rows) ? rows : [];
+          this.activePaymentsYear = targetYear;
+          this._ensureYearCache(targetYear).payments = this.payments;
+          const nextMeta = this._ensureLoadedYearMeta(targetYear);
+          nextMeta.payments = true;
+          nextMeta.paymentsSeq = getWsReconnectSeq();
+        } catch (e) {
+          console.error(e);
+          this.loadError = extractStoreErrorMessage(e);
+        } finally {
+          if (_seqPayments.get(targetYear) === reqSeq) {
+            _inFlightPayments.delete(targetYear);
+            this.loading = false;
+          }
         }
-        this.payments = Array.isArray(rows) ? rows : [];
-        this.activePaymentsYear = targetYear;
-        this._ensureYearCache(targetYear).payments = this.payments;
-        const nextMeta = this._ensureLoadedYearMeta(targetYear);
-        nextMeta.payments = true;
-        nextMeta.paymentsSeq = getWsReconnectSeq();
-      } catch (e) { console.error(e) }
-      this.loading = false;
-      return this.payments;
+        return this.payments;
+      })();
+
+      _inFlightPayments.set(targetYear, promise);
+      return promise;
     },
     async createPayment(data) {
       const r = await axios.post('/api/client_payments', data);
       const payment = r.data.payment;
       if (payment) {
+        if (payment.client_id && payment.client?.name) {
+          this.clients = { ...(this.clients || {}), [payment.client_id]: payment.client.name };
+        }
         const ymd = normalizeYmd(payment.date);
         const payYear = ymd ? Number(ymd.slice(0, 4)) : Number(this.currentYear);
-        if (!this.activePaymentsYear || Number(this.activePaymentsYear) === payYear) {
+        if (this.activePaymentsYear !== null && Number(this.activePaymentsYear) === payYear) {
           if (!this.payments.some((p) => Number(p.id) === Number(payment.id))) {
             this.payments.unshift(payment);
           }
@@ -182,6 +272,9 @@ export const useClientPayment = defineStore('clientPayment', {
       const payment = r.data.payment;
       const numId = Number(id);
       if (payment) {
+        if (payment.client_id && payment.client?.name) {
+          this.clients = { ...(this.clients || {}), [payment.client_id]: payment.client.name };
+        }
         const idx = this.payments.findIndex((p) => Number(p.id) === numId);
         const prev = idx !== -1 ? this.payments[idx] : null;
         const ymd = normalizeYmd(payment.date);
@@ -189,11 +282,18 @@ export const useClientPayment = defineStore('clientPayment', {
         if (prev) {
           this._adjustSummaryAndBalance(this.activePaymentsYear || payYear, prev.client_id, prev.date, -Number(prev.amount || 0), -1);
         }
-        if (!this.activePaymentsYear || Number(this.activePaymentsYear) === payYear) {
+        if (this.activePaymentsYear !== null && Number(this.activePaymentsYear) === payYear) {
           if (idx !== -1) this.payments.splice(idx, 1, payment);
           else this.payments.unshift(payment);
-        } else if (idx !== -1) {
-          this.payments.splice(idx, 1);
+        } else {
+          if (idx !== -1) {
+            this.payments.splice(idx, 1);
+          }
+          if (Array.isArray(this._yearCache[payYear]?.payments)) {
+            const cIdx = this._yearCache[payYear].payments.findIndex((p) => Number(p.id) === numId);
+            if (cIdx !== -1) this._yearCache[payYear].payments.splice(cIdx, 1, payment);
+            else this._yearCache[payYear].payments.unshift(payment);
+          }
         }
         this._adjustSummaryAndBalance(payYear, payment.client_id, payment.date, Number(payment.amount || 0), 1, payment.client?.name);
       }
@@ -227,30 +327,52 @@ export const useClientPayment = defineStore('clientPayment', {
         return this.balance;
       }
 
+      if (!force && _inFlightBalance.has(targetYear)) {
+        return _inFlightBalance.get(targetYear);
+      }
+
+      const reqSeq = (_seqBalance.get(targetYear) || 0) + 1;
+      _seqBalance.set(targetYear, reqSeq);
       this.balanceLoading = true;
-      try {
-        let res;
+
+      const promise = (async () => {
         try {
-          res = await gqlGetClientBalance(targetYear);
-        } catch (gqlErr) {
-          console.warn('[ClientPaymentStore] GraphQL fetchBalance failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/client_payments/balance', { params: { year: targetYear } });
-          res = r.data || {};
+          let res;
+          try {
+            res = await gqlGetClientBalance(targetYear);
+          } catch (gqlErr) {
+            console.warn('[ClientPaymentStore] GraphQL fetchBalance failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/client_payments/balance', { params: { year: targetYear } });
+            res = r.data || {};
+          }
+          if (_seqBalance.get(targetYear) !== reqSeq) {
+            return this.balance;
+          }
+          this.balance = res.balance || [];
+          this.clients = res.clients || {};
+          this.carryForwardTotal = res.carry_forward_total || 0;
+          this.activeBalanceYear = targetYear;
+          const cEntry = this._ensureYearCache(targetYear);
+          cEntry.balance = this.balance;
+          cEntry.clients = this.clients;
+          cEntry.carryForwardTotal = this.carryForwardTotal;
+          const nextMeta = this._ensureLoadedYearMeta(targetYear);
+          nextMeta.balance = true;
+          nextMeta.balanceSeq = getWsReconnectSeq();
+        } catch (e) {
+          console.error(e);
+          this.loadError = extractStoreErrorMessage(e);
+        } finally {
+          if (_seqBalance.get(targetYear) === reqSeq) {
+            _inFlightBalance.delete(targetYear);
+            this.balanceLoading = false;
+          }
         }
-        this.balance = res.balance || [];
-        this.clients = res.clients || {};
-        this.carryForwardTotal = res.carry_forward_total || 0;
-        this.activeBalanceYear = targetYear;
-        const cEntry = this._ensureYearCache(targetYear);
-        cEntry.balance = this.balance;
-        cEntry.clients = this.clients;
-        cEntry.carryForwardTotal = this.carryForwardTotal;
-        const nextMeta = this._ensureLoadedYearMeta(targetYear);
-        nextMeta.balance = true;
-        nextMeta.balanceSeq = getWsReconnectSeq();
-      } catch (e) { console.error(e) }
-      this.balanceLoading = false;
-      return this.balance;
+        return this.balance;
+      })();
+
+      _inFlightBalance.set(targetYear, promise);
+      return promise;
     },
     async fetchYearSummary(year, options = {}) {
       const targetYear = Number(year || this.currentYear || new Date().getFullYear());
@@ -267,47 +389,89 @@ export const useClientPayment = defineStore('clientPayment', {
         return this.yearSummary;
       }
 
+      if (!force && _inFlightSummary.has(targetYear)) {
+        return _inFlightSummary.get(targetYear);
+      }
+
+      const reqSeq = (_seqSummary.get(targetYear) || 0) + 1;
+      _seqSummary.set(targetYear, reqSeq);
       this.summaryLoading = true;
-      try {
-        let res;
+
+      const promise = (async () => {
         try {
-          res = await gqlGetClientYearSummary(targetYear);
-        } catch (gqlErr) {
-          console.warn('[ClientPaymentStore] GraphQL fetchYearSummary failed, falling back to REST:', gqlErr);
-          const r = await axios.get('/api/client_payments/year-summary', { params: { year: targetYear } });
-          res = r.data || {};
+          let res;
+          try {
+            res = await gqlGetClientYearSummary(targetYear);
+          } catch (gqlErr) {
+            console.warn('[ClientPaymentStore] GraphQL fetchYearSummary failed, falling back to REST:', gqlErr);
+            const r = await axios.get('/api/client_payments/year-summary', { params: { year: targetYear } });
+            res = r.data || {};
+          }
+          if (_seqSummary.get(targetYear) !== reqSeq) {
+            return this.yearSummary;
+          }
+          this.yearSummary = this._enrichSummaryPartnerMeta(res.summary || []);
+          this.currentClosing = res.closing || null;
+          this.activeSummaryYear = targetYear;
+          const cEntry = this._ensureYearCache(targetYear);
+          cEntry.yearSummary = this.yearSummary;
+          cEntry.currentClosing = this.currentClosing;
+          const nextMeta = this._ensureLoadedYearMeta(targetYear);
+          nextMeta.summary = true;
+          nextMeta.summarySeq = getWsReconnectSeq();
+        } catch (e) {
+          console.error(e);
+          this.loadError = extractStoreErrorMessage(e);
+        } finally {
+          if (_seqSummary.get(targetYear) === reqSeq) {
+            _inFlightSummary.delete(targetYear);
+            this.summaryLoading = false;
+          }
         }
-        this.yearSummary = res.summary || [];
-        this.currentClosing = res.closing || null;
-        this.activeSummaryYear = targetYear;
-        const cEntry = this._ensureYearCache(targetYear);
-        cEntry.yearSummary = this.yearSummary;
-        cEntry.currentClosing = this.currentClosing;
-        const nextMeta = this._ensureLoadedYearMeta(targetYear);
-        nextMeta.summary = true;
-        nextMeta.summarySeq = getWsReconnectSeq();
-      } catch (e) { console.error(e) }
-      this.summaryLoading = false;
-      return this.yearSummary;
+        return this.yearSummary;
+      })();
+
+      _inFlightSummary.set(targetYear, promise);
+      return promise;
     },
     async fetchClosings(options = {}) {
       const force = typeof options === 'boolean' ? options : Boolean(options?.force);
       if (!force && this.closingsLoaded && !hasMissedWsSince(this.closingsSeq)) {
         return this.closings;
       }
-      try {
-        const r = await axios.get('/api/client_fiscal_year_closings');
-        this.closings = r.data.closings || [];
-        this.closingsLoaded = true;
-        this.closingsSeq = getWsReconnectSeq();
-      } catch (e) { console.error(e) }
-      return this.closings;
+      if (!force && _inFlightClosings) {
+        return _inFlightClosings;
+      }
+
+      const reqSeq = ++_seqClosings;
+      _inFlightClosings = (async () => {
+        try {
+          const r = await axios.get('/api/client_fiscal_year_closings');
+          if (_seqClosings !== reqSeq) {
+            return this.closings;
+          }
+          this.closings = r.data.closings || [];
+          this.closingsLoaded = true;
+          this.closingsSeq = getWsReconnectSeq();
+        } catch (e) {
+          console.error(e);
+          this.loadError = extractStoreErrorMessage(e);
+        } finally {
+          if (_seqClosings === reqSeq) {
+            _inFlightClosings = null;
+          }
+        }
+        return this.closings;
+      })();
+
+      return _inFlightClosings;
     },
     async closeYear(year) {
-      const r = await axios.post('/api/client_fiscal_year_closings', { year });
+      const y = Number(year);
+      const r = await axios.post('/api/client_fiscal_year_closings', { year: y });
       this.closingsLoaded = false;
-      delete this.loadedYears[Number(year)];
-      delete this.loadedYears[Number(year) + 1];
+      this.invalidateYearCache(y);
+      this.invalidateYearCache(y + 1);
       return r.data.closing;
     },
     async reopenYear(id) {
@@ -319,6 +483,7 @@ export const useClientPayment = defineStore('clientPayment', {
     },
     async refreshAll(year, options = {}) {
       const y = Number(year || this.currentYear);
+      this.loadError = null;
       await Promise.all([
         this.fetchPayments(y, options),
         this.fetchBalance(y, options),
@@ -395,7 +560,11 @@ export const useClientPayment = defineStore('clientPayment', {
       const targetId = recordId || Number(recordData.id || 0);
       const existingIdx = targetId ? this.payments.findIndex((p) => Number(p.id) === targetId) : -1;
       const prev = existingIdx !== -1 ? this.payments[existingIdx] : null;
-      const isViewingTargetYear = Number(this.activePaymentsYear || this.currentYear) === payYear;
+      const isViewingTargetYear = this.activePaymentsYear !== null && Number(this.activePaymentsYear) === payYear;
+
+      if (recordData.client_id && recordData.client?.name) {
+        this.clients = { ...(this.clients || {}), [recordData.client_id]: recordData.client.name };
+      }
 
       if (payYear === targetYear) {
         if (prev) {
@@ -444,7 +613,7 @@ export const useClientPayment = defineStore('clientPayment', {
           record_id: targetId,
           record_data: recordData,
         });
-        if (cRes.changed) {
+        if (cRes.changed || cPrev) {
           this._adjustSummaryAndBalance(
             payYear,
             recordData.client_id,
@@ -544,6 +713,134 @@ export const useClientPayment = defineStore('clientPayment', {
       } catch (e) { /* ignore */ }
 
       return patchedCount;
+    },
+
+    invalidateYearCache(year = null) {
+      if (year) {
+        const y = Number(year);
+        if (this.loadedYears[y]) {
+          this.loadedYears[y].balance = false;
+          this.loadedYears[y].summary = false;
+        }
+        if (this._yearCache[y]) {
+          delete this._yearCache[y].balance;
+          delete this._yearCache[y].yearSummary;
+        }
+      } else {
+        this.loadedYears = {};
+        this._yearCache = {};
+      }
+    },
+
+    handleRapportANouveauWs(d) {
+      const { action, recordData, isBulk } = extractWsPayload(d);
+      if (recordData?.partner_type && recordData.partner_type !== 'client') {
+        return { irrelevant: true };
+      }
+
+      const yr = Number(recordData?.year || this.activeSummaryYear || this.currentYear || new Date().getFullYear());
+
+      if (isBulk || action === 'deleted' || !recordData?.partner_id || recordData.effective_amount === undefined) {
+        this.invalidateYearCache(recordData?.year ? yr : null);
+        return {
+          needsFullRefresh: Number(this.activeSummaryYear) === yr || Number(this.activeBalanceYear) === yr || (isBulk && !recordData?.year),
+          year: yr,
+        };
+      }
+
+      const cid = Number(recordData.partner_id);
+      const effAmt = Math.round(Number(recordData.effective_amount || 0) * 100) / 100;
+      const mode = recordData.mode || 'automatic';
+      const label = recordData.label || (mode === 'manual' ? 'Manuel' : 'Automatique');
+      const color = recordData.color || (mode === 'manual' ? '#7B1FA2' : '#2E7D32');
+
+      const patchSummaryArr = (arr) => {
+        if (!Array.isArray(arr)) return false;
+        const sIdx = arr.findIndex((r) => Number(r.client_id) === cid);
+        if (sIdx !== -1) {
+          const row = arr[sIdx];
+          const totalInv = Number(row.total_invoices || 0);
+          const totalPay = Number(row.total_payments || 0);
+          arr.splice(sIdx, 1, {
+            ...row,
+            carry_forward: effAmt,
+            rapport_mode: mode,
+            rapport_label: label,
+            rapport_color: color,
+            rapport_configured: true,
+            balance: Math.round((effAmt + totalInv - totalPay) * 100) / 100,
+          });
+          return true;
+        }
+        return false;
+      };
+
+      const patchBalanceArr = (arr) => {
+        if (!Array.isArray(arr)) return false;
+        const bIdx = arr.findIndex((r) => Number(r.client_id) === cid);
+        if (bIdx !== -1) {
+          const bRow = arr[bIdx];
+          const months = { ...(bRow.months || {}) };
+          let running = effAmt;
+          for (let m = 1; m <= 12; m++) {
+            const cell = { ...(months[m] || { invoices: 0, payments: 0, balance: 0 }) };
+            running += Number(cell.invoices || 0) - Number(cell.payments || 0);
+            cell.balance = Math.round(running * 100) / 100;
+            months[m] = cell;
+          }
+          arr.splice(bIdx, 1, {
+            ...bRow,
+            carry_forward: effAmt,
+            rapport_mode: mode,
+            rapport_label: label,
+            rapport_color: color,
+            rapport_configured: true,
+            months,
+          });
+          return true;
+        }
+        return false;
+      };
+
+      let foundSummary = false;
+      let foundBalance = false;
+      if (Number(this.activeSummaryYear) === yr) {
+        foundSummary = patchSummaryArr(this.yearSummary);
+      } else if (this._yearCache[yr]?.yearSummary) {
+        foundSummary = patchSummaryArr(this._yearCache[yr].yearSummary);
+        if (!foundSummary) delete this._yearCache[yr].yearSummary;
+      }
+
+      if (Number(this.activeBalanceYear) === yr) {
+        foundBalance = patchBalanceArr(this.balance);
+        if (foundBalance) {
+          this.carryForwardTotal = Math.round(
+            this.balance.reduce((s, r) => s + Number(r.carry_forward || 0), 0) * 100
+          ) / 100;
+        }
+      } else if (this._yearCache[yr]?.balance) {
+        foundBalance = patchBalanceArr(this._yearCache[yr].balance);
+        if (foundBalance) {
+          this._yearCache[yr].carryForwardTotal = Math.round(
+            this._yearCache[yr].balance.reduce((s, r) => s + Number(r.carry_forward || 0), 0) * 100
+          ) / 100;
+        } else {
+          delete this._yearCache[yr].balance;
+        }
+      }
+
+      if (!foundSummary || !foundBalance) {
+        if (this.loadedYears[yr]) {
+          if (!foundSummary) this.loadedYears[yr].summary = false;
+          if (!foundBalance) this.loadedYears[yr].balance = false;
+        }
+      }
+
+      return {
+        needsFullRefresh: (Number(this.activeSummaryYear) === yr && !foundSummary)
+          || (Number(this.activeBalanceYear) === yr && !foundBalance),
+        year: yr,
+      };
     },
   },
 });

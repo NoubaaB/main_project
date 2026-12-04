@@ -140,6 +140,9 @@ class Role extends Model
             'client_invoices.delete',
             'client_invoices.settlement',
 
+            // Accounting
+            'accounting.chef',
+
             // Order Transfers
             'order_transfers.view',
             'order_transfers.create',
@@ -250,6 +253,9 @@ class Role extends Model
                 'client_invoices.edit',
                 'client_invoices.delete',
                 'client_invoices.settlement',
+            ],
+            'accounting' => [
+                'accounting.chef',
             ],
             'order_transfers' => [
                 'order_transfers.view',

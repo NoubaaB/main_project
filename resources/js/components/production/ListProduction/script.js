@@ -692,6 +692,7 @@ export default {
       }
     },
     _mergeProductionFields(mapped, prev) {
+      if (mapped && mapped._cachedGroupDetails) delete mapped._cachedGroupDetails;
       if (!prev) return;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
       if (mapped.quality_control === undefined && prev.quality_control !== undefined) {
@@ -735,7 +736,7 @@ export default {
         equilibrium: sortedKeys.map(x => ({ x, y: Math.round(buckets.get(x).equilibrium * 100) / 100 })),
       };
     },
-    async _fetchAndPatchSingleProduction(id, action, isLocal = false) {
+    async _fetchAndPatchSingleProduction(id, action, isLocal = false, suppressNotify = false) {
       try {
         const res = await fetchSingleRecordCoalesced(`/api/productions/${id}`);
         const raw = res?.production || res?.data?.production || res;
@@ -748,7 +749,7 @@ export default {
         if (patchRes.changed) {
           this._syncWorkerAfterPatch();
           this._recomputeAnalyticsFromProductions();
-          if (!isLocal) this._notifyWsSync(action, id);
+          if (!isLocal && !suppressNotify) this._notifyWsSync(action, id);
         }
       } catch (e) { console.error('[ListProduction] single production fetch failed:', e); }
     },
@@ -756,6 +757,8 @@ export default {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
       if (model === 'Production') {
+        if (recordData?.is_bulk_summary || Number(recordId || 0) === 0) return;
+        const isBulkPart = Boolean(recordData?._is_bulk_part || d._is_bulk_part);
         const res = patchDateScopedList(this.productions, d, {
           dateRange: this.dateRange,
           mapFn: r => this.mapProduction(r),
@@ -767,13 +770,13 @@ export default {
           return;
         }
         if (res.needsSingleFetchId) {
-          this._fetchAndPatchSingleProduction(res.needsSingleFetchId, action, isLocal);
+          this._fetchAndPatchSingleProduction(res.needsSingleFetchId, action, isLocal, isBulkPart);
           return;
         }
         if (res.changed) {
           this._syncWorkerAfterPatch();
           this._recomputeAnalyticsFromProductions();
-          if (!isLocal) this._notifyWsSync(action, recordId);
+          if (!isLocal && !isBulkPart) this._notifyWsSync(action, recordId);
         }
       } else if (model === 'SupplierInvoice') {
         const patched = patchLinkedInvoiceRefs(this.productions, d, {
@@ -1039,6 +1042,7 @@ export default {
     },
     onBulkUpdated(payload) {
       const updated = payload?.records || [];
+      const isMulti = updated.length > 1;
       let changed = false;
       for (const rec of updated) {
         const res = patchDateScopedList(this.productions, {
@@ -1056,7 +1060,16 @@ export default {
           model: 'Production',
           action: 'updated',
           record_id: Number(rec.id),
-          record_data: rec,
+          record_data: isMulti ? { ...rec, _is_bulk_part: true } : rec,
+          _local: true,
+        });
+      }
+      if (payload?.warehouse_touched) {
+        mitt.emit('model-changed', {
+          model: 'WarehouseBalance',
+          action: 'updated',
+          record_id: 0,
+          record_data: { warehouse_touched: true, is_bulk_summary: true },
           _local: true,
         });
       }
@@ -1066,10 +1079,18 @@ export default {
       }
       this.selected = [];
       const count = payload?.updated_count ?? updated.length;
+      const detailUpd = Number(payload?.detail_updated_count || 0);
+      const detailAdd = Number(payload?.detail_added_count || 0);
+      const skipped = (payload?.skipped_invoiced_ids || []).length;
+      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('productions') })];
+      if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
+      if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
+      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
+      if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
       if (typeof this.triggerSummarySnackbar === 'function') {
-        this.triggerSummarySnackbar(this.$t('bulk_edit'), `${count} ${this.$t('records')}`, 'success');
+        this.triggerSummarySnackbar(this.$t('bulk_edit'), detailParts.join(' • '), 'success');
       } else {
-        this.main.add_snackbar({ show: true, message: `${this.$t('bulk_edit')}: ${count} ${this.$t('records')}`, color: 'success' });
+        this.main.add_snackbar({ show: true, message: detailParts.join(' • '), color: 'success' });
       }
     },
     getInvoiceYear() {

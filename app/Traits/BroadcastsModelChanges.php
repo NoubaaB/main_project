@@ -51,7 +51,7 @@ trait BroadcastsModelChanges
      * @param array  $recordData The record's current data (empty on delete)
      * @param array  $oldData    Previous data (for audit trail on updates)
      */
-    protected function broadcastChange(string $model, string $action, int $recordId, array $recordData = [], array $oldData = []): void
+    protected function broadcastChange(string $model, string $action, int $recordId, array $recordData = [], array $oldData = [], array $extraChannels = []): void
     {
         \App\Services\WarehouseCacheService::bumpIfRelevant($model);
 
@@ -69,19 +69,13 @@ trait BroadcastsModelChanges
 
             // Broadcast via WebSocket
             broadcast(new ModelChanged(
-                $model, $action, $recordId, $userName, $wireData, $userId, $permissionKey
+                $model, $action, $recordId, $userName, $wireData, $userId, $permissionKey, $extraChannels
             ))->toOthers();
 
-            // Invalidate master data cache on any model change (both default & file stores)
-            \Illuminate\Support\Facades\Cache::forget('auth_bootstrap_data');
-            try {
-                \Illuminate\Support\Facades\Cache::store('file')->forget('auth_bootstrap_data');
-            } catch (\Throwable $ce) {
-                // Ignore if file cache store is unavailable
-            }
+            $this->invalidateBootstrapCache();
 
-            // Persist notifications for all eligible users (only for tracked modules)
-            if ($permissionKey) {
+            // Persist notifications for all eligible users (skip for individual items inside a >1 bulk batch)
+            if ($permissionKey && empty($recordData['_is_bulk_part'])) {
                 $this->createNotifications($model, $action, $recordId, $recordData, $userName, $userId, $permissionKey);
             }
 
@@ -92,6 +86,110 @@ trait BroadcastsModelChanges
         } catch (\Throwable $e) {
             // Silently fail if broadcasting is not configured
             \Log::warning('[BroadcastsModelChanges] Failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Broadcast ONE consolidated summary notification, WebPush batch, and ModelChanged event
+     * across subscribed module, warehouse, and user private channels for a bulk operation.
+     */
+    protected function broadcastBulkSummary(
+        string $model,
+        string $action,
+        array $summaryData,
+        bool $warehouseTouched = false
+    ): void {
+        \App\Services\WarehouseCacheService::bumpIfRelevant($model);
+        if ($warehouseTouched) {
+            \App\Services\WarehouseCacheService::bumpIfRelevant('WarehouseBalance');
+        }
+
+        try {
+            $user = Auth::user();
+            $actorName = $user?->name ?? 'System';
+            $actorId = $user?->id;
+
+            $permissionMap = Notification::permissionMap();
+            $permissionKey = $permissionMap[$model] ?? '';
+
+            $summaryPayload = array_merge($summaryData, [
+                'is_bulk_summary' => true,
+                'warehouse_touched' => $warehouseTouched,
+            ]);
+
+            $this->invalidateBootstrapCache();
+
+            $query = User::where('is_active', true);
+            if ($actorId) {
+                $query->where('id', '!=', $actorId);
+            }
+            $users = $query->with('role')->get();
+
+            $notifications = [];
+            $eligibleUserIds = [];
+            $extraChannels = $warehouseTouched ? ['warehouses'] : [];
+            $now = now();
+
+            foreach ($users as $recipient) {
+                $hasModulePerm = !$permissionKey || $recipient->hasPermission($permissionKey);
+                $hasWarehousePerm = $warehouseTouched && $recipient->hasPermission('warehouses.view');
+                if (!$hasModulePerm && !$hasWarehousePerm) {
+                    continue;
+                }
+
+                $eligibleUserIds[] = (int) $recipient->id;
+                $extraChannels[] = 'App.Models.User.' . (int) $recipient->id;
+
+                $notifications[] = [
+                    'user_id'        => $recipient->id,
+                    'type'           => $model,
+                    'action'         => $action,
+                    'record_id'      => 0,
+                    'data'           => json_encode($summaryPayload),
+                    'actor_name'     => $actorName,
+                    'actor_id'       => $actorId,
+                    'permission_key' => $hasModulePerm ? $permissionKey : 'warehouses.view',
+                    'read_at'        => null,
+                    'created_at'     => $now,
+                    'updated_at'     => $now,
+                ];
+            }
+
+            if (!empty($notifications)) {
+                Notification::insert($notifications);
+
+                try {
+                    $webPush = app(\App\Services\WebPushService::class);
+                    $pushPayload = $webPush->buildModelPayload($model, $action, 0, $actorName, $summaryPayload);
+                    $webPush->sendToUsers($eligibleUserIds, $pushPayload);
+                } catch (\Throwable $pe) {
+                    \Log::warning('[BroadcastsModelChanges] Failed to dispatch bulk summary web push: ' . $pe->getMessage());
+                }
+            }
+
+            $wireSummary = static::compactBroadcastPayload($model, $summaryPayload);
+            broadcast(new ModelChanged(
+                $model,
+                $action,
+                0,
+                $actorName,
+                $wireSummary,
+                $actorId,
+                $permissionKey,
+                array_values(array_unique($extraChannels))
+            ))->toOthers();
+        } catch (\Throwable $e) {
+            \Log::warning('[BroadcastsModelChanges] broadcastBulkSummary failed: ' . $e->getMessage());
+        }
+    }
+
+    private function invalidateBootstrapCache(): void
+    {
+        \Illuminate\Support\Facades\Cache::forget('auth_bootstrap_data');
+        try {
+            \Illuminate\Support\Facades\Cache::store('file')->forget('auth_bootstrap_data');
+        } catch (\Throwable $ce) {
+            // Ignore if file cache store is unavailable
         }
     }
 
@@ -312,7 +410,8 @@ trait BroadcastsModelChanges
     private function computeChangedFields(array $old, array $new): array
     {
         // Fields to ignore in audit diff
-        $ignore = ['updated_at', 'created_at', 'deleted_at', 'detail_charges', 'detail_shippings',
+        $ignore = ['updated_at', 'created_at', 'deleted_at', '_is_bulk_part', '_ws_details_omitted',
+                    'detail_charges', 'detail_shippings',
                     'detail_productions', 'detail_inventories', 'detail_warehouse_transfers',
                     'charge_category', 'shipping_category', 'production_category', 'supplier',
                     'trucks', 'fishery', 'ship', 'origin', 'production', 'supplier_invoice',
@@ -339,7 +438,8 @@ trait BroadcastsModelChanges
      */
     private function filterAuditFields(array $data): array
     {
-        $ignore = ['detail_charges', 'detail_shippings', 'detail_productions',
+        $ignore = ['_is_bulk_part', '_ws_details_omitted',
+                    'detail_charges', 'detail_shippings', 'detail_productions',
                     'detail_inventories', 'detail_warehouse_transfers',
                     'charge_category', 'shipping_category', 'production_category',
                     'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production',

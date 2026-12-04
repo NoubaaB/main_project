@@ -24,7 +24,10 @@ export default {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
     return {
+      activeTab: 'invoices',
+      hasMountedRapportANouveau: false,
       _isActive: true,
+      _skipInitialActivated: false,
       _hasLoaded: false,
       _lastWsSeq: 0,
       invoices: [],
@@ -61,6 +64,12 @@ export default {
     moduleColor() { return '#00838F'; },
     datePickerColor() { return 'cyan'; },
     datePresetOptions() { return getDatePresetOptions(this.$t); },
+    tabItems() {
+      return [
+        { value: 'invoices', label: this.$t('client_invoices'), icon: 'mdi-file-document-multiple-outline' },
+        { value: 'rapport_a_nouveau', label: this.$t('rapport_a_nouveau'), icon: 'mdi-book-open-page-variant-outline' },
+      ];
+    },
     overdueCount() {
       return this.colFilteredItems.filter(i => i._settlement_status === 'overdue').length;
     },
@@ -252,14 +261,29 @@ export default {
       };
     },
   },
+  watch: {
+    '$route.query': {
+      deep: true,
+      handler() {
+        this.syncRouteState();
+      },
+    },
+  },
   mounted() {
     this._isActive = true;
+    this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
+    this.syncRouteState();
     this.fetchInvoices(true);
     mitt.on('model-changed', this.onMC);
   },
   activated() {
     this._isActive = true;
+    this.syncRouteState();
+    if (this._skipInitialActivated) {
+      this._skipInitialActivated = false;
+      return;
+    }
     if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
       this.fetchInvoices(true);
     }
@@ -272,14 +296,46 @@ export default {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
   },
   methods: {
+    syncRouteState() {
+      if (this.$route.query.tab === 'rapport_a_nouveau') {
+        this.activeTab = 'rapport_a_nouveau';
+        this.hasMountedRapportANouveau = true;
+      } else {
+        this.activeTab = 'invoices';
+      }
+    },
+    onMainTabChange(val) {
+      this.activeTab = val;
+      if (val === 'rapport_a_nouveau') {
+        this.hasMountedRapportANouveau = true;
+      }
+      const nextQuery = { ...this.$route.query };
+      if (val === 'rapport_a_nouveau') {
+        nextQuery.tab = 'rapport_a_nouveau';
+      } else {
+        delete nextQuery.tab;
+        delete nextQuery.year;
+      }
+      this.$router.replace({ name: 'list_client_invoice', query: nextQuery }).catch(() => {});
+    },
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     triggerSummarySnackbar(isError, title, detail = '') {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = { show: true, isError: Boolean(isError), title, detail };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.5);
         if (this.snackbarProgress <= 0) {
           clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
           this.summarySnackbar.show = false;
         }
       }, 90);

@@ -1,7 +1,78 @@
 import { defineStore } from 'pinia';
 import { initSocket, disconnectSocket } from '@/echo.js';
 import mitt from '@/plugins/mitt.js';
+import i18n from '@/plugins/i18n';
+import { isChefAccountingUser } from '@/utils/chefAccounting.js';
 import { extractWsPayload, normalizeYmd, patchUnscopedList } from '@/utils/wsTablePatch.js';
+
+const MODULE_PRIVATE_CHANNELS = [
+    { channel: 'charges', permission: 'charges.view' },
+    { channel: 'productions', permission: 'production.view' },
+    { channel: 'shippings', permission: 'shippings.view' },
+    { channel: 'warehouses', permission: 'warehouses.view' },
+];
+
+const WS_DEDUP_TTL_MS = 10000;
+const _recentWsEvents = new Map();
+
+function buildWsDedupKey(data) {
+    const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
+    const updatedIds = Array.isArray(rd.updated_ids) ? rd.updated_ids.join(',') : '';
+    const bulkKind = (rd.is_bulk_summary || data.is_bulk_summary)
+        ? 'bulk-summary'
+        : ((rd._is_bulk_part || data._is_bulk_part) ? 'bulk-part' : 'single');
+    const changedFields = Array.isArray(rd.changed_fields) ? rd.changed_fields.join(',') : '';
+    return [
+        data.model || '',
+        data.action || '',
+        data.record_id ?? '',
+        data.actor_id ?? '',
+        data.timestamp || '',
+        bulkKind,
+        updatedIds,
+        changedFields,
+    ].join('|');
+}
+
+function isDuplicateWsEvent(data) {
+    if (!data || data._local) return false;
+    const now = Date.now();
+    const ttl = data.timestamp ? WS_DEDUP_TTL_MS : 1500;
+    const key = buildWsDedupKey(data);
+    const prev = _recentWsEvents.get(key);
+    if (prev && (now - prev) < ttl) {
+        return true;
+    }
+    _recentWsEvents.set(key, now);
+    if (_recentWsEvents.size > 250) {
+        for (const [k, ts] of _recentWsEvents.entries()) {
+            if ((now - ts) >= WS_DEDUP_TTL_MS) {
+                _recentWsEvents.delete(k);
+            }
+        }
+    }
+    return false;
+}
+
+function formatBulkSummarySnackbar(data) {
+    const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
+    const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
+    const actor = data.user_name || t('system');
+    const moduleKeyMap = {
+        Charge: 'charges',
+        Production: 'productions',
+        Shipping: 'shippings',
+    };
+    const moduleLabel = t(moduleKeyMap[data.model] || String(data.model || 'record').toLowerCase());
+    const updatedCount = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
+    const detailUpdated = Number(rd.detail_updated_count ?? 0);
+    const detailAdded = Number(rd.detail_added_count ?? 0);
+    const parts = [t('bulk_ws_summary_records', { count: updatedCount, module: moduleLabel })];
+    if (detailUpdated > 0) parts.push(t('bulk_ws_summary_details_updated', { count: detailUpdated }));
+    if (detailAdded > 0) parts.push(t('bulk_ws_summary_details_added', { count: detailAdded }));
+    if (rd.warehouse_touched) parts.push(t('bulk_warehouse_synced'));
+    return `${actor}: ${parts.join(' • ')}`;
+}
 
 // Import all stores that can be updated via WebSocket
 import { useAuth } from '@/stores/Auth';
@@ -56,6 +127,7 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
         },
         _presenceChannel: null,
         _modelChannel: null,
+        _privateChannels: {},
         _connected: false,
     }),
     getters: {
@@ -107,7 +179,62 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     this.handleModelChange(data);
                 });
 
+            this._subscribeAuthorizedChannels();
             this._connected = true;
+        },
+
+        _subscribeAuthorizedChannels() {
+            if (!window.Echo) return;
+            const auth = useAuth();
+            const targets = [];
+
+            if (auth.user?.id) {
+                targets.push(`App.Models.User.${auth.user.id}`);
+            }
+            for (const entry of MODULE_PRIVATE_CHANNELS) {
+                if (typeof auth.hasPermission === 'function' && auth.hasPermission(entry.permission)) {
+                    targets.push(entry.channel);
+                }
+            }
+            if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('client_invoices.view')) {
+                targets.push('accounting');
+            }
+            if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('supplier_invoices.settlement')) {
+                targets.push('supplier-invoices');
+            }
+            if (isChefAccountingUser(auth) || auth.hasPermission?.('client_invoices.view') || auth.hasPermission?.('client_invoices.settlement')) {
+                targets.push('client-invoices');
+            }
+
+            for (const channelName of targets) {
+                if (this._privateChannels[channelName]) continue;
+                try {
+                    const ch = window.Echo.private(channelName)
+                        .listen('.model.changed', (data) => {
+                            this.handleModelChange(data);
+                        });
+                    if (typeof ch.error === 'function') {
+                        ch.error((err) => {
+                            console.warn(`[WebSocket] Private channel "${channelName}" error:`, err);
+                        });
+                    }
+                    this._privateChannels[channelName] = ch;
+                } catch (e) {
+                    console.warn(`[WebSocket] Failed to subscribe private channel "${channelName}":`, e);
+                }
+            }
+        },
+
+        _leaveAuthorizedChannels() {
+            if (!window.Echo || !this._privateChannels) return;
+            for (const channelName of Object.keys(this._privateChannels)) {
+                try {
+                    window.Echo.leave(channelName);
+                } catch (e) {
+                    console.warn(`[WebSocket] Failed to leave private channel "${channelName}":`, e);
+                }
+            }
+            this._privateChannels = {};
         },
 
         disconnect() {
@@ -120,49 +247,105 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     window.Echo.leave('model-changes');
                     this._modelChannel = null;
                 }
+                this._leaveAuthorizedChannels();
             }
             disconnectSocket();
+            _recentWsEvents.clear();
             this.users = [];
             this._connected = false;
         },
 
         /**
          * Handle incoming model change events.
-         * 1) Show snackbar notification
-         * 2) Update the matching Pinia store list reactively
-         * 3) Emit mitt bus event so DataTable pages (Charge, Sell) re-fetch
+         * 1) Deduplicate frames received across public & private subscribed channels
+         * 2) Show consolidated snackbar / notification / WebPush (suppressing _is_bulk_part noise)
+         * 3) Update the matching Pinia store list reactively
+         * 4) Emit mitt bus event so DataTable pages patch surgically
          */
         handleModelChange(data) {
             if (!data) return;
+            if (isDuplicateWsEvent(data)) return;
+
             const auth = useAuth();
             const isLocal = Boolean(data._local);
             const isOwnAction = isLocal || Boolean(data.actor_id && auth.user && Number(data.actor_id) === Number(auth.user.id));
+            const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
+            const isBulkPart = Boolean(rd._is_bulk_part || data._is_bulk_part);
+            const isBulkSummary = Boolean(
+                rd.is_bulk_summary ||
+                data.is_bulk_summary ||
+                ((data.model === 'Charge' || data.model === 'Production' || data.model === 'Shipping') && Number(data.record_id || 0) === 0 && data.action === 'updated')
+            );
+            const hasPerm = data.model === 'RapportANouveau'
+                ? (isChefAccountingUser(auth, data) && data.action !== 'deleted')
+                : (!data.permission_key || (typeof auth.hasPermission === 'function' && auth.hasPermission(data.permission_key)));
 
-            // Only show snackbar + notification to OTHER users, never for local optimistic emits or the actor
-            if (!isOwnAction) {
-                const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
-                const actionLabel = actionLabels[data.action] || data.action;
-                this.showSnackbar(`${data.user_name} ${actionLabel} a ${data.model} record`, 'info');
+            // Only show snackbar + notification to OTHER users, never for local optimistic emits or the actor.
+            // Individual bulk part broadcasts (_is_bulk_part) update caches silently while is_bulk_summary fires ONE alert.
+            if (!isOwnAction && !isBulkPart) {
+                const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
+                let shouldAlertUser = true;
 
-                // Push to NotificationCenter for real-time notifications
-                try {
-                    const notifCenter = useNotificationCenter();
-                    notifCenter.handleRealtimeNotification(data);
-                } catch (e) {
-                    console.warn('[WebSocket] Failed to push notification:', e);
+                if (data.model === 'RapportANouveau') {
+                    shouldAlertUser = hasPerm;
+                    if (shouldAlertUser) {
+                        const modeLabel = rd.label || (rd.mode === 'manual' ? 'Manuel' : 'Automatique');
+                        if (isBulkSummary) {
+                            this.showSnackbar(
+                                t('rapport_a_nouveau_chef_recalc_alert', {
+                                    actor: data.user_name || t('system'),
+                                    count: Number(rd.updated_count || 0),
+                                    year: rd.year || '',
+                                }),
+                                'info'
+                            );
+                        } else {
+                            this.showSnackbar(
+                                t('rapport_a_nouveau_chef_ws_alert', {
+                                    actor: data.user_name || t('system'),
+                                    label: modeLabel,
+                                    partner: rd.partner_name || '',
+                                    year: rd.year || '',
+                                }),
+                                'info'
+                            );
+                        }
+                    }
+                } else if (isBulkSummary) {
+                    if (hasPerm) {
+                        this.showSnackbar(formatBulkSummarySnackbar(data), 'info');
+                    } else {
+                        shouldAlertUser = false;
+                    }
+                } else {
+                    const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
+                    const actionLabel = actionLabels[data.action] || data.action;
+                    this.showSnackbar(`${data.user_name} ${actionLabel} a ${data.model} record`, 'info');
                 }
 
-                // Trigger Web Push Notification / Desktop Notification
-                try {
-                    const webPush = useWebPush();
-                    webPush.notifyModelChange(data);
-                } catch (e) {
-                    console.warn('[WebPush] Failed to trigger desktop notification:', e);
+                if (shouldAlertUser) {
+                    // Push to NotificationCenter for real-time notifications
+                    try {
+                        const notifCenter = useNotificationCenter();
+                        notifCenter.handleRealtimeNotification(data);
+                    } catch (e) {
+                        console.warn('[WebSocket] Failed to push notification:', e);
+                    }
+
+                    // Trigger Web Push Notification / Desktop Notification
+                    try {
+                        const webPush = useWebPush();
+                        webPush.notifyModelChange(data);
+                    } catch (e) {
+                        console.warn('[WebPush] Failed to trigger desktop notification:', e);
+                    }
                 }
             }
 
-            // Always update local store list for ALL users (keeps data in sync)
-            this.updateLocalStore(data);
+            // Always update local store list for single-record events (skip aggregate bulk summary row id=0)
+            if (!isBulkSummary) {
+                this.updateLocalStore(data);
+            }
 
             // RecordIssue real-time handling (notify User B / notify User A / update counts)
             if (data.model === 'RecordIssue') {
@@ -198,8 +381,21 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 }
             }
 
-            // Emit event for DataTable-based pages (Charge, Sell, etc.) to patch surgically
+            // Emit event for DataTable-based pages (Charge, Production, Shipping, Warehouses, etc.) to patch surgically
             mitt.emit('model-changed', data);
+
+            // If a bulk summary touched warehouses, notify Warehouse listeners once if not already WarehouseBalance
+            if (isBulkSummary && rd.warehouse_touched && data.model !== 'WarehouseBalance') {
+                mitt.emit('model-changed', {
+                    model: 'WarehouseBalance',
+                    action: 'updated',
+                    record_id: 0,
+                    record_data: { warehouse_touched: true, is_bulk_summary: true },
+                    actor_id: data.actor_id,
+                    user_name: data.user_name,
+                    timestamp: data.timestamp,
+                });
+            }
         },
 
         _syncWorkforceAbsenceRow(workforceRecord, action = 'updated') {
@@ -361,6 +557,27 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     }
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update ClientPayment:', e);
+                }
+                return;
+            }
+
+            if (model === 'RapportANouveau') {
+                const pType = recordData?.partner_type;
+                try {
+                    if (!pType || pType === 'supplier') {
+                        const spStore = useSupplierPayment();
+                        if (typeof spStore.handleRapportANouveauWs === 'function') {
+                            spStore.handleRapportANouveauWs(data);
+                        }
+                    }
+                    if (!pType || pType === 'client') {
+                        const cpStore = useClientPayment();
+                        if (typeof cpStore.handleRapportANouveauWs === 'function') {
+                            cpStore.handleRapportANouveauWs(data);
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to sync RapportANouveau settlement store:', e);
                 }
                 return;
             }

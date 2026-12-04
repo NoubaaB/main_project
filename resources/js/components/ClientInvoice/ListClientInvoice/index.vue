@@ -9,7 +9,7 @@
       </div>
     </div>
     <!-- Live KPI Badges -->
-    <div class="d-flex align-center ga-2 flex-wrap">
+    <div v-if="activeTab === 'invoices'" class="d-flex align-center ga-2 flex-wrap">
       <div class="lc-hero-kpi">
         <v-icon size="14" color="white" class="mr-1">mdi-counter</v-icon>
         <span class="lc-kpi-val">{{ colFilteredItems.length }}</span>
@@ -46,14 +46,38 @@
         <span class="lc-kpi-lbl">{{ $t('due_today') }}</span>
       </div>
     </div>
-    <div class="lc-hero-actions">
+    <div v-if="activeTab === 'invoices'" class="lc-hero-actions">
       <v-btn variant="tonal" color="white" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInvoices(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
       <v-btn v-if="selected.length" variant="tonal" color="white" rounded size="small" prepend-icon="mdi-eye" @click="viewSelected">{{ $t('view_invoices') }} ({{ selected.length }})</v-btn>
       <v-btn v-if="selected.length && auth.hasPermission('client_invoices.delete')" variant="tonal" color="error" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete_selected') }} ({{ selected.length }})</v-btn>
     </div>
   </div></div>
 
-  <v-card-text class="pa-4">
+  <!-- Top Segmented Pill Toggle: Client Invoices vs Le Rapport à Nouveau -->
+  <div class="d-flex align-center justify-space-between flex-wrap ga-2 px-4 pt-3">
+    <SegmentedPillToggle
+      :model-value="activeTab"
+      :items="tabItems"
+      color="#00838F"
+      size="small"
+      @update:model-value="onMainTabChange"
+    />
+    <v-chip v-if="activeTab === 'invoices' && totalRemainingAmount > 0" size="small" color="#00838F" variant="tonal" class="font-weight-bold fnm-currency-num">
+      <v-icon start size="14">mdi-cash-clock</v-icon>
+      {{ $t('remaining_amount') }}: {{ main.formatDisplayNumber(totalRemainingAmount) }} {{ main.currency }}
+    </v-chip>
+  </div>
+
+  <v-card-text v-if="hasMountedRapportANouveau" v-show="activeTab === 'rapport_a_nouveau'" class="pa-4">
+    <RapportANouveauPanel
+      partner-type="client"
+      module-color="#00838F"
+      :suppress-local-snackbar="true"
+      @notify-summary="e => triggerSummarySnackbar(e.isError, e.title, e.detail)"
+    />
+  </v-card-text>
+
+  <v-card-text v-show="activeTab === 'invoices'" class="pa-4">
     <!-- Analytics Row: Calendar | Chart | Statistics -->
     <v-row dense class="mb-3">
       <!-- Calendar (left) -->
@@ -201,7 +225,7 @@
             clearable
             color="#00838F"
             prepend-inner-icon="mdi-magnify"
-            :placeholder="$t('search_records_placeholder') || 'Search client invoices...'"
+            :placeholder="$t('search_client_invoices_placeholder')"
             style="min-width: 200px; max-width: 280px;"
           ></v-text-field>
 
@@ -779,7 +803,7 @@
     elevation="12"
     min-width="320"
     max-width="420"
-    @update:model-value="val => { if (!val && snackbarTimer) clearInterval(snackbarTimer); }"
+    @update:model-value="onSnackbarModelUpdate"
   >
     <v-progress-linear :model-value="snackbarProgress" color="#00838F" height="3" class="mb-2" rounded />
     <div class="d-flex align-center mb-1">
@@ -804,6 +828,7 @@ import script from './script.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
+import RapportANouveauPanel from '@/components/shared/RapportANouveauPanel.vue';
 
 export default {
   ...script,
@@ -812,6 +837,7 @@ export default {
     SegmentedPillToggle,
     TableColumnFilter,
     TableColumnManager,
+    RapportANouveauPanel,
   },
 };
 </script>

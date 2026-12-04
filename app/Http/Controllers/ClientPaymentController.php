@@ -2,28 +2,39 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ClientPayment;
-use App\Models\ClientInvoice;
 use App\Models\ClientFiscalYearClosing;
+use App\Models\ClientInvoice;
+use App\Models\ClientPayment;
+use App\Models\RapportANouveau;
 use App\Services\InvoiceSettlementService;
+use App\Services\RapportANouveauService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ClientPaymentController extends Controller
 {
     use BroadcastsModelChanges;
+
+    private const PAYMENT_RELATIONS = [
+        'clientInvoice.shippings:id,invoice_id',
+        'clientInvoice.productions:id,client_invoice_id',
+        'client',
+    ];
 
     /**
      * List all client payments for a given year.
      */
     public function index(Request $request)
     {
-        $year = $request->input('year', date('Y'));
+        $year = $this->resolveValidatedYear($request);
 
-        $payments = ClientPayment::with(['clientInvoice', 'client'])
+        $payments = ClientPayment::with(self::PAYMENT_RELATIONS)
             ->whereYear('date', $year)
             ->orderBy('date', 'desc')
+            ->orderBy('id', 'desc')
             ->get();
 
         return response()->json(['payments' => $payments]);
@@ -34,29 +45,20 @@ class ClientPaymentController extends Controller
      */
     public function store(Request $request)
     {
-        $data = $request->validate([
-            'date' => 'required|date',
-            'client_invoice_id' => 'nullable|exists:client_invoices,id',
-            'client_id' => 'required|exists:clients,id',
-            'payment_type' => 'required|in:cash,check,bank_transfer,bill_of_exchange,offset',
-            'amount' => 'required|numeric|min:0.01',
-            'reference' => 'nullable|string|max:255',
-            'bank_name' => 'nullable|string|max:255',
-            'due_date' => 'nullable|date',
-            'notes' => 'nullable|string|max:2000',
-        ]);
+        $data = $this->validatePaymentPayload($request);
 
         // Check fiscal year is not closed
-        $year = date('Y', strtotime($data['date']));
-        $closing = ClientFiscalYearClosing::where('year', $year)->where('is_closed', true)->first();
-        if ($closing) {
-            return response()->json(['message' => 'Fiscal year is closed. Cannot add payments.'], 403);
+        $year = (int) date('Y', strtotime($data['date']));
+        if (ClientFiscalYearClosing::where('year', $year)->where('is_closed', true)->exists()) {
+            return response()->json(['message' => "Fiscal year {$year} is closed. Cannot add payments."], 403);
         }
 
-        $payment = $this->withoutObserverBroadcast(['ClientPayment'], function () use ($data) {
-            return ClientPayment::create($data);
+        $payment = DB::transaction(function () use ($data) {
+            return $this->withoutObserverBroadcast(['ClientPayment'], function () use ($data) {
+                return ClientPayment::create($data);
+            });
         });
-        $payment->load('clientInvoice', 'client');
+        $payment->load(self::PAYMENT_RELATIONS);
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
         $this->broadcastChange(
@@ -66,7 +68,7 @@ class ClientPaymentController extends Controller
             $this->attachSettlementData(
                 $payment->toArray(),
                 array_filter([$payment->client_invoice_id]),
-                $payment->client_id,
+                array_filter([(int) $payment->client_id]),
                 $payment->client_invoice_id
             )
         );
@@ -79,43 +81,43 @@ class ClientPaymentController extends Controller
      */
     public function update(Request $request, ClientPayment $clientPayment)
     {
-        $data = $request->validate([
-            'date' => 'required|date',
-            'client_invoice_id' => 'nullable|exists:client_invoices,id',
-            'client_id' => 'required|exists:clients,id',
-            'payment_type' => 'required|in:cash,check,bank_transfer,bill_of_exchange,offset',
-            'amount' => 'required|numeric|min:0.01',
-            'reference' => 'nullable|string|max:255',
-            'bank_name' => 'nullable|string|max:255',
-            'due_date' => 'nullable|date',
-            'notes' => 'nullable|string|max:2000',
-        ]);
+        $data = $this->validatePaymentPayload($request);
 
-        // Check fiscal year is not closed
-        $year = date('Y', strtotime($data['date']));
-        $closing = ClientFiscalYearClosing::where('year', $year)->where('is_closed', true)->first();
-        if ($closing) {
-            return response()->json(['message' => 'Fiscal year is closed. Cannot edit payments.'], 403);
+        // Check BOTH existing payment year and target date year are open
+        $existingYear = $clientPayment->date ? (int) $clientPayment->date->format('Y') : null;
+        if ($existingYear !== null && ClientFiscalYearClosing::where('year', $existingYear)->where('is_closed', true)->exists()) {
+            return response()->json(['message' => "Fiscal year {$existingYear} is closed. Cannot edit payments."], 403);
+        }
+
+        $newYear = (int) date('Y', strtotime($data['date']));
+        if ($newYear !== $existingYear && ClientFiscalYearClosing::where('year', $newYear)->where('is_closed', true)->exists()) {
+            return response()->json(['message' => "Fiscal year {$newYear} is closed. Cannot move payments to a closed year."], 403);
         }
 
         $oldData = $clientPayment->toArray();
         $oldInvoiceId = $clientPayment->client_invoice_id;
         $oldClientId = $clientPayment->client_id;
 
-        $this->withoutObserverBroadcast(['ClientPayment'], function () use ($clientPayment, $data) {
-            $clientPayment->update($data);
+        DB::transaction(function () use ($clientPayment, $data) {
+            $this->withoutObserverBroadcast(['ClientPayment'], function () use ($clientPayment, $data) {
+                $clientPayment->update($data);
+            });
         });
-        $clientPayment->load('clientInvoice', 'client');
+        $clientPayment->load(self::PAYMENT_RELATIONS);
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
         $affectedInvoiceIds = array_values(array_unique(array_filter([
             $oldInvoiceId,
             $clientPayment->client_invoice_id,
         ])));
+        $affectedClientIds = array_values(array_unique(array_filter([
+            (int) $oldClientId,
+            (int) $clientPayment->client_id,
+        ])));
         $broadcastPayload = $this->attachSettlementData(
             $clientPayment->toArray(),
             $affectedInvoiceIds,
-            $clientPayment->client_id ?: $oldClientId,
+            $affectedClientIds,
             $clientPayment->client_invoice_id
         );
         $this->broadcastChange('ClientPayment', 'updated', $clientPayment->id, $broadcastPayload, $oldData);
@@ -128,22 +130,39 @@ class ClientPaymentController extends Controller
      */
     public function destroy(Request $request)
     {
-        $ids = $request->input('ids', []);
-        if (empty($ids))
+        $rawIds = $request->input('ids', []);
+        if (is_string($rawIds)) {
+            $rawIds = array_filter(explode(',', trim($rawIds, '[] ')), fn ($v) => $v !== '');
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) $rawIds), fn ($id) => $id > 0)));
+        if (empty($ids)) {
             return response()->json(['message' => 'No IDs provided'], 400);
+        }
+
+        $payments = ClientPayment::whereIn('id', $ids)->get();
+        if ($payments->isEmpty()) {
+            return response()->json(['message' => 'Payments not found.'], 404);
+        }
 
         // Check none belong to a closed year
-        $payments = ClientPayment::whereIn('id', $ids)->get();
-        foreach ($payments as $p) {
-            $year = $p->date->format('Y');
-            $closing = ClientFiscalYearClosing::where('year', $year)->where('is_closed', true)->first();
-            if ($closing) {
-                return response()->json(['message' => "Cannot delete payments from closed year {$year}."], 403);
+        $years = $payments
+            ->map(fn ($p) => $p->date ? (int) $p->date->format('Y') : null)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        if (!empty($years)) {
+            $closed = ClientFiscalYearClosing::whereIn('year', $years)->where('is_closed', true)->orderBy('year')->first();
+            if ($closed) {
+                return response()->json(['message' => "Cannot delete payments from closed year {$closed->year}."], 403);
             }
         }
 
-        $this->withoutObserverBroadcast(['ClientPayment'], function () use ($ids) {
-            ClientPayment::whereIn('id', $ids)->delete();
+        $foundIds = $payments->pluck('id')->all();
+        DB::transaction(function () use ($foundIds) {
+            $this->withoutObserverBroadcast(['ClientPayment'], function () use ($foundIds) {
+                ClientPayment::whereIn('id', $foundIds)->delete();
+            });
         });
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
@@ -154,22 +173,66 @@ class ClientPaymentController extends Controller
                 'date' => $p->date ? $p->date->format('Y-m-d') : null,
                 'client_id' => $p->client_id ? (int) $p->client_id : null,
                 'client_invoice_id' => $p->client_invoice_id ? (int) $p->client_invoice_id : null,
-            ], array_filter([$p->client_invoice_id]), $p->client_id, $p->client_invoice_id);
-            $this->broadcastChange('ClientPayment', 'deleted', (int) $p->id, $deletePayload);
+            ], array_filter([$p->client_invoice_id]), array_filter([(int) $p->client_id]), $p->client_invoice_id);
+            $this->broadcastChange('ClientPayment', 'deleted', (int) $p->id, $deletePayload, $p->toArray());
         }
 
-        return response()->json(['message' => 'Deleted', 'count' => count($ids)]);
+        return response()->json(['message' => 'Deleted', 'count' => count($foundIds)]);
     }
 
-    private function attachSettlementData(array $payload, array $invoiceIds, ?int $clientId = null, ?int $primaryInvoiceId = null): array
+    private function resolveValidatedYear(Request $request): int
+    {
+        $validated = $request->validate([
+            'year' => 'nullable|integer|min:2000|max:2100',
+        ]);
+
+        return (int) ($validated['year'] ?? date('Y'));
+    }
+
+    private function validatePaymentPayload(Request $request): array
+    {
+        $data = $request->validate([
+            'date' => 'required|date',
+            'client_invoice_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('client_invoices', 'id')->whereNull('deleted_at'),
+            ],
+            'client_id' => [
+                'required',
+                'integer',
+                Rule::exists('clients', 'id')->whereNull('deleted_at'),
+            ],
+            'payment_type' => 'required|in:cash,check,bank_transfer,bill_of_exchange,offset',
+            'amount' => 'required|numeric|min:0.01',
+            'reference' => 'nullable|string|max:255',
+            'bank_name' => 'nullable|string|max:255',
+            'due_date' => 'nullable|date',
+            'notes' => 'nullable|string|max:2000',
+        ]);
+
+        if (!empty($data['client_invoice_id'])) {
+            $invoice = ClientInvoice::find($data['client_invoice_id']);
+            if ($invoice && $invoice->client_id && (int) $invoice->client_id !== (int) $data['client_id']) {
+                throw ValidationException::withMessages([
+                    'client_invoice_id' => ['The selected invoice does not belong to the selected client.'],
+                ]);
+            }
+        }
+
+        return $data;
+    }
+
+    private function attachSettlementData(array $payload, array $invoiceIds, array $clientIds = [], ?int $primaryInvoiceId = null): array
     {
         $invoiceIds = array_values(array_unique(array_filter(array_map('intval', $invoiceIds))));
+        $clientIds = array_values(array_unique(array_filter(array_map('intval', $clientIds))));
         $invoices = collect();
 
         if (!empty($invoiceIds)) {
             $invoices = ClientInvoice::whereIn('id', $invoiceIds)->get();
-        } elseif ($clientId) {
-            $invoices = ClientInvoice::where('client_id', $clientId)->get();
+        } elseif (!empty($clientIds)) {
+            $invoices = ClientInvoice::whereIn('client_id', $clientIds)->get();
         }
 
         if ($invoices->isEmpty()) {
@@ -207,29 +270,39 @@ class ClientPaymentController extends Controller
      */
     public function clientBalance(Request $request)
     {
-        $year = $request->input('year', date('Y'));
+        $year = $this->resolveValidatedYear($request);
 
-        // Get carry-forward from previous year
-        $prevClosing = ClientFiscalYearClosing::where('year', $year - 1)->where('is_closed', true)->first();
+        // Get carry-forward from Le Rapport à Nouveau (honors Manual overrides & Automatic history)
+        $ranService = app(RapportANouveauService::class);
+        $resolvedRan = $ranService->getResolvedEntriesMap(RapportANouveau::PARTNER_CLIENT, $year);
         $carryForwardLines = [];
-        if ($prevClosing) {
-            $carryForwardLines = $prevClosing->lines()->with('client')->get()
-                ->mapWithKeys(fn($l) => [$l->client_id => (float) $l->balance])
-                ->toArray();
+        foreach ($resolvedRan as $cidKey => $meta) {
+            $eff = (float) ($meta['effective_amount'] ?? 0);
+            if ($eff != 0.0 || !empty($meta['is_configured'])) {
+                $carryForwardLines[(int) $cidKey] = round($eff, 2);
+            }
         }
 
         // Get all client invoices for the year
-        $yearInvoices = ClientInvoice::whereYear('date', $year)->get();
+        $yearInvoices = DB::table('client_invoices')
+            ->whereYear('date', $year)
+            ->whereNull('deleted_at')
+            ->whereNotNull('client_id')
+            ->get(['client_id', 'date', 'total_price', 'total_ttc']);
 
-        // Build monthly invoices per client
-        $invoiceMap = []; // [client_id][month] => total
+        // Build monthly invoices per client [client_id][month] => total
+        $invoiceMap = [];
         foreach ($yearInvoices as $inv) {
-            $month = (int) $inv->date->format('m');
-            $clientId = $inv->client_id;
-            if (!$clientId) continue;
-
-            if (!isset($invoiceMap[$clientId])) $invoiceMap[$clientId] = [];
-            $invoiceMap[$clientId][$month] = ($invoiceMap[$clientId][$month] ?? 0) + (float) $inv->total_price;
+            if (!$inv->date || !$inv->client_id) {
+                continue;
+            }
+            $month = (int) date('m', strtotime((string) $inv->date));
+            $clientId = (int) $inv->client_id;
+            if ($month < 1 || $month > 12 || $clientId <= 0) {
+                continue;
+            }
+            $invoiceMap[$clientId][$month] = ($invoiceMap[$clientId][$month] ?? 0.0)
+                + RapportANouveauService::resolveEffectiveInvoiceAmount($inv);
         }
 
         $isSqlite = DB::connection()->getDriverName() === 'sqlite';
@@ -239,28 +312,46 @@ class ClientPaymentController extends Controller
         $payments = DB::table('client_payments')
             ->whereYear('date', $year)
             ->whereNull('deleted_at')
+            ->whereNotNull('client_id')
             ->select('client_id', DB::raw("{$monthExpr} as month"), DB::raw('SUM(amount) as total'))
             ->groupBy('client_id', DB::raw($monthExpr))
             ->get();
 
+        $paymentMap = [];
+        foreach ($payments as $p) {
+            $cid = (int) $p->client_id;
+            $month = (int) $p->month;
+            if ($cid > 0 && $month >= 1 && $month <= 12) {
+                $paymentMap[$cid][$month] = (float) $p->total;
+            }
+        }
+
         // Build balance matrix
         $clientIds = collect(array_keys($invoiceMap))
-            ->merge(collect($payments)->pluck('client_id'))
+            ->merge(array_keys($paymentMap))
             ->merge(array_keys($carryForwardLines))
-            ->unique()->values();
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values();
 
         $balance = [];
         foreach ($clientIds as $cid) {
+            $ranMeta = $resolvedRan[$cid] ?? null;
+            $cf = round((float) ($carryForwardLines[$cid] ?? 0), 2);
             $row = [
                 'client_id' => $cid,
-                'carry_forward' => $carryForwardLines[$cid] ?? 0,
+                'carry_forward' => $cf,
+                'rapport_mode' => $ranMeta['mode'] ?? RapportANouveau::MODE_AUTOMATIC,
+                'rapport_label' => $ranMeta['label'] ?? RapportANouveau::AUTOMATIC_LABEL,
+                'rapport_color' => $ranMeta['color'] ?? RapportANouveau::AUTOMATIC_COLOR,
+                'rapport_configured' => (bool) ($ranMeta['is_configured'] ?? false),
                 'months' => [],
             ];
-            $running = $carryForwardLines[$cid] ?? 0;
+            $running = $cf;
             for ($m = 1; $m <= 12; $m++) {
-                $invTotal = $invoiceMap[$cid][$m] ?? 0;
-                $pay = $payments->first(fn($p) => $p->client_id == $cid && $p->month == $m);
-                $payTotal = $pay ? (float) $pay->total : 0;
+                $invTotal = (float) ($invoiceMap[$cid][$m] ?? 0);
+                $payTotal = (float) ($paymentMap[$cid][$m] ?? 0);
                 $running += $invTotal - $payTotal;
                 $row['months'][$m] = [
                     'invoices' => round($invTotal, 2),
@@ -277,7 +368,7 @@ class ClientPaymentController extends Controller
         return response()->json([
             'balance' => $balance,
             'clients' => $clients,
-            'carry_forward_total' => array_sum($carryForwardLines),
+            'carry_forward_total' => round(array_sum($carryForwardLines), 2),
         ]);
     }
 
@@ -286,41 +377,55 @@ class ClientPaymentController extends Controller
      */
     public function yearSummary(Request $request)
     {
-        $year = $request->input('year', date('Y'));
+        $year = $this->resolveValidatedYear($request);
 
-        // Get invoices per client
-        $yearInvoices = ClientInvoice::whereYear('date', $year)->get();
+        // Get invoices per client (preferring total_ttc when > 0)
+        $yearInvoices = DB::table('client_invoices')
+            ->whereYear('date', $year)
+            ->whereNull('deleted_at')
+            ->whereNotNull('client_id')
+            ->get(['client_id', 'total_price', 'total_ttc']);
 
         $invoiceTotals = [];
         foreach ($yearInvoices as $inv) {
-            $cid = $inv->client_id;
-            if (!$cid) continue;
-            if (!isset($invoiceTotals[$cid])) {
-                $invoiceTotals[$cid] = (object) ['total_invoices' => 0, 'invoice_count' => 0];
+            $cid = (int) $inv->client_id;
+            if ($cid <= 0) {
+                continue;
             }
-            $invoiceTotals[$cid]->total_invoices += (float) $inv->total_price;
+            if (!isset($invoiceTotals[$cid])) {
+                $invoiceTotals[$cid] = (object) ['total_invoices' => 0.0, 'invoice_count' => 0];
+            }
+            $invoiceTotals[$cid]->total_invoices += RapportANouveauService::resolveEffectiveInvoiceAmount($inv);
             $invoiceTotals[$cid]->invoice_count++;
         }
 
         $payments = DB::table('client_payments')
             ->whereYear('date', $year)
             ->whereNull('deleted_at')
+            ->whereNotNull('client_id')
             ->select('client_id', DB::raw('SUM(amount) as total_payments'), DB::raw('COUNT(*) as payment_count'))
             ->groupBy('client_id')
             ->get()
             ->keyBy('client_id');
 
-        // Previous year carry-forward
-        $prevClosing = ClientFiscalYearClosing::where('year', $year - 1)->where('is_closed', true)->first();
+        // Carry-forward from Le Rapport à Nouveau (honors Manual overrides & Automatic history)
+        $ranService = app(RapportANouveauService::class);
+        $resolvedRan = $ranService->getResolvedEntriesMap(RapportANouveau::PARTNER_CLIENT, $year);
         $carryForward = [];
-        if ($prevClosing) {
-            $carryForward = $prevClosing->lines()->pluck('balance', 'client_id')->toArray();
+        foreach ($resolvedRan as $cidKey => $meta) {
+            $eff = (float) ($meta['effective_amount'] ?? 0);
+            if ($eff != 0.0 || !empty($meta['is_configured'])) {
+                $carryForward[(int) $cidKey] = round($eff, 2);
+            }
         }
 
         $clientIds = collect(array_keys($invoiceTotals))
             ->merge($payments->keys())
             ->merge(array_keys($carryForward))
-            ->unique();
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values();
         $clientsData = DB::table('clients')->whereIn('id', $clientIds)
             ->select('id', 'name', 'enable_plafond', 'plafond_amount', 'block_on_plafond', 'plafond_mode')
             ->get()
@@ -330,12 +435,13 @@ class ClientPaymentController extends Controller
         foreach ($clientIds as $cid) {
             $invData = $invoiceTotals[$cid] ?? null;
             $payData = $payments[$cid] ?? null;
-            $invTotal = $invData ? (float) $invData->total_invoices : 0;
-            $invCount = $invData ? $invData->invoice_count : 0;
-            $payTotal = $payData ? (float) $payData->total_payments : 0;
-            $payCount = $payData ? $payData->payment_count : 0;
+            $invTotal = $invData ? (float) $invData->total_invoices : 0.0;
+            $invCount = $invData ? (int) $invData->invoice_count : 0;
+            $payTotal = $payData ? (float) $payData->total_payments : 0.0;
+            $payCount = $payData ? (int) $payData->payment_count : 0;
             $cf = (float) ($carryForward[$cid] ?? 0);
             $cData = $clientsData[$cid] ?? null;
+            $ranMeta = $resolvedRan[$cid] ?? null;
             $summary[] = [
                 'client_id' => $cid,
                 'client_name' => $cData->name ?? '—',
@@ -344,6 +450,10 @@ class ClientPaymentController extends Controller
                 'block_on_plafond' => (bool) ($cData->block_on_plafond ?? false),
                 'plafond_mode' => $cData->plafond_mode ?? 'monthly',
                 'carry_forward' => round($cf, 2),
+                'rapport_mode' => $ranMeta['mode'] ?? RapportANouveau::MODE_AUTOMATIC,
+                'rapport_label' => $ranMeta['label'] ?? RapportANouveau::AUTOMATIC_LABEL,
+                'rapport_color' => $ranMeta['color'] ?? RapportANouveau::AUTOMATIC_COLOR,
+                'rapport_configured' => (bool) ($ranMeta['is_configured'] ?? false),
                 'total_invoices' => round($invTotal, 2),
                 'total_payments' => round($payTotal, 2),
                 'balance' => round($cf + $invTotal - $payTotal, 2),

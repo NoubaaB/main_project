@@ -748,7 +748,7 @@
       elevation="12"
       min-width="360"
       max-width="420"
-      @update:modelValue="val => { if (!val) clearInterval(snackbarTimer); }"
+      @update:modelValue="onSnackbarModelUpdate"
     >
       <v-progress-linear :model-value="snackbarProgress" :color="themeAccentColor" height="3" class="mb-2" rounded></v-progress-linear>
       <div class="d-flex align-center mb-2">
@@ -1101,6 +1101,12 @@ export default {
         console.error('Reset layout failed:', e);
       }
     },
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     triggerSummarySnackbar(title) {
       this.summarySnackbar = {
         show: true,
@@ -1110,7 +1116,10 @@ export default {
         primaryColor: this.form.header_primary_color,
       };
       this.snackbarProgress = 100;
-      clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       const startTime = Date.now();
       const duration = 6000;
       this.snackbarTimer = setInterval(() => {
@@ -1118,6 +1127,7 @@ export default {
         this.snackbarProgress = Math.max(0, 100 - (elapsed / duration) * 100);
         if (this.snackbarProgress <= 0) {
           clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
           this.summarySnackbar.show = false;
         }
       }, 50);

@@ -296,190 +296,10 @@ class ChargeController extends Controller
      */
     public function bulkUpdate(Request $request)
     {
-        $base = $request->validate([
-            'ids' => 'required|array|min:1',
-            'ids.*' => 'integer|exists:charges,id',
-            'field' => 'nullable|string',
-            'fields' => 'nullable|array',
-        ]);
-
-        $rawFields = is_array($request->input('fields'))
-            ? $request->input('fields')
-            : ($request->filled('field') ? [$request->input('field') => $request->input('value')] : []);
-
-        if (empty($rawFields)) {
-            return response()->json(['message' => 'No fields provided for bulk update.'], 422);
-        }
-
-        $allowedFields = [
-            'date',
-            'charge_category_id',
-            'supplier_id',
-            'fishery_id',
-            'ship_id',
-            'origin_id',
-            'truck_ids',
-            'reception_tracking_number',
-            'tracking_onp_numbers',
-            'description',
-            'tva_rate',
-            'allow_invoice',
-        ];
-
-        $unknownFields = array_diff(array_keys($rawFields), $allowedFields);
-        if (!empty($unknownFields)) {
-            return response()->json([
-                'message' => 'Unsupported field(s) for bulk update: ' . implode(', ', $unknownFields),
-            ], 422);
-        }
-
-        $validatedFields = Validator::make($rawFields, [
-            'date' => 'sometimes|required|date|before_or_equal:today',
-            'charge_category_id' => 'sometimes|required|exists:charge_categories,id',
-            'supplier_id' => 'sometimes|nullable|exists:suppliers,id',
-            'fishery_id' => 'sometimes|nullable|exists:fisheries,id',
-            'ship_id' => 'sometimes|nullable|exists:ships,id',
-            'origin_id' => 'sometimes|nullable|exists:origins,id',
-            'truck_ids' => 'sometimes|nullable|array',
-            'truck_ids.*' => 'integer|exists:trucks,id',
-            'reception_tracking_number' => 'sometimes|nullable|array',
-            'tracking_onp_numbers' => 'sometimes|nullable|array',
-            'description' => 'sometimes|nullable|string|max:1000',
-            'tva_rate' => 'sometimes|nullable|numeric|min:0|max:100',
-            'allow_invoice' => 'sometimes|boolean',
-        ])->validate();
-
-        if (array_key_exists('date', $validatedFields)) {
-            $targetYear = (int) date('Y', strtotime($validatedFields['date']));
-            if (FiscalYearClosing::where('year', $targetYear)->where('is_closed', true)->exists()) {
-                return response()->json([
-                    'message' => "Fiscal year {$targetYear} is closed. Cannot update charge date.",
-                ], 403);
-            }
-        }
-
-        $ids = array_values(array_unique(array_map('intval', $base['ids'])));
-        $charges = Charge::with(['detailCharges'])->whereIn('id', $ids)->get();
-
-        $skippedInvoicedIds = [];
-        $updatable = collect();
-        foreach ($charges as $charge) {
-            if (!empty($charge->invoice_id)) {
-                $skippedInvoicedIds[] = (int) $charge->id;
-                continue;
-            }
-            $updatable->push($charge);
-        }
-
-        if ($updatable->isEmpty()) {
-            return response()->json([
-                'message' => 'Selected charges are linked to supplier invoices and cannot be modified.',
-                'skipped_invoiced_ids' => $skippedInvoicedIds,
-                'updated_count' => 0,
-            ], 422);
-        }
-
-        $oldDataById = [];
-        $taxService = app(MoroccanTaxService::class);
-        $supplierNameOverride = array_key_exists('supplier_id', $validatedFields)
-            ? ($validatedFields['supplier_id'] ? (Supplier::find($validatedFields['supplier_id'])?->name ?: null) : null)
-            : null;
-        $originNameOverride = array_key_exists('origin_id', $validatedFields)
-            ? ($validatedFields['origin_id'] ? (Origin::find($validatedFields['origin_id'])?->name ?: null) : null)
-            : null;
-        $fisheryNameOverride = array_key_exists('fishery_id', $validatedFields)
-            ? ($validatedFields['fishery_id'] ? (Fishery::find($validatedFields['fishery_id'])?->name ?: null) : null)
-            : null;
-
-        $this->withoutObserverBroadcast(['Charge', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use (
-            $updatable,
-            $validatedFields,
-            &$oldDataById,
-            $taxService,
-            $supplierNameOverride,
-            $originNameOverride,
-            $fisheryNameOverride
-        ) {
-            DB::transaction(function () use (
-                $updatable,
-                $validatedFields,
-                &$oldDataById,
-                $taxService,
-                $supplierNameOverride,
-                $originNameOverride,
-                $fisheryNameOverride
-            ) {
-                $scalarUpdates = array_diff_key($validatedFields, array_flip(['truck_ids', 'tva_rate']));
-
-                foreach ($updatable as $charge) {
-                    $oldDataById[$charge->id] = $charge->toArray();
-
-                    if (!empty($scalarUpdates)) {
-                        $charge->fill($scalarUpdates);
-                    }
-
-                    if (array_key_exists('tva_rate', $validatedFields)) {
-                        $tax = $taxService->calculateTaxForAmount(
-                            (float) $charge->total_price,
-                            'charge',
-                            'local',
-                            $validatedFields['tva_rate'] !== null ? (float) $validatedFields['tva_rate'] : null
-                        );
-                        $charge->forceFill([
-                            'tva_rate' => $tax['tva_rate'],
-                            'tva_amount' => $tax['tva_amount'],
-                            'total_ttc' => $tax['total_ttc'],
-                        ]);
-                    }
-
-                    $charge->save();
-
-                    if (array_key_exists('truck_ids', $validatedFields)) {
-                        $charge->trucks()->sync($validatedFields['truck_ids'] ?? []);
-                    }
-
-                    $detailIds = $charge->detailCharges->pluck('id')->all();
-                    if (!empty($detailIds)) {
-                        $balanceUpdates = [];
-                        if (array_key_exists('date', $validatedFields)) {
-                            $balanceUpdates['date'] = $validatedFields['date'];
-                            WarehouseBalanceOperation::where('source_type', 'DetailCharge')
-                                ->whereIn('source_id', $detailIds)
-                                ->update(['date' => $validatedFields['date']]);
-                        }
-                        if (array_key_exists('supplier_id', $validatedFields)) {
-                            $balanceUpdates['supplier_name'] = $supplierNameOverride;
-                        }
-                        if (array_key_exists('origin_id', $validatedFields)) {
-                            $balanceUpdates['origin_name'] = $originNameOverride;
-                        }
-                        if (array_key_exists('fishery_id', $validatedFields)) {
-                            $balanceUpdates['fishery_name'] = $fisheryNameOverride;
-                        }
-                        if (array_key_exists('reception_tracking_number', $validatedFields)) {
-                            $tn = $validatedFields['reception_tracking_number'];
-                            $balanceUpdates['reception_tracking_number'] = is_array($tn) ? ($tn[0] ?? null) : null;
-                        }
-                        if (!empty($balanceUpdates)) {
-                            WarehouseBalance::where('source_type', 'DetailCharge')
-                                ->whereIn('source_id', $detailIds)
-                                ->update($balanceUpdates);
-                        }
-                    }
-                }
-            });
-        });
-
-        foreach ($updatable as $charge) {
-            $charge->load($this->chargeBroadcastRelations($charge));
-            $this->broadcastChange('Charge', 'updated', $charge->id, $charge->toArray(), $oldDataById[$charge->id] ?? []);
-        }
-        $this->broadcastChange('WarehouseBalance', 'updated', 0);
-
-        return response()->json([
-            'updated_count' => $updatable->count(),
-            'skipped_invoiced_ids' => $skippedInvoicedIds,
-            'charges' => $updatable->values(),
+        return app(\App\Services\BulkRecordUpdateService::class)->handle('Charge', $request, [
+            'reverseWarehouse' => fn (Charge $charge) => $this->reverseWarehouseOperations($charge),
+            'processWarehouse' => fn (DetailCharge $dc, Charge $charge) => $this->processWarehouseOperation($dc, $charge),
+            'broadcastRelations' => fn (Charge $charge) => $this->chargeBroadcastRelations($charge),
         ]);
     }
 
@@ -531,6 +351,8 @@ class ChargeController extends Controller
             'detailCharges.stockable',
             'detailCharges.warehouse',
             'detailCharges.packageType',
+            'detailCharges.truck',
+            'detailCharges.supplier',
         ];
         if (method_exists($charge, 'qualityControl')) {
             $relations[] = 'qualityControl';
@@ -553,6 +375,8 @@ class ChargeController extends Controller
             'detailCharges.stockable',
             'detailCharges.warehouse',
             'detailCharges.packageType',
+            'detailCharges.truck',
+            'detailCharges.supplier',
         ]);
 
         if ($request->has('date_start') && $request->has('date_end')) {

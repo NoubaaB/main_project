@@ -26,7 +26,9 @@ export default {
     return {
       activeTab: 'invoices',
       hasMountedPaymentOrders: false,
+      hasMountedRapportANouveau: false,
       _isActive: true,
+      _skipInitialActivated: false,
       _hasLoaded: false,
       _lastWsSeq: 0,
       invoices: [],
@@ -69,6 +71,7 @@ export default {
       return [
         { value: 'invoices', label: this.$t('supplier_invoices'), icon: 'mdi-file-document-multiple-outline' },
         { value: 'payment_orders', label: this.$t('payment_orders'), icon: 'mdi-bank-transfer-out' },
+        { value: 'rapport_a_nouveau', label: this.$t('rapport_a_nouveau'), icon: 'mdi-book-open-page-variant-outline' },
       ];
     },
     canCreatePaymentOrder() {
@@ -300,6 +303,7 @@ export default {
   },
   mounted() {
     this._isActive = true;
+    this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     this.syncRouteState();
     this.fetchInvoices(true);
@@ -308,6 +312,10 @@ export default {
   activated() {
     this._isActive = true;
     this.syncRouteState();
+    if (this._skipInitialActivated) {
+      this._skipInitialActivated = false;
+      return;
+    }
     if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
       this.fetchInvoices(true);
     }
@@ -320,14 +328,24 @@ export default {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
   },
   methods: {
+    onSnackbarModelUpdate(val) {
+      if (!val && this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     triggerSummarySnackbar(isError, title, detail = '') {
-      if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+      if (this.snackbarTimer) {
+        clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
       this.summarySnackbar = { show: true, isError: Boolean(isError), title, detail };
       this.snackbarProgress = 100;
       this.snackbarTimer = setInterval(() => {
         this.snackbarProgress = Math.max(0, this.snackbarProgress - 1.5);
         if (this.snackbarProgress <= 0) {
           clearInterval(this.snackbarTimer);
+          this.snackbarTimer = null;
           this.summarySnackbar.show = false;
         }
       }, 90);
@@ -336,6 +354,9 @@ export default {
       if (this.$route.query.tab === 'payment_orders' || this.$route.name === 'supplier_payment_orders') {
         this.activeTab = 'payment_orders';
         this.hasMountedPaymentOrders = true;
+      } else if (this.$route.query.tab === 'rapport_a_nouveau') {
+        this.activeTab = 'rapport_a_nouveau';
+        this.hasMountedRapportANouveau = true;
       } else {
         this.activeTab = 'invoices';
       }
@@ -348,12 +369,15 @@ export default {
       this.activeTab = val;
       if (val === 'payment_orders') {
         this.hasMountedPaymentOrders = true;
+      } else if (val === 'rapport_a_nouveau') {
+        this.hasMountedRapportANouveau = true;
       }
       const nextQuery = { ...this.$route.query };
-      if (val === 'payment_orders') {
-        nextQuery.tab = 'payment_orders';
+      if (val === 'payment_orders' || val === 'rapport_a_nouveau') {
+        nextQuery.tab = val;
       } else {
         delete nextQuery.tab;
+        delete nextQuery.year;
       }
       this.$router.replace({ name: 'list_supplier_invoice', query: nextQuery }).catch(() => {});
     },

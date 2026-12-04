@@ -5,6 +5,7 @@ import { useAuth } from './Auth';
 import { useMain } from './Main';
 import i18n from '@/plugins/i18n';
 import router from '@/router';
+import { isChefAccountingUser } from '@/utils/chefAccounting.js';
 
 /**
  * Utility to convert URL-safe base64 string to Uint8Array for PushManager
@@ -369,21 +370,118 @@ export const useWebPush = defineStore('webPush', () => {
    * Convenience helper to notify a model change event from WebSocket.
    */
   function notifyModelChange(eventData) {
-    if (permission.value !== 'granted') return;
+    if (!eventData || permission.value !== 'granted') return;
 
     const auth = useAuth();
-    if (eventData.actor_id && auth.user && eventData.actor_id === auth.user.id) {
+    if (eventData.actor_id && auth.user && Number(eventData.actor_id) === Number(auth.user.id)) {
       return; // Never notify actor
     }
 
-    if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
+    if (eventData.model === 'RapportANouveau') {
+      if (eventData.action === 'deleted') return;
+      if (!isChefAccountingUser(auth, eventData)) return;
+    } else if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
       return; // No permission for this module
+    }
+
+    const data = (eventData.record_data && typeof eventData.record_data === 'object') ? eventData.record_data : {};
+    if (data._is_bulk_part || eventData._is_bulk_part) {
+      return; // Consolidated alert comes from is_bulk_summary
     }
 
     const action = eventData.action || 'created';
     const model = eventData.model || 'Record';
-    const actor = eventData.user_name || 'A user';
-    const data = eventData.record_data || {};
+    const actor = eventData.user_name || i18n.global.t('system');
+    const isBulkSummary = Boolean(
+      data.is_bulk_summary ||
+      eventData.is_bulk_summary ||
+      ((model === 'Charge' || model === 'Production' || model === 'Shipping') && Number(eventData.record_id || 0) === 0 && action === 'updated')
+    );
+
+    const listUrlMap = {
+      Charge: '/charges/list_charge',
+      Production: '/production/list',
+      Shipping: '/shippings/list_shipping',
+    };
+
+    const urlMap = {
+      Charge: `/view_charge/${eventData.record_id}`,
+      Production: `/view_production/${eventData.record_id}`,
+      Shipping: `/view_shipping/${eventData.record_id}`,
+      Inventory: `/edit_inventory/${eventData.record_id}`,
+      WarehouseTransfer: `/edit_warehouse_transfer/${eventData.record_id}`,
+      SupplierInvoice: '/supplier_invoice/list_supplier_invoice',
+      SupplierInvoiceDue: '/supplier_invoice/list_supplier_invoice',
+      SupplierPaymentOrder: '/supplier_invoice/payment_orders',
+      ClientInvoice: '/client_invoice/list_client_invoice',
+      ClientInvoiceDue: '/client_invoice/list_client_invoice',
+      StorageInvoice: '/storage_invoices',
+      OrderTransfer: '/order_transfers_page',
+      FortnightActivity: '/fortnight_management',
+      CostConfiguration: '/cost_configuration_management',
+      RapportANouveau: `${data.partner_type === 'client' ? '/client_invoice/list_client_invoice' : '/supplier_invoice/list_supplier_invoice'}?tab=rapport_a_nouveau${data.year ? `&year=${data.year}` : ''}`,
+    };
+
+    if (isBulkSummary) {
+      const updatedCount = Number(data.updated_count ?? (Array.isArray(data.updated_ids) ? data.updated_ids.length : 0));
+      const detailUpdated = Number(data.detail_updated_count ?? 0);
+      const detailAdded = Number(data.detail_added_count ?? 0);
+      const changedFields = Array.isArray(data.changed_fields) ? data.changed_fields : [];
+      const summaryParts = [
+        i18n.global.t('bulk_ws_summary_records', { count: updatedCount, module: model }),
+      ];
+      if (detailUpdated > 0) {
+        summaryParts.push(i18n.global.t('bulk_ws_summary_details_updated', { count: detailUpdated }));
+      }
+      if (detailAdded > 0) {
+        summaryParts.push(i18n.global.t('bulk_ws_summary_details_added', { count: detailAdded }));
+      }
+      if (changedFields.length > 0) {
+        const preview = changedFields.slice(0, 4).join(', ') + (changedFields.length > 4 ? ` +${changedFields.length - 4}` : '');
+        summaryParts.push(`${i18n.global.t('bulk_changed_fields')}: ${preview}`);
+      }
+      if (data.warehouse_touched) {
+        summaryParts.push(i18n.global.t('bulk_warehouse_synced'));
+      }
+
+      if (model === 'RapportANouveau') {
+        const ranBase = data.partner_type === 'client'
+          ? '/client_invoice/list_client_invoice'
+          : '/supplier_invoice/list_supplier_invoice';
+        const ranUrl = `${ranBase}?tab=rapport_a_nouveau${data.year ? `&year=${data.year}` : ''}`;
+        const modeTag = data.label || (data.mode === 'manual' ? 'Manuel' : 'Automatique');
+        showDesktopNotification(`Jupiter ERP • Chef Accounting: Rapport à Nouveau (${modeTag})`, {
+          body: i18n.global.t('rapport_a_nouveau_chef_recalc_alert', {
+            actor,
+            count: Number(data.updated_count || 0),
+            year: data.year || '',
+          }),
+          tag: `jupiter-RapportANouveau-bulk-${eventData.timestamp || Date.now()}`,
+          data: {
+            url: ranUrl,
+            model,
+            action,
+            record_id: 0,
+            is_bulk_summary: true,
+          },
+        });
+        return;
+      }
+
+      const targetUrl = listUrlMap[model] || urlMap[model] || '/';
+      showDesktopNotification(`Jupiter ERP • ${model} ${i18n.global.t('bulk_update')}`, {
+        body: `${actor} — ${summaryParts.join(' • ')}`,
+        tag: `jupiter-${model}-bulk-${eventData.timestamp || Date.now()}`,
+        data: {
+          url: targetUrl,
+          model,
+          action,
+          record_id: eventData.record_id ?? 0,
+          is_bulk_summary: true,
+        },
+      });
+      return;
+    }
 
     const detailParts = [];
     if (data.order_number) {
@@ -435,28 +533,15 @@ export const useWebPush = defineStore('webPush', () => {
       const kindLabel = model === 'SupplierInvoiceDue' ? 'Supplier Invoice Due' : 'Client Invoice Due';
       title = `Jupiter ERP • ${kindLabel} (${statusLabel})`;
       body = `Settlement required${detailStr}`;
+    } else if (model === 'RapportANouveau') {
+      const modeTag = data.label || (data.mode === 'manual' ? 'Manuel' : 'Automatique');
+      const effStr = data.effective_amount !== undefined ? ` • ${Number(data.effective_amount).toFixed(2)} ${currency}` : '';
+      title = `Jupiter ERP • Chef Accounting: Rapport à Nouveau (${modeTag})`;
+      body = `${actor} → ${data.partner_name || ''} (${data.year || ''}) [${modeTag}]${effStr}`;
     } else {
       title = `Jupiter ERP • ${model} ${action}`;
       body = `${actor} ${action} a ${model} record${detailStr}`.trim();
     }
-
-    // Map to url
-    const urlMap = {
-      Charge: `/view_charge/${eventData.record_id}`,
-      Production: `/view_production/${eventData.record_id}`,
-      Shipping: `/view_shipping/${eventData.record_id}`,
-      Inventory: `/edit_inventory/${eventData.record_id}`,
-      WarehouseTransfer: `/edit_warehouse_transfer/${eventData.record_id}`,
-      SupplierInvoice: '/supplier_invoice/list_supplier_invoice',
-      SupplierInvoiceDue: '/supplier_invoice/list_supplier_invoice',
-      SupplierPaymentOrder: '/supplier_invoice/payment_orders',
-      ClientInvoice: '/client_invoice/list_client_invoice',
-      ClientInvoiceDue: '/client_invoice/list_client_invoice',
-      StorageInvoice: '/storage_invoices',
-      OrderTransfer: '/order_transfers_page',
-      FortnightActivity: '/fortnight_management',
-      CostConfiguration: '/cost_configuration_management',
-    };
 
     const targetUrl = urlMap[model] || '/';
 

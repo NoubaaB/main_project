@@ -219,6 +219,9 @@ class ProductionController extends Controller
             'productionCategory',
             'supplier',
             'client',
+            'fishery',
+            'ship',
+            'origin',
             'charge',
             'supplierInvoice',
             'clientInvoice',
@@ -226,6 +229,7 @@ class ProductionController extends Controller
             'detailProductions.stockable',
             'detailProductions.warehouse',
             'detailProductions.packageType',
+            'detailProductions.truck',
         ]);
 
         if ($request->has('date_start') && $request->has('date_end')) {
@@ -434,192 +438,11 @@ class ProductionController extends Controller
      */
     public function bulkUpdate(Request $request)
     {
-        $base = $request->validate([
-            'ids' => 'required|array|min:1',
-            'ids.*' => 'integer|exists:productions,id',
-            'field' => 'nullable|string',
-            'fields' => 'nullable|array',
-        ]);
-
-        $rawFields = is_array($request->input('fields'))
-            ? $request->input('fields')
-            : ($request->filled('field') ? [$request->input('field') => $request->input('value')] : []);
-
-        if (empty($rawFields)) {
-            return response()->json(['message' => 'No fields provided for bulk update.'], 422);
-        }
-
-        $allowedFields = [
-            'date',
-            'production_category_id',
-            'production_type',
-            'supplier_id',
-            'client_id',
-            'fishery_id',
-            'ship_id',
-            'origin_id',
-            'charge_id',
-            'observation',
-            'description',
-            'allow_invoice',
-        ];
-
-        $unknownFields = array_diff(array_keys($rawFields), $allowedFields);
-        if (!empty($unknownFields)) {
-            return response()->json([
-                'message' => 'Unsupported field(s) for bulk update: ' . implode(', ', $unknownFields),
-            ], 422);
-        }
-
-        $validatedFields = Validator::make($rawFields, [
-            'date' => 'sometimes|required|date|before_or_equal:today',
-            'production_category_id' => 'sometimes|required|exists:production_categories,id',
-            'production_type' => 'sometimes|nullable|string|in:intern,extern,standard,sous_traitance,guano',
-            'supplier_id' => 'sometimes|nullable|exists:suppliers,id',
-            'client_id' => 'sometimes|nullable|exists:clients,id',
-            'fishery_id' => 'sometimes|nullable|exists:fisheries,id',
-            'ship_id' => 'sometimes|nullable|exists:ships,id',
-            'origin_id' => 'sometimes|nullable|exists:origins,id',
-            'charge_id' => 'sometimes|nullable|exists:charges,id',
-            'observation' => 'sometimes|nullable|string|max:1000',
-            'description' => 'sometimes|nullable|string|max:1000',
-            'allow_invoice' => 'sometimes|boolean',
-        ])->validate();
-
-        if (array_key_exists('date', $validatedFields)) {
-            $targetYear = (int) date('Y', strtotime($validatedFields['date']));
-            $supplierClosed = FiscalYearClosing::where('year', $targetYear)->where('is_closed', true)->exists();
-            $clientClosed = ClientFiscalYearClosing::where('year', $targetYear)->where('is_closed', true)->exists();
-            if ($supplierClosed || $clientClosed) {
-                return response()->json([
-                    'message' => "Fiscal year {$targetYear} is closed. Cannot update production date.",
-                ], 403);
-            }
-        }
-
-        $ids = array_values(array_unique(array_map('intval', $base['ids'])));
-        $productions = Production::with(['detailProductions'])->whereIn('id', $ids)->get();
-
-        $onlyNoteUpdate = empty(array_diff(array_keys($validatedFields), ['observation', 'description']));
-        $skippedInvoicedIds = [];
-        $updatable = collect();
-        foreach ($productions as $prod) {
-            if (($prod->supplier_invoice_id || $prod->client_invoice_id) && !$onlyNoteUpdate) {
-                $skippedInvoicedIds[] = (int) $prod->id;
-                continue;
-            }
-            $updatable->push($prod);
-        }
-
-        if ($updatable->isEmpty()) {
-            return response()->json([
-                'message' => 'Selected productions are linked to invoices and cannot be modified.',
-                'skipped_invoiced_ids' => $skippedInvoicedIds,
-                'updated_count' => 0,
-            ], 422);
-        }
-
-        $oldDataById = [];
-        $supplierNameOverride = array_key_exists('supplier_id', $validatedFields)
-            ? ($validatedFields['supplier_id'] ? (Supplier::find($validatedFields['supplier_id'])?->name ?: null) : null)
-            : null;
-        $clientNameOverride = array_key_exists('client_id', $validatedFields)
-            ? ($validatedFields['client_id'] ? (Client::find($validatedFields['client_id'])?->name ?: null) : null)
-            : null;
-        $originNameOverride = array_key_exists('origin_id', $validatedFields)
-            ? ($validatedFields['origin_id'] ? (Origin::find($validatedFields['origin_id'])?->name ?: null) : null)
-            : null;
-        $fisheryNameOverride = array_key_exists('fishery_id', $validatedFields)
-            ? ($validatedFields['fishery_id'] ? (Fishery::find($validatedFields['fishery_id'])?->name ?: null) : null)
-            : null;
-
-        $this->withoutObserverBroadcast(['Production', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use (
-            $updatable,
-            $validatedFields,
-            &$oldDataById,
-            $supplierNameOverride,
-            $clientNameOverride,
-            $originNameOverride,
-            $fisheryNameOverride
-        ) {
-            DB::transaction(function () use (
-                $updatable,
-                $validatedFields,
-                &$oldDataById,
-                $supplierNameOverride,
-                $clientNameOverride,
-                $originNameOverride,
-                $fisheryNameOverride
-            ) {
-                $descriptionVal = array_key_exists('description', $validatedFields)
-                    ? $validatedFields['description']
-                    : (array_key_exists('observation', $validatedFields) ? $validatedFields['observation'] : null);
-                $hasDescription = array_key_exists('description', $validatedFields) || array_key_exists('observation', $validatedFields);
-                $scalarUpdates = array_diff_key($validatedFields, array_flip(['observation', 'description']));
-
-                foreach ($updatable as $prod) {
-                    $oldDataById[$prod->id] = $prod->toArray();
-
-                    if (!empty($scalarUpdates)) {
-                        $prod->fill($scalarUpdates);
-                    }
-                    if ($hasDescription) {
-                        $prod->forceFill(['description' => $descriptionVal]);
-                    }
-                    $prod->save();
-
-                    if (array_key_exists('charge_id', $validatedFields)) {
-                        $this->computeEquilibrium($prod);
-                    }
-
-                    $detailIds = $prod->detailProductions->pluck('id')->all();
-                    if (!empty($detailIds)) {
-                        $balanceUpdates = [];
-                        $opUpdates = [];
-                        if (array_key_exists('date', $validatedFields) && !$prod->charge_id) {
-                            $balanceUpdates['date'] = $validatedFields['date'];
-                        }
-                        if (array_key_exists('date', $validatedFields)) {
-                            $opUpdates['date'] = $validatedFields['date'];
-                        }
-                        if (array_key_exists('supplier_id', $validatedFields)) {
-                            $balanceUpdates['supplier_name'] = $supplierNameOverride;
-                        }
-                        if (array_key_exists('client_id', $validatedFields)) {
-                            $balanceUpdates['client_name'] = $clientNameOverride;
-                            $opUpdates['client_name'] = $clientNameOverride;
-                        }
-                        if (array_key_exists('origin_id', $validatedFields)) {
-                            $balanceUpdates['origin_name'] = $originNameOverride;
-                        }
-                        if (array_key_exists('fishery_id', $validatedFields)) {
-                            $balanceUpdates['fishery_name'] = $fisheryNameOverride;
-                        }
-                        if (!empty($balanceUpdates)) {
-                            WarehouseBalance::where('source_type', 'DetailProduction')
-                                ->whereIn('source_id', $detailIds)
-                                ->update($balanceUpdates);
-                        }
-                        if (!empty($opUpdates)) {
-                            WarehouseBalanceOperation::where('source_type', 'DetailProduction')
-                                ->whereIn('source_id', $detailIds)
-                                ->update($opUpdates);
-                        }
-                    }
-                }
-            });
-        });
-
-        foreach ($updatable as $prod) {
-            $prod->load($this->productionBroadcastRelations());
-            $this->broadcastChange('Production', 'updated', $prod->id, $prod->toArray(), $oldDataById[$prod->id] ?? []);
-        }
-        $this->broadcastChange('WarehouseBalance', 'updated', 0);
-
-        return response()->json([
-            'updated_count' => $updatable->count(),
-            'skipped_invoiced_ids' => $skippedInvoicedIds,
-            'productions' => $updatable->values(),
+        return app(\App\Services\BulkRecordUpdateService::class)->handle('Production', $request, [
+            'reverseWarehouse' => fn (Production $production) => $this->reverseWarehouseOperations($production),
+            'processWarehouse' => fn (DetailProduction $dp, Production $production) => $this->processWarehouseOperation($dp, $production),
+            'broadcastRelations' => fn () => $this->productionBroadcastRelations(),
+            'computeEquilibrium' => fn (Production $production) => $this->computeEquilibrium($production),
         ]);
     }
 
@@ -653,6 +476,9 @@ class ProductionController extends Controller
             'productionCategory',
             'supplier',
             'client',
+            'fishery',
+            'ship',
+            'origin',
             'charge.detailCharges.stockable',
             'supplierInvoice',
             'clientInvoice',
@@ -662,6 +488,7 @@ class ProductionController extends Controller
             'detailProductions.stockable',
             'detailProductions.warehouse',
             'detailProductions.packageType',
+            'detailProductions.truck',
         ];
     }
 

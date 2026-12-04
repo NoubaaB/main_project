@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ClientInvoice;
-use App\Models\ClientPayment;
 use App\Models\ClientFiscalYearClosing;
 use App\Models\ClientFiscalYearClosingLine;
+use App\Models\RapportANouveau;
+use App\Services\RapportANouveauService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,59 +32,74 @@ class ClientFiscalYearClosingController extends Controller
             'year' => 'required|integer|min:2000|max:2100',
         ]);
 
-        $year = $data['year'];
+        $year = (int) $data['year'];
 
-        // Check not already closed
-        $existing = ClientFiscalYearClosing::where('year', $year)->first();
-        if ($existing && $existing->is_closed) {
+        // Check not already closed (include soft-deleted rows because year has a unique constraint)
+        $existing = ClientFiscalYearClosing::withTrashed()->where('year', $year)->first();
+        if ($existing && !$existing->trashed() && $existing->is_closed) {
             return response()->json(['message' => "Year {$year} is already closed."], 422);
         }
 
-        // Compute totals per client
-        $invoiceTotals = [];
-        $yearInvoices = ClientInvoice::whereYear('date', $year)->get();
-        foreach ($yearInvoices as $inv) {
-            $cid = $inv->client_id;
-            if (!$cid) continue;
-            $invoiceTotals[$cid] = ($invoiceTotals[$cid] ?? 0) + (float) $inv->total_price;
-        }
+        $ranService = app(RapportANouveauService::class);
+
+        // Compute effective invoice totals per client (preferring total_ttc when > 0)
+        $invoiceTotals = DB::table('client_invoices')
+            ->whereYear('date', $year)
+            ->whereNull('deleted_at')
+            ->whereNotNull('client_id')
+            ->select(
+                'client_id',
+                DB::raw('SUM(CASE WHEN total_ttc IS NOT NULL AND total_ttc > 0 THEN total_ttc ELSE COALESCE(total_price, 0) END) as total')
+            )
+            ->groupBy('client_id')
+            ->pluck('total', 'client_id')
+            ->map(fn ($v) => (float) $v)
+            ->toArray();
 
         $paymentTotals = DB::table('client_payments')
             ->whereYear('date', $year)
             ->whereNull('deleted_at')
+            ->whereNotNull('client_id')
             ->select('client_id', DB::raw('SUM(amount) as total'))
             ->groupBy('client_id')
             ->pluck('total', 'client_id')
             ->toArray();
 
-        // Get carry-forward from previous year (only from closed years)
-        $prevClosing = ClientFiscalYearClosing::where('year', $year - 1)->where('is_closed', true)->first();
-        $prevCarry = [];
-        if ($prevClosing) {
-            $prevCarry = $prevClosing->lines()->pluck('balance', 'client_id')->toArray();
-        }
+        // Carry-forward from Le Rapport à Nouveau (honors Manual overrides & Automatic history)
+        $prevCarry = $ranService->getEffectiveCarryForwardMap(RapportANouveau::PARTNER_CLIENT, $year);
 
         $clientIds = collect(array_keys($invoiceTotals))
             ->merge(array_keys($paymentTotals))
             ->merge(array_keys($prevCarry))
-            ->unique();
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values();
 
-        $grandInvoices = 0;
-        $grandPayments = 0;
-        $grandCarry = 0;
+        $grandInvoices = 0.0;
+        $grandPayments = 0.0;
+        $grandCarry = 0.0;
 
-        DB::transaction(function () use (
-            $year, $existing, $clientIds, $invoiceTotals, $paymentTotals, $prevCarry,
-            &$grandInvoices, &$grandPayments, &$grandCarry, &$closing
+        $wasTrashed = $existing && $existing->trashed();
+        $oldData = ($existing && !$wasTrashed) ? $existing->toArray() : [];
+        $action = ($existing && !$wasTrashed) ? 'updated' : 'created';
+
+        $closing = DB::transaction(function () use (
+            $year, $existing, $wasTrashed, $clientIds, $invoiceTotals, $paymentTotals, $prevCarry,
+            &$grandInvoices, &$grandPayments, &$grandCarry
         ) {
+            if ($wasTrashed) {
+                $existing->restore();
+            }
+
             $closing = $existing ?? ClientFiscalYearClosing::create([
                 'year' => $year,
                 'is_closed' => true,
-                'closing_date' => now(),
+                'closing_date' => now()->toDateString(),
             ]);
 
             if ($existing) {
-                $closing->update(['is_closed' => true, 'closing_date' => now()]);
+                $closing->update(['is_closed' => true, 'closing_date' => now()->toDateString()]);
                 $closing->lines()->forceDelete();
             }
 
@@ -113,9 +128,13 @@ class ClientFiscalYearClosingController extends Controller
                 'total_payments' => round($grandPayments, 2),
                 'carried_forward' => round($grandCarry, 2),
             ]);
+
+            $closing->load(['lines.client' => fn ($q) => $q->withTrashed()]);
+
+            return $closing;
         });
 
-        $this->broadcastChange('ClientFiscalYearClosing', 'created', $closing->id, $closing->toArray());
+        $this->broadcastChange('ClientFiscalYearClosing', $action, $closing->id, $closing->toArray(), $oldData);
 
         return response()->json(['closing' => $closing], 201);
     }
@@ -129,9 +148,10 @@ class ClientFiscalYearClosingController extends Controller
             return response()->json(['message' => 'Year is not closed.'], 422);
         }
 
+        $oldData = $clientFiscalYearClosing->toArray();
         $clientFiscalYearClosing->update(['is_closed' => false, 'closing_date' => null]);
 
-        $this->broadcastChange('ClientFiscalYearClosing', 'updated', $clientFiscalYearClosing->id, $clientFiscalYearClosing->toArray());
+        $this->broadcastChange('ClientFiscalYearClosing', 'updated', $clientFiscalYearClosing->id, $clientFiscalYearClosing->toArray(), $oldData);
 
         return response()->json(['closing' => $clientFiscalYearClosing]);
     }
