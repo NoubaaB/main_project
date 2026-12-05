@@ -148,32 +148,127 @@
 
             <!-- Right Controls -->
             <div class="d-flex align-center ga-1 flex-wrap flex-shrink-0">
-              <!-- Model Select (desktop wide window) -->
+              <!-- Model Select + Refresh Live Models (desktop wide window) -->
               <div
                 v-if="!isCompactWindow"
-                class="d-none d-sm-block"
-                style="width: 196px; max-width: 196px;"
+                class="d-none d-sm-flex align-center ga-1 flex-shrink-0"
               >
-                <v-select
-                  v-model="selectedModelProxy"
-                  :items="store.models"
-                  item-title="name"
-                  item-value="id"
-                  :disabled="!canSwitchModel || store.isStreaming"
-                  density="compact"
-                  variant="outlined"
-                  rounded
+                <div style="width: 215px; max-width: 230px;">
+                  <v-select
+                    v-model="selectedModelProxy"
+                    :items="store.models"
+                    :item-title="canSwitchModel ? 'selectorLabel' : 'name'"
+                    item-value="id"
+                    :disabled="!canSwitchModel || store.isStreaming"
+                    density="compact"
+                    variant="outlined"
+                    rounded
+                    color="#42A5F5"
+                    bg-color="rgba(255,255,255,0.96)"
+                    class="ai-hero-select"
+                    hide-details
+                    :loading="store.loadingModels"
+                    :menu-props="{ contentClass: 'ai-model-select-menu', maxWidth: 360 }"
+                    :title="canSwitchModel ? $t('choose_ai_model') : $t('ai_no_model_access')"
+                  >
+                    <template #prepend-inner>
+                      <v-icon size="15" color="#1565C0">{{ canSwitchModel ? 'mdi-brain' : 'mdi-lock-outline' }}</v-icon>
+                    </template>
+                    <template #selection="{ item }">
+                      <div class="ai-model-selection d-flex align-center ga-1 text-truncate">
+                        <span
+                          v-if="canSwitchModel && item?.raw?.is_loaded"
+                          class="ai-model-loaded-dot flex-shrink-0"
+                          :title="$t('ai_model_loaded')"
+                        ></span>
+                        <span class="ai-model-selection-label text-truncate">
+                          {{ getModelDisplayLabel(item?.raw ?? item) }}
+                        </span>
+                      </div>
+                    </template>
+                    <template #item="{ item, props: itemProps }">
+                      <v-list-item
+                        v-bind="itemProps"
+                        :title="undefined"
+                        density="compact"
+                        class="ai-model-menu-item"
+                      >
+                        <template #prepend>
+                          <span
+                            v-if="canSwitchModel"
+                            class="ai-model-state-dot me-2 flex-shrink-0"
+                            :class="item?.raw?.is_loaded ? 'is-loaded' : 'is-unloaded'"
+                          ></span>
+                          <v-icon v-else size="15" color="#1565C0" class="me-2">mdi-lock-outline</v-icon>
+                        </template>
+                        <template #title>
+                          <div class="d-flex align-center ga-1" style="min-width: 0;">
+                            <span class="text-caption font-weight-bold text-truncate">
+                              {{ getModelDisplayLabel(item?.raw ?? item) }}
+                            </span>
+                          </div>
+                        </template>
+                        <template v-if="canSwitchModel" #subtitle>
+                          <div class="d-flex align-center ga-1 text-caption text-medium-emphasis" style="font-size: 10.5px;">
+                            <span>{{ item?.raw?.is_loaded ? $t('ai_model_loaded') : $t('ai_model_available') }}</span>
+                            <template v-if="formatModelContext(item?.raw)">
+                              <span>•</span>
+                              <span class="tabular-nums">{{ $t('ai_model_ctx', { ctx: formatModelContext(item?.raw) }) }}</span>
+                            </template>
+                            <template v-if="item?.raw?.quantization">
+                              <span>•</span>
+                              <span>{{ item.raw.quantization }}</span>
+                            </template>
+                          </div>
+                        </template>
+                        <template #append>
+                          <div v-if="canSwitchModel" class="d-flex align-center ga-1 ms-2 flex-shrink-0">
+                            <v-chip
+                              v-if="item?.raw?.is_loaded"
+                              size="x-small"
+                              color="success"
+                              variant="tonal"
+                              class="font-weight-bold"
+                            >
+                              {{ $t('ai_model_loaded') }}
+                            </v-chip>
+                            <v-chip
+                              size="x-small"
+                              color="#42A5F5"
+                              variant="tonal"
+                              class="font-weight-bold text-uppercase"
+                            >
+                              {{ getModelTypeBadge(item?.raw) }}
+                            </v-chip>
+                          </div>
+                        </template>
+                      </v-list-item>
+                    </template>
+                  </v-select>
+                </div>
+
+                <v-btn
+                  v-if="canSwitchModel"
+                  icon
+                  size="small"
+                  variant="flat"
                   color="#42A5F5"
-                  bg-color="rgba(255,255,255,0.96)"
-                  class="ai-hero-select"
-                  hide-details
-                  :loading="store.loadingModels"
-                  :title="canSwitchModel ? $t('choose_ai_model') : $t('ai_no_model_access')"
+                  height="34"
+                  width="34"
+                  class="flex-shrink-0 ai-hero-pill-btn ai-refresh-models-btn text-white"
+                  :disabled="store.loadingModels || store.isStreaming"
+                  :title="$t('ai_refresh_models')"
+                  :aria-label="$t('ai_refresh_models')"
+                  @click="store.refreshModels()"
                 >
-                  <template #prepend-inner>
-                    <v-icon size="15" color="#1565C0">{{ canSwitchModel ? 'mdi-brain' : 'mdi-lock-outline' }}</v-icon>
-                  </template>
-                </v-select>
+                  <v-icon
+                    size="17"
+                    color="white"
+                    :class="{ 'ai-spin-icon': store.loadingModels }"
+                  >
+                    mdi-refresh
+                  </v-icon>
+                </v-btn>
               </div>
 
               <!-- Thinking Level Menu -->
@@ -305,7 +400,26 @@
                     <v-list-item-title class="text-caption">{{ $t('ai_reset_window_layout') }}</v-list-item-title>
                   </v-list-item>
                   <v-divider v-if="isXsViewport || isCompactWindow" class="my-1" />
-                  <v-list-subheader v-if="isXsViewport || isCompactWindow" class="text-caption">{{ $t('choose_ai_model') }}</v-list-subheader>
+                  <div
+                    v-if="isXsViewport || isCompactWindow"
+                    class="d-flex align-center justify-space-between pe-2"
+                  >
+                    <v-list-subheader class="text-caption">{{ $t('choose_ai_model') }}</v-list-subheader>
+                    <v-btn
+                      v-if="canSwitchModel"
+                      icon
+                      size="x-small"
+                      variant="flat"
+                      color="#42A5F5"
+                      class="text-white"
+                      :disabled="store.loadingModels || store.isStreaming"
+                      :title="$t('ai_refresh_models')"
+                      :aria-label="$t('ai_refresh_models')"
+                      @click.stop="store.refreshModels()"
+                    >
+                      <v-icon size="14" color="white" :class="{ 'ai-spin-icon': store.loadingModels }">mdi-refresh</v-icon>
+                    </v-btn>
+                  </div>
                   <v-list-item
                     v-for="m in store.models"
                     v-show="isXsViewport || isCompactWindow"
@@ -316,9 +430,37 @@
                     @click="store.setSelectedModel(m.id)"
                   >
                     <template #prepend>
-                      <v-icon size="16" color="#42A5F5">{{ canSwitchModel ? 'mdi-brain' : 'mdi-lock-outline' }}</v-icon>
+                      <span
+                        v-if="canSwitchModel && m.is_loaded"
+                        class="ai-model-state-dot is-loaded me-2 flex-shrink-0"
+                        :title="$t('ai_model_loaded')"
+                      ></span>
+                      <v-icon v-else size="16" color="#42A5F5">{{ canSwitchModel ? 'mdi-brain' : 'mdi-lock-outline' }}</v-icon>
                     </template>
-                    <v-list-item-title class="text-caption">{{ formatSafeModelName(m.name || m.id) }}</v-list-item-title>
+                    <v-list-item-title class="text-caption font-weight-medium text-truncate">
+                      {{ getModelDisplayLabel(m) }}
+                    </v-list-item-title>
+                    <template v-if="canSwitchModel" #append>
+                      <div class="d-flex align-center ga-1 ms-2 flex-shrink-0">
+                        <v-chip
+                          v-if="m.is_loaded"
+                          size="x-small"
+                          color="success"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ $t('ai_model_loaded') }}
+                        </v-chip>
+                        <v-chip
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="font-weight-bold text-uppercase"
+                        >
+                          {{ getModelTypeBadge(m) }}
+                        </v-chip>
+                      </div>
+                    </template>
                   </v-list-item>
                   <v-divider class="my-1" />
                   <v-list-subheader class="text-caption">{{ $t('thinking_level') }}</v-list-subheader>
@@ -2025,6 +2167,33 @@
       </template>
     </v-snackbar>
 
+    <!-- Subtle Model Refresh Feedback Toast -->
+    <v-snackbar
+      v-model="store.modelRefreshFeedback.show"
+      :timeout="2800"
+      location="top center"
+      :color="store.modelRefreshFeedback.online ? '#1565C0' : 'warning'"
+      rounded="pill"
+      elevation="8"
+      class="ai-model-toast-snackbar"
+      @update:modelValue="val => { if (!val) store.dismissModelRefreshFeedback(); }"
+    >
+      <div class="d-flex align-center ga-2 text-caption font-weight-bold text-white">
+        <v-icon size="16" color="white">
+          {{ store.modelRefreshFeedback.online ? 'mdi-check-circle-outline' : 'mdi-lan-disconnect' }}
+        </v-icon>
+        <span>
+          {{
+            store.modelRefreshFeedback.online
+              ? (store.modelRefreshFeedback.count === 1
+                ? $t('ai_models_refreshed_one')
+                : $t('ai_models_refreshed', { count: formatInt(store.modelRefreshFeedback.count) }))
+              : $t('ai_models_offline_fallback')
+          }}
+        </span>
+      </div>
+    </v-snackbar>
+
     <!-- Dev-Only /break-ui Segmented Control (Never ships in normal production views) -->
     <div v-if="store.isDevToggleVisible" class="ai-dev-breakui-bar" role="group" aria-label="Fixture Switcher">
       <button
@@ -3359,6 +3528,40 @@ export default {
       }
       return clean;
     },
+    getModelDisplayLabel(model) {
+      if (!this.canSwitchModel) {
+        return 'Jupiter AI Assistant';
+      }
+      if (!model) return 'Jupiter AI Assistant';
+      if (typeof model === 'string') {
+        const found = (this.store.models || []).find((m) => m.id === model || m.slug === model);
+        if (found) {
+          return String(found.selectorLabel || found.display_label || found.slug || found.model_key || found.id);
+        }
+        return model.includes('/') ? model.slice(model.lastIndexOf('/') + 1) : model;
+      }
+      const raw = model.raw && typeof model.raw === 'object' ? model.raw : model;
+      const candidate = raw.selectorLabel || raw.display_label || raw.slug || raw.model_key || raw.id || raw.name;
+      if (candidate && typeof candidate === 'string') {
+        return candidate;
+      }
+      return 'Jupiter AI Assistant';
+    },
+    getModelTypeBadge(model) {
+      const raw = model?.raw && typeof model.raw === 'object' ? model.raw : model;
+      const t = String(raw?.model_type || raw?.type || 'llm').toUpperCase();
+      return t === 'VLM' ? 'VLM' : 'LLM';
+    },
+    formatModelContext(model) {
+      const raw = model?.raw && typeof model.raw === 'object' ? model.raw : model;
+      const ctx = Number(raw?.loaded_context_length || raw?.context_length || raw?.max_context_length || 0);
+      if (!Number.isFinite(ctx) || ctx <= 0) return '';
+      if (ctx >= 1024) {
+        const k = ctx % 1024 === 0 ? ctx / 1024 : Math.round(ctx / 1000);
+        return `${k}K`;
+      }
+      return String(ctx);
+    },
     getStageLabel(stage) {
       if (stage === 'querying') return this.$t('ai_stage_querying');
       if (stage === 'synthesizing_ui') return this.$t('ai_stage_synthesizing_ui');
@@ -4611,31 +4814,99 @@ export default {
   min-height: 34px !important;
   height: 34px !important;
   font-size: 12px;
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  color: #0D47A1 !important;
+}
+
+.ai-hero-select :deep(.v-field--disabled) {
+  opacity: 0.9 !important;
 }
 
 .ai-hero-select :deep(.v-field__input) {
   min-height: 34px !important;
+  height: 34px !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
+  padding-inline-end: 2px !important;
   align-items: center !important;
-  color: #0F172A !important;
-  font-weight: 600 !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
+  color: #0D47A1 !important;
+  font-weight: 700 !important;
   opacity: 1 !important;
 }
 
-.ai-hero-select :deep(.v-select__selection-text) {
-  color: #0F172A !important;
-  font-weight: 600 !important;
+.ai-hero-select :deep(.v-select__selection) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  margin-inline-end: 0 !important;
+  color: #0D47A1 !important;
+  opacity: 1 !important;
+}
+
+.ai-hero-select :deep(.v-select__selection-text),
+.ai-hero-select :deep(.ai-model-selection-label) {
+  color: #0D47A1 !important;
+  font-weight: 700 !important;
+  font-size: 12px !important;
+  line-height: 1.25 !important;
   opacity: 1 !important;
 }
 
 .ai-hero-select :deep(input) {
+  width: 0 !important;
+  min-width: 0 !important;
+  flex: 0 0 0px !important;
+  padding: 0 !important;
   opacity: 0 !important;
 }
 
 .ai-hero-select :deep(.v-field__append-inner .v-icon) {
-  color: #1E293B !important;
-  opacity: 0.78 !important;
+  color: #1565C0 !important;
+  opacity: 0.85 !important;
+}
+
+.ai-model-selection {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ai-model-loaded-dot,
+.ai-model-state-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #10B981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.22);
+}
+
+.ai-model-state-dot.is-unloaded {
+  background: rgba(148, 163, 184, 0.72);
+  box-shadow: none;
+}
+
+.ai-refresh-models-btn {
+  background-color: #42A5F5 !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow: 0 2px 6px rgba(13, 71, 161, 0.25);
+}
+
+.ai-spin-icon {
+  animation: ai-spin-rot 0.85s linear infinite;
+}
+
+@keyframes ai-spin-rot {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-spin-icon {
+    animation: none !important;
+  }
 }
 
 .ai-hero-pill-btn {
@@ -5207,6 +5478,26 @@ export default {
 .ai-dialog-overlay,
 .ai-summary-snackbar {
   z-index: 100005 !important;
+}
+
+.ai-model-toast-snackbar {
+  z-index: 100008 !important;
+}
+
+.ai-model-select-menu {
+  z-index: 100020 !important;
+}
+
+.ai-model-select-menu .v-list {
+  min-width: 265px;
+  background: rgb(var(--v-theme-surface)) !important;
+  color: rgb(var(--v-theme-on-surface)) !important;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 12px !important;
+}
+
+.ai-model-select-menu .ai-model-menu-item {
+  min-height: 44px !important;
 }
 
 .v-overlay__content.ai-floating-overlay {

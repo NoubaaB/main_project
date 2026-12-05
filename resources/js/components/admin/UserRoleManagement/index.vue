@@ -509,7 +509,13 @@
                 <template #item="{ item, props: p }">
                   <v-list-item v-bind="p">
                     <template #append>
-                      <v-chip size="x-small" color="#AD1457" variant="tonal">{{ item.raw.tag }}</v-chip>
+                      <v-chip
+                        size="x-small"
+                        :color="item.raw?.is_loaded ? 'success' : '#AD1457'"
+                        variant="tonal"
+                      >
+                        {{ item.raw?.tag || 'LLM' }}
+                      </v-chip>
                     </template>
                   </v-list-item>
                 </template>
@@ -908,6 +914,66 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
+const DEFAULT_AI_MODEL_ID = 'qwen/qwen4-35b-a3b';
+const EMBEDDING_AI_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
+const FALLBACK_AI_MODELS = [
+  { id: 'qwen/qwen4-35b-a3b', slug: 'qwen4-35b-a3b', name: 'Qwen4 35B A3B', tag: 'LLM', type: 'llm', is_embedding: false },
+  { id: 'qwen/qwen3.8-27b', slug: 'qwen3.8-27b', name: 'Qwen 3.8 27B', tag: 'LLM', type: 'llm', is_embedding: false },
+  { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', tag: 'Carbon Core', type: 'llm', is_embedding: false },
+  { id: 'gemini-4-argon', name: 'Gemini 4 Argon', tag: 'Ultra Fast', type: 'llm', is_embedding: false },
+  { id: 'gemini-4-neon', name: 'Gemini 4 Neon', tag: 'Visual Analytics', type: 'llm', is_embedding: false },
+  { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', tag: 'Deep Reasoning', type: 'llm', is_embedding: false },
+  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', tag: 'Recommended', type: 'llm', is_embedding: false },
+  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', tag: 'High Performance', type: 'llm', is_embedding: false },
+  { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', tag: 'Hybrid Thinking', type: 'llm', is_embedding: false },
+  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite', tag: 'Low Latency', type: 'llm', is_embedding: false },
+  { id: 'gemini-flash-lite-latest', name: 'Gemini Flash-Lite Latest', tag: 'Stable', type: 'llm', is_embedding: false },
+  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', tag: 'Complex Logic', type: 'llm', is_embedding: false },
+  { id: 'gemma-4-31b-it', name: 'Gemma 4 31B IT', tag: 'Open Weights', type: 'llm', is_embedding: false },
+  { id: 'gpt-oss:120b-cloud', name: 'GPT-OSS 120B Cloud', tag: 'Deep Reasoning', type: 'llm', is_embedding: false },
+  { id: 'qwen3:14b', name: 'Qwen 3 14B', tag: 'Local', type: 'llm', is_embedding: false },
+];
+
+function isEmbeddingAiModel(item) {
+  if (!item) return false;
+  if (typeof item === 'string') return EMBEDDING_AI_MODEL_RE.test(item);
+  if (typeof item !== 'object') return false;
+  if (item.is_embedding === true) return true;
+  const typeStr = String(item.type || item.model_type || '').trim().toLowerCase();
+  if (['embedding', 'embeddings', 'rerank', 'reranker'].includes(typeStr)) return true;
+  const archStr = String(item.arch || item.architecture || '').trim();
+  if (/(?:bert|nomic|bge|e5|rerank|minilm)/i.test(archStr)) return true;
+  const probe = [item.id, item.slug, item.model_key, item.name, item.tag].filter(Boolean).join(' ');
+  return EMBEDDING_AI_MODEL_RE.test(probe);
+}
+
+function filterNonEmbeddingAiModels(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const clean = [];
+  for (const raw of list) {
+    if (!raw || isEmbeddingAiModel(raw)) continue;
+    const id = typeof raw === 'string' ? raw.trim() : String(raw.id || raw.slug || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (typeof raw === 'string') {
+      const slug = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
+      clean.push({ id, slug, name: slug, tag: 'LLM', type: 'llm', is_embedding: false });
+    } else {
+      const slug = String(raw.slug || (id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id));
+      clean.push({
+        ...raw,
+        id,
+        slug,
+        name: String(raw.name || slug || id),
+        tag: String(raw.tag || (raw.is_loaded ? 'LLM • Loaded' : 'LLM')),
+        is_embedding: false,
+      });
+    }
+  }
+  return clean;
+}
+
 export default {
   name: 'UserRoleManagement',
   components: { SegmentedPillToggle },
@@ -920,22 +986,8 @@ export default {
       searchQuery: '',
       userStatusFilter: 'all', // 'all', 'active', 'disabled'
       roleFilter: 'all', // 'all', 'super_admin'
-      // AI Models
-      allAiModels: [
-        { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', tag: 'Carbon Core' },
-        { id: 'gemini-4-argon', name: 'Gemini 4 Argon', tag: 'Ultra Fast' },
-        { id: 'gemini-4-neon', name: 'Gemini 4 Neon', tag: 'Visual Analytics' },
-        { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', tag: 'Deep Reasoning' },
-        { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', tag: 'Recommended' },
-        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', tag: 'High Performance' },
-        { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', tag: 'Hybrid Thinking' },
-        { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite', tag: 'Low Latency' },
-        { id: 'gemini-flash-lite-latest', name: 'Gemini Flash-Lite Latest', tag: 'Stable' },
-        { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', tag: 'Complex Logic' },
-        { id: 'gemma-4-31b-it', name: 'Gemma 4 31B IT', tag: 'Open Weights' },
-        { id: 'gpt-oss:120b-cloud', name: 'GPT-OSS 120B Cloud', tag: 'Deep Reasoning' },
-        { id: 'qwen3:14b', name: 'Qwen 3 14B', tag: 'Local' },
-      ],
+      // AI Models (synced live from RoleController / UserManagementController; strictly non-embedding)
+      allAiModels: filterNonEmbeddingAiModels(FALLBACK_AI_MODELS),
       // Users
       users: [],
       loadingUsers: false,
@@ -948,7 +1000,7 @@ export default {
         role_id: null,
         can_select_ai_model: true,
         allowed_ai_models: [],
-        default_ai_model: 'gemini-4-carbon',
+        default_ai_model: DEFAULT_AI_MODEL_ID,
       },
       savingUser: false,
       togglingUserId: null,
@@ -1152,7 +1204,7 @@ export default {
   methods: {
     getModelName(modelId) {
       if (!modelId) return '-';
-      const m = this.allAiModels.find(item => item.id === modelId);
+      const m = this.allAiModels.find(item => item.id === modelId || item.slug === modelId);
       return m ? m.name : modelId;
     },
 
@@ -1265,7 +1317,10 @@ export default {
         const r = await axios.get('/api/admin/users');
         this.users = r.data.users;
         if (r.data.all_ai_models && Array.isArray(r.data.all_ai_models)) {
-          this.allAiModels = r.data.all_ai_models;
+          const cleanModels = filterNonEmbeddingAiModels(r.data.all_ai_models);
+          if (cleanModels.length > 0) {
+            this.allAiModels = cleanModels;
+          }
         }
         this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
@@ -1274,6 +1329,7 @@ export default {
 
     openUserDialog(user) {
       this.editingUser = user;
+      const fallbackDefault = this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID;
       if (user) {
         this.userForm = {
           name: user.name,
@@ -1282,7 +1338,7 @@ export default {
           role_id: user.role_id,
           can_select_ai_model: user.can_select_ai_model !== null ? !!user.can_select_ai_model : !!user.can_select_ai_model_computed,
           allowed_ai_models: Array.isArray(user.allowed_ai_models) ? [...user.allowed_ai_models] : (Array.isArray(user.effective_allowed_ai_models) ? [...user.effective_allowed_ai_models] : []),
-          default_ai_model: user.default_ai_model || user.effective_default_ai_model || 'gemini-4-carbon',
+          default_ai_model: user.default_ai_model || user.effective_default_ai_model || fallbackDefault,
         };
       } else {
         this.userForm = {
@@ -1292,7 +1348,7 @@ export default {
           role_id: this.roles.length ? this.roles[0].id : null,
           can_select_ai_model: true,
           allowed_ai_models: [],
-          default_ai_model: 'gemini-4-carbon',
+          default_ai_model: fallbackDefault,
         };
       }
       this.userDialog = true;
@@ -1307,7 +1363,7 @@ export default {
           role_id: this.userForm.role_id,
           can_select_ai_model: this.userForm.can_select_ai_model,
           allowed_ai_models: this.userForm.allowed_ai_models && this.userForm.allowed_ai_models.length ? this.userForm.allowed_ai_models : null,
-          default_ai_model: this.userForm.default_ai_model || 'gemini-4-carbon',
+          default_ai_model: this.userForm.default_ai_model || this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID,
         };
         if (this.userForm.password) {
           payload.password = this.userForm.password;
@@ -1430,7 +1486,10 @@ export default {
         this.roles = r.data.roles;
         this.permissionGroups = r.data.permission_groups || {};
         if (r.data.all_ai_models && Array.isArray(r.data.all_ai_models)) {
-          this.allAiModels = r.data.all_ai_models;
+          const cleanModels = filterNonEmbeddingAiModels(r.data.all_ai_models);
+          if (cleanModels.length > 0) {
+            this.allAiModels = cleanModels;
+          }
         }
         this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }

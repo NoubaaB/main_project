@@ -4663,5 +4663,12 @@
   "bulk_select_article_to_apply": "Select an article above to apply to all checked detail lines",
   "bulk_selected_records_table": "Selected Records — Live Interactive Editor",
   "bulk_uncheck_all": "Uncheck all",
-  "bulk_was_label": "Original"
+  "bulk_was_label": "Original",
+  "ai_refresh_models": "Refresh AI Models",
+  "ai_model_loaded": "Loaded",
+  "ai_model_available": "Available",
+  "ai_model_ctx": "{ctx} ctx",
+  "ai_models_refreshed": "Models refreshed ({count} available)",
+  "ai_models_refreshed_one": "Models refreshed (1 available)",
+  "ai_models_offline_fallback": "AI engine offline — showing fallback models"
 }

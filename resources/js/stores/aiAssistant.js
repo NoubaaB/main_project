@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import axios from 'axios';
 import mitt from '@/plugins/mitt.js';
+import i18n from '@/plugins/i18n';
 import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
@@ -9,24 +10,113 @@ import { useCompanySettings } from '@/stores/CompanySettings';
 const STORAGE_MODEL_KEY = 'jupiter_ai_selected_model';
 const STORAGE_THINKING_LEVEL_KEY = 'jupiter_ai_thinking_level';
 const STORAGE_ACTIVE_CONV_KEY = 'jupiter_ai_active_conv_id';
+const DEFAULT_MODEL_ID = 'qwen/qwen4-35b-a3b';
 
 const TECH_MODEL_RE = /(?:qwen|lm\s*studio|lmstudio|ollama|openai|anthropic|llama|mistral|gemma|deepseek|gpt|claude|gemini|huggingface|gguf|mlx|vllm|\bvue\b|\blaravel\b|\bmysql\b|\bphp\b|\/)/i;
+const EMBEDDING_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
 
 const FALLBACK_MODELS = [
   {
-    id: 'qwen/qwen3.8-27b',
+    id: 'qwen/qwen4-35b-a3b',
+    slug: 'qwen4-35b-a3b',
+    model_key: 'qwen4-35b-a3b',
     name: 'Jupiter AI Assistant',
+    label: 'Jupiter AI Assistant',
+    display_label: 'qwen4-35b-a3b',
+    selectorLabel: 'qwen4-35b-a3b',
+    modelSlug: 'qwen4-35b-a3b',
     tag: 'Default',
     provider: 'internal',
     owned_by: 'jupiter',
+    state: 'loaded',
+    is_loaded: true,
+    model_type: 'llm',
+    type: 'llm',
+    context_length: null,
+    max_context_length: null,
+    loaded_context_length: null,
+    quantization: null,
+    is_default: true,
+    is_embedding: false,
+    supports_reasoning: true,
+    thinking_supported: true,
+  },
+  {
+    id: 'qwen/qwen3.8-27b',
+    slug: 'qwen3.8-27b',
+    model_key: 'qwen3.8-27b',
+    name: 'Jupiter AI Model 1',
+    label: 'Jupiter AI Model 1',
+    display_label: 'qwen3.8-27b',
+    selectorLabel: 'qwen3.8-27b',
+    modelSlug: 'qwen3.8-27b',
+    tag: 'Reasoning',
+    provider: 'internal',
+    owned_by: 'jupiter',
+    state: 'not-loaded',
+    is_loaded: false,
+    model_type: 'llm',
+    type: 'llm',
+    context_length: null,
+    max_context_length: null,
+    loaded_context_length: null,
+    quantization: null,
+    is_default: false,
+    is_embedding: false,
+    supports_reasoning: true,
     thinking_supported: true,
   },
 ];
 
+function isEmbeddingModelEntry(rawModel) {
+  if (!rawModel) return false;
+  if (typeof rawModel === 'string') {
+    return EMBEDDING_MODEL_RE.test(rawModel.trim());
+  }
+  if (typeof rawModel !== 'object') return false;
+  if (rawModel.is_embedding === true) return true;
+  const typeStr = String(rawModel.type || rawModel.model_type || '').trim().toLowerCase();
+  if (['embedding', 'embeddings', 'rerank', 'reranker'].includes(typeStr)) return true;
+  const archStr = String(rawModel.arch || rawModel.architecture || '').trim();
+  if (/(?:bert|nomic|bge|e5|rerank|minilm)/i.test(archStr)) return true;
+  const probe = [
+    rawModel.id,
+    rawModel.slug,
+    rawModel.model_key,
+    rawModel.name,
+    rawModel.label,
+    rawModel.display_label,
+    rawModel.tag,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return EMBEDDING_MODEL_RE.test(probe);
+}
+
+function extractModelSlug(id, rawObj = null) {
+  const explicit = rawObj && typeof rawObj === 'object'
+    ? String(rawObj.slug || rawObj.model_key || '').trim()
+    : '';
+  if (explicit) return explicit;
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return '';
+  return cleanId.includes('/') ? cleanId.slice(cleanId.lastIndexOf('/') + 1) : cleanId;
+}
+
+function getInitialSelectedModel() {
+  try {
+    const stored = localStorage.getItem(STORAGE_MODEL_KEY);
+    if (stored && !isEmbeddingModelEntry(stored)) {
+      return stored;
+    }
+  } catch (_) {}
+  return DEFAULT_MODEL_ID;
+}
+
 function sanitizeModelDisplayName(rawName, idx = 0, total = 1) {
   const clean = String(rawName || '').trim();
   if (!clean || TECH_MODEL_RE.test(clean)) {
-    return total > 1 ? `Jupiter AI Model ${idx + 1}` : 'Jupiter AI Assistant';
+    return idx === 0 || total <= 1 ? 'Jupiter AI Assistant' : `Jupiter AI Model ${idx}`;
   }
   return clean;
 }
@@ -41,26 +131,87 @@ function sanitizeModelTag(rawTag) {
   return clean;
 }
 
-function sanitizeModelEntry(rawModel, idx = 0, total = 1) {
+function sanitizeModelEntry(rawModel, idx = 0, total = 1, canSelect = true) {
+  if (isEmbeddingModelEntry(rawModel)) {
+    return null;
+  }
   if (typeof rawModel === 'string') {
+    const id = rawModel.trim();
+    if (!id) return null;
+    const confidentialName = idx === 0 || total <= 1 ? 'Jupiter AI Assistant' : `Jupiter AI Model ${idx}`;
+    const rawSlug = extractModelSlug(id);
+    const visibleLabel = canSelect ? rawSlug : 'Jupiter AI Assistant';
     return {
-      id: rawModel,
-      name: total > 1 ? `Jupiter AI Model ${idx + 1}` : 'Jupiter AI Assistant',
+      id,
+      slug: canSelect ? rawSlug : 'jupiter-ai-assistant',
+      model_key: canSelect ? rawSlug : 'jupiter-ai-assistant',
+      modelSlug: canSelect ? rawSlug : '',
+      name: confidentialName,
+      label: confidentialName,
+      display_label: visibleLabel,
+      selectorLabel: visibleLabel,
       tag: 'Default',
       provider: 'internal',
       owned_by: 'jupiter',
+      state: 'not-loaded',
+      is_loaded: false,
+      model_type: 'llm',
+      type: 'llm',
+      context_length: null,
+      max_context_length: null,
+      loaded_context_length: null,
+      quantization: null,
+      is_default: idx === 0,
+      is_embedding: false,
+      supports_reasoning: true,
       thinking_supported: true,
     };
   }
   if (!rawModel || typeof rawModel !== 'object') {
     return { ...FALLBACK_MODELS[0] };
   }
+  const id = String(rawModel.id || rawModel.model_key || rawModel.slug || '').trim();
+  if (!id || isEmbeddingModelEntry(id)) {
+    return null;
+  }
+  const confidentialName = sanitizeModelDisplayName(rawModel.name || rawModel.label || id, idx, total);
+  const rawSlug = extractModelSlug(id, rawModel);
+  const backendDisplay = String(rawModel.display_label || '').trim();
+  const visibleLabel = canSelect
+    ? (backendDisplay && backendDisplay !== 'Jupiter AI Assistant' ? backendDisplay : rawSlug)
+    : 'Jupiter AI Assistant';
+  const modelType = String(rawModel.model_type || rawModel.type || 'llm').trim().toLowerCase() === 'vlm' ? 'vlm' : 'llm';
+  const isLoaded = Boolean(rawModel.is_loaded ?? (String(rawModel.state || '').toLowerCase() === 'loaded'));
+  const state = String(rawModel.state || (isLoaded ? 'loaded' : 'not-loaded'));
+  const supportsReasoning = rawModel.supports_reasoning !== undefined ? Boolean(rawModel.supports_reasoning) : true;
+
   return {
     ...rawModel,
-    name: sanitizeModelDisplayName(rawModel.name || rawModel.id, idx, total),
+    id,
+    slug: canSelect ? rawSlug : 'jupiter-ai-assistant',
+    model_key: canSelect ? (String(rawModel.model_key || '').trim() || rawSlug) : 'jupiter-ai-assistant',
+    modelSlug: canSelect ? rawSlug : '',
+    name: confidentialName,
+    label: confidentialName,
+    display_label: visibleLabel,
+    selectorLabel: visibleLabel,
     tag: sanitizeModelTag(rawModel.tag),
     provider: 'internal',
     owned_by: 'jupiter',
+    state,
+    is_loaded: isLoaded,
+    model_type: modelType,
+    type: modelType,
+    context_length: rawModel.context_length ?? rawModel.max_context_length ?? null,
+    max_context_length: rawModel.max_context_length ?? rawModel.context_length ?? null,
+    loaded_context_length: rawModel.loaded_context_length ?? null,
+    quantization: rawModel.quantization ?? null,
+    arch: rawModel.arch ?? null,
+    params: rawModel.params ?? null,
+    is_default: Boolean(rawModel.is_default ?? idx === 0),
+    is_embedding: false,
+    supports_reasoning: supportsReasoning,
+    thinking_supported: rawModel.thinking_supported !== undefined ? Boolean(rawModel.thinking_supported) : supportsReasoning,
   };
 }
 
@@ -261,10 +412,19 @@ export const useAiAssistant = defineStore('aiAssistant', {
 
     // Models & thinking settings
     models: [...FALLBACK_MODELS],
-    selectedModel: localStorage.getItem(STORAGE_MODEL_KEY) || 'qwen/qwen3.8-27b',
+    selectedModel: getInitialSelectedModel(),
     canSelectModel: true,
     lmstudioOnline: true,
     thinkingLevel: localStorage.getItem(STORAGE_THINKING_LEVEL_KEY) || 'high',
+    modelRefreshFeedback: {
+      show: false,
+      ok: true,
+      online: true,
+      count: 0,
+      message: '',
+      ts: 0,
+    },
+    _modelRefreshTimer: null,
 
     // Loading & streaming states
     loadingModels: false,
@@ -349,7 +509,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       return this.displayedConversations.find((c) => String(c.id) === String(id)) || null;
     },
     currentModelObj: (state) => {
-      return state.models.find((m) => m.id === state.selectedModel) || state.models[0] || FALLBACK_MODELS[0];
+      return state.models.find((m) => m.id === state.selectedModel || m.slug === state.selectedModel) || state.models[0] || FALLBACK_MODELS[0];
     },
     activeFiscalContext() {
       return useCompanySettings().fiscalContext;
@@ -367,7 +527,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
       if (this.devFixtureMode !== 'live' && !this.devFixturePreset) {
         this.setDevFixtureMode(this.devFixtureMode, false);
       }
-      if (!this.loadingModels && this.models.length <= 1) {
+      if (!this.loadingModels) {
         this.fetchModels();
       }
       if (this.devFixtureMode === 'live' && this.conversations.length === 0) {
@@ -385,7 +545,7 @@ export const useAiAssistant = defineStore('aiAssistant', {
     },
 
     setSelectedModel(modelId) {
-      if (!modelId) return;
+      if (!modelId || isEmbeddingModelEntry(modelId)) return;
       this.selectedModel = modelId;
       try { localStorage.setItem(STORAGE_MODEL_KEY, modelId); } catch (_) {}
     },
@@ -442,35 +602,100 @@ export const useAiAssistant = defineStore('aiAssistant', {
       }
     },
 
-    async fetchModels() {
+    async fetchModels(forceRefresh = false) {
       this.loadingModels = true;
       try {
-        const res = await axios.get('/api/ai/models');
+        const url = forceRefresh ? '/api/ai/models?refresh=1' : '/api/ai/models';
+        const res = await axios.get(url);
         const data = res.data || {};
-        const rawList = Array.isArray(data.models) && data.models.length ? data.models : [...FALLBACK_MODELS];
-        const list = rawList.map((m, idx) => sanitizeModelEntry(m, idx, rawList.length));
-        this.models = list;
         if (data.can_select_model !== undefined || data.can_select !== undefined) {
           this.canSelectModel = Boolean(data.can_select_model ?? data.can_select);
         }
         if (data.lmstudio_online !== undefined) {
           this.lmstudioOnline = Boolean(data.lmstudio_online);
         }
-        const savedValid = list.some((m) => m.id === this.selectedModel);
-        if (!savedValid) {
+        const rawCandidates = Array.isArray(data.models) && data.models.length
+          ? data.models.filter((m) => !isEmbeddingModelEntry(m))
+          : [];
+        const baseList = rawCandidates.length
+          ? rawCandidates
+          : FALLBACK_MODELS.filter((m) => !isEmbeddingModelEntry(m));
+        const sanitized = baseList
+          .map((m, idx) => sanitizeModelEntry(m, idx, baseList.length, this.canSelectModel))
+          .filter(Boolean);
+        const list = sanitized.length
+          ? sanitized
+          : FALLBACK_MODELS
+              .map((m, idx) => sanitizeModelEntry(m, idx, FALLBACK_MODELS.length, this.canSelectModel))
+              .filter(Boolean);
+        this.models = list;
+
+        const exactMatch = list.find((m) => m.id === this.selectedModel);
+        const slugMatch = !exactMatch
+          ? list.find((m) => this.canSelectModel && m.slug && m.slug === this.selectedModel)
+          : null;
+        if (slugMatch) {
+          this.setSelectedModel(slugMatch.id);
+        } else if (!exactMatch && list.length > 0) {
           const def = data.default_model && list.some((m) => m.id === data.default_model)
             ? data.default_model
             : list[0].id;
           this.setSelectedModel(def);
         }
+        return { ok: true, count: list.length, online: this.lmstudioOnline, models: list };
       } catch (_) {
         this.lmstudioOnline = false;
-        this.models = this.models.length
-          ? this.models.map((m, idx) => sanitizeModelEntry(m, idx, this.models.length))
-          : [...FALLBACK_MODELS];
+        const safeExisting = (this.models || []).filter((m) => !isEmbeddingModelEntry(m));
+        const fallbackSource = safeExisting.length ? safeExisting : FALLBACK_MODELS;
+        const list = fallbackSource
+          .map((m, idx) => sanitizeModelEntry(m, idx, fallbackSource.length, this.canSelectModel))
+          .filter(Boolean);
+        this.models = list.length ? list : [...FALLBACK_MODELS];
+        return { ok: false, count: this.models.length, online: false, models: this.models };
       } finally {
         this.loadingModels = false;
       }
+    },
+
+    dismissModelRefreshFeedback() {
+      if (this._modelRefreshTimer) {
+        clearTimeout(this._modelRefreshTimer);
+        this._modelRefreshTimer = null;
+      }
+      this.modelRefreshFeedback.show = false;
+    },
+
+    async refreshModels() {
+      const result = await this.fetchModels(true);
+      if (this._modelRefreshTimer) {
+        clearTimeout(this._modelRefreshTimer);
+        this._modelRefreshTimer = null;
+      }
+      let message = '';
+      try {
+        message = this.lmstudioOnline
+          ? (this.models.length === 1
+            ? i18n.global.t('ai_models_refreshed_one')
+            : i18n.global.t('ai_models_refreshed', { count: this.models.length }))
+          : i18n.global.t('ai_models_offline_fallback');
+      } catch (_) {
+        message = this.lmstudioOnline
+          ? `Models refreshed (${this.models.length})`
+          : 'AI engine offline';
+      }
+      this.modelRefreshFeedback = {
+        show: true,
+        ok: Boolean(result?.ok),
+        online: Boolean(this.lmstudioOnline),
+        count: this.models.length,
+        message,
+        ts: Date.now(),
+      };
+      this._modelRefreshTimer = setTimeout(() => {
+        this.modelRefreshFeedback.show = false;
+        this._modelRefreshTimer = null;
+      }, 2800);
+      return result;
     },
 
     async fetchConversations() {
@@ -1868,6 +2093,9 @@ export const useAiAssistant = defineStore('aiAssistant', {
                 : { ...(m.metadata || {}), sqlQuery: null, sqlDatasets: [], previewRows: [] },
             }));
           }
+          if (this.devFixtureMode === 'live' && !this.loadingModels) {
+            this.fetchModels();
+          }
           return;
         }
 
@@ -1916,6 +2144,10 @@ export const useAiAssistant = defineStore('aiAssistant', {
       if (this._snackbarTimer) {
         clearInterval(this._snackbarTimer);
         this._snackbarTimer = null;
+      }
+      if (this._modelRefreshTimer) {
+        clearTimeout(this._modelRefreshTimer);
+        this._modelRefreshTimer = null;
       }
       this._stopThinkingTicker();
     },

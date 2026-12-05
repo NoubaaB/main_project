@@ -4663,5 +4663,12 @@
   "bulk_select_article_to_apply": "Seleccione un artículo arriba para aplicarlo a todas las líneas de detalle marcadas",
   "bulk_selected_records_table": "Registros seleccionados — Editor interactivo en vivo",
   "bulk_uncheck_all": "Desmarcar todo",
-  "bulk_was_label": "Original"
+  "bulk_was_label": "Original",
+  "ai_refresh_models": "Actualizar modelos de IA",
+  "ai_model_loaded": "Cargado",
+  "ai_model_available": "Disponible",
+  "ai_model_ctx": "{ctx} ctx",
+  "ai_models_refreshed": "Modelos actualizados ({count} disponibles)",
+  "ai_models_refreshed_one": "Modelos actualizados (1 disponible)",
+  "ai_models_offline_fallback": "Motor de IA sin conexión — mostrando modelos de respaldo"
 }

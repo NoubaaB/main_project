@@ -4663,5 +4663,12 @@
   "bulk_select_article_to_apply": "Sélectionnez un article ci-dessus à appliquer à toutes les lignes de détail cochées",
   "bulk_selected_records_table": "Enregistrements sélectionnés — Éditeur interactif en direct",
   "bulk_uncheck_all": "Tout décocher",
-  "bulk_was_label": "Initial"
+  "bulk_was_label": "Initial",
+  "ai_refresh_models": "Actualiser les modèles d'IA",
+  "ai_model_loaded": "Chargé",
+  "ai_model_available": "Disponible",
+  "ai_model_ctx": "{ctx} ctx",
+  "ai_models_refreshed": "Modèles actualisés ({count} disponibles)",
+  "ai_models_refreshed_one": "Modèles actualisés (1 disponible)",
+  "ai_models_offline_fallback": "Moteur IA hors ligne — modèles de secours affichés"
 }

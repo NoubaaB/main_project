@@ -863,14 +863,19 @@ test('supports conversation CRUD, export/import, and message reactions/deletion'
 });
 
 test('verifies live LM Studio LAN API connectivity, Qwen 3.8 reasoning separation, and Dakhla 0% TVA response when reachable', function () {
-    $lm = new LMStudioService(null, config('services.lmstudio.url', 'http://192.168.1.160:1234'), 'qwen/qwen3.8-27b');
+    $lm = new LMStudioService(null, config('services.lmstudio.url', 'http://192.168.1.160:1234'), config('services.lmstudio.model', 'qwen/qwen4-35b-a3b'));
     $discovery = $lm->listModels();
 
     if (!$discovery['lmstudio_online']) {
         $this->markTestSkipped('Live LM Studio LAN server at 192.168.1.160:1234 is not reachable from test runner.');
     }
 
-    expect(array_column($discovery['models'], 'id'))->toContain('qwen/qwen3.8-27b');
+    $discoveredIds = array_column($discovery['models'], 'id');
+    expect($discoveredIds)->toContain('qwen/qwen4-35b-a3b');
+    expect($discoveredIds)->toContain('qwen/qwen3.8-27b');
+    expect($discoveredIds)->not->toContain('text-embedding-nomic-embed-text-v1.5');
+
+    $liveModel = collect($discovery['models'])->firstWhere('is_loaded', true)['id'] ?? $discovery['default_model'];
 
     $dakhlaPrompt = app(DakhlaAccountingPromptService::class);
     $thinkingDeltas = [];
@@ -882,9 +887,9 @@ test('verifies live LM Studio LAN API connectivity, Qwen 3.8 reasoning separatio
             ['role' => 'user', 'content' => 'In Dakhla, Morocco, for a client invoice of 10000 DH, what is the TVA rate (%) and final Net amount to pay? Reply concisely in 1 sentence.'],
         ],
         [
-            'model' => 'qwen/qwen3.8-27b',
+            'model' => $liveModel,
             'reasoning_effort' => 'low',
-            'max_tokens' => 250,
+            'max_tokens' => 400,
             'temperature' => 0.1,
         ],
         function (string $delta) use (&$thinkingDeltas) {

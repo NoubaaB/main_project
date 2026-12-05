@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Models\Role;
 use App\Models\Daily;
+use App\Services\LMStudioService;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -18,6 +19,8 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
     public const ALL_AI_MODELS = [
+        'qwen/qwen4-35b-a3b',
+        'qwen/qwen3.8-27b',
         'gemini-4-carbon',
         'gemini-4-argon',
         'gemini-4-neon',
@@ -34,19 +37,21 @@ class User extends Authenticatable
     ];
 
     public const ALL_AI_MODELS_DETAILS = [
-        ['id' => 'gemini-4-carbon', 'name' => 'Gemini 4 Carbon', 'tag' => 'Carbon Core'],
-        ['id' => 'gemini-4-argon', 'name' => 'Gemini 4 Argon', 'tag' => 'Ultra Fast'],
-        ['id' => 'gemini-4-neon', 'name' => 'Gemini 4 Neon', 'tag' => 'Visual Analytics'],
-        ['id' => 'gemini-4-hydrogen', 'name' => 'Gemini 4 Hydrogen', 'tag' => 'Deep Reasoning'],
-        ['id' => 'gemini-3.5-flash-lite', 'name' => 'Gemini 3.5 Flash-Lite', 'tag' => 'Recommended'],
-        ['id' => 'gemini-3.8-flash', 'name' => 'Gemini 3.8 Flash', 'tag' => 'High Performance'],
-        ['id' => 'gemini-3.7-flash', 'name' => 'Gemini 3.7 Flash', 'tag' => 'Hybrid Thinking'],
-        ['id' => 'gemini-3.1-flash-lite', 'name' => 'Gemini 3.1 Flash-Lite', 'tag' => 'Low Latency'],
-        ['id' => 'gemini-flash-lite-latest', 'name' => 'Gemini Flash-Lite Latest', 'tag' => 'Stable'],
-        ['id' => 'gemini-3.1-pro-preview', 'name' => 'Gemini 3.1 Pro', 'tag' => 'Complex Logic'],
-        ['id' => 'gemma-4-31b-it', 'name' => 'Gemma 4 31B IT', 'tag' => 'Open Weights'],
-        ['id' => 'gpt-oss:120b-cloud', 'name' => 'GPT-OSS 120B Cloud', 'tag' => 'Deep Reasoning'],
-        ['id' => 'qwen3:14b', 'name' => 'Qwen 3 14B', 'tag' => 'Local'],
+        ['id' => 'qwen/qwen4-35b-a3b', 'slug' => 'qwen4-35b-a3b', 'name' => 'Qwen4 35B A3B', 'tag' => 'LLM', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'qwen/qwen3.8-27b', 'slug' => 'qwen3.8-27b', 'name' => 'Qwen 3.8 27B', 'tag' => 'LLM', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-4-carbon', 'name' => 'Gemini 4 Carbon', 'tag' => 'Carbon Core', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-4-argon', 'name' => 'Gemini 4 Argon', 'tag' => 'Ultra Fast', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-4-neon', 'name' => 'Gemini 4 Neon', 'tag' => 'Visual Analytics', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-4-hydrogen', 'name' => 'Gemini 4 Hydrogen', 'tag' => 'Deep Reasoning', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-3.5-flash-lite', 'name' => 'Gemini 3.5 Flash-Lite', 'tag' => 'Recommended', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-3.8-flash', 'name' => 'Gemini 3.8 Flash', 'tag' => 'High Performance', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-3.7-flash', 'name' => 'Gemini 3.7 Flash', 'tag' => 'Hybrid Thinking', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-3.1-flash-lite', 'name' => 'Gemini 3.1 Flash-Lite', 'tag' => 'Low Latency', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-flash-lite-latest', 'name' => 'Gemini Flash-Lite Latest', 'tag' => 'Stable', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemini-3.1-pro-preview', 'name' => 'Gemini 3.1 Pro', 'tag' => 'Complex Logic', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gemma-4-31b-it', 'name' => 'Gemma 4 31B IT', 'tag' => 'Open Weights', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'gpt-oss:120b-cloud', 'name' => 'GPT-OSS 120B Cloud', 'tag' => 'Deep Reasoning', 'type' => 'llm', 'is_embedding' => false],
+        ['id' => 'qwen3:14b', 'name' => 'Qwen 3 14B', 'tag' => 'Local', 'type' => 'llm', 'is_embedding' => false],
     ];
 
     /**
@@ -122,6 +127,81 @@ class User extends Authenticatable
     public static function allModelIds(): array
     {
         return self::ALL_AI_MODELS;
+    }
+
+    /**
+     * Merge static AI model catalog with live non-embedding LM Studio LLMs/VLMs cleanly.
+     * Safely degrades to static catalog entries when LM Studio is offline.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function allAiModelsWithLiveLmStudio(?LMStudioService $lm = null): array
+    {
+        $byId = [];
+        $lmHelper = null;
+        try {
+            $lmHelper = $lm ?? app(LMStudioService::class);
+        } catch (\Throwable) {
+            $lmHelper = null;
+        }
+
+        $liveItems = [];
+        if ($lmHelper !== null) {
+            try {
+                $discovery = $lmHelper->listModels(false);
+                $liveItems = is_array($discovery['models'] ?? null) ? $discovery['models'] : [];
+            } catch (\Throwable) {
+                $liveItems = [];
+            }
+        }
+
+        foreach ($liveItems as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $id = trim((string) ($m['id'] ?? ''));
+            if ($id === '') {
+                continue;
+            }
+            if (!empty($m['is_embedding']) || ($lmHelper !== null && $lmHelper->isEmbeddingModel($id, $m))) {
+                continue;
+            }
+            $slug = (string) ($m['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
+            $isLoaded = (bool) ($m['is_loaded'] ?? false);
+            $byId[$id] = [
+                'id' => $id,
+                'slug' => $slug,
+                'name' => (string) ($m['name'] ?? $slug),
+                'tag' => $isLoaded ? 'LLM • Loaded' : 'LLM',
+                'type' => (string) ($m['type'] ?? 'llm'),
+                'state' => (string) ($m['state'] ?? ($isLoaded ? 'loaded' : 'not-loaded')),
+                'is_loaded' => $isLoaded,
+                'is_default' => (bool) ($m['is_default'] ?? false),
+                'is_embedding' => false,
+                'context_length' => $m['context_length'] ?? null,
+                'quantization' => $m['quantization'] ?? null,
+            ];
+        }
+
+        foreach (self::ALL_AI_MODELS_DETAILS as $item) {
+            $id = (string) ($item['id'] ?? '');
+            if ($id === '') {
+                continue;
+            }
+            if (!empty($item['is_embedding']) || ($lmHelper !== null && $lmHelper->isEmbeddingModel($id, $item))) {
+                continue;
+            }
+            if (!isset($byId[$id])) {
+                $slug = (string) ($item['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
+                $byId[$id] = array_merge([
+                    'slug' => $slug,
+                    'type' => 'llm',
+                    'is_embedding' => false,
+                ], $item);
+            }
+        }
+
+        return array_values($byId);
     }
 
     /**
@@ -243,7 +323,8 @@ class User extends Authenticatable
             return $this->role->default_ai_model;
         }
 
-        return 'gemini-4-carbon';
+        $configured = (string) (config('services.lmstudio.model') ?? 'qwen/qwen4-35b-a3b');
+        return trim($configured) !== '' ? trim($configured) : 'qwen/qwen4-35b-a3b';
     }
 
     /**
@@ -255,19 +336,60 @@ class User extends Authenticatable
     }
 
     /**
-     * Check if a given model is allowed for this user.
+     * Check if a given model is allowed for this user (embedding models are never permitted).
      */
     public function isModelAllowed(string $modelId): bool
     {
+        $clean = trim($modelId);
+        if ($clean === '') {
+            return false;
+        }
+
+        $lm = null;
+        $resolved = $clean;
+        try {
+            $lm = app(LMStudioService::class);
+            if ($lm->isEmbeddingModel($clean)) {
+                return false;
+            }
+            $resolved = $lm->resolveModelIdAlias($clean);
+            if ($lm->isEmbeddingModel($resolved)) {
+                return false;
+            }
+        } catch (\Throwable) {
+            // Fall through using raw string check
+        }
+
         if ($this->isSuperAdmin()) {
             return true;
         }
 
         if (!$this->canSelectAIModel()) {
-            return $modelId === $this->getDefaultAIModel();
+            $userDefault = $this->getDefaultAIModel();
+            $resolvedDefault = $lm ? $lm->resolveModelIdAlias($userDefault) : $userDefault;
+            return $clean === $userDefault || $resolved === $resolvedDefault;
+        }
+
+        $hasExplicitUserList = !empty($this->allowed_ai_models) && is_array($this->allowed_ai_models);
+        $hasExplicitRoleList = $this->role && !empty($this->role->allowed_ai_models) && is_array($this->role->allowed_ai_models);
+        if (!$hasExplicitUserList && !$hasExplicitRoleList) {
+            return true;
         }
 
         $allowed = $this->getAllowedAIModels();
-        return empty($allowed) || in_array($modelId, $allowed, true);
+        if (empty($allowed) || in_array($clean, $allowed, true) || in_array($resolved, $allowed, true)) {
+            return true;
+        }
+
+        $slug = str_contains($resolved, '/') ? substr($resolved, strrpos($resolved, '/') + 1) : $resolved;
+        foreach ($allowed as $entry) {
+            $entryStr = trim((string) $entry);
+            $entrySlug = str_contains($entryStr, '/') ? substr($entryStr, strrpos($entryStr, '/') + 1) : $entryStr;
+            if ($entryStr !== '' && strcasecmp($entrySlug, $slug) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

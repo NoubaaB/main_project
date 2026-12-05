@@ -35,18 +35,22 @@ class AIAssistantController extends Controller
 
     /**
      * GET /api/ai/models
-     * Discover live LM Studio models, merge with qwen/qwen3.8-27b fallback,
-     * and enforce User::isModelAllowed() permissions.
+     * Discover live non-embedding LM Studio models (`lms ls` + `/api/v0/models` + `/v1/models`),
+     * merge with configured default fallback, and enforce User::isModelAllowed() permissions.
      */
     public function models(Request $request): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
-        $discovery = $this->lmStudio->listModels();
-        $models = $discovery['models'];
+        $refresh = $request->boolean('refresh');
+        $discovery = $this->lmStudio->listModels(false, $refresh);
+        $models = array_values(array_filter($discovery['models'], function (array $m): bool {
+            $id = (string) ($m['id'] ?? '');
+            return $id !== '' && empty($m['is_embedding']) && !$this->lmStudio->isEmbeddingModel($id, $m);
+        }));
 
         $filtered = array_values(array_filter($models, function (array $m) use ($user): bool {
-            return $this->isModelAuthorizedForUser($user, $m['id']);
+            return $this->isModelAuthorizedForUser($user, (string) ($m['id'] ?? ''));
         }));
 
         // Ensure user always has at least their authorized fallback model
@@ -54,46 +58,90 @@ class AIAssistantController extends Controller
             $fallbackId = $user->canSelectAIModel()
                 ? $discovery['default_model']
                 : $user->getDefaultAIModel();
-            $filtered[] = [
-                'id' => $fallbackId,
-                'name' => 'Jupiter AI Assistant',
-                'tag' => 'Default',
-                'provider' => 'internal',
-                'owned_by' => 'jupiter',
-                'is_default' => true,
-                'is_embedding' => false,
-                'supports_reasoning' => true,
-            ];
+            if ($this->lmStudio->isEmbeddingModel((string) $fallbackId)) {
+                $fallbackId = $discovery['default_model'];
+            }
+            $fallbackMeta = $this->lmStudio->formatModelMeta((string) $fallbackId, [
+                'owned_by' => 'local-fallback',
+            ]);
+            $fallbackMeta['is_default'] = true;
+            $filtered[] = $fallbackMeta;
         }
 
-        $defaultModel = $this->resolveAuthorizedModel($user, null, array_column($filtered, 'id'))['model'];
+        $excludedEmbeddings = $discovery['excluded_embedding_ids'] ?? [];
+        $defaultModel = $this->resolveAuthorizedModel(
+            $user,
+            null,
+            array_column($filtered, 'id'),
+            $excludedEmbeddings
+        )['model'];
 
+        // Keep default model at index 0 so confidential labeling and legacy assertions stay consistent
+        usort($filtered, function (array $a, array $b) use ($defaultModel): int {
+            $aDef = ((string) ($a['id'] ?? '')) === $defaultModel;
+            $bDef = ((string) ($b['id'] ?? '')) === $defaultModel;
+            if ($aDef !== $bDef) {
+                return $aDef ? -1 : 1;
+            }
+            $aLoaded = !empty($a['is_loaded']);
+            $bLoaded = !empty($b['is_loaded']);
+            if ($aLoaded !== $bLoaded) {
+                return $aLoaded ? -1 : 1;
+            }
+            return strcmp((string) ($a['id'] ?? ''), (string) ($b['id'] ?? ''));
+        });
+
+        $canSelect = $user->canSelectAIModel();
+        $hasDefaultInList = in_array($defaultModel, array_column($filtered, 'id'), true);
         $extraModelNumber = 1;
-        $sanitizedModels = array_values(array_map(function (array $m) use ($defaultModel, &$extraModelNumber): array {
+        $sanitizedModels = array_values(array_map(function (array $m, int $idx) use ($defaultModel, $hasDefaultInList, $canSelect, &$extraModelNumber): array {
             $id = (string) ($m['id'] ?? '');
-            $isDefault = (bool) ($m['is_default'] ?? false) || $id === $defaultModel;
+            $slug = (string) ($m['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
+            $isDefault = $hasDefaultInList ? ($id === $defaultModel) : ($idx === 0);
             $supportsReasoning = (bool) ($m['supports_reasoning'] ?? true);
+            $state = (string) ($m['state'] ?? (!empty($m['is_loaded']) ? 'loaded' : 'not-loaded'));
+            $isLoaded = (bool) ($m['is_loaded'] ?? ($state === 'loaded'));
+            $modelType = (string) ($m['type'] ?? 'llm');
+            if (!in_array($modelType, ['vlm', 'llm'], true)) {
+                $modelType = 'llm';
+            }
+            $confidentialName = $isDefault ? 'Jupiter AI Assistant' : ('Jupiter AI Model ' . $extraModelNumber++);
 
             return [
                 'id' => $id,
-                'name' => $isDefault ? 'Jupiter AI Assistant' : ('Jupiter AI Model ' . $extraModelNumber++),
+                'slug' => $slug,
+                'model_key' => $slug,
+                'name' => $confidentialName,
+                'label' => $confidentialName,
+                'display_label' => $canSelect ? $slug : 'Jupiter AI Assistant',
                 'tag' => $isDefault ? 'Default' : ($supportsReasoning ? 'Reasoning' : 'Chat'),
                 'provider' => 'internal',
                 'owned_by' => 'jupiter',
+                'state' => $state,
+                'is_loaded' => $isLoaded,
+                'model_type' => $modelType,
+                'type' => $modelType,
+                'context_length' => $m['context_length'] ?? null,
+                'max_context_length' => $m['max_context_length'] ?? ($m['context_length'] ?? null),
+                'loaded_context_length' => $m['loaded_context_length'] ?? null,
+                'quantization' => $m['quantization'] ?? null,
+                'arch' => $m['arch'] ?? null,
+                'params' => $m['params'] ?? null,
                 'is_default' => $isDefault,
-                'is_embedding' => (bool) ($m['is_embedding'] ?? false),
+                'is_embedding' => false,
                 'supports_reasoning' => $supportsReasoning,
             ];
-        }, $filtered));
+        }, $filtered, array_keys($filtered)));
 
         return response()->json([
             'models' => $sanitizedModels,
             'default_model' => $defaultModel,
-            'can_select_model' => $user->canSelectAIModel(),
+            'can_select_model' => $canSelect,
             'can_view_thinking' => $user->canViewAIThinking(),
             'can_view_sql' => $user->canViewAISql(),
             'lmstudio_online' => $discovery['lmstudio_online'],
             'source' => $discovery['source'],
+            'refreshed' => $refresh,
         ]);
     }
 
@@ -107,14 +155,19 @@ class AIAssistantController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        $discovery = $this->lmStudio->listModels();
+        $discovery = $this->lmStudio->listModels(false);
         $liveIds = array_column($discovery['models'], 'id');
-        $modelCheck = $this->resolveAuthorizedModel($user, $validated['model'] ?? null, $liveIds);
+        $modelCheck = $this->resolveAuthorizedModel(
+            $user,
+            $validated['model'] ?? null,
+            $liveIds,
+            $discovery['excluded_embedding_ids'] ?? []
+        );
         if (!$modelCheck['allowed']) {
             return response()->json([
                 'message' => $modelCheck['error'],
-                'code' => 'model_not_allowed',
-            ], 403);
+                'code' => $modelCheck['code'] ?? 'model_not_allowed',
+            ], $modelCheck['status'] ?? 403);
         }
 
         $validated['resolved_model'] = $modelCheck['model'];
@@ -174,14 +227,19 @@ class AIAssistantController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        $discovery = $this->lmStudio->listModels();
+        $discovery = $this->lmStudio->listModels(false);
         $liveIds = array_column($discovery['models'], 'id');
-        $modelCheck = $this->resolveAuthorizedModel($user, $validated['model'] ?? null, $liveIds);
+        $modelCheck = $this->resolveAuthorizedModel(
+            $user,
+            $validated['model'] ?? null,
+            $liveIds,
+            $discovery['excluded_embedding_ids'] ?? []
+        );
         if (!$modelCheck['allowed']) {
             return response()->json([
                 'message' => $modelCheck['error'],
-                'code' => 'model_not_allowed',
-            ], 403);
+                'code' => $modelCheck['code'] ?? 'model_not_allowed',
+            ], $modelCheck['status'] ?? 403);
         }
 
         $validated['resolved_model'] = $modelCheck['model'];
@@ -2368,6 +2426,10 @@ class AIAssistantController extends Controller
 
     private function isModelAuthorizedForUser(User $user, string $modelId): bool
     {
+        if ($this->lmStudio->isEmbeddingModel($modelId)) {
+            return false;
+        }
+
         if ($user->isSuperAdmin()) {
             return true;
         }
@@ -2389,35 +2451,72 @@ class AIAssistantController extends Controller
     }
 
     /**
-     * @return array{allowed: bool, model: string, error: ?string}
+     * @param array<int, string> $liveIds
+     * @param array<int, string> $excludedEmbeddingIds
+     * @return array{allowed: bool, model: string, error: ?string, code: ?string, status: int}
      */
-    private function resolveAuthorizedModel(User $user, ?string $requestedModel, array $liveIds): array
+    private function resolveAuthorizedModel(User $user, ?string $requestedModel, array $liveIds, array $excludedEmbeddingIds = []): array
     {
         $lmDefault = $this->lmStudio->getDefaultModel();
 
         if ($requestedModel === null || trim($requestedModel) === '') {
-            $userDefault = $user->getDefaultAIModel();
-            if ($userDefault !== '' && (in_array($userDefault, $liveIds, true) || $userDefault === $lmDefault)) {
-                return ['allowed' => true, 'model' => $userDefault, 'error' => null];
+            $userDefault = trim($user->getDefaultAIModel());
+            $resolvedUserDefault = $userDefault !== '' ? $this->lmStudio->resolveModelIdAlias($userDefault, $liveIds) : '';
+            if (
+                $resolvedUserDefault !== ''
+                && !$this->lmStudio->isEmbeddingModel($resolvedUserDefault)
+                && !in_array($resolvedUserDefault, $excludedEmbeddingIds, true)
+                && (in_array($resolvedUserDefault, $liveIds, true) || $resolvedUserDefault === $lmDefault)
+            ) {
+                return ['allowed' => true, 'model' => $resolvedUserDefault, 'error' => null, 'code' => null, 'status' => 200];
             }
             if (!$user->canSelectAIModel() && $userDefault !== '') {
                 // Keep LM Studio functional if user has legacy Gemini default and no explicit restriction to block LM Studio default
                 $chosen = !empty($liveIds) ? $liveIds[0] : $lmDefault;
-                return ['allowed' => true, 'model' => $chosen, 'error' => null];
+                return ['allowed' => true, 'model' => $chosen, 'error' => null, 'code' => null, 'status' => 200];
             }
-            return ['allowed' => true, 'model' => $lmDefault, 'error' => null];
+            return ['allowed' => true, 'model' => $lmDefault, 'error' => null, 'code' => null, 'status' => 200];
         }
 
-        $requestedModel = trim($requestedModel);
-        if (!$this->isModelAuthorizedForUser($user, $requestedModel)) {
+        $rawRequested = trim($requestedModel);
+        if (
+            $this->lmStudio->isEmbeddingModel($rawRequested)
+            || in_array($rawRequested, $excludedEmbeddingIds, true)
+        ) {
             return [
                 'allowed' => false,
                 'model' => $lmDefault,
-                'error' => "You are not authorized to use AI model '{$requestedModel}'.",
+                'error' => "Embedding model '{$rawRequested}' cannot be used for conversational AI chat.",
+                'code' => 'embedding_model_not_supported',
+                'status' => 422,
             ];
         }
 
-        return ['allowed' => true, 'model' => $requestedModel, 'error' => null];
+        $resolvedModel = $this->lmStudio->resolveModelIdAlias($rawRequested, $liveIds);
+        if (
+            $this->lmStudio->isEmbeddingModel($resolvedModel)
+            || in_array($resolvedModel, $excludedEmbeddingIds, true)
+        ) {
+            return [
+                'allowed' => false,
+                'model' => $lmDefault,
+                'error' => "Embedding model '{$rawRequested}' cannot be used for conversational AI chat.",
+                'code' => 'embedding_model_not_supported',
+                'status' => 422,
+            ];
+        }
+
+        if (!$this->isModelAuthorizedForUser($user, $resolvedModel)) {
+            return [
+                'allowed' => false,
+                'model' => $lmDefault,
+                'error' => "You are not authorized to use AI model '{$rawRequested}'.",
+                'code' => 'model_not_allowed',
+                'status' => 403,
+            ];
+        }
+
+        return ['allowed' => true, 'model' => $resolvedModel, 'error' => null, 'code' => null, 'status' => 200];
     }
 
     private function buildLmConversationMessages(
