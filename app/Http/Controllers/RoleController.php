@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\Role;
 use App\Models\User;
-use App\Services\LMStudioService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
@@ -55,7 +54,7 @@ class RoleController extends Controller
             return response()->json(['message' => 'Cannot create super admin role.'], 403);
         }
 
-        $fallbackDefault = trim((string) (config('services.lmstudio.model') ?? 'qwen/qwen4-35b-a3b')) ?: 'qwen/qwen4-35b-a3b';
+        $fallbackDefault = User::defaultConfiguredAiModel();
         $role = Role::create([
             'name' => $data['name'],
             'is_super_admin' => $data['is_super_admin'] ?? false,
@@ -102,7 +101,7 @@ class RoleController extends Controller
             }
         }
 
-        $fallbackDefault = trim((string) (config('services.lmstudio.model') ?? 'qwen/qwen4-35b-a3b')) ?: 'qwen/qwen4-35b-a3b';
+        $fallbackDefault = User::defaultConfiguredAiModel();
         $role->update([
             'name' => $data['name'],
             'is_super_admin' => $data['is_super_admin'] ?? false,
@@ -141,50 +140,25 @@ class RoleController extends Controller
     }
 
     /**
-     * Normalize LM Studio model aliases and reject embedding models from role assignments.
+     * Normalize AI model aliases and reject embedding models from role assignments.
      *
      * @param array<int, string>|null $allowedModels
      * @return array{allowed_ai_models: array<int, string>|null, default_ai_model: ?string}|JsonResponse
      */
     private function normalizeAndValidateAiModels(?array $allowedModels, ?string $defaultModel): array|JsonResponse
     {
-        $lm = app(LMStudioService::class);
-
-        $cleanDefault = null;
-        if ($defaultModel !== null && trim($defaultModel) !== '') {
-            $resolvedDefault = $lm->resolveModelIdAlias($defaultModel);
-            if ($lm->isEmbeddingModel($defaultModel) || $lm->isEmbeddingModel($resolvedDefault)) {
-                return response()->json([
-                    'message' => "Embedding model '{$defaultModel}' cannot be assigned as an AI chat model.",
-                    'errors' => ['default_ai_model' => ["Embedding model '{$defaultModel}' cannot be assigned."]],
-                ], 422);
-            }
-            $cleanDefault = $resolvedDefault;
-        }
-
-        $cleanAllowed = null;
-        if ($allowedModels !== null) {
-            $cleanAllowed = [];
-            foreach ($allowedModels as $rawId) {
-                $trimmed = trim((string) $rawId);
-                if ($trimmed === '') {
-                    continue;
-                }
-                $resolvedId = $lm->resolveModelIdAlias($trimmed);
-                if ($lm->isEmbeddingModel($trimmed) || $lm->isEmbeddingModel($resolvedId)) {
-                    return response()->json([
-                        'message' => "Embedding model '{$trimmed}' cannot be assigned as an allowed AI chat model.",
-                        'errors' => ['allowed_ai_models' => ["Embedding model '{$trimmed}' cannot be assigned."]],
-                    ], 422);
-                }
-                $cleanAllowed[] = $resolvedId;
-            }
-            $cleanAllowed = array_values(array_unique($cleanAllowed));
+        $liveIds = array_values(array_column(User::allAiModelsWithLiveLmStudio(), 'id'));
+        $result = User::normalizeAiModelAssignments($allowedModels, $defaultModel, $liveIds);
+        if (!$result['ok']) {
+            return response()->json([
+                'message' => $result['message'],
+                'errors' => [$result['field'] => [$result['error']]],
+            ], 422);
         }
 
         return [
-            'allowed_ai_models' => $cleanAllowed,
-            'default_ai_model' => $cleanDefault,
+            'allowed_ai_models' => $result['allowed_ai_models'],
+            'default_ai_model' => $result['default_ai_model'],
         ];
     }
 }

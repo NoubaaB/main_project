@@ -1,0 +1,1921 @@
+<template>
+  <teleport to="body">
+    <!-- ============================================================
+         1. FLOATING CIRCULAR FUTURISTIC AI ROBOT TRIGGER BUTTON
+         ============================================================ -->
+    <div
+      v-if="!store.isOpen"
+      class="ai-fab-anchor"
+      :style="fabStyle"
+      @pointerdown="onFabPointerDown"
+    >
+      <v-tooltip location="left">
+        <template #activator="{ props: tipProps }">
+          <v-badge
+            v-if="store.activeTriggerCount > 0 || store.streaming"
+            :content="store.streaming ? '•••' : store.activeTriggerCount"
+            :color="store.streaming ? 'success' : '#1565C0'"
+            offset-x="4"
+            offset-y="4"
+          >
+            <v-btn
+              v-bind="tipProps"
+              icon
+              size="58"
+              class="ai-fab-trigger elevation-8"
+              :aria-label="$t('ai_open_assistant')"
+              @mouseenter="fabHovered = true"
+              @mouseleave="fabHovered = false"
+              @click="onFabClick"
+            >
+              <v-icon size="28" color="white">
+                {{ (fabHovered || store.streaming) ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
+              </v-icon>
+            </v-btn>
+          </v-badge>
+          <v-btn
+            v-else
+            v-bind="tipProps"
+            icon
+            size="58"
+            class="ai-fab-trigger elevation-8"
+            :aria-label="$t('ai_open_assistant')"
+            @mouseenter="fabHovered = true"
+            @mouseleave="fabHovered = false"
+            @click="onFabClick"
+          >
+            <v-icon size="28" color="white">
+              {{ fabHovered ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
+            </v-icon>
+          </v-btn>
+        </template>
+        <span>{{ $t('ai_open_assistant') }} (Alt+A)</span>
+      </v-tooltip>
+    </div>
+
+    <!-- ============================================================
+         2. FUTURISTIC GLASS/SURFACE AI DIALOG WINDOW
+         ============================================================ -->
+    <transition name="ai-dialog-pop">
+      <div
+        v-if="store.isOpen"
+        ref="shellRef"
+        class="ai-shell-window"
+        :class="{
+          'v-theme--dark': main.is_dark,
+          'v-theme--light': !main.is_dark,
+          'ai-shell--dragging': isDragging,
+          'ai-shell--resizing': isResizing,
+          'ai-shell--expanded': store.isExpanded,
+          'ai-shell--animating': !isDragging && !isResizing,
+        }"
+        :style="windowStyle"
+        role="dialog"
+        :aria-label="$t('ai_assistant')"
+      >
+        <!-- 8 Resize Handles (4 Corners + 4 Sides, disabled when Expanded/Mobile) -->
+        <template v-if="!store.isExpanded && !isMobile">
+          <div class="ai-resize-handle ai-resize-handle--n" @pointerdown.stop="startResize('n', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--s" @pointerdown.stop="startResize('s', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--e" @pointerdown.stop="startResize('e', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--w" @pointerdown.stop="startResize('w', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--nw" @pointerdown.stop="startResize('nw', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--ne" @pointerdown.stop="startResize('ne', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--sw" @pointerdown.stop="startResize('sw', $event)" />
+          <div class="ai-resize-handle ai-resize-handle--se" @pointerdown.stop="startResize('se', $event)" />
+        </template>
+
+        <!-- ── HEADER & CONTROLS (Drag Handle) ───────────────────── -->
+        <div
+          class="ai-shell-header px-4 py-3 d-flex align-center justify-space-between flex-wrap ga-3 flex-shrink-0 w-100"
+          :class="{ 'cursor-grab': !store.isExpanded && !isMobile, 'cursor-grabbing': isDragging }"
+          style="max-width: 100%; box-sizing: border-box;"
+          @pointerdown="startWindowDrag"
+        >
+          <!-- Left: Brand + Sidebar Toggle -->
+          <div class="d-flex align-center ga-3 min-w-0">
+            <v-btn
+              v-if="store.activeTab === 'chat' && !store.incognito"
+              icon
+              size="34"
+              variant="text"
+              color="white"
+              class="ai-shell-header-btn flex-shrink-0"
+              :title="store.sidebarOpen ? $t('collapse') : $t('conversations_history')"
+              @click.stop="handleToggleSidebar"
+            >
+              <v-icon size="18">{{ store.sidebarOpen ? 'mdi-dock-left' : 'mdi-menu' }}</v-icon>
+            </v-btn>
+
+            <div class="ai-shell-brand-badge d-flex align-center justify-center rounded-lg">
+              <v-icon size="20" color="white">
+                {{ store.streaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
+              </v-icon>
+            </div>
+
+            <div class="min-w-0">
+              <div class="d-flex align-center ga-2">
+                <span class="text-subtitle-2 font-weight-bold text-white text-truncate">
+                  {{ $t('ai_assistant') }}
+                </span>
+                <span
+                  class="ai-status-dot"
+                  :class="store.lmOnline ? 'ai-status-dot--online' : 'ai-status-dot--offline'"
+                  :title="store.lmOnline ? $t('online') : $t('offline')"
+                />
+              </div>
+              <div class="text-caption text-white text-truncate mt-1" style="opacity: 0.85; font-size: 11px !important; line-height: 1.25;">
+                {{ store.incognito ? $t('ai_temporary_chat') : $t('ai_ops_assistant') }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Center/Right: Model Selector, Mode Pills, Separator, Window Controls -->
+          <div class="d-flex align-center flex-wrap ga-3 ml-auto min-w-0" style="max-width: 100%;">
+            <!-- Model Selector (Permitted vs Locked) -->
+            <div v-if="store.canSelectModel" class="d-flex align-center ga-2">
+              <v-select
+                :model-value="store.selectedModel"
+                :items="store.models"
+                item-value="id"
+                item-title="display_label"
+                density="compact"
+                variant="solo"
+                flat
+                hide-details
+                rounded="pill"
+                bg-color="rgba(255, 255, 255, 0.96)"
+                class="ai-header-model-select"
+                :menu-props="{ contentClass: 'ai-model-select-menu', zIndex: 2550 }"
+                :disabled="store.switchingModel"
+                @update:model-value="store.selectAndLoadModel($event)"
+              >
+                <template #selection="{ item }">
+                  <div class="d-flex align-center ga-2 text-truncate" style="color: #0D47A1; max-width: 175px;">
+                    <span
+                      class="ai-model-dot flex-shrink-0"
+                      :class="item?.raw?.is_loaded ? 'ai-model-dot--loaded' : 'ai-model-dot--idle'"
+                    />
+                    <span class="text-caption font-weight-bold text-truncate" style="color: #0D47A1;">
+                      {{ item?.raw?.display_label || item?.raw?.label || item?.raw?.name || store.selectedModel }}
+                    </span>
+                  </div>
+                </template>
+
+                <template #item="{ props: itemProps, item }">
+                  <v-list-item v-bind="itemProps" title="">
+                    <template #prepend>
+                      <span
+                        class="ai-model-dot mr-2"
+                        :class="item.raw.is_loaded ? 'ai-model-dot--loaded' : 'ai-model-dot--idle'"
+                      />
+                    </template>
+                    <v-list-item-title class="text-body-2 font-weight-bold">
+                      {{ item.raw.display_label || item.raw.label || item.raw.name }}
+                    </v-list-item-title>
+                    <v-list-item-subtitle class="text-caption d-flex align-center ga-1 flex-wrap mt-1">
+                      <span v-if="item.raw.params_string">{{ item.raw.params_string }}</span>
+                      <span v-if="item.raw.quantization">· {{ item.raw.quantization }}</span>
+                      <span v-if="item.raw.max_context_length">
+                        · {{ $t('ai_model_ctx', { ctx: formatCtx(item.raw.max_context_length) }) }}
+                      </span>
+                    </v-list-item-subtitle>
+                    <template #append>
+                      <div class="d-flex align-center ga-1">
+                        <v-chip
+                          size="x-small"
+                          :color="item.raw.is_loaded ? 'success' : 'grey'"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ item.raw.is_loaded ? $t('ai_model_loaded') : $t('ai_model_available') }}
+                        </v-chip>
+                        <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                          {{ item.raw.tag || 'LLM' }}
+                        </v-chip>
+                      </div>
+                    </template>
+                  </v-list-item>
+                </template>
+              </v-select>
+
+              <v-btn
+                icon
+                size="34"
+                variant="text"
+                color="white"
+                class="ai-shell-header-btn"
+                :loading="store.loadingModels"
+                :title="$t('ai_refresh_models')"
+                @click.stop="store.fetchModels(true)"
+              >
+                <v-icon size="18">mdi-refresh</v-icon>
+              </v-btn>
+            </div>
+
+            <!-- Locked Model Pill (no ai.select_model permission) -->
+            <v-tooltip v-else location="bottom">
+              <template #activator="{ props: lockTip }">
+                <v-chip
+                  v-bind="lockTip"
+                  size="small"
+                  color="white"
+                  variant="flat"
+                  class="font-weight-bold px-3"
+                  style="color: #0D47A1; height: 34px;"
+                >
+                  <v-icon start size="14" color="#1565C0">mdi-lock-outline</v-icon>
+                  {{ store.currentModelObj?.display_label || $t('ai_assistant') }}
+                </v-chip>
+              </template>
+              <span>{{ $t('ai_model_locked_hint') }}</span>
+            </v-tooltip>
+
+            <!-- Mode Pills Group: Thinking, Incognito, Triggers -->
+            <div class="d-flex align-center ga-2">
+              <!-- Thinking Mode Selector -->
+              <v-menu :z-index="2550" offset="6">
+                <template #activator="{ props: thinkMenu }">
+                  <v-btn
+                    v-bind="thinkMenu"
+                    height="34"
+                    variant="text"
+                    rounded="pill"
+                    class="ai-shell-header-btn text-white text-none font-weight-bold px-3"
+                    :title="$t('thinking_level')"
+                    @click.stop
+                  >
+                    <v-icon start size="16">mdi-head-lightbulb-outline</v-icon>
+                    <span class="d-none d-sm-inline text-caption font-weight-bold">
+                      {{ thinkingModeLabel(store.thinkingMode) }}
+                    </span>
+                  </v-btn>
+                </template>
+                <v-list density="compact" rounded="xl" class="pa-2" min-width="175">
+                  <v-list-subheader class="text-caption font-weight-bold">
+                    {{ $t('thinking_level') }}
+                  </v-list-subheader>
+                  <v-list-item
+                    v-for="mode in store.availableThinkingModes"
+                    :key="mode"
+                    rounded="lg"
+                    :active="store.thinkingMode === mode"
+                    color="#42A5F5"
+                    @click="store.setThinkingMode(mode)"
+                  >
+                    <template #prepend>
+                      <v-icon size="16" :color="store.thinkingMode === mode ? '#42A5F5' : 'grey'">
+                        {{ mode === 'off' ? 'mdi-lightning-bolt' : 'mdi-head-lightbulb-outline' }}
+                      </v-icon>
+                    </template>
+                    <v-list-item-title class="text-caption font-weight-bold">
+                      {{ thinkingModeLabel(mode) }}
+                    </v-list-item-title>
+                  </v-list-item>
+                </v-list>
+              </v-menu>
+
+              <!-- Incognito Mode Switch -->
+              <v-tooltip location="bottom">
+                <template #activator="{ props: incogTip }">
+                  <v-btn
+                    v-bind="incogTip"
+                    icon
+                    size="34"
+                    :variant="store.incognito ? 'flat' : 'text'"
+                    :color="store.incognito ? 'amber-accent-2' : 'white'"
+                    class="mx-1"
+                    :class="store.incognito ? 'ai-shell-header-btn--active' : 'ai-shell-header-btn'"
+                    @click.stop="store.toggleIncognito()"
+                  >
+                    <v-icon size="18" :color="store.incognito ? '#0F172A' : 'white'">
+                      {{ store.incognito ? 'mdi-incognito' : 'mdi-incognito-off' }}
+                    </v-icon>
+                  </v-btn>
+                </template>
+                <span>{{ $t('ai_temporary_chat') }}</span>
+              </v-tooltip>
+
+              <!-- Triggers & Watchers Tab Toggle with Active Badge -->
+              <v-btn
+                height="34"
+                :variant="store.activeTab === 'triggers' ? 'flat' : 'text'"
+                rounded="pill"
+                class="text-none font-weight-bold px-3"
+                :class="store.activeTab === 'triggers' ? 'ai-shell-header-btn--active bg-white text-primary' : 'ai-shell-header-btn text-white'"
+                @click.stop="switchTab(store.activeTab === 'triggers' ? 'chat' : 'triggers')"
+              >
+                <v-badge
+                  v-if="store.activeTriggerCount > 0"
+                  :content="store.activeTriggerCount"
+                  color="amber-darken-1"
+                  inline
+                  class="mr-2"
+                >
+                  <v-icon size="16" :color="store.activeTab === 'triggers' ? '#1565C0' : 'white'">
+                    mdi-radar
+                  </v-icon>
+                </v-badge>
+                <v-icon v-else start size="16" :color="store.activeTab === 'triggers' ? '#1565C0' : 'white'">
+                  mdi-radar
+                </v-icon>
+                <span class="d-none d-md-inline text-caption font-weight-bold" :style="{ color: store.activeTab === 'triggers' ? '#1565C0' : '#FFFFFF' }">
+                  {{ $t('ai_triggers_tab') }}
+                </span>
+              </v-btn>
+            </div>
+
+            <!-- Subtle Vertical Separator -->
+            <div class="ai-header-sep d-none d-sm-block" aria-hidden="true" />
+
+            <!-- Window Controls: Select, Expand, Reset, Close -->
+            <div class="d-flex align-center ga-2">
+              <!-- Multi-Select Messages Toggle -->
+              <v-btn
+                v-if="store.activeTab === 'chat' && store.currentMessages.length > 0"
+                icon
+                size="34"
+                :variant="store.multiSelectMode ? 'flat' : 'text'"
+                color="white"
+                :class="store.multiSelectMode ? 'ai-shell-header-btn--active bg-white' : 'ai-shell-header-btn'"
+                :title="store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages')"
+                @click.stop="store.toggleMultiSelect()"
+              >
+                <v-icon size="18" :color="store.multiSelectMode ? '#1565C0' : 'white'">
+                  mdi-checkbox-multiple-marked-outline
+                </v-icon>
+              </v-btn>
+
+              <!-- Expand / Restore -->
+              <v-btn
+                icon
+                size="34"
+                variant="text"
+                color="white"
+                class="ai-shell-header-btn"
+                :title="store.isExpanded ? $t('exit_fullscreen') : $t('fullscreen_view')"
+                @click.stop="toggleExpand"
+              >
+                <v-icon size="18">{{ store.isExpanded ? 'mdi-arrow-collapse-all' : 'mdi-arrow-expand-all' }}</v-icon>
+              </v-btn>
+
+              <!-- Reset Layout -->
+              <v-btn
+                v-if="!store.isExpanded && !isMobile"
+                icon
+                size="34"
+                variant="text"
+                color="white"
+                class="ai-shell-header-btn d-none d-sm-inline-flex"
+                :title="$t('ai_reset_window_layout')"
+                @click.stop="resetWindowLayout"
+              >
+                <v-icon size="17">mdi-fit-to-screen-outline</v-icon>
+              </v-btn>
+
+              <!-- Close Dialog -->
+              <v-btn
+                icon
+                size="34"
+                variant="text"
+                color="white"
+                class="ai-shell-header-btn"
+                :title="$t('close')"
+                @click.stop="store.closeWidget()"
+              >
+                <v-icon size="18">mdi-close</v-icon>
+              </v-btn>
+            </div>
+          </div>
+        </div>
+
+        <!-- Model Loading Skeleton Strip -->
+        <div
+          v-if="store.switchingModel"
+          class="px-4 py-2 border-b d-flex align-center justify-space-between ga-2 flex-shrink-0"
+          style="background: rgba(66, 165, 245, 0.06); flex: 0 0 auto;"
+        >
+          <AiSkeletonLoaders variant="model-loading" :label="store.loadingModelTarget" />
+          <span class="text-caption font-weight-medium text-medium-emphasis">
+            {{ $t('ai_loading_model_in_engine') }}
+          </span>
+        </div>
+
+        <!-- Model Load / Engine Error Banner -->
+        <v-alert
+          v-if="store.modelFeedback.show && store.modelFeedback.color === 'error'"
+          type="error"
+          variant="tonal"
+          density="compact"
+          closable
+          rounded="0"
+          class="border-b text-caption flex-shrink-0"
+          style="flex: 0 0 auto !important; min-height: 44px;"
+          @click:close="store.modelFeedback.show = false"
+        >
+          {{ store.modelFeedback.message }}
+        </v-alert>
+
+        <!-- Incognito Warning Banner -->
+        <div
+          v-if="store.incognito && store.activeTab === 'chat'"
+          class="px-4 py-2 d-flex align-center justify-space-between ga-2 border-b flex-shrink-0"
+          style="background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35) !important; flex: 0 0 auto;"
+        >
+          <div class="d-flex align-center ga-2 text-caption font-weight-bold">
+            <v-icon size="17" color="amber-darken-3">mdi-incognito</v-icon>
+            <span>{{ $t('ai_temporary_chat_banner') }}</span>
+          </div>
+          <v-btn
+            size="x-small"
+            variant="tonal"
+            color="amber-darken-3"
+            rounded
+            @click="store.toggleIncognito()"
+          >
+            {{ $t('ai_exit_temporary_chat') }}
+          </v-btn>
+        </div>
+
+        <!-- ── MAIN BODY SHELL ───────────────────────────────────── -->
+        <div class="ai-shell-body d-flex flex-grow-1 min-h-0 overflow-hidden position-relative">
+          <!-- Collapsible Previous Conversations Sidebar -->
+          <transition name="ai-sidebar-slide">
+            <aside
+              v-if="store.sidebarOpen && store.activeTab === 'chat' && !store.incognito"
+              class="ai-history-sidebar d-flex flex-column h-100 min-h-0 border-e flex-shrink-0"
+              :class="{ 'ai-history-sidebar--overlay': isNarrowShell }"
+            >
+              <div class="pa-3 border-b d-flex flex-column ga-3 flex-shrink-0">
+                <div class="d-flex align-center ga-2 min-w-0 w-100">
+                  <v-btn
+                    height="34"
+                    variant="flat"
+                    color="#42A5F5"
+                    rounded
+                    class="ai-new-chat-btn text-white font-weight-bold flex-grow-1 min-w-0"
+                    prepend-icon="mdi-plus"
+                    @click="handleNewChat"
+                  >
+                    <span class="text-truncate">{{ $t('new_conversation') }}</span>
+                  </v-btn>
+                  <v-btn
+                    v-if="store.conversations.length > 0"
+                    icon
+                    size="34"
+                    variant="tonal"
+                    color="red-lighten-1"
+                    class="ai-composer-btn flex-shrink-0"
+                    :title="$t('clear_all_conversations')"
+                    @click="clearAllDialog = true"
+                  >
+                    <v-icon size="17">mdi-delete-sweep-outline</v-icon>
+                  </v-btn>
+                </div>
+
+                <v-text-field
+                  v-model="store.conversationSearch"
+                  :placeholder="$t('search')"
+                  density="compact"
+                  variant="outlined"
+                  rounded
+                  color="#42A5F5"
+                  hide-details
+                  clearable
+                  prepend-inner-icon="mdi-magnify"
+                />
+              </div>
+
+              <div class="ai-history-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto pa-3">
+                <!-- History Skeleton Loader -->
+                <AiSkeletonLoaders
+                  v-if="store.loadingConversations && store.conversations.length === 0"
+                  variant="history"
+                  :count="6"
+                />
+
+                <!-- Empty History -->
+                <div
+                  v-else-if="store.filteredConversations.length === 0"
+                  class="text-center pa-4 text-caption text-medium-emphasis"
+                >
+                  <v-icon size="28" color="grey" class="mb-1">mdi-chat-outline</v-icon>
+                  <div>{{ $t('no_conversations_found') }}</div>
+                </div>
+
+                <!-- Conversations List -->
+                <div v-else class="d-flex flex-column">
+                  <div
+                    v-for="conv in store.filteredConversations"
+                    :key="conv.id"
+                    class="ai-conv-item d-flex align-center ga-3 pa-3 mb-2 rounded-xl cursor-pointer"
+                    :class="{ 'ai-conv-item--active': Number(store.activeConversationId) === Number(conv.id) }"
+                    @click="handleSelectConversation(conv.id)"
+                  >
+                    <v-icon
+                      size="16"
+                      :color="Number(store.activeConversationId) === Number(conv.id) ? '#42A5F5' : 'grey'"
+                      class="flex-shrink-0"
+                    >
+                      mdi-message-text-outline
+                    </v-icon>
+                    <div class="flex-grow-1 min-w-0">
+                      <div class="text-caption font-weight-bold text-truncate">
+                        {{ conv.title || $t('new_conversation') }}
+                      </div>
+                      <div v-if="conv.last_message_preview" class="text-caption text-medium-emphasis text-truncate mt-1" style="font-size: 11px !important;">
+                        {{ conv.last_message_preview }}
+                      </div>
+                      <div class="text-caption text-medium-emphasis text-truncate mt-1" style="font-size: 10px !important;">
+                        {{ formatShortDate(conv.last_message_at || conv.updated_at || conv.created_at) }}
+                        <span v-if="conv.messages_count"> · {{ conv.messages_count }}</span>
+                      </div>
+                    </div>
+                    <v-btn
+                      icon
+                      size="28"
+                      variant="text"
+                      color="red-lighten-1"
+                      class="ai-conv-del-btn flex-shrink-0"
+                      :title="$t('delete_conversation')"
+                      @click.stop="store.deleteConversation(conv.id)"
+                    >
+                      <v-icon size="15">mdi-delete-outline</v-icon>
+                    </v-btn>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </transition>
+
+          <!-- TRIGGERS & WATCHERS TAB PANEL -->
+          <div v-if="store.activeTab === 'triggers'" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
+            <AiTriggersPanel
+              @ask-ai="handleTriggerPrompt"
+              @navigate="handleTriggerNavigate"
+            />
+          </div>
+
+          <!-- CHAT WORKSPACE PANEL -->
+          <div
+            v-else
+            class="ai-chat-workspace flex-grow-1 d-flex flex-column min-w-0 min-h-0 h-100 overflow-hidden position-relative"
+            @dragover.prevent="onDragOver"
+            @dragleave.prevent="onDragLeave"
+            @drop.prevent="onFileDrop"
+          >
+            <!-- Excel Dropzone Overlay -->
+            <div v-if="isDragOverFile" class="ai-dropzone-overlay d-flex flex-column align-center justify-center">
+              <v-icon size="46" color="#42A5F5" class="mb-2">mdi-file-excel-outline</v-icon>
+              <div class="text-subtitle-1 font-weight-bold" style="color: #1565C0;">
+                {{ $t('excel_drop_hint') }}
+              </div>
+              <div class="text-caption text-medium-emphasis">.xlsx, .xls, .csv, .ods</div>
+            </div>
+
+            <!-- Multi-Select Action Toolbar -->
+            <div
+              v-if="store.multiSelectMode"
+              class="px-4 py-3 border-b d-flex align-center justify-space-between flex-wrap ga-2 flex-shrink-0"
+              style="background: rgba(66, 165, 245, 0.08); flex: 0 0 auto;"
+            >
+              <div class="d-flex align-center ga-2">
+                <v-btn
+                  size="x-small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded
+                  @click="store.selectAllMessages()"
+                >
+                  {{ store.selectedCount === store.currentMessages.length ? $t('deselect_all') : $t('select_all') }}
+                </v-btn>
+                <v-chip size="x-small" color="#42A5F5" variant="flat" class="text-white font-weight-bold">
+                  {{ $t('ai_selected_count', { count: store.selectedCount }) }}
+                </v-chip>
+              </div>
+              <div class="d-flex align-center ga-2">
+                <v-btn
+                  size="x-small"
+                  variant="flat"
+                  color="red-lighten-1"
+                  rounded
+                  class="text-white font-weight-bold"
+                  :disabled="store.selectedCount === 0"
+                  :loading="store.bulkDeleting"
+                  prepend-icon="mdi-delete-outline"
+                  @click="store.bulkDeleteSelectedMessages()"
+                >
+                  {{ $t('ai_delete_selected_count', { count: store.selectedCount }) }}
+                </v-btn>
+                <v-btn
+                  size="x-small"
+                  variant="text"
+                  rounded
+                  @click="store.toggleMultiSelect()"
+                >
+                  {{ $t('exit') }}
+                </v-btn>
+              </div>
+            </div>
+
+            <!-- Messages Scroll Viewport -->
+            <div
+              ref="messagesScrollRef"
+              class="ai-messages-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto px-4 px-sm-6 py-4 pb-8 position-relative"
+              @scroll="onMessagesScroll"
+            >
+              <!-- Loading Conversation Messages Skeleton (Zero-CLS Structural Mirror) -->
+              <div v-if="store.loadingMessages" class="d-flex flex-column ga-4 py-2">
+                <div class="d-flex justify-end">
+                  <div class="pa-3 rounded-xl border" style="width: 52%; max-width: 380px; border-color: rgba(66, 165, 245, 0.2) !important;">
+                    <v-skeleton-loader type="text" width="88%" class="app-skel-cell mb-2" />
+                    <v-skeleton-loader type="text" width="54%" class="app-skel-cell" />
+                  </div>
+                </div>
+                <div class="d-flex align-start ga-3">
+                  <v-skeleton-loader type="avatar" class="app-skel-cell flex-shrink-0 mt-1" />
+                  <v-card class="rounded-xl border pa-4 flex-grow-1 min-w-0" elevation="0" style="border-color: rgba(66, 165, 245, 0.2) !important;">
+                    <AiSkeletonLoaders variant="cot" class="mb-4" />
+                    <AiSkeletonLoaders variant="answer" />
+                  </v-card>
+                </div>
+              </div>
+
+              <!-- Empty / Welcome Screen -->
+              <div
+                v-else-if="store.currentMessages.length === 0"
+                class="d-flex flex-column align-center justify-center text-center py-8 px-3"
+                style="min-height: 100%;"
+              >
+                <div class="ai-welcome-orb mb-4 d-flex align-center justify-center rounded-circle">
+                  <v-icon size="36" color="white">mdi-robot-excited-outline</v-icon>
+                </div>
+                <div class="text-h6 font-weight-bold mb-2">
+                  {{ store.incognito ? $t('ai_temporary_chat_welcome') : $t('ai_welcome_title') }}
+                </div>
+                <div class="text-caption text-medium-emphasis mb-5" style="max-width: 460px;">
+                  {{ $t('ai_welcome_subtitle') }}
+                </div>
+
+                <!-- Quick Prompt Cards -->
+                <v-row dense style="max-width: 680px;" class="w-100">
+                  <v-col
+                    v-for="qp in quickPrompts"
+                    :key="qp.key"
+                    cols="12"
+                    sm="6"
+                  >
+                    <v-card
+                      class="ai-quick-prompt-card rounded-xl border pa-4 text-left cursor-pointer h-100"
+                      elevation="0"
+                      @click="sendQuickPrompt(qp.prompt)"
+                    >
+                      <div class="d-flex align-center ga-3 mb-2">
+                        <v-avatar size="28" rounded="lg" color="#42A5F5" variant="tonal">
+                          <v-icon size="16" color="#42A5F5">{{ qp.icon }}</v-icon>
+                        </v-avatar>
+                        <span class="text-caption font-weight-bold">{{ qp.title }}</span>
+                      </div>
+                      <div class="text-caption text-medium-emphasis">{{ qp.desc }}</div>
+                    </v-card>
+                  </v-col>
+                </v-row>
+              </div>
+
+              <!-- Messages Feed -->
+              <template v-else>
+                <AiChatMessage
+                  v-for="msg in store.currentMessages"
+                  :key="msg.localId || msg.id"
+                  :message="msg"
+                  :all-messages="store.currentMessages"
+                  :user-name="auth.user?.name || ''"
+                  :can-view-thinking="store.canViewThinking"
+                  :can-view-sql="store.canViewSql"
+                  :show-model-chip="store.canSelectModel"
+                  :multi-select-mode="store.multiSelectMode"
+                  :is-selected="store.selectedMessageIds.includes(msg.id || msg.localId)"
+                  :compact="isCompactShell"
+                  :box-expanded="expandedMessageKey !== null && expandedMessageKey === (msg.id || msg.localId)"
+                  @feedback="(m, val) => store.submitFeedback(m, val)"
+                  @reply="handleReply"
+                  @delete="store.deleteMessage($event)"
+                  @toggle-select="store.toggleMessageSelection($event)"
+                  @toggle-box-expand="toggleMessageBoxExpand(msg)"
+                  @execute-action="store.executeAction($event)"
+                  @cancel-action="store.cancelAction($event)"
+                  @open-triggers="switchTab('triggers')"
+                  @navigate="handleDynamicNavigate"
+                  @prompt="sendQuickPrompt"
+                />
+              </template>
+            </div>
+
+            <!-- Scroll-to-Bottom Pill -->
+            <transition name="ai-pill-pop">
+              <v-btn
+                v-if="showScrollToBottom"
+                size="small"
+                color="#42A5F5"
+                variant="flat"
+                rounded="pill"
+                class="ai-scroll-bottom-btn text-white elevation-4 px-3"
+                prepend-icon="mdi-arrow-down"
+                @click="scrollToBottom(true)"
+              >
+                {{ $t('ai_scroll_to_bottom') }}
+              </v-btn>
+            </transition>
+
+            <!-- ── RICH COMPOSER FOOTER ─────────────────────────── -->
+            <div class="ai-composer-footer px-4 py-3 border-t flex-shrink-0">
+              <!-- Excel Parsing Skeleton -->
+              <AiSkeletonLoaders
+                v-if="excelImporter.parsing.value"
+                variant="excel"
+                :progress="excelImporter.parseProgress.value"
+                :label="$t('ai_parsing_excel')"
+              />
+
+              <!-- Excel Error -->
+              <v-alert
+                v-else-if="excelImporter.error.value"
+                type="error"
+                variant="tonal"
+                density="compact"
+                rounded="lg"
+                closable
+                class="mb-3 text-caption"
+                @click:close="excelImporter.error.value = null"
+              >
+                {{ excelImporter.error.value }}
+              </v-alert>
+
+              <!-- Attached Excel Workbook Badge Strip -->
+              <div
+                v-else-if="excelImporter.hasWorkbook.value"
+                class="ai-excel-chip-bar rounded-xl pa-3 mb-3 d-flex align-center justify-space-between flex-wrap ga-2 border"
+              >
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <v-avatar size="28" rounded="lg" color="success" variant="tonal">
+                    <v-icon size="16" color="success">mdi-microsoft-excel</v-icon>
+                  </v-avatar>
+                  <div class="min-w-0">
+                    <div class="text-caption font-weight-bold text-truncate">
+                      {{ excelImporter.workbook.value.fileName }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis" style="font-size: 11px !important;">
+                      {{ excelImporter.workbook.value.fileSizeFormatted }}
+                      · {{ $t('rows_found', { count: excelImporter.workbook.value.totalRows }) }}
+                    </div>
+                  </div>
+                  <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                    {{ excelImporter.workbook.value.activeSheet }}
+                    <span v-if="excelImporter.workbook.value.sheetCount > 1" class="ml-1">
+                      (+{{ excelImporter.workbook.value.sheetCount - 1 }})
+                    </span>
+                  </v-chip>
+                </div>
+
+                <div class="d-flex align-center ga-2">
+                  <v-btn
+                    size="x-small"
+                    variant="tonal"
+                    color="#42A5F5"
+                    rounded
+                    prepend-icon="mdi-eye-outline"
+                    @click="excelPreviewOpen = true"
+                  >
+                    {{ $t('inspect_excel_stats') }}
+                  </v-btn>
+                  <v-btn
+                    icon
+                    size="x-small"
+                    variant="text"
+                    color="red-lighten-1"
+                    :title="$t('excel_remove_file')"
+                    @click="excelImporter.clearWorkbook()"
+                  >
+                    <v-icon size="16">mdi-close</v-icon>
+                  </v-btn>
+                </div>
+              </div>
+
+              <!-- Reply Quote Target Banner -->
+              <div
+                v-if="store.replyToMessage"
+                class="rounded-xl px-4 py-2 mb-3 d-flex align-center justify-space-between ga-2 border"
+                style="background: rgba(66, 165, 245, 0.08); border-color: rgba(66, 165, 245, 0.25) !important;"
+              >
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <v-icon size="15" color="#42A5F5">mdi-reply</v-icon>
+                  <span class="text-caption font-weight-bold" style="color: #42A5F5;">
+                    {{ $t('replying_to') }}:
+                  </span>
+                  <span class="text-caption text-truncate text-medium-emphasis">
+                    {{ store.replyToMessage.content }}
+                  </span>
+                </div>
+                <v-btn icon size="x-small" variant="text" @click="store.clearReplyTarget()">
+                  <v-icon size="15">mdi-close</v-icon>
+                </v-btn>
+              </div>
+
+              <!-- Hidden File Input -->
+              <input
+                ref="fileInputRef"
+                type="file"
+                accept=".xlsx,.xls,.csv,.ods"
+                class="d-none"
+                @change="onFileSelected"
+              />
+
+              <!-- Input Row (AddCharge outlined/compact/rounded style) -->
+              <div class="d-flex align-end ga-3">
+                <v-tooltip location="top">
+                  <template #activator="{ props: clipTip }">
+                    <v-btn
+                      v-bind="clipTip"
+                      icon
+                      size="42"
+                      variant="tonal"
+                      color="#42A5F5"
+                      rounded="lg"
+                      class="ai-composer-btn flex-shrink-0"
+                      :loading="excelImporter.parsing.value"
+                      @click="triggerFilePicker"
+                    >
+                      <v-icon size="20">mdi-paperclip</v-icon>
+                    </v-btn>
+                  </template>
+                  <span>{{ $t('ai_attach_excel') }} (.xlsx, .xls, .csv, .ods)</span>
+                </v-tooltip>
+
+                <v-textarea
+                  ref="composerInputRef"
+                  v-model="draftInput"
+                  :placeholder="$t('ai_input_placeholder')"
+                  variant="outlined"
+                  rounded
+                  density="compact"
+                  color="#42A5F5"
+                  auto-grow
+                  rows="1"
+                  max-rows="5"
+                  hide-details
+                  class="flex-grow-1 text-ai-composer"
+                  @keydown="onComposerKeydown"
+                />
+
+                <v-tooltip location="top">
+                  <template #activator="{ props: autoTip }">
+                    <v-btn
+                      v-bind="autoTip"
+                      icon
+                      size="42"
+                      :variant="store.autoExecuteCrud ? 'flat' : 'tonal'"
+                      :color="store.autoExecuteCrud ? 'warning' : 'grey'"
+                      rounded="lg"
+                      class="ai-composer-btn flex-shrink-0"
+                      @click="store.autoExecuteCrud = !store.autoExecuteCrud"
+                    >
+                      <v-icon size="20" :color="store.autoExecuteCrud ? 'white' : undefined">
+                        {{ store.autoExecuteCrud ? 'mdi-flash' : 'mdi-flash-outline' }}
+                      </v-icon>
+                    </v-btn>
+                  </template>
+                  <span>{{ $t('ai_auto_apply_toggle') }}</span>
+                </v-tooltip>
+
+                <v-btn
+                  v-if="store.streaming"
+                  icon
+                  size="42"
+                  variant="flat"
+                  color="red-lighten-1"
+                  rounded="lg"
+                  class="ai-composer-btn flex-shrink-0"
+                  :title="$t('stop_generation')"
+                  @click="store.stopStreaming()"
+                >
+                  <v-icon size="20" color="white">mdi-stop</v-icon>
+                </v-btn>
+
+                <v-btn
+                  v-else
+                  icon
+                  size="42"
+                  variant="flat"
+                  color="#42A5F5"
+                  rounded="lg"
+                  class="ai-composer-btn flex-shrink-0"
+                  :disabled="!canSend"
+                  :title="$t('send')"
+                  @click="handleSend()"
+                >
+                  <v-icon size="20" color="white">mdi-send</v-icon>
+                </v-btn>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </transition>
+
+    <!-- Multi-Sheet Excel Preview Dialog -->
+    <AiExcelPreviewDialog
+      v-model="excelPreviewOpen"
+      :workbook="excelImporter.workbook.value"
+      :loading="excelImporter.parsing.value"
+      @use-prompt="handleExcelPreviewPrompt"
+      @remove-file="excelImporter.clearWorkbook()"
+    />
+
+    <!-- Clear All Conversations Confirmation Dialog -->
+    <v-dialog v-model="clearAllDialog" max-width="400" :z-index="2600">
+      <v-card class="rounded-xl pa-4">
+        <div class="d-flex align-center ga-2 mb-2">
+          <v-icon color="red-lighten-1">mdi-alert-circle-outline</v-icon>
+          <span class="text-subtitle-1 font-weight-bold">{{ $t('clear_all_conversations') }}</span>
+        </div>
+        <div class="text-body-2 text-medium-emphasis mb-4">
+          {{ $t('confirm_clear_all') }}
+        </div>
+        <div class="d-flex justify-end ga-2">
+          <v-btn variant="tonal" rounded size="small" @click="clearAllDialog = false">
+            {{ $t('cancel') }}
+          </v-btn>
+          <v-btn
+            variant="flat"
+            color="red-lighten-1"
+            rounded
+            size="small"
+            class="text-white"
+            @click="confirmClearAll"
+          >
+            {{ $t('delete') }}
+          </v-btn>
+        </div>
+      </v-card>
+    </v-dialog>
+
+    <!-- Model Refresh / Load Toast -->
+    <v-snackbar
+      v-model="store.modelFeedback.show"
+      :timeout="store.modelFeedback.color === 'error' ? 6500 : 3200"
+      location="top center"
+      :color="store.modelFeedback.color"
+      rounded="pill"
+      :z-index="2900"
+    >
+      <span class="font-weight-medium">{{ store.modelFeedback.message }}</span>
+    </v-snackbar>
+
+    <!-- Rule 5 Summary Snackbar with #42A5F5 Countdown Progress Bar (matches AddCharge/index.vue) -->
+    <v-snackbar
+      v-model="store.summarySnackbar.show"
+      :timeout="8000"
+      location="top right"
+      color="surface"
+      rounded="lg"
+      elevation="12"
+      min-width="360"
+      max-width="420"
+      :z-index="2700"
+      @update:model-value="val => { if (!val) store.closeSummarySnackbar(); }"
+    >
+      <v-progress-linear
+        :model-value="store.summarySnackbar.progress"
+        color="#42A5F5"
+        height="3"
+        class="mb-2"
+        rounded
+      />
+      <div class="d-flex align-center mb-2 ga-2">
+        <v-icon :color="store.summarySnackbar.color">{{ store.summarySnackbar.icon }}</v-icon>
+        <span class="text-subtitle-1 font-weight-bold">{{ store.summarySnackbar.title }}</span>
+        <v-chip
+          v-if="store.summarySnackbar.realtime"
+          size="x-small"
+          color="#42A5F5"
+          variant="tonal"
+          class="ml-auto font-weight-bold"
+        >
+          <v-icon start size="11">mdi-broadcast</v-icon>
+          WS
+        </v-chip>
+      </div>
+      <v-divider class="mb-2" />
+      <div class="d-flex flex-column ga-1 text-body-2">
+        <div v-if="store.summarySnackbar.subtitle" class="text-medium-emphasis">
+          {{ store.summarySnackbar.subtitle }}
+        </div>
+        <div v-if="store.summarySnackbar.actor" class="text-caption">
+          <v-icon size="14" color="#42A5F5" class="mr-1">mdi-account-outline</v-icon>
+          <span class="text-medium-emphasis">{{ $t('ai_snackbar_updated_by', { user: store.summarySnackbar.actor }) }}</span>
+        </div>
+        <div
+          v-for="(det, dIdx) in store.summarySnackbar.details"
+          :key="'sb-det-' + dIdx"
+          class="text-caption"
+        >
+          <v-icon v-if="det.icon" size="14" color="#42A5F5" class="mr-1">{{ det.icon }}</v-icon>
+          <span class="text-medium-emphasis">{{ det.label }}:</span>
+          <strong class="ml-1">{{ det.value }}</strong>
+        </div>
+      </div>
+      <template #actions>
+        <v-btn variant="text" size="small" icon="mdi-close" @click="store.closeSummarySnackbar()" />
+      </template>
+    </v-snackbar>
+  </teleport>
+</template>
+
+<script setup>
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
+import mitt from '@/plugins/mitt';
+import { useAuth } from '@/stores/Auth';
+import { useMain } from '@/stores/Main';
+import { useAiChat } from '@/stores/aiChat';
+import { useAiExcelImporter, isSupportedSpreadsheetFile } from '@/composables/useAiExcelImporter';
+import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
+import AiChatMessage from './AiChatMessage.vue';
+import AiTriggersPanel from './AiTriggersPanel.vue';
+import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
+
+const router = useRouter();
+const { t, locale } = useI18n();
+const auth = useAuth();
+const main = useMain();
+const store = useAiChat();
+const excelImporter = useAiExcelImporter();
+
+const shellRef = ref(null);
+const messagesScrollRef = ref(null);
+const fileInputRef = ref(null);
+const composerInputRef = ref(null);
+
+const draftInput = ref('');
+const fabHovered = ref(false);
+const excelPreviewOpen = ref(false);
+const clearAllDialog = ref(false);
+const isDragOverFile = ref(false);
+const showScrollToBottom = ref(false);
+const expandedMessageKey = ref(null);
+
+let boxExpandResizeTimer = null;
+let layoutResizeTimer = null;
+
+/* ── Viewport & Drawer Width Calculation ─────────────── */
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280);
+const viewportHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 800);
+
+const isMobile = computed(() => viewportWidth.value < 768);
+const drawerWidth = computed(() => {
+  if (isMobile.value) return 0;
+  return main.sidebar_mini ? 70 : 272;
+});
+
+function clampRect(rect) {
+  const vw = viewportWidth.value;
+  const vh = viewportHeight.value;
+  const minW = Math.min(420, vw - 16);
+  const minH = Math.min(420, vh - 16);
+  const maxW = Math.max(minW, vw - 16);
+  const maxH = Math.max(minH, vh - 16);
+
+  const w = Math.max(minW, Math.min(maxW, Number(rect.width || 980)));
+  const h = Math.max(minH, Math.min(maxH, Number(rect.height || 680)));
+
+  let x = rect.x === null || rect.x === undefined ? Math.max(8, vw - w - 24) : Number(rect.x);
+  let y = rect.y === null || rect.y === undefined ? Math.max(8, vh - h - 24) : Number(rect.y);
+
+  x = Math.max(8, Math.min(vw - w - 8, x));
+  y = Math.max(8, Math.min(vh - h - 8, y));
+
+  return { x, y, width: w, height: h };
+}
+
+const currentRect = computed(() => clampRect(store.windowRect));
+const isNarrowShell = computed(() => !store.isExpanded && currentRect.value.width < 760);
+const isCompactShell = computed(() => !store.isExpanded && currentRect.value.width < 640);
+
+/* ── GPU Dragging & 8-Direction Resizing ─────────────── */
+const isDragging = ref(false);
+const isResizing = ref(false);
+let dragStart = null;
+let resizeState = null;
+
+const windowStyle = computed(() => {
+  if (store.isExpanded) {
+    const leftPx = drawerWidth.value;
+    return {
+      left: `${leftPx}px`,
+      top: '0px',
+      right: '0px',
+      bottom: '0px',
+      width: 'auto',
+      height: 'auto',
+      transform: 'translate3d(0px, 0px, 0px)',
+    };
+  }
+  if (isMobile.value) {
+    return {
+      left: '8px',
+      top: '8px',
+      right: '8px',
+      bottom: '8px',
+      width: 'auto',
+      height: 'auto',
+      transform: 'translate3d(0px, 0px, 0px)',
+    };
+  }
+  const r = currentRect.value;
+  const scale = isDragging.value ? ' scale(1.008)' : '';
+  return {
+    left: '0px',
+    top: '0px',
+    right: 'auto',
+    bottom: 'auto',
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+    transform: `translate3d(${r.x}px, ${r.y}px, 0px)${scale}`,
+  };
+});
+
+function startWindowDrag(e) {
+  if (store.isExpanded || isMobile.value || e.button !== 0) return;
+  if (e.target.closest('button, input, textarea, .v-select, .v-field, .v-chip, .v-menu, [role="button"], [role="listbox"]')) {
+    return;
+  }
+  e.preventDefault();
+  const r = currentRect.value;
+  isDragging.value = true;
+  dragStart = {
+    pointerX: e.clientX,
+    pointerY: e.clientY,
+    startX: r.x,
+    startY: r.y,
+    width: r.width,
+    height: r.height,
+  };
+  window.addEventListener('pointermove', onWindowDragMove);
+  window.addEventListener('pointerup', stopWindowDrag);
+}
+
+function onWindowDragMove(e) {
+  if (!isDragging.value || !dragStart) return;
+  const dx = e.clientX - dragStart.pointerX;
+  const dy = e.clientY - dragStart.pointerY;
+  const clamped = clampRect({
+    x: dragStart.startX + dx,
+    y: dragStart.startY + dy,
+    width: dragStart.width,
+    height: dragStart.height,
+  });
+  store.windowRect = clamped;
+}
+
+function stopWindowDrag() {
+  if (!isDragging.value) return;
+  isDragging.value = false;
+  dragStart = null;
+  store.saveWindowRect(currentRect.value);
+  window.removeEventListener('pointermove', onWindowDragMove);
+  window.removeEventListener('pointerup', stopWindowDrag);
+}
+
+function startResize(dir, e) {
+  if (store.isExpanded || isMobile.value || e.button !== 0) return;
+  e.preventDefault();
+  const r = currentRect.value;
+  isResizing.value = true;
+  resizeState = {
+    dir,
+    pointerX: e.clientX,
+    pointerY: e.clientY,
+    startRect: { ...r },
+  };
+  window.addEventListener('pointermove', onResizeMove);
+  window.addEventListener('pointerup', stopResize);
+}
+
+function onResizeMove(e) {
+  if (!isResizing.value || !resizeState) return;
+  const { dir, pointerX, pointerY, startRect } = resizeState;
+  const dx = e.clientX - pointerX;
+  const dy = e.clientY - pointerY;
+  const vw = viewportWidth.value;
+  const vh = viewportHeight.value;
+  const minW = 420;
+  const minH = 420;
+
+  let { x, y, width, height } = startRect;
+
+  if (dir.includes('e')) {
+    width = Math.max(minW, Math.min(vw - x - 8, startRect.width + dx));
+  }
+  if (dir.includes('s')) {
+    height = Math.max(minH, Math.min(vh - y - 8, startRect.height + dy));
+  }
+  if (dir.includes('w')) {
+    const rightEdge = startRect.x + startRect.width;
+    const nextX = Math.max(8, Math.min(rightEdge - minW, startRect.x + dx));
+    x = nextX;
+    width = rightEdge - nextX;
+  }
+  if (dir.includes('n')) {
+    const bottomEdge = startRect.y + startRect.height;
+    const nextY = Math.max(8, Math.min(bottomEdge - minH, startRect.y + dy));
+    y = nextY;
+    height = bottomEdge - nextY;
+  }
+
+  store.windowRect = { x, y, width, height };
+}
+
+function stopResize() {
+  if (!isResizing.value) return;
+  isResizing.value = false;
+  resizeState = null;
+  store.saveWindowRect(currentRect.value);
+  window.removeEventListener('pointermove', onResizeMove);
+  window.removeEventListener('pointerup', stopResize);
+}
+
+function dispatchChartReflow(delay = 240) {
+  if (layoutResizeTimer) clearTimeout(layoutResizeTimer);
+  layoutResizeTimer = setTimeout(() => {
+    layoutResizeTimer = null;
+    window.dispatchEvent(new Event('resize'));
+  }, delay);
+}
+
+function toggleExpand() {
+  store.isExpanded = !store.isExpanded;
+  nextTick(() => onMessagesScroll());
+  dispatchChartReflow(240);
+}
+
+function handleToggleSidebar() {
+  store.toggleSidebar();
+  dispatchChartReflow(240);
+}
+
+function resetWindowLayout() {
+  store.isExpanded = false;
+  store.saveWindowRect({
+    x: null,
+    y: null,
+    width: Math.min(980, viewportWidth.value - 48),
+    height: Math.min(680, viewportHeight.value - 48),
+  });
+}
+
+/* ── Draggable Floating Robot FAB ────────────────────── */
+let fabDragState = null;
+let fabDraggedDistance = 0;
+
+const fabStyle = computed(() => {
+  const pos = store.fabPosition || { right: 26, bottom: 26 };
+  if (pos.x !== undefined && pos.y !== undefined) {
+    const x = Math.max(12, Math.min(viewportWidth.value - 72, Number(pos.x)));
+    const y = Math.max(12, Math.min(viewportHeight.value - 72, Number(pos.y)));
+    return {
+      position: 'fixed',
+      left: '0px',
+      top: '0px',
+      zIndex: 1800,
+      transform: `translate3d(${x}px, ${y}px, 0px)`,
+    };
+  }
+  return {
+    position: 'fixed',
+    right: `${pos.right ?? 26}px`,
+    bottom: `${pos.bottom ?? 26}px`,
+    zIndex: 1800,
+  };
+});
+
+function onFabPointerDown(e) {
+  if (e.button !== 0) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  fabDraggedDistance = 0;
+  fabDragState = {
+    startClientX: e.clientX,
+    startClientY: e.clientY,
+    startLeft: rect.left,
+    startTop: rect.top,
+  };
+  window.addEventListener('pointermove', onFabPointerMove);
+  window.addEventListener('pointerup', onFabPointerUp);
+}
+
+function onFabPointerMove(e) {
+  if (!fabDragState) return;
+  const dx = e.clientX - fabDragState.startClientX;
+  const dy = e.clientY - fabDragState.startClientY;
+  fabDraggedDistance = Math.hypot(dx, dy);
+  if (fabDraggedDistance > 5) {
+    store.fabPosition = {
+      x: Math.max(12, Math.min(viewportWidth.value - 72, fabDragState.startLeft + dx)),
+      y: Math.max(12, Math.min(viewportHeight.value - 72, fabDragState.startTop + dy)),
+    };
+  }
+}
+
+function onFabPointerUp() {
+  window.removeEventListener('pointermove', onFabPointerMove);
+  window.removeEventListener('pointerup', onFabPointerUp);
+  if (fabDragState && fabDraggedDistance > 5) {
+    store.saveFabPosition(store.fabPosition);
+  }
+  fabDragState = null;
+}
+
+function onFabClick() {
+  if (fabDraggedDistance > 5) {
+    fabDraggedDistance = 0;
+    return;
+  }
+  store.openWidget('chat');
+}
+
+/* ── Composer, Quick Prompts & Excel Handling ────────── */
+const canSend = computed(() =>
+  Boolean(draftInput.value.trim() || excelImporter.hasWorkbook.value) && !store.streaming
+);
+
+const quickPrompts = computed(() => [
+  {
+    key: 'dakhla',
+    icon: 'mdi-percent-circle-outline',
+    title: t('ai_dakhla_quick_prompt_tva_title'),
+    desc: t('ai_dakhla_quick_prompt_tva_desc'),
+    prompt: t('ai_dakhla_quick_prompt_tva'),
+  },
+  {
+    key: 'charges',
+    icon: 'mdi-chart-box-outline',
+    title: t('financial_analytics'),
+    desc: t('financial_analytics_desc'),
+    prompt: t('quick_prompt_charges'),
+  },
+  {
+    key: 'stock',
+    icon: 'mdi-warehouse',
+    title: t('warehouse_stock'),
+    desc: t('warehouse_stock_desc'),
+    prompt: t('quick_prompt_stock'),
+  },
+  {
+    key: 'trigger',
+    icon: 'mdi-radar',
+    title: t('ai_triggers_tab'),
+    desc: t('ai_triggers_subtitle'),
+    prompt: t('ai_trigger_example_1'),
+  },
+]);
+
+function thinkingModeLabel(mode) {
+  const map = {
+    off: t('thinking_off'),
+    low: t('thinking_low'),
+    medium: t('thinking_medium'),
+    high: t('thinking_high'),
+  };
+  return map[mode] || mode;
+}
+
+function formatCtx(ctx) {
+  const n = Number(ctx || 0);
+  if (!n) return '';
+  return n >= 1000 ? `${Math.round(n / 1024)}K` : String(n);
+}
+
+const DATE_LOCALE_MAP = {
+  en: 'en-US',
+  fr: 'fr-FR',
+  es: 'es-ES',
+};
+
+function formatShortDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const resolvedLocale = DATE_LOCALE_MAP[locale.value] || locale.value || 'en-US';
+  return d.toLocaleString(resolvedLocale, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function switchTab(tab) {
+  store.activeTab = tab;
+  if (tab === 'triggers') {
+    store.fetchTriggers();
+  }
+}
+
+function handleNewChat() {
+  expandedMessageKey.value = null;
+  store.startNewChat();
+  if (isNarrowShell.value) store.sidebarOpen = false;
+}
+
+function handleSelectConversation(id) {
+  expandedMessageKey.value = null;
+  store.selectConversation(id);
+  if (isNarrowShell.value) store.sidebarOpen = false;
+}
+
+function toggleMessageBoxExpand(msg) {
+  const key = msg?.id || msg?.localId;
+  if (!key) return;
+  const nextExpanding = expandedMessageKey.value !== key;
+  expandedMessageKey.value = nextExpanding ? key : null;
+
+  if (nextExpanding && isNarrowShell.value && store.sidebarOpen) {
+    store.sidebarOpen = false;
+  }
+
+  if (boxExpandResizeTimer) {
+    clearTimeout(boxExpandResizeTimer);
+  }
+  boxExpandResizeTimer = setTimeout(() => {
+    boxExpandResizeTimer = null;
+    window.dispatchEvent(new Event('resize'));
+  }, 240);
+}
+
+function triggerFilePicker() {
+  fileInputRef.value?.click();
+}
+
+async function onFileSelected(e) {
+  const file = e.target?.files?.[0];
+  if (file) {
+    await excelImporter.parseFile(file);
+  }
+  if (fileInputRef.value) fileInputRef.value.value = '';
+}
+
+function onDragOver(e) {
+  if (e.dataTransfer?.types?.includes('Files')) {
+    isDragOverFile.value = true;
+  }
+}
+
+function onDragLeave(e) {
+  if (!e.currentTarget.contains(e.relatedTarget)) {
+    isDragOverFile.value = false;
+  }
+}
+
+async function onFileDrop(e) {
+  isDragOverFile.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (file && isSupportedSpreadsheetFile(file)) {
+    await excelImporter.parseFile(file);
+  } else if (file) {
+    excelImporter.error.value = t('excel_invalid_format');
+  }
+}
+
+async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
+  const text = overridePrompt !== null ? String(overridePrompt) : draftInput.value;
+  if (!text.trim() && !excelImporter.hasWorkbook.value) return;
+  if (store.streaming) return;
+
+  const excelData = excelImporter.hasWorkbook.value
+    ? excelImporter.buildApiPayload({ includeAllRows: includeAllExcelRows })
+    : null;
+  const excelMeta = excelImporter.hasWorkbook.value
+    ? excelImporter.buildMessageExcelMeta()
+    : null;
+
+  if (overridePrompt === null) {
+    draftInput.value = '';
+  }
+
+  await store.sendMessage({
+    text,
+    excelData,
+    excelMeta,
+  });
+}
+
+function sendQuickPrompt(promptText) {
+  store.activeTab = 'chat';
+  handleSend(promptText, false);
+}
+
+function handleExcelPreviewPrompt(payload) {
+  const promptText = payload?.prompt || '';
+  if (!promptText) return;
+  const includeAll = payload?.action === 'import';
+  handleSend(promptText, includeAll);
+}
+
+function handleTriggerPrompt(promptText) {
+  store.activeTab = 'chat';
+  handleSend(promptText, false);
+}
+
+function handleTriggerNavigate(routePath) {
+  if (!routePath) return;
+  if (store.isExpanded) store.isExpanded = false;
+  router.push(routePath).catch(() => {});
+}
+
+function handleDynamicNavigate() {
+  if (store.isExpanded) store.isExpanded = false;
+}
+
+function handleReply(message) {
+  store.setReplyTarget(message);
+  nextTick(() => {
+    composerInputRef.value?.focus?.();
+  });
+}
+
+function onComposerKeydown(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    handleSend();
+  }
+}
+
+async function confirmClearAll() {
+  clearAllDialog.value = false;
+  expandedMessageKey.value = null;
+  await store.clearAllConversations();
+}
+
+/* ── Auto-Scroll Management ──────────────────────────── */
+function onMessagesScroll() {
+  const el = messagesScrollRef.value;
+  if (!el) return;
+  const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  showScrollToBottom.value = distFromBottom > 120;
+}
+
+function scrollToBottom(force = false) {
+  const el = messagesScrollRef.value;
+  if (!el) return;
+  if (force || !showScrollToBottom.value) {
+    el.scrollTo({ top: el.scrollHeight, behavior: force ? 'smooth' : 'auto' });
+  }
+}
+
+watch(
+  () => {
+    const list = store.currentMessages;
+    const last = list[list.length - 1];
+    return [list.length, last?.content?.length || 0, last?.reasoning?.length || 0, last?.ui_components?.length || 0];
+  },
+  () => {
+    nextTick(() => scrollToBottom(false));
+  }
+);
+
+watch(
+  () => store.activeConversationId,
+  (newId, oldId) => {
+    if (oldId !== null && newId !== oldId) {
+      expandedMessageKey.value = null;
+    }
+  }
+);
+
+watch(
+  () => store.incognito,
+  () => {
+    expandedMessageKey.value = null;
+  }
+);
+
+watch(
+  () => store.loadingMessages,
+  (loading) => {
+    if (!loading) {
+      nextTick(() => onMessagesScroll());
+    }
+  }
+);
+
+/* ── Global Resize, Keyboard Shortcut & WebSocket Listeners ── */
+function handleWindowResize() {
+  viewportWidth.value = window.innerWidth;
+  viewportHeight.value = window.innerHeight;
+}
+
+function handleGlobalKeydown(e) {
+  if (e.altKey && (e.key === 'a' || e.key === 'A')) {
+    e.preventDefault();
+    store.toggleWidget();
+  }
+}
+
+function onModelChanged(data) {
+  store.handleRealtimeEvent(data);
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleWindowResize);
+  window.addEventListener('keydown', handleGlobalKeydown);
+  mitt.on('model-changed', onModelChanged);
+  store.fetchTriggers();
+});
+
+onBeforeUnmount(() => {
+  if (boxExpandResizeTimer) clearTimeout(boxExpandResizeTimer);
+  if (layoutResizeTimer) clearTimeout(layoutResizeTimer);
+  window.removeEventListener('resize', handleWindowResize);
+  window.removeEventListener('keydown', handleGlobalKeydown);
+  window.removeEventListener('pointermove', onWindowDragMove);
+  window.removeEventListener('pointerup', stopWindowDrag);
+  window.removeEventListener('pointermove', onResizeMove);
+  window.removeEventListener('pointerup', stopResize);
+  window.removeEventListener('pointermove', onFabPointerMove);
+  window.removeEventListener('pointerup', onFabPointerUp);
+  mitt.off('model-changed', onModelChanged);
+});
+</script>
+
+<style scoped>
+.cursor-grab {
+  cursor: grab;
+}
+.cursor-grabbing {
+  cursor: grabbing;
+}
+
+.ai-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.ai-status-dot--online {
+  background: #4ADE80;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28), 0 0 8px rgba(74, 222, 128, 0.85);
+}
+.ai-status-dot--offline {
+  background: #F87171;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.24);
+}
+
+.ai-model-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.ai-model-dot--loaded {
+  background: #10B981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.75);
+}
+.ai-model-dot--idle {
+  background: #94A3B8;
+}
+
+.ai-header-model-select {
+  max-width: 230px;
+  min-width: 155px;
+}
+.ai-header-model-select :deep(.v-field) {
+  min-height: 34px !important;
+  height: 34px !important;
+  color: #0D47A1 !important;
+  box-shadow: 0 2px 8px rgba(13, 71, 161, 0.16);
+}
+.ai-header-model-select :deep(.v-field__input) {
+  min-height: 34px !important;
+  height: 34px !important;
+  display: flex;
+  align-items: center;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  color: #0D47A1 !important;
+}
+.ai-header-model-select :deep(.v-field__append-inner .v-icon) {
+  color: #1565C0 !important;
+}
+
+.ai-history-sidebar {
+  width: 264px;
+  max-width: 264px;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: rgba(var(--v-theme-surface), 0.76);
+}
+
+.ai-new-chat-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-new-chat-btn:active {
+  transform: scale(0.97);
+}
+.ai-new-chat-btn :deep(.v-btn__content) {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ai-history-sidebar--overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  box-shadow: 8px 0 28px rgba(15, 23, 42, 0.18);
+  background: rgb(var(--v-theme-surface));
+}
+
+.ai-conv-item {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  border: 1px solid rgba(var(--v-border-color), 0.12);
+}
+.ai-conv-item:active {
+  transform: scale(0.97);
+}
+.ai-conv-item--active {
+  background: rgba(66, 165, 245, 0.14);
+  border-color: rgba(66, 165, 245, 0.4);
+}
+.ai-conv-del-btn {
+  opacity: 0.65;
+  transition:
+    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-conv-del-btn:active {
+  transform: scale(0.97);
+}
+
+.ai-welcome-orb {
+  width: 68px;
+  height: 68px;
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
+  box-shadow: 0 10px 28px rgba(21, 101, 192, 0.36);
+}
+
+.ai-quick-prompt-card {
+  border-color: rgba(66, 165, 245, 0.22) !important;
+  transition:
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-quick-prompt-card:active {
+  transform: scale(0.97);
+}
+
+.ai-dropzone-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 40;
+  border-radius: 16px;
+  border: 2px dashed #42A5F5;
+  background: rgba(66, 165, 245, 0.12);
+  backdrop-filter: blur(8px);
+}
+
+.ai-scroll-bottom-btn {
+  position: absolute;
+  bottom: 92px;
+  right: 20px;
+  left: auto;
+  transform: none;
+  z-index: 15;
+  box-shadow: 0 6px 18px rgba(21, 101, 192, 0.32) !important;
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-scroll-bottom-btn:active {
+  transform: scale(0.97);
+}
+
+.ai-composer-btn {
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-composer-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ai-conv-item:hover {
+    background: rgba(66, 165, 245, 0.08);
+    border-color: rgba(66, 165, 245, 0.3);
+  }
+  .ai-conv-item:hover .ai-conv-del-btn {
+    opacity: 1;
+  }
+  .ai-quick-prompt-card:hover {
+    border-color: rgba(66, 165, 245, 0.52) !important;
+    transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(21, 101, 192, 0.12) !important;
+  }
+  .ai-quick-prompt-card:active {
+    transform: scale(0.97);
+  }
+  .ai-scroll-bottom-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 22px rgba(21, 101, 192, 0.38) !important;
+  }
+  .ai-scroll-bottom-btn:active {
+    transform: scale(0.97);
+  }
+  .ai-composer-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .ai-composer-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+.ai-excel-chip-bar {
+  background: rgba(16, 185, 129, 0.06);
+  border-color: rgba(16, 185, 129, 0.25) !important;
+}
+
+.text-ai-composer :deep(.v-field--focused .v-field__outline) {
+  color: #42A5F5 !important;
+}
+
+.ai-dialog-pop-enter-active,
+.ai-dialog-pop-leave-active {
+  transition:
+    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-dialog-pop-enter-from,
+.ai-dialog-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.95) translateY(10px);
+}
+
+.ai-sidebar-slide-enter-active,
+.ai-sidebar-slide-leave-active {
+  transition:
+    opacity 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-sidebar-slide-enter-from,
+.ai-sidebar-slide-leave-to {
+  opacity: 0;
+  transform: translateX(-14px);
+}
+
+.ai-pill-pop-enter-active,
+.ai-pill-pop-leave-active {
+  transition:
+    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.ai-pill-pop-enter-from,
+.ai-pill-pop-leave-to {
+  opacity: 0;
+  transform: translateY(8px) scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-conv-item,
+  .ai-conv-del-btn,
+  .ai-quick-prompt-card,
+  .ai-scroll-bottom-btn,
+  .ai-composer-btn,
+  .ai-new-chat-btn,
+  .ai-dialog-pop-enter-active,
+  .ai-dialog-pop-leave-active,
+  .ai-sidebar-slide-enter-active,
+  .ai-sidebar-slide-leave-active,
+  .ai-pill-pop-enter-active,
+  .ai-pill-pop-leave-active {
+    transition: opacity 160ms ease, background-color 160ms ease, border-color 160ms ease !important;
+    transform: none !important;
+  }
+}
+</style>

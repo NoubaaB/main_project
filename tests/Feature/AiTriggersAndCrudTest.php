@@ -1,0 +1,587 @@
+<?php
+
+use App\Events\ModelChanged;
+use App\Models\AiTrigger;
+use App\Models\AiTriggerLog;
+use App\Models\AuditLog;
+use App\Models\Charge;
+use App\Models\ChargeCategory;
+use App\Models\Notification;
+use App\Models\Role;
+use App\Models\Supplier;
+use App\Models\SupplierInvoice;
+use App\Models\User;
+use App\Observers\ModelChangeObserver;
+use App\Services\Ai\AiTriggerEvaluatorService;
+use App\Services\Ai\LmStudioClient;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
+use Laravel\Sanctum\Sanctum;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    Cache::flush();
+    ModelChangeObserver::resetMutes();
+});
+
+afterEach(function () {
+    ModelChangeObserver::resetMutes();
+});
+
+function aiTrigMockLm(array $responses): LmStudioClient
+{
+    $mock = new MockHandler($responses);
+    $stack = HandlerStack::create($mock);
+    $guzzle = new Client(['handler' => $stack, 'http_errors' => false]);
+
+    return new LmStudioClient(
+        $guzzle,
+        'http://192.168.1.160:1234',
+        'http://192.168.1.160:1234/v1',
+        'qwen/qwen4-35b-a3b',
+        60
+    );
+}
+
+/**
+ * @param array<int, string> $permissions
+ */
+function aiTrigRoleUser(array $permissions): User
+{
+    $role = Role::create([
+        'name' => 'TrigRole ' . uniqid(),
+        'is_super_admin' => false,
+        'permissions' => $permissions,
+    ]);
+
+    return User::factory()->create([
+        'role_id' => $role->id,
+        'is_active' => true,
+    ]);
+}
+
+function seedChargeDependencies(): array
+{
+    $cat = ChargeCategory::create(['name' => 'Reception Fish ' . uniqid()]);
+    $supplier = Supplier::create(['name' => 'Supplier Dakhla ' . uniqid(), 'payment_delay_days' => 15]);
+
+    return [$cat, $supplier];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. UNLIMITED ROLE-GATED CRUD (>100 ROWS WITHOUT CAP, RBAC 403, NOTIFICATIONS)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('unlimited AI CRUD blocks unauthorized roles with 403 and protects forbidden system tables', function () {
+    [$cat, $supplier] = seedChargeDependencies();
+
+    $charge = Charge::create([
+        'date' => date('Y-m-d'),
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $supplier->id,
+        'total_weight' => 1000,
+        'total_price' => 10000,
+    ]);
+
+    // User has charges.view, charges.create, charges.edit — but NO charges.delete
+    $noDeleteUser = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit']);
+    Sanctum::actingAs($noDeleteUser);
+
+    $blockRes = $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'delete',
+        'table' => 'charges',
+        'where' => [
+            'month' => (int) date('n'),
+            'year' => (int) date('Y'),
+        ],
+    ]);
+
+    $blockRes->assertStatus(403)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('permission_denied', true)
+        ->assertJsonPath('required_permission', 'charges.delete');
+
+    // Charge must still exist
+    expect(Charge::where('id', $charge->id)->exists())->toBeTrue();
+
+    // Chat proposing ```action-json delete on charges marks action_payload unauthorized (403)
+    $lm = aiTrigMockLm([
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'qwen/qwen4-35b-a3b',
+            'choices' => [[
+                'message' => [
+                    'content' => "Prepared delete action.\n```action-json\n{\"operation\":\"delete\",\"table\":\"charges\",\"where\":{\"month\":" . (int) date('n') . ",\"year\":" . (int) date('Y') . "},\"summary\":\"Delete this month charges\"}\n```",
+                ],
+            ]],
+        ])),
+    ]);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    $chatRes = $this->postJson('/api/ai/chat', [
+        'message' => 'Delete all charges from this month',
+        'auto_execute' => true,
+    ])->assertOk();
+
+    expect($chatRes->json('action_payload.status'))->toBe('unauthorized')
+        ->and($chatRes->json('action_payload.permission_denied'))->toBeTrue()
+        ->and($chatRes->json('action_payload.executed'))->toBeFalse()
+        ->and(Charge::where('id', $charge->id)->exists())->toBeTrue();
+
+    // Even Super Admin cannot mutate forbidden system/AI tables via AI CRUD
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    foreach (['users', 'roles', 'ai_triggers', 'notifications'] as $forbiddenTable) {
+        $this->postJson('/api/ai/actions/execute', [
+            'operation' => 'delete',
+            'table' => $forbiddenTable,
+            'allow_all' => true,
+        ])->assertStatus(403)->assertJsonPath('permission_denied', true);
+    }
+});
+
+test('unlimited AI CRUD executes >100 bulk inserts, updates, Excel imports, and monthly deletes with ModelChanged + Notification + invoice lock protection', function () {
+    [$cat, $supplier] = seedChargeDependencies();
+
+    $actor = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit', 'charges.delete']);
+    $peerViewer = aiTrigRoleUser(['charges.view']);
+    $nonViewer = aiTrigRoleUser(['shippings.view']);
+
+    // Prior month charge that must NOT be deleted when deleting current month
+    $priorMonthDate = now()->subMonthNoOverflow()->format('Y-m-d');
+    $priorCharge = Charge::create([
+        'date' => $priorMonthDate,
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $supplier->id,
+        'total_weight' => 500,
+        'total_price' => 5000,
+    ]);
+
+    // Current-month invoice-locked charge that must be safely skipped on AI delete
+    $invoice = SupplierInvoice::create([
+        'date' => date('Y-m-d'),
+        'due_date' => now()->addDays(15)->format('Y-m-d'),
+        'payment_delay_days' => 15,
+        'tracking_numbers' => ['INV-LOCK-01'],
+        'type_invoice' => 'local',
+        'total_price' => 9000,
+        'tax_percentage' => 0,
+        'tva_amount' => 0,
+        'subtotal_ht' => 9000,
+        'total_ttc' => 9000,
+        'total_weight' => 900,
+        'supplier_id' => $supplier->id,
+    ]);
+    $lockedCharge = Charge::create([
+        'date' => date('Y-m-d'),
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $supplier->id,
+        'total_weight' => 900,
+        'total_price' => 9000,
+        'invoice_id' => $invoice->id,
+    ]);
+
+    Sanctum::actingAs($actor);
+    Event::fake([ModelChanged::class]);
+
+    // 1. Bulk insert 135 charges in one AI action (>100 without any row cap)
+    $insertRes = $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'insert',
+        'table' => 'charges',
+        'repeat_count' => 135,
+        'data' => [
+            'date' => date('Y-m-d'),
+            'charge_category_id' => $cat->id,
+            'supplier_id' => $supplier->id,
+            'total_weight' => 100,
+            'total_price' => 1000,
+            'description' => 'Bulk AI reception',
+        ],
+    ])->assertOk();
+
+    expect($insertRes->json('ok'))->toBeTrue()
+        ->and($insertRes->json('executed'))->toBeTrue()
+        ->and($insertRes->json('affected_count'))->toBe(135)
+        ->and($insertRes->json('affected_ids'))->toHaveCount(135)
+        ->and((float) $insertRes->json('total_weight'))->toBe(13500.0)
+        ->and((float) $insertRes->json('total_price'))->toBe(135000.0)
+        ->and($insertRes->json('snackbar.show'))->toBeTrue()
+        ->and($insertRes->json('snackbar.color'))->toBe('#42A5F5')
+        ->and($insertRes->json('snackbar.route_path'))->toBe('/charges/list_charge');
+
+    // 135 new + 1 locked + 1 prior month = 137 active charges
+    expect(Charge::count())->toBe(137);
+
+    // Peer with charges.view receives Notification; actor & nonViewer do NOT
+    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'Charge')->where('action', 'created')->count())->toBe(1);
+    expect(Notification::where('user_id', $actor->id)->where('type', 'Charge')->count())->toBe(0);
+    expect(Notification::where('user_id', $nonViewer->id)->where('type', 'Charge')->count())->toBe(0);
+
+    // ModelChanged bulk summary broadcast was dispatched
+    $dispatched = Event::dispatched(ModelChanged::class)->map(fn ($args) => $args[0]);
+    $createdEvent = $dispatched->first(fn (ModelChanged $e) => $e->model === 'Charge' && $e->action === 'created');
+    expect($createdEvent)->not->toBeNull()
+        ->and($createdEvent->recordData['affected_count'])->toBe(135)
+        ->and($createdEvent->recordData['is_bulk_summary'])->toBeTrue();
+
+    // 2. Bulk update all un-invoiced charges of current month (135 rows)
+    $updateRes = $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'update',
+        'table' => 'charges',
+        'where' => [
+            'month' => (int) date('n'),
+            'year' => (int) date('Y'),
+        ],
+        'set' => [
+            'description' => 'Updated month batch',
+        ],
+    ])->assertOk();
+
+    expect($updateRes->json('affected_count'))->toBe(135)
+        ->and($updateRes->json('skipped_count'))->toBe(1);
+    expect(Charge::where('description', 'Updated month batch')->count())->toBe(135);
+    expect($lockedCharge->fresh()->description)->toBeNull();
+
+    // 3. Bulk delete all un-invoiced charges for current month (135 rows deleted, 1 locked skipped, 1 prior month preserved)
+    $deleteRes = $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'delete',
+        'table' => 'charges',
+        'where' => [
+            'month' => (int) date('n'),
+            'year' => (int) date('Y'),
+        ],
+    ])->assertOk();
+
+    expect($deleteRes->json('affected_count'))->toBe(135)
+        ->and($deleteRes->json('skipped_count'))->toBe(1)
+        ->and($deleteRes->json('snackbar.show'))->toBeTrue()
+        ->and($deleteRes->json('snackbar.affected_count'))->toBe(135);
+
+    expect(Charge::count())->toBe(2); // lockedCharge + priorCharge remain
+    expect(Charge::where('id', $priorCharge->id)->exists())->toBeTrue();
+    expect(Charge::where('id', $lockedCharge->id)->exists())->toBeTrue();
+
+    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'Charge')->where('action', 'deleted')->count())->toBe(1);
+    expect(AuditLog::where('auditable_type', 'Charge')->where('action', 'deleted')->count())->toBeGreaterThanOrEqual(1);
+
+    // 4. Bulk import 115 rows directly from Excel payload (`from_excel: true`)
+    $excelRows = [];
+    for ($i = 1; $i <= 115; $i++) {
+        $excelRows[] = ['weight' => 50, 'price' => 400, 'notes' => "Excel Row {$i}"];
+    }
+
+    $excelImportRes = $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'insert',
+        'table' => 'charges',
+        'from_excel' => true,
+        'defaults' => [
+            'date' => date('Y-m-d'),
+            'charge_category_id' => $cat->id,
+            'supplier_id' => $supplier->id,
+        ],
+        'excel_data' => [
+            'file_name' => 'bulk_charges.xlsx',
+            'rows' => $excelRows,
+        ],
+    ])->assertOk();
+
+    expect($excelImportRes->json('affected_count'))->toBe(115);
+    expect(Charge::where('description', 'like', 'Excel Row %')->count())->toBe(115);
+});
+
+test('POST /api/ai/chat with auto_execute=true executes authorized CRUD immediately', function () {
+    [$cat, $supplier] = seedChargeDependencies();
+
+    $actor = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create']);
+    Sanctum::actingAs($actor);
+
+    $actionJson = json_encode([
+        'operation' => 'insert',
+        'table' => 'charges',
+        'records' => [[
+            'date' => date('Y-m-d'),
+            'charge_category_id' => $cat->id,
+            'supplier_id' => $supplier->id,
+            'total_weight' => 2500,
+            'total_price' => 22500,
+            'description' => 'Auto-executed AI charge',
+        ]],
+        'summary' => 'Insert 1 charge for 2500 kg',
+    ]);
+
+    $lm = aiTrigMockLm([
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'qwen/qwen4-35b-a3b',
+            'choices' => [[
+                'message' => [
+                    'content' => "Inserted your charge.\n```action-json\n{$actionJson}\n```",
+                ],
+            ]],
+        ])),
+    ]);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    $res = $this->postJson('/api/ai/chat', [
+        'message' => 'Create a new charge of 2500 kg at 22500 DH today',
+        'auto_execute' => true,
+    ])->assertOk();
+
+    expect($res->json('action_payload.status'))->toBe('executed')
+        ->and($res->json('action_payload.executed'))->toBeTrue()
+        ->and($res->json('action_payload.affected_count'))->toBe(1);
+
+    $this->assertDatabaseHas('charges', [
+        'description' => 'Auto-executed AI charge',
+        'total_weight' => 2500,
+    ]);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. AI TRIGGERS: NATURAL CREATION, REAL-TIME OBSERVER, COMMAND, COOLDOWN, CRUD
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-time on Charge create/update with deduplication', function () {
+    [$cat, $supplier] = seedChargeDependencies();
+
+    // User WITHOUT charges.view is blocked 403 from creating a trigger on charges
+    $noChargesUser = aiTrigRoleUser(['ai_prompt.view', 'shippings.view']);
+    Sanctum::actingAs($noChargesUser);
+
+    $this->postJson('/api/ai/triggers', [
+        'target_table' => 'charges',
+        'metric_type' => 'sum',
+        'metric_column' => 'total_weight',
+        'scope' => 'daily',
+        'operator' => '>=',
+        'threshold' => 100000,
+    ])->assertStatus(403)->assertJsonPath('permission_denied', true);
+
+    // Authorized owner creates trigger via natural_prompt (mocking LLM extraction)
+    $owner = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
+    Sanctum::actingAs($owner);
+
+    $lm = aiTrigMockLm([
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'qwen/qwen4-35b-a3b',
+            'choices' => [[
+                'message' => [
+                    'content' => json_encode([
+                        'title' => 'Daily Charges Weight >= 100t',
+                        'target_table' => 'charges',
+                        'metric_type' => 'sum',
+                        'metric_column' => 'total_weight',
+                        'scope' => 'daily',
+                        'date_column' => 'date',
+                        'operator' => '>=',
+                        'threshold' => 100000,
+                        'unit' => 'kg',
+                        'cooldown_minutes' => 60,
+                    ]),
+                ],
+            ]],
+        ])),
+    ]);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    Event::fake([ModelChanged::class]);
+
+    $createRes = $this->postJson('/api/ai/triggers', [
+        'natural_prompt' => 'Notify me when daily charges total weight reaches 100000 kg',
+    ])->assertStatus(201);
+
+    $triggerId = $createRes->json('trigger.id');
+    expect($createRes->json('trigger.target_table'))->toBe('charges')
+        ->and($createRes->json('trigger.metric_type'))->toBe('sum')
+        ->and($createRes->json('trigger.metric_column'))->toBe('total_weight')
+        ->and($createRes->json('trigger.scope'))->toBe('daily')
+        ->and((float) $createRes->json('trigger.threshold'))->toBe(100000.0)
+        ->and($createRes->json('trigger.route_path'))->toBe('/charges/list_charge')
+        ->and($createRes->json('trigger.is_active'))->toBeTrue()
+        ->and($createRes->json('snackbar.show'))->toBeTrue();
+
+    // Charge #1: 60,000 kg -> below threshold (no alert yet)
+    $charge1 = Charge::create([
+        'date' => date('Y-m-d'),
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $supplier->id,
+        'total_weight' => 60000,
+        'total_price' => 420000,
+    ]);
+
+    $trigger = AiTrigger::findOrFail($triggerId);
+    expect((float) $trigger->last_value)->toBe(60000.0)
+        ->and($trigger->trigger_count)->toBe(0);
+    expect(Notification::where('type', 'AiTriggerAlert')->count())->toBe(0);
+
+    // Update Charge #1 to 105,000 kg -> ModelChangeObserver::updated evaluates in real-time and FIRES!
+    $charge1->update(['total_weight' => 105000]);
+
+    $trigger->refresh();
+    expect((float) $trigger->last_value)->toBe(105000.0)
+        ->and($trigger->trigger_count)->toBe(1)
+        ->and($trigger->last_fired_period_key)->toBe(date('Y-m-d'));
+
+    $notif = Notification::where('type', 'AiTriggerAlert')->where('user_id', $owner->id)->first();
+    expect($notif)->not->toBeNull()
+        ->and($notif->action)->toBe('triggered')
+        ->and($notif->actor_id)->toBeNull()
+        ->and($notif->record_id)->toBe($trigger->id)
+        ->and((float) $notif->data['current_value'])->toBe(105000.0)
+        ->and((float) $notif->data['threshold'])->toBe(100000.0)
+        ->and($notif->data['route_path'])->toBe('/charges/list_charge');
+
+    $log = AiTriggerLog::where('ai_trigger_id', $trigger->id)->first();
+    expect($log)->not->toBeNull()
+        ->and($log->matched)->toBeTrue()
+        ->and((float) $log->measured_value)->toBe(105000.0)
+        ->and($log->notification_id)->toBe($notif->id);
+
+    $events = Event::dispatched(ModelChanged::class)->map(fn ($args) => $args[0]);
+    $alertEvent = $events->first(fn (ModelChanged $e) => $e->model === 'AiTriggerAlert' && $e->action === 'triggered');
+    expect($alertEvent)->not->toBeNull()
+        ->and($alertEvent->actorId)->toBeNull()
+        ->and($alertEvent->extraChannels)->toContain('App.Models.User.' . $owner->id);
+
+    // Charge #2 on the SAME day (+5,000 kg => 110,000 kg) -> deduplicated cleanly (NO duplicate Notification)
+    Charge::create([
+        'date' => date('Y-m-d'),
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $supplier->id,
+        'total_weight' => 5000,
+        'total_price' => 35000,
+    ]);
+
+    $trigger->refresh();
+    expect((float) $trigger->last_value)->toBe(110000.0)
+        ->and($trigger->trigger_count)->toBe(1);
+    expect(Notification::where('type', 'AiTriggerAlert')->count())->toBe(1);
+
+    // Simulate new day + expired cooldown -> next evaluation fires again
+    $trigger->update([
+        'last_fired_period_key' => now()->subDay()->format('Y-m-d'),
+        'last_triggered_at' => now()->subHours(2),
+    ]);
+    $reEval = app(AiTriggerEvaluatorService::class)->evaluateTrigger($trigger->fresh(), false);
+    expect($reEval['matched'])->toBeTrue()
+        ->and($reEval['notified'])->toBeTrue();
+    expect(Notification::where('type', 'AiTriggerAlert')->count())->toBe(2);
+});
+
+test('POST /api/ai/chat trigger-json, ai:evaluate-triggers command, pause/resume, manual evaluate, logs, and deletion work cleanly', function () {
+    [$cat, $supplier] = seedChargeDependencies();
+    $owner = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
+    $otherUser = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
+
+    Charge::create([
+        'date' => date('Y-m-d'),
+        'charge_category_id' => $cat->id,
+        'supplier_id' => $supplier->id,
+        'total_weight' => 120000,
+        'total_price' => 840000,
+    ]);
+
+    $trigSpecJson = json_encode([
+        'title' => 'Chat Created Daily Weight Alert',
+        'target_table' => 'charges',
+        'metric_type' => 'sum',
+        'metric_column' => 'total_weight',
+        'scope' => 'daily',
+        'date_column' => 'date',
+        'operator' => '>=',
+        'threshold' => 100000,
+        'unit' => 'kg',
+        'cooldown_minutes' => 60,
+    ]);
+
+    $lm = aiTrigMockLm([
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'qwen/qwen4-35b-a3b',
+            'choices' => [[
+                'message' => [
+                    'content' => "Trigger configured.\n```trigger-json\n{$trigSpecJson}\n```",
+                ],
+            ]],
+        ])),
+    ]);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    Sanctum::actingAs($owner);
+
+    // 1. Trigger creation via AI Chat ```trigger-json fence
+    $chatTrigRes = $this->postJson('/api/ai/chat', [
+        'message' => 'Alert me when daily charges weight reaches 100000 kg',
+    ])->assertOk();
+
+    $triggerId = $chatTrigRes->json('trigger_payload.id');
+    expect($triggerId)->not->toBeNull()
+        ->and($chatTrigRes->json('trigger_payload.title'))->toBe('Chat Created Daily Weight Alert');
+
+    // 2. Artisan command `ai:evaluate-triggers` evaluates active triggers & dispatches alert
+    $this->artisan('ai:evaluate-triggers')
+        ->expectsOutputToContain('Evaluated 1 active AI trigger(s): 1 matched, 1 notification(s) dispatched.')
+        ->assertExitCode(0);
+
+    expect(Notification::where('type', 'AiTriggerAlert')->where('user_id', $owner->id)->count())->toBe(1);
+
+    // 3. List triggers & inspect logs
+    $listRes = $this->getJson('/api/ai/triggers')->assertOk();
+    expect($listRes->json('active_count'))->toBe(1)
+        ->and($listRes->json('total_fired_count'))->toBe(1);
+
+    $logsRes = $this->getJson("/api/ai/triggers/{$triggerId}/logs")->assertOk();
+    expect($logsRes->json('logs'))->toHaveCount(1)
+        ->and($logsRes->json('logs.0.matched'))->toBeTrue();
+
+    // 4. Pause trigger -> evaluation skips cleanly
+    $this->patchJson("/api/ai/triggers/{$triggerId}", ['is_active' => false])
+        ->assertOk()
+        ->assertJsonPath('trigger.is_active', false)
+        ->assertJsonPath('snackbar.show', true);
+
+    $pausedEval = $this->postJson("/api/ai/triggers/{$triggerId}/evaluate")->assertOk();
+    expect($pausedEval->json('skipped'))->toBeTrue()
+        ->and($pausedEval->json('reason'))->toBe('paused');
+
+    // 5. Resume trigger + manual force_notify evaluation fires a 2nd alert & log
+    $this->patchJson("/api/ai/triggers/{$triggerId}", ['is_active' => true])
+        ->assertOk()
+        ->assertJsonPath('trigger.is_active', true);
+
+    $forceEval = $this->postJson("/api/ai/triggers/{$triggerId}/evaluate", ['force_notify' => true])->assertOk();
+    expect($forceEval->json('matched'))->toBeTrue()
+        ->and($forceEval->json('notified'))->toBeTrue()
+        ->and($forceEval->json('triggered'))->toBeTrue();
+
+    expect($this->getJson("/api/ai/triggers/{$triggerId}/logs")->json('logs'))->toHaveCount(2);
+
+    // 6. Cross-user isolation: another user cannot mutate/evaluate/delete owner's trigger
+    Sanctum::actingAs($otherUser);
+    $this->patchJson("/api/ai/triggers/{$triggerId}", ['is_active' => false])->assertStatus(404);
+    $this->postJson("/api/ai/triggers/{$triggerId}/evaluate")->assertStatus(404);
+    $this->deleteJson("/api/ai/triggers/{$triggerId}")->assertStatus(404);
+
+    // 7. Owner deletes trigger -> cascades logs cleanly
+    Sanctum::actingAs($owner);
+    $this->deleteJson("/api/ai/triggers/{$triggerId}")
+        ->assertOk()
+        ->assertJsonPath('deleted', true)
+        ->assertJsonPath('snackbar.show', true);
+
+    $this->assertDatabaseMissing('ai_triggers', ['id' => $triggerId]);
+    $this->assertDatabaseCount('ai_trigger_logs', 0);
+});

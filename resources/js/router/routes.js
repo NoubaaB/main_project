@@ -598,7 +598,7 @@ const routes = [
                         redirect: '/workforce/absence-movement',
                     },
                     // =======================================
-                    //  AI & COMMON NAVIGATION ALIAS REDIRECTS
+                    //  COMMON NAVIGATION ALIAS REDIRECTS
                     // =======================================
                     {
                         path: '/fortnight',

@@ -67,6 +67,16 @@ class ModelChangeObserver
         $modelName = class_basename($model);
         WarehouseCacheService::bumpIfRelevant($modelName);
 
+        // Non-blocking AI trigger evaluation for live ERP mutations
+        try {
+            $table = $model->getTable();
+            if ($table !== '' && !in_array($table, ['ai_triggers', 'ai_trigger_logs', 'notifications', 'audit_logs'], true)) {
+                app(\App\Services\Ai\AiTriggerEvaluatorService::class)->evaluateForTable($table);
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
         if (self::isMuted($modelName)) {
             return;
         }

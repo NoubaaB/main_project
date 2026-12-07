@@ -28,6 +28,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     OrderTransfer:        { name: 'order_transfers_page',     paramKey: null },
     FortnightActivity:    { name: 'fortnight_management',     paramKey: null },
     RapportANouveau:      { name: 'list_supplier_invoice',    paramKey: null },
+    AiTriggerAlert:       { name: 'home',                     paramKey: null },
   };
 
   /* ── Module → List route mapping for bulk summary notifications ── */
@@ -53,6 +54,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     OrderTransfer:        '#EF5350',
     FortnightActivity:    '#66BB6A',
     RapportANouveau:      '#7B1FA2',
+    AiTriggerAlert:       '#42A5F5',
   };
 
   /* ── Module → Icon mapping ── */
@@ -71,6 +73,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     OrderTransfer:        'mdi-transfer',
     FortnightActivity:    'mdi-account-hard-hat',
     RapportANouveau:      'mdi-book-open-page-variant-outline',
+    AiTriggerAlert:       'mdi-robot-excited-outline',
   };
 
   /* ── Module → i18n key mapping ── */
@@ -89,6 +92,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     OrderTransfer:        'notification_order_transfer',
     FortnightActivity:    'notification_fortnight_activity',
     RapportANouveau:      'notification_rapport_a_nouveau',
+    AiTriggerAlert:       'notification_ai_trigger_alert',
   };
 
   /* ── Actions ─────────────────────────────────── */
@@ -176,6 +180,14 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     if (eventData.model === 'RapportANouveau') {
       if (eventData.action === 'deleted') return;
       if (!isChefAccountingUser(auth, eventData)) return;
+    } else if (eventData.model === 'AiTriggerAlert') {
+      const targetUserId = rd.target_user_id ?? rd.user_id;
+      if (targetUserId && auth.user?.id && Number(targetUserId) !== Number(auth.user.id) && !auth.isSuperAdmin) {
+        return;
+      }
+      if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
+        return;
+      }
     } else if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
       return;
     }
@@ -229,6 +241,18 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
       const q = { tab: 'rapport_a_nouveau' };
       if (rd.year) q.year = rd.year;
       return { name: routeName, query: q };
+    }
+    if (notification.type === 'AiTriggerAlert') {
+      if (typeof rd.route_path === 'string' && rd.route_path.trim() !== '') {
+        return rd.route_path.trim();
+      }
+      if (typeof rd.route_name === 'string' && rd.route_name.trim() !== '') {
+        return { name: rd.route_name.trim() };
+      }
+      return null;
+    }
+    if (typeof rd.route_path === 'string' && rd.route_path.trim() !== '') {
+      return rd.route_path.trim();
     }
     const isBulkSummary = Boolean(rd.is_bulk_summary || notification.action === 'bulk_updated');
     const recId = Number(notification.record_id || 0);

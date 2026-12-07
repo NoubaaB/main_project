@@ -7,15 +7,12 @@ use App\Http\Controllers\TruckController;
 use App\Http\Controllers\ChargeController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\SupplierInvoiceController;
-use App\Http\Controllers\ChatMessageController;
 use App\Http\Controllers\WarehouseController;
 use App\Http\Controllers\SejourRateController;
 use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\InventoryController;
-
-#region AI routes
-// Route::post('/ask-db', [App\Http\Controllers\DeepSeekController::class, 'ask']);
-#endregion
+use App\Http\Controllers\Ai\AiAssistantController;
+use App\Http\Controllers\Ai\AiTriggerController;
 
 #region non-authentication routes
 Route::controller(AuthController::class)->group(function () {
@@ -316,45 +313,6 @@ Route::middleware(["auth:sanctum"])->group(
         Route::delete("rapport-a-nouveau/{rapportANouveau}", [\App\Http\Controllers\RapportANouveauController::class, "destroy"]);
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-        //  CHAT ROUTES
-        // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-        Route::get("chat-messages", [ChatMessageController::class, "index"]);
-        Route::post("chat-messages", [ChatMessageController::class, "store"]);
-        Route::delete("chat-messages", [ChatMessageController::class, "destroyAll"]);
-        Route::delete("chat-messages/{id}", [ChatMessageController::class, "destroy"]);
-        Route::post("chat-messages/{id}/react", [ChatMessageController::class, "react"]);
-
-        // AI Query messages
-        Route::get("ai-query-messages", [App\Http\Controllers\AiQueryMessageController::class, "index"]);
-        Route::post("ai-query-messages", [App\Http\Controllers\AiQueryMessageController::class, "store"]);
-        Route::delete("ai-query-messages", [App\Http\Controllers\AiQueryMessageController::class, "destroyAll"]);
-        Route::delete("ai-query-messages/{id}", [App\Http\Controllers\AiQueryMessageController::class, "destroy"]);
-        Route::post("ai-query-messages/{id}/react", [App\Http\Controllers\AiQueryMessageController::class, "react"]);
-
-        // ═══════════════════════════════════════════
-        //  LM STUDIO AI ASSISTANT ROUTES
-        // ═══════════════════════════════════════════
-        Route::prefix('ai')->group(function () {
-            Route::get('models', [App\Http\Controllers\AIAssistantController::class, 'models']);
-            Route::post('chat/stream', [App\Http\Controllers\AIAssistantController::class, 'stream']);
-            Route::post('chat', [App\Http\Controllers\AIAssistantController::class, 'chat']);
-            Route::post('actions/execute', [App\Http\Controllers\AIAssistantController::class, 'executeAction']);
-
-            Route::get('conversations', [App\Http\Controllers\AIAssistantController::class, 'listConversations']);
-            Route::post('conversations', [App\Http\Controllers\AIAssistantController::class, 'createConversation']);
-            Route::delete('conversations', [App\Http\Controllers\AIAssistantController::class, 'clearConversations']);
-            Route::post('conversations/import', [App\Http\Controllers\AIAssistantController::class, 'importConversation']);
-            Route::get('conversations/{id}/messages', [App\Http\Controllers\AIAssistantController::class, 'conversationMessages']);
-            Route::get('conversations/{id}/export', [App\Http\Controllers\AIAssistantController::class, 'exportConversation']);
-            Route::delete('conversations/{id}', [App\Http\Controllers\AIAssistantController::class, 'deleteConversation']);
-
-            Route::post('messages/bulk-delete', [App\Http\Controllers\AIAssistantController::class, 'bulkDeleteMessages']);
-            Route::delete('messages', [App\Http\Controllers\AIAssistantController::class, 'bulkDeleteMessages']);
-            Route::delete('messages/{id}', [App\Http\Controllers\AIAssistantController::class, 'deleteMessage']);
-            Route::post('messages/{id}/react', [App\Http\Controllers\AIAssistantController::class, 'reactMessage']);
-        });
-
-        // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  FISH MANAGEMENT ROUTES
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         Route::get("fish-families", [App\Http\Controllers\FishFamilyController::class, "index"]);
@@ -570,6 +528,45 @@ Route::middleware(["auth:sanctum"])->group(
         //  HOME DASHBOARD OVERVIEW ROUTE
         // ═══════════════════════════════════════════
         Route::get("home/overview", [App\Http\Controllers\HomeController::class, "overview"]);
+
+        // ═══════════════════════════════════════════
+        //  AI ASSISTANT & REAL-TIME TRIGGERS ROUTES
+        // ═══════════════════════════════════════════
+        Route::prefix('ai')->middleware('check.permission:ai_prompt.view')->group(function () {
+            // Models Discovery & On-Demand Loading
+            Route::get('models', [AiAssistantController::class, 'models']);
+            Route::post('models/load', [AiAssistantController::class, 'loadModel']);
+
+            // Authorized Routes Inspection
+            Route::get('routes', [AiAssistantController::class, 'routes']);
+
+            // CoT SSE Streaming & Synchronous Chat
+            Route::post('chat/stream', [AiAssistantController::class, 'chatStream']);
+            Route::post('chat', [AiAssistantController::class, 'chat']);
+
+            // Role-Gated Unlimited CRUD Execution
+            Route::post('actions/execute', [AiAssistantController::class, 'executeAction']);
+
+            // Conversations Management
+            Route::get('conversations', [AiAssistantController::class, 'conversations']);
+            Route::post('conversations', [AiAssistantController::class, 'createConversation']);
+            Route::delete('conversations', [AiAssistantController::class, 'clearConversations']);
+            Route::delete('conversations/{id}', [AiAssistantController::class, 'deleteConversation'])->whereNumber('id');
+            Route::get('conversations/{id}/messages', [AiAssistantController::class, 'conversationMessages'])->whereNumber('id');
+
+            // Messages Feedback & Deletion (Single + Multi-Select Bulk)
+            Route::post('messages/bulk-delete', [AiAssistantController::class, 'bulkDeleteMessages']);
+            Route::post('messages/{id}/feedback', [AiAssistantController::class, 'messageFeedback'])->whereNumber('id');
+            Route::delete('messages/{id}', [AiAssistantController::class, 'deleteMessage'])->whereNumber('id');
+
+            // Real-Time Triggers & Watchers
+            Route::get('triggers', [AiTriggerController::class, 'index']);
+            Route::post('triggers', [AiTriggerController::class, 'store']);
+            Route::patch('triggers/{id}', [AiTriggerController::class, 'update'])->whereNumber('id');
+            Route::delete('triggers/{id}', [AiTriggerController::class, 'destroy'])->whereNumber('id');
+            Route::post('triggers/{id}/evaluate', [AiTriggerController::class, 'evaluate'])->whereNumber('id');
+            Route::get('triggers/{id}/logs', [AiTriggerController::class, 'logs'])->whereNumber('id');
+        });
     }
 );
 #endregion

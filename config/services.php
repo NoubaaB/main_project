@@ -36,12 +36,18 @@ return [
     ],
 
     'lmstudio' => [
-        'url' => rtrim((string) env('LM_STUDIO_URL', 'http://192.168.1.160:1234'), '/'),
-        'model' => (string) env('LM_STUDIO_MODEL', 'qwen/qwen4-35b-a3b'),
-        'lms_path' => (string) env('LM_STUDIO_LMS_PATH', 'lms'),
-        'known_models' => ['qwen/qwen4-35b-a3b', 'qwen/qwen3.8-27b'],
-        'timeout' => (int) env('LM_STUDIO_TIMEOUT', 120),
-        'api_key' => (string) env('LM_STUDIO_API_KEY', 'lm-studio'),
+        'url' => env('LM_STUDIO_URL', 'http://192.168.1.160'),
+        'api_url' => env('LM_STUDIO_API_URL', 'http://192.168.1.160:1234/v1'),
+        'port' => (int) env('LM_STUDIO_PORT', 1234),
+        'api_key' => env('LM_STUDIO_API_KEY', 'lm-studio'),
+        'model' => env('LM_STUDIO_MODEL', 'qwen/qwen4-35b-a3b'),
+        'timeout' => (int) env('LM_STUDIO_TIMEOUT', 180),
+        'connect_timeout' => (int) env('LM_STUDIO_CONNECT_TIMEOUT', 10),
+        'lms_path' => env('LM_STUDIO_LMS_PATH', 'lms'),
+        'known_models' => [
+            'qwen/qwen4-35b-a3b',
+            'qwen/qwen3.8-27b',
+        ],
     ],
 
 ];

@@ -4,23 +4,59 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Models\Role;
-use App\Models\Daily;
-use App\Services\LMStudioService;
-use Laravel\Sanctum\HasApiTokens;
-use Illuminate\Notifications\Notifiable;
-use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Services\Ai\LmStudioClient;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Cache;
+use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
+    public const DEFAULT_AI_MODEL = 'qwen/qwen4-35b-a3b';
+
     public const ALL_AI_MODELS = [
         'qwen/qwen4-35b-a3b',
         'qwen/qwen3.8-27b',
+    ];
+
+    public const ALL_AI_MODELS_DETAILS = [
+        [
+            'id' => 'qwen/qwen4-35b-a3b',
+            'key' => 'qwen/qwen4-35b-a3b',
+            'slug' => 'qwen4-35b-a3b',
+            'name' => 'Qwen4 35B A3B',
+            'display_name' => 'Qwen4 35B A3B',
+            'tag' => 'LM Studio • Default',
+            'type' => 'llm',
+            'is_embedding' => false,
+            'supports_reasoning' => true,
+            'thinking_modes' => ['off', 'low', 'medium', 'high'],
+            'supports_vision' => true,
+            'supports_tools' => false,
+        ],
+        [
+            'id' => 'qwen/qwen3.8-27b',
+            'key' => 'qwen/qwen3.8-27b',
+            'slug' => 'qwen3.8-27b',
+            'name' => 'Qwen3.8 27B',
+            'display_name' => 'Qwen3.8 27B',
+            'tag' => 'LM Studio',
+            'type' => 'llm',
+            'is_embedding' => false,
+            'supports_reasoning' => true,
+            'thinking_modes' => ['off', 'low', 'medium', 'high'],
+            'supports_vision' => true,
+            'supports_tools' => true,
+        ],
+    ];
+
+    /** Legacy non-LM-Studio defaults cleaned up gracefully when resolving fallback defaults. */
+    private const LEGACY_CLOUD_AI_MODELS = [
         'gemini-4-carbon',
         'gemini-4-argon',
         'gemini-4-neon',
@@ -34,24 +70,6 @@ class User extends Authenticatable
         'gemma-4-31b-it',
         'gpt-oss:120b-cloud',
         'qwen3:14b',
-    ];
-
-    public const ALL_AI_MODELS_DETAILS = [
-        ['id' => 'qwen/qwen4-35b-a3b', 'slug' => 'qwen4-35b-a3b', 'name' => 'Qwen4 35B A3B', 'tag' => 'LLM', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'qwen/qwen3.8-27b', 'slug' => 'qwen3.8-27b', 'name' => 'Qwen 3.8 27B', 'tag' => 'LLM', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-4-carbon', 'name' => 'Gemini 4 Carbon', 'tag' => 'Carbon Core', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-4-argon', 'name' => 'Gemini 4 Argon', 'tag' => 'Ultra Fast', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-4-neon', 'name' => 'Gemini 4 Neon', 'tag' => 'Visual Analytics', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-4-hydrogen', 'name' => 'Gemini 4 Hydrogen', 'tag' => 'Deep Reasoning', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-3.5-flash-lite', 'name' => 'Gemini 3.5 Flash-Lite', 'tag' => 'Recommended', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-3.8-flash', 'name' => 'Gemini 3.8 Flash', 'tag' => 'High Performance', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-3.7-flash', 'name' => 'Gemini 3.7 Flash', 'tag' => 'Hybrid Thinking', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-3.1-flash-lite', 'name' => 'Gemini 3.1 Flash-Lite', 'tag' => 'Low Latency', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-flash-lite-latest', 'name' => 'Gemini Flash-Lite Latest', 'tag' => 'Stable', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemini-3.1-pro-preview', 'name' => 'Gemini 3.1 Pro', 'tag' => 'Complex Logic', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gemma-4-31b-it', 'name' => 'Gemma 4 31B IT', 'tag' => 'Open Weights', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'gpt-oss:120b-cloud', 'name' => 'GPT-OSS 120B Cloud', 'tag' => 'Deep Reasoning', 'type' => 'llm', 'is_embedding' => false],
-        ['id' => 'qwen3:14b', 'name' => 'Qwen 3 14B', 'tag' => 'Local', 'type' => 'llm', 'is_embedding' => false],
     ];
 
     /**
@@ -121,87 +139,251 @@ class User extends Authenticatable
         return $this->role && $this->role->is_super_admin;
     }
 
-    /**
-     * Get all supported model IDs.
-     */
-    public static function allModelIds(): array
+    public static function defaultConfiguredAiModel(): string
     {
-        return self::ALL_AI_MODELS;
+        $configured = trim((string) config('services.lmstudio.model', self::DEFAULT_AI_MODEL));
+
+        return $configured !== '' ? $configured : self::DEFAULT_AI_MODEL;
     }
 
     /**
-     * Merge static AI model catalog with live non-embedding LM Studio LLMs/VLMs cleanly.
-     * Safely degrades to static catalog entries when LM Studio is offline.
+     * Get all supported non-embedding model IDs (merging cached live LM Studio models without network I/O).
+     */
+    public static function allModelIds(): array
+    {
+        $cachedLive = Cache::get('lmstudio.known_live_model_ids');
+        $liveIds = is_array($cachedLive)
+            ? array_values(array_filter($cachedLive, fn ($id) => is_string($id) && trim($id) !== '' && !self::isEmbeddingModelId($id)))
+            : [];
+
+        $merged = array_values(array_unique(array_merge(
+            $liveIds,
+            [self::defaultConfiguredAiModel()],
+            self::ALL_AI_MODELS
+        )));
+
+        return array_values(array_filter($merged, fn (string $id) => !self::isEmbeddingModelId($id)));
+    }
+
+    /**
+     * Determine whether a model ID or metadata entry is an embedding / rerank model.
+     */
+    public static function isEmbeddingModelId(string $id, array $raw = []): bool
+    {
+        if (!empty($raw['is_embedding'])) {
+            return true;
+        }
+
+        $type = strtolower(trim((string) ($raw['type'] ?? $raw['model_type'] ?? $raw['modelType'] ?? '')));
+        if (in_array($type, ['embedding', 'embeddings', 'rerank', 'reranker'], true)) {
+            return true;
+        }
+
+        $arch = strtolower(trim((string) ($raw['arch'] ?? $raw['architecture'] ?? '')));
+        if ($arch !== '' && preg_match('/(?:bert|nomic|bge|e5|minilm)/i', $arch)) {
+            return true;
+        }
+
+        return (bool) preg_match('/(?:embedding|embeddings|\bembed\b|nomic|(?:^|[\/_.-])bge[-_]?|(?:^|[\/_.-])e5[-_]?|rerank|minilm)/i', $id);
+    }
+
+    /**
+     * Resolve a bare model slug or alias (e.g., "qwen4-35b-a3b") to its canonical ID.
+     */
+    public static function resolveAiModelAlias(?string $requestedModel, array $availableIds = []): string
+    {
+        $clean = trim((string) ($requestedModel ?? ''));
+        if ($clean === '') {
+            return self::defaultConfiguredAiModel();
+        }
+
+        $instanceAliases = Cache::get('lmstudio.instance_aliases');
+        if (is_array($instanceAliases) && isset($instanceAliases[strtolower($clean)])) {
+            return (string) $instanceAliases[strtolower($clean)];
+        }
+
+        $candidates = array_values(array_unique(array_filter(array_merge(
+            array_map(fn ($v) => trim((string) $v), $availableIds),
+            self::allModelIds()
+        ), fn ($v) => $v !== '')));
+
+        if (in_array($clean, $candidates, true)) {
+            return $clean;
+        }
+
+        $lowerClean = strtolower($clean);
+        foreach ($candidates as $candidate) {
+            if (strtolower($candidate) === $lowerClean) {
+                return $candidate;
+            }
+        }
+
+        $slugClean = str_contains($lowerClean, '/')
+            ? substr($lowerClean, strrpos($lowerClean, '/') + 1)
+            : $lowerClean;
+
+        foreach ($candidates as $candidate) {
+            $lowerCandidate = strtolower($candidate);
+            $candidateSlug = str_contains($lowerCandidate, '/')
+                ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
+                : $lowerCandidate;
+
+            if ($candidateSlug === $slugClean) {
+                return $candidate;
+            }
+        }
+
+        $normalizedClean = (string) preg_replace('/[\s_]+/', '-', $slugClean);
+        foreach ($candidates as $candidate) {
+            $lowerCandidate = strtolower($candidate);
+            $candidateSlug = str_contains($lowerCandidate, '/')
+                ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
+                : $lowerCandidate;
+            $normalizedCandidate = (string) preg_replace('/[\s_]+/', '-', $candidateSlug);
+
+            if ($normalizedClean !== '' && $normalizedCandidate === $normalizedClean) {
+                return $candidate;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Normalize AI model assignments and reject embedding models for roles/users.
+     *
+     * @param array<int, string>|null $allowedModels
+     * @param array<int, string> $availableIds
+     * @return array{ok: bool, allowed_ai_models?: array<int, string>|null, default_ai_model?: ?string, field?: string, message?: string, error?: string}
+     */
+    public static function normalizeAiModelAssignments(?array $allowedModels, ?string $defaultModel, array $availableIds = []): array
+    {
+        $candidates = !empty($availableIds) ? $availableIds : self::allModelIds();
+        $cleanDefault = null;
+        if ($defaultModel !== null && trim($defaultModel) !== '') {
+            $resolvedDefault = self::resolveAiModelAlias($defaultModel, $candidates);
+            if (self::isEmbeddingModelId($defaultModel) || self::isEmbeddingModelId($resolvedDefault)) {
+                return [
+                    'ok' => false,
+                    'field' => 'default_ai_model',
+                    'message' => "Embedding model '{$defaultModel}' cannot be assigned as an AI chat model.",
+                    'error' => "Embedding model '{$defaultModel}' cannot be assigned.",
+                ];
+            }
+            $cleanDefault = $resolvedDefault;
+        }
+
+        $cleanAllowed = null;
+        if ($allowedModels !== null) {
+            $cleanAllowed = [];
+            foreach ($allowedModels as $rawId) {
+                $trimmed = trim((string) $rawId);
+                if ($trimmed === '') {
+                    continue;
+                }
+                $resolvedId = self::resolveAiModelAlias($trimmed, $candidates);
+                if (self::isEmbeddingModelId($trimmed) || self::isEmbeddingModelId($resolvedId)) {
+                    return [
+                        'ok' => false,
+                        'field' => 'allowed_ai_models',
+                        'message' => "Embedding model '{$trimmed}' cannot be assigned as an allowed AI chat model.",
+                        'error' => "Embedding model '{$trimmed}' cannot be assigned.",
+                    ];
+                }
+                $cleanAllowed[] = $resolvedId;
+            }
+            $cleanAllowed = array_values(array_unique($cleanAllowed));
+        }
+
+        return [
+            'ok' => true,
+            'allowed_ai_models' => $cleanAllowed,
+            'default_ai_model' => $cleanDefault,
+        ];
+    }
+
+    /**
+     * Return static non-embedding AI model catalog for User/Role management fallback.
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function allAiModelsWithLiveLmStudio(?LMStudioService $lm = null): array
+    public static function allAiModelsCatalog(): array
     {
         $byId = [];
-        $lmHelper = null;
-        try {
-            $lmHelper = $lm ?? app(LMStudioService::class);
-        } catch (\Throwable) {
-            $lmHelper = null;
-        }
-
-        $liveItems = [];
-        if ($lmHelper !== null) {
-            try {
-                $discovery = $lmHelper->listModels(false);
-                $liveItems = is_array($discovery['models'] ?? null) ? $discovery['models'] : [];
-            } catch (\Throwable) {
-                $liveItems = [];
-            }
-        }
-
-        foreach ($liveItems as $m) {
-            if (!is_array($m)) {
-                continue;
-            }
-            $id = trim((string) ($m['id'] ?? ''));
-            if ($id === '') {
-                continue;
-            }
-            if (!empty($m['is_embedding']) || ($lmHelper !== null && $lmHelper->isEmbeddingModel($id, $m))) {
-                continue;
-            }
-            $slug = (string) ($m['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
-            $isLoaded = (bool) ($m['is_loaded'] ?? false);
-            $byId[$id] = [
-                'id' => $id,
-                'slug' => $slug,
-                'name' => (string) ($m['name'] ?? $slug),
-                'tag' => $isLoaded ? 'LLM • Loaded' : 'LLM',
-                'type' => (string) ($m['type'] ?? 'llm'),
-                'state' => (string) ($m['state'] ?? ($isLoaded ? 'loaded' : 'not-loaded')),
-                'is_loaded' => $isLoaded,
-                'is_default' => (bool) ($m['is_default'] ?? false),
-                'is_embedding' => false,
-                'context_length' => $m['context_length'] ?? null,
-                'quantization' => $m['quantization'] ?? null,
-            ];
-        }
-
         foreach (self::ALL_AI_MODELS_DETAILS as $item) {
             $id = (string) ($item['id'] ?? '');
-            if ($id === '') {
-                continue;
-            }
-            if (!empty($item['is_embedding']) || ($lmHelper !== null && $lmHelper->isEmbeddingModel($id, $item))) {
+            if ($id === '' || !empty($item['is_embedding']) || self::isEmbeddingModelId($id, $item)) {
                 continue;
             }
             if (!isset($byId[$id])) {
                 $slug = (string) ($item['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
                 $byId[$id] = array_merge([
+                    'key' => $id,
                     'slug' => $slug,
+                    'display_name' => $item['name'] ?? $slug,
                     'type' => 'llm',
+                    'is_loaded' => false,
+                    'state' => 'not-loaded',
                     'is_embedding' => false,
                 ], $item);
             }
         }
 
         return array_values($byId);
+    }
+
+    /**
+     * Sync live non-embedding LM Studio models for User & Role Management, falling back cleanly when offline.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function allAiModelsWithLiveLmStudio(?LmStudioClient $lm = null, bool $refresh = false): array
+    {
+        try {
+            $client = $lm ?? app(LmStudioClient::class);
+            $live = $client->listLlmModels($refresh);
+        } catch (\Throwable) {
+            $live = [];
+        }
+
+        $clean = [];
+        $seen = [];
+        foreach ($live as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $id = trim((string) ($item['id'] ?? $item['key'] ?? ''));
+            if ($id === '' || isset($seen[$id]) || self::isEmbeddingModelId($id, $item)) {
+                continue;
+            }
+            $seen[$id] = true;
+            $slug = (string) ($item['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
+            $displayName = (string) ($item['display_name'] ?? $item['name'] ?? $slug);
+            $isLoaded = !empty($item['is_loaded']);
+
+            $clean[] = array_merge($item, [
+                'id' => $id,
+                'key' => $id,
+                'slug' => $slug,
+                'name' => $displayName,
+                'display_name' => $displayName,
+                'is_loaded' => $isLoaded,
+                'state' => $isLoaded ? 'loaded' : 'not-loaded',
+                'tag' => (string) ($item['tag'] ?? ($isLoaded ? 'LM Studio • Loaded' : 'LM Studio')),
+                'is_embedding' => false,
+            ]);
+        }
+
+        if (!empty($clean)) {
+            Cache::put(
+                'lmstudio.known_live_model_ids',
+                array_values(array_column($clean, 'id')),
+                300
+            );
+            return $clean;
+        }
+
+        return self::allAiModelsCatalog();
     }
 
     /**
@@ -315,16 +497,17 @@ class User extends Authenticatable
      */
     public function getDefaultAIModel(): string
     {
-        if (!empty($this->default_ai_model)) {
-            return $this->default_ai_model;
+        $userModel = trim((string) ($this->default_ai_model ?? ''));
+        if ($userModel !== '' && !in_array($userModel, self::LEGACY_CLOUD_AI_MODELS, true) && !self::isEmbeddingModelId($userModel)) {
+            return self::resolveAiModelAlias($userModel);
         }
 
-        if ($this->role && !empty($this->role->default_ai_model)) {
-            return $this->role->default_ai_model;
+        $roleModel = $this->role ? trim((string) ($this->role->default_ai_model ?? '')) : '';
+        if ($roleModel !== '' && !in_array($roleModel, self::LEGACY_CLOUD_AI_MODELS, true) && !self::isEmbeddingModelId($roleModel)) {
+            return self::resolveAiModelAlias($roleModel);
         }
 
-        $configured = (string) (config('services.lmstudio.model') ?? 'qwen/qwen4-35b-a3b');
-        return trim($configured) !== '' ? trim($configured) : 'qwen/qwen4-35b-a3b';
+        return self::defaultConfiguredAiModel();
     }
 
     /**
@@ -341,23 +524,13 @@ class User extends Authenticatable
     public function isModelAllowed(string $modelId): bool
     {
         $clean = trim($modelId);
-        if ($clean === '') {
+        if ($clean === '' || self::isEmbeddingModelId($clean)) {
             return false;
         }
 
-        $lm = null;
-        $resolved = $clean;
-        try {
-            $lm = app(LMStudioService::class);
-            if ($lm->isEmbeddingModel($clean)) {
-                return false;
-            }
-            $resolved = $lm->resolveModelIdAlias($clean);
-            if ($lm->isEmbeddingModel($resolved)) {
-                return false;
-            }
-        } catch (\Throwable) {
-            // Fall through using raw string check
+        $resolved = self::resolveAiModelAlias($clean);
+        if (self::isEmbeddingModelId($resolved)) {
+            return false;
         }
 
         if ($this->isSuperAdmin()) {
@@ -366,7 +539,7 @@ class User extends Authenticatable
 
         if (!$this->canSelectAIModel()) {
             $userDefault = $this->getDefaultAIModel();
-            $resolvedDefault = $lm ? $lm->resolveModelIdAlias($userDefault) : $userDefault;
+            $resolvedDefault = self::resolveAiModelAlias($userDefault);
             return $clean === $userDefault || $resolved === $resolvedDefault;
         }
 

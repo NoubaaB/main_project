@@ -97,6 +97,7 @@ class Notification extends Model
             'CostConfiguration'  => 'settings.charges',
             'RapportANouveau'    => 'accounting.chef',
             'RecordIssue'        => '',
+            'AiTriggerAlert'     => 'ai_prompt.view',
         ];
     }
 
@@ -122,6 +123,7 @@ class Notification extends Model
             'CostConfiguration'  => 'cost_configuration_management',
             'RapportANouveau'    => 'list_supplier_invoice',
             'RecordIssue'        => '',
+            'AiTriggerAlert'     => 'index',
         ];
     }
 }

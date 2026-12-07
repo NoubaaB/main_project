@@ -953,7 +953,7 @@ function filterNonEmbeddingAiModels(list) {
   const clean = [];
   for (const raw of list) {
     if (!raw || isEmbeddingAiModel(raw)) continue;
-    const id = typeof raw === 'string' ? raw.trim() : String(raw.id || raw.slug || '').trim();
+    const id = typeof raw === 'string' ? raw.trim() : String(raw.id || raw.key || raw.slug || '').trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
     if (typeof raw === 'string') {
@@ -965,7 +965,7 @@ function filterNonEmbeddingAiModels(list) {
         ...raw,
         id,
         slug,
-        name: String(raw.name || slug || id),
+        name: String(raw.name || raw.display_name || slug || id),
         tag: String(raw.tag || (raw.is_loaded ? 'LLM • Loaded' : 'LLM')),
         is_embedding: false,
       });
@@ -1204,7 +1204,7 @@ export default {
   methods: {
     getModelName(modelId) {
       if (!modelId) return '-';
-      const m = this.allAiModels.find(item => item.id === modelId || item.slug === modelId);
+      const m = this.allAiModels.find(item => item.id === modelId || item.key === modelId || item.slug === modelId);
       return m ? m.name : modelId;
     },
 

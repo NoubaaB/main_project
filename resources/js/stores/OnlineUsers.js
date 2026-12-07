@@ -107,6 +107,7 @@ import { useFortnightSetting } from '@/stores/FortnightSetting';
 import { useCustomChart } from '@/stores/CustomChart';
 import { useStaticCharge } from '@/stores/StaticCharge';
 import { useNotificationCenter } from '@/stores/NotificationCenter';
+import { useNotification } from '@/stores/Notification';
 import { useWorkforceMovement } from '@/stores/WorkforceMovement';
 import { useWebPush } from '@/stores/WebPush';
 import { useRecordIssues } from '@/stores/RecordIssues';
@@ -309,6 +310,38 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                                 }),
                                 'info'
                             );
+                        }
+                    }
+                } else if (data.model === 'AiTriggerAlert') {
+                    const targetUserId = rd.target_user_id ?? rd.user_id;
+                    const isIntendedUser = !targetUserId || !auth.user?.id || Number(targetUserId) === Number(auth.user.id) || auth.isSuperAdmin;
+                    shouldAlertUser = Boolean(hasPerm && isIntendedUser);
+                    if (shouldAlertUser) {
+                        const alertTitle = rd.title || t('notification_ai_trigger_alert');
+                        const valSuffix = rd.current_value !== undefined && rd.threshold !== undefined
+                            ? ` (${rd.current_value}${rd.unit ? ' ' + rd.unit : ''} / ${rd.threshold}${rd.unit ? ' ' + rd.unit : ''})`
+                            : '';
+                        const alertText = rd.message ? `${alertTitle}: ${rd.message}${valSuffix}` : `${alertTitle}${valSuffix}`;
+                        this.showSnackbar(alertText, 'info');
+                        try {
+                            const toastStore = useNotification();
+                            toastStore.push({
+                                title: alertTitle,
+                                message: rd.message || '',
+                                icon: 'mdi-robot-excited-outline',
+                                color: 'info',
+                                fields: [
+                                    rd.current_value !== undefined
+                                        ? { label: t('ai_trigger_current_value'), value: `${rd.current_value}${rd.unit ? ' ' + rd.unit : ''}`, icon: 'mdi-chart-line' }
+                                        : null,
+                                    rd.threshold !== undefined
+                                        ? { label: t('ai_trigger_threshold'), value: `${rd.threshold}${rd.unit ? ' ' + rd.unit : ''}`, icon: 'mdi-gauge' }
+                                        : null,
+                                ].filter(Boolean),
+                                duration: 9000,
+                            });
+                        } catch (e) {
+                            console.warn('[WebSocket] Failed to push AiTriggerAlert toast:', e);
                         }
                     }
                 } else if (isBulkSummary) {

@@ -9,3 +9,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('invoices:check-due-settlements')->dailyAt('08:00');
+Schedule::command('ai:evaluate-triggers')->everyMinute();

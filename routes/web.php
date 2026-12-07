@@ -2,7 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 
-// Route::get('/ask-db', [App\Http\Controllers\AIQueryController::class, 'ask']);
 Route::get('/sad_spa', fn() => view("system_architecture"));
 
 // Dynamic PWA Manifest syncing theme_color and background_color

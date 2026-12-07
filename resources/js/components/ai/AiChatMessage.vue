@@ -1,0 +1,1477 @@
+<template>
+  <div
+    class="ai-msg-row d-flex ga-3 mb-5"
+    :class="[
+      isUser ? 'justify-end ai-msg-row--user' : 'justify-start ai-msg-row--assistant',
+      {
+        'ai-msg-row--selected': isSelected,
+        'ai-msg-row--box-expanded': !isUser && isBoxExpanded,
+        'ai-msg-row--dark': isDark,
+      }
+    ]"
+    @click="handleRowClick"
+  >
+    <!-- Multi-Select Checkbox -->
+    <div v-if="multiSelectMode" class="d-flex align-start pt-2 flex-shrink-0" @click.stop>
+      <v-checkbox
+        :model-value="isSelected"
+        color="#42A5F5"
+        density="compact"
+        hide-details
+        @update:model-value="$emit('toggle-select', message)"
+      />
+    </div>
+
+    <!-- Assistant Avatar -->
+    <div
+      v-if="!isUser"
+      class="ai-msg-avatar flex-shrink-0 d-flex align-center justify-center rounded-circle mt-1"
+    >
+      <v-icon size="18" color="white">
+        {{ message.isStreaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
+      </v-icon>
+    </div>
+
+    <!-- Bubble Column -->
+    <div
+      class="ai-msg-col d-flex flex-column"
+      :class="isUser ? 'align-end ai-msg-col--user' : 'align-start ai-msg-col--assistant'"
+    >
+      <!-- Header Meta: User Speaker + Timestamp (Assistant role pill lives in Card Top Bar) -->
+      <div
+        class="d-flex align-center flex-wrap ga-2 mb-2 px-1 text-caption text-medium-emphasis"
+        :class="{ 'justify-end': isUser }"
+      >
+        <span v-if="isUser" class="font-weight-bold">
+          {{ userName || $t('you') }}
+        </span>
+        <span v-if="formattedDateTime" class="ai-msg-timestamp d-inline-flex align-center ga-1" :title="fullDateTimeTitle">
+          <v-icon size="12">mdi-clock-outline</v-icon>
+          <span>{{ formattedDateTime }}</span>
+        </span>
+      </div>
+
+      <!-- Bubble Card -->
+      <v-card
+        class="ai-msg ai-msg-card rounded-xl w-100"
+        :class="[
+          isUser
+            ? 'ai-msg-card--user px-4 py-3'
+            : [
+                'ai-msg-card--assistant border',
+                isBoxExpanded ? 'ai-msg-card--box-expanded pa-5 pa-sm-6' : 'pa-4 pa-sm-5',
+              ],
+          { 'ai-msg-card--selected': isSelected }
+        ]"
+        elevation="0"
+      >
+        <!-- USER MESSAGE CONTENT -->
+        <template v-if="isUser">
+          <!-- Reply Quote Chip on User Message -->
+          <div
+            v-if="resolvedReply"
+            class="ai-reply-quote rounded-lg pa-3 mb-3 cursor-pointer d-flex align-start ga-2"
+            @click.stop="$emit('scroll-to', resolvedReply.id)"
+          >
+            <v-icon size="14" color="white" class="mt-1 flex-shrink-0">mdi-reply</v-icon>
+            <div class="min-w-0 flex-grow-1">
+              <div class="text-caption font-weight-bold">
+                {{ $t('in_reply_to') }} · {{ resolvedReply.role === 'user' ? (userName || $t('you')) : $t('ai_assistant') }}
+              </div>
+              <div class="text-caption text-truncate">
+                {{ resolvedReply.content }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Excel Attachment Pill on User Message -->
+          <div
+            v-if="message.excel_meta"
+            class="d-inline-flex align-center flex-wrap ga-2 px-3 py-2 rounded-lg mb-3"
+            style="background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.3);"
+          >
+            <v-icon size="16" color="white">mdi-microsoft-excel</v-icon>
+            <span class="text-caption font-weight-bold text-white">
+              {{ message.excel_meta.file_name }}
+            </span>
+            <v-chip size="x-small" color="white" variant="tonal" class="text-white font-weight-bold">
+              {{ $t('rows_found', { count: message.excel_meta.total_rows || 0 }) }}
+            </v-chip>
+          </div>
+
+          <div class="text-body-2 ai-user-text">
+            {{ message.content }}
+          </div>
+        </template>
+
+        <!-- ASSISTANT MESSAGE CARD -->
+        <template v-else>
+          <!-- Assistant Card Top Bar -->
+          <div class="ai-msg-topbar d-flex align-center justify-space-between flex-wrap ga-2 pb-3 mb-3 border-b">
+            <!-- Left: Status & Content Pills -->
+            <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+              <v-chip
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-bold"
+                :prepend-icon="message.isStreaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline'"
+              >
+                {{ $t('ai_assistant') }}
+              </v-chip>
+
+              <v-chip
+                v-if="message.model_id && showModelChip"
+                size="x-small"
+                color="#42A5F5"
+                variant="outlined"
+                class="font-weight-medium"
+              >
+                {{ formatModelShort(message.model_id) }}
+              </v-chip>
+
+              <v-chip
+                v-if="canViewSql && sqlQueriesList.length > 0"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-bold cursor-pointer ai-topbar-pill"
+                prepend-icon="mdi-database-search-outline"
+                @click.stop="revealSqlAccordion"
+              >
+                {{ $t('ai_sql_badge', { count: sqlQueriesList.length }) }}
+              </v-chip>
+
+              <v-chip
+                v-if="hasUiComponents"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-bold"
+                prepend-icon="mdi-widgets-outline"
+              >
+                {{ $t('ai_ui_badge', { count: message.ui_components.length }) }}
+              </v-chip>
+
+              <v-chip
+                v-if="isBoxExpanded"
+                size="x-small"
+                color="#42A5F5"
+                variant="flat"
+                class="text-white font-weight-bold"
+              >
+                {{ $t('ai_message_box_expanded') }}
+              </v-chip>
+            </div>
+
+            <!-- Right: Expand/Collapse Message Box & Fold/Unfold Body Controls -->
+            <div class="d-flex align-center ga-2 flex-shrink-0">
+              <v-btn
+                type="button"
+                size="x-small"
+                :variant="isBoxExpanded ? 'flat' : 'tonal'"
+                color="#42A5F5"
+                rounded="pill"
+                class="ai-msg-expand-btn ai-pressable text-none font-weight-bold px-3"
+                :class="{ 'text-white': isBoxExpanded }"
+                :prepend-icon="isBoxExpanded ? 'mdi-arrow-collapse' : 'mdi-arrow-expand'"
+                :title="isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box')"
+                :aria-label="isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box')"
+                :aria-pressed="String(isBoxExpanded)"
+                @click.stop="handleToggleBoxExpand"
+              >
+                <span>{{ isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box') }}</span>
+              </v-btn>
+
+              <v-btn
+                type="button"
+                icon
+                size="x-small"
+                variant="tonal"
+                color="#42A5F5"
+                rounded="lg"
+                class="ai-msg-fold-btn ai-pressable"
+                :title="isBodyCollapsed ? $t('ai_unfold_message') : $t('ai_fold_message')"
+                :aria-label="isBodyCollapsed ? $t('ai_unfold_message') : $t('ai_fold_message')"
+                :aria-expanded="String(!isBodyCollapsed)"
+                @click.stop="toggleBodyCollapsed"
+              >
+                <v-icon size="16">{{ isBodyCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
+              </v-btn>
+            </div>
+          </div>
+
+          <!-- Compact Folded Preview Strip when Body is Collapsed -->
+          <div
+            v-if="isBodyCollapsed"
+            class="ai-msg-folded-bar d-flex align-center justify-space-between ga-2 rounded-xl px-3 py-2 cursor-pointer"
+            role="button"
+            tabindex="0"
+            :aria-expanded="String(!isBodyCollapsed)"
+            @click.stop="toggleBodyCollapsed"
+            @keydown.enter.space.prevent.stop="toggleBodyCollapsed"
+          >
+            <div class="d-flex align-center ga-2 min-w-0">
+              <v-icon size="15" color="#42A5F5" class="flex-shrink-0">mdi-unfold-more-horizontal</v-icon>
+              <span class="text-caption text-medium-emphasis text-truncate">
+                {{ foldedPreviewText || $t('ai_message_folded_hint') }}
+              </span>
+            </div>
+            <span class="text-caption font-weight-bold flex-shrink-0" style="color: #42A5F5;">
+              {{ $t('ai_unfold_message') }}
+            </span>
+          </div>
+
+          <!-- Collapsible Assistant Message Body (NO .d-flex on v-show element!) -->
+          <v-expand-transition>
+            <div v-show="!isBodyCollapsed" class="ai-msg-body-collapse">
+              <div class="ai-msg-body-inner">
+                <!-- Reply Quote Chip on Assistant Message -->
+                <div
+                  v-if="resolvedReply"
+                  class="ai-reply-quote rounded-lg pa-3 mb-3 cursor-pointer d-flex align-start ga-2"
+                  @click.stop="$emit('scroll-to', resolvedReply.id)"
+                >
+                  <v-icon size="14" color="#42A5F5" class="mt-1 flex-shrink-0">mdi-reply</v-icon>
+                  <div class="min-w-0 flex-grow-1">
+                    <div class="text-caption font-weight-bold" style="color: #42A5F5;">
+                      {{ $t('in_reply_to') }} · {{ resolvedReply.role === 'user' ? (userName || $t('you')) : $t('ai_assistant') }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis text-truncate">
+                      {{ resolvedReply.content }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Stage Pill while working -->
+                <div
+                  v-if="message.isStreaming && stageText"
+                  class="d-flex align-center ga-2 mb-3"
+                >
+                  <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                    <v-progress-circular indeterminate size="11" width="2" color="#42A5F5" class="mr-2" />
+                    {{ stageText }}
+                  </v-chip>
+                </div>
+
+                <!-- 1) Chain of Thought (CoT) Panel (Gated on ai.view_thinking) -->
+                <template v-if="canViewThinking">
+                  <!-- Waiting for first CoT token -->
+                  <AiSkeletonLoaders
+                    v-if="message.isStreaming && message.isThinking && !message.reasoning"
+                    variant="cot"
+                  />
+
+                  <!-- Live or Completed CoT Accordion -->
+                  <div
+                    v-else-if="message.reasoning"
+                    class="ai-cot-panel rounded-xl pa-3 mb-4"
+                    :class="{ 'ai-cot-panel--streaming': message.isThinking }"
+                  >
+                    <div
+                      class="d-flex align-center justify-space-between cursor-pointer ga-2"
+                      role="button"
+                      tabindex="0"
+                      :aria-expanded="String(!isThinkingCollapsed)"
+                      @click.stop="toggleThinkingCollapse"
+                      @keydown.enter.space.prevent.stop="toggleThinkingCollapse"
+                    >
+                      <div class="d-flex align-center ga-2 min-w-0">
+                        <v-icon
+                          size="16"
+                          color="#42A5F5"
+                          :class="{ 'mdi-spin': message.isThinking }"
+                        >
+                          {{ message.isThinking ? 'mdi-atom-variant' : 'mdi-head-lightbulb-outline' }}
+                        </v-icon>
+                        <span class="text-caption font-weight-bold" style="color: #42A5F5;">
+                          {{
+                            message.isThinking
+                              ? $t('thinking_process_live')
+                              : (formattedThinkingDuration
+                                  ? $t('thought_for_duration', { seconds: formattedThinkingDuration })
+                                  : $t('reasoning_process'))
+                          }}
+                        </span>
+                      </div>
+                      <v-btn
+                        type="button"
+                        size="x-small"
+                        variant="text"
+                        color="#42A5F5"
+                        class="ai-pressable text-none px-2"
+                        :append-icon="isThinkingCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up'"
+                        :aria-expanded="String(!isThinkingCollapsed)"
+                        @click.stop="toggleThinkingCollapse"
+                      >
+                        {{ isThinkingCollapsed ? $t('show_thoughts') : $t('hide_thoughts') }}
+                      </v-btn>
+                    </div>
+
+                    <v-expand-transition>
+                      <div v-show="!isThinkingCollapsed" class="mt-3 pt-3 border-t ai-cot-body">
+                        <pre class="ai-cot-pre">{{ message.reasoning }}<span v-if="message.isThinking" class="ai-stream-caret"></span></pre>
+                      </div>
+                    </v-expand-transition>
+                  </div>
+                </template>
+
+                <!-- Restricted role (ai.view_thinking = false) live thinking pill -->
+                <div
+                  v-else-if="message.isStreaming && message.isThinking"
+                  class="d-flex align-center ga-2 pa-3 rounded-xl border mb-3"
+                  style="border-color: rgba(66, 165, 245, 0.25) !important; background: rgba(66, 165, 245, 0.04);"
+                >
+                  <v-progress-circular indeterminate size="14" width="2" color="#42A5F5" />
+                  <span class="text-caption font-weight-medium" style="color: #42A5F5;">
+                    {{ $t('thinking_in_progress') }}
+                  </span>
+                </div>
+
+                <!-- 2) Live Markdown Answer Streaming & Synthesis Skeleton (mutually exclusive with active CoT placeholder) -->
+                <AiSkeletonLoaders
+                  v-if="message.isStreaming && !message.isThinking && !visibleContent && !hasUiComponents"
+                  :variant="message.stage === 'synthesizing' ? 'chart' : 'answer'"
+                  :chart-height="220"
+                />
+
+                <div v-else-if="visibleContent" class="ai-markdown-wrap">
+                  <div class="ai-markdown" v-html="sanitizedHtml"></div>
+                  <span v-if="message.isStreaming && !message.isThinking" class="ai-stream-caret"></span>
+                </div>
+
+                <!-- Streaming Synthesis Chart/Table Skeleton (shown only after prose started streaming) -->
+                <AiSkeletonLoaders
+                  v-if="message.isStreaming && !message.isThinking && visibleContent && message.stage === 'synthesizing' && !hasUiComponents"
+                  variant="chart"
+                  :chart-height="220"
+                  class="mt-4"
+                />
+
+                <!-- 3) Dynamic Rendered UI Components (Charts, Tables, KPI Cards, Route Buttons) -->
+                <div v-if="hasUiComponents" class="mt-4 ai-dynamic-wrap">
+                  <AiDynamicRenderer
+                    :components="message.ui_components"
+                    :loading="false"
+                    :compact="!isBoxExpanded && compact"
+                    @navigate="$emit('navigate', $event)"
+                    @prompt="$emit('prompt', $event)"
+                  />
+                </div>
+
+                <!-- 4) CRUD Action Review / Execution Card -->
+                <v-card
+                  v-if="message.action_payload"
+                  class="rounded-xl border pa-4 mt-4 ai-action-card"
+                  elevation="0"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                    <div class="d-flex align-center ga-3">
+                      <v-avatar size="30" rounded="lg" :color="actionColor" variant="tonal">
+                        <v-icon size="17" :color="actionColor">{{ actionIcon }}</v-icon>
+                      </v-avatar>
+                      <div>
+                        <div class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
+                          {{ message.action_payload.title || $t('ai_crud_review_title') }}
+                        </div>
+                        <div class="text-caption text-medium-emphasis">
+                          {{ $t('ai_crud_target_table') }}: <strong>{{ message.action_payload.table }}</strong>
+                          <span v-if="actionRowCount !== null"> · {{ $t('rows_found', { count: actionRowCount }) }}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <v-chip
+                      size="x-small"
+                      :color="actionStatusColor"
+                      variant="flat"
+                      class="font-weight-bold text-white"
+                    >
+                      {{ actionStatusLabel }}
+                    </v-chip>
+                  </div>
+
+                  <div v-if="message.action_payload.summary" class="text-body-2 mb-3">
+                    {{ message.action_payload.summary }}
+                  </div>
+
+                  <!-- Action Preview Fields/Filter -->
+                  <div
+                    v-if="actionPreviewEntries.length > 0"
+                    class="d-flex flex-wrap ga-2 mb-3"
+                  >
+                    <v-chip
+                      v-for="(entry, idx) in actionPreviewEntries"
+                      :key="'act-f-' + idx"
+                      size="x-small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      class="font-weight-medium"
+                    >
+                      {{ entry.label }}: <strong class="ml-1">{{ entry.value }}</strong>
+                    </v-chip>
+                  </div>
+
+                  <!-- Unauthorized Warning -->
+                  <v-alert
+                    v-if="actionStatus === 'unauthorized'"
+                    type="error"
+                    variant="tonal"
+                    density="compact"
+                    rounded="lg"
+                    class="mb-3 text-caption"
+                  >
+                    <strong>{{ $t('ai_crud_unauthorized_title') }}:</strong>
+                    {{ message.action_payload.error_message || $t('ai_crud_unauthorized_desc') }}
+                    <span v-if="message.action_payload.required_permission" class="ml-1 font-weight-bold">
+                      ({{ message.action_payload.required_permission }})
+                    </span>
+                  </v-alert>
+
+                  <!-- Failed Warning -->
+                  <v-alert
+                    v-else-if="actionStatus === 'failed'"
+                    type="error"
+                    variant="tonal"
+                    density="compact"
+                    rounded="lg"
+                    class="mb-3 text-caption"
+                  >
+                    {{ message.action_payload.error_message || $t('ai_crud_failed_title') }}
+                  </v-alert>
+
+                  <!-- Action Execute / Cancel Buttons -->
+                  <div v-if="actionStatus === 'pending'" class="d-flex align-center flex-wrap ga-3 mt-3">
+                    <v-btn
+                      type="button"
+                      size="small"
+                      variant="flat"
+                      color="#42A5F5"
+                      rounded="pill"
+                      class="ai-pressable text-white font-weight-bold px-3"
+                      :loading="Boolean(message.action_payload.executing)"
+                      prepend-icon="mdi-check"
+                      @click.stop="$emit('execute-action', message)"
+                    >
+                      {{ $t('ai_confirm_and_execute') }}
+                    </v-btn>
+                    <v-btn
+                      type="button"
+                      size="small"
+                      variant="tonal"
+                      color="red-lighten-1"
+                      rounded="pill"
+                      class="ai-pressable px-3"
+                      :disabled="Boolean(message.action_payload.executing)"
+                      @click.stop="$emit('cancel-action', message)"
+                    >
+                      {{ $t('cancel') }}
+                    </v-btn>
+                  </div>
+                </v-card>
+
+                <!-- 5) Trigger Created Card -->
+                <v-card
+                  v-if="message.trigger_payload"
+                  class="rounded-xl border pa-4 mt-4"
+                  elevation="0"
+                  style="border-color: rgba(66, 165, 245, 0.35) !important; background: rgba(66, 165, 245, 0.05);"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+                    <div class="d-flex align-center ga-3 min-w-0">
+                      <v-avatar size="32" rounded="lg" color="#42A5F5" variant="tonal">
+                        <v-icon size="17" color="#42A5F5">mdi-bell-ring-outline</v-icon>
+                      </v-avatar>
+                      <div class="min-w-0">
+                        <div class="text-subtitle-2 font-weight-bold text-truncate">
+                          {{ message.trigger_payload.title || $t('ai_trigger_created_title') }}
+                        </div>
+                        <div class="text-caption text-medium-emphasis">
+                          <code>
+                            {{ String(message.trigger_payload.metric_type || 'SUM').toUpperCase() }}({{ message.trigger_payload.metric_column || '*' }})
+                            {{ message.trigger_payload.operator || '>=' }} {{ message.trigger_payload.threshold }}
+                          </code>
+                          · {{ message.trigger_payload.scope || 'daily' }}
+                        </div>
+                      </div>
+                    </div>
+                    <v-btn
+                      type="button"
+                      size="x-small"
+                      variant="tonal"
+                      color="#42A5F5"
+                      rounded="pill"
+                      class="ai-pressable font-weight-bold px-3"
+                      prepend-icon="mdi-radar"
+                      @click.stop="$emit('open-triggers')"
+                    >
+                      {{ $t('ai_triggers_tab') }}
+                    </v-btn>
+                  </div>
+                </v-card>
+
+                <!-- 6) Executed SQL Query Box (Gated on ai.view_sql) -->
+                <div v-if="canViewSql && sqlQueriesList.length > 0" class="mt-4">
+                  <div class="ai-sql-box rounded-xl border pa-3">
+                    <div
+                      class="ai-sql-header d-flex align-center justify-space-between ga-2 cursor-pointer"
+                      role="button"
+                      tabindex="0"
+                      :aria-expanded="String(sqlExpanded)"
+                      @click.stop="toggleSqlExpanded"
+                      @keydown.enter.space.prevent.stop="toggleSqlExpanded"
+                    >
+                      <div class="d-flex align-center ga-2 min-w-0">
+                        <v-avatar size="24" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
+                          <v-icon size="14" color="#42A5F5">mdi-database-search-outline</v-icon>
+                        </v-avatar>
+                        <span class="text-caption font-weight-bold text-truncate" style="color: #42A5F5;">
+                          {{ $t('executed_sql_query') }} ({{ sqlQueriesList.length }})
+                        </span>
+                      </div>
+                      <v-btn
+                        type="button"
+                        icon
+                        size="x-small"
+                        variant="tonal"
+                        color="#42A5F5"
+                        rounded="lg"
+                        class="ai-sql-chevron-btn ai-pressable flex-shrink-0"
+                        :title="sqlExpanded ? $t('collapse') : $t('expand')"
+                        :aria-label="sqlExpanded ? $t('collapse') : $t('expand')"
+                        :aria-expanded="String(sqlExpanded)"
+                        @click.stop="toggleSqlExpanded"
+                      >
+                        <v-icon size="16">{{ sqlExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+                      </v-btn>
+                    </div>
+
+                    <!-- CRITICAL: No .d-flex or display:!important on v-show element -->
+                    <v-expand-transition>
+                      <div v-show="sqlExpanded" class="ai-sql-collapse-body">
+                        <div class="mt-3 pt-3 border-t d-flex flex-column ga-3 ai-sql-divider">
+                          <div
+                            v-for="(q, idx) in sqlQueriesList"
+                            :key="'sql-' + idx"
+                            class="ai-sql-query-card rounded-xl pa-3 position-relative"
+                          >
+                            <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                              <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                                <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                                  SQL #{{ idx + 1 }}
+                                </v-chip>
+                                <span v-if="q.row_count !== undefined" class="text-caption ai-sql-meta">
+                                  {{ $t('rows_found', { count: q.row_count }) }}
+                                </span>
+                                <span v-if="q.duration_ms !== undefined" class="text-caption ai-sql-meta">
+                                  · {{ q.duration_ms }}ms
+                                </span>
+                              </div>
+                              <v-btn
+                                type="button"
+                                icon
+                                size="x-small"
+                                variant="text"
+                                :color="copiedSqlIdx === idx ? 'success' : '#42A5F5'"
+                                class="ai-pressable ml-auto flex-shrink-0"
+                                :title="$t('copy_sql')"
+                                :aria-label="$t('copy_sql')"
+                                @click.stop="copySql(q, idx)"
+                              >
+                                <v-icon size="14">{{ copiedSqlIdx === idx ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
+                              </v-btn>
+                            </div>
+                            <pre class="ma-0 text-caption ai-sql-pre">{{ typeof q === 'string' ? q : (q.sql || q.query || '') }}</pre>
+                          </div>
+                        </div>
+                      </div>
+                    </v-expand-transition>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </v-expand-transition>
+        </template>
+      </v-card>
+
+      <!-- Message Footer Action Bar (Feedback, Copy, Reply, Delete) -->
+      <div
+        v-if="!message.isStreaming"
+        class="ai-msg-actions d-flex align-center flex-wrap ga-2 mt-3 pt-1 px-1"
+      >
+        <template v-if="!isUser">
+          <v-btn
+            type="button"
+            icon
+            size="x-small"
+            variant="text"
+            rounded="pill"
+            class="ai-footer-btn ai-pressable"
+            :color="message.feedback === 'like' ? '#42A5F5' : 'grey'"
+            :title="$t('ai_reaction_like')"
+            :aria-label="$t('ai_reaction_like')"
+            @click.stop="$emit('feedback', message, 'like')"
+          >
+            <v-icon size="15">
+              {{ message.feedback === 'like' ? 'mdi-thumb-up' : 'mdi-thumb-up-outline' }}
+            </v-icon>
+          </v-btn>
+          <v-btn
+            type="button"
+            icon
+            size="x-small"
+            variant="text"
+            rounded="pill"
+            class="ai-footer-btn ai-footer-btn--danger ai-pressable"
+            :color="message.feedback === 'dislike' ? 'red-lighten-1' : 'grey'"
+            :title="$t('dislike')"
+            :aria-label="$t('dislike')"
+            @click.stop="$emit('feedback', message, 'dislike')"
+          >
+            <v-icon size="15">
+              {{ message.feedback === 'dislike' ? 'mdi-thumb-down' : 'mdi-thumb-down-outline' }}
+            </v-icon>
+          </v-btn>
+        </template>
+
+        <v-btn
+          type="button"
+          icon
+          size="x-small"
+          variant="text"
+          rounded="pill"
+          class="ai-footer-btn ai-pressable"
+          :color="copiedBody ? 'success' : 'grey'"
+          :title="$t('copy')"
+          :aria-label="$t('copy')"
+          @click.stop="copyText(isUser ? message.content : (visibleContent || message.content), 'body')"
+        >
+          <v-icon size="15">{{ copiedBody ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
+        </v-btn>
+
+        <v-btn
+          type="button"
+          icon
+          size="x-small"
+          variant="text"
+          rounded="pill"
+          class="ai-footer-btn ai-pressable"
+          color="grey"
+          :title="$t('reply')"
+          :aria-label="$t('reply')"
+          @click.stop="$emit('reply', message)"
+        >
+          <v-icon size="15">mdi-reply-outline</v-icon>
+        </v-btn>
+
+        <v-btn
+          type="button"
+          icon
+          size="x-small"
+          variant="text"
+          rounded="pill"
+          class="ai-footer-btn ai-footer-btn--danger ai-pressable"
+          color="red-lighten-1"
+          :title="$t('delete')"
+          :aria-label="$t('delete')"
+          @click.stop="$emit('delete', message)"
+        >
+          <v-icon size="15">mdi-delete-outline</v-icon>
+        </v-btn>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { useTheme } from 'vuetify';
+import DOMPurify from 'dompurify';
+import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
+import AiDynamicRenderer from './AiDynamicRenderer.vue';
+
+const props = defineProps({
+  message: { type: Object, required: true },
+  allMessages: { type: Array, default: () => [] },
+  userName: { type: String, default: '' },
+  canViewThinking: { type: Boolean, default: true },
+  canViewSql: { type: Boolean, default: true },
+  showModelChip: { type: Boolean, default: true },
+  multiSelectMode: { type: Boolean, default: false },
+  isSelected: { type: Boolean, default: false },
+  compact: { type: Boolean, default: false },
+  boxExpanded: { type: [Boolean, null], default: null },
+});
+
+const emit = defineEmits([
+  'feedback',
+  'reply',
+  'delete',
+  'toggle-select',
+  'execute-action',
+  'cancel-action',
+  'open-triggers',
+  'navigate',
+  'prompt',
+  'scroll-to',
+  'toggle-box-expand',
+]);
+
+const { t, locale } = useI18n();
+
+let theme = null;
+try {
+  theme = useTheme();
+} catch {
+  theme = null;
+}
+const isDark = computed(() => Boolean(theme?.global?.current?.value?.dark));
+
+const sqlExpanded = ref(false);
+const localBoxExpanded = ref(false);
+const isBodyCollapsed = ref(false);
+const copiedBody = ref(false);
+const copiedSqlIdx = ref(null);
+const manualThinkingToggle = ref(null);
+
+let resizeTimer = null;
+let copyBodyTimer = null;
+let copySqlTimer = null;
+
+const isUser = computed(() => props.message.role === 'user');
+const isBoxExpanded = computed(() =>
+  props.boxExpanded !== null ? Boolean(props.boxExpanded) : localBoxExpanded.value
+);
+
+const hasUiComponents = computed(
+  () => Array.isArray(props.message.ui_components) && props.message.ui_components.length > 0
+);
+
+const sqlQueriesList = computed(() =>
+  Array.isArray(props.message.sql_queries) ? props.message.sql_queries.filter(Boolean) : []
+);
+
+function scheduleChartReflow() {
+  if (typeof window === 'undefined') return;
+  if (resizeTimer) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    window.dispatchEvent(new Event('resize'));
+    resizeTimer = null;
+  }, 240);
+}
+
+function toggleSqlExpanded() {
+  sqlExpanded.value = !sqlExpanded.value;
+}
+
+function revealSqlAccordion() {
+  if (isBodyCollapsed.value) {
+    isBodyCollapsed.value = false;
+  }
+  sqlExpanded.value = true;
+}
+
+function toggleBodyCollapsed() {
+  isBodyCollapsed.value = !isBodyCollapsed.value;
+  if (!isBodyCollapsed.value) {
+    scheduleChartReflow();
+  }
+}
+
+function handleToggleBoxExpand() {
+  const nextExpanded = !isBoxExpanded.value;
+  if (nextExpanded && isBodyCollapsed.value) {
+    isBodyCollapsed.value = false;
+  }
+  if (props.boxExpanded === null) {
+    localBoxExpanded.value = nextExpanded;
+  }
+  emit('toggle-box-expand', props.message);
+  scheduleChartReflow();
+}
+
+watch(
+  () => props.boxExpanded,
+  (val, prev) => {
+    if (val === prev) return;
+    if (val && isBodyCollapsed.value) {
+      isBodyCollapsed.value = false;
+    }
+    scheduleChartReflow();
+  }
+);
+
+onBeforeUnmount(() => {
+  if (resizeTimer) clearTimeout(resizeTimer);
+  if (copyBodyTimer) clearTimeout(copyBodyTimer);
+  if (copySqlTimer) clearTimeout(copySqlTimer);
+});
+
+const resolvedReply = computed(() => {
+  if (props.message.reply_to && typeof props.message.reply_to === 'object') {
+    return props.message.reply_to;
+  }
+  if (props.message.reply_to_id) {
+    return props.allMessages.find((m) => Number(m.id) === Number(props.message.reply_to_id)) || null;
+  }
+  return null;
+});
+
+const DATE_LOCALE_MAP = { en: 'en-US', fr: 'fr-FR', es: 'es-ES' };
+const resolvedIntlLocale = computed(() => {
+  const code = String(locale.value || 'en').toLowerCase().split(/[-_]/)[0];
+  return DATE_LOCALE_MAP[code] || 'en-US';
+});
+
+const formattedDateTime = computed(() => {
+  const raw = props.message.created_at;
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return new Intl.DateTimeFormat(resolvedIntlLocale.value, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+});
+
+const fullDateTimeTitle = computed(() => {
+  const raw = props.message.created_at;
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return new Intl.DateTimeFormat(resolvedIntlLocale.value, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(d);
+});
+
+const formattedThinkingDuration = computed(() => {
+  const ms = Number(props.message.thinking_ms || 0);
+  if (ms <= 0) return '';
+  return (ms / 1000).toFixed(1);
+});
+
+const isThinkingCollapsed = computed(() => {
+  if (props.message.isThinking) return false; // Always auto-expand while actively streaming CoT
+  if (manualThinkingToggle.value !== null) return manualThinkingToggle.value;
+  return Boolean(props.message.thinkingCollapsed);
+});
+
+function toggleThinkingCollapse() {
+  manualThinkingToggle.value = !isThinkingCollapsed.value;
+}
+
+const stageText = computed(() => {
+  if (props.message.stageLabel) return props.message.stageLabel;
+  switch (props.message.stage) {
+    case 'loading_model':
+      return t('ai_stage_loading_model');
+    case 'querying_db':
+      return t('ai_stage_querying');
+    case 'analyzing_excel':
+      return t('ai_stage_analyzing_excel');
+    case 'synthesizing':
+      return t('ai_stage_synthesizing');
+    case 'thinking':
+      return t('ai_stage_reasoning');
+    default:
+      return '';
+  }
+});
+
+function formatModelShort(id) {
+  const s = String(id || '');
+  return s.includes('/') ? s.slice(s.lastIndexOf('/') + 1) : s;
+}
+
+/* ── Safe Lightweight Markdown -> Sanitized HTML ─── */
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderInlineMarkdown(text) {
+  let out = escapeHtml(text);
+  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  out = out.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]*)\)/g,
+    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+  return out;
+}
+
+function stripSpecialAiFences(text) {
+  if (!text) return '';
+  let cleaned = String(text).replace(/\r\n/g, '\n');
+  // Strip closed or unclosed/partial ui-json, action-json, trigger-json blocks so raw JSON never leaks into prose
+  cleaned = cleaned.replace(/```(?:ui-json|action-json|trigger-json)\b[\s\S]*?(?:```|$)/gi, '');
+  // Strip bare unfenced ui-json / action-json / trigger-json blocks emitted without backticks
+  cleaned = cleaned.replace(/(?:^|\n)[ \t]*(?:ui-json|action-json|trigger-json)[ \t]*\r?\n?[ \t]*[\[{][\s\S]*$/gi, '');
+  cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+  return cleaned;
+}
+
+function markdownToHtml(md) {
+  const raw = stripSpecialAiFences(md);
+  if (!raw) return '';
+
+  // Extract fenced code blocks first
+  const codeBlocks = [];
+  const withPlaceholders = raw.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(`<pre><code class="language-${escapeHtml(lang || 'text')}">${escapeHtml(code.trimEnd())}</code></pre>`);
+    return `\n@@CODE_BLOCK_${idx}@@\n`;
+  });
+
+  const lines = withPlaceholders.split('\n');
+  const htmlParts = [];
+  let inUl = false;
+  let inOl = false;
+  let tableRows = [];
+
+  const flushLists = () => {
+    if (inUl) { htmlParts.push('</ul>'); inUl = false; }
+    if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+  };
+
+  const flushTable = () => {
+    if (tableRows.length === 0) return;
+    const isSeparator = (cells) => cells.every((c) => /^:?-{2,}:?$/.test(c.trim()));
+    let bodyStart = 0;
+    let headerHtml = '';
+    if (tableRows.length >= 2 && isSeparator(tableRows[1])) {
+      headerHtml = `<thead><tr>${tableRows[0].map((c) => `<th>${renderInlineMarkdown(c.trim())}</th>`).join('')}</tr></thead>`;
+      bodyStart = 2;
+    }
+    const bodyHtml = tableRows
+      .slice(bodyStart)
+      .filter((r) => !isSeparator(r))
+      .map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(c.trim())}</td>`).join('')}</tr>`)
+      .join('');
+    htmlParts.push(`<div class="ai-md-table-wrap"><table>${headerHtml}<tbody>${bodyHtml}</tbody></table></div>`);
+    tableRows = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (/^@@CODE_BLOCK_(\d+)@@$/.test(trimmed)) {
+      flushLists();
+      flushTable();
+      const idx = Number(trimmed.match(/^@@CODE_BLOCK_(\d+)@@$/)[1]);
+      htmlParts.push(codeBlocks[idx] || '');
+      continue;
+    }
+
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2) {
+      flushLists();
+      const cells = trimmed.slice(1, -1).split('|');
+      tableRows.push(cells);
+      continue;
+    } else {
+      flushTable();
+    }
+
+    if (trimmed === '') {
+      flushLists();
+      continue;
+    }
+
+    // Horizontal rules (---, ***, ___, or spaced variants) before list matching
+    if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) {
+      flushLists();
+      htmlParts.push('<hr class="ai-md-hr" />');
+      continue;
+    }
+
+    const hMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if (hMatch) {
+      flushLists();
+      const level = hMatch[1].length;
+      htmlParts.push(`<h${level}>${renderInlineMarkdown(hMatch[2])}</h${level}>`);
+      continue;
+    }
+
+    if (trimmed.startsWith('> ')) {
+      flushLists();
+      htmlParts.push(`<blockquote>${renderInlineMarkdown(trimmed.slice(2))}</blockquote>`);
+      continue;
+    }
+
+    const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (ulMatch) {
+      if (inOl) { htmlParts.push('</ol>'); inOl = false; }
+      if (!inUl) { htmlParts.push('<ul>'); inUl = true; }
+      htmlParts.push(`<li>${renderInlineMarkdown(ulMatch[1])}</li>`);
+      continue;
+    }
+
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+    if (olMatch) {
+      if (inUl) { htmlParts.push('</ul>'); inUl = false; }
+      if (!inOl) { htmlParts.push('<ol>'); inOl = true; }
+      htmlParts.push(`<li>${renderInlineMarkdown(olMatch[1])}</li>`);
+      continue;
+    }
+
+    flushLists();
+    htmlParts.push(`<p>${renderInlineMarkdown(trimmed)}</p>`);
+  }
+
+  flushLists();
+  flushTable();
+
+  return DOMPurify.sanitize(htmlParts.join(''));
+}
+
+const visibleContent = computed(() => stripSpecialAiFences(props.message.content));
+const sanitizedHtml = computed(() => markdownToHtml(props.message.content));
+
+const foldedPreviewText = computed(() => {
+  const txt = visibleContent.value;
+  if (!txt) return '';
+  return txt
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^[-*_]{3,}$/gm, ' ')
+    .replace(/[#>*_`|\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+});
+
+/* ── Action Card Helpers ─────────────────────────── */
+const actionStatus = computed(() => {
+  const act = props.message.action_payload;
+  if (!act) return 'pending';
+  if (act.permission_denied) return 'unauthorized';
+  if (act.executed) return 'executed';
+  return act.status || 'pending';
+});
+const actionColor = computed(() => {
+  const op = String(props.message.action_payload?.operation || '').toLowerCase();
+  if (op === 'delete') return 'red-lighten-1';
+  if (op === 'insert') return 'success';
+  return '#42A5F5';
+});
+const actionIcon = computed(() => {
+  const op = String(props.message.action_payload?.operation || '').toLowerCase();
+  if (op === 'delete') return 'mdi-delete-sweep-outline';
+  if (op === 'insert') return 'mdi-database-plus-outline';
+  return 'mdi-database-edit-outline';
+});
+const actionStatusColor = computed(() => {
+  switch (actionStatus.value) {
+    case 'executed': return 'success';
+    case 'cancelled': return 'grey';
+    case 'unauthorized':
+    case 'failed': return 'error';
+    default: return '#42A5F5';
+  }
+});
+const actionStatusLabel = computed(() => {
+  switch (actionStatus.value) {
+    case 'executed': return t('executed');
+    case 'cancelled': return t('cancelled');
+    case 'unauthorized': return t('unauthorized');
+    case 'failed': return t('failed');
+    default: return t('pending');
+  }
+});
+const actionRowCount = computed(() => {
+  const act = props.message.action_payload;
+  if (!act) return null;
+  const spec = act.spec || act;
+  if (act.affected_count !== undefined) return act.affected_count;
+  if (act.estimated_count !== undefined) return act.estimated_count;
+  if (Array.isArray(spec.records)) return spec.records.length;
+  if (spec.repeat_count) return spec.repeat_count;
+  return null;
+});
+const actionPreviewEntries = computed(() => {
+  const act = props.message.action_payload;
+  if (!act) return [];
+  const spec = act.spec || act;
+  const dataObj = spec.data || spec.where || (Array.isArray(spec.records) ? spec.records[0] : null);
+  if (!dataObj || typeof dataObj !== 'object') return [];
+  return Object.entries(dataObj)
+    .slice(0, 6)
+    .map(([k, v]) => ({
+      label: k,
+      value: typeof v === 'object' ? JSON.stringify(v) : String(v),
+    }));
+});
+
+/* ── Copy & Click Handlers ───────────────────────── */
+async function copyText(text, kind) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(String(text));
+    if (kind === 'body') {
+      copiedBody.value = true;
+      if (copyBodyTimer) clearTimeout(copyBodyTimer);
+      copyBodyTimer = setTimeout(() => { copiedBody.value = false; }, 1600);
+    }
+  } catch {
+    // clipboard fallback
+  }
+}
+
+async function copySql(queryItem, idx) {
+  const sql = typeof queryItem === 'string'
+    ? queryItem
+    : (queryItem?.sql || queryItem?.query || '');
+  if (!sql) return;
+  try {
+    await navigator.clipboard.writeText(String(sql));
+    copiedSqlIdx.value = idx;
+    if (copySqlTimer) clearTimeout(copySqlTimer);
+    copySqlTimer = setTimeout(() => { copiedSqlIdx.value = null; }, 1600);
+  } catch {
+    // clipboard fallback
+  }
+}
+
+function handleRowClick() {
+  if (props.multiSelectMode) {
+    emit('toggle-select', props.message);
+  }
+}
+</script>
+
+<style scoped>
+.ai-msg-avatar {
+  width: 34px;
+  height: 34px;
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 45%, #42A5F5 100%);
+  box-shadow: 0 4px 12px rgba(21, 101, 192, 0.35);
+}
+
+.ai-msg-col--user {
+  max-width: 78%;
+  min-width: 0;
+}
+
+.ai-msg-col--assistant {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ai-msg-card {
+  transition:
+    border-color 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    outline-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-card--user {
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 55%, #42A5F5 100%) !important;
+  color: #FFFFFF !important;
+  border-bottom-right-radius: 6px !important;
+  box-shadow: 0 8px 22px rgba(21, 101, 192, 0.24) !important;
+}
+
+.ai-msg-card--assistant {
+  background: rgb(var(--v-theme-surface));
+  border-color: rgba(66, 165, 245, 0.24) !important;
+  border-bottom-left-radius: 6px !important;
+  box-shadow:
+    0 4px 18px rgba(15, 23, 42, 0.05),
+    0 1px 4px rgba(21, 101, 192, 0.06) !important;
+}
+
+.ai-msg-row--dark .ai-msg-card--assistant {
+  background: rgba(19, 27, 46, 0.96);
+  border-color: rgba(66, 165, 245, 0.28) !important;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+
+.ai-msg-card--box-expanded {
+  border-color: #42A5F5 !important;
+  outline: 2px solid rgba(66, 165, 245, 0.72);
+  outline-offset: 2px;
+  box-shadow:
+    0 16px 40px rgba(21, 101, 192, 0.16),
+    0 4px 12px rgba(15, 23, 42, 0.08) !important;
+}
+
+.ai-msg-row--dark .ai-msg-card--box-expanded {
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(66, 165, 245, 0.35) !important;
+}
+
+.ai-msg-card--selected {
+  outline: 2px solid #42A5F5;
+  outline-offset: 2px;
+}
+
+.ai-msg-topbar {
+  border-color: rgba(66, 165, 245, 0.16) !important;
+}
+
+.ai-msg-folded-bar {
+  background: rgba(66, 165, 245, 0.06);
+  border: 1px dashed rgba(66, 165, 245, 0.32);
+  transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), border-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-folded-bar:focus-visible,
+.ai-sql-header:focus-visible {
+  outline: 2px solid #42A5F5;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+.ai-user-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
+}
+
+.ai-reply-quote {
+  background: rgba(66, 165, 245, 0.12);
+  border-left: 3px solid #42A5F5;
+}
+
+.ai-msg-card--user .ai-reply-quote {
+  background: rgba(255, 255, 255, 0.16);
+  border-left-color: #FFFFFF;
+}
+
+.ai-msg-card--user .ai-reply-quote * {
+  color: #FFFFFF !important;
+}
+
+.ai-cot-pre {
+  margin: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.52;
+  opacity: 0.88;
+}
+
+.ai-msg-card--box-expanded .ai-cot-pre {
+  max-height: none;
+}
+
+.ai-action-card {
+  border-color: rgba(66, 165, 245, 0.28) !important;
+  background: rgba(66, 165, 245, 0.04);
+}
+
+.ai-sql-box {
+  border-color: rgba(66, 165, 245, 0.24) !important;
+  background: rgba(66, 165, 245, 0.03);
+}
+
+.ai-sql-divider {
+  border-color: rgba(66, 165, 245, 0.16) !important;
+}
+
+.ai-sql-query-card {
+  background: #0F172A;
+  color: #E2E8F0;
+  border: 1px solid rgba(66, 165, 245, 0.22);
+}
+
+.ai-sql-meta {
+  color: #93C5FD;
+}
+
+.ai-sql-pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.5;
+}
+
+.ai-msg-card--box-expanded .ai-sql-pre {
+  max-height: none;
+}
+
+.ai-dynamic-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Markdown Typography, HR, and Table Breathing Room */
+.ai-markdown-wrap {
+  min-width: 0;
+}
+
+.ai-markdown :deep(p) {
+  margin: 0.55em 0;
+  line-height: 1.65;
+}
+
+.ai-markdown :deep(p:first-child) {
+  margin-top: 0;
+}
+
+.ai-markdown :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.ai-markdown :deep(h1),
+.ai-markdown :deep(h2),
+.ai-markdown :deep(h3),
+.ai-markdown :deep(h4),
+.ai-markdown :deep(h5),
+.ai-markdown :deep(h6) {
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin: 0.9em 0 0.45em;
+}
+
+.ai-markdown :deep(h1:first-child),
+.ai-markdown :deep(h2:first-child),
+.ai-markdown :deep(h3:first-child),
+.ai-markdown :deep(h4:first-child) {
+  margin-top: 0;
+}
+
+.ai-markdown :deep(.ai-md-hr) {
+  border: 0;
+  height: 1px;
+  margin: 16px 0;
+  background: linear-gradient(90deg, rgba(66, 165, 245, 0.36), rgba(66, 165, 245, 0.14), transparent);
+}
+
+.ai-markdown :deep(pre) {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0.75em 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+
+.ai-msg-card--box-expanded .ai-markdown :deep(pre) {
+  max-height: none;
+}
+
+.ai-markdown :deep(.ai-md-table-wrap) {
+  width: 100%;
+  overflow-x: auto;
+  margin: 0.75em 0;
+  border-radius: 12px;
+  border: 1px solid rgba(66, 165, 245, 0.2);
+}
+
+.ai-msg-row--dark .ai-markdown :deep(.ai-md-table-wrap) {
+  border-color: rgba(66, 165, 245, 0.26);
+}
+
+.ai-markdown :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 0.855rem;
+}
+
+.ai-markdown :deep(th),
+.ai-markdown :deep(td) {
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(var(--v-border-color), 0.1);
+  border-right: 1px solid rgba(var(--v-border-color), 0.06);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ai-markdown :deep(th:last-child),
+.ai-markdown :deep(td:last-child) {
+  border-right: none;
+}
+
+.ai-markdown :deep(tbody tr:last-child td) {
+  border-bottom: none;
+}
+
+.ai-markdown :deep(th) {
+  background: rgba(66, 165, 245, 0.1);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ai-msg-row--dark .ai-markdown :deep(th) {
+  background: rgba(66, 165, 245, 0.16);
+}
+
+.ai-markdown :deep(tbody tr) {
+  transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ai-markdown :deep(tbody tr:hover td) {
+    background: rgba(66, 165, 245, 0.08);
+  }
+
+  .ai-msg-row--dark .ai-markdown :deep(tbody tr:hover td) {
+    background: rgba(66, 165, 245, 0.16);
+  }
+
+  .ai-msg-folded-bar:hover {
+    background: rgba(66, 165, 245, 0.11);
+    border-color: rgba(66, 165, 245, 0.5);
+  }
+
+  .ai-topbar-pill:hover {
+    filter: brightness(1.06);
+  }
+
+  .ai-footer-btn:hover {
+    background: rgba(66, 165, 245, 0.12) !important;
+  }
+
+  .ai-footer-btn--danger:hover {
+    background: rgba(239, 83, 80, 0.12) !important;
+  }
+}
+
+/* Tactile Press & Emil-style Transitions */
+.ai-pressable,
+.ai-footer-btn {
+  transition:
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-pressable:active,
+.ai-footer-btn:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-msg-card,
+  .ai-msg-folded-bar,
+  .ai-pressable,
+  .ai-footer-btn,
+  .ai-markdown :deep(tbody tr) {
+    transition-duration: 0.01ms !important;
+  }
+
+  .ai-pressable:active,
+  .ai-footer-btn:active {
+    transform: none !important;
+  }
+}
+</style>

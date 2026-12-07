@@ -1,0 +1,2252 @@
+<?php
+
+namespace App\Http\Controllers\Ai;
+
+use App\Http\Controllers\Controller;
+use App\Models\AiConversation;
+use App\Models\AiMessage;
+use App\Models\User;
+use App\Services\Ai\AiCrudExecutorService;
+use App\Services\Ai\AiTriggerEvaluatorService;
+use App\Services\Ai\AiUiBlueprintService;
+use App\Services\Ai\AppRouteCatalogService;
+use App\Services\Ai\DakhlaFiscalPromptBuilder;
+use App\Services\Ai\ErpSchemaInspector;
+use App\Services\Ai\LmStudioClient;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
+
+class AiAssistantController extends Controller
+{
+    public function __construct(
+        private LmStudioClient $lm,
+        private ErpSchemaInspector $schemaInspector,
+        private AppRouteCatalogService $routeCatalog,
+        private DakhlaFiscalPromptBuilder $promptBuilder,
+        private AiUiBlueprintService $uiBlueprint,
+        private AiCrudExecutorService $crudExecutor,
+        private AiTriggerEvaluatorService $triggerEvaluator
+    ) {
+    }
+
+    /**
+     * Discover all non-embedding LLMs/VLMs from LM Studio filtered by user RBAC authorization.
+     */
+    public function models(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $refresh = $request->boolean('refresh');
+
+        $online = false;
+        $error = null;
+        $discovered = [];
+
+        try {
+            $discovered = $this->lm->listLlmModels($refresh);
+            $online = !empty($discovered);
+        } catch (Throwable $e) {
+            $error = $e->getMessage();
+            Log::warning('[AiAssistantController] Model discovery failed: ' . $error);
+        }
+
+        $authorized = [];
+        foreach ($discovered as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $id = trim((string) ($entry['id'] ?? $entry['key'] ?? ''));
+            if ($id === '' || $this->lm->isEmbeddingModel($id, $entry)) {
+                continue;
+            }
+            if (!$user->isModelAllowed($id)) {
+                continue;
+            }
+            $label = (string) ($entry['display_name'] ?? $entry['name'] ?? $entry['slug'] ?? $id);
+            $authorized[] = array_merge($entry, [
+                'id' => $id,
+                'key' => $id,
+                'label' => $label,
+                'display_label' => $label,
+                'display_name' => $label,
+                'name' => $label,
+                'is_embedding' => false,
+            ]);
+        }
+
+        $userDefaultRaw = $user->getDefaultAIModel();
+        $availableIds = array_column($authorized, 'id');
+        $resolvedDefault = !empty($availableIds)
+            ? $this->lm->resolveModelIdAlias($userDefaultRaw, $availableIds)
+            : $userDefaultRaw;
+
+        if (!empty($availableIds) && !in_array($resolvedDefault, $availableIds, true)) {
+            $loadedFirst = collect($authorized)->first(fn (array $m) => !empty($m['is_loaded']));
+            $resolvedDefault = (string) ($loadedFirst['id'] ?? $authorized[0]['id']);
+        }
+
+        if (empty($authorized) && !$this->lm->isEmbeddingModel($userDefaultRaw)) {
+            $fallbackMeta = collect(User::allAiModelsCatalog())
+                ->first(fn (array $m) => strcasecmp((string) ($m['id'] ?? ''), $userDefaultRaw) === 0);
+            $slug = str_contains($userDefaultRaw, '/')
+                ? substr($userDefaultRaw, strrpos($userDefaultRaw, '/') + 1)
+                : $userDefaultRaw;
+            $label = (string) ($fallbackMeta['name'] ?? $slug);
+            $authorized[] = [
+                'id' => $userDefaultRaw,
+                'key' => $userDefaultRaw,
+                'slug' => $slug,
+                'name' => $label,
+                'label' => $label,
+                'display_label' => $label,
+                'display_name' => $label,
+                'type' => 'llm',
+                'is_loaded' => false,
+                'state' => 'not-loaded',
+                'is_default' => true,
+                'is_embedding' => false,
+                'supports_reasoning' => true,
+                'thinking_modes' => ['off', 'low', 'medium', 'high'],
+                'supports_vision' => false,
+                'supports_tools' => true,
+                'tag' => $online ? 'LM Studio' : 'Fallback',
+            ];
+            $resolvedDefault = $userDefaultRaw;
+        }
+
+        return response()->json([
+            'ok' => true,
+            'online' => $online,
+            'models' => array_values($authorized),
+            'default_model' => $resolvedDefault,
+            'can_select_model' => $user->canSelectAIModel(),
+            'can_view_thinking' => $user->canViewAIThinking(),
+            'can_view_sql' => $user->canViewAISql(),
+            'error' => $error,
+        ]);
+    }
+
+    /**
+     * Load the selected LLM model into LM Studio memory on demand.
+     */
+    public function loadModel(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'model' => 'required|string|max:200',
+            'context_length' => 'nullable|integer|min:512|max:262144',
+        ]);
+
+        $requested = trim((string) $validated['model']);
+        if ($this->lm->isEmbeddingModel($requested)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Embedding models cannot be loaded for AI chat.',
+            ], 422);
+        }
+
+        if (!$user->canSelectAIModel()) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'You do not have permission to switch or load AI models.',
+                'required_permission' => 'ai.select_model',
+            ], 403);
+        }
+
+        $resolved = $this->lm->resolveModelIdAlias($requested);
+        if ($this->lm->isEmbeddingModel($resolved)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Embedding models cannot be loaded for AI chat.',
+            ], 422);
+        }
+
+        if (!$user->isModelAllowed($resolved) && !$user->isModelAllowed($requested)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Selected AI model is not authorized for your role.',
+                'required_permission' => 'ai.select_model',
+            ], 403);
+        }
+
+        try {
+            $result = $this->lm->loadModel(
+                $resolved,
+                isset($validated['context_length']) ? (int) $validated['context_length'] : null
+            );
+
+            return response()->json(array_merge(['ok' => true], $result));
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            Log::warning('[AiAssistantController] loadModel failed: ' . $e->getMessage());
+
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 502);
+        }
+    }
+
+    /**
+     * Inspect application routes authorized for the current user (used for route chips & diagnostics).
+     */
+    public function routes(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $routes = $this->routeCatalog->getRoutesForUser($user, $request->boolean('refresh'));
+
+        return response()->json([
+            'ok' => true,
+            'routes' => $routes,
+            'count' => count($routes),
+        ]);
+    }
+
+    /**
+     * Real-time CoT SSE streaming chat endpoint (loading_model -> meta -> querying_db/excel -> thinking -> answer -> ui/action/trigger -> done).
+     */
+    public function chatStream(Request $request): StreamedResponse|JsonResponse
+    {
+        $prepared = $this->prepareChatContext($request);
+        if ($prepared instanceof JsonResponse) {
+            return $prepared;
+        }
+
+        return response()->stream(function () use ($prepared): void {
+            @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
+
+            /** @var User $user */
+            $user = $prepared['user'];
+            $prompt = $prepared['prompt'];
+            $incognito = $prepared['incognito'];
+            $targetModel = $prepared['model'];
+            $thinkingMode = $prepared['thinking_mode'];
+            $autoExecute = $prepared['auto_execute'];
+            $excelData = $prepared['excel_data'];
+            $excelMeta = $prepared['excel_meta'];
+            /** @var AiConversation|null $conversation */
+            $conversation = $prepared['conversation'];
+            /** @var AiMessage|null $replyTo */
+            $replyTo = $prepared['reply_to'];
+
+            $canViewThinking = $user->canViewAIThinking();
+            $canViewSql = $user->canViewAISql();
+
+            try {
+                // Step 1: Ensure selected model is loaded in LM Studio (emitting loading_model stage if needed)
+                $this->ensureModelLoadedIfNeeded($targetModel, function (array $stagePayload): void {
+                    $this->emitSse('stage', $stagePayload);
+                });
+                $contextLength = $this->resolveModelContextLength($targetModel);
+
+                // Step 2: Persist user turn (only when NOT incognito), classify intent & emit meta
+                $intentInfo = $this->classifyIntent($prompt, !empty($excelData));
+                $userMessage = null;
+
+                if (!$incognito) {
+                    if ($conversation === null) {
+                        $conversation = AiConversation::create([
+                            'user_id' => $user->id,
+                            'title' => $this->deriveConversationTitle($prompt, $excelMeta),
+                            'model_id' => $targetModel,
+                            'thinking_mode' => $thinkingMode,
+                            'last_message_at' => now(),
+                        ]);
+                    }
+
+                    $userMessage = AiMessage::create([
+                        'conversation_id' => $conversation->id,
+                        'user_id' => $user->id,
+                        'reply_to_id' => $replyTo?->id,
+                        'role' => 'user',
+                        'content' => $prompt,
+                        'model_id' => $targetModel,
+                        'thinking_mode' => $thinkingMode,
+                        'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+                    ]);
+                }
+
+                $this->emitSse('meta', [
+                    'conversation_id' => $conversation?->id,
+                    'user_message_id' => $userMessage?->id,
+                    'model' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'incognito' => $incognito,
+                    'intent' => $intentInfo['intent'],
+                    'permissions' => [
+                        'select_model' => $user->canSelectAIModel(),
+                        'view_thinking' => $canViewThinking,
+                        'view_sql' => $canViewSql,
+                    ],
+                ]);
+
+                // Step 3: Execute live SQL read query (with 1 auto-repair retry) and/or Excel preprocessing
+                $context = $this->gatherAnalyticalContext(
+                    $user,
+                    $prompt,
+                    $targetModel,
+                    $intentInfo,
+                    $excelData,
+                    $canViewSql,
+                    $contextLength,
+                    fn (array $stage) => $this->emitSse('stage', $stage),
+                    fn (array $sqlEvent) => $this->emitSse('sql', $sqlEvent)
+                );
+
+                // Step 4: Stream CoT + Answer with real-time Fence Holdback Buffer
+                $messages = $this->buildLlmMessages(
+                    $user,
+                    $prompt,
+                    $conversation,
+                    $userMessage,
+                    $replyTo,
+                    $intentInfo,
+                    $context,
+                    $contextLength
+                );
+
+                $thinkingDeltaEmitted = false;
+                $thinkingDoneEmitted = false;
+                $lastRestrictedStageAt = 0.0;
+                $synthesizingStageSent = false;
+
+                $uiComponents = [];
+                $actionPayload = null;
+                $triggerPayload = null;
+                $rawStreamedAnswer = '';
+                $visibleAnswer = '';
+
+                $handleClosedFence = function (string $lang, string $body) use (
+                    $user,
+                    $prompt,
+                    $excelData,
+                    $autoExecute,
+                    &$uiComponents,
+                    &$actionPayload,
+                    &$triggerPayload
+                ): void {
+                    $trimmedBody = trim($body);
+                    if ($trimmedBody === '') {
+                        return;
+                    }
+
+                    $parsed = $this->uiBlueprint->extractAllFences("```{$lang}\n{$trimmedBody}\n```", $user);
+
+                    if ($lang === 'ui-json') {
+                        $normalized = $parsed['ui_components'] ?? [];
+                        if (empty($normalized)) {
+                            $normalized = $this->uiBlueprint->parseAndValidate($trimmedBody, $user);
+                        }
+                        if (!empty($normalized)) {
+                            array_push($uiComponents, ...$normalized);
+                            $this->emitSse('ui', ['ui_components' => $normalized]);
+                        }
+                        return;
+                    }
+
+                    if ($lang === 'action-json' && $actionPayload === null && is_array($parsed['action_payload'] ?? null)) {
+                        $actionPayload = $this->processCrudSpec($user, $parsed['action_payload'], $excelData, $autoExecute);
+                        $this->emitSse('action', ['action' => $actionPayload, 'action_payload' => $actionPayload]);
+                        return;
+                    }
+
+                    if ($lang === 'trigger-json' && $triggerPayload === null && is_array($parsed['trigger_payload'] ?? null)) {
+                        $triggerRes = $this->processTriggerSpec($user, $parsed['trigger_payload'], $prompt);
+                        if ($triggerRes['created'] !== null) {
+                            $triggerPayload = $triggerRes['created'];
+                            $this->emitSse('trigger', ['trigger' => $triggerPayload, 'trigger_payload' => $triggerPayload]);
+                        } elseif ($triggerRes['banner'] !== null) {
+                            $uiComponents[] = $triggerRes['banner'];
+                            $this->emitSse('ui', ['ui_components' => [$triggerRes['banner']]]);
+                        }
+                    }
+                };
+
+                // Fence Holdback State Machine
+                $inSpecialFence = false;
+                $specialFenceLang = '';
+                $specialFenceBody = '';
+                $pendingBuffer = '';
+
+                $flushPendingProse = function (bool $forceAll = false) use (
+                    &$pendingBuffer,
+                    &$inSpecialFence,
+                    &$specialFenceLang,
+                    &$specialFenceBody,
+                    &$synthesizingStageSent,
+                    &$visibleAnswer,
+                    &$thinkingDoneEmitted,
+                    $handleClosedFence
+                ): void {
+                    $emitProse = function (string $text) use (&$visibleAnswer, &$thinkingDoneEmitted): void {
+                        if ($text === '') {
+                            return;
+                        }
+                        if (!$thinkingDoneEmitted) {
+                            $thinkingDoneEmitted = true;
+                            $this->emitSse('thinking_done', ['elapsed_ms' => 0, 'has_reasoning' => false]);
+                        }
+                        $visibleAnswer .= $text;
+                        $this->emitSse('answer_delta', ['delta' => $text]);
+                    };
+
+                    $guard = 0;
+                    while ($guard++ < 40) {
+                        if ($inSpecialFence) {
+                            if (preg_match('/(?:^|\r?\n|(?<=[}\]]))[ \t]*```[ \t]*(?:\r?\n)?/', $specialFenceBody, $m, PREG_OFFSET_CAPTURE)) {
+                                $closeOffset = (int) $m[0][1];
+                                $closeLen = strlen($m[0][0]);
+                                $fenceContent = trim(substr($specialFenceBody, 0, $closeOffset));
+                                $remainder = substr($specialFenceBody, $closeOffset + $closeLen);
+
+                                $inSpecialFence = false;
+                                $lang = $specialFenceLang;
+                                $specialFenceLang = '';
+                                $specialFenceBody = '';
+
+                                $handleClosedFence($lang, $fenceContent);
+
+                                if ($remainder !== '') {
+                                    if ($visibleAnswer !== '' && !preg_match('/\s$/', $visibleAnswer) && !preg_match('/^\s/', $remainder)) {
+                                        $remainder = "\n" . $remainder;
+                                    }
+                                    $pendingBuffer = $remainder . $pendingBuffer;
+                                    continue;
+                                }
+                                break;
+                            }
+
+                            if ($forceAll) {
+                                // Stream truncated mid-fence: attempt lenient parse and NEVER flush raw fence prose
+                                $inSpecialFence = false;
+                                $lang = $specialFenceLang;
+                                $body = trim((string) preg_replace('/```\s*$/', '', $specialFenceBody));
+                                $specialFenceLang = '';
+                                $specialFenceBody = '';
+                                $handleClosedFence($lang, $body);
+                            }
+                            break;
+                        }
+
+                        if ($pendingBuffer === '') {
+                            break;
+                        }
+
+                        $fencePos = strpos($pendingBuffer, '```');
+                        if ($fencePos === false) {
+                            if ($forceAll) {
+                                $emitProse($pendingBuffer);
+                                $pendingBuffer = '';
+                                break;
+                            }
+                            // Hold back up to 2 trailing backticks in case "```" spans chunks
+                            if (preg_match('/(`{1,2})$/', $pendingBuffer, $btMatch)) {
+                                $holdLen = strlen($btMatch[1]);
+                                $safeText = substr($pendingBuffer, 0, -$holdLen);
+                                $emitProse($safeText);
+                                $pendingBuffer = $btMatch[1];
+                            } else {
+                                $emitProse($pendingBuffer);
+                                $pendingBuffer = '';
+                            }
+                            break;
+                        }
+
+                        if ($fencePos > 0) {
+                            $emitProse(substr($pendingBuffer, 0, $fencePos));
+                            $pendingBuffer = substr($pendingBuffer, $fencePos);
+                        }
+
+                        $afterTicks = substr($pendingBuffer, 3);
+
+                        // Match ```ui-json / ```action-json / ```trigger-json whether newline-delimited, space-delimited, or direct `{`/`[`
+                        if (preg_match('/^(ui-json|action-json|trigger-json)(?:[ \t]*\r?\n|[ \t]+|(?=[{\[]))/i', $afterTicks, $hdrMatch)) {
+                            $inSpecialFence = true;
+                            $specialFenceLang = strtolower($hdrMatch[1]);
+                            $specialFenceBody = substr($afterTicks, strlen($hdrMatch[0]));
+                            $pendingBuffer = '';
+
+                            if (!$synthesizingStageSent) {
+                                $synthesizingStageSent = true;
+                                $this->emitSse('stage', [
+                                    'stage' => 'synthesizing',
+                                    'label' => 'Rendering structured view...',
+                                ]);
+                            }
+                            continue;
+                        }
+
+                        $lowerAfter = strtolower($afterTicks);
+                        $isPartialSpecialHeader = $afterTicks === ''
+                            || str_starts_with('ui-json', $lowerAfter)
+                            || str_starts_with('action-json', $lowerAfter)
+                            || str_starts_with('trigger-json', $lowerAfter)
+                            || preg_match('/^(?:ui-json|action-json|trigger-json)[ \t]*$/i', $afterTicks);
+
+                        if ($isPartialSpecialHeader) {
+                            if ($forceAll) {
+                                // At EOF, flush plain closing backticks (```), but NEVER flush partial ui-json/action-json/trigger-json headers
+                                if ($afterTicks === '') {
+                                    $emitProse($pendingBuffer);
+                                }
+                                $pendingBuffer = '';
+                                break;
+                            }
+                            break; // Hold until header separator arrives
+                        }
+
+                        $nlPos = strpos($pendingBuffer, "\n");
+                        if ($nlPos === false) {
+                            if ($forceAll) {
+                                if (preg_match('/^(?:ui-json|action-json|trigger-json)\b/i', $afterTicks)) {
+                                    $pendingBuffer = '';
+                                } else {
+                                    $emitProse($pendingBuffer);
+                                    $pendingBuffer = '';
+                                }
+                                break;
+                            }
+                            // Non-special fence prefix without newline yet -> flush opening ticks + non-special header
+                            $emitProse($pendingBuffer);
+                            $pendingBuffer = '';
+                            break;
+                        }
+
+                        // Standard markdown code fence (```sql, ```php, etc.): flush opening line as prose
+                        $emitProse(substr($pendingBuffer, 0, $nlPos + 1));
+                        $pendingBuffer = substr($pendingBuffer, $nlPos + 1);
+                    }
+                };
+
+                $streamResult = $this->lm->streamChat(
+                    $messages,
+                    $targetModel,
+                    ['thinking_mode' => $thinkingMode],
+                    [
+                        'onThinkingDelta' => function (string $delta, int $elapsedMs) use ($canViewThinking, &$thinkingDeltaEmitted, &$lastRestrictedStageAt): void {
+                            if ($canViewThinking) {
+                                $thinkingDeltaEmitted = true;
+                                $this->emitSse('thinking_delta', [
+                                    'delta' => $delta,
+                                    'elapsed_ms' => $elapsedMs,
+                                ]);
+                                return;
+                            }
+
+                            // Restricted role: emit throttled thinking stage ONLY, NEVER reasoning text
+                            $now = microtime(true);
+                            if (($now - $lastRestrictedStageAt) >= 0.35) {
+                                $lastRestrictedStageAt = $now;
+                                $this->emitSse('stage', [
+                                    'stage' => 'thinking',
+                                    'elapsed_ms' => $elapsedMs,
+                                ]);
+                            }
+                        },
+                        'onThinkingDone' => function (int $elapsedMs, bool $hasReasoning) use (&$thinkingDoneEmitted, $canViewThinking): void {
+                            if ($thinkingDoneEmitted) {
+                                return;
+                            }
+                            $thinkingDoneEmitted = true;
+                            $this->emitSse('thinking_done', [
+                                'elapsed_ms' => $elapsedMs,
+                                'has_reasoning' => $canViewThinking ? $hasReasoning : false,
+                            ]);
+                        },
+                        'onAnswerDelta' => function (string $delta) use (
+                            &$rawStreamedAnswer,
+                            &$pendingBuffer,
+                            &$inSpecialFence,
+                            &$specialFenceBody,
+                            $flushPendingProse
+                        ): void {
+                            $rawStreamedAnswer .= $delta;
+                            if ($inSpecialFence) {
+                                $specialFenceBody .= $delta;
+                            } else {
+                                $pendingBuffer .= $delta;
+                            }
+                            $flushPendingProse(false);
+                        },
+                    ]
+                );
+
+                // Flush any remaining buffers after stream EOF
+                $flushPendingProse(true);
+
+                $finalRawAnswer = trim((string) ($streamResult['content'] ?? $rawStreamedAnswer));
+                $extractedFallback = $this->uiBlueprint->extractAllFences($finalRawAnswer, $user);
+
+                if (empty($uiComponents) && !empty($extractedFallback['ui_components'])) {
+                    $uiComponents = $extractedFallback['ui_components'];
+                    $this->emitSse('ui', ['ui_components' => $uiComponents]);
+                }
+
+                if ($actionPayload === null && is_array($extractedFallback['action_payload'])) {
+                    $actionPayload = $this->processCrudSpec($user, $extractedFallback['action_payload'], $excelData, $autoExecute);
+                    $this->emitSse('action', ['action' => $actionPayload, 'action_payload' => $actionPayload]);
+                }
+
+                if ($triggerPayload === null && is_array($extractedFallback['trigger_payload'])) {
+                    $triggerRes = $this->processTriggerSpec($user, $extractedFallback['trigger_payload'], $prompt);
+                    if ($triggerRes['created'] !== null) {
+                        $triggerPayload = $triggerRes['created'];
+                        $this->emitSse('trigger', ['trigger' => $triggerPayload, 'trigger_payload' => $triggerPayload]);
+                    } elseif ($triggerRes['banner'] !== null) {
+                        $uiComponents[] = $triggerRes['banner'];
+                        $this->emitSse('ui', ['ui_components' => [$triggerRes['banner']]]);
+                    }
+                }
+
+                // Fallback structured extraction / synthesis if model skipped fences
+                $this->runPostProcessingFallbacks(
+                    $user,
+                    $prompt,
+                    $targetModel,
+                    $intentInfo,
+                    $context,
+                    $excelData,
+                    $autoExecute,
+                    $uiComponents,
+                    $actionPayload,
+                    $triggerPayload,
+                    function (array $newUi) use (&$uiComponents): void {
+                        array_push($uiComponents, ...$newUi);
+                        $this->emitSse('ui', ['ui_components' => $newUi]);
+                    },
+                    function (array $newAction) use (&$actionPayload): void {
+                        $actionPayload = $newAction;
+                        $this->emitSse('action', ['action' => $newAction, 'action_payload' => $newAction]);
+                    },
+                    function (array $newTrigger) use (&$triggerPayload): void {
+                        $triggerPayload = $newTrigger;
+                        $this->emitSse('trigger', ['trigger' => $newTrigger, 'trigger_payload' => $newTrigger]);
+                    },
+                    $contextLength
+                );
+
+                $sanitizedVisible = $this->uiBlueprint->stripResidualFences($visibleAnswer);
+                $cleanAnswer = trim($extractedFallback['clean_text'] !== '' ? $extractedFallback['clean_text'] : $sanitizedVisible);
+                $cleanAnswer = $this->uiBlueprint->stripResidualFences($cleanAnswer);
+                if ($cleanAnswer === '') {
+                    $cleanAnswer = $this->buildEmptyAnswerFallback($actionPayload, $triggerPayload, $uiComponents);
+                }
+
+                if (!$thinkingDeltaEmitted && $canViewThinking && !empty($streamResult['reasoning'])) {
+                    $thinkingDeltaEmitted = true;
+                    $this->emitSse('thinking_delta', [
+                        'delta' => (string) $streamResult['reasoning'],
+                        'elapsed_ms' => (int) ($streamResult['thinking_ms'] ?? 0),
+                    ]);
+                }
+
+                if (!$thinkingDoneEmitted) {
+                    $thinkingDoneEmitted = true;
+                    $this->emitSse('thinking_done', [
+                        'elapsed_ms' => (int) ($streamResult['thinking_ms'] ?? 0),
+                        'has_reasoning' => $canViewThinking && (!empty($streamResult['reasoning']) || $thinkingDeltaEmitted),
+                    ]);
+                }
+
+                if ($visibleAnswer === '' && $cleanAnswer !== '') {
+                    $this->emitSse('answer_delta', ['delta' => $cleanAnswer]);
+                }
+
+                // Step 5: Persist assistant message (ONLY when !$incognito) and emit done
+                $persisted = $this->finalizeTurnPersistence(
+                    $user,
+                    $conversation,
+                    $incognito,
+                    $targetModel,
+                    $thinkingMode,
+                    $cleanAnswer,
+                    $streamResult['reasoning'] ?? null,
+                    $streamResult['thinking_ms'] ?? null,
+                    $context['sql_queries'],
+                    $uiComponents,
+                    $actionPayload,
+                    $triggerPayload
+                );
+
+                $this->emitSse('done', [
+                    'ok' => true,
+                    'incognito' => $incognito,
+                    'conversation_id' => $conversation?->id,
+                    'conversation' => $persisted['conversation'],
+                    'user_message_id' => $userMessage?->id,
+                    'assistant_message_id' => $persisted['assistant_message_id'],
+                    'message' => $persisted['message'],
+                    'model' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'usage' => $streamResult['usage'] ?? [],
+                ]);
+            } catch (Throwable $e) {
+                Log::error('[AiAssistantController] Stream pipeline error: ' . $e->getMessage(), [
+                    'user_id' => $user->id,
+                    'model' => $targetModel,
+                ]);
+                $this->emitSse('error', [
+                    'ok' => false,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=UTF-8',
+            'Cache-Control' => 'no-cache, no-transform',
+            'X-Accel-Buffering' => 'no',
+            'Connection' => 'keep-alive',
+        ]);
+    }
+
+    /**
+     * Synchronous non-streaming AI chat endpoint returning complete structured JSON.
+     */
+    public function chat(Request $request): JsonResponse
+    {
+        $prepared = $this->prepareChatContext($request);
+        if ($prepared instanceof JsonResponse) {
+            return $prepared;
+        }
+
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = $prepared['prompt'];
+        $incognito = $prepared['incognito'];
+        $targetModel = $prepared['model'];
+        $thinkingMode = $prepared['thinking_mode'];
+        $autoExecute = $prepared['auto_execute'];
+        $excelData = $prepared['excel_data'];
+        $excelMeta = $prepared['excel_meta'];
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'];
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'];
+
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+
+        try {
+            $this->ensureModelLoadedIfNeeded($targetModel);
+            $contextLength = $this->resolveModelContextLength($targetModel);
+
+            $intentInfo = $this->classifyIntent($prompt, !empty($excelData));
+            $userMessage = null;
+
+            if (!$incognito) {
+                if ($conversation === null) {
+                    $conversation = AiConversation::create([
+                        'user_id' => $user->id,
+                        'title' => $this->deriveConversationTitle($prompt, $excelMeta),
+                        'model_id' => $targetModel,
+                        'thinking_mode' => $thinkingMode,
+                        'last_message_at' => now(),
+                    ]);
+                }
+
+                $userMessage = AiMessage::create([
+                    'conversation_id' => $conversation->id,
+                    'user_id' => $user->id,
+                    'reply_to_id' => $replyTo?->id,
+                    'role' => 'user',
+                    'content' => $prompt,
+                    'model_id' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+                ]);
+            }
+
+            $context = $this->gatherAnalyticalContext(
+                $user,
+                $prompt,
+                $targetModel,
+                $intentInfo,
+                $excelData,
+                $canViewSql,
+                $contextLength
+            );
+
+            $messages = $this->buildLlmMessages(
+                $user,
+                $prompt,
+                $conversation,
+                $userMessage,
+                $replyTo,
+                $intentInfo,
+                $context,
+                $contextLength
+            );
+
+            $chatResult = $this->lm->chat($messages, $targetModel, ['thinking_mode' => $thinkingMode]);
+
+            $extracted = $this->uiBlueprint->extractAllFences((string) ($chatResult['content'] ?? ''), $user);
+            $uiComponents = $extracted['ui_components'];
+            $actionPayload = is_array($extracted['action_payload'])
+                ? $this->processCrudSpec($user, $extracted['action_payload'], $excelData, $autoExecute)
+                : null;
+            $triggerPayload = null;
+
+            if (is_array($extracted['trigger_payload'])) {
+                $triggerRes = $this->processTriggerSpec($user, $extracted['trigger_payload'], $prompt);
+                if ($triggerRes['created'] !== null) {
+                    $triggerPayload = $triggerRes['created'];
+                } elseif ($triggerRes['banner'] !== null) {
+                    $uiComponents[] = $triggerRes['banner'];
+                }
+            }
+
+            $this->runPostProcessingFallbacks(
+                $user,
+                $prompt,
+                $targetModel,
+                $intentInfo,
+                $context,
+                $excelData,
+                $autoExecute,
+                $uiComponents,
+                $actionPayload,
+                $triggerPayload,
+                function (array $newUi) use (&$uiComponents): void {
+                    array_push($uiComponents, ...$newUi);
+                },
+                function (array $newAction) use (&$actionPayload): void {
+                    $actionPayload = $newAction;
+                },
+                function (array $newTrigger) use (&$triggerPayload): void {
+                    $triggerPayload = $newTrigger;
+                },
+                $contextLength
+            );
+
+            $cleanAnswer = $this->uiBlueprint->stripResidualFences(trim($extracted['clean_text']));
+            if ($cleanAnswer === '') {
+                $cleanAnswer = $this->buildEmptyAnswerFallback($actionPayload, $triggerPayload, $uiComponents);
+            }
+
+            $persisted = $this->finalizeTurnPersistence(
+                $user,
+                $conversation,
+                $incognito,
+                $targetModel,
+                $thinkingMode,
+                $cleanAnswer,
+                $chatResult['reasoning'] ?? null,
+                $chatResult['thinking_ms'] ?? null,
+                $context['sql_queries'],
+                $uiComponents,
+                $actionPayload,
+                $triggerPayload
+            );
+
+            $formattedMsg = $persisted['message'];
+
+            return response()->json([
+                'ok' => true,
+                'incognito' => $incognito,
+                'conversation_id' => $conversation?->id,
+                'conversation' => $persisted['conversation'],
+                'user_message_id' => $userMessage?->id,
+                'assistant_message_id' => $persisted['assistant_message_id'],
+                'message' => $formattedMsg,
+                'answer' => $formattedMsg['content'],
+                'reasoning' => $canViewThinking ? $formattedMsg['reasoning'] : null,
+                'thinking_ms' => $formattedMsg['thinking_ms'],
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'sql_queries' => $canViewSql ? $formattedMsg['sql_queries'] : [],
+                'ui_components' => $formattedMsg['ui_components'],
+                'action_payload' => $formattedMsg['action_payload'],
+                'trigger_payload' => $formattedMsg['trigger_payload'],
+                'usage' => $chatResult['usage'] ?? [],
+            ]);
+        } catch (Throwable $e) {
+            Log::error('[AiAssistantController] Chat failed: ' . $e->getMessage(), [
+                'user_id' => $user->id,
+                'model' => $targetModel,
+            ]);
+
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 502);
+        }
+    }
+
+    /**
+     * Confirm and execute a validated unlimited CRUD operation inside DB::transaction + WebSocket sync + Summary Snackbar.
+     */
+    public function executeAction(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $spec = $request->input('action') ?? $request->input('spec');
+        if (!is_array($spec)) {
+            $spec = $request->only([
+                'operation', 'action', 'table', 'where', 'set', 'data', 'record',
+                'records', 'repeat_count', 'from_excel', 'excel_rows', 'column_mapping',
+                'defaults', 'ids', 'allow_all', 'force', 'summary',
+            ]);
+        }
+
+        if (empty($spec['table']) || (empty($spec['operation']) && empty($spec['action']))) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Action specification requires both operation and target table.',
+            ], 422);
+        }
+
+        $excelData = is_array($request->input('excel_data')) ? $request->input('excel_data') : [];
+        $result = $this->crudExecutor->executeAction($user, $spec, $excelData);
+
+        $httpStatus = (int) ($result['status'] ?? (!empty($result['ok']) ? 200 : 422));
+        $uiStatus = !empty($result['permission_denied'])
+            ? 'unauthorized'
+            : (!empty($result['ok']) ? 'executed' : 'failed');
+
+        $messageId = $request->input('message_id');
+        if ($messageId !== null && is_numeric($messageId)) {
+            $msg = AiMessage::forUser($user)->find((int) $messageId);
+            if ($msg) {
+                $prev = is_array($msg->action_payload) ? $msg->action_payload : [];
+                $msg->action_payload = array_merge($prev, $result, [
+                    'status' => $uiStatus,
+                    'executed' => (bool) ($result['executed'] ?? false),
+                    'error_message' => empty($result['ok']) ? ($result['message'] ?? null) : null,
+                ]);
+                $msg->save();
+            }
+        }
+
+        $responsePayload = array_merge($result, [
+            'http_status' => $httpStatus,
+            'status' => $uiStatus,
+            'model_name' => $result['model'] ?? null,
+        ]);
+
+        return response()->json($responsePayload, $httpStatus);
+    }
+
+    /**
+     * List all conversations owned by the authenticated user.
+     */
+    public function conversations(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $conversations = AiConversation::query()
+            ->forUser($user)
+            ->withCount('messages')
+            ->with('latestMessage')
+            ->orderByDesc('last_message_at')
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get()
+            ->map(fn (AiConversation $c) => $this->formatConversationPayload($c))
+            ->values();
+
+        return response()->json([
+            'ok' => true,
+            'conversations' => $conversations,
+        ]);
+    }
+
+    /**
+     * Create an explicit new AI conversation thread.
+     */
+    public function createConversation(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'title' => 'nullable|string|max:255',
+            'model_id' => 'nullable|string|max:200',
+            'thinking_mode' => 'nullable|string|max:20',
+        ]);
+
+        $requestedModel = trim((string) ($validated['model_id'] ?? ''));
+        if ($requestedModel !== '') {
+            if ($this->lm->isEmbeddingModel($requestedModel)) {
+                return response()->json(['ok' => false, 'message' => 'Embedding models cannot be assigned to conversations.'], 422);
+            }
+            $resolved = $this->lm->resolveModelIdAlias($requestedModel);
+            if (!$user->isModelAllowed($resolved) && !$user->isModelAllowed($requestedModel)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Selected AI model is not permitted for your role.',
+                    'required_permission' => 'ai.select_model',
+                ], 403);
+            }
+            $modelId = $resolved;
+        } else {
+            $modelId = $this->lm->resolveModelIdAlias($user->getDefaultAIModel());
+        }
+
+        $conversation = AiConversation::create([
+            'user_id' => $user->id,
+            'title' => trim((string) ($validated['title'] ?? '')) ?: 'New Conversation',
+            'model_id' => $modelId,
+            'thinking_mode' => $this->lm->normalizeThinkingMode($validated['thinking_mode'] ?? 'medium'),
+            'last_message_at' => now(),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'conversation' => $this->formatConversationPayload($conversation),
+        ], 201);
+    }
+
+    /**
+     * Soft-delete a single conversation and its messages.
+     */
+    public function deleteConversation(Request $request, int $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $conversation = AiConversation::forUser($user)->find($id);
+        if (!$conversation) {
+            return response()->json(['ok' => false, 'message' => 'Conversation not found.'], 404);
+        }
+
+        DB::transaction(function () use ($conversation): void {
+            $conversation->messages()->delete();
+            $conversation->delete();
+        });
+
+        return response()->json([
+            'ok' => true,
+            'deleted' => true,
+            'id' => $id,
+            'snackbar' => [
+                'show' => true,
+                'title' => 'Conversation Deleted',
+                'conversation_id' => $id,
+                'actor_name' => $user->name,
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Soft-delete all conversations and messages owned by the authenticated user.
+     */
+    public function clearConversations(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $deletedConvs = 0;
+        $deletedMsgs = 0;
+
+        DB::transaction(function () use ($user, &$deletedConvs, &$deletedMsgs): void {
+            $convIds = AiConversation::forUser($user)->pluck('id')->all();
+            if (!empty($convIds)) {
+                $deletedMsgs = AiMessage::whereIn('conversation_id', $convIds)->delete();
+                $deletedConvs = AiConversation::forUser($user)->delete();
+            }
+        });
+
+        return response()->json([
+            'ok' => true,
+            'deleted_count' => $deletedConvs,
+            'deleted_messages_count' => $deletedMsgs,
+            'snackbar' => [
+                'show' => true,
+                'title' => 'All Conversations Cleared',
+                'deleted_count' => $deletedConvs,
+                'actor_name' => $user->name,
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Retrieve full message history of a conversation with timestamps, reply quotes, feedback & rich metadata.
+     */
+    public function conversationMessages(Request $request, int $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $conversation = AiConversation::forUser($user)->find($id);
+        if (!$conversation) {
+            return response()->json(['ok' => false, 'message' => 'Conversation not found.'], 404);
+        }
+
+        $messages = $conversation->messages()
+            ->with(['replyTo:id,role,content,created_at'])
+            ->orderBy('id')
+            ->get()
+            ->map(fn (AiMessage $m) => $this->formatMessagePayload($m, $user))
+            ->values();
+
+        return response()->json([
+            'ok' => true,
+            'conversation' => $this->formatConversationPayload($conversation),
+            'messages' => $messages,
+        ]);
+    }
+
+    /**
+     * Save or clear user feedback (`like`, `dislike`, or `null`) on an AI message.
+     */
+    public function messageFeedback(Request $request, int $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'feedback' => 'nullable|in:like,dislike',
+        ]);
+
+        $message = AiMessage::forUser($user)->find($id);
+        if (!$message) {
+            return response()->json(['ok' => false, 'message' => 'Message not found.'], 404);
+        }
+
+        $message->feedback = $validated['feedback'] ?? null;
+        $message->save();
+
+        return response()->json([
+            'ok' => true,
+            'feedback' => $message->feedback,
+            'message' => $this->formatMessagePayload($message->load('replyTo:id,role,content,created_at'), $user),
+        ]);
+    }
+
+    /**
+     * Delete a single AI conversation message with Rule 5 Summary Snackbar metadata.
+     */
+    public function deleteMessage(Request $request, int $id): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $message = AiMessage::forUser($user)->find($id);
+        if (!$message) {
+            return response()->json(['ok' => false, 'message' => 'Message not found.'], 404);
+        }
+
+        $conversationId = (int) $message->conversation_id;
+
+        DB::transaction(function () use ($message, $conversationId): void {
+            $message->delete();
+            $this->refreshConversationLastMessageAt($conversationId);
+        });
+
+        return response()->json([
+            'ok' => true,
+            'deleted' => true,
+            'deleted_count' => 1,
+            'id' => $id,
+            'conversation_id' => $conversationId,
+            'snackbar' => [
+                'show' => true,
+                'title' => 'Message Deleted',
+                'deleted_count' => 1,
+                'conversation_id' => $conversationId,
+                'actor_name' => $user->name,
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Multi-select bulk delete messages belonging to the authenticated user (Rule 5 Summary Snackbar).
+     */
+    public function bulkDeleteMessages(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|min:1',
+            'conversation_id' => 'nullable|integer|min:1',
+        ]);
+
+        $requestedIds = array_values(array_unique(array_map('intval', $validated['ids'])));
+        $requestedConvId = isset($validated['conversation_id']) ? (int) $validated['conversation_id'] : null;
+
+        $query = AiMessage::forUser($user)->whereIn('id', $requestedIds);
+        if ($requestedConvId !== null) {
+            $query->where('conversation_id', $requestedConvId);
+        }
+
+        $matching = $query->get(['id', 'conversation_id']);
+        $matchingIds = $matching->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $convIds = $matching->pluck('conversation_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+        $resolvedConvId = $requestedConvId ?? ($convIds[0] ?? null);
+
+        $deletedCount = 0;
+        if (!empty($matchingIds)) {
+            DB::transaction(function () use ($user, $matchingIds, $convIds, &$deletedCount): void {
+                $deletedCount = (int) AiMessage::forUser($user)->whereIn('id', $matchingIds)->delete();
+                foreach ($convIds as $cid) {
+                    $this->refreshConversationLastMessageAt($cid);
+                }
+            });
+        }
+
+        return response()->json([
+            'ok' => true,
+            'deleted_count' => $deletedCount,
+            'deleted_ids' => $matchingIds,
+            'conversation_id' => $resolvedConvId,
+            'message' => "{$deletedCount} message(s) deleted.",
+            'snackbar' => [
+                'show' => true,
+                'title' => 'Messages Deleted',
+                'subtitle' => "{$deletedCount} message(s) removed from conversation.",
+                'deleted_count' => $deletedCount,
+                'conversation_id' => $resolvedConvId,
+                'actor_name' => $user->name,
+                'color' => '#42A5F5',
+                'icon' => 'mdi-delete-sweep-outline',
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Validate request inputs, conversation ownership, reply target, and authorized model selection.
+     *
+     * @return array<string, mixed>|JsonResponse
+     */
+    private function prepareChatContext(Request $request): array|JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'message' => 'nullable|string|max:20000',
+            'conversation_id' => 'nullable|integer|min:1',
+            'model' => 'nullable|string|max:200',
+            'thinking_mode' => 'nullable|string|max:20',
+            'incognito' => 'nullable|boolean',
+            'reply_to_id' => 'nullable|integer|min:1',
+            'auto_execute' => 'nullable|boolean',
+            'lang' => 'nullable|string|max:16',
+            'excel_data' => 'nullable|array',
+            'excel_meta' => 'nullable|array',
+        ]);
+
+        $prompt = trim((string) ($validated['message'] ?? ''));
+        $excelData = is_array($validated['excel_data'] ?? null) ? $validated['excel_data'] : [];
+        $excelMeta = is_array($validated['excel_meta'] ?? null) ? $validated['excel_meta'] : [];
+
+        if ($prompt === '' && empty($excelData)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Please enter a message or attach a spreadsheet.',
+            ], 422);
+        }
+
+        if ($prompt === '') {
+            $prompt = 'Analyze the uploaded Excel workbook and provide KPI summary cards, insights, and charts.';
+        }
+
+        $incognito = (bool) ($validated['incognito'] ?? false);
+        $autoExecute = (bool) ($validated['auto_execute'] ?? false);
+
+        // Model permission & embedding check
+        $requestedModel = trim((string) ($validated['model'] ?? ''));
+        if ($requestedModel !== '') {
+            if ($this->lm->isEmbeddingModel($requestedModel)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Embedding models cannot be used for AI chat.',
+                ], 422);
+            }
+
+            $resolvedModel = $this->lm->resolveModelIdAlias($requestedModel);
+            if ($this->lm->isEmbeddingModel($resolvedModel)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Embedding models cannot be used for AI chat.',
+                ], 422);
+            }
+
+            if (!$user->isModelAllowed($resolvedModel) && !$user->isModelAllowed($requestedModel)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'You do not have permission to use the selected AI model.',
+                    'required_permission' => 'ai.select_model',
+                ], 403);
+            }
+        } else {
+            $resolvedModel = $this->lm->resolveModelIdAlias($user->getDefaultAIModel());
+        }
+
+        $conversation = null;
+        if (!$incognito && !empty($validated['conversation_id'])) {
+            $conversation = AiConversation::forUser($user)->find((int) $validated['conversation_id']);
+            if (!$conversation) {
+                return response()->json(['ok' => false, 'message' => 'Conversation not found.'], 404);
+            }
+        }
+
+        $replyTo = null;
+        if (!empty($validated['reply_to_id'])) {
+            $replyTo = AiMessage::forUser($user)->find((int) $validated['reply_to_id']);
+        }
+
+        $thinkingMode = $this->lm->normalizeThinkingMode(
+            $validated['thinking_mode'] ?? ($conversation?->thinking_mode ?? 'medium')
+        );
+
+        return [
+            'user' => $user,
+            'prompt' => $prompt,
+            'incognito' => $incognito,
+            'auto_execute' => $autoExecute,
+            'model' => $resolvedModel,
+            'thinking_mode' => $thinkingMode,
+            'conversation' => $conversation,
+            'reply_to' => $replyTo,
+            'excel_data' => $excelData,
+            'excel_meta' => $excelMeta,
+        ];
+    }
+
+    /**
+     * Check whether the target LLM is already loaded in LM Studio and auto-load it on demand.
+     */
+    private function ensureModelLoadedIfNeeded(string $targetModel, ?callable $onStage = null): void
+    {
+        try {
+            $models = $this->lm->listLlmModels(false);
+        } catch (Throwable) {
+            return;
+        }
+
+        if (empty($models)) {
+            return;
+        }
+
+        $needle = strtolower($targetModel);
+        $needleSlug = str_contains($needle, '/') ? substr($needle, strrpos($needle, '/') + 1) : $needle;
+
+        $matched = null;
+        foreach ($models as $m) {
+            $id = strtolower((string) ($m['id'] ?? ''));
+            $slug = strtolower((string) ($m['slug'] ?? ''));
+            $inst = strtolower((string) ($m['instance_id'] ?? ''));
+            if ($id === $needle || $slug === $needleSlug || ($inst !== '' && $inst === $needle)) {
+                $matched = $m;
+                break;
+            }
+        }
+
+        if ($matched === null || !empty($matched['is_loaded'])) {
+            return;
+        }
+
+        $label = (string) ($matched['display_name'] ?? $matched['name'] ?? $targetModel);
+        if ($onStage !== null) {
+            $onStage([
+                'stage' => 'loading_model',
+                'model' => $targetModel,
+                'model_label' => $label,
+                'label' => "Loading {$label}...",
+            ]);
+        }
+
+        try {
+            $this->lm->loadModel($targetModel);
+        } catch (Throwable $e) {
+            Log::warning("[AiAssistantController] Auto-load failed for {$targetModel}: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Deterministic multilingual intent router & priority-table extractor.
+     *
+     * @return array{
+     *   intent: string,
+     *   needs_sql: bool,
+     *   wants_ui: bool,
+     *   wants_crud: bool,
+     *   wants_trigger: bool,
+     *   priority_tables: array<int, string>
+     * }
+     */
+    private function classifyIntent(string $prompt, bool $hasExcel): array
+    {
+        $lower = mb_strtolower($prompt, 'UTF-8');
+
+        $priorityTables = $this->detectPriorityTables($lower);
+
+        $wantsUi = (bool) preg_match(
+            '/\b(chart|charts|graph|graphique|diagram|histogram|plot|pie|donut|doughnut|bar|line|area|radar|heatmap|scatter|table|tableau|tabla|dashboard|kpi|metrics|indicateurs|compar|reconcil|button|buttons|bouton|boutons|bot[oó]n|navigate|open|go to|camembert|gr[aá]fico)\b/iu',
+            $lower
+        );
+
+        $isTriggerListQuery = (bool) preg_match('/\b(list|show|get|view|display|afficher|lister|voir|mostrar)\s+(?:all\s+|my\s+)?triggers?\b/iu', $lower);
+        $wantsTrigger = !$isTriggerListQuery && (bool) preg_match(
+            '/\b(create|add|set|setup|make|watch|monitor|alert|notify|trigger|watcher|déclencheur|alerte|surveill|préviens|notifie|avísame|alerta|umbral|seuil|threshold|reaches|exceeds)\b/iu',
+            $lower
+        ) && (bool) preg_match(
+            '/\b(trigger|watcher|alert\s+me|notify\s+me|when\s+.*(?:reaches|exceeds|drops|below|above|>=|<=|>|<)|if\s+daily|if\s+monthly|surveill|alerte|préviens|avísame|umbral|seuil|threshold)\b/iu',
+            $lower
+        );
+
+        $isReadQuestion = (bool) preg_match(
+            '/^(?:what|how\s+many|how\s+much|which|who|when|where|show|list|get|display|find|calculate|compute|summarize|analyse|analyze|explain|combien|quel|quelle|quels|quelles|afficher|montre|liste|calcule|explique|cu[aá]ntos|cu[aá]l|mostrar|lista|calcula)\b/iu',
+            ltrim($lower)
+        );
+        $mentionsButton = (bool) preg_match('/\b(button|buttons|bouton|boutons|bot[oó]n|link|route)\b/iu', $lower);
+
+        $hasCrudVerb = (bool) preg_match(
+            '/\b(insert|create|add|new|update|modify|edit|change|set|delete|remove|destroy|purge|bulk[-_\s]?delete|bulk[-_\s]?insert|bulk[-_\s]?update|import\s+(?:into|to)\s+(?:db|database|table|charges|productions|shippings)|ins[eé]rer|cr[eé]er|ajouter|modifier|mettre\s+[aà]\s+jour|supprimer|effacer|importer|insertar|crear|agregar|actualizar|eliminar|borrar|importar)\b/iu',
+            $lower
+        );
+        $hasCrudTarget = (bool) preg_match(
+            '/\b(charge|charges|production|productions|shipping|shippings|supplier|suppliers|client|clients|warehouse|warehouses|inventory|inventories|transfer|transfers|workforce|fortnight|static\s+charge|fish\s+type|row|rows|record|records|entry|entries|ligne|lignes|enregistrement|registro|registros|from\s+this\s+month|of\s+this\s+month|for\s+this\s+month)\b/iu',
+            $lower
+        );
+
+        $wantsCrud = !$wantsTrigger && !$mentionsButton && $hasCrudVerb && $hasCrudTarget
+            && (!$isReadQuestion || (bool) preg_match('/\b(delete|remove|destroy|purge|insert|update|import\s+into|supprimer|modifier|ins[eé]rer|eliminar)\b/iu', $lower));
+
+        if ($wantsTrigger) {
+            return [
+                'intent' => 'create_trigger',
+                'needs_sql' => false,
+                'wants_ui' => false,
+                'wants_crud' => false,
+                'wants_trigger' => true,
+                'priority_tables' => $priorityTables,
+            ];
+        }
+
+        if ($wantsCrud) {
+            return [
+                'intent' => 'crud_mutation',
+                'needs_sql' => false,
+                'wants_ui' => false,
+                'wants_crud' => true,
+                'wants_trigger' => false,
+                'priority_tables' => $priorityTables,
+            ];
+        }
+
+        if ($hasExcel) {
+            $mentionsDb = (bool) preg_match(
+                '/\b(db|database|erp|reconcil|match|compar|existing|base de donn[eé]es|rapprochement|base de datos)\b/iu',
+                $lower
+            ) || !empty($priorityTables);
+
+            return [
+                'intent' => 'excel_analysis',
+                'needs_sql' => $mentionsDb,
+                'wants_ui' => true,
+                'wants_crud' => false,
+                'wants_trigger' => false,
+                'priority_tables' => $priorityTables,
+            ];
+        }
+
+        $isAnalytics = (bool) preg_match(
+            '/\b(how\s+many|how\s+much|total|sum|count|avg|average|min|max|top\s+\d+|list|show|report|chart|graph|diagram|pie|donut|bar|line|area|dashboard|kpi|compare|vs\.?|versus|trend|breakdown|balance|stock|revenue|expense|tva|weight|kg|mad|dh|this\s+year|this\s+month|today|yesterday|combien|somme|moyenne|classement|graphique|tableau|rapport|cu[aá]ntos|suma|promedio|gr[aá]fico|tabla)\b/iu',
+            $lower
+        ) || !empty($priorityTables);
+
+        $isNavOnly = (bool) preg_match(
+            '/\b(where\s+is|how\s+(?:do\s+i\s+)?(?:get|go|navigate)|open\s+the|button|buttons|navigation|route|page|o[uù]\s+trouver|aller\s+[aà]|ouvrir\s+la\s+page|d[oó]nde\s+est[aá]|ir\s+a)\b/iu',
+            $lower
+        ) && !preg_match('/\b(total|sum|how\s+many|count|average|chart|graph|revenue|weight|stock|balance|invoice|tva|report)\b/iu', $lower);
+
+        if ($isNavOnly) {
+            return [
+                'intent' => 'navigation_help',
+                'needs_sql' => false,
+                'wants_ui' => true,
+                'wants_crud' => false,
+                'wants_trigger' => false,
+                'priority_tables' => $priorityTables,
+            ];
+        }
+
+        if ($isAnalytics) {
+            return [
+                'intent' => 'analytics_db',
+                'needs_sql' => true,
+                'wants_ui' => $wantsUi || (bool) preg_match('/\b(top\s+\d+|breakdown|monthly|yearly|by\s+\w+|compare|distribution|ranking|list|report)\b/iu', $lower),
+                'wants_crud' => false,
+                'wants_trigger' => false,
+                'priority_tables' => $priorityTables,
+            ];
+        }
+
+        return [
+            'intent' => 'general_chat',
+            'needs_sql' => false,
+            'wants_ui' => $wantsUi,
+            'wants_crud' => false,
+            'wants_trigger' => false,
+            'priority_tables' => $priorityTables,
+        ];
+    }
+
+    /**
+     * Infer priority ERP tables from prompt keywords so schema prompt prioritizes relevant tables.
+     *
+     * @return array<int, string>
+     */
+    private function detectPriorityTables(string $lowerPrompt): array
+    {
+        $map = [
+            '/(?:charge|achat|purchase|reception|frais|depense)/iu' => ['charges', 'detail_charges', 'suppliers', 'charge_categories'],
+            '/(?:production|freez|congel|traitement|transform|quality|qualit)/iu' => ['productions', 'detail_productions', 'quality_controls', 'fish_types'],
+            '/(?:shipping|vente|sale|export|livraison|expedition)/iu' => ['shippings', 'detail_shippings', 'clients', 'shipping_categories'],
+            '/(?:warehouse|entrepot|chambre|stock|fifo|lot|sejour|storage|almacen)/iu' => ['warehouses', 'warehouse_balances', 'warehouse_balance_operations', 'sejour_rates', 'storage_invoices'],
+            '/(?:supplier.*invoice|facture.*fournisseur|payment.*order|ordre.*paiement)/iu' => ['supplier_invoices', 'supplier_payments', 'supplier_payment_orders', 'suppliers'],
+            '/(?:client.*invoice|facture.*client|order.*transfer)/iu' => ['client_invoices', 'client_payments', 'order_transfers', 'clients'],
+            '/(?:invoice|facture|payment|reglement|settlement|rapport.*nouveau)/iu' => ['supplier_invoices', 'client_invoices', 'supplier_payments', 'client_payments', 'rapport_a_nouveaus'],
+            '/(?:workforce|worker|ouvrier|quinzaine|fortnight|absence|corporal|section|team)/iu' => ['workforces', 'fortnight_activities', 'corporals', 'sections', 'teams'],
+            '/(?:inventory|inventaire|reset)/iu' => ['inventories', 'detail_inventories'],
+            '/(?:transfer|transfert)/iu' => ['warehouse_transfers', 'detail_warehouse_transfers'],
+            '/(?:fish|poisson|especes|wap|guano|package|emballage)/iu' => ['fish_types', 'fish_type_waps', 'guano_types', 'package_types'],
+        ];
+
+        $tables = [];
+        foreach ($map as $pattern => $group) {
+            if (preg_match($pattern, $lowerPrompt)) {
+                array_push($tables, ...$group);
+            }
+        }
+
+        return array_values(array_unique($tables));
+    }
+
+    /**
+     * Step 3: Execute live read-only SQL (with 1 auto-repair retry on SQL syntax error) & preprocess Excel context.
+     *
+     * @param array<string, mixed> $intentInfo
+     * @param array<string, mixed> $excelData
+     * @return array{
+     *   sql_queries: array<int, array<string, mixed>>,
+     *   sql_results: array<int, array<string, mixed>>,
+     *   all_rows: array<int, array<string, mixed>>,
+     *   sql_errors: array<int, string>,
+     *   excel_summary: array<string, mixed>
+     * }
+     */
+    private function gatherAnalyticalContext(
+        User $user,
+        string $prompt,
+        string $model,
+        array $intentInfo,
+        array $excelData,
+        bool $canViewSql,
+        ?int $contextLength = null,
+        ?callable $onStage = null,
+        ?callable $onSql = null
+    ): array {
+        $sqlQueries = [];
+        $sqlResults = [];
+        $allRows = [];
+        $sqlErrors = [];
+
+        $excelSummary = !empty($excelData) ? $this->compactExcelForPrompt($excelData, $contextLength) : [];
+        if (!empty($excelSummary) && $onStage !== null) {
+            $onStage([
+                'stage' => 'analyzing_excel',
+                'label' => 'Analyzing Excel workbook...',
+            ]);
+        }
+
+        if (!empty($intentInfo['needs_sql'])) {
+            if ($onStage !== null) {
+                $onStage([
+                    'stage' => 'querying_db',
+                    'label' => 'Querying live ERP database...',
+                ]);
+            }
+
+            try {
+                $priorityTables = $intentInfo['priority_tables'] ?? [];
+                $usedSchemaMaxChars = null;
+                $sqlChat = $this->requestSqlFromLlm(
+                    $user,
+                    $prompt,
+                    $model,
+                    $priorityTables,
+                    $contextLength,
+                    null,
+                    null,
+                    $usedSchemaMaxChars
+                );
+
+                $rawSql = $this->stripSqlCodeFences((string) ($sqlChat['content'] ?? ''));
+
+                if ($rawSql !== '') {
+                    $exec = $this->schemaInspector->executeSafeReadQuery($user, $rawSql);
+
+                    // 1 automatic SQL self-correction retry on SQL syntax / column errors (never retry RBAC blocks)
+                    if (empty($exec['ok']) && empty($exec['permission_denied']) && !empty($exec['error'])) {
+                        $repairChat = $this->requestSqlFromLlm(
+                            $user,
+                            $prompt,
+                            $model,
+                            $priorityTables,
+                            $contextLength,
+                            (string) $exec['error'],
+                            (string) ($exec['sql'] ?? $rawSql),
+                            $usedSchemaMaxChars
+                        );
+
+                        $repairedSql = $this->stripSqlCodeFences((string) ($repairChat['content'] ?? ''));
+                        if ($repairedSql !== '') {
+                            $exec = $this->schemaInspector->executeSafeReadQuery($user, $repairedSql);
+                        }
+                    }
+
+                    if (!empty($exec['ok'])) {
+                        $sqlEntry = [
+                            'sql' => $exec['sql'],
+                            'row_count' => $exec['row_count'],
+                            'duration_ms' => $exec['duration_ms'],
+                            'tables' => $exec['tables_referenced'] ?? [],
+                        ];
+                        $sqlQueries[] = $sqlEntry;
+                        $sqlResults[] = [
+                            'sql' => $exec['sql'],
+                            'columns' => $exec['columns'] ?? [],
+                            'rows' => $exec['rows'] ?? [],
+                            'row_count' => $exec['row_count'] ?? 0,
+                            'truncated' => $exec['truncated'] ?? false,
+                        ];
+                        if (!empty($exec['rows']) && is_array($exec['rows'])) {
+                            $allRows = $exec['rows'];
+                        }
+
+                        if ($canViewSql && $onSql !== null) {
+                            $onSql(array_merge(['query' => $sqlEntry], $sqlEntry));
+                        }
+                    } elseif (!empty($exec['error'])) {
+                        $sqlErrors[] = (string) $exec['error'];
+                    }
+                }
+            } catch (Throwable $e) {
+                $sqlErrors[] = 'SQL generation error: ' . $e->getMessage();
+                Log::warning('[AiAssistantController] SQL generation step failed: ' . $e->getMessage());
+            }
+        }
+
+        return [
+            'sql_queries' => $sqlQueries,
+            'sql_results' => $sqlResults,
+            'all_rows' => $allRows,
+            'sql_errors' => $sqlErrors,
+            'excel_summary' => $excelSummary,
+        ];
+    }
+
+    /**
+     * Request a read-only SQL query from LM Studio, automatically retrying once with a 3,500-char
+     * priority-table schema if the model rejects the prompt for context overflow.
+     *
+     * @param array<int, string> $priorityTables
+     * @return array<string, mixed>
+     */
+    private function requestSqlFromLlm(
+        User $user,
+        string $prompt,
+        string $model,
+        array $priorityTables,
+        ?int $contextLength,
+        ?string $previousError = null,
+        ?string $previousSql = null,
+        ?int &$usedSchemaMaxChars = null
+    ): array {
+        $temperature = $previousError === null ? 0.1 : 0.05;
+
+        try {
+            $sqlPrompts = $this->promptBuilder->buildSqlGenerationPrompt(
+                $user,
+                $prompt,
+                $previousError,
+                $previousSql,
+                $priorityTables,
+                $contextLength,
+                $usedSchemaMaxChars
+            );
+
+            return $this->lm->chat([
+                ['role' => 'system', 'content' => $sqlPrompts['system']],
+                ['role' => 'user', 'content' => $sqlPrompts['user']],
+            ], $model, ['thinking_mode' => 'off', 'temperature' => $temperature, 'max_tokens' => 700]);
+        } catch (Throwable $e) {
+            if ($this->isContextOverflowError($e) && ($usedSchemaMaxChars === null || $usedSchemaMaxChars > 3500)) {
+                $usedSchemaMaxChars = 3500;
+                $compactTables = !empty($priorityTables)
+                    ? $priorityTables
+                    : ['charges', 'productions', 'shippings', 'warehouse_balances', 'supplier_invoices', 'client_invoices'];
+
+                $compactPrompts = $this->promptBuilder->buildSqlGenerationPrompt(
+                    $user,
+                    $prompt,
+                    $previousError,
+                    $previousSql,
+                    $compactTables,
+                    $contextLength ?? 8192,
+                    3500
+                );
+
+                return $this->lm->chat([
+                    ['role' => 'system', 'content' => $compactPrompts['system']],
+                    ['role' => 'user', 'content' => $compactPrompts['user']],
+                ], $model, ['thinking_mode' => 'off', 'temperature' => $temperature, 'max_tokens' => 700]);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Build messages array with live schema/route/SQL/Excel context plus recent conversation turns.
+     *
+     * @param array<string, mixed> $intentInfo
+     * @param array<string, mixed> $context
+     * @return array<int, array{role: string, content: string}>
+     */
+    private function buildLlmMessages(
+        User $user,
+        string $prompt,
+        ?AiConversation $conversation,
+        ?AiMessage $currentUserMsg,
+        ?AiMessage $replyTo,
+        array $intentInfo,
+        array $context,
+        ?int $contextLength = null
+    ): array {
+        $isTightCtx = $contextLength !== null && $contextLength <= 9000;
+
+        $systemPrompt = $this->promptBuilder->buildResponseSynthesisPrompt($user, [
+            'sql_results' => $context['sql_results'],
+            'excel_data' => $context['excel_summary'],
+            'wants_ui' => $intentInfo['wants_ui'],
+            'wants_crud' => $intentInfo['wants_crud'],
+            'wants_trigger' => $intentInfo['wants_trigger'],
+            'context_length' => $contextLength,
+        ]);
+
+        if (!empty($context['sql_errors'])) {
+            $systemPrompt .= "\n\n=== DATABASE ACCESS / SQL NOTICE ===\n"
+                . implode("\n", $context['sql_errors'])
+                . "\nClearly inform the user if access was denied due to role permissions; do not fabricate data.";
+        }
+
+        $messages = [
+            ['role' => 'system', 'content' => $systemPrompt],
+        ];
+
+        $historyLimit = $isTightCtx ? 4 : 8;
+        $historyCharCap = $isTightCtx ? 900 : 2000;
+
+        if ($conversation !== null) {
+            $history = $conversation->messages()
+                ->when($currentUserMsg !== null, fn ($q) => $q->where('id', '<', $currentUserMsg->id))
+                ->orderByDesc('id')
+                ->limit($historyLimit)
+                ->get()
+                ->reverse();
+
+            foreach ($history as $histMsg) {
+                if (!in_array($histMsg->role, ['user', 'assistant'], true)) {
+                    continue;
+                }
+                $content = trim((string) $histMsg->content);
+                if ($content === '') {
+                    continue;
+                }
+                $messages[] = [
+                    'role' => $histMsg->role,
+                    'content' => Str::limit($content, $historyCharCap),
+                ];
+            }
+        }
+
+        $userTurnContent = $prompt;
+        if ($replyTo !== null) {
+            $snippet = Str::limit(trim((string) $replyTo->content), $isTightCtx ? 160 : 240);
+            $userTurnContent = "[Replying to earlier {$replyTo->role} message: \"{$snippet}\"]\n\n{$prompt}";
+        }
+
+        $messages[] = [
+            'role' => 'user',
+            'content' => $userTurnContent,
+        ];
+
+        return $messages;
+    }
+
+    /**
+     * Fallback UI synthesis + CRUD/Trigger extraction when LLM skipped fenced JSON blocks.
+     *
+     * @param array<string, mixed> $intentInfo
+     * @param array<string, mixed> $context
+     * @param array<string, mixed> $excelData
+     * @param array<int, array<string, mixed>> $uiComponents
+     */
+    private function runPostProcessingFallbacks(
+        User $user,
+        string $prompt,
+        string $model,
+        array $intentInfo,
+        array $context,
+        array $excelData,
+        bool $autoExecute,
+        array &$uiComponents,
+        ?array &$actionPayload,
+        ?array &$triggerPayload,
+        callable $onUi,
+        callable $onAction,
+        callable $onTrigger,
+        ?int $contextLength = null
+    ): array {
+        if ($actionPayload === null && !empty($intentInfo['wants_crud'])) {
+            try {
+                $crudPrompts = $this->promptBuilder->buildCrudExtractionPrompt(
+                    $user,
+                    $prompt,
+                    $context['excel_summary'],
+                    $contextLength
+                );
+                $crudJson = $this->lm->chatJson([
+                    ['role' => 'system', 'content' => $crudPrompts['system']],
+                    ['role' => 'user', 'content' => $crudPrompts['user']],
+                ], $model, ['thinking_mode' => 'off', 'temperature' => 0.1]);
+
+                if (!empty($crudJson['ok']) && is_array($crudJson['data'])) {
+                    $processed = $this->processCrudSpec($user, $crudJson['data'], $excelData, $autoExecute);
+                    $onAction($processed);
+                }
+            } catch (Throwable $e) {
+                Log::warning('[AiAssistantController] CRUD fallback extraction failed: ' . $e->getMessage());
+            }
+        }
+
+        if ($triggerPayload === null && !empty($intentInfo['wants_trigger'])) {
+            try {
+                $trigPrompts = $this->promptBuilder->buildTriggerExtractionPrompt($user, $prompt, $contextLength);
+                $trigJson = $this->lm->chatJson([
+                    ['role' => 'system', 'content' => $trigPrompts['system']],
+                    ['role' => 'user', 'content' => $trigPrompts['user']],
+                ], $model, ['thinking_mode' => 'off', 'temperature' => 0.1]);
+
+                if (!empty($trigJson['ok']) && is_array($trigJson['data'])) {
+                    $trigRes = $this->processTriggerSpec($user, $trigJson['data'], $prompt);
+                    if ($trigRes['created'] !== null) {
+                        $onTrigger($trigRes['created']);
+                    } elseif ($trigRes['banner'] !== null) {
+                        $onUi([$trigRes['banner']]);
+                    }
+                }
+            } catch (Throwable $e) {
+                Log::warning('[AiAssistantController] Trigger fallback extraction failed: ' . $e->getMessage());
+            }
+        }
+
+        $shouldSynthesizeUi = empty($uiComponents)
+            && empty($actionPayload)
+            && empty($triggerPayload)
+            && (
+                !empty($context['all_rows'])
+                || !empty($excelData)
+                || !empty($intentInfo['wants_ui'])
+                || in_array($intentInfo['intent'], ['analytics_db', 'excel_analysis', 'navigation_help'], true)
+            );
+
+        if ($shouldSynthesizeUi) {
+            $synthesized = $this->uiBlueprint->synthesizeFromData(
+                $prompt,
+                $context['all_rows'],
+                $excelData,
+                $user
+            );
+            if (!empty($synthesized)) {
+                $onUi($synthesized);
+            }
+        }
+
+        return $uiComponents;
+    }
+
+    /**
+     * Validate a proposed CRUD action via AiCrudExecutorService and immediately apply when auto_execute is true.
+     *
+     * @param array<string, mixed> $spec
+     * @param array<string, mixed> $excelData
+     * @return array<string, mixed>
+     */
+    private function processCrudSpec(User $user, array $spec, array $excelData, bool $autoExecute): array
+    {
+        $preview = $this->crudExecutor->previewAction($user, $spec, $excelData);
+
+        if (empty($preview['ok'])) {
+            return array_merge($preview, [
+                'status' => !empty($preview['permission_denied']) ? 'unauthorized' : 'failed',
+                'executed' => false,
+                'error_message' => $preview['message'] ?? 'Action cannot be executed.',
+                'spec' => $spec,
+                'summary' => $spec['summary'] ?? ($preview['message'] ?? ''),
+            ]);
+        }
+
+        if ($autoExecute) {
+            $exec = $this->crudExecutor->executeAction($user, $spec, $excelData);
+
+            return array_merge($exec, [
+                'status' => !empty($exec['ok']) ? 'executed' : 'failed',
+                'executed' => !empty($exec['executed']),
+                'model_name' => $exec['model'] ?? ($preview['model'] ?? null),
+                'spec' => $spec,
+                'summary' => $spec['summary'] ?? ($exec['message'] ?? ''),
+            ]);
+        }
+
+        return array_merge($preview, [
+            'status' => 'pending',
+            'executed' => false,
+            'model_name' => $preview['model'] ?? null,
+        ]);
+    }
+
+    /**
+     * Create an AI Trigger from extracted ```trigger-json spec or return a clean error alert banner if unauthorized/invalid.
+     *
+     * @param array<string, mixed> $spec
+     * @return array{created: ?array<string, mixed>, banner: ?array<string, mixed>}
+     */
+    private function processTriggerSpec(User $user, array $spec, string $prompt): array
+    {
+        if (empty($spec['natural_prompt'])) {
+            $spec['natural_prompt'] = $prompt;
+        }
+
+        $res = $this->triggerEvaluator->parseAndCreateTrigger($user, $spec, false);
+        if (!empty($res['ok']) && is_array($res['trigger'] ?? null)) {
+            $trigger = $res['trigger'];
+            try {
+                broadcast(new \App\Events\ModelChanged(
+                    'AiTrigger',
+                    'created',
+                    (int) $trigger['id'],
+                    $user->name,
+                    $trigger,
+                    $user->id,
+                    'ai_prompt.view',
+                    ['App.Models.User.' . $user->id]
+                ))->toOthers();
+            } catch (Throwable) {
+                // Non-fatal if reverb/pusher offline
+            }
+
+            return ['created' => $trigger, 'banner' => null];
+        }
+
+        return [
+            'created' => null,
+            'banner' => [
+                'type' => 'alert_banner',
+                'variant' => !empty($res['permission_denied']) ? 'error' : 'warning',
+                'title' => !empty($res['permission_denied']) ? 'Trigger Permission Denied' : 'Trigger Not Created',
+                'message' => (string) ($res['message'] ?? 'Unable to create trigger from specification.'),
+                'icon' => 'mdi-shield-alert-outline',
+            ],
+        ];
+    }
+
+    /**
+     * Persist assistant AiMessage when !$incognito and return formatted payload with strict RBAC redaction.
+     *
+     * @param array<int, array<string, mixed>> $sqlQueries
+     * @param array<int, array<string, mixed>> $uiComponents
+     * @return array{assistant_message_id: ?int, message: array<string, mixed>, conversation: ?array<string, mixed>}
+     */
+    private function finalizeTurnPersistence(
+        User $user,
+        ?AiConversation $conversation,
+        bool $incognito,
+        string $model,
+        string $thinkingMode,
+        string $content,
+        ?string $reasoning,
+        ?int $thinkingMs,
+        array $sqlQueries,
+        array $uiComponents,
+        ?array $actionPayload,
+        ?array $triggerPayload
+    ): array {
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+
+        if (!$incognito && $conversation !== null) {
+            $assistantMessage = AiMessage::create([
+                'conversation_id' => $conversation->id,
+                'user_id' => $user->id,
+                'role' => 'assistant',
+                'content' => $content,
+                'reasoning' => $reasoning !== null && trim($reasoning) !== '' ? $reasoning : null,
+                'thinking_ms' => $thinkingMs,
+                'model_id' => $model,
+                'thinking_mode' => $thinkingMode,
+                'sql_queries' => !empty($sqlQueries) ? $sqlQueries : null,
+                'ui_components' => !empty($uiComponents) ? $uiComponents : null,
+                'action_payload' => $actionPayload,
+                'trigger_payload' => $triggerPayload,
+            ]);
+
+            $conversation->update([
+                'model_id' => $model,
+                'thinking_mode' => $thinkingMode,
+                'last_message_at' => now(),
+            ]);
+
+            $freshConv = $conversation->fresh()->loadCount('messages')->load('latestMessage');
+
+            return [
+                'assistant_message_id' => $assistantMessage->id,
+                'message' => $this->formatMessagePayload($assistantMessage, $user),
+                'conversation' => $this->formatConversationPayload($freshConv),
+            ];
+        }
+
+        return [
+            'assistant_message_id' => null,
+            'conversation' => null,
+            'message' => [
+                'id' => null,
+                'conversation_id' => null,
+                'user_id' => $user->id,
+                'reply_to_id' => null,
+                'reply_to' => null,
+                'role' => 'assistant',
+                'content' => $content,
+                'reasoning' => $canViewThinking ? $reasoning : null,
+                'thinking_ms' => $thinkingMs,
+                'model_id' => $model,
+                'thinking_mode' => $thinkingMode,
+                'feedback' => null,
+                'sql_queries' => $canViewSql ? $sqlQueries : [],
+                'ui_components' => $uiComponents,
+                'action_payload' => $actionPayload,
+                'trigger_payload' => $triggerPayload,
+                'excel_meta' => null,
+                'created_at' => now()->toIso8601String(),
+                'created_at_formatted' => now()->format('Y-m-d H:i:s'),
+                'updated_at' => now()->toIso8601String(),
+            ],
+        ];
+    }
+
+    /**
+     * Format an AiConversation row consistently for sidebar & metadata payloads.
+     *
+     * @return array<string, mixed>
+     */
+    private function formatConversationPayload(AiConversation $conv): array
+    {
+        $latest = $conv->relationLoaded('latestMessage') ? $conv->latestMessage : null;
+
+        return [
+            'id' => $conv->id,
+            'user_id' => $conv->user_id,
+            'title' => $conv->title,
+            'model_id' => $conv->model_id,
+            'thinking_mode' => $conv->thinking_mode,
+            'messages_count' => $conv->messages_count ?? null,
+            'last_message_preview' => $latest ? Str::limit(trim((string) $latest->content), 120) : null,
+            'last_message_at' => $conv->last_message_at?->toIso8601String(),
+            'created_at' => $conv->created_at?->toIso8601String(),
+            'updated_at' => $conv->updated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Format an AiMessage row with timestamps, reply metadata, feedback, UI/Action/Trigger payloads & RBAC redaction.
+     *
+     * @return array<string, mixed>
+     */
+    private function formatMessagePayload(AiMessage $msg, User $user): array
+    {
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+        $replyTo = $msg->relationLoaded('replyTo') ? $msg->replyTo : null;
+
+        return [
+            'id' => $msg->id,
+            'conversation_id' => $msg->conversation_id,
+            'user_id' => $msg->user_id,
+            'reply_to_id' => $msg->reply_to_id,
+            'reply_to' => $replyTo ? [
+                'id' => $replyTo->id,
+                'role' => $replyTo->role,
+                'content' => Str::limit(trim((string) $replyTo->content), 200),
+                'created_at' => $replyTo->created_at?->toIso8601String(),
+            ] : null,
+            'role' => $msg->role,
+            'content' => (string) $msg->content,
+            'reasoning' => $canViewThinking ? $msg->reasoning : null,
+            'thinking_ms' => $msg->thinking_ms,
+            'model_id' => $msg->model_id,
+            'thinking_mode' => $msg->thinking_mode,
+            'feedback' => $msg->feedback,
+            'sql_queries' => $canViewSql ? ($msg->sql_queries ?? []) : [],
+            'ui_components' => $msg->ui_components ?? [],
+            'action_payload' => $msg->action_payload,
+            'trigger_payload' => $msg->trigger_payload,
+            'excel_meta' => $msg->excel_meta,
+            'created_at' => $msg->created_at?->toIso8601String(),
+            'created_at_formatted' => $msg->created_at?->format('Y-m-d H:i:s'),
+            'updated_at' => $msg->updated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Compact uploaded Excel workbook payload for LLM prompt synthesis without dropping sheet statistics.
+     *
+     * @param array<string, mixed> $excelData
+     * @return array<string, mixed>
+     */
+    private function compactExcelForPrompt(array $excelData, ?int $contextLength = null): array
+    {
+        if (empty($excelData['sheets']) || !is_array($excelData['sheets'])) {
+            return $excelData;
+        }
+
+        $isTightCtx = $contextLength !== null && $contextLength <= 9000;
+        $sheetLimit = $isTightCtx ? 3 : 5;
+        $rowLimit = $isTightCtx ? 40 : 120;
+
+        $compactSheets = [];
+        foreach (array_slice($excelData['sheets'], 0, $sheetLimit) as $sheet) {
+            if (!is_array($sheet)) {
+                continue;
+            }
+            $rows = is_array($sheet['rows'] ?? null) ? array_slice($sheet['rows'], 0, $rowLimit) : [];
+            $compactSheets[] = [
+                'name' => $sheet['name'] ?? 'Sheet1',
+                'row_count' => $sheet['row_count'] ?? count($rows),
+                'column_count' => $sheet['column_count'] ?? count($sheet['headers'] ?? []),
+                'headers' => $sheet['headers'] ?? [],
+                'column_stats' => $sheet['column_stats'] ?? [],
+                'rows' => $rows,
+                'truncated' => count($sheet['rows'] ?? []) > count($rows),
+            ];
+        }
+
+        return [
+            'file_name' => $excelData['file_name'] ?? $excelData['fileName'] ?? 'workbook.xlsx',
+            'sheet_count' => $excelData['sheet_count'] ?? count($compactSheets),
+            'active_sheet' => $excelData['active_sheet'] ?? ($compactSheets[0]['name'] ?? null),
+            'total_rows' => $excelData['total_rows'] ?? 0,
+            'sheets' => $compactSheets,
+        ];
+    }
+
+    private function resolveModelContextLength(string $model): ?int
+    {
+        try {
+            return $this->lm->getModelContextLength($model);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function isContextOverflowError(Throwable $e): bool
+    {
+        return (bool) preg_match(
+            '/exceed_context_size_error|context[_\s-]size|context[_\s-]length|maximum context|too many tokens|\b400\b/i',
+            $e->getMessage()
+        );
+    }
+
+    private function deriveConversationTitle(string $prompt, array $excelMeta): string
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $prompt));
+        if ($clean !== '') {
+            return Str::limit($clean, 72);
+        }
+        if (!empty($excelMeta['file_name'])) {
+            return Str::limit('Excel: ' . (string) $excelMeta['file_name'], 72);
+        }
+
+        return 'AI Conversation';
+    }
+
+    private function buildEmptyAnswerFallback(?array $actionPayload, ?array $triggerPayload, array $uiComponents): string
+    {
+        if ($actionPayload !== null) {
+            return (string) ($actionPayload['message'] ?? $actionPayload['summary'] ?? 'Prepared the database action below.');
+        }
+        if ($triggerPayload !== null) {
+            return 'Created real-time watcher: **' . ($triggerPayload['title'] ?? 'AI Trigger') . '**.';
+        }
+        if (!empty($uiComponents)) {
+            return 'Here is the requested visual summary.';
+        }
+
+        return '';
+    }
+
+    private function stripSqlCodeFences(string $text): string
+    {
+        $trimmed = trim($text);
+        if (preg_match('/```(?:sql)?\s*\R([\s\S]*?)```/i', $trimmed, $m)) {
+            $trimmed = trim($m[1]);
+        }
+
+        return $trimmed;
+    }
+
+    private function refreshConversationLastMessageAt(int $conversationId): void
+    {
+        $conv = AiConversation::find($conversationId);
+        if (!$conv) {
+            return;
+        }
+        $latestAt = AiMessage::where('conversation_id', $conversationId)->max('created_at');
+        $conv->update(['last_message_at' => $latestAt ?? $conv->created_at]);
+    }
+
+    /**
+     * Emit one SSE event frame and flush cleanly across both PHP-FPM and CLI/test output buffers.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function emitSse(string $event, array $data): void
+    {
+        $json = json_encode(
+            $data,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+        );
+        if ($json === false) {
+            $json = '{}';
+        }
+
+        echo "event: {$event}\n";
+        echo "data: {$json}\n\n";
+
+        if (!app()->runningUnitTests()) {
+            if (ob_get_level() > 0) {
+                @ob_flush();
+            }
+            @flush();
+        }
+    }
+}
