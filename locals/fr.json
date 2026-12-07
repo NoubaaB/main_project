@@ -4759,5 +4759,12 @@
   "ai_table_detail_productions": "Détails des productions",
   "ai_table_detail_shippings": "Détails des expéditions",
   "ai_table_warehouse_balances": "Soldes d'entrepôt",
-  "ai_unit_minutes_short": "min"
+  "ai_unit_minutes_short": "min",
+  "chart_title_placeholder": "Ex: Production vs Expéditions Mensuelles",
+  "chart_formula_required": "Veuillez saisir une expression de formule pour la série",
+  "save_failed": "Erreur lors de l'enregistrement",
+  "performed_by": "Par",
+  "chart_duplicate_failed": "Erreur lors de la duplication du graphique",
+  "chart_delete_failed": "Erreur lors de la suppression du graphique",
+  "notification_custom_chart": "Graphique personnalisé"
 }

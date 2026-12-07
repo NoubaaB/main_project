@@ -463,11 +463,12 @@ Route::middleware(["auth:sanctum"])->group(
         // ═══════════════════════════════════════════
         Route::get("custom-charts", [App\Http\Controllers\CustomChartController::class, "index"]);
         Route::post("custom-charts", [App\Http\Controllers\CustomChartController::class, "store"]);
+        Route::post("custom-charts/preview", [App\Http\Controllers\CustomChartController::class, "preview"]);
+        Route::post("custom-charts/reorder", [App\Http\Controllers\CustomChartController::class, "reorder"]);
         Route::get("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "show"]);
         Route::put("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "update"]);
         Route::delete("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "destroy"]);
         Route::get("custom-charts/{customChart}/data", [App\Http\Controllers\CustomChartController::class, "chartData"]);
-        Route::post("custom-charts/reorder", [App\Http\Controllers\CustomChartController::class, "reorder"]);
         Route::post("custom-charts/{customChart}/duplicate", [App\Http\Controllers\CustomChartController::class, "duplicate"]);
         Route::post("custom-charts/{customChart}/toggle-active", [App\Http\Controllers\CustomChartController::class, "toggleActive"]);
 

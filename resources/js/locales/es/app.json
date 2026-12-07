@@ -4759,5 +4759,12 @@
   "ai_table_detail_productions": "Detalles de producciones",
   "ai_table_detail_shippings": "Detalles de envíos",
   "ai_table_warehouse_balances": "Saldos de almacén",
-  "ai_unit_minutes_short": "min"
+  "ai_unit_minutes_short": "min",
+  "chart_title_placeholder": "Ej: Producción vs Envíos Mensuales",
+  "chart_formula_required": "Por favor, introduzca una expresión de fórmula para la serie",
+  "save_failed": "Error al guardar los cambios",
+  "performed_by": "Por",
+  "chart_duplicate_failed": "Error al duplicar el gráfico",
+  "chart_delete_failed": "Error al eliminar el gráfico",
+  "notification_custom_chart": "Gráfico personalizado"
 }

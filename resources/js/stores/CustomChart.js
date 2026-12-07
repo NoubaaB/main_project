@@ -44,6 +44,16 @@ export const useCustomChart = defineStore('CustomChart', {
             }
         },
 
+        async preview(payload) {
+            try {
+                const { data } = await axios.post('/api/custom-charts/preview', payload);
+                return { categories: data.categories || [], series: data.series || [] };
+            } catch (e) {
+                console.warn('[CustomChart] preview failed:', e);
+                return { categories: [], series: [] };
+            }
+        },
+
         async create(payload) {
             const { data } = await axios.post('/api/custom-charts', payload);
             if (data.custom_chart) {
@@ -57,8 +67,7 @@ export const useCustomChart = defineStore('CustomChart', {
             if (data.custom_chart) {
                 const idx = this.list.findIndex(c => c.id === id);
                 if (idx !== -1) this.list[idx] = data.custom_chart;
-                // Invalidate cache
-                delete this.chartDataCache[id];
+                this.invalidateCacheForChart(id);
             }
             return data.custom_chart;
         },
@@ -66,7 +75,7 @@ export const useCustomChart = defineStore('CustomChart', {
         async destroy(id) {
             await axios.delete(`/api/custom-charts/${id}`);
             this.list = this.list.filter(c => c.id !== id);
-            delete this.chartDataCache[id];
+            this.invalidateCacheForChart(id);
         },
 
         async reorder(items) {

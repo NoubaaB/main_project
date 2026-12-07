@@ -24,35 +24,7 @@ class CustomChartController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate([
-            'title'           => 'required|string|max:255',
-            'chart_type'      => 'required|string',
-            'chart_options'   => 'nullable|array',
-            'date_range_type' => 'required|in:dynamic,fixed_month,fixed_year,all',
-            'fixed_month'     => 'nullable|integer|min:1|max:12',
-            'fixed_year'      => 'nullable|integer|min:2000|max:2100',
-            'dynamic_start'   => 'nullable|date',
-            'dynamic_end'     => 'nullable|date',
-            'display_type'    => 'required|in:chart,statistic',
-            'display_order'   => 'nullable|integer',
-            'grid_cols'       => 'nullable|integer|min:1|max:12',
-            'is_active'       => 'nullable|boolean',
-            'series'          => 'required|array|min:1',
-            'series.*.name'              => 'required|string|max:255',
-            'series.*.series_type'       => 'nullable|string',
-            'series.*.color'             => 'nullable|string',
-            'series.*.measure_unit'      => 'nullable|string|in:Kg,DH,DH/KG,%',
-            'series.*.is_visible'        => 'nullable|boolean',
-            'series.*.data_source'       => 'nullable|string',
-            'series.*.aggregate_field'   => 'nullable|string',
-            'series.*.aggregate_function'=> 'nullable|string',
-            'series.*.group_by'          => 'nullable|string',
-            'series.*.filters'           => 'nullable|array',
-            'series.*.is_formula'        => 'nullable|boolean',
-            'series.*.formula_expression'=> 'nullable|string',
-            'series.*.formula_series_refs'=> 'nullable|array',
-            'series.*.sort_order'        => 'nullable|integer',
-        ]);
+        $data = $this->validateAndNormalizeChartRequest($request);
 
         return DB::transaction(function () use ($data) {
             $seriesData = $data['series'];
@@ -60,12 +32,7 @@ class CustomChartController extends Controller
             $data['created_by'] = Auth::id();
 
             $chart = CustomChart::create($data);
-
-            foreach ($seriesData as $i => $s) {
-                $s['custom_chart_id'] = $chart->id;
-                $s['sort_order'] = $s['sort_order'] ?? $i;
-                CustomChartSeries::create($s);
-            }
+            $this->syncChartSeries($chart, $seriesData);
 
             $chart->load('series');
             $this->broadcastChange('CustomChart', 'created', $chart->id, $chart->toArray());
@@ -81,53 +48,109 @@ class CustomChartController extends Controller
 
     public function update(Request $request, CustomChart $customChart)
     {
-        $data = $request->validate([
-            'title'           => 'required|string|max:255',
-            'chart_type'      => 'required|string',
-            'chart_options'   => 'nullable|array',
-            'date_range_type' => 'required|in:dynamic,fixed_month,fixed_year,all',
-            'fixed_month'     => 'nullable|integer|min:1|max:12',
-            'fixed_year'      => 'nullable|integer|min:2000|max:2100',
-            'dynamic_start'   => 'nullable|date',
-            'dynamic_end'     => 'nullable|date',
-            'display_type'    => 'required|in:chart,statistic',
-            'display_order'   => 'nullable|integer',
-            'grid_cols'       => 'nullable|integer|min:1|max:12',
-            'is_active'       => 'nullable|boolean',
-            'series'          => 'required|array|min:1',
-            'series.*.name'              => 'required|string|max:255',
-            'series.*.series_type'       => 'nullable|string',
-            'series.*.color'             => 'nullable|string',
-            'series.*.measure_unit'      => 'nullable|string|in:Kg,DH,DH/KG,%',
-            'series.*.is_visible'        => 'nullable|boolean',
-            'series.*.data_source'       => 'nullable|string',
-            'series.*.aggregate_field'   => 'nullable|string',
-            'series.*.aggregate_function'=> 'nullable|string',
-            'series.*.group_by'          => 'nullable|string',
-            'series.*.filters'           => 'nullable|array',
-            'series.*.is_formula'        => 'nullable|boolean',
-            'series.*.formula_expression'=> 'nullable|string',
-            'series.*.formula_series_refs'=> 'nullable|array',
-            'series.*.sort_order'        => 'nullable|integer',
-        ]);
+        $data = $this->validateAndNormalizeChartRequest($request);
 
         return DB::transaction(function () use ($data, $customChart) {
             $seriesData = $data['series'];
             unset($data['series']);
 
+            $oldData = $customChart->load('series')->toArray();
             $customChart->update($data);
             $customChart->series()->delete();
-
-            foreach ($seriesData as $i => $s) {
-                $s['custom_chart_id'] = $customChart->id;
-                $s['sort_order'] = $s['sort_order'] ?? $i;
-                CustomChartSeries::create($s);
-            }
+            $this->syncChartSeries($customChart, $seriesData);
 
             $customChart->load('series');
-            $this->broadcastChange('CustomChart', 'updated', $customChart->id, $customChart->toArray());
+            $this->broadcastChange('CustomChart', 'updated', $customChart->id, $customChart->toArray(), $oldData);
             return response()->json(['custom_chart' => $customChart]);
         });
+    }
+
+    /**
+     * Validate create/update/preview chart payloads and auto-fill blank series names.
+     */
+    private function validateAndNormalizeChartRequest(Request $request): array
+    {
+        $data = $request->validate([
+            'title'                        => 'required|string|max:255',
+            'chart_type'                   => 'required|string|in:bar,line,area,donut,pie,mixed,radar',
+            'chart_options'                => 'nullable|array',
+            'date_range_type'              => 'required|in:dynamic,fixed_month,fixed_year,all',
+            'fixed_month'                  => 'nullable|integer|min:1|max:12',
+            'fixed_year'                   => 'nullable|integer|min:2000|max:2100',
+            'dynamic_start'                => 'nullable|date',
+            'dynamic_end'                  => 'nullable|date',
+            'display_type'                 => 'required|in:chart,statistic',
+            'display_order'                => 'nullable|integer',
+            'grid_cols'                    => 'nullable|integer|min:1|max:12',
+            'is_active'                    => 'nullable|boolean',
+            'series'                       => 'required|array|min:1',
+            'series.*.name'                => 'nullable|string|max:255',
+            'series.*.series_type'         => 'nullable|string',
+            'series.*.color'               => 'nullable|string',
+            'series.*.measure_unit'        => 'nullable|string|in:Kg,DH,DH/KG,%',
+            'series.*.is_visible'          => 'nullable|boolean',
+            'series.*.data_source'         => 'nullable|string',
+            'series.*.aggregate_field'     => 'nullable|string',
+            'series.*.aggregate_function'  => 'nullable|string',
+            'series.*.group_by'            => 'nullable|string',
+            'series.*.filters'             => 'nullable|array',
+            'series.*.is_formula'          => 'nullable|boolean',
+            'series.*.formula_expression'  => 'nullable|string',
+            'series.*.formula_series_refs' => 'nullable|array',
+            'series.*.sort_order'          => 'nullable|integer',
+        ]);
+
+        foreach ($data['series'] as $i => $s) {
+            $data['series'][$i] = $this->normalizeSeriesEntry($s, $i);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Ensure every series entry has a non-empty name and sensible defaults.
+     */
+    private function normalizeSeriesEntry(array $series, int $index): array
+    {
+        $trimmedName = isset($series['name']) ? trim((string) $series['name']) : '';
+        $isFormula = !empty($series['is_formula']);
+        $source = (string) ($series['data_source'] ?? 'productions');
+
+        if ($trimmedName === '') {
+            $sourceLabels = [
+                'charges'              => 'Charges',
+                'productions'          => 'Productions',
+                'shippings'            => 'Shippings',
+                'warehouses'           => 'Warehouses',
+                'fortnight_activities' => 'Workforce',
+                'static_charges'       => 'Static Charges',
+            ];
+            $baseLabel = $isFormula ? 'Formula' : ($sourceLabels[$source] ?? ucfirst($source ?: 'Series'));
+            $trimmedName = "{$baseLabel} (S{$index})";
+        }
+
+        $series['name'] = $trimmedName;
+        $series['series_type'] = $series['series_type'] ?? 'column';
+        $series['measure_unit'] = $series['measure_unit'] ?? 'Kg';
+        $series['is_visible'] = array_key_exists('is_visible', $series) ? (bool) $series['is_visible'] : true;
+        $series['data_source'] = $source ?: 'productions';
+        $series['aggregate_field'] = $series['aggregate_field'] ?? 'total_weight';
+        $series['aggregate_function'] = $series['aggregate_function'] ?? 'sum';
+        $series['group_by'] = $series['group_by'] ?? 'month';
+        $series['filters'] = $series['filters'] ?? [];
+        $series['is_formula'] = $isFormula;
+        $series['sort_order'] = $series['sort_order'] ?? $index;
+
+        return $series;
+    }
+
+    private function syncChartSeries(CustomChart $chart, array $seriesData): void
+    {
+        foreach ($seriesData as $i => $s) {
+            $s['custom_chart_id'] = $chart->id;
+            $s['sort_order'] = $s['sort_order'] ?? $i;
+            CustomChartSeries::create($s);
+        }
     }
 
     public function destroy(CustomChart $customChart)
@@ -179,11 +202,35 @@ class CustomChartController extends Controller
     }
 
     /**
+     * Preview an unsaved chart configuration directly against live data without persisting.
+     */
+    public function preview(Request $request)
+    {
+        $data = $this->validateAndNormalizeChartRequest($request);
+        $seriesModels = collect($data['series'])->values()->map(function (array $s, int $i) {
+            $model = new CustomChartSeries($s);
+            // Synthetic unique ID so in-memory series map cleanly in evaluateFormula()
+            $model->id = $i + 1;
+            return $model;
+        });
+
+        $tempChart = new CustomChart(collect($data)->except('series')->all());
+        $tempChart->setRelation('series', $seriesModels);
+
+        return response()->json($this->computeChartOutput($tempChart, $request));
+    }
+
+    /**
      * The core data engine — fetches and aggregates data for a chart.
      */
     public function chartData(Request $request, CustomChart $customChart)
     {
         $customChart->load('series');
+        return response()->json($this->computeChartOutput($customChart, $request));
+    }
+
+    private function computeChartOutput(CustomChart $customChart, ?Request $request = null): array
+    {
         $dateRange = $this->resolveDateRange($customChart, $request);
         $groupBy = 'month';
 
@@ -232,23 +279,22 @@ class CustomChartController extends Controller
         foreach ($customChart->series->sortBy('sort_order') as $s) {
             if ($s->is_visible === false) continue;
             $r = $seriesResults[$s->id] ?? ['data' => [], 'categories' => $categories];
-            $entry = [
+            $output[] = [
                 'name'         => $s->name,
                 'type'         => $s->series_type ?: 'column',
                 'color'        => $s->color,
                 'measure_unit' => $s->measure_unit ?: 'Kg',
                 'data'         => $r['data'],
             ];
-            $output[] = $entry;
         }
 
-        return response()->json([
+        return [
             'categories' => $categories,
             'series'     => $output,
-        ]);
+        ];
     }
 
-    private function resolveDateRange(CustomChart $chart, Request $request = null): array
+    private function resolveDateRange(CustomChart $chart, ?Request $request = null): array
     {
         switch ($chart->date_range_type) {
             case 'fixed_month':
@@ -262,10 +308,10 @@ class CustomChartController extends Controller
                 $y = $chart->fixed_year ?: now()->year;
                 return ['start' => "$y-01-01", 'end' => "$y-12-31"];
             case 'dynamic':
-                // Allow dashboard to override via query params
+                // Allow dashboard query params to override; otherwise honor saved dynamic bounds or YTD
                 return [
-                    'start' => $request?->query('start') ?: now()->startOfYear()->format('Y-m-d'),
-                    'end'   => $request?->query('end') ?: now()->format('Y-m-d'),
+                    'start' => $request?->query('start') ?: ($chart->dynamic_start?->format('Y-m-d') ?: now()->startOfYear()->format('Y-m-d')),
+                    'end'   => $request?->query('end') ?: ($chart->dynamic_end?->format('Y-m-d') ?: now()->format('Y-m-d')),
                 ];
             default: // 'all'
                 return ['start' => null, 'end' => null];
@@ -369,9 +415,11 @@ class CustomChartController extends Controller
             }
         }
 
-        $aggExpr = $field === 'count'
+        $safeFn = in_array(strtoupper($fn), ['SUM', 'AVG', 'COUNT', 'MIN', 'MAX'], true) ? strtoupper($fn) : 'SUM';
+        $safeField = preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $field) ? $field : 'total_weight';
+        $aggExpr = $safeField === 'count'
             ? DB::raw("COUNT(*) as agg_value")
-            : DB::raw(strtoupper($fn) . "($field) as agg_value");
+            : DB::raw("{$safeFn}({$safeField}) as agg_value");
 
         $rows = $query
             ->select(DB::raw("$groupExpr as period"), $aggExpr)
@@ -421,46 +469,54 @@ class CustomChartController extends Controller
                 $query->where("$parentTable.$fk", $filters[$fk]);
             }
         }
+        if ($source === 'productions' && !empty($filters['production_type'])) {
+            $query->where("$parentTable.production_type", $filters['production_type']);
+        }
+        if ($source === 'shippings' && !empty($filters['direction'])) {
+            $query->where("$parentTable.direction", $filters['direction']);
+        }
 
-        // Detail-level filters
+        // Detail-level filters (support both short morph names like 'FishType' and FQCNs)
         if (!empty($filters['stockable_type'])) {
-            $query->where("$detailTable.stockable_type", $filters['stockable_type']);
+            $rawType = (string) $filters['stockable_type'];
+            $shortType = class_basename($rawType);
+            $query->whereIn("$detailTable.stockable_type", array_values(array_unique([$rawType, $shortType, "App\\Models\\{$shortType}"])));
         }
         if (!empty($filters['stockable_id'])) {
             $query->where("$detailTable.stockable_id", $filters['stockable_id']);
         }
+        if (!empty($filters['warehouse_id'])) {
+            $query->where("$detailTable.warehouse_id", $filters['warehouse_id']);
+        }
         if (!empty($filters['detail_category_id'])) {
-            $catCol = str_replace('detail_', 'detail_', $detailTable);
-            $catCol = "detail_{$source}_category_id";
-            $catCol = rtrim($catCol, 's') . '_category_id';
-            // charges -> detail_charge_category_id, productions -> detail_production_category_id
             $singularSource = rtrim($source, 's');
             $query->where("$detailTable.detail_{$singularSource}_category_id", $filters['detail_category_id']);
         }
 
-        // Fish process type filter: join through stockable (fish_types) -> fish_process_type_id
+        // Fish process type filter: production & live DB store 'FishType' morph alias (or App\Models\FishType)
         if (!empty($filters['fish_process_type_id'])) {
-            $query->where("$detailTable.stockable_type", 'App\\Models\\FishType')
+            $query->whereIn("$detailTable.stockable_type", ['FishType', \App\Models\FishType::class, 'fish_type'])
                   ->join('fish_types', function ($join) use ($detailTable) {
                       $join->on("$detailTable.stockable_id", '=', 'fish_types.id');
                   })
                   ->where('fish_types.fish_process_type_id', $filters['fish_process_type_id']);
         }
 
-        // Determine aggregate field — map parent fields to detail fields
-        $actualField = $field;
-        if (in_array($field, ['total_weight', 'total_price'])) {
-            $fieldMap = ['total_weight' => 'weight', 'total_price' => 'total_price'];
-            $actualField = "$detailTable." . $fieldMap[$field];
-        } elseif ($field === 'count') {
-            $actualField = 'count';
+        // Determine aggregate field — map parent fields to detail columns safely
+        $safeFn = in_array(strtoupper($fn), ['SUM', 'AVG', 'COUNT', 'MIN', 'MAX'], true) ? strtoupper($fn) : 'SUM';
+        if ($field === 'count') {
+            $aggExpr = DB::raw("COUNT(*) as agg_value");
         } else {
-            $actualField = "$detailTable.$field";
+            $fieldMap = [
+                'total_weight' => 'weight',
+                'total_price'  => 'total_price',
+                'weight'       => 'weight',
+                'unit_price'   => 'unit_price',
+                'nbr_box'      => 'nbr_box',
+            ];
+            $col = $fieldMap[$field] ?? (preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $field) ? $field : 'weight');
+            $aggExpr = DB::raw("{$safeFn}({$detailTable}.{$col}) as agg_value");
         }
-
-        $aggExpr = $field === 'count'
-            ? DB::raw("COUNT(*) as agg_value")
-            : DB::raw(strtoupper($fn) . "($actualField) as agg_value");
 
         $rows = $query
             ->select(DB::raw("$groupExpr as period"), $aggExpr)
@@ -476,6 +532,14 @@ class CustomChartController extends Controller
 
     private function getGroupExpression(string $dateCol, string $groupBy): string
     {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            return match ($groupBy) {
+                'day'   => "DATE($dateCol)",
+                'year'  => "strftime('%Y', $dateCol)",
+                default => "strftime('%Y-%m', $dateCol)",
+            };
+        }
+
         return match ($groupBy) {
             'day'   => "DATE($dateCol)",
             'year'  => "YEAR($dateCol)",
@@ -610,12 +674,9 @@ class CustomChartController extends Controller
         $clean = preg_replace('/[^0-9+\-*\/().%\s]/', '', $expr);
         if (empty(trim($clean))) return 0;
 
-        // Prevent division by zero
-        $clean = preg_replace('/\/\s*0(?![.\d])/', '/ 0.0001', $clean);
-
         try {
             $result = eval("return (float)($clean);");
-            return is_numeric($result) ? (float)$result : 0;
+            return is_numeric($result) && is_finite((float)$result) ? (float)$result : 0;
         } catch (\Throwable $e) {
             return 0;
         }

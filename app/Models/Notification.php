@@ -98,6 +98,7 @@ class Notification extends Model
             'RapportANouveau'    => 'accounting.chef',
             'RecordIssue'        => '',
             'AiTriggerAlert'     => 'ai_prompt.view',
+            'CustomChart'        => 'settings.charts',
         ];
     }
 
@@ -124,6 +125,7 @@ class Notification extends Model
             'RapportANouveau'    => 'list_supplier_invoice',
             'RecordIssue'        => '',
             'AiTriggerAlert'     => 'index',
+            'CustomChart'        => 'chart_management',
         ];
     }
 }

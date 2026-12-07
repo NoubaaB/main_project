@@ -414,6 +414,7 @@
                   :items="getColumnOptions(col.key)"
                   density="compact"
                   variant="outlined"
+                  rounded
                   color="#00BCD4"
                   class="param-filter-input"
                   hide-details
@@ -696,21 +697,46 @@
       </v-card>
     </v-dialog>
 
-    <!-- SUMMARY SNACKBAR (Rule 5 Compliant) -->
+    <!-- Summary Snackbar -->
     <v-snackbar
       v-model="snackbar.show"
-      :timeout="4000"
+      :timeout="8000"
       location="top right"
       color="surface"
       rounded="lg"
       elevation="12"
-      min-width="320"
+      min-width="340"
+      max-width="440"
+      @update:modelValue="onSnackbarVisibility"
     >
-      <div class="d-flex align-center">
-        <v-icon :color="snackbar.color" class="mr-2">
-          {{ snackbar.color === 'success' ? 'mdi-check-circle' : 'mdi-alert-circle' }}
+      <v-progress-linear
+        :model-value="snackbarProgress"
+        :color="snackbar.color === 'error' ? 'error' : (snackbar.color === 'info' ? '#0284c7' : '#00BCD4')"
+        height="3"
+        class="mb-2"
+        rounded
+      ></v-progress-linear>
+      <div class="d-flex align-center mb-1">
+        <v-icon :color="snackbar.color || 'success'" class="mr-2">
+          {{ snackbar.color === 'error' ? 'mdi-alert-circle' : (snackbar.color === 'info' ? 'mdi-sync' : 'mdi-check-circle') }}
         </v-icon>
-        <span class="font-weight-medium text-subtitle-2">{{ snackbar.text }}</span>
+        <span class="font-weight-bold text-subtitle-2">{{ snackbar.text }}</span>
+      </div>
+      <div v-if="snackbar.chartTitle || snackbar.actor" class="d-flex flex-column ga-1 text-caption ms-7 mt-1">
+        <div v-if="snackbar.chartTitle">
+          <v-icon size="13" color="#00BCD4" class="mr-1">mdi-chart-areaspline</v-icon>
+          <strong>{{ snackbar.chartTitle }}</strong>
+          <span v-if="snackbar.chartType" class="text-medium-emphasis"> • {{ snackbar.chartType }}</span>
+          <span v-if="snackbar.seriesCount !== undefined && snackbar.seriesCount !== null" class="text-medium-emphasis"> • {{ snackbar.seriesCount }} {{ $t('series') || 'séries' }}</span>
+        </div>
+        <div v-if="snackbar.dateRangeLabel" class="text-medium-emphasis">
+          <v-icon size="13" color="#00BCD4" class="mr-1">mdi-calendar-range</v-icon>
+          {{ snackbar.dateRangeLabel }}
+        </div>
+        <div v-if="snackbar.actor" class="text-medium-emphasis">
+          <v-icon size="13" color="#0284c7" class="mr-1">mdi-account-outline</v-icon>
+          {{ $t('performed_by') || 'Par' }}: <strong>{{ snackbar.actor }}</strong>
+        </div>
       </div>
       <template #actions>
         <v-btn variant="text" size="small" icon="mdi-close" @click="snackbar.show = false" />
@@ -748,7 +774,18 @@ export default {
       deleteDialog: false,
       deleting: false,
       deletingItem: null,
-      snackbar: { show: false, text: '', color: 'success' },
+      snackbar: {
+        show: false,
+        text: '',
+        color: 'success',
+        chartTitle: '',
+        chartType: '',
+        seriesCount: null,
+        dateRangeLabel: '',
+        actor: '',
+      },
+      snackbarProgress: 100,
+      snackbarTimer: null,
       previewModal: {
         show: false,
         loading: false,
@@ -1024,7 +1061,6 @@ export default {
   mounted() {
     this._isActive = true;
     this.fetchCharts();
-    this.initWebSocket();
     mitt.on('model-changed', this._onMC);
   },
   activated() {
@@ -1037,6 +1073,7 @@ export default {
     this._isActive = false;
   },
   beforeUnmount() {
+    clearInterval(this.snackbarTimer);
     mitt.off('model-changed', this._onMC);
   },
   methods: {
@@ -1047,38 +1084,59 @@ export default {
       this._lastWsSeq = getWsReconnectSeq();
     },
 
+    onSnackbarVisibility(val) {
+      if (!val) {
+        window.clearInterval(this.snackbarTimer);
+      }
+    },
+
+    showSummarySnackbar({
+      text,
+      color = 'success',
+      chart = null,
+      actor = '',
+    }) {
+      window.clearInterval(this.snackbarTimer);
+      this.snackbar = {
+        show: true,
+        text,
+        color,
+        chartTitle: chart?.title || '',
+        chartType: chart?.chart_type ? this.getTypeName(chart.chart_type) : '',
+        seriesCount: Array.isArray(chart?.series) ? chart.series.length : null,
+        dateRangeLabel: chart?.date_range_type ? this.getDateRangeLabel(chart.date_range_type) : '',
+        actor,
+      };
+      this.snackbarProgress = 100;
+      this.snackbarTimer = window.setInterval(() => {
+        this.snackbarProgress -= 1.25;
+        if (this.snackbarProgress <= 0) {
+          window.clearInterval(this.snackbarTimer);
+        }
+      }, 100);
+    },
+
     _onMC(d) {
       if (!d) return;
-      const { model, action, recordData, isBulk, isLocal } = extractWsPayload(d);
+      const { model, action, recordData, userName, isBulk, isLocal, isOwnAction } = extractWsPayload(d);
       if (model !== 'CustomChart') return;
       if (isBulk || (action !== 'deleted' && !recordData)) {
         this.fetchCharts(true);
         return;
       }
       this._lastWsSeq = getWsReconnectSeq();
-      if (!isLocal && this._isActive && action) {
-        this.snackbar = {
-          show: true,
-          text: `${this.$t('chart_updated_success') || 'Données synchronisées'}: ${action}`,
-          color: action === 'deleted' ? 'error' : 'info',
+      if (!isLocal && !isOwnAction && this._isActive && action) {
+        const actionMsgMap = {
+          created: this.$t('chart_saved_success') || 'Graphique créé',
+          updated: this.$t('chart_updated_success') || 'Graphique mis à jour',
+          deleted: this.$t('chart_deleted_success') || 'Graphique supprimé',
         };
-      }
-    },
-
-    initWebSocket() {
-      // Connect to WebSocket model events for live real-time synchronization
-      if (window.Echo) {
-        window.Echo.channel('jupiter-app')
-          .listen('.CustomChart', (e) => {
-            if (e && e.action) {
-              this.store.handleWsUpdate(e);
-              this.snackbar = {
-                show: true,
-                text: `${this.$t('chart_updated_success') || 'Données synchronisées'}: ${e.action}`,
-                color: 'success',
-              };
-            }
-          });
+        this.showSummarySnackbar({
+          text: actionMsgMap[action] || (this.$t('chart_updated_success') || 'Données synchronisées'),
+          color: action === 'deleted' ? 'error' : 'info',
+          chart: recordData,
+          actor: userName || '',
+        });
       }
     },
 
@@ -1131,14 +1189,27 @@ export default {
       this.activeViewTab = 'studio';
     },
 
-    onSaved() {
+    onSaved(payload) {
+      const savedChart = payload?.chart || payload || null;
+      const mode = payload?.mode || (this.editingChart?.id ? 'updated' : 'created');
       this.editingChart = null;
       this.activeViewTab = 'list';
-      this.snackbar = {
-        show: true,
-        text: this.$t('chart_saved_success') || 'Graphique enregistré avec succès',
+      if (savedChart?.id) {
+        mitt.emit('model-changed', {
+          model: 'CustomChart',
+          action: mode,
+          record_id: Number(savedChart.id),
+          record_data: savedChart,
+          _local: true,
+        });
+      }
+      this.showSummarySnackbar({
+        text: mode === 'updated'
+          ? (this.$t('chart_updated_success') || 'Graphique mis à jour avec succès')
+          : (this.$t('chart_saved_success') || 'Graphique enregistré avec succès'),
         color: 'success',
-      };
+        chart: savedChart,
+      });
     },
 
     onStudioCancel() {
@@ -1148,27 +1219,53 @@ export default {
 
     async duplicateChart(item) {
       try {
-        await this.store.duplicate(item.id);
-        this.snackbar = {
-          show: true,
+        const duplicated = await this.store.duplicate(item.id);
+        if (duplicated?.id) {
+          mitt.emit('model-changed', {
+            model: 'CustomChart',
+            action: 'created',
+            record_id: Number(duplicated.id),
+            record_data: duplicated,
+            _local: true,
+          });
+        }
+        this.showSummarySnackbar({
           text: this.$t('chart_duplicated_success') || 'Graphique dupliqué avec succès',
           color: 'success',
-        };
+          chart: duplicated || item,
+        });
       } catch {
-        this.snackbar = { show: true, text: 'Erreur lors de la duplication', color: 'error' };
+        this.showSummarySnackbar({
+          text: this.$t('chart_duplicate_failed') || 'Erreur lors de la duplication',
+          color: 'error',
+          chart: item,
+        });
       }
     },
 
     async toggleChartActive(item) {
       try {
-        await this.store.toggleActive(item.id);
-        this.snackbar = {
-          show: true,
+        const updated = await this.store.toggleActive(item.id);
+        if (updated?.id) {
+          mitt.emit('model-changed', {
+            model: 'CustomChart',
+            action: 'updated',
+            record_id: Number(updated.id),
+            record_data: updated,
+            _local: true,
+          });
+        }
+        this.showSummarySnackbar({
           text: this.$t('chart_status_updated') || 'Statut actualisé',
           color: 'success',
-        };
+          chart: updated || item,
+        });
       } catch {
-        this.snackbar = { show: true, text: 'Erreur', color: 'error' };
+        this.showSummarySnackbar({
+          text: this.$t('error_occurred') || 'Une erreur est survenue',
+          color: 'error',
+          chart: item,
+        });
       }
     },
 
@@ -1178,16 +1275,28 @@ export default {
     },
 
     async doDelete() {
+      const targetItem = this.deletingItem;
       this.deleting = true;
       try {
-        await this.store.destroy(this.deletingItem.id);
-        this.snackbar = {
-          show: true,
+        await this.store.destroy(targetItem.id);
+        mitt.emit('model-changed', {
+          model: 'CustomChart',
+          action: 'deleted',
+          record_id: Number(targetItem.id),
+          record_data: targetItem,
+          _local: true,
+        });
+        this.showSummarySnackbar({
           text: this.$t('chart_deleted_success') || 'Graphique supprimé avec succès',
           color: 'success',
-        };
+          chart: targetItem,
+        });
       } catch {
-        this.snackbar = { show: true, text: 'Erreur lors de la suppression', color: 'error' };
+        this.showSummarySnackbar({
+          text: this.$t('chart_delete_failed') || 'Erreur lors de la suppression',
+          color: 'error',
+          chart: targetItem,
+        });
       }
       this.deleting = false;
       this.deleteDialog = false;

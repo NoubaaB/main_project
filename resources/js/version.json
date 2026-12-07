@@ -1,11 +1,11 @@
 {
   "name": "Jupiter",
-  "version": "1.0.192",
+  "version": "1.0.194",
   "major": 1,
   "minor": 0,
-  "patch": 192,
-  "build": 193,
-  "build_time": "2026-12-07 19:59:15",
-  "commit": "73666f9",
+  "patch": 194,
+  "build": 195,
+  "build_time": "2026-12-07 20:41:36",
+  "commit": "09cafa8",
   "env": "production"
 }

@@ -4759,5 +4759,12 @@
   "ai_table_detail_productions": "Detail Productions",
   "ai_table_detail_shippings": "Detail Shippings",
   "ai_table_warehouse_balances": "Warehouse Balances",
-  "ai_unit_minutes_short": "min"
+  "ai_unit_minutes_short": "min",
+  "chart_title_placeholder": "e.g. Monthly Production vs Shipments",
+  "chart_formula_required": "Please enter a formula expression for the series",
+  "save_failed": "Failed to save changes",
+  "performed_by": "By",
+  "chart_duplicate_failed": "Failed to duplicate chart",
+  "chart_delete_failed": "Failed to delete chart",
+  "notification_custom_chart": "Custom chart"
 }

@@ -29,6 +29,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    { name: 'fortnight_management',     paramKey: null },
     RapportANouveau:      { name: 'list_supplier_invoice',    paramKey: null },
     AiTriggerAlert:       { name: 'home',                     paramKey: null },
+    CustomChart:          { name: 'chart_management',         paramKey: null },
   };
 
   /* ── Module → List route mapping for bulk summary notifications ── */
@@ -55,6 +56,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    '#66BB6A',
     RapportANouveau:      '#7B1FA2',
     AiTriggerAlert:       '#42A5F5',
+    CustomChart:          '#00BCD4',
   };
 
   /* ── Module → Icon mapping ── */
@@ -74,6 +76,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    'mdi-account-hard-hat',
     RapportANouveau:      'mdi-book-open-page-variant-outline',
     AiTriggerAlert:       'mdi-robot-excited-outline',
+    CustomChart:          'mdi-chart-areaspline',
   };
 
   /* ── Module → i18n key mapping ── */
@@ -93,6 +96,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    'notification_fortnight_activity',
     RapportANouveau:      'notification_rapport_a_nouveau',
     AiTriggerAlert:       'notification_ai_trigger_alert',
+    CustomChart:          'notification_custom_chart',
   };
 
   /* ── Actions ─────────────────────────────────── */
