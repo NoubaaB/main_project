@@ -871,32 +871,123 @@
                 ></v-autocomplete>
               </v-col>
 
-              <v-col cols="6" sm="6" md="3">
-                <v-text-field
-                  v-model="movementFilters.date_start"
-                  type="date"
-                  :label="$t('date_start')"
-                  variant="outlined"
-                  rounded
-                  density="compact"
-                  color="#2563EB"
-                  clearable
-                  hide-details
-                ></v-text-field>
-              </v-col>
+              <v-col cols="12" sm="12" md="6">
+                <v-menu
+                  v-model="movementDateMenu"
+                  :close-on-content-click="false"
+                  location="bottom start"
+                  offset="6"
+                  :z-index="2600"
+                >
+                  <template #activator="{ props: menuProps }">
+                    <v-text-field
+                      v-bind="menuProps"
+                      :model-value="movementDateRangeDisplay"
+                      :label="$t('date_range')"
+                      :placeholder="$t('select_date_range')"
+                      prepend-inner-icon="mdi-calendar-range"
+                      variant="outlined"
+                      rounded
+                      density="compact"
+                      color="#2563EB"
+                      readonly
+                      clearable
+                      hide-details
+                      class="sp-date-range-field"
+                      @click:clear.stop="clearMovementDateRange"
+                    >
+                      <template v-if="movementDateDaysCount > 0" #append-inner>
+                        <v-chip
+                          size="x-small"
+                          color="#2563EB"
+                          variant="tonal"
+                          class="font-weight-bold fnm-currency-num me-1 flex-shrink-0"
+                        >
+                          {{ activeMovementDatePreset ? $t(activeMovementDatePreset) : `${movementDateDaysCount}d` }}
+                        </v-chip>
+                      </template>
+                    </v-text-field>
+                  </template>
 
-              <v-col cols="6" sm="6" md="3">
-                <v-text-field
-                  v-model="movementFilters.date_end"
-                  type="date"
-                  :label="$t('date_end')"
-                  variant="outlined"
-                  rounded
-                  density="compact"
-                  color="#2563EB"
-                  clearable
-                  hide-details
-                ></v-text-field>
+                  <v-card class="sp-datepicker-menu-card rounded-xl border pa-3" elevation="12">
+                    <div class="d-flex align-center justify-space-between ga-2 mb-2 px-1">
+                      <div class="d-flex align-center ga-2">
+                        <v-icon size="16" color="#2563EB">mdi-calendar-range</v-icon>
+                        <span class="text-caption font-weight-bold text-high-emphasis">{{ $t('date_range') }}</span>
+                      </div>
+                      <v-chip size="x-small" color="#2563EB" variant="tonal" class="font-weight-bold fnm-currency-num">
+                        {{ movementDateDaysCount > 0 ? `${movementDateDaysCount} ${$t('days_selected')}` : $t('all_dates') }}
+                      </v-chip>
+                    </div>
+
+                    <div class="mb-2 d-flex justify-center sp-date-presets-wrap">
+                      <SegmentedPillToggle
+                        :model-value="activeMovementDatePreset"
+                        :items="movementDatePresetOptions"
+                        color="#2563EB"
+                        size="x-small"
+                        block
+                        @update:model-value="applyMovementDatePreset"
+                      />
+                    </div>
+
+                    <DatePicker
+                      v-model.range="movementDateRangeVC"
+                      :is-dark="main.is_dark"
+                      :locale="main.lang?.short || 'en'"
+                      mode="date"
+                      color="blue"
+                      :max-date="new Date()"
+                      :columns="$vuetify.display.smAndUp ? 2 : 1"
+                      expanded
+                      borderless
+                    />
+
+                    <v-divider class="my-2" color="#2563EB"></v-divider>
+
+                    <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                      <div class="d-flex align-center ga-1 flex-wrap text-caption">
+                        <template v-if="movementFilters.date_start || movementFilters.date_end">
+                          <v-chip size="x-small" color="#2563EB" variant="tonal" class="font-weight-bold fnm-currency-num">
+                            <v-icon start size="12">mdi-calendar-start</v-icon>
+                            {{ main.formateDate(movementFilters.date_start || movementFilters.date_end) }}
+                          </v-chip>
+                          <v-icon size="12" color="grey">mdi-arrow-right</v-icon>
+                          <v-chip size="x-small" color="#2563EB" variant="tonal" class="font-weight-bold fnm-currency-num">
+                            <v-icon start size="12">mdi-calendar-end</v-icon>
+                            {{ main.formateDate(movementFilters.date_end || movementFilters.date_start) }}
+                          </v-chip>
+                        </template>
+                        <span v-else class="text-caption text-medium-emphasis">{{ $t('all_dates') }}</span>
+                      </div>
+
+                      <div class="d-flex align-center ga-1">
+                        <v-btn
+                          v-if="movementFilters.date_start || movementFilters.date_end"
+                          variant="tonal"
+                          color="warning"
+                          size="x-small"
+                          rounded="lg"
+                          prepend-icon="mdi-filter-off"
+                          @click="clearMovementDateRange"
+                        >
+                          {{ $t('clear') }}
+                        </v-btn>
+                        <v-btn
+                          variant="flat"
+                          color="#2563EB"
+                          size="x-small"
+                          rounded="lg"
+                          class="text-white font-weight-bold"
+                          prepend-icon="mdi-check"
+                          @click="movementDateMenu = false"
+                        >
+                          {{ $t('done') }}
+                        </v-btn>
+                      </div>
+                    </div>
+                  </v-card>
+                </v-menu>
               </v-col>
             </v-row>
           </div>
@@ -1730,6 +1821,7 @@
 
 <script>
 import mitt from '@/plugins/mitt.js';
+import { DatePicker } from 'v-calendar';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import SpareDataTable from './SpareDataTable.vue';
 import SparePartFormDialog from './SparePartFormDialog.vue';
@@ -1742,11 +1834,20 @@ import { useSupplier } from '@/stores/Supplier';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useSection } from '@/stores/Section';
 import { filterWarehousesByScope, isSparePartsWarehouse } from '@/utils/warehouseSelectHelper';
+import { fmtDate as fmtYmd, getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+
+function parseLocalYmd(ymd) {
+  if (!ymd || typeof ymd !== 'string') return null;
+  const parts = ymd.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
 
 export default {
   name: 'SparePartsManagement',
   components: {
+    DatePicker,
     SegmentedPillToggle,
     SpareDataTable,
     SparePartFormDialog,
@@ -1765,6 +1866,7 @@ export default {
         stock_status: 'all',
         condition: 'all',
       },
+      movementDateMenu: false,
       movementFilters: {
         search: '',
         type: 'all',
@@ -1912,6 +2014,58 @@ export default {
       if (this.catalogFilters.condition && this.catalogFilters.condition !== 'all') count++;
       return count;
     },
+    movementDatePresetOptions() {
+      return [
+        ...getDatePresetOptions(this.$t),
+        { value: 'this_month', label: this.$t('this_month'), icon: 'mdi-calendar-month' },
+        { value: 'last_month', label: this.$t('last_month'), icon: 'mdi-calendar-outline' },
+      ];
+    },
+    activeMovementDatePreset() {
+      return detectMatchingPreset(this.movementFilters.date_start, this.movementFilters.date_end);
+    },
+    movementDateRangeVC: {
+      get() {
+        const s = this.movementFilters.date_start;
+        const e = this.movementFilters.date_end;
+        if (!s && !e) return null;
+        const start = parseLocalYmd(s || e);
+        const end = parseLocalYmd(e || s);
+        if (!start || !end) return null;
+        return { start, end };
+      },
+      set(val) {
+        if (!val || (!val.start && !val.end)) {
+          this.movementFilters.date_start = '';
+          this.movementFilters.date_end = '';
+          return;
+        }
+        let startStr = fmtYmd(val.start || val.end);
+        let endStr = fmtYmd(val.end || val.start);
+        if (startStr && endStr && startStr > endStr) {
+          [startStr, endStr] = [endStr, startStr];
+        }
+        this.movementFilters.date_start = startStr;
+        this.movementFilters.date_end = endStr;
+      },
+    },
+    movementDateRangeDisplay() {
+      const s = this.movementFilters.date_start;
+      const e = this.movementFilters.date_end;
+      if (!s && !e) return '';
+      if (s && e) {
+        return s === e
+          ? this.main.formateDate(s)
+          : `${this.main.formateDate(s)} → ${this.main.formateDate(e)}`;
+      }
+      return s ? `>= ${this.main.formateDate(s)}` : `<= ${this.main.formateDate(e)}`;
+    },
+    movementDateDaysCount() {
+      const s = parseLocalYmd(this.movementFilters.date_start);
+      const e = parseLocalYmd(this.movementFilters.date_end);
+      if (!s || !e) return (this.movementFilters.date_start || this.movementFilters.date_end) ? 1 : 0;
+      return Math.max(1, Math.round((e.getTime() - s.getTime()) / 86400000) + 1);
+    },
     hasMovementFilters() {
       return Boolean(
         this.movementFilters.search ||
@@ -1925,8 +2079,7 @@ export default {
       let count = 0;
       if (this.movementFilters.type && this.movementFilters.type !== 'all') count++;
       if (this.movementFilters.section_id) count++;
-      if (this.movementFilters.date_start) count++;
-      if (this.movementFilters.date_end) count++;
+      if (this.movementFilters.date_start || this.movementFilters.date_end) count++;
       return count;
     },
     externallyFilteredParts() {
@@ -1958,10 +2111,10 @@ export default {
         rows = rows.filter(m => Number(m.section_id) === Number(this.movementFilters.section_id));
       }
       if (this.movementFilters.date_start) {
-        rows = rows.filter(m => String(m.date || '') >= this.movementFilters.date_start);
+        rows = rows.filter(m => String(m.date || '').slice(0, 10) >= this.movementFilters.date_start);
       }
       if (this.movementFilters.date_end) {
-        rows = rows.filter(m => String(m.date || '') <= this.movementFilters.date_end);
+        rows = rows.filter(m => String(m.date || '').slice(0, 10) <= this.movementFilters.date_end);
       }
       return rows;
     },
@@ -2272,7 +2425,19 @@ export default {
         condition: 'all',
       };
     },
+    applyMovementDatePreset(presetKey) {
+      const range = getDatePresetRange(presetKey);
+      if (!range) return;
+      this.movementFilters.date_start = fmtYmd(range.start);
+      this.movementFilters.date_end = fmtYmd(range.end);
+    },
+    clearMovementDateRange() {
+      this.movementDateMenu = false;
+      this.movementFilters.date_start = '';
+      this.movementFilters.date_end = '';
+    },
     clearMovementFilters() {
+      this.movementDateMenu = false;
       this.movementFilters = {
         search: '',
         type: 'all',
@@ -2920,6 +3085,42 @@ export default {
 }
 .sp-filter-panel {
   border-color: rgba(var(--v-theme-on-surface), 0.08) !important;
+}
+.sp-date-range-field :deep(input),
+.sp-date-range-field :deep(.v-field) {
+  cursor: pointer;
+}
+.sp-datepicker-menu-card {
+  min-width: 310px;
+  max-width: 600px;
+  border-color: rgba(37, 99, 235, 0.24) !important;
+  background: rgb(var(--v-theme-surface));
+  overflow: visible !important;
+}
+.sp-datepicker-menu-card :deep(.vc-container) {
+  width: 100%;
+  background: transparent;
+  border: none;
+}
+.sp-datepicker-menu-card :deep(.vc-blue) {
+  --vc-accent-50: #eff6ff;
+  --vc-accent-100: #dbeafe;
+  --vc-accent-200: #bfdbfe;
+  --vc-accent-300: #93c5fd;
+  --vc-accent-400: #60a5fa;
+  --vc-accent-500: #3b82f6;
+  --vc-accent-600: #2563eb;
+  --vc-accent-700: #1d4ed8;
+  --vc-accent-800: #1e40af;
+  --vc-accent-900: #1e3a8a;
+  --vc-highlight-solid-bg: #2563eb;
+  --vc-highlight-solid-content-color: #ffffff;
+  --vc-highlight-light-bg: rgba(37, 99, 235, 0.14);
+  --vc-highlight-outline-border: #2563eb;
+}
+.sp-date-presets-wrap {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .sp-actions-wrapper {
   white-space: nowrap;
