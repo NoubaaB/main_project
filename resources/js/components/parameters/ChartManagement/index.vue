@@ -247,19 +247,25 @@
           sm="6"
           lg="4"
         >
-          <v-card class="chart-gallery-card rounded-xl pa-4" elevation="0">
+          <v-card class="chart-gallery-card rounded-xl pa-4 d-flex flex-column h-100" elevation="0">
             <!-- Card Header -->
             <div class="d-flex align-start justify-space-between ga-2 mb-3">
               <div class="d-flex align-center ga-3 overflow-hidden">
-                <div class="chart-type-avatar" :class="`type-bg--${chart.chart_type}`">
-                  <v-icon size="18" :color="getTypeColor(chart.chart_type)">{{ getTypeIcon(chart.chart_type) }}</v-icon>
+                <div
+                  class="chart-type-avatar"
+                  :class="`type-bg--${chart.display_type === 'statistic' ? 'statistic' : chart.chart_type}`"
+                  :style="{ backgroundColor: getTypeBg(chart.display_type === 'statistic' ? 'statistic' : chart.chart_type) }"
+                >
+                  <v-icon size="18" :color="getTypeColor(chart.display_type === 'statistic' ? 'statistic' : chart.chart_type)">
+                    {{ getTypeIcon(chart.display_type === 'statistic' ? 'statistic' : chart.chart_type) }}
+                  </v-icon>
                 </div>
                 <div class="overflow-hidden">
                   <div class="font-weight-bold text-subtitle-2 text-truncate" :title="chart.title">
                     {{ chart.title }}
                   </div>
                   <div class="d-flex align-center ga-1 text-caption text-medium-emphasis">
-                    <span>{{ getTypeName(chart.chart_type) }}</span>
+                    <span>{{ chart.display_type === 'statistic' ? ($t('visual_type_stat') || 'Indicateur KPI') : getTypeName(chart.chart_type) }}</span>
                     <span>•</span>
                     <span>{{ getDateRangeLabel(chart.date_range_type) }}</span>
                   </div>
@@ -310,10 +316,21 @@
             </div>
 
             <!-- Card Bottom Bar & Actions -->
-            <div class="d-flex align-center justify-space-between pt-2 border-t">
-              <div class="d-flex align-center ga-1 text-caption text-medium-emphasis">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 pt-2 border-t mt-auto">
+              <div class="d-flex align-center ga-1 flex-wrap text-caption text-medium-emphasis">
                 <v-chip size="x-small" variant="outlined" class="text-caption">
                   {{ chart.grid_cols || 6 }}/12
+                </v-chip>
+                <v-chip
+                  v-for="(badge, bIdx) in getChartDesignBadges(chart)"
+                  :key="bIdx"
+                  size="x-small"
+                  variant="tonal"
+                  :color="badge.color"
+                  class="font-weight-medium"
+                >
+                  <v-icon start size="11">{{ badge.icon }}</v-icon>
+                  {{ badge.label }}
                 </v-chip>
               </div>
 
@@ -610,7 +627,10 @@
             </div>
             <div>
               <div class="param-dialog-title">{{ previewModal.chart?.title }}</div>
-              <div class="param-dialog-subtitle">{{ previewModal.chart?.series?.length }} {{ $t('series') || 'séries' }} • {{ previewModal.chart?.chart_type }}</div>
+              <div class="param-dialog-subtitle">
+                {{ (previewModal.chart?.series || []).length }} {{ $t('series') || 'séries' }} •
+                {{ previewModal.chart?.display_type === 'statistic' ? ($t('visual_type_stat') || 'Indicateur KPI') : getTypeName(previewModal.chart?.chart_type) }}
+              </div>
             </div>
           </div>
           <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" @click="previewModal.show = false"></v-btn>
@@ -621,7 +641,19 @@
             <div class="skel-bone rounded-xl" style="width: 100%; height: 380px;"></div>
           </div>
           <template v-else>
+            <div v-if="previewModal.chart?.display_type === 'statistic'" class="kpi-executive-preview rounded-xl pa-8 text-center">
+              <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-2">
+                {{ previewModal.chart?.title || ($t('visual_type_stat') || 'Indicateur KPI') }}
+              </div>
+              <div class="kpi-executive-preview-number fnm-currency-num">
+                {{ previewStatValue }}
+              </div>
+              <div v-if="previewModal.series[0]" class="text-caption text-medium-emphasis mt-2">
+                {{ previewModal.series[0].name }} • {{ previewModal.series[0].measure_unit || 'Kg' }}
+              </div>
+            </div>
             <ChartPreview
+              v-else
               :chart-config="previewModal.chart"
               :categories="previewModal.categories"
               :series="previewModal.series"
@@ -863,8 +895,23 @@ export default {
         { value: 'line', label: this.$t('visual_type_line') || 'Courbe', icon: 'mdi-chart-line', count: counts.line || 0 },
         { value: 'area', label: this.$t('visual_type_area') || 'Aires', icon: 'mdi-chart-areaspline', count: counts.area || 0 },
         { value: 'donut', label: this.$t('visual_type_donut') || 'Donut', icon: 'mdi-chart-donut', count: counts.donut || 0 },
+        { value: 'pie', label: this.$t('visual_type_pie') || 'Camembert', icon: 'mdi-chart-pie', count: counts.pie || 0 },
         { value: 'mixed', label: this.$t('visual_type_mixed') || 'Mixte', icon: 'mdi-chart-multiline', count: counts.mixed || 0 },
+        { value: 'radar', label: this.$t('visual_type_radar') || 'Radar', icon: 'mdi-spider-web', count: counts.radar || 0 },
+        { value: 'scatter', label: this.$t('visual_type_scatter') || 'Nuage', icon: 'mdi-chart-scatter-plot', count: counts.scatter || 0 },
+        { value: 'polarArea', label: this.$t('visual_type_polar_area') || 'Polaire', icon: 'mdi-chart-arc', count: counts.polarArea || 0 },
       ];
+    },
+
+    previewStatValue() {
+      const first = this.previewModal.series?.[0];
+      if (!first?.data?.length) return '0.00';
+      const unit = first.measure_unit || '';
+      const total = first.data.reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
+      const suffix = unit ? ` ${unit}` : '';
+      const formatted = total.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u202F/g, ' ').replace(',', '.');
+      if (unit === '%') return formatted + '%';
+      return formatted + suffix;
     },
 
     filteredCharts() {
@@ -1184,7 +1231,8 @@ export default {
         date_range_type: tpl.date_range_type,
         grid_cols: tpl.grid_cols,
         is_active: true,
-        series: tpl.series,
+        chart_options: tpl.chart_options ? JSON.parse(JSON.stringify(tpl.chart_options)) : {},
+        series: JSON.parse(JSON.stringify(tpl.series || [])),
       };
       this.activeViewTab = 'studio';
     },
@@ -1307,12 +1355,20 @@ export default {
       this.previewModal.chart = chart;
       this.previewModal.show = true;
       this.previewModal.loading = true;
+      const visibleSeries = (chart.series || []).filter(s => s && s.is_visible !== false);
 
       try {
         const result = await this.store.fetchChartData(chart.id, true);
         if (result?.categories?.length) {
           this.previewModal.categories = result.categories;
-          this.previewModal.series = result.series;
+          this.previewModal.series = (result.series || []).map((srvSeries, i) => {
+            const srvOpts = srvSeries?.series_options;
+            const hasSrvOpts = srvOpts && typeof srvOpts === 'object' && !Array.isArray(srvOpts) && Object.keys(srvOpts).length > 0;
+            return {
+              ...srvSeries,
+              series_options: hasSrvOpts ? srvOpts : (visibleSeries[i]?.series_options || {}),
+            };
+          });
           this.previewModal.loading = false;
           return;
         }
@@ -1321,15 +1377,50 @@ export default {
       }
 
       // Sample preview
+      const ct = chart.chart_type || 'bar';
+      const defaultType = ct === 'bar' ? 'column' : ct;
       this.previewModal.categories = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin'];
-      this.previewModal.series = (chart.series || []).map((s, i) => ({
+      this.previewModal.series = visibleSeries.map((s, i) => ({
         name: s.name || `Série ${i + 1}`,
-        type: s.series_type || 'column',
+        type: ct === 'mixed' ? (s.series_type || 'column') : defaultType,
         color: s.color || '#0d9488',
         measure_unit: s.measure_unit || 'Kg',
+        series_options: s.series_options || {},
         data: [1200, 1500, 1300, 1800, 1600, 2100].map(v => Math.round(v * (1 + i * 0.3))),
       }));
       this.previewModal.loading = false;
+    },
+
+    getChartDesignBadges(chart) {
+      const opts = chart?.chart_options && typeof chart.chart_options === 'object' && !Array.isArray(chart.chart_options)
+        ? chart.chart_options
+        : {};
+      const badges = [];
+
+      if (chart?.chart_type === 'bar' && opts.bar_horizontal) {
+        badges.push({ icon: 'mdi-align-horizontal-left', label: this.$t('chart_badge_horizontal') || 'Horizontal', color: '#0d9488' });
+      }
+      if (opts.stacked) {
+        badges.push({ icon: 'mdi-layers-outline', label: this.$t('chart_badge_stacked') || 'Empilé', color: '#0284c7' });
+      }
+      if (['pie', 'donut'].includes(chart?.chart_type) && opts.pie_start_angle === -90 && opts.pie_end_angle === 90) {
+        badges.push({ icon: 'mdi-chart-arc', label: this.$t('chart_badge_half_donut') || 'Demi-donut', color: '#7c3aed' });
+      }
+      if (Array.isArray(opts.annotations_yaxis) && opts.annotations_yaxis.length > 0) {
+        const count = opts.annotations_yaxis.length;
+        badges.push({
+          icon: 'mdi-target',
+          label: count === 1 ? (this.$t('chart_badge_target') || 'Objectif') : (this.$t('chart_badge_targets', { count }) || `${count} Seuil(s)`),
+          color: '#e11d48',
+        });
+      }
+      if (opts.theme_palette && opts.theme_palette !== 'custom') {
+        badges.push({ icon: 'mdi-palette-outline', label: this.$t('chart_badge_palette') || opts.theme_palette, color: '#4f46e5' });
+      }
+      if (opts.drop_shadow_enabled || (chart?.series || []).some(s => s?.series_options?.drop_shadow_enabled)) {
+        badges.push({ icon: 'mdi-box-shadow', label: this.$t('chart_badge_shadow') || 'Ombre', color: '#d97706' });
+      }
+      return badges.slice(0, 3);
     },
 
     resetFilters() {
@@ -1346,6 +1437,8 @@ export default {
         pie: 'mdi-chart-pie',
         mixed: 'mdi-chart-multiline',
         radar: 'mdi-spider-web',
+        scatter: 'mdi-chart-scatter-plot',
+        polarArea: 'mdi-chart-arc',
         statistic: 'mdi-numeric-1-box-outline',
       };
       return map[type] || 'mdi-chart-box-outline';
@@ -1359,7 +1452,9 @@ export default {
         donut: this.$t('visual_type_donut') || 'Donut',
         pie: this.$t('visual_type_pie') || 'Camembert',
         mixed: this.$t('visual_type_mixed') || 'Mixte',
-        radar: 'Radar',
+        radar: this.$t('visual_type_radar') || 'Radar',
+        scatter: this.$t('visual_type_scatter') || 'Nuage de points',
+        polarArea: this.$t('visual_type_polar_area') || 'Zone polaire',
         statistic: this.$t('visual_type_stat') || 'KPI',
       };
       return map[type] || type;
@@ -1374,6 +1469,8 @@ export default {
         pie: '#e11d48',
         mixed: '#d97706',
         radar: '#4f46e5',
+        scatter: '#0891b2',
+        polarArea: '#db2777',
         statistic: '#0d9488',
       };
       return map[type] || '#0d9488';
@@ -1506,6 +1603,21 @@ export default {
 .type-bg--donut { background: rgba(124, 58, 237, 0.1); }
 .type-bg--pie { background: rgba(225, 29, 72, 0.1); }
 .type-bg--mixed { background: rgba(217, 119, 6, 0.1); }
+.type-bg--radar { background: rgba(79, 70, 229, 0.1); }
+.type-bg--scatter { background: rgba(8, 145, 178, 0.1); }
+.type-bg--polarArea { background: rgba(219, 39, 119, 0.1); }
+.type-bg--statistic { background: rgba(13, 148, 136, 0.12); }
+
+.kpi-executive-preview {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.08) 0%, rgba(2, 132, 199, 0.08) 100%);
+  border: 1px solid rgba(13, 148, 136, 0.2);
+}
+.kpi-executive-preview-number {
+  font-size: 40px;
+  font-weight: 800;
+  color: #0d9488;
+  letter-spacing: -1px;
+}
 
 .series-chips-box {
   background: rgba(var(--v-theme-on-surface), 0.02);

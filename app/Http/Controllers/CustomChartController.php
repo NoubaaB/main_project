@@ -72,7 +72,7 @@ class CustomChartController extends Controller
     {
         $data = $request->validate([
             'title'                        => 'required|string|max:255',
-            'chart_type'                   => 'required|string|in:bar,line,area,donut,pie,mixed,radar',
+            'chart_type'                   => 'required|string|in:bar,line,area,donut,pie,mixed,radar,scatter,polarArea',
             'chart_options'                => 'nullable|array',
             'date_range_type'              => 'required|in:dynamic,fixed_month,fixed_year,all',
             'fixed_month'                  => 'nullable|integer|min:1|max:12',
@@ -85,7 +85,7 @@ class CustomChartController extends Controller
             'is_active'                    => 'nullable|boolean',
             'series'                       => 'required|array|min:1',
             'series.*.name'                => 'nullable|string|max:255',
-            'series.*.series_type'         => 'nullable|string',
+            'series.*.series_type'         => 'nullable|string|in:column,bar,line,area,scatter,donut,pie,radar,polarArea',
             'series.*.color'               => 'nullable|string',
             'series.*.measure_unit'        => 'nullable|string|in:Kg,DH,DH/KG,%',
             'series.*.is_visible'          => 'nullable|boolean',
@@ -94,14 +94,19 @@ class CustomChartController extends Controller
             'series.*.aggregate_function'  => 'nullable|string',
             'series.*.group_by'            => 'nullable|string',
             'series.*.filters'             => 'nullable|array',
+            'series.*.series_options'      => 'nullable|array',
             'series.*.is_formula'          => 'nullable|boolean',
             'series.*.formula_expression'  => 'nullable|string',
             'series.*.formula_series_refs' => 'nullable|array',
             'series.*.sort_order'          => 'nullable|integer',
         ]);
 
+        if (array_key_exists('chart_options', $data) && $data['chart_options'] === null) {
+            $data['chart_options'] = [];
+        }
+
         foreach ($data['series'] as $i => $s) {
-            $data['series'][$i] = $this->normalizeSeriesEntry($s, $i);
+            $data['series'][$i] = $this->normalizeSeriesEntry($s, $i, $data['chart_type']);
         }
 
         return $data;
@@ -110,7 +115,7 @@ class CustomChartController extends Controller
     /**
      * Ensure every series entry has a non-empty name and sensible defaults.
      */
-    private function normalizeSeriesEntry(array $series, int $index): array
+    private function normalizeSeriesEntry(array $series, int $index, string $chartType = 'bar'): array
     {
         $trimmedName = isset($series['name']) ? trim((string) $series['name']) : '';
         $isFormula = !empty($series['is_formula']);
@@ -129,8 +134,13 @@ class CustomChartController extends Controller
             $trimmedName = "{$baseLabel} (S{$index})";
         }
 
+        $defaultSeriesType = match ($chartType) {
+            'bar', 'mixed' => 'column',
+            default        => $chartType,
+        };
+
         $series['name'] = $trimmedName;
-        $series['series_type'] = $series['series_type'] ?? 'column';
+        $series['series_type'] = !empty($series['series_type']) ? $series['series_type'] : $defaultSeriesType;
         $series['measure_unit'] = $series['measure_unit'] ?? 'Kg';
         $series['is_visible'] = array_key_exists('is_visible', $series) ? (bool) $series['is_visible'] : true;
         $series['data_source'] = $source ?: 'productions';
@@ -138,6 +148,7 @@ class CustomChartController extends Controller
         $series['aggregate_function'] = $series['aggregate_function'] ?? 'sum';
         $series['group_by'] = $series['group_by'] ?? 'month';
         $series['filters'] = $series['filters'] ?? [];
+        $series['series_options'] = $series['series_options'] ?? [];
         $series['is_formula'] = $isFormula;
         $series['sort_order'] = $series['sort_order'] ?? $index;
 
@@ -280,17 +291,19 @@ class CustomChartController extends Controller
             if ($s->is_visible === false) continue;
             $r = $seriesResults[$s->id] ?? ['data' => [], 'categories' => $categories];
             $output[] = [
-                'name'         => $s->name,
-                'type'         => $s->series_type ?: 'column',
-                'color'        => $s->color,
-                'measure_unit' => $s->measure_unit ?: 'Kg',
-                'data'         => $r['data'],
+                'name'           => $s->name,
+                'type'           => $s->series_type ?: 'column',
+                'color'          => $s->color,
+                'measure_unit'   => $s->measure_unit ?: 'Kg',
+                'series_options' => $s->series_options ?: [],
+                'data'           => $r['data'],
             ];
         }
 
         return [
-            'categories' => $categories,
-            'series'     => $output,
+            'categories'    => $categories,
+            'chart_options' => $customChart->chart_options ?: [],
+            'series'        => $output,
         ];
     }
 

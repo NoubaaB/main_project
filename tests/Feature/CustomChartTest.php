@@ -409,3 +409,434 @@ test('can preview, update, duplicate, toggle active, and delete custom chart', f
 
     expect(CustomChart::count())->toBe(0);
 });
+
+test('persists, previews, duplicates, updates, and computes complex chart_options and series_options', function () {
+    Event::fake([ModelChanged::class]);
+
+    $charge = Charge::create([
+        'date' => '2026-01-12',
+        'charge_category_id' => $this->chargeCategory->id,
+        'supplier_id' => $this->supplier->id,
+        'total_weight' => 1000,
+    ]);
+    DetailCharge::create([
+        'charge_id' => $charge->id,
+        'detail_charge_category_id' => $this->detailChargeCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 1000,
+        'unit_price' => 5,
+        'total_price' => 5000,
+    ]);
+
+    $prod = Production::create([
+        'date' => '2026-01-18',
+        'production_category_id' => $this->productionCategory->id,
+        'total_weight' => 800,
+    ]);
+    DetailProduction::create([
+        'production_id' => $prod->id,
+        'detail_production_category_id' => $this->detailProductionCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 800,
+        'unit_price' => 10,
+        'total_price' => 8000,
+    ]);
+
+    $complexChartOptions = [
+        'stacked' => false,
+        'stack_type' => 'normal',
+        'bar_column_width' => '60%',
+        'bar_border_radius' => 10,
+        'bar_border_radius_application' => 'end',
+        'bar_border_radius_when_stacked' => 'last',
+        'bar_data_labels_position' => 'top',
+        'stroke_line_cap' => 'round',
+        'marker_hover_offset' => 4,
+        'gradient_shade' => 'light',
+        'gradient_type' => 'vertical',
+        'pattern_width' => 8,
+        'pattern_height' => 8,
+        'animations_enabled' => true,
+        'animations_speed' => 650,
+        'legend_show' => true,
+        'legend_position' => 'bottom',
+        'legend_horizontal_align' => 'left',
+        'legend_floating' => false,
+        'grid_show' => true,
+        'grid_stroke_dash_array' => 6,
+        'grid_xaxis_lines' => true,
+        'grid_yaxis_lines' => true,
+        'data_labels_enabled' => false,
+        'data_labels_pill' => true,
+        'data_labels_offset_y' => -4,
+        'tooltip_shared' => true,
+        'tooltip_intersect' => false,
+        'toolbar_show' => true,
+        'toolbar_download' => true,
+        'toolbar_zoom' => true,
+        'toolbar_pan' => false,
+        'drop_shadow_enabled' => true,
+        'drop_shadow_blur' => 5,
+        'drop_shadow_opacity' => 0.3,
+        'theme_palette' => 'custom',
+        'annotations_yaxis' => [
+            [
+                'y' => 1500,
+                'y2' => null,
+                'borderColor' => '#e11d48',
+                'borderWidth' => 2,
+                'strokeDashArray' => 5,
+                'fillColor' => 'rgba(225,29,72,0.12)',
+                'opacity' => 0.2,
+                'yAxisIndex' => 0,
+                'labelText' => 'Target 1.5T',
+                'labelBgColor' => '#e11d48',
+                'labelTextColor' => '#ffffff',
+            ],
+        ],
+    ];
+
+    $columnSeriesOptions = [
+        'stroke_style' => 'solid',
+        'stroke_width' => 2,
+        'stroke_color' => '#92400e',
+        'fill_type' => 'gradient',
+        'fill_opacity' => 0.9,
+        'gradient_opacity_from' => 0.95,
+        'gradient_opacity_to' => 0.45,
+        'data_labels_enabled' => true,
+        'drop_shadow_enabled' => false,
+    ];
+
+    $dashedLineSeriesOptions = [
+        'stroke_style' => 'dashed',
+        'stroke_width' => 4,
+        'stroke_curve' => 'stepline',
+        'marker_size' => 6,
+        'marker_shape' => 'diamond',
+        'marker_stroke_width' => 2,
+        'fill_type' => 'solid',
+        'fill_opacity' => 1,
+        'drop_shadow_enabled' => true,
+        'yaxis_opposite' => false,
+    ];
+
+    $dottedAreaSeriesOptions = [
+        'stroke_style' => 'dotted',
+        'stroke_width' => 3,
+        'stroke_curve' => 'smooth',
+        'fill_type' => 'pattern',
+        'pattern_style' => 'slantedLines',
+        'pattern_stroke_width' => 2,
+        'fill_opacity' => 0.35,
+        'yaxis_opposite' => true,
+        'yaxis_min' => 0,
+        'yaxis_max' => 100,
+        'yaxis_logarithmic' => false,
+    ];
+
+    $scatterSeriesOptions = [
+        'marker_size' => 7,
+        'marker_shape' => 'star',
+        'marker_stroke_width' => 1,
+        'fill_opacity' => 0.85,
+    ];
+
+    $payload = [
+        'title' => 'Complex Mixed Design Studio',
+        'chart_type' => 'mixed',
+        'display_type' => 'chart',
+        'date_range_type' => 'fixed_year',
+        'fixed_year' => 2026,
+        'grid_cols' => 12,
+        'is_active' => true,
+        'chart_options' => $complexChartOptions,
+        'series' => [
+            [
+                'name' => 'Receptions Gradient',
+                'series_type' => 'column',
+                'measure_unit' => 'Kg',
+                'color' => '#d97706',
+                'data_source' => 'charges',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+                'filters' => ['category_id' => $this->chargeCategory->id],
+                'series_options' => $columnSeriesOptions,
+                'sort_order' => 0,
+            ],
+            [
+                'name' => 'Productions Dashed',
+                'series_type' => 'line',
+                'measure_unit' => 'Kg',
+                'color' => '#0284c7',
+                'data_source' => 'productions',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+                'filters' => ['category_id' => $this->productionCategory->id],
+                'series_options' => $dashedLineSeriesOptions,
+                'sort_order' => 1,
+            ],
+            [
+                'name' => 'Yield Dotted Area',
+                'series_type' => 'area',
+                'measure_unit' => '%',
+                'color' => '#0d9488',
+                'data_source' => 'productions',
+                'aggregate_field' => 'count',
+                'aggregate_function' => 'avg',
+                'group_by' => 'month',
+                'filters' => [],
+                'is_formula' => true,
+                'formula_expression' => 'S1 / S0 * 100',
+                'series_options' => $dottedAreaSeriesOptions,
+                'sort_order' => 2,
+            ],
+            [
+                'name' => 'Reception Batches Scatter',
+                'series_type' => 'scatter',
+                'measure_unit' => 'Kg',
+                'color' => '#7c3aed',
+                'data_source' => 'charges',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+                'filters' => ['category_id' => $this->chargeCategory->id],
+                'series_options' => $scatterSeriesOptions,
+                'sort_order' => 3,
+            ],
+        ],
+    ];
+
+    // 1. Preview without saving preserves chart_options & series_options
+    $previewRes = $this->postJson('/api/custom-charts/preview', $payload);
+    $previewRes->assertOk()
+        ->assertJsonPath('categories', ['2026-01'])
+        ->assertJsonPath('chart_options.grid_stroke_dash_array', 6)
+        ->assertJsonPath('chart_options.animations_speed', 650)
+        ->assertJsonPath('chart_options.annotations_yaxis.0.labelText', 'Target 1.5T')
+        ->assertJsonPath('series.0.type', 'column')
+        ->assertJsonPath('series.0.series_options', $columnSeriesOptions)
+        ->assertJsonPath('series.1.type', 'line')
+        ->assertJsonPath('series.1.series_options', $dashedLineSeriesOptions)
+        ->assertJsonPath('series.2.type', 'area')
+        ->assertJsonPath('series.2.series_options', $dottedAreaSeriesOptions)
+        ->assertJsonPath('series.2.data', [80])
+        ->assertJsonPath('series.3.type', 'scatter')
+        ->assertJsonPath('series.3.series_options', $scatterSeriesOptions);
+    expect(CustomChart::count())->toBe(0);
+
+    // 2. Store persists chart_options & series_options cleanly
+    $storeRes = $this->postJson('/api/custom-charts', $payload);
+    $storeRes->assertCreated()
+        ->assertJsonPath('custom_chart.chart_options.legend_position', 'bottom')
+        ->assertJsonPath('custom_chart.chart_options.annotations_yaxis.0.y', 1500)
+        ->assertJsonPath('custom_chart.series.0.series_options', $columnSeriesOptions)
+        ->assertJsonPath('custom_chart.series.1.series_options', $dashedLineSeriesOptions)
+        ->assertJsonPath('custom_chart.series.2.series_options', $dottedAreaSeriesOptions)
+        ->assertJsonPath('custom_chart.series.3.series_options', $scatterSeriesOptions);
+
+    $chartId = $storeRes->json('custom_chart.id');
+
+    $savedChart = CustomChart::with('series')->findOrFail($chartId);
+    expect($savedChart->chart_options)->toBe($complexChartOptions)
+        ->and($savedChart->series[0]->series_options)->toBe($columnSeriesOptions)
+        ->and($savedChart->series[1]->series_options)->toBe($dashedLineSeriesOptions)
+        ->and($savedChart->series[2]->series_options)->toBe($dottedAreaSeriesOptions)
+        ->and($savedChart->series[3]->series_options)->toBe($scatterSeriesOptions);
+
+    // 3. Fetch /data returns faithful chart_options and series_options
+    $dataRes = $this->getJson("/api/custom-charts/{$chartId}/data");
+    $dataRes->assertOk()
+        ->assertJsonPath('categories', ['2026-01'])
+        ->assertJsonPath('chart_options', $complexChartOptions)
+        ->assertJsonPath('series.0.series_options', $columnSeriesOptions)
+        ->assertJsonPath('series.0.data', [1000])
+        ->assertJsonPath('series.1.series_options', $dashedLineSeriesOptions)
+        ->assertJsonPath('series.1.data', [800])
+        ->assertJsonPath('series.2.series_options', $dottedAreaSeriesOptions)
+        ->assertJsonPath('series.2.data', [80])
+        ->assertJsonPath('series.3.series_options', $scatterSeriesOptions)
+        ->assertJsonPath('series.3.data', [1000]);
+
+    // 4. Duplicate copies chart_options and every series' series_options
+    $dupRes = $this->postJson("/api/custom-charts/{$chartId}/duplicate");
+    $dupRes->assertCreated()
+        ->assertJsonPath('custom_chart.title', 'Complex Mixed Design Studio (Copy)')
+        ->assertJsonPath('custom_chart.chart_options', $complexChartOptions)
+        ->assertJsonPath('custom_chart.series.0.series_options', $columnSeriesOptions)
+        ->assertJsonPath('custom_chart.series.1.series_options', $dashedLineSeriesOptions)
+        ->assertJsonPath('custom_chart.series.2.series_options', $dottedAreaSeriesOptions)
+        ->assertJsonPath('custom_chart.series.3.series_options', $scatterSeriesOptions);
+
+    $dupId = $dupRes->json('custom_chart.id');
+    expect($dupId)->not->toBe($chartId);
+
+    $this->getJson("/api/custom-charts/{$dupId}/data")
+        ->assertOk()
+        ->assertJsonPath('chart_options', $complexChartOptions)
+        ->assertJsonPath('series.1.series_options', $dashedLineSeriesOptions);
+
+    // 5. Update modifies chart_options and series_options cleanly (including dashdot & empty defaults)
+    $updatedChartOptions = [
+        ...$complexChartOptions,
+        'theme_palette' => 'palette3',
+        'grid_show' => false,
+        'annotations_yaxis' => [],
+    ];
+    $updatedSeries0Options = [
+        'stroke_style' => 'dashdot',
+        'stroke_width' => 2,
+        'fill_type' => 'pattern',
+        'pattern_style' => 'circles',
+        'pattern_stroke_width' => 3,
+    ];
+
+    $updatePayload = [
+        ...$payload,
+        'title' => 'Complex Mixed Design Updated',
+        'chart_options' => $updatedChartOptions,
+        'series' => [
+            [
+                ...$payload['series'][0],
+                'series_options' => $updatedSeries0Options,
+            ],
+            [
+                ...collect($payload['series'][1])->except('series_options')->all(),
+            ],
+        ],
+    ];
+
+    $this->putJson("/api/custom-charts/{$chartId}", $updatePayload)
+        ->assertOk()
+        ->assertJsonPath('custom_chart.chart_options.theme_palette', 'palette3')
+        ->assertJsonPath('custom_chart.chart_options.grid_show', false)
+        ->assertJsonPath('custom_chart.series.0.series_options', $updatedSeries0Options)
+        ->assertJsonPath('custom_chart.series.1.series_options', []);
+
+    $this->getJson("/api/custom-charts/{$chartId}/data")
+        ->assertOk()
+        ->assertJsonPath('chart_options.theme_palette', 'palette3')
+        ->assertJsonPath('chart_options.grid_show', false)
+        ->assertJsonPath('series.0.series_options', $updatedSeries0Options)
+        ->assertJsonPath('series.1.series_options', []);
+});
+
+test('supports scatter and polarArea types and rejects invalid types or non-array options', function () {
+    $charge = Charge::create([
+        'date' => '2026-04-10',
+        'charge_category_id' => $this->chargeCategory->id,
+        'supplier_id' => $this->supplier->id,
+        'total_weight' => 600,
+    ]);
+    DetailCharge::create([
+        'charge_id' => $charge->id,
+        'detail_charge_category_id' => $this->detailChargeCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 600,
+        'unit_price' => 5,
+        'total_price' => 3000,
+    ]);
+
+    // Scatter chart (omitted series_type defaults to 'scatter' and omitted series_options defaults to [])
+    $scatterRes = $this->postJson('/api/custom-charts', [
+        'title' => 'Scatter Chart',
+        'chart_type' => 'scatter',
+        'display_type' => 'chart',
+        'date_range_type' => 'fixed_year',
+        'fixed_year' => 2026,
+        'series' => [
+            [
+                'name' => 'Scatter Charges',
+                'data_source' => 'charges',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+            ],
+        ],
+    ])->assertCreated()
+        ->assertJsonPath('custom_chart.chart_type', 'scatter')
+        ->assertJsonPath('custom_chart.series.0.series_type', 'scatter')
+        ->assertJsonPath('custom_chart.series.0.series_options', []);
+
+    $this->getJson('/api/custom-charts/' . $scatterRes->json('custom_chart.id') . '/data')
+        ->assertOk()
+        ->assertJsonPath('chart_options', [])
+        ->assertJsonPath('series.0.type', 'scatter')
+        ->assertJsonPath('series.0.series_options', [])
+        ->assertJsonPath('series.0.data', [600]);
+
+    // PolarArea chart with custom polar/pie options
+    $polarRes = $this->postJson('/api/custom-charts', [
+        'title' => 'Polar Area Chart',
+        'chart_type' => 'polarArea',
+        'display_type' => 'chart',
+        'date_range_type' => 'fixed_year',
+        'fixed_year' => 2026,
+        'chart_options' => [
+            'pie_start_angle' => -90,
+            'pie_end_angle' => 270,
+            'pie_stroke_width' => 2,
+        ],
+        'series' => [
+            [
+                'name' => 'Polar Charges',
+                'series_type' => 'polarArea',
+                'data_source' => 'charges',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+                'series_options' => [
+                    'fill_opacity' => 0.75,
+                    'stroke_width' => 2,
+                ],
+            ],
+        ],
+    ])->assertCreated()
+        ->assertJsonPath('custom_chart.chart_type', 'polarArea')
+        ->assertJsonPath('custom_chart.series.0.series_type', 'polarArea');
+
+    $this->getJson('/api/custom-charts/' . $polarRes->json('custom_chart.id') . '/data')
+        ->assertOk()
+        ->assertJsonPath('chart_options.pie_start_angle', -90)
+        ->assertJsonPath('series.0.type', 'polarArea')
+        ->assertJsonPath('series.0.series_options.fill_opacity', 0.75);
+
+    // Reject unsupported chart_type
+    $this->postJson('/api/custom-charts', [
+        'title' => 'Invalid Type',
+        'chart_type' => 'candlestick',
+        'display_type' => 'chart',
+        'date_range_type' => 'all',
+        'series' => [
+            ['name' => 'S0', 'data_source' => 'charges'],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['chart_type']);
+
+    // Reject unsupported series_type
+    $this->postJson('/api/custom-charts', [
+        'title' => 'Invalid Series Type',
+        'chart_type' => 'mixed',
+        'display_type' => 'chart',
+        'date_range_type' => 'all',
+        'series' => [
+            ['name' => 'S0', 'series_type' => 'radialBar', 'data_source' => 'charges'],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['series.0.series_type']);
+
+    // Reject non-array chart_options & series_options
+    $this->postJson('/api/custom-charts', [
+        'title' => 'Invalid Options',
+        'chart_type' => 'line',
+        'display_type' => 'chart',
+        'date_range_type' => 'all',
+        'chart_options' => 'not-an-array',
+        'series' => [
+            ['name' => 'S0', 'series_type' => 'line', 'series_options' => 'bad', 'data_source' => 'charges'],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['chart_options', 'series.0.series_options']);
+});

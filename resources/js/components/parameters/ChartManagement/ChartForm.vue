@@ -195,7 +195,7 @@
 
                 <v-col cols="6" md="3">
                   <v-switch
-                    v-if="['bar', 'mixed'].includes(form.chart_type)"
+                    v-if="['bar', 'area', 'line', 'mixed'].includes(form.chart_type)"
                     v-model="chartOptions.stacked"
                     :label="$t('stacked') || 'Empilé'"
                     color="#0d9488"
@@ -344,6 +344,24 @@
                     <v-chip v-if="!s.is_formula && s.aggregate_field" size="x-small" variant="outlined" class="text-caption opacity-80">
                       {{ s.aggregate_function?.toUpperCase() }} • {{ s.aggregate_field }}
                     </v-chip>
+                    <v-chip
+                      v-if="s.series_options?.stroke_style && s.series_options.stroke_style !== 'solid'"
+                      size="x-small"
+                      variant="tonal"
+                      color="#0284c7"
+                      class="text-caption font-weight-medium"
+                    >
+                      {{ s.series_options.stroke_style }}
+                    </v-chip>
+                    <v-chip
+                      v-if="s.series_options?.yaxis_opposite"
+                      size="x-small"
+                      variant="tonal"
+                      color="amber-darken-2"
+                      class="text-caption font-weight-bold"
+                    >
+                      {{ $t('yaxis_right_short') }}
+                    </v-chip>
                   </div>
                   <template #actions>
                     <div class="d-flex align-center ga-1" @click.stop>
@@ -386,7 +404,7 @@
 
                     <v-col cols="6" sm="3">
                       <v-select
-                        v-model="s.series_type"
+                        :model-value="s.series_type"
                         :items="seriesTypes"
                         :label="$t('type') || 'Type'"
                         prepend-inner-icon="mdi-chart-line"
@@ -395,6 +413,7 @@
                         density="compact"
                         color="#0d9488"
                         hide-details
+                        @update:model-value="val => onSeriesTypeChange(s, idx, val)"
                       ></v-select>
                     </v-col>
 
@@ -785,6 +804,580 @@
                       ></v-select>
                     </div>
                   </template>
+
+                  <!-- Per-Series ApexCharts Visual Design Controls -->
+                  <SeriesDesignPanel
+                    :series="s"
+                    :chart-type="form.chart_type"
+                    :chart-options="form.chart_options"
+                    :series-index="idx"
+                    :series-count="form.series.length"
+                    @update:series-option="({ key, value }) => onSeriesOptionChange(idx, key, value)"
+                    @update:chart-option="({ key, value }) => onChartOptionChange(key, value)"
+                    @reset-series-options="resetSeriesDesign(idx)"
+                  />
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
+
+            <!-- Chart-Wide Design & Target Annotations (chart_options) -->
+            <v-expansion-panels v-model="openChartDesignPanel" class="chart-design-panels mt-4">
+              <v-expansion-panel class="chart-design-panel-card">
+                <v-expansion-panel-title class="py-2 px-4">
+                  <div class="d-flex align-center ga-2 flex-wrap flex-grow-1 pr-2">
+                    <div class="chart-design-badge">
+                      <v-icon size="18" color="#0d9488">mdi-tune-vertical-variant</v-icon>
+                    </div>
+                    <div>
+                      <div class="text-subtitle-2 font-weight-bold">{{ $t('chart_wide_design') }}</div>
+                      <div class="text-caption text-medium-emphasis">{{ $t('chart_wide_design_desc') }}</div>
+                    </div>
+                    <v-chip size="x-small" color="#0d9488" variant="tonal" class="font-weight-bold ml-1">
+                      {{ form.chart_options.theme_palette === 'custom' ? $t('palette_custom_series') : form.chart_options.theme_palette }}
+                    </v-chip>
+                    <v-chip
+                      v-if="(form.chart_options.annotations_yaxis || []).length > 0"
+                      size="x-small"
+                      color="#e11d48"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      {{ $t('chart_badge_targets', { count: form.chart_options.annotations_yaxis.length }) }}
+                    </v-chip>
+                  </div>
+                  <template #actions>
+                    <div class="d-flex align-center ga-1" @click.stop>
+                      <v-tooltip :text="$t('reset_chart_design')" location="top">
+                        <template #activator="{ props }">
+                          <v-btn
+                            v-bind="props"
+                            icon="mdi-restore"
+                            size="x-small"
+                            variant="text"
+                            color="grey"
+                            @click.stop="resetChartWideDesign"
+                          />
+                        </template>
+                      </v-tooltip>
+                    </div>
+                  </template>
+                </v-expansion-panel-title>
+
+                <v-expansion-panel-text class="pt-3 px-4 pb-4">
+                  <!-- Theme Palette & Drop Shadow -->
+                  <div class="chart-wide-subcard rounded-xl pa-4 mb-3 border">
+                    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                      <div class="d-flex align-center ga-2 text-caption font-weight-bold">
+                        <v-icon size="16" color="#0d9488">mdi-palette-swatch</v-icon>
+                        <span>{{ $t('theme_palette') }}</span>
+                      </div>
+                      <span
+                        v-if="form.chart_options.theme_palette && form.chart_options.theme_palette !== 'custom'"
+                        class="text-caption text-medium-emphasis"
+                      >
+                        {{ $t('palette_overrides_series_colors_hint') }}
+                      </span>
+                    </div>
+
+                    <div class="palette-grid mb-3">
+                      <button
+                        type="button"
+                        class="palette-chip-btn"
+                        :class="{ 'is-active': (form.chart_options.theme_palette || 'custom') === 'custom' }"
+                        @click="onChartOptionChange('theme_palette', 'custom')"
+                      >
+                        <div class="d-flex align-center ga-1">
+                          <span
+                            v-for="(sc, scIdx) in customSeriesPaletteDots"
+                            :key="`cust-dot-${scIdx}`"
+                            class="palette-dot"
+                            :style="{ backgroundColor: sc }"
+                          ></span>
+                        </div>
+                        <span class="palette-lbl">{{ $t('palette_custom_series') }}</span>
+                      </button>
+
+                      <button
+                        v-for="(colors, pKey) in apexPalettes"
+                        :key="pKey"
+                        type="button"
+                        class="palette-chip-btn"
+                        :class="{ 'is-active': form.chart_options.theme_palette === pKey }"
+                        @click="onChartOptionChange('theme_palette', pKey)"
+                      >
+                        <div class="d-flex align-center ga-1">
+                          <span
+                            v-for="(hex, hIdx) in colors"
+                            :key="`${pKey}-${hIdx}`"
+                            class="palette-dot"
+                            :style="{ backgroundColor: hex }"
+                          ></span>
+                        </div>
+                        <span class="palette-lbl">{{ pKey }}</span>
+                      </button>
+                    </div>
+
+                    <v-divider class="my-3" />
+                    <div class="d-flex align-center ga-2 text-caption font-weight-bold mb-2">
+                      <v-icon size="16" color="#0d9488">mdi-box-shadow</v-icon>
+                      <span>{{ $t('chart_drop_shadow') }}</span>
+                    </div>
+                    <v-row dense align="center">
+                      <v-col cols="12" sm="4">
+                        <v-switch
+                          v-model="form.chart_options.drop_shadow_enabled"
+                          :label="$t('chart_drop_shadow')"
+                          color="#0d9488"
+                          density="compact"
+                          hide-details
+                        />
+                      </v-col>
+                      <v-col cols="6" sm="4">
+                        <div class="d-flex align-center justify-space-between text-caption mb-1">
+                          <span class="text-medium-emphasis">{{ $t('shadow_blur') }}</span>
+                          <span class="font-weight-bold">{{ form.chart_options.drop_shadow_blur ?? 4 }}px</span>
+                        </div>
+                        <v-slider
+                          v-model="form.chart_options.drop_shadow_blur"
+                          :disabled="!form.chart_options.drop_shadow_enabled"
+                          :min="1"
+                          :max="12"
+                          :step="1"
+                          color="#0d9488"
+                          density="compact"
+                          hide-details
+                        />
+                      </v-col>
+                      <v-col cols="6" sm="4">
+                        <div class="d-flex align-center justify-space-between text-caption mb-1">
+                          <span class="text-medium-emphasis">{{ $t('shadow_opacity') }}</span>
+                          <span class="font-weight-bold">{{ Math.round((form.chart_options.drop_shadow_opacity ?? 0.25) * 100) }}%</span>
+                        </div>
+                        <v-slider
+                          v-model="form.chart_options.drop_shadow_opacity"
+                          :disabled="!form.chart_options.drop_shadow_enabled"
+                          :min="0.05"
+                          :max="0.8"
+                          :step="0.05"
+                          color="#0d9488"
+                          density="compact"
+                          hide-details
+                        />
+                      </v-col>
+                    </v-row>
+                  </div>
+
+                  <!-- Grid & Lines + Legend & Tooltip -->
+                  <v-row dense class="mb-3">
+                    <v-col v-if="!['pie', 'donut', 'polarArea'].includes(form.chart_type)" cols="12" md="6">
+                      <div class="chart-wide-subcard rounded-xl pa-4 h-100 border">
+                        <div class="d-flex align-center ga-2 text-caption font-weight-bold mb-3">
+                          <v-icon size="16" color="#0d9488">mdi-grid</v-icon>
+                          <span>{{ $t('grid_and_lines') }}</span>
+                        </div>
+
+                        <v-row dense align="center" class="mb-2">
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.grid_show"
+                              :label="$t('grid_show')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <div class="d-flex align-center justify-space-between text-caption mb-1">
+                              <span class="text-medium-emphasis">{{ $t('grid_dash_array') }}</span>
+                              <span class="font-weight-bold">{{ form.chart_options.grid_stroke_dash_array || 0 }}px</span>
+                            </div>
+                            <v-slider
+                              v-model="form.chart_options.grid_stroke_dash_array"
+                              :disabled="!form.chart_options.grid_show"
+                              :min="0"
+                              :max="12"
+                              :step="1"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+
+                        <v-row dense>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.grid_yaxis_lines"
+                              :disabled="!form.chart_options.grid_show"
+                              :label="$t('grid_yaxis_lines')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.grid_xaxis_lines"
+                              :disabled="!form.chart_options.grid_show"
+                              :label="$t('grid_xaxis_lines')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+                      </div>
+                    </v-col>
+
+                    <v-col cols="12" :md="['pie', 'donut', 'polarArea'].includes(form.chart_type) ? 12 : 6">
+                      <div class="chart-wide-subcard rounded-xl pa-4 h-100 border">
+                        <div class="d-flex align-center ga-2 text-caption font-weight-bold mb-3">
+                          <v-icon size="16" color="#0d9488">mdi-format-list-bulleted</v-icon>
+                          <span>{{ $t('legend_and_tooltip') }}</span>
+                        </div>
+
+                        <v-row dense align="center" class="mb-2">
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.legend_show"
+                              :label="$t('legend_show')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.legend_floating"
+                              :disabled="!form.chart_options.legend_show"
+                              :label="$t('legend_floating')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+
+                        <v-row dense class="mb-2">
+                          <v-col cols="6">
+                            <v-select
+                              v-model="form.chart_options.legend_position"
+                              :disabled="!form.chart_options.legend_show"
+                              :items="legendPositionOptions"
+                              :label="$t('legend_position')"
+                              variant="outlined"
+                              rounded
+                              density="compact"
+                              color="#0d9488"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-select
+                              v-model="form.chart_options.legend_horizontal_align"
+                              :disabled="!form.chart_options.legend_show"
+                              :items="legendAlignOptions"
+                              :label="$t('legend_align')"
+                              variant="outlined"
+                              rounded
+                              density="compact"
+                              color="#0d9488"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+
+                        <v-switch
+                          v-if="!['pie', 'donut', 'polarArea'].includes(form.chart_type)"
+                          :model-value="Boolean(form.chart_options.tooltip_shared)"
+                          :label="$t('tooltip_shared')"
+                          color="#0d9488"
+                          density="compact"
+                          hide-details
+                          @update:model-value="onTooltipSharedToggle"
+                        />
+                      </div>
+                    </v-col>
+                  </v-row>
+
+                  <!-- Data Labels & Stacking + Animations & Toolbar -->
+                  <v-row dense class="mb-3">
+                    <v-col cols="12" md="6">
+                      <div class="chart-wide-subcard rounded-xl pa-4 h-100 border">
+                        <div class="d-flex align-center ga-2 text-caption font-weight-bold mb-3">
+                          <v-icon size="16" color="#0d9488">mdi-label-multiple-outline</v-icon>
+                          <span>{{ $t('data_labels_and_stacking') }}</span>
+                        </div>
+
+                        <v-row dense align="center" class="mb-2">
+                          <v-col cols="6">
+                            <v-switch
+                              :model-value="Boolean(form.chart_options.data_labels_enabled)"
+                              :label="$t('global_data_labels')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                              @update:model-value="onDataLabelsToggle"
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.data_labels_pill"
+                              :label="$t('data_labels_pill')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+
+                        <div class="mb-2">
+                          <div class="d-flex align-center justify-space-between text-caption mb-1">
+                            <span class="text-medium-emphasis">{{ $t('data_labels_offset_y') }}</span>
+                            <span class="font-weight-bold">{{ form.chart_options.data_labels_offset_y ?? 0 }}px</span>
+                          </div>
+                          <v-slider
+                            v-model="form.chart_options.data_labels_offset_y"
+                            :min="-30"
+                            :max="30"
+                            :step="2"
+                            color="#0d9488"
+                            density="compact"
+                            hide-details
+                          />
+                        </div>
+
+                        <v-row v-if="['bar', 'area', 'line', 'mixed'].includes(form.chart_type)" dense align="center" class="mt-2">
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="chartOptions.stacked"
+                              :label="$t('stacked')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col v-if="form.chart_type === 'bar' && chartOptions.stacked" cols="6">
+                            <v-select
+                              v-model="form.chart_options.stack_type"
+                              :items="stackTypeOptions"
+                              :label="$t('stack_type')"
+                              variant="outlined"
+                              rounded
+                              density="compact"
+                              color="#0d9488"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+                      </div>
+                    </v-col>
+
+                    <v-col cols="12" md="6">
+                      <div class="chart-wide-subcard rounded-xl pa-4 h-100 border">
+                        <div class="d-flex align-center ga-2 text-caption font-weight-bold mb-3">
+                          <v-icon size="16" color="#0d9488">mdi-animation-play-outline</v-icon>
+                          <span>{{ $t('animations_and_toolbar') }}</span>
+                        </div>
+
+                        <v-row dense align="center" class="mb-2">
+                          <v-col cols="5">
+                            <v-switch
+                              v-model="form.chart_options.animations_enabled"
+                              :label="$t('animations_enabled')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="7">
+                            <div class="d-flex align-center justify-space-between text-caption mb-1">
+                              <span class="text-medium-emphasis">{{ $t('animations_speed_ms') }}</span>
+                              <span class="font-weight-bold">{{ form.chart_options.animations_speed ?? 800 }}ms</span>
+                            </div>
+                            <v-slider
+                              v-model="form.chart_options.animations_speed"
+                              :disabled="!form.chart_options.animations_enabled"
+                              :min="150"
+                              :max="2000"
+                              :step="50"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+
+                        <v-divider class="my-2" />
+                        <v-row dense>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.toolbar_show"
+                              :label="$t('toolbar_show')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.toolbar_download"
+                              :disabled="!form.chart_options.toolbar_show"
+                              :label="$t('toolbar_download')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.toolbar_zoom"
+                              :disabled="!form.chart_options.toolbar_show"
+                              :label="$t('toolbar_zoom')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6">
+                            <v-switch
+                              v-model="form.chart_options.toolbar_pan"
+                              :disabled="!form.chart_options.toolbar_show"
+                              :label="$t('toolbar_pan')"
+                              color="#0d9488"
+                              density="compact"
+                              hide-details
+                            />
+                          </v-col>
+                        </v-row>
+                      </div>
+                    </v-col>
+                  </v-row>
+
+                  <!-- Horizontal Y-Axis Target Threshold Annotations -->
+                  <div class="chart-wide-subcard rounded-xl pa-4 border">
+                    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                      <div class="d-flex align-center ga-2 text-caption font-weight-bold">
+                        <v-icon size="16" color="#e11d48">mdi-target</v-icon>
+                        <span>{{ $t('target_annotations_title') }}</span>
+                      </div>
+                      <v-btn
+                        v-if="!['pie', 'donut', 'polarArea', 'radar'].includes(form.chart_type)"
+                        size="x-small"
+                        variant="tonal"
+                        color="#0d9488"
+                        rounded="pill"
+                        prepend-icon="mdi-plus"
+                        @click="addTargetAnnotation"
+                      >
+                        {{ $t('add_target_line') }}
+                      </v-btn>
+                    </div>
+
+                    <v-alert
+                      v-if="['pie', 'donut', 'polarArea', 'radar'].includes(form.chart_type)"
+                      variant="tonal"
+                      color="#0d9488"
+                      density="compact"
+                      rounded="lg"
+                      icon="mdi-information-outline"
+                      class="text-caption"
+                    >
+                      {{ $t('annotations_cartesian_only_hint') }}
+                    </v-alert>
+
+                    <div v-else-if="!(form.chart_options.annotations_yaxis || []).length" class="text-caption text-medium-emphasis py-2">
+                      {{ $t('no_target_annotations_hint') }}
+                    </div>
+
+                    <div v-else class="d-flex flex-column ga-2">
+                      <div
+                        v-for="(ann, aIdx) in form.chart_options.annotations_yaxis"
+                        :key="`ann-${aIdx}`"
+                        class="annotation-row rounded-lg pa-3 border"
+                      >
+                        <v-row dense align="center">
+                          <v-col cols="6" sm="3">
+                            <v-text-field
+                              v-model.number="ann.y"
+                              :label="$t('target_value')"
+                              type="number"
+                              prepend-inner-icon="mdi-crosshairs-gps"
+                              variant="outlined"
+                              rounded
+                              density="compact"
+                              color="#0d9488"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="6" sm="4">
+                            <v-text-field
+                              v-model="ann.labelText"
+                              :label="$t('target_label')"
+                              prepend-inner-icon="mdi-tag-text-outline"
+                              variant="outlined"
+                              rounded
+                              density="compact"
+                              color="#0d9488"
+                              hide-details
+                            />
+                          </v-col>
+                          <v-col cols="12" sm="4">
+                            <div class="d-flex align-center ga-2 flex-wrap">
+                              <button
+                                v-for="tc in ['#e11d48', '#0d9488', '#d97706', '#0284c7']"
+                                :key="tc"
+                                type="button"
+                                class="ann-color-dot"
+                                :class="{ 'is-selected': ann.borderColor === tc }"
+                                :style="{ backgroundColor: tc }"
+                                :title="$t('target_line_color')"
+                                @click="updateAnnotationColor(ann, tc)"
+                              ></button>
+                              <div class="custom-color-picker-wrap">
+                                <input
+                                  type="color"
+                                  :value="ann.borderColor || '#e11d48'"
+                                  class="custom-color-input"
+                                  :title="$t('target_line_color')"
+                                  @input="e => updateAnnotationColor(ann, e.target.value)"
+                                />
+                              </div>
+                              <v-btn
+                                size="x-small"
+                                rounded="lg"
+                                :variant="(ann.strokeDashArray ?? 5) > 0 ? 'flat' : 'outlined'"
+                                :color="(ann.strokeDashArray ?? 5) > 0 ? '#0d9488' : 'grey'"
+                                @click="ann.strokeDashArray = (ann.strokeDashArray ?? 5) > 0 ? 0 : 5"
+                              >
+                                {{ (ann.strokeDashArray ?? 5) > 0 ? $t('stroke_dashed') : $t('stroke_solid') }}
+                              </v-btn>
+                              <v-select
+                                v-model.number="ann.borderWidth"
+                                :items="[1, 2, 3, 4]"
+                                :label="$t('target_line_width')"
+                                variant="outlined"
+                                rounded
+                                density="compact"
+                                color="#0d9488"
+                                hide-details
+                                style="max-width: 84px;"
+                              />
+                            </div>
+                          </v-col>
+                          <v-col cols="12" sm="1" class="d-flex justify-end">
+                            <v-btn
+                              icon="mdi-delete-outline"
+                              size="x-small"
+                              variant="text"
+                              color="error"
+                              @click="removeTargetAnnotation(aIdx)"
+                            />
+                          </v-col>
+                        </v-row>
+                      </div>
+                    </div>
+                  </div>
                 </v-expansion-panel-text>
               </v-expansion-panel>
             </v-expansion-panels>
@@ -824,7 +1417,7 @@
                 <div class="d-flex align-center justify-space-between mb-3 px-2">
                   <div class="d-flex align-center ga-2">
                     <v-icon color="#0d9488" size="20">mdi-chart-box-outline</v-icon>
-                    <span class="font-weight-bold text-subtitle-2">{{ form.title || 'Graphique sans titre' }}</span>
+                    <span class="font-weight-bold text-subtitle-2">{{ form.title || $t('untitled_chart') }}</span>
                   </div>
                   <v-chip size="x-small" color="#0d9488" variant="tonal" class="font-weight-bold text-uppercase">
                     {{ form.chart_type }}
@@ -1009,6 +1602,7 @@ import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useCustomChart } from '@/stores/CustomChart';
 import ChartPreview from './ChartPreview.vue';
+import SeriesDesignPanel from './SeriesDesignPanel.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 
 const DESIGNER_COLORS = [
@@ -1024,9 +1618,22 @@ const DESIGNER_COLORS = [
   '#475569', // Slate Steel
 ];
 
+const APEX_PALETTES = {
+  palette1: ['#008FFB', '#00E396', '#FEB019', '#FF4560', '#775DD0'],
+  palette2: ['#3f51b5', '#03a9f4', '#4caf50', '#f9ce1d', '#FF9800'],
+  palette3: ['#33b2df', '#546E7A', '#d4526e', '#13d8aa', '#A5978B'],
+  palette4: ['#4ecdc4', '#c7f464', '#81D4FA', '#fd6a6a', '#546E7A'],
+  palette5: ['#2b908f', '#f9a3a4', '#90ee7e', '#fa4443', '#69d2e7'],
+  palette6: ['#449DD1', '#F86624', '#EA3546', '#662E9B', '#C5D86D'],
+  palette7: ['#D7263D', '#1B998B', '#2E294E', '#F46036', '#E2C044'],
+  palette8: ['#662E9B', '#F86624', '#F9C80E', '#EA3546', '#43BCCD'],
+  palette9: ['#5C4742', '#A5978B', '#8D5B4C', '#5A2A27', '#C4BBAF'],
+  palette10: ['#A300D6', '#7D02EB', '#5653FE', '#2983FF', '#00B1F2'],
+};
+
 export default {
   name: 'ChartForm',
-  components: { ChartPreview, SegmentedPillToggle },
+  components: { ChartPreview, SeriesDesignPanel, SegmentedPillToggle },
   props: {
     editChart: { type: Object, default: null }
   },
@@ -1036,16 +1643,22 @@ export default {
       step: 1,
       saving: false,
       openSeriesPanel: 0,
+      openChartDesignPanel: null,
       showSplitPreview: true,
       previewLoading: false,
       previewCategories: [],
       previewSeries: [],
       chartOptions: { stacked: false },
+      _tooltipTouched: false,
+      _dataLabelsTouched: false,
+      _legendPosTouched: false,
+      _lastFetchedQuerySig: '',
       serverErrors: {},
       snackbar: { show: false, text: '', detail: '', color: 'success' },
       snackbarProgress: 100,
       snackbarTimer: null,
       designerColors: DESIGNER_COLORS,
+      apexPalettes: APEX_PALETTES,
       form: this.getDefaultForm(),
     };
   },
@@ -1093,6 +1706,8 @@ export default {
         { value: 'pie', title: this.$t('visual_type_pie') || 'Camembert', icon: 'mdi-chart-pie', desc: this.$t('visual_type_pie_desc') || 'Répartition d\'un ensemble' },
         { value: 'mixed', title: this.$t('visual_type_mixed') || 'Mixte', icon: 'mdi-chart-multiline', desc: this.$t('visual_type_mixed_desc') || 'Barres + Lignes combinées' },
         { value: 'radar', title: this.$t('visual_type_radar') || 'Radar', icon: 'mdi-spider-web', desc: this.$t('visual_type_radar_desc') || 'Performance multi-critères' },
+        { value: 'scatter', title: this.$t('visual_type_scatter'), icon: 'mdi-chart-scatter-plot', desc: this.$t('visual_type_scatter_desc') },
+        { value: 'polarArea', title: this.$t('visual_type_polar_area'), icon: 'mdi-chart-arc', desc: this.$t('visual_type_polar_area_desc') },
       ];
     },
 
@@ -1116,13 +1731,67 @@ export default {
       return Array.from({ length: 10 }, (_, i) => y - 5 + i);
     },
     seriesTypes() {
-      return [
+      const cartesian = [
         { title: this.$t('visual_type_bar') || 'Barre / Colonne', value: 'column' },
         { title: this.$t('visual_type_line') || 'Ligne', value: 'line' },
         { title: this.$t('visual_type_area') || 'Aire', value: 'area' },
+        { title: this.$t('visual_type_scatter'), value: 'scatter' },
+      ];
+      if (this.form.chart_type === 'mixed') {
+        return cartesian;
+      }
+      return [
+        ...cartesian,
         { title: this.$t('visual_type_donut') || 'Donut', value: 'donut' },
         { title: this.$t('visual_type_pie') || 'Camembert', value: 'pie' },
+        { title: this.$t('visual_type_radar'), value: 'radar' },
+        { title: this.$t('visual_type_polar_area'), value: 'polarArea' },
       ];
+    },
+    customSeriesPaletteDots() {
+      const dots = (this.form.series || []).map(s => s.color).filter(Boolean).slice(0, 5);
+      return dots.length ? dots : this.designerColors.slice(0, 5);
+    },
+    legendPositionOptions() {
+      return [
+        { title: this.$t('pos_top'), value: 'top' },
+        { title: this.$t('pos_bottom_label'), value: 'bottom' },
+        { title: this.$t('pos_left'), value: 'left' },
+        { title: this.$t('pos_right'), value: 'right' },
+      ];
+    },
+    legendAlignOptions() {
+      return [
+        { title: this.$t('align_left'), value: 'left' },
+        { title: this.$t('align_center'), value: 'center' },
+        { title: this.$t('align_right'), value: 'right' },
+      ];
+    },
+    stackTypeOptions() {
+      return [
+        { title: this.$t('stack_normal'), value: 'normal' },
+        { title: this.$t('stack_percent'), value: '100%' },
+      ];
+    },
+    dataQuerySignature() {
+      return JSON.stringify({
+        display_type: this.form.display_type,
+        date_range_type: this.form.date_range_type,
+        fixed_month: this.form.fixed_month,
+        fixed_year: this.form.fixed_year,
+        dynamic_start: this.form.dynamic_start,
+        dynamic_end: this.form.dynamic_end,
+        series: (this.form.series || []).map(s => ({
+          is_visible: s.is_visible !== false,
+          data_source: s.data_source,
+          aggregate_field: s.aggregate_field,
+          aggregate_function: s.aggregate_function,
+          group_by: s.group_by,
+          filters: s.filters,
+          is_formula: Boolean(s.is_formula),
+          formula_expression: s.formula_expression,
+        })),
+      });
     },
     measureUnits() {
       return [
@@ -1246,10 +1915,29 @@ export default {
     },
     'form.chart_type'(newType) {
       this.updateSeriesTypesForMainType(newType);
+      this.syncPreviewSeriesVisuals();
       this.loadPreview();
     },
     'form.display_type'() {
       this.loadPreview();
+    },
+    dataQuerySignature() {
+      this.loadPreviewDebounced();
+    },
+    'chartOptions.stacked'(val) {
+      if (this.form?.chart_options) {
+        this.form.chart_options.stacked = Boolean(val);
+      }
+    },
+    'form.chart_options': {
+      deep: true,
+      handler(val) {
+        const stacked = Boolean(val?.stacked);
+        if (this.chartOptions.stacked !== stacked) {
+          this.chartOptions.stacked = stacked;
+        }
+        this.loadPreviewDebounced();
+      },
     },
     'form.series': {
       deep: true,
@@ -1259,6 +1947,112 @@ export default {
     },
   },
   methods: {
+    plainObject(val) {
+      return val && typeof val === 'object' && !Array.isArray(val) ? val : {};
+    },
+    getDefaultChartOptions(overrides = {}) {
+      return {
+        stacked: false,
+        stack_type: 'normal',
+
+        bar_horizontal: false,
+        bar_column_width: '55%',
+        bar_border_radius: 6,
+        bar_border_radius_application: 'end',
+        bar_border_radius_when_stacked: 'last',
+        bar_distributed: false,
+        bar_data_labels_position: 'top',
+
+        pie_custom_scale: 1,
+        pie_offset_x: 0,
+        pie_offset_y: 0,
+        pie_expand_on_click: true,
+        pie_start_angle: 0,
+        pie_end_angle: 360,
+        pie_stroke_width: 2,
+        pie_data_labels_offset: 0,
+        donut_size: '60%',
+        donut_labels_show: true,
+        donut_total_show: true,
+        donut_total_always: false,
+        donut_total_label: 'Total',
+
+        radar_size: null,
+        radar_polygon_stroke_color: null,
+        radar_connector_color: null,
+        radar_polygon_fill_colors: null,
+
+        stroke_line_cap: 'round',
+        marker_hover_offset: 3,
+        gradient_shade: 'light',
+        gradient_type: 'vertical',
+        pattern_width: 6,
+        pattern_height: 6,
+
+        animations_enabled: true,
+        animations_speed: 800,
+
+        legend_show: true,
+        legend_position: 'top',
+        legend_horizontal_align: 'center',
+        legend_floating: false,
+
+        grid_show: true,
+        grid_stroke_dash_array: 4,
+        grid_xaxis_lines: false,
+        grid_yaxis_lines: true,
+
+        data_labels_enabled: false,
+        data_labels_pill: false,
+        data_labels_offset_y: 0,
+
+        tooltip_shared: false,
+        tooltip_intersect: true,
+
+        toolbar_show: true,
+        toolbar_download: true,
+        toolbar_zoom: false,
+        toolbar_pan: false,
+
+        drop_shadow_enabled: false,
+        drop_shadow_blur: 4,
+        drop_shadow_opacity: 0.25,
+
+        theme_palette: 'custom',
+
+        annotations_yaxis: [],
+        ...this.plainObject(overrides),
+      };
+    },
+    getDefaultSeriesOptions(overrides = {}) {
+      return {
+        stroke_style: 'solid',
+        stroke_width: null,
+        stroke_curve: 'smooth',
+        stroke_line_cap: 'round',
+        stroke_color: null,
+
+        marker_size: null,
+        marker_shape: 'circle',
+        marker_stroke_width: 2,
+
+        fill_type: null,
+        fill_opacity: null,
+        gradient_opacity_from: null,
+        gradient_opacity_to: null,
+        pattern_style: 'slantedLines',
+        pattern_stroke_width: 2,
+
+        data_labels_enabled: null,
+        drop_shadow_enabled: false,
+
+        yaxis_opposite: false,
+        yaxis_min: null,
+        yaxis_max: null,
+        yaxis_logarithmic: false,
+        ...this.plainObject(overrides),
+      };
+    },
     getDefaultForm() {
       return {
         title: '',
@@ -1271,7 +2065,7 @@ export default {
         dynamic_end: new Date().toISOString().slice(0, 10),
         grid_cols: 6,
         is_active: true,
-        chart_options: {},
+        chart_options: this.getDefaultChartOptions(),
         series: [this.getDefaultSeries(0)],
       };
     },
@@ -1287,12 +2081,15 @@ export default {
         aggregate_function: 'sum',
         group_by: 'month',
         filters: {},
+        series_options: this.getDefaultSeriesOptions(overrides.series_options),
         is_formula: false,
         formula_expression: '',
         formula_series_refs: [],
         sort_order: idx,
         ...overrides,
       };
+      series.filters = this.plainObject(series.filters);
+      series.series_options = this.getDefaultSeriesOptions(series.series_options);
       if (!series.name) {
         series.name = this.buildDefaultSeriesName(series, idx);
       }
@@ -1356,11 +2153,38 @@ export default {
     buildNormalizedPayload() {
       const cleanFilters = (filters = {}) => {
         const cleaned = {};
-        Object.entries(filters || {}).forEach(([k, v]) => {
+        Object.entries(this.plainObject(filters)).forEach(([k, v]) => {
           if (v !== null && v !== undefined && v !== '') {
             cleaned[k] = v;
           }
         });
+        return cleaned;
+      };
+
+      const cleanSeriesOptions = (opts = {}, seriesType = 'column') => {
+        const cleaned = { ...this.getDefaultSeriesOptions(opts) };
+        const numericKeys = [
+          'stroke_width',
+          'marker_size',
+          'marker_stroke_width',
+          'fill_opacity',
+          'gradient_opacity_from',
+          'gradient_opacity_to',
+          'pattern_stroke_width',
+          'yaxis_min',
+          'yaxis_max',
+        ];
+        numericKeys.forEach(k => {
+          const val = cleaned[k];
+          if (val === '' || val === null || val === undefined || Number.isNaN(Number(val))) {
+            cleaned[k] = null;
+          } else {
+            cleaned[k] = Number(val);
+          }
+        });
+        if ((this.form.chart_type === 'scatter' || seriesType === 'scatter') && cleaned.marker_size !== null && cleaned.marker_size < 4) {
+          cleaned.marker_size = 4;
+        }
         return cleaned;
       };
 
@@ -1370,38 +2194,75 @@ export default {
           ...s,
           name: trimmedName || this.buildDefaultSeriesName(s, idx),
           filters: cleanFilters(s.filters),
+          series_options: cleanSeriesOptions(s.series_options, s.series_type),
           sort_order: idx,
         };
       });
+
+      const rawChartOpts = this.getDefaultChartOptions(this.form.chart_options);
+      const tooltipShared = Boolean(rawChartOpts.tooltip_shared);
+      const cleanAnnotations = (Array.isArray(rawChartOpts.annotations_yaxis) ? rawChartOpts.annotations_yaxis : [])
+        .filter(a => a && a.y !== null && a.y !== undefined && a.y !== '' && Number.isFinite(Number(a.y)))
+        .map(a => ({
+          y: Number(a.y),
+          y2: a.y2 !== null && a.y2 !== undefined && a.y2 !== '' && Number.isFinite(Number(a.y2)) ? Number(a.y2) : null,
+          borderColor: a.borderColor || '#e11d48',
+          borderWidth: Number(a.borderWidth || 2),
+          strokeDashArray: Number(a.strokeDashArray ?? 5),
+          fillColor: a.fillColor || 'rgba(225,29,72,0.12)',
+          opacity: Number(a.opacity ?? 0.2),
+          yAxisIndex: Number(a.yAxisIndex || 0),
+          labelText: (a.labelText || '').trim(),
+          labelBgColor: a.labelBgColor || a.borderColor || '#e11d48',
+          labelTextColor: a.labelTextColor || '#ffffff',
+        }));
 
       return {
         ...this.form,
         title: (this.form.title || '').trim(),
         chart_options: {
-          ...(this.form.chart_options || {}),
-          stacked: this.chartOptions.stacked,
+          ...rawChartOpts,
+          stacked: Boolean(this.chartOptions.stacked || rawChartOpts.stacked),
+          tooltip_shared: tooltipShared,
+          tooltip_intersect: !tooltipShared,
+          gradient_type: rawChartOpts.gradient_type === 'diagonal1' ? 'diagonal' : (rawChartOpts.gradient_type || 'vertical'),
+          annotations_yaxis: cleanAnnotations,
         },
         series,
       };
     },
     loadEdit(chart) {
       this.serverErrors = {};
+      const rawChartOpts = this.plainObject(chart.chart_options);
+      const ct = chart.chart_type || 'bar';
+      const typeDefaults = {
+        ...(['pie', 'donut', 'polarArea'].includes(ct) ? { data_labels_enabled: true, legend_position: 'bottom' } : {}),
+        ...(['line', 'area', 'mixed'].includes(ct) ? { tooltip_shared: true, tooltip_intersect: false } : {}),
+      };
+      this._tooltipTouched = Object.prototype.hasOwnProperty.call(rawChartOpts, 'tooltip_shared');
+      this._dataLabelsTouched = Object.prototype.hasOwnProperty.call(rawChartOpts, 'data_labels_enabled');
+      this._legendPosTouched = Object.prototype.hasOwnProperty.call(rawChartOpts, 'legend_position');
+
       this.form = {
         ...chart,
         dynamic_start: chart.dynamic_start ? chart.dynamic_start.slice(0, 10) : null,
         dynamic_end: chart.dynamic_end ? chart.dynamic_end.slice(0, 10) : null,
-        chart_options: chart.chart_options || {},
+        chart_options: this.getDefaultChartOptions({ ...typeDefaults, ...rawChartOpts }),
         series: (chart.series || []).map((s, idx) => this.getDefaultSeries(idx, {
           ...s,
-          filters: s.filters || {},
+          filters: this.plainObject(s.filters),
+          series_options: this.plainObject(s.series_options),
         })),
       };
-      this.chartOptions.stacked = this.form.chart_options?.stacked || false;
+      this.chartOptions.stacked = Boolean(this.form.chart_options?.stacked);
       this.step = 1;
       this.loadPreview();
     },
     resetForm() {
       this.serverErrors = {};
+      this._tooltipTouched = false;
+      this._dataLabelsTouched = false;
+      this._legendPosTouched = false;
       this.form = this.getDefaultForm();
       this.chartOptions.stacked = false;
       this.step = 1;
@@ -1409,7 +2270,9 @@ export default {
     },
     addSeries() {
       const newIdx = this.form.series.length;
-      this.form.series.push(this.getDefaultSeries(newIdx));
+      const ct = this.form.chart_type || 'bar';
+      const defaultSeriesType = ct === 'bar' ? 'column' : (ct === 'mixed' ? 'line' : ct);
+      this.form.series.push(this.getDefaultSeries(newIdx, { series_type: defaultSeriesType }));
       this.openSeriesPanel = newIdx;
     },
     removeSeries(idx) {
@@ -1417,23 +2280,140 @@ export default {
         this.form.series.splice(idx, 1);
       }
     },
+    onSeriesTypeChange(series, idx, nextType) {
+      series.series_type = nextType;
+      const cartesian = ['column', 'line', 'area', 'scatter'];
+      if (this.form.chart_type !== 'mixed') {
+        if (cartesian.includes(nextType)) {
+          if (this.form.series.length > 1) {
+            const types = new Set(this.form.series.map(s => s.series_type || 'column'));
+            if (types.size > 1) {
+              this.form.chart_type = 'mixed';
+            }
+          } else {
+            this.form.chart_type = nextType === 'column' ? 'bar' : nextType;
+          }
+        } else if (['donut', 'pie', 'radar', 'polarArea'].includes(nextType)) {
+          this.form.chart_type = nextType;
+        }
+      }
+      this.syncPreviewSeriesVisuals();
+    },
+    onSeriesOptionChange(idx, key, value) {
+      const target = this.form.series[idx];
+      if (!target) return;
+      if (!target.series_options || Array.isArray(target.series_options)) {
+        target.series_options = this.getDefaultSeriesOptions();
+      }
+      target.series_options[key] = value;
+      this.syncPreviewSeriesVisuals();
+    },
+    onChartOptionChange(key, value) {
+      if (!this.form.chart_options || Array.isArray(this.form.chart_options)) {
+        this.form.chart_options = this.getDefaultChartOptions();
+      }
+      this.form.chart_options[key] = value;
+      if (key === 'stacked') {
+        this.chartOptions.stacked = Boolean(value);
+      }
+      this.syncPreviewSeriesVisuals();
+    },
+    onTooltipSharedToggle(val) {
+      this._tooltipTouched = true;
+      const shared = Boolean(val);
+      this.form.chart_options.tooltip_shared = shared;
+      this.form.chart_options.tooltip_intersect = !shared;
+    },
+    onDataLabelsToggle(val) {
+      this._dataLabelsTouched = true;
+      this.form.chart_options.data_labels_enabled = Boolean(val);
+    },
+    resetSeriesDesign(idx) {
+      const target = this.form.series[idx];
+      if (!target) return;
+      target.series_options = this.getDefaultSeriesOptions();
+      this.syncPreviewSeriesVisuals();
+    },
+    resetChartWideDesign() {
+      const ct = this.form.chart_type || 'bar';
+      this._tooltipTouched = false;
+      this._dataLabelsTouched = false;
+      this._legendPosTouched = false;
+      this.form.chart_options = this.getDefaultChartOptions({
+        data_labels_enabled: ['pie', 'donut', 'polarArea'].includes(ct),
+        legend_position: ['pie', 'donut', 'polarArea'].includes(ct) ? 'bottom' : 'top',
+        tooltip_shared: ['line', 'area', 'mixed'].includes(ct),
+        tooltip_intersect: !['line', 'area', 'mixed'].includes(ct),
+      });
+      this.chartOptions.stacked = false;
+      this.syncPreviewSeriesVisuals();
+    },
+    addTargetAnnotation() {
+      if (!Array.isArray(this.form.chart_options.annotations_yaxis)) {
+        this.form.chart_options.annotations_yaxis = [];
+      }
+      const firstData = (this.previewSeries?.[0]?.data || [])
+        .map(v => Number(v))
+        .filter(n => Number.isFinite(n));
+      const suggestedY = firstData.length
+        ? Math.round(firstData.reduce((acc, n) => acc + n, 0) / firstData.length)
+        : 1000;
+      this.form.chart_options.annotations_yaxis.push({
+        y: suggestedY,
+        y2: null,
+        borderColor: '#e11d48',
+        borderWidth: 2,
+        strokeDashArray: 5,
+        fillColor: 'rgba(225,29,72,0.12)',
+        opacity: 0.2,
+        yAxisIndex: 0,
+        labelText: this.$t('target_default_label'),
+        labelBgColor: '#e11d48',
+        labelTextColor: '#ffffff',
+      });
+    },
+    removeTargetAnnotation(aIdx) {
+      if (Array.isArray(this.form.chart_options.annotations_yaxis)) {
+        this.form.chart_options.annotations_yaxis.splice(aIdx, 1);
+      }
+    },
+    updateAnnotationColor(ann, color) {
+      ann.borderColor = color;
+      ann.labelBgColor = color;
+      ann.labelTextColor = '#ffffff';
+    },
     selectChartType(type) {
       this.form.chart_type = type;
+      if (!this._dataLabelsTouched) {
+        this.form.chart_options.data_labels_enabled = ['pie', 'donut', 'polarArea'].includes(type);
+      }
+      if (!this._legendPosTouched) {
+        this.form.chart_options.legend_position = ['pie', 'donut', 'polarArea'].includes(type) ? 'bottom' : 'top';
+      }
+      if (!this._tooltipTouched) {
+        const shared = ['line', 'area', 'mixed'].includes(type);
+        this.form.chart_options.tooltip_shared = shared;
+        this.form.chart_options.tooltip_intersect = !shared;
+      }
+      if (type === 'mixed') {
+        this.form.chart_options.bar_horizontal = false;
+      }
       this.updateSeriesTypesForMainType(type);
+      this.syncPreviewSeriesVisuals();
       this.loadPreview();
     },
     updateSeriesTypesForMainType(ct = this.form.chart_type) {
       if (!ct) return;
-      if (['donut', 'pie'].includes(ct)) {
+      if (['donut', 'pie', 'polarArea', 'line', 'area', 'radar', 'scatter'].includes(ct)) {
         this.form.series.forEach(s => { s.series_type = ct; });
       } else if (ct === 'bar') {
         this.form.series.forEach(s => { s.series_type = 'column'; });
-      } else if (ct === 'line') {
-        this.form.series.forEach(s => { s.series_type = 'line'; });
-      } else if (ct === 'area') {
-        this.form.series.forEach(s => { s.series_type = 'area'; });
-      } else if (ct === 'radar') {
-        this.form.series.forEach(s => { s.series_type = 'radar'; });
+      } else if (ct === 'mixed') {
+        this.form.series.forEach(s => {
+          if (!['column', 'line', 'area', 'scatter'].includes(s.series_type)) {
+            s.series_type = 'column';
+          }
+        });
       }
     },
     getSourceLabel(source) {
@@ -1493,14 +2473,36 @@ export default {
         }
       }
     },
+    syncPreviewSeriesVisuals() {
+      if (!this.previewSeries?.length) return;
+      const ct = this.form.chart_type || 'bar';
+      const defaultType = ct === 'bar' ? 'column' : ct;
+      const visibleSeries = (this.form.series || []).filter(s => s.is_visible !== false);
+      if (visibleSeries.length !== this.previewSeries.length) return;
+      this.previewSeries = this.previewSeries.map((ps, i) => {
+        const s = visibleSeries[i] || {};
+        return {
+          ...ps,
+          name: (s.name || '').trim() || this.buildDefaultSeriesName(s, i),
+          type: ct === 'mixed' ? (s.series_type || 'column') : defaultType,
+          color: s.color || this.designerColors[i % this.designerColors.length],
+          measure_unit: s.measure_unit || 'Kg',
+          series_options: { ...this.plainObject(s.series_options) },
+        };
+      });
+    },
     loadPreviewDebounced() {
+      this.syncPreviewSeriesVisuals();
       clearTimeout(this._previewTimer);
       this._previewTimer = setTimeout(() => {
-        this.loadPreview();
+        if (!this.previewCategories.length || this.dataQuerySignature !== this._lastFetchedQuerySig) {
+          this.loadPreview();
+        }
       }, 300);
     },
     async loadPreview() {
       this.previewLoading = true;
+      this._lastFetchedQuerySig = this.dataQuerySignature;
       const ct = this.form.chart_type || 'bar';
       const defaultType = ct === 'bar' ? 'column' : ct;
       const normalized = this.buildNormalizedPayload();
@@ -1515,11 +2517,14 @@ export default {
             const visibleSeries = normalized.series.filter(s => s.is_visible !== false);
             this.previewSeries = result.series.map((srvSeries, i) => {
               const s = visibleSeries[i] || {};
+              const srvOpts = this.plainObject(srvSeries.series_options);
+              const localOpts = this.plainObject(s.series_options);
               return {
                 name: srvSeries.name || s.name || this.buildDefaultSeriesName(s, i),
                 type: ct === 'mixed' ? (srvSeries.type || s.series_type || 'column') : defaultType,
                 color: srvSeries.color || s.color || this.designerColors[i % this.designerColors.length],
                 measure_unit: srvSeries.measure_unit || s.measure_unit || 'Kg',
+                series_options: Object.keys(srvOpts).length ? { ...srvOpts } : { ...localOpts },
                 data: srvSeries.data || [],
               };
             });
@@ -1541,6 +2546,7 @@ export default {
           type: ct === 'mixed' ? (s.series_type || 'column') : defaultType,
           color: s.color || this.designerColors[i % this.designerColors.length],
           measure_unit: s.measure_unit || 'Kg',
+          series_options: { ...this.plainObject(s.series_options) },
           data: [850, 1120, 940, 1400, 1250, 1680, 1520, 1890].map(v => Math.round(v * (1 + i * 0.25))),
         }));
       this.previewLoading = false;
@@ -1863,5 +2869,86 @@ export default {
 .spec-summary-strip {
   background: rgba(var(--v-theme-on-surface), 0.02);
   border: 1px solid rgba(var(--v-theme-on-surface), 0.05);
+}
+
+/* Chart-Wide Design Panel */
+.chart-design-panels :deep(.v-expansion-panel) {
+  border: 1px solid rgba(13, 148, 136, 0.22);
+  border-radius: 16px !important;
+  overflow: hidden;
+  background: rgba(var(--v-theme-surface), 1);
+}
+.chart-design-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: rgba(13, 148, 136, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.chart-wide-subcard {
+  background: rgba(var(--v-theme-on-surface), 0.018);
+  border-color: rgba(var(--v-theme-on-surface), 0.07) !important;
+}
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+.palette-chip-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background: rgba(var(--v-theme-surface), 1);
+  color: rgba(var(--v-theme-on-surface), 0.8);
+  cursor: pointer;
+  transition: all 0.18s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.palette-chip-btn:hover {
+  border-color: rgba(13, 148, 136, 0.45);
+  background: rgba(13, 148, 136, 0.05);
+}
+.palette-chip-btn:active {
+  transform: scale(0.97);
+}
+.palette-chip-btn.is-active {
+  border-color: #0d9488;
+  background: rgba(13, 148, 136, 0.1);
+  color: #0d9488;
+  box-shadow: 0 0 0 1px #0d9488;
+}
+.palette-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+.palette-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+.annotation-row {
+  background: rgba(var(--v-theme-surface), 1);
+  border-color: rgba(var(--v-theme-on-surface), 0.08) !important;
+}
+.ann-color-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid white;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.15s ease;
+}
+.ann-color-dot.is-selected {
+  transform: scale(1.2);
+  box-shadow: 0 0 0 2px #0d9488;
 }
 </style>

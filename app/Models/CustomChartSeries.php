@@ -23,6 +23,7 @@ class CustomChartSeries extends Model
         'aggregate_function',
         'group_by',
         'filters',
+        'series_options',
         'is_formula',
         'formula_expression',
         'formula_series_refs',
@@ -31,6 +32,7 @@ class CustomChartSeries extends Model
 
     protected $casts = [
         'filters'             => 'array',
+        'series_options'      => 'array',
         'formula_series_refs' => 'array',
         'is_formula'          => 'boolean',
         'is_visible'          => 'boolean',
