@@ -14,11 +14,13 @@ use App\Models\Production;
 use App\Models\FishType;
 use App\Models\PackageType;
 use App\Models\FishTypeWap;
+use App\Rules\WarehouseStockScopeRule;
 use App\Services\WarehouseCacheService;
 use App\Services\WarehouseValuationService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 
 class WarehouseController extends Controller
@@ -75,12 +77,17 @@ class WarehouseController extends Controller
      */
     protected function resolveEffectiveWarehouseIds(array $filters, array $warehousesMeta): ?array
     {
+        $allowedIds = array_keys($warehousesMeta);
         $hasOwnershipFilter = ($filters['stock_regime'] !== 'all')
             || !empty($filters['client_id'])
             || !empty($filters['supplier_id']);
 
         if (!$hasOwnershipFilter) {
-            return !empty($filters['warehouse_ids']) ? $filters['warehouse_ids'] : null;
+            if (!empty($filters['warehouse_ids'])) {
+                $intersected = array_values(array_intersect($filters['warehouse_ids'], $allowedIds));
+                return !empty($intersected) ? $intersected : [-1];
+            }
+            return !empty($allowedIds) ? $allowedIds : [-1];
         }
 
         $filtered = $this->valuation()->filterWarehouseMeta($warehousesMeta, $filters);
@@ -215,9 +222,12 @@ class WarehouseController extends Controller
 
     public function index(Request $request)
     {
-        $stockType = $request->filled('stock_type') && strtolower((string) $request->stock_type) !== 'all'
-            ? Warehouse::normalizeStockType($request->stock_type)
-            : 'all';
+        $rawStockType = strtolower(trim((string) $request->input('stock_type', '')));
+        $stockType = match (true) {
+            $rawStockType === '' || $rawStockType === 'all' => 'all',
+            $rawStockType === 'merchandise' => 'merchandise',
+            default => Warehouse::normalizeStockType($rawStockType),
+        };
         $clientId = $request->filled('client_id') ? (int) $request->client_id : null;
         $supplierId = $request->filled('supplier_id') ? (int) $request->supplier_id : null;
 
@@ -227,7 +237,9 @@ class WarehouseController extends Controller
             'supplier_id' => $supplierId,
         ], function () use ($stockType, $clientId, $supplierId) {
             $query = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates']);
-            if ($stockType !== 'all') {
+            if ($stockType === 'merchandise') {
+                $query->merchandise();
+            } elseif ($stockType !== 'all') {
                 $query->where('stock_type', $stockType);
             }
             if ($clientId !== null) {
@@ -242,33 +254,48 @@ class WarehouseController extends Controller
         return response()->json($payload);
     }
 
-    public function store(Request $request)
+    protected function validateWarehouseRequest(Request $request, ?Warehouse $warehouse = null): array
     {
         if ($request->has('stock_type') && $request->input('stock_type') !== null && $request->input('stock_type') !== '') {
-            $request->merge(['stock_type' => Warehouse::normalizeStockType($request->input('stock_type'))]);
+            $rawStockType = (string) $request->input('stock_type');
+            if (Warehouse::isKnownStockTypeInput($rawStockType)) {
+                $request->merge(['stock_type' => Warehouse::normalizeStockType($rawStockType)]);
+            }
         }
 
-        $data = $request->validate([
-            'name' => 'required|string|max:255|unique:warehouses,name',
+        $targetStockType = $request->input('stock_type') ?? $warehouse?->stock_type;
+        $isTargetSpare = $targetStockType === Warehouse::STOCK_TYPE_SPARE_PARTS;
+
+        return $request->validate([
+            'name' => $warehouse
+                ? 'required|string|max:255|unique:warehouses,name,' . $warehouse->id
+                : 'required|string|max:255|unique:warehouses,name',
             'description' => 'nullable|string',
             'warehouse_category_id' => 'nullable|exists:warehouse_categories,id',
-            'warehouse_type' => 'nullable|string|in:FishType,GuanoType,PackageType',
-            'stock_type' => 'nullable|string|in:company,third_party',
+            'warehouse_type' => $isTargetSpare
+                ? 'nullable|string|max:60'
+                : 'nullable|string|in:FishType,GuanoType,PackageType',
+            'stock_type' => 'nullable|string|in:company,third_party,spare_parts',
             'client_id' => 'nullable|integer|exists:clients,id',
             'supplier_id' => 'nullable|integer|exists:suppliers,id',
             'has_sejour' => 'boolean',
             'operation_service_fee' => 'nullable|numeric|min:0',
             'is_allow_price' => 'nullable|boolean',
             'allow_production_effect' => 'nullable|boolean',
+            'is_carton_source' => 'nullable|boolean',
         ]);
+    }
+
+    public function store(Request $request)
+    {
+        $data = $this->validateWarehouseRequest($request);
 
         if (!isset($data['stock_type'])) {
-            $data['stock_type'] = (!empty($data['client_id']) || !empty($data['supplier_id'])) ? 'third_party' : 'company';
+            $data['stock_type'] = (!empty($data['client_id']) || !empty($data['supplier_id']))
+                ? Warehouse::STOCK_TYPE_THIRD_PARTY
+                : Warehouse::STOCK_TYPE_COMPANY;
         }
-        if ($data['stock_type'] === 'company') {
-            $data['client_id'] = null;
-            $data['supplier_id'] = null;
-        }
+        $data = Warehouse::normalizePayloadForStockType($data, $data['stock_type']);
 
         $warehouse = Warehouse::create($data);
         $warehouse->load(['category', 'client:id,name', 'supplier:id,name', 'sejourRates']);
@@ -287,30 +314,15 @@ class WarehouseController extends Controller
 
     public function update(Request $request, Warehouse $warehouse)
     {
-        if ($request->has('stock_type') && $request->input('stock_type') !== null && $request->input('stock_type') !== '') {
-            $request->merge(['stock_type' => Warehouse::normalizeStockType($request->input('stock_type'))]);
+        $data = $this->validateWarehouseRequest($request, $warehouse);
+
+        $targetStockType = $data['stock_type'] ?? $warehouse->stock_type;
+        if (!isset($data['stock_type']) && (!empty($data['client_id']) || !empty($data['supplier_id'])) && $warehouse->isCompanyStock()) {
+            $targetStockType = Warehouse::STOCK_TYPE_THIRD_PARTY;
         }
 
-        $data = $request->validate([
-            'name' => 'required|string|max:255|unique:warehouses,name,' . $warehouse->id,
-            'description' => 'nullable|string',
-            'warehouse_category_id' => 'nullable|exists:warehouse_categories,id',
-            'warehouse_type' => 'nullable|string|in:FishType,GuanoType,PackageType',
-            'stock_type' => 'nullable|string|in:company,third_party',
-            'client_id' => 'nullable|integer|exists:clients,id',
-            'supplier_id' => 'nullable|integer|exists:suppliers,id',
-            'has_sejour' => 'boolean',
-            'operation_service_fee' => 'nullable|numeric|min:0',
-            'is_allow_price' => 'nullable|boolean',
-            'allow_production_effect' => 'nullable|boolean',
-        ]);
-
-        if (isset($data['stock_type']) && $data['stock_type'] === 'company') {
-            $data['client_id'] = null;
-            $data['supplier_id'] = null;
-        } elseif (!isset($data['stock_type']) && (!empty($data['client_id']) || !empty($data['supplier_id'])) && $warehouse->isCompanyStock()) {
-            $data['stock_type'] = 'third_party';
-        }
+        $warehouse->validateStockTypeTransition($targetStockType);
+        $data = Warehouse::normalizePayloadForStockType($data, $targetStockType, $warehouse);
 
         $oldData = $warehouse->toArray();
         $warehouse->update($data);
@@ -379,8 +391,10 @@ class WarehouseController extends Controller
             $ctx = $valService->prepareValuationContext($refDateStr, 'auto', $warehousesMeta);
 
             $warehouses = [];
+            $effectiveWhIds = [];
             foreach ($warehouseIds as $wid) {
                 if (isset($warehousesMeta[$wid])) {
+                    $effectiveWhIds[] = $wid;
                     $wm = $warehousesMeta[$wid];
                     $warehouses[] = [
                         'id' => $wm['id'],
@@ -396,7 +410,7 @@ class WarehouseController extends Controller
             }
 
             $query = DB::table('warehouse_balances')
-                ->whereIn('warehouse_id', $warehouseIds)
+                ->whereIn('warehouse_id', !empty($effectiveWhIds) ? $effectiveWhIds : [-1])
                 ->where('warehouse_operation', 'stock_in')
                 ->whereNull('deleted_at');
 
@@ -579,7 +593,7 @@ class WarehouseController extends Controller
     public function availableBalances(Request $request)
     {
         $request->validate([
-            'warehouse_id' => 'required|exists:warehouses,id',
+            'warehouse_id' => ['required', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'stockable_type' => 'nullable|string',
             'stockable_id' => 'nullable|integer',
         ]);
@@ -608,10 +622,15 @@ class WarehouseController extends Controller
     public function warehousesWithStock(Request $request)
     {
         $maxDate = $request->input('max_date') ? substr((string) $request->input('max_date'), 0, 10) : null;
-        $rawStockType = $request->input('stock_type') ?? $request->input('stock_regime') ?? $request->input('ownership_type');
-        $normalizedRegime = ($rawStockType && strtolower(trim((string) $rawStockType)) !== 'all')
-            ? Warehouse::normalizeStockType((string) $rawStockType)
-            : 'all';
+        $rawStockType = strtolower(trim((string) ($request->input('stock_type') ?? $request->input('stock_regime') ?? $request->input('ownership_type') ?? '')));
+        $normalizedRegime = match (true) {
+            $rawStockType === '' || $rawStockType === 'all' || $rawStockType === 'merchandise' => 'all',
+            default => Warehouse::normalizeStockType($rawStockType),
+        };
+        if ($normalizedRegime === Warehouse::STOCK_TYPE_SPARE_PARTS) {
+            return response()->json(['warehouses' => []]);
+        }
+
         $clientId = $request->filled('client_id') ? (int) $request->input('client_id') : null;
         $supplierId = $request->filled('supplier_id') ? (int) $request->input('supplier_id') : null;
 
@@ -622,6 +641,7 @@ class WarehouseController extends Controller
             'supplier_id' => $supplierId,
         ], function () use ($maxDate, $normalizedRegime, $clientId, $supplierId) {
             $applyFilters = function ($query) use ($normalizedRegime, $clientId, $supplierId) {
+                $query->merchandise();
                 if ($normalizedRegime !== 'all') {
                     $query->where('stock_type', $normalizedRegime);
                 }
@@ -1318,7 +1338,7 @@ class WarehouseController extends Controller
     public function warehouseArticles(Request $request)
     {
         $request->validate([
-            'warehouse_id' => 'required|exists:warehouses,id',
+            'warehouse_id' => ['required', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
         ]);
 
         $maxDate = $request->input('max_date');
@@ -1358,7 +1378,7 @@ class WarehouseController extends Controller
     public function warehouseBalancesForTransfer(Request $request)
     {
         $request->validate([
-            'warehouse_id' => 'required|exists:warehouses,id',
+            'warehouse_id' => ['required', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'stockable_type' => 'required|string',
             'stockable_id' => 'required|integer',
         ]);
@@ -1940,7 +1960,7 @@ class WarehouseController extends Controller
                     if ($eval['is_wap_configured']) {
                         $wapConfiguredWeight += $remW;
                     }
-                } else {
+                } elseif ($eval['stock_type'] === Warehouse::STOCK_TYPE_THIRD_PARTY) {
                     $thirdPartyWeight += $remW;
                     $thirdPartyValuation += $eval['total_price'];
                     $thirdPartyHistValuation += $eval['historical_valuation'];
@@ -2026,6 +2046,7 @@ class WarehouseController extends Controller
                       ->orWhere('reception_tracking_number', 'like', '%' . $tok . '%');
                 }
             })
+            ->whereHas('warehouse', fn ($q) => $q->merchandise())
             ->where('warehouse_operation', 'stock_in')
             ->whereNull('deleted_at')
             ->orderBy('date', 'asc')
@@ -2216,7 +2237,10 @@ class WarehouseController extends Controller
         $search = trim($request->input('search', ''));
         $status = $request->input('status', 'all'); // 'all', 'in_stock', 'depleted'
 
+        $merchWhIds = Warehouse::merchandise()->pluck('id')->all();
+
         $query = DB::table('warehouse_balances')
+            ->whereIn('warehouse_id', !empty($merchWhIds) ? $merchWhIds : [-1])
             ->where('warehouse_operation', 'stock_in')
             ->whereNull('deleted_at')
             ->whereNotNull('reception_tracking_number')
@@ -2329,8 +2353,10 @@ class WarehouseController extends Controller
             $valService = $this->valuation();
             $warehousesMeta = $valService->loadWarehousesMeta();
             $catalog = $valService->loadStockableCatalog();
+            $merchWhIds = array_keys($warehousesMeta);
 
             $query = DB::table('warehouse_balances')
+                ->whereIn('warehouse_id', !empty($merchWhIds) ? $merchWhIds : [-1])
                 ->where('warehouse_operation', 'stock_in')
                 ->whereNull('deleted_at');
 
@@ -2600,6 +2626,7 @@ class WarehouseController extends Controller
                 'operations',
             ])
             ->whereIn('id', $balanceIds)
+            ->whereHas('warehouse', fn ($q) => $q->merchandise())
             ->where('warehouse_operation', 'stock_in')
             ->whereNull('deleted_at')
             ->orderBy('id', 'asc')
@@ -2672,6 +2699,7 @@ class WarehouseController extends Controller
                 'operations' => fn($q) => $q->orderBy('date', 'asc'),
             ])
             ->whereIn('id', $balanceIds)
+            ->whereHas('warehouse', fn ($q) => $q->merchandise())
             ->where('warehouse_operation', 'stock_in')
             ->whereNull('deleted_at')
             ->orderBy('date', 'asc')
@@ -3829,7 +3857,7 @@ class WarehouseController extends Controller
                     ->whereNull('deleted_at')
                     ->where('remaining_weight', '>', 0)
                     ->where('date', '<=', $valService->dateUpperBound($refDateStr))
-                    ->when($hasWhRestriction, fn ($q) => $q->whereIn('warehouse_id', $chamberIds));
+                    ->whereIn('warehouse_id', $chamberIds);
 
                 if (!empty($filters['article_types'])) {
                     $this->applyArticleTypesFilter($rowsQuery, $filters['article_types']);
@@ -3963,7 +3991,7 @@ class WarehouseController extends Controller
                     ->whereNull('deleted_at')
                     ->where('remaining_weight', '>', 0)
                     ->where('date', '<=', $valService->dateUpperBound($refDateStr))
-                    ->when($hasWhRestriction, fn ($q) => $q->whereIn('warehouse_id', $allowedWhIds))
+                    ->whereIn('warehouse_id', $allowedWhIds)
                     ->when(!empty($filters['article_types']), fn ($q) => $this->applyArticleTypesFilter($q, $filters['article_types']))
                     ->get([
                         'warehouse_id', 'stockable_type', 'stockable_id',
@@ -4033,7 +4061,7 @@ class WarehouseController extends Controller
                     if ($eval['is_company_stock']) {
                         $companyW += $remW;
                         $companyVal += $eval['total_price'];
-                    } else {
+                    } elseif ($eval['stock_type'] === Warehouse::STOCK_TYPE_THIRD_PARTY) {
                         $thirdPartyW += $remW;
                         $thirdPartyVal += $eval['total_price'];
                     }
@@ -4128,6 +4156,7 @@ class WarehouseController extends Controller
             $whIds = $details->pluck('warehouse_id')->filter()->unique();
             $whList = DB::table('warehouses')
                 ->whereIn('id', $whIds)
+                ->whereIn('stock_type', Warehouse::MERCHANDISE_STOCK_TYPES)
                 ->select('id', 'name')
                 ->get();
 
@@ -4173,12 +4202,27 @@ class WarehouseController extends Controller
         if (is_string($warehouseIds)) {
             $warehouseIds = array_filter(explode(',', $warehouseIds));
         }
+        $warehouseIds = array_values(array_filter(array_map('intval', (array) $warehouseIds)));
 
-        $whQuery = Warehouse::query();
+        if (!empty($warehouseIds)) {
+            $spareWh = Warehouse::whereIn('id', $warehouseIds)->spareParts()->first();
+            if ($spareWh) {
+                throw ValidationException::withMessages([
+                    'warehouse_ids' => [
+                        __('Warehouse ":name" is a Spare Parts warehouse and cannot be recalculated with merchandise stock.', [
+                            'name' => $spareWh->name,
+                        ]),
+                    ],
+                ]);
+            }
+        }
+
+        $whQuery = Warehouse::merchandise();
         if (!empty($warehouseIds)) {
             $whQuery->whereIn('id', $warehouseIds);
         }
         $warehouses = $whQuery->get();
+        $effectiveWhIds = $warehouses->pluck('id')->all();
 
         $whLookup = [];
         $whStats = [];
@@ -4213,10 +4257,12 @@ class WarehouseController extends Controller
             ];
         }
 
-        // Scan balances in scope
+        // Scan balances in scope (merchandise warehouses only)
         $balQuery = WarehouseBalance::where('warehouse_operation', 'stock_in');
-        if (!empty($warehouseIds)) {
-            $balQuery->whereIn('warehouse_id', $warehouseIds);
+        if (!empty($effectiveWhIds)) {
+            $balQuery->whereIn('warehouse_id', $effectiveWhIds);
+        } else {
+            $balQuery->whereRaw('1 = 0');
         }
         if ($dateFrom) {
             $balQuery->where('date', '>=', substr((string) $dateFrom, 0, 10));
@@ -4396,7 +4442,7 @@ class WarehouseController extends Controller
                     ->whereNull('deleted_at')
                     ->where('remaining_weight', '>', 0)
                     ->where('date', '<=', $dateUpper)
-                    ->when($hasWhRestriction, fn ($q) => $q->whereIn('warehouse_id', $allowedWhIds))
+                    ->whereIn('warehouse_id', $allowedWhIds)
                     ->when(!empty($filters['article_types']), fn ($q) => $this->applyArticleTypesFilter($q, $filters['article_types']))
                     ->get([
                         'id', 'warehouse_id', 'stockable_type', 'stockable_id', 'package_type_id',
@@ -4431,7 +4477,7 @@ class WarehouseController extends Controller
             foreach ($rows as $b) {
                 $whId = (int) $b->warehouse_id;
                 $whMeta = $allWarehousesMeta[$whId] ?? null;
-                if (!$whMeta || $whMeta['is_carton_source']) {
+                if (!$whMeta || $whMeta['is_carton_source'] || !in_array($whMeta['stock_type'], Warehouse::MERCHANDISE_STOCK_TYPES, true)) {
                     continue;
                 }
 
@@ -4612,7 +4658,7 @@ class WarehouseController extends Controller
                         $wapConfiguredWeight += $remWeight;
                         $wapConfiguredValuation += $price;
                     }
-                } else {
+                } elseif ($eval['stock_type'] === Warehouse::STOCK_TYPE_THIRD_PARTY) {
                     $thirdPartyWeight += $remWeight;
                     $thirdPartyBoxes += $boxes;
                     $thirdPartyValuation += $price;
@@ -4660,9 +4706,9 @@ class WarehouseController extends Controller
 
                 if ($whData['total_weight'] > 0) {
                     $formattedChambers[] = $whData;
-                    if ($whData['stock_type'] === 'third_party') {
+                    if ($whData['stock_type'] === Warehouse::STOCK_TYPE_THIRD_PARTY) {
                         $thirdPartyChambersCount++;
-                    } else {
+                    } elseif ($whData['stock_type'] === Warehouse::STOCK_TYPE_COMPANY) {
                         $companyChambersCount++;
                     }
                     if ($whData['has_sejour']) {
@@ -4678,7 +4724,9 @@ class WarehouseController extends Controller
 
             // Fetch Emballage Consumables from carton/PackageType source warehouses (slim DB::table + single ops sum)
             $emballages = [];
-            $includeEmballages = $filters['stock_regime'] !== 'third_party' && empty($filters['client_id']) && empty($filters['supplier_id']);
+            $includeEmballages = in_array($filters['stock_regime'], ['all', Warehouse::STOCK_TYPE_COMPANY], true)
+                && empty($filters['client_id'])
+                && empty($filters['supplier_id']);
             $emballageWhIds = [];
             if ($includeEmballages) {
                 foreach ($allWarehousesMeta as $whId => $whMeta) {

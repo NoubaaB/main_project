@@ -577,6 +577,8 @@
 import axios from 'axios';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
+import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 import mitt from '@/plugins/mitt';
 
 export default {
@@ -613,8 +615,12 @@ export default {
   computed: {
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
+    merchandiseWarehouses() {
+      return filterWarehousesByScope(this.warehouses || [], 'merchandise');
+    },
     warehouseOptions() {
-      return this.warehouses.map(w => ({
+      return this.merchandiseWarehouses.map(w => ({
         id: w.id,
         name: w.name,
       }));
@@ -644,6 +650,7 @@ export default {
     },
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     this.fetchWarehouses();
     this.fetchStockResets();
     mitt.on('model-changed', this.onModelChanged);
@@ -656,8 +663,10 @@ export default {
     async fetchWarehouses() {
       this.loadingWarehouses = true;
       try {
-        const r = await axios.get('/api/warehouses');
-        this.warehouses = r.data.warehouses || [];
+        const r = await axios.get('/api/warehouses', { params: { stock_type: 'merchandise' } });
+        this.warehouses = filterWarehousesByScope(r.data.warehouses || [], 'merchandise');
+        const allowedIds = new Set(this.warehouses.map(w => Number(w.id)));
+        this.selectedWarehouseIds = (this.selectedWarehouseIds || []).filter(id => allowedIds.has(Number(id)));
       } catch (e) {
         console.error('Error fetching warehouses:', e);
       } finally {
@@ -702,7 +711,8 @@ export default {
     },
 
     getSelectedWarehouseNames() {
-      const selected = this.warehouses.filter(w => this.selectedWarehouseIds.includes(w.id));
+      const selectedIds = new Set((this.selectedWarehouseIds || []).map(Number));
+      const selected = (this.warehouses || []).filter(w => selectedIds.has(Number(w.id)));
       return selected.map(w => w.name).join(', ') || '-';
     },
 
@@ -808,6 +818,9 @@ export default {
     onModelChanged(d) {
       if (['WarehouseStockReset', 'Warehouse', 'WarehouseBalance'].includes(d.model)) {
         this.fetchStockResets();
+      }
+      if (d.model === 'Warehouse') {
+        this.fetchWarehouses();
       }
     },
 

@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\WarehouseTransfer;
 use App\Models\DetailWarehouseTransfer;
+use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
+use App\Rules\WarehouseStockScopeRule;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,9 +32,9 @@ class WarehouseTransferController extends Controller
             'details.*.stockable_type' => 'nullable|string',
             'details.*.stockable_id' => 'nullable|integer',
             'details.*.weight' => 'nullable|numeric|min:0',
-            'details.*.source_warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.source_warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.source_tracking_number' => 'nullable|string',
-            'details.*.destination_warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.destination_warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
@@ -97,9 +99,9 @@ class WarehouseTransferController extends Controller
             'details.*.stockable_type' => 'nullable|string',
             'details.*.stockable_id' => 'nullable|integer',
             'details.*.weight' => 'nullable|numeric|min:0',
-            'details.*.source_warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.source_warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.source_tracking_number' => 'nullable|string',
-            'details.*.destination_warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.destination_warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
@@ -249,13 +251,16 @@ class WarehouseTransferController extends Controller
             return;
         }
 
+        $sourceWh = Warehouse::with('client:id,name')->find($dwt->source_warehouse_id);
+        $destWh = Warehouse::with('client:id,name')->find($dwt->destination_warehouse_id);
+        if (!$sourceWh || !$destWh || $sourceWh->isSparePartsStock() || $destWh->isSparePartsStock()) {
+            return;
+        }
+
         $trackingNumber = $dwt->source_tracking_number;
         $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $dwt->stockable_type), '\\/');
         $typeVariants = array_values(array_unique([$dwt->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
         $isPackageOnly = ($weight <= 0 && $packages > 0);
-
-        $sourceWh = \App\Models\Warehouse::with('client:id,name')->find($dwt->source_warehouse_id);
-        $destWh = \App\Models\Warehouse::with('client:id,name')->find($dwt->destination_warehouse_id);
 
         // 1. Query open balances FIFO (date asc, id asc)
         $balances = WarehouseBalance::with('operations')

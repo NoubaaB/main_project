@@ -46,9 +46,10 @@
                 :items="[
                   { value: 'all', label: $t('all_stock'), icon: 'mdi-layers-outline' },
                   { value: 'company', label: $t('company_stock'), icon: 'mdi-domain', badge: companyCount },
-                  { value: 'third_party', label: $t('client_partner_stock'), icon: 'mdi-handshake-outline', badge: thirdPartyCount }
+                  { value: 'third_party', label: $t('client_partner_stock'), icon: 'mdi-handshake-outline', badge: thirdPartyCount },
+                  { value: 'spare_parts', label: $t('spare_parts_stock'), icon: 'mdi-tools', badge: sparePartsCount }
                 ]"
-                color="#a21ee5"
+                :color="stockRegimeFilter === 'spare_parts' ? '#2563EB' : (stockRegimeFilter === 'third_party' ? '#00838F' : '#a21ee5')"
               />
               <v-autocomplete
                 v-model="partnerFilter"
@@ -124,13 +125,14 @@
               <tr class="param-filter-row"><th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th" :style="col.width ? { width: col.width } : {}"><v-autocomplete v-if="col.key !== 'actions'" v-model="warehouseColumnFilters[col.key]" :items="getWarehouseColumnOptions(col.key)" density="compact" variant="outlined" color="#a21ee5" class="param-filter-input" hide-details clearable multiple chips closable-chips :placeholder="$t('filter')"><template #chip="{ item, props }"><v-chip v-bind="props" size="x-small" color="#a21ee5" variant="tonal" closable>{{ item.title }}</v-chip></template></v-autocomplete></th></tr>
             </template>
             <template v-slot:[`item.stock_type`]="{ item }">
-              <v-chip :color="item.stock_type === 'third_party' ? '#00838F' : '#a21ee5'" size="small" variant="tonal" class="font-weight-bold">
-                <v-icon start size="14">{{ item.stock_type === 'third_party' ? 'mdi-handshake-outline' : 'mdi-domain' }}</v-icon>
-                {{ item.stock_type === 'third_party' ? $t('client_partner_stock') : $t('company_stock') }}
+              <v-chip :color="getStockTypeMeta(item).color" size="small" variant="tonal" class="font-weight-bold">
+                <v-icon start size="14">{{ getStockTypeMeta(item).icon }}</v-icon>
+                {{ getStockTypeMeta(item).label }}
               </v-chip>
             </template>
             <template v-slot:[`item.partner`]="{ item }">
-              <div v-if="getLinkedPartnerInfo(item)" class="d-flex align-center justify-center flex-wrap ga-1">
+              <span v-if="isSpareParts(item)" class="text-caption text-medium-emphasis">—</span>
+              <div v-else-if="getLinkedPartnerInfo(item)" class="d-flex align-center justify-center flex-wrap ga-1">
                 <v-chip
                   v-if="getLinkedPartnerInfo(item).clientName"
                   size="small"
@@ -152,12 +154,28 @@
                   {{ getLinkedPartnerInfo(item).supplierName }}
                 </v-chip>
               </div>
-              <span v-else class="text-caption text-medium-emphasis">-</span>
+              <span v-else class="text-caption text-medium-emphasis">—</span>
             </template>
-            <template v-slot:[`item.has_sejour`]="{ item }"><v-chip :color="item.has_sejour ? 'warning' : 'grey'" size="small" variant="tonal">{{ item.has_sejour ? $t('yes') : $t('no') }}</v-chip></template>
-            <template v-slot:[`item.allow_production_effect`]="{ item }"><v-chip :color="item.allow_production_effect ? '#a21ee5' : 'grey'" size="small" variant="tonal">{{ item.allow_production_effect ? $t('yes') : $t('no') }}</v-chip></template>
-            <template v-slot:[`item.operation_service_fee`]="{ item }"><span class="fnm-currency-num">{{ item.has_sejour ? item.operation_service_fee + ' DH' : '-' }}</span></template>
-            <template v-slot:[`item.category`]="{ item }"><v-chip :color="categoryColor(item.category?.name)" size="small" variant="tonal">{{ item.category?.name || 'N/A' }}</v-chip></template>
+            <template v-slot:[`item.warehouse_type`]="{ item }">
+              <span v-if="isSpareParts(item) || !item.warehouse_type" class="text-caption text-medium-emphasis">—</span>
+              <span v-else>{{ item.warehouse_type }}</span>
+            </template>
+            <template v-slot:[`item.has_sejour`]="{ item }">
+              <span v-if="isSpareParts(item)" class="text-caption text-medium-emphasis">—</span>
+              <v-chip v-else :color="item.has_sejour ? 'warning' : 'grey'" size="small" variant="tonal">{{ item.has_sejour ? $t('yes') : $t('no') }}</v-chip>
+            </template>
+            <template v-slot:[`item.allow_production_effect`]="{ item }">
+              <span v-if="isSpareParts(item)" class="text-caption text-medium-emphasis">—</span>
+              <v-chip v-else :color="item.allow_production_effect ? '#a21ee5' : 'grey'" size="small" variant="tonal">{{ item.allow_production_effect ? $t('yes') : $t('no') }}</v-chip>
+            </template>
+            <template v-slot:[`item.operation_service_fee`]="{ item }">
+              <span v-if="isSpareParts(item) || !item.has_sejour" class="text-caption text-medium-emphasis">—</span>
+              <span v-else class="fnm-currency-num">{{ item.operation_service_fee + ' DH' }}</span>
+            </template>
+            <template v-slot:[`item.category`]="{ item }">
+              <v-chip v-if="item.category?.name" :color="categoryColor(item.category.name)" size="small" variant="tonal">{{ item.category.name }}</v-chip>
+              <span v-else class="text-caption text-medium-emphasis">—</span>
+            </template>
             <template v-slot:[`item.actions`]="{ item }">
               <div class="param-actions-cell d-flex align-center justify-center ga-1">
                 <v-tooltip :text="$t('edit')" location="top">
@@ -287,10 +305,10 @@
                     <template #append>
                       <v-chip
                         size="x-small"
-                        :color="item.raw.stock_type === 'third_party' ? '#00838F' : '#a21ee5'"
+                        :color="getStockTypeMeta(item.raw).color"
                         variant="tonal"
                       >
-                        {{ item.raw.stock_type === 'third_party' ? (getLinkedPartnerSummary(item.raw) || $t('client_partner_stock')) : $t('company_stock') }}
+                        {{ isThirdParty(item.raw) ? (getLinkedPartnerSummary(item.raw) || $t('client_partner_stock')) : getStockTypeMeta(item.raw).label }}
                       </v-chip>
                     </template>
                   </v-list-item>
@@ -482,7 +500,7 @@
     </v-card-text>
 
     <!-- ============= WAREHOUSE DIALOG ============= -->
-    <v-dialog v-model="warehouseDialog" max-width="640" persistent scrollable>
+    <v-dialog v-model="warehouseDialog" max-width="740" persistent scrollable>
       <v-card class="rounded-xl overflow-hidden param-dialog-card" elevation="24">
         <div class="param-dialog-header" style="background: linear-gradient(135deg, #c015b4 0%, #a21ee5 40%, #9742f5 100%);">
           <div class="d-flex align-center justify-space-between w-100 pa-4 text-white">
@@ -499,6 +517,22 @@
           </div>
         </div>
         <v-card-text class="pa-5 param-dialog-body" style="max-height: 75vh;">
+          <v-alert
+            v-if="warehouseApiError"
+            type="error"
+            variant="tonal"
+            density="compact"
+            rounded="xl"
+            closable
+            class="mb-3 text-caption"
+            @click:close="warehouseApiError = ''"
+          >
+            <div class="font-weight-bold">{{ warehouseApiError }}</div>
+            <ul v-if="warehouseExtraValidationErrors.length" class="ps-4 mt-1 mb-0">
+              <li v-for="(err, idx) in warehouseExtraValidationErrors" :key="idx">{{ err }}</li>
+            </ul>
+          </v-alert>
+
           <v-row dense>
             <v-col cols="12">
               <v-text-field
@@ -511,59 +545,93 @@
                 clearable
                 color="#a21ee5"
                 hide-details="auto"
-                :error-messages="warehouseNameError"
+                :error-messages="warehouseNameError || warehouseFieldErrors.name"
+                @update:model-value="warehouseFieldErrors.name = null"
                 class="mb-2"
               ></v-text-field>
             </v-col>
 
-            <!-- Stock Regime Selector (Company Stock vs Client/Partner Stock) -->
+            <!-- Stock Regime Selector (Company Stock vs Client/Partner Stock vs Spare Parts Stock) -->
             <v-col cols="12" class="mb-2">
               <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color:#a21ee5">
                 <v-icon size="16" color="#a21ee5">mdi-domain</v-icon>
                 <span>{{ $t('stock_regime') }}</span>
               </div>
               <v-row dense>
-                <v-col cols="12" sm="6">
+                <v-col cols="12" sm="4">
                   <div
-                    class="wm-regime-card pa-3 rounded-xl border cursor-pointer"
-                    :class="{ 'is-selected-company': warehouseForm.stock_type !== 'third_party' }"
+                    class="wm-regime-card pa-3 rounded-xl border cursor-pointer h-100"
+                    :class="{ 'is-selected-company': normalizedFormStockType === 'company' }"
                     @click="setStockType('company')"
                   >
                     <div class="d-flex align-center justify-space-between mb-1">
-                      <div class="d-flex align-center ga-2">
+                      <div class="d-flex align-center ga-2 min-w-0">
                         <v-icon size="20" color="#a21ee5">mdi-domain</v-icon>
                         <span class="text-body-2 font-weight-bold">{{ $t('company_stock') }}</span>
                       </div>
-                      <v-icon size="16" :color="warehouseForm.stock_type !== 'third_party' ? '#a21ee5' : 'grey'">
-                        {{ warehouseForm.stock_type !== 'third_party' ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank' }}
+                      <v-icon size="16" :color="normalizedFormStockType === 'company' ? '#a21ee5' : 'grey'">
+                        {{ normalizedFormStockType === 'company' ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank' }}
                       </v-icon>
                     </div>
                     <div class="text-caption text-medium-emphasis">{{ $t('company_stock_desc') }}</div>
                   </div>
                 </v-col>
-                <v-col cols="12" sm="6">
+                <v-col cols="12" sm="4">
                   <div
-                    class="wm-regime-card pa-3 rounded-xl border cursor-pointer"
-                    :class="{ 'is-selected-partner': warehouseForm.stock_type === 'third_party' }"
+                    class="wm-regime-card pa-3 rounded-xl border cursor-pointer h-100"
+                    :class="{ 'is-selected-partner': normalizedFormStockType === 'third_party' }"
                     @click="setStockType('third_party')"
                   >
                     <div class="d-flex align-center justify-space-between mb-1">
-                      <div class="d-flex align-center ga-2">
+                      <div class="d-flex align-center ga-2 min-w-0">
                         <v-icon size="20" color="#00838F">mdi-handshake-outline</v-icon>
                         <span class="text-body-2 font-weight-bold">{{ $t('client_partner_stock') }}</span>
                       </div>
-                      <v-icon size="16" :color="warehouseForm.stock_type === 'third_party' ? '#00838F' : 'grey'">
-                        {{ warehouseForm.stock_type === 'third_party' ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank' }}
+                      <v-icon size="16" :color="normalizedFormStockType === 'third_party' ? '#00838F' : 'grey'">
+                        {{ normalizedFormStockType === 'third_party' ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank' }}
                       </v-icon>
                     </div>
                     <div class="text-caption text-medium-emphasis">{{ $t('client_stock_desc') }}</div>
                   </div>
                 </v-col>
+                <v-col cols="12" sm="4">
+                  <div
+                    class="wm-regime-card pa-3 rounded-xl border cursor-pointer h-100"
+                    :class="{ 'is-selected-spare-parts': normalizedFormStockType === 'spare_parts' }"
+                    @click="setStockType('spare_parts')"
+                  >
+                    <div class="d-flex align-center justify-space-between mb-1">
+                      <div class="d-flex align-center ga-2 min-w-0">
+                        <v-icon size="20" color="#2563EB">mdi-tools</v-icon>
+                        <span class="text-body-2 font-weight-bold">{{ $t('spare_parts_stock') }}</span>
+                      </div>
+                      <v-icon size="16" :color="normalizedFormStockType === 'spare_parts' ? '#2563EB' : 'grey'">
+                        {{ normalizedFormStockType === 'spare_parts' ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank' }}
+                      </v-icon>
+                    </div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('spare_parts_stock_desc') }}</div>
+                  </div>
+                </v-col>
               </v-row>
             </v-col>
 
+            <!-- Spare Parts Exclusive Scope Banner (when stock_type === 'spare_parts') -->
+            <v-col v-if="normalizedFormStockType === 'spare_parts'" cols="12" class="mb-2">
+              <v-alert
+                color="#2563EB"
+                variant="tonal"
+                density="compact"
+                rounded="xl"
+                icon="mdi-tools"
+                class="text-caption"
+              >
+                <div class="font-weight-bold mb-1">{{ $t('spare_parts_warehouse_scope_title') }}</div>
+                <div>{{ $t('spare_parts_warehouse_scope_banner') }}</div>
+              </v-alert>
+            </v-col>
+
             <!-- Partner Link Controls (when stock_type === 'third_party') -->
-            <v-col v-if="warehouseForm.stock_type === 'third_party'" cols="12" class="mb-2">
+            <v-col v-if="normalizedFormStockType === 'third_party'" cols="12" class="mb-2">
               <div class="pa-3 rounded-xl border" style="background: rgba(0, 131, 143, 0.04); border-color: rgba(0, 131, 143, 0.25) !important;">
                 <div class="d-flex align-center ga-2 mb-2">
                   <v-icon size="18" color="#00838F">mdi-link-variant</v-icon>
@@ -608,7 +676,7 @@
               </div>
             </v-col>
 
-            <v-col cols="12" sm="6">
+            <v-col cols="12" :sm="normalizedFormStockType === 'spare_parts' ? 12 : 6">
               <v-select
                 v-model="warehouseForm.warehouse_category_id"
                 :items="categories"
@@ -619,13 +687,13 @@
                 variant="outlined"
                 density="compact"
                 rounded
-                color="#a21ee5"
+                :color="normalizedFormStockType === 'spare_parts' ? '#2563EB' : '#a21ee5'"
                 hide-details="auto"
                 clearable
                 class="mb-2"
               ></v-select>
             </v-col>
-            <v-col cols="12" sm="6">
+            <v-col v-if="normalizedFormStockType !== 'spare_parts'" cols="12" sm="6">
               <v-select
                 v-model="warehouseForm.warehouse_type"
                 :items="['FishType','GuanoType','PackageType']"
@@ -649,15 +717,15 @@
                 density="compact"
                 rounded
                 clearable
-                color="#a21ee5"
+                :color="normalizedFormStockType === 'spare_parts' ? '#2563EB' : '#a21ee5'"
                 hide-details="auto"
                 rows="2"
                 class="mb-2"
               ></v-textarea>
             </v-col>
 
-            <!-- Séjour Billing Section (Applies to BOTH Company and Client/Partner Stock) -->
-            <v-col cols="12" class="mb-1">
+            <!-- Séjour Billing Section (Applies to Company & Client/Partner Merchandise Stock only) -->
+            <v-col v-if="normalizedFormStockType !== 'spare_parts'" cols="12" class="mb-1">
               <div class="pa-3 rounded-xl border bg-surface">
                 <div class="d-flex align-center justify-space-between ga-2 flex-wrap">
                   <div>
@@ -688,7 +756,7 @@
               </div>
             </v-col>
 
-            <v-col cols="12">
+            <v-col v-if="normalizedFormStockType !== 'spare_parts'" cols="12">
               <v-divider class="my-2"></v-divider>
               <div class="text-caption font-weight-bold mb-2" style="color:#a21ee5">{{ $t('enabled_fields') }}</div>
               <v-switch v-model="warehouseForm.allow_production_effect" :label="$t('allow_production_effect')" color="#a21ee5" density="compact" hide-details></v-switch>
@@ -793,6 +861,7 @@ import { useClient } from '@/stores/Client';
 import { useSupplier } from '@/stores/Supplier';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import { normalizeStockType, isSparePartsWarehouse } from '@/utils/warehouseSelectHelper';
 
 export default {
   name: 'WarehouseManagement',
@@ -807,6 +876,8 @@ export default {
       loadingWarehouses: false,
       warehouseDialog: false,
       editingWarehouse: null,
+      warehouseApiError: '',
+      warehouseFieldErrors: {},
       stockRegimeFilter: 'all',
       partnerFilter: null,
       warehouseForm: {
@@ -876,11 +947,24 @@ export default {
       }));
       return [...clients, ...suppliers];
     },
+    normalizedFormStockType() {
+      return normalizeStockType(this.warehouseForm.stock_type);
+    },
+    warehouseExtraValidationErrors() {
+      const errs = Object.values(this.warehouseFieldErrors || {})
+        .flat()
+        .map(v => String(v || '').trim())
+        .filter(Boolean);
+      return errs.filter(msg => msg !== this.warehouseApiError);
+    },
     companyCount() {
-      return this.warehouses.filter(w => (w.stock_type || 'company') !== 'third_party').length;
+      return this.warehouses.filter(w => normalizeStockType(w.stock_type) === 'company').length;
     },
     thirdPartyCount() {
-      return this.warehouses.filter(w => w.stock_type === 'third_party').length;
+      return this.warehouses.filter(w => normalizeStockType(w.stock_type) === 'third_party').length;
+    },
+    sparePartsCount() {
+      return this.warehouses.filter(w => normalizeStockType(w.stock_type) === 'spare_parts').length;
     },
     warehouseHeaders() {
       return [
@@ -915,12 +999,14 @@ export default {
       ];
     },
     sejourWarehouses() {
-      return this.warehouses.filter(w => w.has_sejour);
+      return this.warehouses.filter(w => w.has_sejour && !this.isSpareParts(w));
     },
     filteredWarehouses() {
       return this.warehouses.filter(item => {
-        if (this.stockRegimeFilter === 'company' && item.stock_type === 'third_party') return false;
-        if (this.stockRegimeFilter === 'third_party' && item.stock_type !== 'third_party') return false;
+        const st = normalizeStockType(item.stock_type);
+        if (this.stockRegimeFilter === 'company' && st !== 'company') return false;
+        if (this.stockRegimeFilter === 'third_party' && st !== 'third_party') return false;
+        if (this.stockRegimeFilter === 'spare_parts' && st !== 'spare_parts') return false;
         if (this.partnerFilter) {
           const [kind, rawId] = String(this.partnerFilter).split(':');
           const id = Number(rawId);
@@ -929,13 +1015,7 @@ export default {
         }
         return Object.entries(this.warehouseColumnFilters).every(([key, sel]) => {
           if (!sel || !sel.length) return true;
-          const val = key === 'category' ? (item.category?.name ?? '')
-            : key === 'has_sejour' ? (item[key] ? this.$t('yes') : this.$t('no'))
-            : key === 'allow_production_effect' ? (item[key] ? this.$t('yes') : this.$t('no'))
-            : key === 'stock_type' ? (item.stock_type === 'third_party' ? this.$t('client_partner_stock') : this.$t('company_stock'))
-            : key === 'partner' ? (this.getLinkedPartnerSummary(item) || '-')
-            : String(item[key] ?? '');
-          return sel.includes(val);
+          return sel.includes(this.getWarehouseCellFilterValue(key, item));
         });
       });
     },
@@ -1021,6 +1101,12 @@ export default {
         } else {
           this._lastWsSeq = getWsReconnectSeq();
           patchUnscopedList(this.warehouses, { action, record_id: recordId, record_data: recordData });
+          if (this.selectedSejourWarehouse && Number(this.selectedSejourWarehouse) === Number(recordId)) {
+            if (action === 'deleted' || isSparePartsWarehouse(recordData) || !recordData?.has_sejour) {
+              this.selectedSejourWarehouse = null;
+              this.sejourRates = [];
+            }
+          }
         }
         if (isRemote) {
           this.showSnackbar(true, this.$t('ai_snackbar_updated_by', { user: data.user_name || '-' }), recordData?.name || this.$t('warehouse'));
@@ -1063,20 +1149,63 @@ export default {
       if (model === 'Client' && isBulk) this.clientStore.fetchClients();
       if (model === 'Supplier' && isBulk) this.supplierStore.fetchSuppliers();
     },
+    isSpareParts(item) {
+      return isSparePartsWarehouse(item);
+    },
+    isThirdParty(item) {
+      return Boolean(item && normalizeStockType(item.stock_type) === 'third_party');
+    },
+    getStockTypeMeta(item) {
+      const st = normalizeStockType(item?.stock_type);
+      if (st === 'spare_parts') {
+        return { color: '#2563EB', icon: 'mdi-tools', label: this.$t('spare_parts_stock') };
+      }
+      if (st === 'third_party') {
+        return { color: '#00838F', icon: 'mdi-handshake-outline', label: this.$t('client_partner_stock') };
+      }
+      return { color: '#a21ee5', icon: 'mdi-domain', label: this.$t('company_stock') };
+    },
+    getWarehouseCellFilterValue(key, item) {
+      const spare = this.isSpareParts(item);
+      if (key === 'stock_type') return this.getStockTypeMeta(item).label;
+      if (key === 'category') return item.category?.name ?? '';
+      if (spare && ['partner', 'warehouse_type', 'has_sejour', 'allow_production_effect', 'operation_service_fee'].includes(key)) {
+        return '—';
+      }
+      if (key === 'has_sejour' || key === 'allow_production_effect') {
+        return item[key] ? this.$t('yes') : this.$t('no');
+      }
+      if (key === 'partner') {
+        return this.getLinkedPartnerSummary(item) || '—';
+      }
+      if (key === 'warehouse_type') {
+        return item.warehouse_type || '—';
+      }
+      return String(item[key] ?? '');
+    },
     clearWarehouseFilters() {
       this.stockRegimeFilter = 'all';
       this.partnerFilter = null;
       this.warehouseColumnFilters = {};
     },
     setStockType(type) {
-      this.warehouseForm.stock_type = type;
-      if (type !== 'third_party') {
+      const normalized = normalizeStockType(type);
+      this.warehouseForm.stock_type = normalized;
+      this.warehouseApiError = '';
+      this.warehouseFieldErrors = {};
+      if (normalized !== 'third_party') {
         this.warehouseForm.client_id = null;
         this.warehouseForm.supplier_id = null;
       }
+      if (normalized === 'spare_parts') {
+        this.warehouseForm.warehouse_type = null;
+        this.warehouseForm.has_sejour = false;
+        this.warehouseForm.operation_service_fee = 0;
+        this.warehouseForm.allow_production_effect = false;
+      }
     },
     getLinkedPartnerInfo(item) {
-      if (!item || item.stock_type !== 'third_party') return null;
+      if (!item || normalizeStockType(item.stock_type) !== 'third_party') return null;
       const clientName = item.client?.name || (item.client_id ? this.clientStore.list.find(c => Number(c.id) === Number(item.client_id))?.name : null) || null;
       const supplierName = item.supplier?.name || (item.supplier_id ? this.supplierStore.list.find(s => Number(s.id) === Number(item.supplier_id))?.name : null) || null;
       if (!clientName && !supplierName) return null;
@@ -1090,13 +1219,7 @@ export default {
     getWarehouseColumnOptions(key) {
       const set = new Set();
       this.warehouses.forEach(item => {
-        const val = key === 'category' ? (item.category?.name ?? '')
-          : key === 'has_sejour' ? (item[key] ? this.$t('yes') : this.$t('no'))
-          : key === 'allow_production_effect' ? (item[key] ? this.$t('yes') : this.$t('no'))
-          : key === 'stock_type' ? (item.stock_type === 'third_party' ? this.$t('client_partner_stock') : this.$t('company_stock'))
-          : key === 'partner' ? (this.getLinkedPartnerSummary(item) || '-')
-          : String(item[key] ?? '');
-        set.add(val);
+        set.add(this.getWarehouseCellFilterValue(key, item));
       });
       return [...set].sort();
     },
@@ -1128,18 +1251,23 @@ export default {
     },
     openWarehouseDialog(item) {
       this.editingWarehouse = item;
+      this.warehouseApiError = '';
+      this.warehouseFieldErrors = {};
+      const st = item ? normalizeStockType(item.stock_type) : 'company';
+      const isThirdParty = st === 'third_party';
+      const isSpareParts = st === 'spare_parts';
       this.warehouseForm = item
         ? {
             name: item.name,
             description: item.description,
-            warehouse_type: item.warehouse_type,
+            warehouse_type: isSpareParts ? null : item.warehouse_type,
             warehouse_category_id: item.warehouse_category_id,
-            stock_type: item.stock_type || 'company',
-            client_id: item.stock_type === 'third_party' ? (item.client_id ?? null) : null,
-            supplier_id: item.stock_type === 'third_party' ? (item.supplier_id ?? null) : null,
-            has_sejour: Boolean(item.has_sejour),
-            operation_service_fee: item.operation_service_fee || 0,
-            allow_production_effect: Boolean(item.allow_production_effect),
+            stock_type: st,
+            client_id: isThirdParty ? (item.client_id ?? null) : null,
+            supplier_id: isThirdParty ? (item.supplier_id ?? null) : null,
+            has_sejour: isSpareParts ? false : Boolean(item.has_sejour),
+            operation_service_fee: isSpareParts ? 0 : (item.operation_service_fee || 0),
+            allow_production_effect: isSpareParts ? false : Boolean(item.allow_production_effect),
           }
         : {
             name: '',
@@ -1156,20 +1284,29 @@ export default {
       this.warehouseDialog = true;
     },
     buildWarehouseDetail(wh) {
-      const regime = wh.stock_type === 'third_party' ? this.$t('client_partner_stock') : this.$t('company_stock');
+      const regime = this.getStockTypeMeta(wh).label;
       const partner = this.getLinkedPartnerSummary(wh);
-      const sejour = wh.has_sejour ? this.$t('has_sejour') : '';
+      const sejour = !this.isSpareParts(wh) && wh.has_sejour ? this.$t('has_sejour') : '';
       return [wh.name, regime, partner, sejour].filter(Boolean).join(' • ');
     },
     async saveWarehouse() {
       if (!(this.warehouseForm.name && this.warehouseForm.name.trim()) || this.warehouseNameError) return;
       this.saving = true;
-      const isThirdParty = this.warehouseForm.stock_type === 'third_party';
+      this.warehouseApiError = '';
+      this.warehouseFieldErrors = {};
+      const stockType = normalizeStockType(this.warehouseForm.stock_type);
+      const isThirdParty = stockType === 'third_party';
+      const isSpareParts = stockType === 'spare_parts';
       const payload = {
         ...this.warehouseForm,
         name: String(this.warehouseForm.name).trim(),
+        stock_type: stockType,
         client_id: isThirdParty ? (this.warehouseForm.client_id || null) : null,
         supplier_id: isThirdParty ? (this.warehouseForm.supplier_id || null) : null,
+        warehouse_type: isSpareParts ? null : (this.warehouseForm.warehouse_type || null),
+        has_sejour: isSpareParts ? false : Boolean(this.warehouseForm.has_sejour),
+        operation_service_fee: isSpareParts ? 0 : (this.warehouseForm.has_sejour ? Number(this.warehouseForm.operation_service_fee || 0) : 0),
+        allow_production_effect: isSpareParts ? false : Boolean(this.warehouseForm.allow_production_effect),
       };
       try {
         if (this.editingWarehouse) {
@@ -1177,6 +1314,12 @@ export default {
           if (updated && updated.id) {
             const wsPayload = { action: 'updated', record_id: Number(updated.id), record_data: updated };
             if (this.warehouses !== this.warehouseStore.list) patchUnscopedList(this.warehouses, wsPayload);
+            if (this.selectedSejourWarehouse && Number(this.selectedSejourWarehouse) === Number(updated.id)) {
+              if (isSparePartsWarehouse(updated) || !updated.has_sejour) {
+                this.selectedSejourWarehouse = null;
+                this.sejourRates = [];
+              }
+            }
             mitt.emit('model-changed', { model: 'Warehouse', ...wsPayload, _local: true });
           }
           this.showSnackbar(true, this.$t('warehouse_updated'), this.buildWarehouseDetail(updated || payload));
@@ -1192,7 +1335,12 @@ export default {
         this.warehouseDialog = false;
       } catch (e) {
         console.error(e);
-        this.showSnackbar(false, this.$t('error_occurred'), e.response?.data?.message || '');
+        const resData = e.response?.data || {};
+        const errors = resData.errors && typeof resData.errors === 'object' ? resData.errors : {};
+        this.warehouseFieldErrors = errors;
+        const firstFieldErr = Object.values(errors).flat().find(Boolean);
+        this.warehouseApiError = resData.message || firstFieldErr || this.$t('error_occurred');
+        this.showSnackbar(false, this.$t('error_occurred'), this.warehouseApiError);
       }
       this.saving = false;
     },
@@ -1353,6 +1501,10 @@ export default {
           await this.warehouseStore.deleteWarehouse(item.id);
           const wsPayload = { action: 'deleted', record_id: Number(item.id), record_data: null };
           if (this.warehouses !== this.warehouseStore.list) patchUnscopedList(this.warehouses, wsPayload);
+          if (this.selectedSejourWarehouse && Number(this.selectedSejourWarehouse) === Number(item.id)) {
+            this.selectedSejourWarehouse = null;
+            this.sejourRates = [];
+          }
           mitt.emit('model-changed', { model: 'Warehouse', ...wsPayload, _local: true });
           this.showSnackbar(true, this.$t('warehouse_deleted'), item.name || '');
         } else if (this.deleteEntityType === 'category') {
@@ -1419,13 +1571,20 @@ export default {
         key: 'workflows',
         subheader: this.$t('workflows_quality'),
         items: [
-          {
-            title: this.$t('warehouses'),
-            icon: 'mdi-warehouse',
-            color: '#a21ee5',
-            shortcut: 'Alt + W',
-            action: () => this.$router.push({ path: '/warehouses' })
-          }
+          this.isSpareParts(item)
+            ? {
+                title: this.$t('spare_parts'),
+                icon: 'mdi-tools',
+                color: '#2563EB',
+                action: () => this.$router.push({ name: 'spare_parts_management' })
+              }
+            : {
+                title: this.$t('warehouses'),
+                icon: 'mdi-warehouse',
+                color: '#a21ee5',
+                shortcut: 'Alt + W',
+                action: () => this.$router.push({ path: '/warehouses' })
+              }
         ]
       });
 
@@ -1471,6 +1630,7 @@ export default {
 .wm-regime-card { border-color: rgba(var(--v-border-color), .18) !important; background: rgba(var(--v-theme-on-surface), .02); transition: all .18s ease; }
 .wm-regime-card.is-selected-company { border-color: #a21ee5 !important; background: rgba(162, 30, 229, .08); }
 .wm-regime-card.is-selected-partner { border-color: #00838F !important; background: rgba(0, 131, 143, .08); }
+.wm-regime-card.is-selected-spare-parts { border-color: #2563EB !important; background: rgba(37, 99, 235, .08); }
 .sejour-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 60px 24px; min-height: 400px; }
 .sejour-empty-icon { width: 120px; height: 120px; border-radius: 50%; background: rgba(var(--v-theme-on-surface), .04); border: 2px dashed rgba(var(--v-theme-on-surface), .12); display: flex; align-items: center; justify-content: center; animation: sejour-float 3s ease-in-out infinite; }
 @keyframes sejour-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }

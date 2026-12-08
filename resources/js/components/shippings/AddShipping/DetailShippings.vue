@@ -928,8 +928,10 @@ import { useShipping } from '@/stores/Shipping';
 import { useMain } from '@/stores/Main';
 import { useDetailShippingCategory } from '@/stores/DetailShippingCategory';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
 import {
   buildGroupedWarehouseOptions,
+  filterWarehousesByScope,
   getScopedWarehouseItems,
   getWarehouseMeta,
   getScopeFilterPills,
@@ -958,6 +960,7 @@ export default {
     };
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     try {
       const raw = sessionStorage.getItem('detail_shippings_draft');
       if (raw) {
@@ -1033,6 +1036,7 @@ export default {
     shippingStore() { return useShipping(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
     detailCats() {
       return useDetailShippingCategory().list.filter(d => d.shipping_category_id === this.shippingStore.shipping?.shipping_category_id);
@@ -1050,8 +1054,12 @@ export default {
         };
       }).filter(Boolean);
     },
+    merchandiseWarehouses() {
+      return filterWarehousesByScope(this.auth.warehouse.list || [], 'merchandise');
+    },
     whSelectData() {
-      return buildGroupedWarehouseOptions(this.auth.warehouse.list || [], {
+      return buildGroupedWarehouseOptions(this.merchandiseWarehouses, {
+        scope: 'merchandise',
         clientId: this.shippingStore.shipping?.client_id ?? null,
         clients: this.auth.client.list || [],
         suppliers: this.auth.supplier.list || [],
@@ -1131,7 +1139,9 @@ export default {
     },
     getWarehouseDisplay(warehouseId) {
       const meta = this.getWhMeta(warehouseId);
-      return meta ? meta.title : `#${warehouseId}`;
+      if (meta) return meta.title;
+      const w = (this.auth.warehouse.list || []).find(x => Number(x.id) === Number(warehouseId));
+      return w ? w.name : `#${warehouseId}`;
     },
     getSubheaderColor(group) {
       if (group === 'linked') return MODULE_HEX;

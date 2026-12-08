@@ -948,6 +948,7 @@ import { useFishProcessType } from '@/stores/FishProcessType';
 import { useFishFamily } from '@/stores/FishFamily';
 import { useFishType } from '@/stores/FishType';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import { filterWarehousesByScope, normalizeStockType } from '@/utils/warehouseSelectHelper';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 
 export default {
@@ -1021,16 +1022,17 @@ export default {
         isGlobal: true,
         stock_type: 'company',
       };
-      const sortedChambers = [...(this.warehousesList || [])].sort((a, b) => {
-        const aThird = a.stock_type === 'third_party' ? 1 : 0;
-        const bThird = b.stock_type === 'third_party' ? 1 : 0;
+      const merchandiseChambers = filterWarehousesByScope(this.warehousesList || [], 'merchandise');
+      const sortedChambers = [...merchandiseChambers].sort((a, b) => {
+        const aThird = normalizeStockType(a.stock_type) === 'third_party' ? 1 : 0;
+        const bThird = normalizeStockType(b.stock_type) === 'third_party' ? 1 : 0;
         if (aThird !== bThird) return aThird - bThird;
         return String(a.name || '').localeCompare(String(b.name || ''));
       }).map(w => ({
         value: w.id,
         label: w.name,
         isGlobal: false,
-        stock_type: w.stock_type || 'company',
+        stock_type: normalizeStockType(w.stock_type),
       }));
       return [globalOpt, ...sortedChambers];
     },

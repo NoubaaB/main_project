@@ -631,8 +631,10 @@ import { useCharge } from '@/stores/Charge';
 import { useMain } from '@/stores/Main';
 import { useDetailChargeCategory } from '@/stores/DetailChargeCategory';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
 import {
   buildGroupedWarehouseOptions,
+  filterWarehousesByScope,
   getScopedWarehouseItems,
   getWarehouseMeta,
   getScopeFilterPills,
@@ -657,6 +659,7 @@ export default {
     };
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     try {
       const raw = sessionStorage.getItem('detail_charges_draft');
       if (raw) {
@@ -725,6 +728,7 @@ export default {
     chargeStore() { return useCharge(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
     detailCategoryStore() { return useDetailChargeCategory(); },
     detailCategoriesForCharge() {
@@ -749,8 +753,12 @@ export default {
         value: p.id,
       }));
     },
+    merchandiseWarehouses() {
+      return filterWarehousesByScope(this.auth.warehouse.list || [], 'merchandise');
+    },
     whSelectData() {
-      return buildGroupedWarehouseOptions(this.auth.warehouse.list || [], {
+      return buildGroupedWarehouseOptions(this.merchandiseWarehouses, {
+        scope: 'merchandise',
         supplierId: this.chargeStore.charge?.supplier_id ?? null,
         clients: this.auth.client.list || [],
         suppliers: this.auth.supplier.list || [],
@@ -827,7 +835,9 @@ export default {
     },
     getWarehouseDisplay(warehouseId) {
       const meta = this.getWhMeta(warehouseId);
-      return meta ? meta.title : `#${warehouseId}`;
+      if (meta) return meta.title;
+      const w = (this.auth.warehouse.list || []).find(x => Number(x.id) === Number(warehouseId));
+      return w ? w.name : `#${warehouseId}`;
     },
     getSubheaderColor(group) {
       if (group === 'linked') return MODULE_HEX;

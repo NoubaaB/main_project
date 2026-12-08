@@ -16,6 +16,7 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Models\PackageSecondaryConfig;
+use App\Rules\WarehouseStockScopeRule;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -269,7 +270,7 @@ class ProductionController extends Controller
             'details.*.total_price' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
         ]);
@@ -376,7 +377,7 @@ class ProductionController extends Controller
             'details.*.total_price' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
         ]);
@@ -592,6 +593,12 @@ class ProductionController extends Controller
     private function processWarehouseOperation(DetailProduction $dp, Production $production): void
     {
         $dp->loadMissing(['detailProductionCategory', 'warehouse']);
+        if ($dp->warehouse_id) {
+            $assignedWh = $dp->warehouse ?: Warehouse::withTrashed()->find($dp->warehouse_id);
+            if (!$assignedWh || $assignedWh->isSparePartsStock()) {
+                return;
+            }
+        }
         $production->loadMissing(['client', 'supplier', 'origin', 'fishery', 'charge.supplier', 'charge.origin', 'charge.fishery']);
 
         $weight = $dp->weight ?? 0;
@@ -699,12 +706,12 @@ class ProductionController extends Controller
         // 2. Secondary Packaging Stock-out from Warehouse when category & warehouse toggles are enabled
         $category = $dp->detailProductionCategory;
         if (!$category || $category->allow_secondary_packaging || $category->allow_package_type || $category->allow_nbr_box) {
-            $targetWarehouseId = $dp->warehouse_id;
-            if (!$targetWarehouseId && $dp->warehouse && $dp->warehouse->allow_production_effect) {
+            $targetWarehouseId = null;
+            if ($dp->warehouse_id && $dp->warehouse && !$dp->warehouse->isSparePartsStock()) {
                 $targetWarehouseId = $dp->warehouse_id;
             }
             if (!$targetWarehouseId) {
-                $effWarehouse = Warehouse::where('allow_production_effect', true)->first();
+                $effWarehouse = Warehouse::merchandise()->where('allow_production_effect', true)->first();
                 if ($effWarehouse) {
                     $targetWarehouseId = $effWarehouse->id;
                 }
@@ -791,6 +798,7 @@ class ProductionController extends Controller
                                    ->where('stockable_id', $pTypeId);
                             })->orWhere('package_type_id', $pTypeId);
                         })
+                        ->whereHas('warehouse', fn ($w) => $w->merchandise())
                         ->where('warehouse_operation', 'stock_in')
                         ->where('is_finished', false);
 
@@ -802,7 +810,7 @@ class ProductionController extends Controller
                         ->orderBy('id', 'asc')
                         ->get();
 
-                    // If stock is insufficient in targetWarehouseId, fetch remaining open balances across all warehouses FIFO
+                    // If stock is insufficient in targetWarehouseId, fetch remaining open balances across all merchandise warehouses FIFO
                     if ($packageBalances->isEmpty() && $targetWarehouseId) {
                         $packageBalances = WarehouseBalance::where(function ($q) use ($pTypeId) {
                                 $q->where(function ($q2) use ($pTypeId) {
@@ -810,6 +818,7 @@ class ProductionController extends Controller
                                        ->where('stockable_id', $pTypeId);
                                 })->orWhere('package_type_id', $pTypeId);
                             })
+                            ->whereHas('warehouse', fn ($w) => $w->merchandise())
                             ->where('warehouse_operation', 'stock_in')
                             ->where('is_finished', false)
                             ->orderBy('date', 'asc')

@@ -65,6 +65,7 @@ use App\Models\WarehouseTransferCategory;
 use App\Models\Workforce;
 use App\Models\WorkforceMovement;
 use App\Observers\ModelChangeObserver;
+use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
@@ -75,10 +76,32 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class AiCrudExecutorService
 {
+    /**
+     * Warehouse foreign-key columns enforced per table scope ('merchandise' vs 'spare_parts').
+     *
+     * @var array<string, array<string, string>>
+     */
+    private const WAREHOUSE_SCOPE_RULES = [
+        'detail_charges' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'detail_productions' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'detail_shippings' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'detail_inventories' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'detail_warehouse_transfers' => [
+            'source_warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE,
+            'destination_warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE,
+        ],
+        'warehouse_balances' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'sejour_rates' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'storage_invoices' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_MERCHANDISE],
+        'spare_parts' => ['warehouse_id' => WarehouseStockScopeRule::SCOPE_SPARE_PARTS],
+    ];
+
     /**
      * Sensitive tables strictly forbidden from AI CRUD mutations.
      *
@@ -929,6 +952,7 @@ class AiCrudExecutorService
         $hasTimestamps = in_array('created_at', $columns, true) && in_array('updated_at', $columns, true);
         $now = now();
         $isCharge = $table === 'charges';
+        $isWarehouse = $table === 'warehouses';
         $isSparePart = $table === 'spare_parts';
         $isSpareCategory = $table === 'spare_part_categories';
         $taxService = $isCharge ? app(MoroccanTaxService::class) : null;
@@ -943,6 +967,19 @@ class AiCrudExecutorService
             $filtered = $this->filterColumnsForTable($rawRow, $columns, true);
             if (empty($filtered)) {
                 continue;
+            }
+
+            $filtered = $this->normalizeEmptyWarehouseFks($table, $filtered);
+            if ($scopeError = $this->validateWarehouseScopeColumns($table, $filtered)) {
+                return ['ok' => false, 'status' => 422, 'message' => $scopeError];
+            }
+
+            if ($isWarehouse) {
+                $prep = $this->prepareWarehouseInsertRow($filtered, $columns);
+                if (isset($prep['error'])) {
+                    return ['ok' => false, 'status' => 422, 'message' => $prep['error']];
+                }
+                $filtered = $prep['row'];
             }
 
             if ($isSpareCategory) {
@@ -1166,6 +1203,27 @@ class AiCrudExecutorService
             ];
         }
 
+        $updates = $this->normalizeEmptyWarehouseFks($table, $updates);
+        if ($scopeError = $this->validateWarehouseScopeColumns($table, $updates)) {
+            return [
+                'ok' => false,
+                'status' => 422,
+                'message' => $scopeError,
+            ];
+        }
+
+        if ($table === 'warehouses' && array_key_exists('stock_type', $updates)) {
+            $rawStockType = trim((string) ($updates['stock_type'] ?? ''));
+            if ($rawStockType === '' || !Warehouse::isKnownStockTypeInput($rawStockType)) {
+                return [
+                    'ok' => false,
+                    'status' => 422,
+                    'message' => "Invalid warehouse stock_type '" . (string) ($updates['stock_type'] ?? '') . "'. Allowed: company, third_party, spare_parts.",
+                ];
+            }
+            $updates['stock_type'] = Warehouse::normalizeStockType($rawStockType);
+        }
+
         if (in_array('updated_at', $columns, true)) {
             $updates['updated_at'] = now();
         }
@@ -1188,6 +1246,33 @@ class AiCrudExecutorService
             ? (clone $baseQuery)->pluck('id')->map(fn ($id) => (int) $id)->all()
             : [];
 
+        $warehouseUpdatePayloads = [];
+        if ($table === 'warehouses' && !empty($matchingIds)) {
+            $targetWarehouses = Warehouse::whereIn('id', $matchingIds)->get();
+            foreach ($targetWarehouses as $wh) {
+                $targetStockType = $updates['stock_type'] ?? $wh->stock_type;
+                try {
+                    $wh->validateStockTypeTransition($targetStockType);
+                } catch (ValidationException $e) {
+                    $firstMsg = collect($e->errors())->flatten()->first() ?: $e->getMessage();
+                    return [
+                        'ok' => false,
+                        'status' => 422,
+                        'message' => $firstMsg,
+                    ];
+                }
+                $rowPayload = Warehouse::normalizePayloadForStockType(
+                    array_diff_key($updates, ['updated_at' => true]),
+                    $targetStockType,
+                    $wh
+                );
+                $warehouseUpdatePayloads[$wh->id] = [
+                    'model' => $wh,
+                    'payload' => $this->filterColumnsForTable($rowPayload, $columns, true),
+                ];
+            }
+        }
+
         $affectedCount = 0;
         $totalWeight = 0.0;
         $totalPrice = 0.0;
@@ -1195,9 +1280,19 @@ class AiCrudExecutorService
 
         $mutedModels = $this->mutedModelsForTable($table, $modelClass);
 
-        ModelChangeObserver::withoutBroadcast($mutedModels, function () use ($table, $baseQuery, $updates, $matchingIds, &$affectedCount, &$totalWeight, &$totalPrice, &$sampleRecord) {
-            DB::transaction(function () use ($table, $baseQuery, $updates, $matchingIds, &$affectedCount, &$totalWeight, &$totalPrice, &$sampleRecord) {
-                if (!empty($matchingIds)) {
+        ModelChangeObserver::withoutBroadcast($mutedModels, function () use ($table, $baseQuery, $updates, $matchingIds, $warehouseUpdatePayloads, &$affectedCount, &$totalWeight, &$totalPrice, &$sampleRecord) {
+            DB::transaction(function () use ($table, $baseQuery, $updates, $matchingIds, $warehouseUpdatePayloads, &$affectedCount, &$totalWeight, &$totalPrice, &$sampleRecord) {
+                if ($table === 'warehouses' && !empty($warehouseUpdatePayloads)) {
+                    foreach ($warehouseUpdatePayloads as $entry) {
+                        /** @var Warehouse $whModel */
+                        $whModel = $entry['model'];
+                        $whModel->update($entry['payload']);
+                        $affectedCount++;
+                        if (empty($sampleRecord)) {
+                            $sampleRecord = $whModel->toArray();
+                        }
+                    }
+                } elseif (!empty($matchingIds)) {
                     foreach (array_chunk($matchingIds, 250) as $idChunk) {
                         $affectedCount += DB::table($table)->whereIn('id', $idChunk)->update($updates);
                     }
@@ -2442,5 +2537,82 @@ class AiCrudExecutorService
         }
 
         return ['row' => $row];
+    }
+
+    private function normalizeEmptyWarehouseFks(string $table, array $row): array
+    {
+        $scopeCols = self::WAREHOUSE_SCOPE_RULES[$table] ?? [];
+        foreach (array_keys($scopeCols) as $col) {
+            if (array_key_exists($col, $row) && $row[$col] === '') {
+                $row[$col] = null;
+            }
+        }
+
+        return $row;
+    }
+
+    private function validateWarehouseScopeColumns(string $table, array $row): ?string
+    {
+        $scopeCols = self::WAREHOUSE_SCOPE_RULES[$table] ?? [];
+        if (empty($scopeCols)) {
+            return null;
+        }
+
+        $rules = [];
+        $data = [];
+        foreach ($scopeCols as $col => $scope) {
+            if (!array_key_exists($col, $row) || $row[$col] === null || $row[$col] === '') {
+                continue;
+            }
+            $data[$col] = $row[$col];
+            $rules[$col] = ['integer', new WarehouseStockScopeRule($scope)];
+        }
+
+        if (empty($rules)) {
+            return null;
+        }
+
+        $validator = Validator::make($data, $rules);
+        if ($validator->fails()) {
+            return $validator->errors()->first();
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<int, string> $columns
+     * @return array{row?: array<string, mixed>, error?: string}
+     */
+    private function prepareWarehouseInsertRow(array $row, array $columns): array
+    {
+        $name = trim((string) ($row['name'] ?? ''));
+        if ($name === '') {
+            return ['error' => 'Warehouse name is required.'];
+        }
+        $row['name'] = $name;
+
+        if (array_key_exists('stock_type', $row) && $row['stock_type'] !== null && trim((string) $row['stock_type']) !== '') {
+            $rawType = trim((string) $row['stock_type']);
+            if (!Warehouse::isKnownStockTypeInput($rawType)) {
+                return ['error' => "Invalid warehouse stock_type '{$rawType}'. Allowed: company, third_party, spare_parts."];
+            }
+            $stockType = Warehouse::normalizeStockType($rawType);
+        } else {
+            $stockType = (!empty($row['client_id']) || !empty($row['supplier_id']))
+                ? Warehouse::STOCK_TYPE_THIRD_PARTY
+                : Warehouse::STOCK_TYPE_COMPANY;
+        }
+
+        $normalized = Warehouse::normalizePayloadForStockType($row, $stockType);
+        if ($stockType !== Warehouse::STOCK_TYPE_SPARE_PARTS) {
+            $whType = trim((string) ($normalized['warehouse_type'] ?? 'FishType'));
+            if (!in_array($whType, ['FishType', 'GuanoType', 'PackageType'], true)) {
+                return ['error' => "Invalid warehouse_type '{$whType}'. Allowed: FishType, GuanoType, PackageType."];
+            }
+            $normalized['warehouse_type'] = $whType;
+        }
+
+        return ['row' => $this->filterColumnsForTable($normalized, $columns, true)];
     }
 }

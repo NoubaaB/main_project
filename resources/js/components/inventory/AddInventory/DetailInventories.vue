@@ -225,6 +225,8 @@ import axios from 'axios';
 import { useInventory } from '@/stores/Inventory';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
+import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 
 export default {
   name: 'DetailInventories',
@@ -236,6 +238,7 @@ export default {
     };
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     // Init entry forms for any existing warehouse sections
     this.inventoryStore.activeWarehouseSections.forEach(whId => {
       if (!this.entryForms[whId]) this.initEntryForm(whId);
@@ -256,10 +259,17 @@ export default {
     inventoryStore() { return useInventory(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
-    warehouses() { return this.auth.warehouse.list || []; },
+    allWarehouses() { return this.warehouseStore.list || this.auth.warehouse.list || []; },
+    warehouses() {
+      const fromStore = this.warehouseStore.merchandiseWarehouses;
+      if (Array.isArray(fromStore)) return fromStore;
+      return filterWarehousesByScope(this.allWarehouses, 'merchandise');
+    },
     availableWarehouses() {
-      return this.warehouses.filter(w => !this.inventoryStore.activeWarehouseSections.includes(w.id));
+      const activeIds = new Set((this.inventoryStore.activeWarehouseSections || []).map(Number));
+      return this.warehouses.filter(w => !activeIds.has(Number(w.id)));
     },
     articleTypeOptions() {
       return [
@@ -291,7 +301,7 @@ export default {
     },
 
     warehouseName(whId) {
-      const wh = this.warehouses.find(w => w.id === whId);
+      const wh = this.allWarehouses.find(w => Number(w.id) === Number(whId));
       return wh ? wh.name : `#${whId}`;
     },
 

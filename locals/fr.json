@@ -5123,5 +5123,12 @@
   "you_are_here": "Vous êtes ici",
   "zebra_striping": "Alternance de lignes (Zébré)",
   "zero_depleted": "0 Kg (Épuisé)",
-  "zoom": "Zoom"
+  "zoom": "Zoom",
+  "spare_parts_stock": "Magasin Pièces de Rechange",
+  "spare_parts_stock_desc": "Magasin dédié aux pièces de rechange et à la maintenance",
+  "stock_type_spare_parts_short": "Pièces",
+  "spare_parts_warehouse_scope_title": "Exclusif au Magasinier Pièces de Rechange",
+  "spare_parts_warehouse_scope_banner": "Cet entrepôt apparaît uniquement dans le Magasinier Pièces de Rechange et jamais dans Réceptions, Production, Expéditions, Transferts, Inventaire, Séjour ou valorisation WAP.",
+  "spare_part_warehouse_type_hint": "Seuls les magasins de type Pièces de Rechange sont sélectionnables ici.",
+  "spare_part_no_spare_warehouses_hint": "Aucun magasin Pièces de Rechange configuré. Créez-en un avec le type « Magasin Pièces de Rechange » dans Gestion des Entrepôts."
 }

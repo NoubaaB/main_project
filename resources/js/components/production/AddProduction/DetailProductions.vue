@@ -617,8 +617,10 @@ import { useProduction } from '@/stores/Production';
 import { useMain } from '@/stores/Main';
 import { useDetailProductionCategory } from '@/stores/DetailProductionCategory';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
 import {
   buildGroupedWarehouseOptions,
+  filterWarehousesByScope,
   getScopedWarehouseItems,
   getWarehouseMeta,
   getScopeFilterPills,
@@ -644,6 +646,7 @@ export default {
     };
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     try {
       const raw = sessionStorage.getItem('detail_productions_draft');
       if (raw) {
@@ -716,6 +719,7 @@ export default {
     prodStore() { return useProduction(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
     detailCats() {
       return useDetailProductionCategory().list.filter(d => d.production_category_id === this.prodStore.production?.production_category_id);
@@ -733,8 +737,12 @@ export default {
         };
       }).filter(Boolean);
     },
+    merchandiseWarehouses() {
+      return filterWarehousesByScope(this.auth.warehouse.list || [], 'merchandise');
+    },
     whSelectData() {
-      return buildGroupedWarehouseOptions(this.auth.warehouse.list || [], {
+      return buildGroupedWarehouseOptions(this.merchandiseWarehouses, {
+        scope: 'merchandise',
         clientId: this.prodStore.production?.client_id ?? null,
         supplierId: this.prodStore.production?.supplier_id ?? null,
         clients: this.auth.client.list || [],
@@ -1021,7 +1029,7 @@ export default {
     getWarehouseName(id) {
       const meta = this.getWhMeta(id);
       if (meta) return meta.title;
-      const w = this.auth.warehouse.list.find(w => w.id === id);
+      const w = (this.auth.warehouse.list || []).find(w => Number(w.id) === Number(id));
       return w ? w.name : `#${id}`;
     },
     getPackageTypeName(id) {

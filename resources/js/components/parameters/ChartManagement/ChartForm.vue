@@ -1620,6 +1620,7 @@ import { useCustomChart } from '@/stores/CustomChart';
 import ChartPreview from './ChartPreview.vue';
 import SeriesDesignPanel from './SeriesDesignPanel.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 
 const DESIGNER_COLORS = [
   '#0d9488', // Ocean Teal
@@ -1894,11 +1895,11 @@ export default {
       ];
     },
     warehouseOptions() {
-      return (this.auth.warehouse?.list || []).map(w => ({ title: w.name, value: w.id }));
+      return filterWarehousesByScope(this.auth.warehouse?.list || [], 'merchandise').map(w => ({ title: w.name, value: w.id }));
     },
     warehouseCategoryOptions() {
       const cats = {};
-      (this.auth.warehouse?.list || []).forEach(w => {
+      filterWarehousesByScope(this.auth.warehouse?.list || [], 'merchandise').forEach(w => {
         if (w.category?.id) {
           cats[w.category.id] = { title: w.category.name, value: w.category.id };
         } else if (w.warehouse_category_id) {

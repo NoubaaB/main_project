@@ -8,6 +8,7 @@ use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Models\WarehouseStockReset;
+use App\Rules\WarehouseStockScopeRule;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -35,7 +36,7 @@ class InventoryController extends Controller
             'details.*.total_price' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
         ]);
 
@@ -100,7 +101,7 @@ class InventoryController extends Controller
             'details.*.total_price' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
         ]);
 
@@ -226,6 +227,13 @@ class InventoryController extends Controller
             return;
         }
 
+        $warehouse = $di->relationLoaded('warehouse')
+            ? $di->warehouse
+            : Warehouse::withTrashed()->find($di->warehouse_id);
+        if (!$warehouse || $warehouse->isSparePartsStock()) {
+            return;
+        }
+
         $weight = $di->weight ?? 0;
         $totalPrice = $di->total_price ?? 0;
         $packages = $di->nbr_box ?? 0;
@@ -315,8 +323,20 @@ class InventoryController extends Controller
      */
     public function previewReset(Request $request)
     {
-        $warehouseIds = (array) $request->input('warehouse_ids', []);
-        $date = $request->input('date', now()->toDateString());
+        $rawWarehouseIds = $request->input('warehouse_ids', []);
+        if (is_string($rawWarehouseIds)) {
+            $rawWarehouseIds = array_values(array_filter(array_map('trim', explode(',', $rawWarehouseIds)), fn ($v) => $v !== ''));
+            $request->merge(['warehouse_ids' => $rawWarehouseIds]);
+        }
+
+        $data = $request->validate([
+            'warehouse_ids' => 'nullable|array',
+            'warehouse_ids.*' => ['integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
+            'date' => 'nullable|date',
+        ]);
+
+        $warehouseIds = array_values(array_unique(array_map('intval', $data['warehouse_ids'] ?? [])));
+        $date = $data['date'] ?? now()->toDateString();
 
         if (empty($warehouseIds)) {
             return response()->json([
@@ -327,7 +347,7 @@ class InventoryController extends Controller
             ]);
         }
 
-        $warehouses = Warehouse::whereIn('id', $warehouseIds)->get();
+        $warehouses = Warehouse::merchandise()->whereIn('id', $warehouseIds)->get();
         $previewData = [];
         $grandTotalWeight = 0;
         $grandTotalPrice = 0;
@@ -337,7 +357,7 @@ class InventoryController extends Controller
             $balances = WarehouseBalance::with(['stockable', 'packageType'])
                 ->where('warehouse_id', $wh->id)
                 ->where('warehouse_operation', 'stock_in')
-                ->where('date', '<=', $date)
+                ->whereDate('date', '<=', $date)
                 ->where('is_finished', false)
                 ->where(function ($q) {
                     $q->where('remaining_weight', '>', 0)
@@ -392,7 +412,7 @@ class InventoryController extends Controller
     {
         $data = $request->validate([
             'warehouse_ids' => 'required|array|min:1',
-            'warehouse_ids.*' => 'exists:warehouses,id',
+            'warehouse_ids.*' => ['integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'date' => 'required|date',
             'reason' => 'nullable|string|max:1000',
         ]);
@@ -404,10 +424,19 @@ class InventoryController extends Controller
                 $totalClearedPriceAll = 0;
                 $totalBalancesAffectedAll = 0;
 
+                $merchandiseWarehouses = Warehouse::merchandise()
+                    ->whereIn('id', array_values(array_unique(array_map('intval', $data['warehouse_ids']))))
+                    ->get()
+                    ->keyBy('id');
+
                 foreach ($data['warehouse_ids'] as $whId) {
+                    $warehouse = $merchandiseWarehouses->get((int) $whId);
+                    if (!$warehouse || $warehouse->isSparePartsStock()) {
+                        continue;
+                    }
                     $balances = WarehouseBalance::where('warehouse_id', $whId)
                         ->where('warehouse_operation', 'stock_in')
-                        ->where('date', '<=', $data['date'])
+                        ->whereDate('date', '<=', $data['date'])
                         ->where('is_finished', false)
                         ->where(function ($q) {
                             $q->where('remaining_weight', '>', 0)
@@ -461,10 +490,7 @@ class InventoryController extends Controller
                         'balances_affected_count' => $balances->count(),
                     ]);
 
-                    $warehouse = Warehouse::find($whId);
-                    if ($warehouse) {
-                        $warehouse->recalculateTotalWeight();
-                    }
+                    $warehouse->recalculateTotalWeight();
 
                     $resetRecord->load(['warehouse', 'creator']);
                     $createdResets[] = $resetRecord;

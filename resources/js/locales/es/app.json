@@ -5123,5 +5123,12 @@
   "you_are_here": "Estás aquí",
   "zebra_striping": "Filas alternadas (Cebra)",
   "zero_depleted": "0 Kg (Agotado)",
-  "zoom": "Zoom"
+  "zoom": "Zoom",
+  "spare_parts_stock": "Almacén de Repuestos",
+  "spare_parts_stock_desc": "Almacén dedicado a repuestos y mantenimiento",
+  "stock_type_spare_parts_short": "Repuestos",
+  "spare_parts_warehouse_scope_title": "Exclusivo del Almacén de Repuestos",
+  "spare_parts_warehouse_scope_banner": "Este almacén aparece solo en el Almacén de Repuestos y nunca en Compras, Producción, Envíos, Transferencias, Inventario, Estancia o valoración WAP.",
+  "spare_part_warehouse_type_hint": "Solo se pueden seleccionar aquí almacenes de Repuestos.",
+  "spare_part_no_spare_warehouses_hint": "No hay ningún almacén de Repuestos configurado aún. Cree uno con tipo « Almacén de Repuestos » en Gestión de Almacenes."
 }

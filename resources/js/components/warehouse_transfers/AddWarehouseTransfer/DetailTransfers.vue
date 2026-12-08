@@ -367,9 +367,11 @@ import { useWarehouseTransfer } from '@/stores/WarehouseTransfer';
 import { useWarehouseTransferCategory } from '@/stores/WarehouseTransferCategory';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
 import mitt from '@/plugins/mitt';
 import {
   buildGroupedWarehouseOptions,
+  filterWarehousesByScope,
   getScopedWarehouseItems,
   getWarehouseMeta,
   getScopeFilterPills,
@@ -403,6 +405,7 @@ export default {
     categoryStore() { return useWarehouseTransferCategory(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
     allCategories() { return this.categoryStore.list || []; },
     allCategoryOptions() {
@@ -422,15 +425,20 @@ export default {
     warehouseFilterKeys() {
       return ['title', 'raw.searchText'];
     },
+    merchandiseWarehouses() {
+      return filterWarehousesByScope(this.auth.warehouse.list || [], 'merchandise');
+    },
     enrichedWarehousesWithStock() {
       const storeList = this.auth.warehouse.list || [];
-      return (this.warehousesWithStock || []).map(w => {
+      const merged = (this.warehousesWithStock || []).map(w => {
         const full = storeList.find(aw => Number(aw.id) === Number(w.id));
         return full ? { ...full, ...w } : w;
       });
+      return filterWarehousesByScope(merged, 'merchandise');
     },
     sourceWhData() {
       return buildGroupedWarehouseOptions(this.enrichedWarehousesWithStock, {
+        scope: 'merchandise',
         clients: this.auth.client.list || [],
         suppliers: this.auth.supplier.list || [],
         t: (k, p) => this.$t(k, p),
@@ -454,6 +462,7 @@ export default {
     },
     allWhMetaMap() {
       return buildGroupedWarehouseOptions(this.auth.warehouse.list || [], {
+        scope: 'all',
         clients: this.auth.client.list || [],
         suppliers: this.auth.supplier.list || [],
         t: (k, p) => this.$t(k, p),
@@ -464,6 +473,7 @@ export default {
     },
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     this.fetchWarehousesWithStock();
     mitt.on('model-changed', this.onModelChanged);
     try {
@@ -505,7 +515,7 @@ export default {
     getWarehouseName(id) {
       const meta = getWarehouseMeta(id, this.allWhMetaMap);
       if (meta) return meta.title;
-      const w = this.auth.warehouse.list.find(x => x.id === id);
+      const w = (this.auth.warehouse.list || []).find(x => Number(x.id) === Number(id));
       return w ? w.name : '-';
     },
     getPackageName(id) { const p = this.auth.package_type.list.find(x => x.id === id); return p ? (p[`name_${this.lang}`] || p.name_en || p.name) : '-'; },
@@ -544,7 +554,8 @@ export default {
     getDestWhData(catId) {
       const srcId = this.entryForms[catId]?.source_warehouse_id;
       const srcMeta = srcId ? (getWarehouseMeta(srcId, this.sourceWhData.byId) || getWarehouseMeta(srcId, this.allWhMetaMap)) : null;
-      return buildGroupedWarehouseOptions(this.auth.warehouse.list || [], {
+      return buildGroupedWarehouseOptions(this.merchandiseWarehouses, {
+        scope: 'merchandise',
         clientId: srcMeta?.clientId ?? null,
         supplierId: srcMeta?.supplierId ?? null,
         clients: this.auth.client.list || [],

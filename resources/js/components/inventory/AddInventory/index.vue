@@ -248,6 +248,7 @@ import axios from 'axios';
 import { useInventory } from '@/stores/Inventory';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
+import { useWarehouse } from '@/stores/Warehouse';
 import DetailInventories from './DetailInventories.vue';
 import ListInventory from './ListInventory.vue';
 import InitWarehouseStock from './InitWarehouseStock.vue';
@@ -282,6 +283,7 @@ export default {
     inventoryStore() { return useInventory(); },
     main() { return useMain(); },
     auth() { return useAuth(); },
+    warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
     isEditMode() { return this.activeTab === 2 && !!this.editingId; },
     visibleTabs() {
@@ -312,7 +314,8 @@ export default {
         const whId = d.warehouse_id;
         if (!whId) return;
         if (!map[whId]) {
-          const wh = this.auth.warehouse.list.find(w => w.id === whId);
+          const allWh = this.warehouseStore.list || this.auth.warehouse.list || [];
+          const wh = allWh.find(w => Number(w.id) === Number(whId));
           map[whId] = { id: whId, name: wh ? wh.name : `#${whId}`, totalWeight: 0, totalPrice: 0, count: 0 };
         }
         map[whId].totalWeight += parseFloat(d.weight) || 0;
@@ -323,6 +326,7 @@ export default {
     },
   },
   mounted() {
+    this.warehouseStore.initSync?.();
     this.inventoryStore._restoreDraft();
     if (!this.inventoryStore.inventory) this.inventoryStore.add_inventory();
     this.syncTabFromRoute();

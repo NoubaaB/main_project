@@ -9,6 +9,7 @@ use App\Models\WarehouseBalanceOperation;
 use App\Models\SejourRate;
 use App\Models\StorageInvoice;
 use App\Models\StorageInvoiceLine;
+use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -24,7 +25,8 @@ class StorageInvoiceController extends Controller
      */
     public function index(Request $request)
     {
-        $query = StorageInvoice::with(['warehouse.client', 'warehouse.supplier', 'generatedByUser', 'lines']);
+        $query = StorageInvoice::with(['warehouse.client', 'warehouse.supplier', 'generatedByUser', 'lines'])
+            ->whereHas('warehouse', fn ($q) => $q->merchandise());
 
         if ($request->warehouse_id) {
             $query->where('warehouse_id', $request->warehouse_id);
@@ -53,7 +55,7 @@ class StorageInvoiceController extends Controller
     public function preview(Request $request)
     {
         $request->validate([
-            'warehouse_id' => 'required|exists:warehouses,id',
+            'warehouse_id' => ['required', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'year' => 'required|integer|min:2020|max:2099',
             'month' => 'required|integer|min:1|max:12',
             'tva_rate' => 'nullable|numeric|min:0|max:100',
@@ -79,7 +81,7 @@ class StorageInvoiceController extends Controller
     public function generate(Request $request)
     {
         $request->validate([
-            'warehouse_id' => 'required|exists:warehouses,id',
+            'warehouse_id' => ['required', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'year' => 'required|integer|min:2020|max:2099',
             'month' => 'required|integer|min:1|max:12',
             'tva_rate' => 'nullable|numeric|min:0|max:100',

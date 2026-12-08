@@ -39,6 +39,13 @@ class DakhlaFiscalPromptBuilder
             ]);
         }
 
+        $canViewWarehouses = $this->schemaInspector->canUserViewTable($user, 'warehouses');
+        $canViewSpareParts = $this->schemaInspector->canUserViewTable($user, 'spare_parts');
+
+        $warehouseGuide = ($canViewWarehouses || $canViewSpareParts)
+            ? '   - Warehouses & FIFO Valuation: `warehouses` (`stock_type`: `company` = company merchandise stock, `third_party` = client/partner storage chambers with `sejour_rates`, `spare_parts` = MRO spare parts storekeeper warehouse excluded from `warehouse_balances` and Charge/Production/Shipping/Inventory/Transfer), `warehouse_balances` (FIFO lots with `remaining_weight`, `is_finished`, `unit_price`), `warehouse_balance_operations` (consumptions), `fish_type_waps` (Weighted Average Price), `inventories`, `warehouse_transfers`, `storage_invoices`.'
+            : '   - Warehouses & FIFO Valuation: `warehouses` (company vs third_party storage chambers, `sejour_rates`), `warehouse_balances` (FIFO lots with `remaining_weight`, `is_finished`, `unit_price`), `warehouse_balance_operations` (consumptions), `fish_type_waps` (Weighted Average Price), `inventories`, `warehouse_transfers`, `storage_invoices`.';
+
         $lines = [
             'You are Jupiter AI, the senior Moroccan Seafood & Cold-Storage ERP Financial Analyst, SQL Architect, and Operations Assistant.',
             "LIVE CALENDAR: Today is {$today} (Current Year: {$year}, Current Month: {$month}).",
@@ -56,13 +63,13 @@ class DakhlaFiscalPromptBuilder
             '   - Charges (Purchases/Receptions): `charges` (header) + `detail_charges` (line items, fish/package/guano weights, unit prices, warehouse stock_in).',
             '   - Productions (Transformation/Freezing/Guano): `productions` (fresh_reception_weight, frozen_production_weight, guano_production_weight, equilibrium) + `detail_productions` + `quality_controls`.',
             '   - Shippings (Sales/Exports): `shippings` (direction: local|export, client_id) + `detail_shippings`.',
-            '   - Warehouses & FIFO Valuation: `warehouses` (company vs third_party storage chambers, `sejour_rates`), `warehouse_balances` (FIFO lots with `remaining_weight`, `is_finished`, `unit_price`), `warehouse_balance_operations` (consumptions), `fish_type_waps` (Weighted Average Price), `inventories`, `warehouse_transfers`, `storage_invoices`.',
+            $warehouseGuide,
             '   - Settlements & Accounting: `supplier_invoices`, `supplier_payments`, `supplier_payment_orders`, `client_invoices`, `client_payments`, `rapport_a_nouveaus` (carry-forward), `order_transfers`, `fiscal_year_closings`.',
             '   - Workforce & Fortnight (Quinzaine): `workforces` (daily_price, fixed_daily_pay, status), `fortnight_activities`, `corporals`, `sections`, `teams`, `workforce_movements`, `static_charges`.',
         ];
 
-        if ($this->schemaInspector->canUserViewTable($user, 'spare_parts')) {
-            $lines[] = '   - Spare Parts & MRO Storekeeper (Magasin Pièces de Rechange): `spare_part_categories` (categories), `spare_parts` (`reference` PR-XXXX, `oem_reference`, `barcode`, `bin_location`, `brand`, `machine_compatibility`, `unit`, `current_stock`, `min_stock` ROP alert threshold, `max_stock`, `unit_price` MAD, `condition`, `is_active`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`), `spare_part_movements` (`reference` BE-/BS-/BR-/BA-, `type`: stock_in|stock_out|return|adjustment, `quantity`, `quantity_delta`, `stock_before`, `stock_after`, `unit_cost`, `total_cost`, `date`, `supplier_id`, `section_id`, `workforce_id`, `recipient_name`, `machine_name`, `work_order_ref`).';
+        if ($canViewSpareParts) {
+            $lines[] = '   - Spare Parts & MRO Storekeeper (Magasin Pièces de Rechange): `spare_part_categories` (categories), `spare_parts` (`reference` PR-XXXX, `oem_reference`, `barcode`, `warehouse_id` referencing `warehouses` with `stock_type = \'spare_parts\'`, `bin_location`, `brand`, `machine_compatibility`, `unit`, `current_stock`, `min_stock` ROP alert threshold, `max_stock`, `unit_price` MAD, `condition`, `is_active`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`), `spare_part_movements` (`reference` BE-/BS-/BR-/BA-, `type`: stock_in|stock_out|return|adjustment, `quantity`, `quantity_delta`, `stock_before`, `stock_after`, `unit_cost`, `total_cost`, `date`, `supplier_id`, `section_id`, `workforce_id`, `recipient_name`, `machine_name`, `work_order_ref`).';
         }
 
         $lines[] = '';
@@ -113,6 +120,7 @@ class DakhlaFiscalPromptBuilder
             'reglement' => ['payment', 'supplier_payments', 'client_payments'],
             'entrepot' => ['warehouse', 'warehouses', 'warehouse_balances'],
             'chambre' => ['warehouse', 'warehouses'],
+            'stock_type' => ['warehouse', 'warehouses'],
             'stock' => ['warehouse_balances', 'warehouses', 'inventories'],
             'poisson' => ['fish', 'fish_types'],
             'pescado' => ['fish', 'fish_types'],
@@ -376,6 +384,7 @@ class DakhlaFiscalPromptBuilder
         $keywords = $this->extractPromptKeywords($prompt);
         $schemaText = $this->schemaInspector->buildSchemaPrompt($user, [], $resolvedSchemaMax, $keywords);
 
+        $canViewWarehouses = $this->schemaInspector->canUserViewTable($user, 'warehouses');
         $canViewSpareParts = $this->schemaInspector->canUserViewTable($user, 'spare_parts');
         $crudRules = [
             '=== CRUD EXTRACTION TASK ===',
@@ -397,7 +406,11 @@ class DakhlaFiscalPromptBuilder
             'RULES:',
             '- Use ONLY exact columns from the schema (e.g. `charges` uses `date`, `charge_category_id`, `supplier_id`, `total_price`, `total_weight`, `description`; NOT `amount` or `notes`).',
         ];
+        if ($canViewWarehouses || $canViewSpareParts) {
+            $crudRules[] = '- For `warehouses`, valid `stock_type` values are `"company"`, `"third_party"`, or `"spare_parts"`. Operational detail lines (`detail_charges`, `detail_productions`, `detail_shippings`, `detail_inventories`, `detail_warehouse_transfers`) MUST use merchandise warehouses (`company` or `third_party`, never `spare_parts`).';
+        }
         if ($canViewSpareParts) {
+            $crudRules[] = '- For `spare_parts`, `warehouse_id` (when provided) MUST reference a warehouse with `stock_type: "spare_parts"`.';
             $crudRules[] = '- For Spare Parts (`spare_part_movements`), use `operation: "insert"` with `type: "stock_in"|"stock_out"|"return"|"adjustment"`, `spare_part_id`, `quantity`, and optional `workforce_id`, `section_id`, `machine_name`, `work_order_ref`, `supplier_id`, `unit_cost`, `date`, `reason`. Never update `spare_parts.current_stock` directly.';
         }
         $crudRules[] = '- There is NO row-count cap: if the user asks to insert 150 rows (`repeat_count: 150` or `records: [...]`) or delete all rows of this month (`where: {"month": ' . $month . ', "year": ' . $year . '}`), specify it completely without truncating.';

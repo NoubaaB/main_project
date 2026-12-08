@@ -8,8 +8,10 @@ use App\Models\Fishery;
 use App\Models\Origin;
 use App\Models\Supplier;
 use App\Models\DetailCharge;
+use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
+use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
@@ -52,7 +54,7 @@ class ChargeController extends Controller
             'details.*.weight_invoice' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.supplier_id' => 'nullable|exists:suppliers,id',
@@ -203,7 +205,7 @@ class ChargeController extends Controller
             'details.*.weight_invoice' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.supplier_id' => 'nullable|exists:suppliers,id',
@@ -483,6 +485,13 @@ class ChargeController extends Controller
     private function processWarehouseOperation(DetailCharge $dc, Charge $charge): void
     {
         if (!$dc->warehouse_id || !$dc->warehouse_operation || !$dc->stockable_type || !$dc->stockable_id) {
+            return;
+        }
+
+        $warehouse = $dc->relationLoaded('warehouse')
+            ? $dc->warehouse
+            : Warehouse::withTrashed()->find($dc->warehouse_id);
+        if (!$warehouse || $warehouse->isSparePartsStock()) {
             return;
         }
 

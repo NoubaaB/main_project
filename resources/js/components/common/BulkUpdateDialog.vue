@@ -2571,6 +2571,7 @@ import { useShip } from '@/stores/Ship';
 import { useOrigin } from '@/stores/Origin';
 import { useTruck } from '@/stores/Truck';
 import { normalizeYmd } from '@/utils/wsTablePatch';
+import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 
 const MODULE_COLORS = {
   charge: '#42A5F5',
@@ -2913,7 +2914,7 @@ export default {
       }));
     },
     warehouseOptions() {
-      return (useWarehouse()?.list || []).map(w => ({
+      return filterWarehousesByScope(useWarehouse()?.list || [], 'merchandise').map(w => ({
         ...w,
         id: Number(w.id),
         _displayName: w.name || `#${w.id}`,
@@ -3069,7 +3070,7 @@ export default {
 
           const whObj = d.warehouse;
           const warehouseName = whObj?.name
-            || (d.warehouse_id ? (this.warehouseOptions.find(w => Number(w.id) === Number(d.warehouse_id))?._displayName || `#${d.warehouse_id}`) : '—');
+            || (d.warehouse_id ? ((useWarehouse()?.list || []).find(w => Number(w.id) === Number(d.warehouse_id))?.name || `#${d.warehouse_id}`) : '—');
 
           const truckObj = d.truck;
           const truckName = truckObj

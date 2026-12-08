@@ -16,9 +16,11 @@ use App\Models\PackageType;
 use App\Models\Production;
 use App\Models\Shipping;
 use App\Models\Supplier;
+use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Observers\ModelChangeObserver;
+use App\Rules\WarehouseStockScopeRule;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
@@ -185,6 +187,10 @@ class BulkRecordUpdateService
             'record_updates.*.id' => "required|integer|exists:{$cfg['table']},id",
             'record_updates.*.fields' => 'required|array',
             'detail_operations' => 'nullable|array',
+            'details' => 'nullable|array',
+            'details.*.warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
+            'details.*.source_warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
+            'details.*.destination_warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
         ]);
 
         $rawFields = is_array($request->input('fields'))
@@ -779,7 +785,9 @@ class BulkRecordUpdateService
             'weight' => 'sometimes|nullable|numeric|min:0',
             'unit_price' => 'sometimes|nullable|numeric|min:0',
             'total_price' => 'sometimes|nullable|numeric|min:0',
-            'warehouse_id' => 'sometimes|nullable|integer|exists:warehouses,id',
+            'warehouse_id' => ['sometimes', 'nullable', 'integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
+            'source_warehouse_id' => ['sometimes', 'nullable', 'integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
+            'destination_warehouse_id' => ['sometimes', 'nullable', 'integer', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'warehouse_operation' => 'sometimes|nullable|string|in:stock_in,stock_out',
             'truck_id' => 'sometimes|nullable|integer|exists:trucks,id',
         ];
@@ -897,7 +905,45 @@ class BulkRecordUpdateService
 
         $validated = Validator::make($rawDetail, $rules)->validate();
 
+        $this->assertMerchandiseWarehouses($validated, $errorPrefix);
+
         return $this->normalizeAndVerifyStockable($validated, $errorPrefix, $isCreate);
+    }
+
+    /**
+     * Explicit lookup guard ensuring no warehouse reference or selected balance targets a spare_parts warehouse.
+     *
+     * @throws ValidationException
+     */
+    private function assertMerchandiseWarehouses(array $data, string $prefix): void
+    {
+        foreach (['warehouse_id', 'source_warehouse_id', 'destination_warehouse_id'] as $col) {
+            if (!array_key_exists($col, $data) || $data[$col] === null || $data[$col] === '') {
+                continue;
+            }
+
+            $wh = Warehouse::whereNull('deleted_at')->find((int) $data[$col]);
+            if (!$wh || !$wh->isMerchandiseStock()) {
+                throw ValidationException::withMessages([
+                    "{$prefix}.{$col}" => [
+                        $wh
+                            ? "Warehouse \"{$wh->name}\" is a Spare Parts warehouse and cannot be used for merchandise operations."
+                            : "Selected warehouse (#{$data[$col]}) does not exist.",
+                    ],
+                ]);
+            }
+        }
+
+        if (array_key_exists('selected_balance_id', $data) && $data['selected_balance_id'] !== null && $data['selected_balance_id'] !== '') {
+            $balance = WarehouseBalance::with('warehouse')->find((int) $data['selected_balance_id']);
+            if ($balance && (!$balance->warehouse || !$balance->warehouse->isMerchandiseStock())) {
+                throw ValidationException::withMessages([
+                    "{$prefix}.selected_balance_id" => [
+                        'Selected balance belongs to a Spare Parts or archived warehouse and cannot be used for merchandise operations.',
+                    ],
+                ]);
+            }
+        }
     }
 
     private function normalizeAndVerifyStockable(array $data, string $prefix, bool $isCreate = false): array

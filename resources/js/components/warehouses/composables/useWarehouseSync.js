@@ -66,26 +66,26 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
   let bufferedPartnerModels = new Set();
   let listenerBound = false;
 
+  const mapWarehouseItem = (w) => ({
+    ...w,
+    title: w.name,
+    value: w.id,
+  });
+
   const allWarehouses = computed(() =>
-    (warehouseStore.list || []).map((w) => ({
-      ...w,
-      title: w.name,
-      value: w.id,
-    }))
+    (warehouseStore.merchandiseWarehouses || []).map(mapWarehouseItem)
+  );
+  const merchandiseWarehouses = computed(() =>
+    (warehouseStore.merchandiseWarehouses || []).map(mapWarehouseItem)
   );
   const companyWarehouses = computed(() =>
-    (warehouseStore.companyWarehouses || []).map((w) => ({
-      ...w,
-      title: w.name,
-      value: w.id,
-    }))
+    (warehouseStore.companyWarehouses || []).map(mapWarehouseItem)
   );
   const thirdPartyWarehouses = computed(() =>
-    (warehouseStore.thirdPartyWarehouses || []).map((w) => ({
-      ...w,
-      title: w.name,
-      value: w.id,
-    }))
+    (warehouseStore.thirdPartyWarehouses || []).map(mapWarehouseItem)
+  );
+  const sparePartsWarehouses = computed(() =>
+    (warehouseStore.sparePartsWarehouses || []).map(mapWarehouseItem)
   );
 
   function closeSummarySnackbar() {
@@ -307,8 +307,10 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
     syncLoading,
     warehouseStore,
     allWarehouses,
+    merchandiseWarehouses,
     companyWarehouses,
     thirdPartyWarehouses,
+    sparePartsWarehouses,
     ensureWarehousesLoaded,
     summarySnackbar,
     snackbarProgress,

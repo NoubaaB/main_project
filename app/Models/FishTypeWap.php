@@ -112,7 +112,11 @@ class FishTypeWap extends Model
                     $whStockType = Warehouse::withTrashed()->where('id', $whIdInt)->value('stock_type');
                     static::$warehouseStockTypes[$whIdInt] = Warehouse::normalizeStockType($whStockType);
                 }
-                $includeGlobal = static::$warehouseStockTypes[$whIdInt] !== 'third_party';
+                $whType = static::$warehouseStockTypes[$whIdInt];
+                if ($whType === Warehouse::STOCK_TYPE_SPARE_PARTS) {
+                    return null;
+                }
+                $includeGlobal = ($whType === Warehouse::STOCK_TYPE_COMPANY);
             }
         }
 

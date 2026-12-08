@@ -310,6 +310,7 @@ import { gqlGetHierarchicalStock, isCancelError } from '@/services/warehouseGrap
 import { useWarehouseSync } from '../../composables/useWarehouseSync';
 import { useWarehouseFilters } from '../../composables/useWarehouseFilters';
 import { useWarehouseFormatters } from '../../composables/useWarehouseFormatters';
+import { normalizeStockType } from '@/utils/warehouseSelectHelper';
 import WarehouseWorkspaceSkeleton from '../WarehouseWorkspaceSkeleton.vue';
 import CompanyKpiStrip from './CompanyKpiStrip.vue';
 import ChamberMatrixTree from './ChamberMatrixTree.vue';
@@ -394,7 +395,7 @@ const valuationModeMeta = computed(() =>
 
 const filteredChambers = computed(() => {
   let list = (hierarchicalData.value?.chambers || []).filter(
-    (c) => (c.stock_type || 'company') !== 'third_party'
+    (c) => normalizeStockType(c.stock_type) === 'company'
   );
   if (filters.selectedWarehouseIds.value.length) {
     const allowed = new Set(filters.selectedWarehouseIds.value.map(Number));
@@ -407,7 +408,7 @@ const filteredChambers = computed(() => {
 });
 
 const companyFefoAlerts = computed(() =>
-  (hierarchicalData.value?.fefo_alerts || []).filter((a) => (a.stock_type || 'company') !== 'third_party')
+  (hierarchicalData.value?.fefo_alerts || []).filter((a) => normalizeStockType(a.stock_type) === 'company')
 );
 
 const emballages = computed(() => hierarchicalData.value?.emballages || []);

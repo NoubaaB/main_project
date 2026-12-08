@@ -7,8 +7,10 @@ use App\Models\Client;
 use App\Models\ClientFiscalYearClosing;
 use App\Models\DetailShipping;
 use App\Models\Origin;
+use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
+use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Traits\BroadcastsModelChanges;
@@ -45,7 +47,7 @@ class ShippingController extends Controller
             'details.*.total_price' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.selected_balance_id' => 'nullable|integer',
@@ -158,7 +160,7 @@ class ShippingController extends Controller
             'details.*.total_price' => 'nullable|numeric|min:0',
             'details.*.package_type_id' => 'nullable|exists:package_types,id',
             'details.*.nbr_box' => 'nullable|numeric|min:0',
-            'details.*.warehouse_id' => 'nullable|exists:warehouses,id',
+            'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.selected_balance_id' => 'nullable|integer',
@@ -333,6 +335,12 @@ class ShippingController extends Controller
     private function processWarehouseOperation(DetailShipping $ds, Shipping $shipping, array $detailData = []): void
     {
         $ds->loadMissing(['warehouse']);
+        if ($ds->warehouse_id) {
+            $assignedWh = $ds->warehouse ?: Warehouse::withTrashed()->find($ds->warehouse_id);
+            if (!$assignedWh || $assignedWh->isSparePartsStock()) {
+                return;
+            }
+        }
 
         $weight = $ds->weight ?? 0;
         $totalPrice = $ds->total_price ?? 0;
@@ -365,7 +373,9 @@ class ShippingController extends Controller
                 $balance = null;
                 $selBalId = $detailData['selected_balance_id'] ?? null;
                 if ($selBalId) {
-                    $balance = WarehouseBalance::find($selBalId);
+                    $balance = WarehouseBalance::where('id', $selBalId)
+                        ->whereHas('warehouse', fn ($w) => $w->merchandise())
+                        ->first();
                 }
 
                 if (!$balance) {
@@ -399,10 +409,10 @@ class ShippingController extends Controller
 
         // Secondary Packaging / Linked Package Component Stock-out from Emballage Warehouse
         $targetWarehouseId = null;
-        if ($ds->warehouse_id && $ds->warehouse && $ds->warehouse->allow_production_effect) {
+        if ($ds->warehouse_id && $ds->warehouse && $ds->warehouse->allow_production_effect && !$ds->warehouse->isSparePartsStock()) {
             $targetWarehouseId = $ds->warehouse_id;
         } else {
-            $effWarehouse = \App\Models\Warehouse::where('allow_production_effect', true)->first();
+            $effWarehouse = Warehouse::merchandise()->where('allow_production_effect', true)->first();
             if ($effWarehouse) {
                 $targetWarehouseId = $effWarehouse->id;
             }
@@ -457,6 +467,7 @@ class ShippingController extends Controller
                     $remainingToDeduct = $pkgItem['count'];
 
                     $packageBalances = WarehouseBalance::where('warehouse_id', $targetWarehouseId)
+                        ->whereHas('warehouse', fn ($w) => $w->merchandise())
                         ->where(function ($q) use ($pTypeId) {
                             $q->where(function ($q2) use ($pTypeId) {
                                 $q2->whereIn('stockable_type', ['PackageType', 'App\\Models\\PackageType'])

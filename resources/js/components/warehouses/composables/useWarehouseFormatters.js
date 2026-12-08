@@ -2,6 +2,7 @@ import { computed } from 'vue';
 import moment from 'moment';
 import { useMain } from '@/stores/Main';
 import { useI18n } from '@/plugins/i18n';
+import { normalizeStockType } from '@/utils/warehouseSelectHelper';
 
 const LOCALE_INTL_MAP = {
   fr: 'fr-FR',
@@ -72,14 +73,27 @@ export function useWarehouseFormatters() {
   }
 
   function isCompanyChamber(item) {
-    if (!item) return true;
-    return (item.stock_type || 'company') !== 'third_party';
+    if (!item) return false;
+    return normalizeStockType(item.stock_type) === 'company';
   }
 
   function getOwnershipMeta(item) {
-    if (!item || (item.stock_type || 'company') !== 'third_party') {
+    const stockType = normalizeStockType(item?.stock_type);
+    if (item && stockType === 'spare_parts') {
+      return {
+        isCompany: false,
+        isSpareParts: true,
+        partnerType: null,
+        label: tLabel('spare_parts_stock', 'Spare Parts Stock'),
+        shortLabel: tLabel('stock_type_spare_parts_short', 'Spare Parts'),
+        color: '#2563EB',
+        icon: 'mdi-tools',
+      };
+    }
+    if (!item || stockType === 'company') {
       return {
         isCompany: true,
+        isSpareParts: false,
         partnerType: null,
         label: tLabel('company_stock', 'Company Stock'),
         shortLabel: tLabel('stock_type_company_short', 'Company'),
@@ -93,6 +107,7 @@ export function useWarehouseFormatters() {
     if (item.supplier_id && !item.client_id) {
       return {
         isCompany: false,
+        isSpareParts: false,
         partnerType: 'supplier',
         label: pName ? `${tLabel('supplier', 'Supplier')}: ${pName}` : tLabel('supplier_held_stock', 'Supplier Stock'),
         shortLabel: pName || tLabel('supplier', 'Supplier'),
@@ -102,6 +117,7 @@ export function useWarehouseFormatters() {
     }
     return {
       isCompany: false,
+      isSpareParts: false,
       partnerType: 'client',
       label: pName ? `${tLabel('client', 'Client')}: ${pName}` : tLabel('client_held_stock', 'Client Stock'),
       shortLabel: pName || tLabel('client', 'Client'),

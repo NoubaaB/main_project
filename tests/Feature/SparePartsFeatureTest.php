@@ -56,6 +56,7 @@ function seedSpareDependencies(): array
 
     $warehouse = Warehouse::create([
         'name' => 'Magasin Technique A',
+        'stock_type' => 'spare_parts',
     ]);
 
     $section = Section::create([

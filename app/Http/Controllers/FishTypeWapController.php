@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\FishType;
 use App\Models\FishTypeWap;
+use App\Rules\WarehouseStockScopeRule;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 
@@ -34,7 +35,7 @@ class FishTypeWapController extends Controller
         $this->normalizeWapRequest($request);
 
         $data = $request->validate([
-            'warehouse_id' => 'nullable|exists:warehouses,id',
+            'warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'date_start' => 'required|date',
             'date_end' => 'nullable|date|after_or_equal:date_start',
             'wap' => 'required|numeric|min:0',
@@ -70,7 +71,7 @@ class FishTypeWapController extends Controller
         $this->normalizeWapRequest($request);
 
         $data = $request->validate([
-            'warehouse_id' => 'nullable|exists:warehouses,id',
+            'warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'date_start' => 'required|date',
             'date_end' => 'nullable|date|after_or_equal:date_start',
             'wap' => 'required|numeric|min:0',

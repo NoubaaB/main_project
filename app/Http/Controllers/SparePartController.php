@@ -6,6 +6,7 @@ use App\Models\SparePart;
 use App\Models\SparePartCategory;
 use App\Models\SparePartMovement;
 use App\Models\Workforce;
+use App\Rules\WarehouseStockScopeRule;
 use App\Traits\BroadcastsModelChanges;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -332,7 +333,7 @@ class SparePartController extends Controller
             'name' => 'required|string|max:255',
             'spare_part_category_id' => 'nullable|exists:spare_part_categories,id',
             'supplier_id' => 'nullable|exists:suppliers,id',
-            'warehouse_id' => 'nullable|exists:warehouses,id',
+            'warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_SPARE_PARTS)],
             'bin_location' => 'nullable|string|max:100',
             'brand' => 'nullable|string|max:120',
             'machine_compatibility' => 'nullable|string|max:255',
@@ -434,7 +435,7 @@ class SparePartController extends Controller
             'name' => 'sometimes|required|string|max:255',
             'spare_part_category_id' => 'nullable|exists:spare_part_categories,id',
             'supplier_id' => 'nullable|exists:suppliers,id',
-            'warehouse_id' => 'nullable|exists:warehouses,id',
+            'warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_SPARE_PARTS)],
             'bin_location' => 'nullable|string|max:100',
             'brand' => 'nullable|string|max:120',
             'machine_compatibility' => 'nullable|string|max:255',

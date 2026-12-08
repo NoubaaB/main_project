@@ -235,6 +235,7 @@ import moment from 'moment';
 import { useI18n } from 'vue-i18n';
 import { useMain } from '@/stores/Main';
 import { useWarehouse } from '@/stores/Warehouse';
+import { filterWarehousesByScope, normalizeStockType } from '@/utils/warehouseSelectHelper';
 
 const props = defineProps({
   modelValue: {
@@ -296,9 +297,9 @@ const dialogOpen = computed({
 
 const availableWarehouses = computed(() => {
   if (Array.isArray(props.warehouses) && props.warehouses.length) {
-    return props.warehouses;
+    return filterWarehousesByScope(props.warehouses, 'merchandise');
   }
-  return warehouseStore.getList || [];
+  return warehouseStore.merchandiseWarehouses || [];
 });
 
 const destinationWarehouses = computed(() => {
@@ -331,16 +332,22 @@ const weightRules = computed(() => [
 ]);
 
 function getOwnershipColor(w) {
-  if (!w || (w.stock_type || 'company') !== 'third_party') return '#a21ee5';
-  if (w.supplier_id && !w.client_id) return '#E65100';
+  const st = normalizeStockType(w?.stock_type);
+  if (st === 'spare_parts') return '#2563EB';
+  if (st !== 'third_party') return '#a21ee5';
+  if (w?.supplier_id && !w?.client_id) return '#E65100';
   return '#00838F';
 }
 
 function getOwnershipShortLabel(w) {
-  if (!w || (w.stock_type || 'company') !== 'third_party') {
+  const st = normalizeStockType(w?.stock_type);
+  if (st === 'spare_parts') {
+    return t('stock_type_spare_parts_short');
+  }
+  if (st !== 'third_party') {
     return t('stock_type_company_short');
   }
-  return w.partner_name || w.client_name || w.client?.name || w.supplier_name || w.supplier?.name || t('client');
+  return w?.partner_name || w?.client_name || w?.client?.name || w?.supplier_name || w?.supplier?.name || t('client');
 }
 
 function hydrateFromContext() {

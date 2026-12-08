@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 import mitt from "@/plugins/mitt";
 import { useClient } from "./Client";
 import { useSupplier } from "./Supplier";
+import { normalizeStockType } from "@/utils/warehouseSelectHelper";
 
 let _warehouseSyncBound = false;
 
@@ -153,15 +154,21 @@ export const useWarehouse = defineStore("warehouse", {
         getList: (state) => state.list,
         getMinList: (state) => state.list.map((e) => ({ id: e.id, name: e.name })),
         getCategories: (state) => state.categories,
-        companyWarehouses: (state) => state.list.filter((w) => (w.stock_type || "company") !== "third_party"),
-        thirdPartyWarehouses: (state) => state.list.filter((w) => w.stock_type === "third_party"),
+        companyWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) === "company"),
+        thirdPartyWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) === "third_party"),
+        merchandiseWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) !== "spare_parts"),
+        sparePartsWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) === "spare_parts"),
         getByClientId: (state) => (clientId) => {
             if (!clientId) return [];
-            return state.list.filter((w) => Number(w.client_id) === Number(clientId));
+            return state.list.filter(
+                (w) => normalizeStockType(w?.stock_type) !== "spare_parts" && Number(w.client_id) === Number(clientId)
+            );
         },
         getBySupplierId: (state) => (supplierId) => {
             if (!supplierId) return [];
-            return state.list.filter((w) => Number(w.supplier_id) === Number(supplierId));
+            return state.list.filter(
+                (w) => normalizeStockType(w?.stock_type) !== "spare_parts" && Number(w.supplier_id) === Number(supplierId)
+            );
         },
     },
 });

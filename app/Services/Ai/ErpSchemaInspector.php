@@ -494,8 +494,12 @@ class ErpSchemaInspector
             '- FIFO stock lives in `warehouse_balances` (`remaining_weight`, `is_finished`, `unit_price`, `stockable_type`, `stockable_id`, `warehouse_id`) and consumptions in `warehouse_balance_operations`.',
         ];
 
+        if (isset($authorized['warehouses']) || isset($authorized['spare_parts']) || isset($authorized['spare_part_movements'])) {
+            $headerLines[] = '- Warehouses (`warehouses.stock_type` = `company` | `third_party` | `spare_parts`): `company` (company-owned merchandise), `third_party` (client/partner merchandise storage with `sejour_rates`), `spare_parts` (MRO spare parts storekeeper warehouse — NEVER mixed into `warehouse_balances` or `detail_charges`/`detail_productions`/`detail_shippings`/`detail_inventories`/`detail_warehouse_transfers`).';
+        }
+
         if (isset($authorized['spare_parts']) || isset($authorized['spare_part_movements'])) {
-            $headerLines[] = '- Spare parts MRO: `spare_parts` (`reference`, `name`, `current_stock`, `min_stock`, `unit_price`, `bin_location`, `condition`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`); movements (`stock_in`, `stock_out`, `return`, `adjustment`) live in `spare_part_movements` (`quantity`, `quantity_delta`, `stock_before`, `stock_after`, `total_cost`, `workforce_id`, `recipient_name`, `section_id`, `machine_name`, `work_order_ref`).';
+            $headerLines[] = '- Spare parts MRO: `spare_parts` (`reference`, `name`, `warehouse_id` referencing `warehouses` with `stock_type = \'spare_parts\'`, `current_stock`, `min_stock`, `unit_price`, `bin_location`, `condition`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`); movements (`stock_in`, `stock_out`, `return`, `adjustment`) live in `spare_part_movements` (`quantity`, `quantity_delta`, `stock_before`, `stock_after`, `total_cost`, `workforce_id`, `recipient_name`, `section_id`, `machine_name`, `work_order_ref`).';
         }
 
         $headerLines[] = '';

@@ -95,10 +95,14 @@ class WarehouseValuationService
         $rawArticle = strtolower(trim((string) ($request->input('article_type') ?? '')));
 
         $stockRegime = 'all';
-        if (in_array($rawRegime, ['company', 'third_party', 'client', 'partner'], true)) {
-            $stockRegime = $rawRegime === 'company' ? 'company' : 'third_party';
-        } elseif (in_array($rawStockType, ['company', 'third_party', 'client', 'partner'], true)) {
-            $stockRegime = $rawStockType === 'company' ? 'company' : 'third_party';
+        $regimeAliases = [
+            'company', 'third_party', 'client', 'partner',
+            'spare_parts', 'spare_part', 'spare', 'mro', 'merchandise',
+        ];
+        if (in_array($rawRegime, $regimeAliases, true)) {
+            $stockRegime = $rawRegime === 'merchandise' ? 'all' : Warehouse::normalizeStockType($rawRegime);
+        } elseif (in_array($rawStockType, $regimeAliases, true)) {
+            $stockRegime = $rawStockType === 'merchandise' ? 'all' : Warehouse::normalizeStockType($rawStockType);
         }
 
         $articleTypes = [];
@@ -158,6 +162,10 @@ class WarehouseValuationService
     public function filterWarehouses(Collection $warehouses, array $filters): Collection
     {
         return $warehouses->filter(function (Warehouse $wh) use ($filters) {
+            if (!$wh->isMerchandiseStock()) {
+                return false;
+            }
+
             if (!empty($filters['warehouse_ids']) && !in_array((int) $wh->id, $filters['warehouse_ids'], true)) {
                 return false;
             }
@@ -195,6 +203,7 @@ class WarehouseValuationService
             ->leftJoin('clients as c', 'c.id', '=', 'w.client_id')
             ->leftJoin('suppliers as s', 's.id', '=', 'w.supplier_id')
             ->whereNull('w.deleted_at')
+            ->whereIn('w.stock_type', Warehouse::MERCHANDISE_STOCK_TYPES)
             ->select([
                 'w.id',
                 'w.name',
@@ -273,6 +282,9 @@ class WarehouseValuationService
 
         $filtered = [];
         foreach ($warehousesMeta as $id => $wh) {
+            if (!in_array($wh['stock_type'] ?? Warehouse::STOCK_TYPE_COMPANY, Warehouse::MERCHANDISE_STOCK_TYPES, true)) {
+                continue;
+            }
             if ($whIdLookup !== null && !isset($whIdLookup[$id])) {
                 continue;
             }
@@ -482,8 +494,9 @@ class WarehouseValuationService
 
         $sejourMetaByWh = [];
         foreach ($warehousesMeta as $whId => $wh) {
-            $hasSejour = (bool) $wh['has_sejour'];
-            $opFee = (float) ($wh['operation_service_fee'] ?? 0);
+            $isSpare = ($wh['stock_type'] ?? Warehouse::STOCK_TYPE_COMPANY) === Warehouse::STOCK_TYPE_SPARE_PARTS;
+            $hasSejour = !$isSpare && (bool) $wh['has_sejour'];
+            $opFee = $isSpare ? 0.0 : (float) ($wh['operation_service_fee'] ?? 0);
             $activeRate = $hasSejour ? ($ratesByWh[$whId] ?? null) : null;
 
             if (!$hasSejour || !$activeRate) {
@@ -605,8 +618,9 @@ class WarehouseValuationService
      */
     public function evaluateRowWithContext(object $row, array $whMeta, array &$context): array
     {
-        $stockType = $whMeta['stock_type'];
-        $isCompanyStock = $whMeta['is_company_stock'];
+        $stockType = Warehouse::normalizeStockType($whMeta['stock_type'] ?? Warehouse::STOCK_TYPE_COMPANY);
+        $isCompanyStock = $stockType === Warehouse::STOCK_TYPE_COMPANY;
+        $isMerchandiseStock = in_array($stockType, Warehouse::MERCHANDISE_STOCK_TYPES, true);
 
         $remWeight = (float) $row->remaining_weight;
         $initWeight = (float) $row->total_weight;
@@ -625,7 +639,7 @@ class WarehouseValuationService
         }
 
         $matchedRule = null;
-        if ($context['valuation_mode'] !== 'historical' && str_contains((string) $row->stockable_type, 'FishType')) {
+        if ($isMerchandiseStock && $context['valuation_mode'] !== 'historical' && str_contains((string) $row->stockable_type, 'FishType')) {
             $fishId = (int) $row->stockable_id;
             $whId = (int) $whMeta['id'];
             $matchedRule = $context['chamber_wap'][$fishId][$whId]
@@ -682,7 +696,7 @@ class WarehouseValuationService
             'sejour_rate_end' => null,
         ];
 
-        $hasActiveSejour = $sejourMeta['has_sejour'] && $sejourMeta['sejour_status'] !== 'none';
+        $hasActiveSejour = $isMerchandiseStock && $sejourMeta['has_sejour'] && $sejourMeta['sejour_status'] !== 'none';
         if ($hasActiveSejour && $sejourDays > 0 && $remWeight > 0) {
             $sejourAmount = round($remWeight * $sejourDays * $sejourMeta['sejour_daily_rate'], 2);
             $sejourManipulationFee = round($remWeight * $sejourMeta['sejour_service_fee'], 2);
@@ -697,6 +711,7 @@ class WarehouseValuationService
             'stock_type' => $stockType,
             'stock_regime' => $stockType,
             'is_company_stock' => $isCompanyStock,
+            'is_merchandise_stock' => $isMerchandiseStock,
             'historical_unit_price' => round($histUnitPrice, 2),
             'historical_total_price' => $histTotalPrice,
             'historical_valuation' => $histTotalPrice,
@@ -748,7 +763,7 @@ class WarehouseValuationService
      */
     public function getActiveSejourRate(Collection $ratesByWarehouse, Warehouse $warehouse, string $refDateStr): ?SejourRate
     {
-        if (!$warehouse->has_sejour) {
+        if (!$warehouse->has_sejour || $warehouse->isSparePartsStock()) {
             return null;
         }
 
@@ -777,16 +792,17 @@ class WarehouseValuationService
      */
     public function evaluateChamberSejourMeta(Warehouse $warehouse, Collection $ratesByWarehouse, string $refDateStr): array
     {
-        $rate = $this->getActiveSejourRate($ratesByWarehouse, $warehouse, $refDateStr);
-        $hasSejour = (bool) $warehouse->has_sejour;
+        $isSpare = $warehouse->isSparePartsStock();
+        $rate = $isSpare ? null : $this->getActiveSejourRate($ratesByWarehouse, $warehouse, $refDateStr);
+        $hasSejour = !$isSpare && (bool) $warehouse->has_sejour;
 
         if (!$hasSejour || !$rate) {
             return [
                 'has_sejour' => $hasSejour,
-                'operation_service_fee' => (float) ($warehouse->operation_service_fee ?? 0),
+                'operation_service_fee' => $isSpare ? 0.0 : (float) ($warehouse->operation_service_fee ?? 0),
                 'sejour_status' => 'none',
                 'sejour_daily_rate' => 0.0,
-                'sejour_service_fee' => (float) ($warehouse->operation_service_fee ?? 0),
+                'sejour_service_fee' => $isSpare ? 0.0 : (float) ($warehouse->operation_service_fee ?? 0),
                 'sejour_weight_unit' => 1000,
                 'sejour_rate_start' => null,
                 'sejour_rate_end' => null,
@@ -840,7 +856,8 @@ class WarehouseValuationService
         ?array $chamberSejourMeta = null
     ): array {
         $stockType = Warehouse::normalizeStockType($warehouse->stock_type);
-        $isCompanyStock = $stockType === 'company';
+        $isCompanyStock = $stockType === Warehouse::STOCK_TYPE_COMPANY;
+        $isMerchandiseStock = in_array($stockType, Warehouse::MERCHANDISE_STOCK_TYPES, true);
 
         $remWeight = (float) $balance->remaining_weight;
         $initWeight = (float) $balance->total_weight;
@@ -861,7 +878,7 @@ class WarehouseValuationService
         $isFishType = str_contains((string) $balance->stockable_type, 'FishType');
         $matchedRule = null;
 
-        if ($isFishType && $valuationMode !== 'historical') {
+        if ($isMerchandiseStock && $isFishType && $valuationMode !== 'historical') {
             $matchedRule = FishTypeWap::resolveRuleFromCollection(
                 $wapRules,
                 (int) $balance->stockable_id,
@@ -909,7 +926,7 @@ class WarehouseValuationService
         }
 
         $sejourMeta = $chamberSejourMeta ?? $this->evaluateChamberSejourMeta($warehouse, $ratesByWarehouse, $refDateStr);
-        $hasActiveSejour = $sejourMeta['has_sejour'] && $sejourMeta['sejour_status'] !== 'none';
+        $hasActiveSejour = $isMerchandiseStock && $sejourMeta['has_sejour'] && $sejourMeta['sejour_status'] !== 'none';
 
         if ($hasActiveSejour && $sejourDays > 0 && $remWeight > 0) {
             $sejourAmount = round($remWeight * $sejourDays * $sejourMeta['sejour_daily_rate'], 2);
@@ -925,6 +942,7 @@ class WarehouseValuationService
             'stock_type' => $stockType,
             'stock_regime' => $stockType,
             'is_company_stock' => $isCompanyStock,
+            'is_merchandise_stock' => $isMerchandiseStock,
             'historical_unit_price' => round($histUnitPrice, 2),
             'historical_total_price' => $histTotalPrice,
             'historical_valuation' => $histTotalPrice,

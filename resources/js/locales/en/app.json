@@ -5123,5 +5123,12 @@
   "you_are_here": "You are here",
   "zebra_striping": "Zebra Striping",
   "zero_depleted": "0 Kg (Depleted)",
-  "zoom": "Zoom"
+  "zoom": "Zoom",
+  "spare_parts_stock": "Spare Parts Stock",
+  "spare_parts_stock_desc": "Dedicated storekeeper warehouse for spare parts & maintenance",
+  "stock_type_spare_parts_short": "Spare Parts",
+  "spare_parts_warehouse_scope_title": "Spare Parts Storekeeper Exclusive",
+  "spare_parts_warehouse_scope_banner": "This warehouse appears only in Spare Parts Storekeeper and never in Charge, Production, Shipping, Transfers, Fish Inventory, Séjour, or WAP valuation.",
+  "spare_part_warehouse_type_hint": "Only Spare Parts Stock warehouses are selectable here.",
+  "spare_part_no_spare_warehouses_hint": "No Spare Parts warehouse configured yet. Create a warehouse with type « Spare Parts Stock » in Warehouse Management."
 }

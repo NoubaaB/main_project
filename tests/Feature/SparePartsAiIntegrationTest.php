@@ -100,6 +100,7 @@ function spareAiSeedDependencies(): array
 
     $warehouse = Warehouse::create([
         'name' => 'Magasin Technique ' . uniqid(),
+        'stock_type' => 'spare_parts',
     ]);
 
     $section = Section::create([

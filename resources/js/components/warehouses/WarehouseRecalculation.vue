@@ -960,6 +960,7 @@ import 'v-calendar/style.css';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useWarehouse } from '@/stores/Warehouse';
+import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 
 export default {
@@ -1038,9 +1039,10 @@ export default {
       return this.main.formateDate(this.todayDateStr);
     },
     warehousesList() {
-      return (this.warehouses && this.warehouses.length)
+      const raw = (this.warehouses && this.warehouses.length)
         ? this.warehouses
         : (this.warehouseStore.list || []);
+      return filterWarehousesByScope(raw, 'merchandise');
     },
     selectionModeOptions() {
       return [
@@ -1231,7 +1233,10 @@ export default {
 
     selectWarehousesFromInventory() {
       if (this.selectedInventoryObject && this.selectedInventoryObject.warehouses) {
-        this.selectedWarehouseIds = this.selectedInventoryObject.warehouses.map(w => w.id);
+        const allowedIds = new Set(this.warehousesList.map(w => Number(w.id)));
+        this.selectedWarehouseIds = this.selectedInventoryObject.warehouses
+          .map(w => w.id)
+          .filter(id => allowedIds.has(Number(id)));
       }
     },
 

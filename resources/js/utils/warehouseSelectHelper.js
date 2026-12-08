@@ -1,12 +1,56 @@
 /**
  * Context-aware warehouse / cold chamber grouping, labeling, and auto-selection helper
- * shared across Charge, Production, Shipping, and Warehouse Transfer detail flows.
+ * shared across Charge, Production, Shipping, Inventory, Warehouse Transfer, and Spare Parts flows.
+ *
+ * Stock regimes:
+ *  - 'company'     : company-owned cold storage chambers (merchandise)
+ *  - 'third_party' : client / supplier partner chambers (merchandise)
+ *  - 'spare_parts' : spare parts & MRO storekeeper warehouses (never mixed with merchandise)
  *
  * Groups chambers into:
  *  - 'linked'        : chambers linked to the active Client or Supplier
- *  - 'company'       : company-owned chambers (stock_type !== 'third_party')
+ *  - 'company'       : company-owned chambers (stock_type === 'company')
  *  - 'other_partner' : third-party chambers belonging to other clients/suppliers
+ *  - 'spare_parts'   : spare parts storekeeper warehouses (only when scope includes spare_parts/all)
  */
+
+const SPARE_PARTS_ALIASES = new Set(['spare_parts', 'spare_part', 'spare', 'spare-parts', 'mro']);
+const THIRD_PARTY_ALIASES = new Set(['third_party', 'client', 'partner']);
+
+export function normalizeStockType(stockType) {
+  const val = String(stockType || '').trim().toLowerCase();
+  if (THIRD_PARTY_ALIASES.has(val)) return 'third_party';
+  if (SPARE_PARTS_ALIASES.has(val)) return 'spare_parts';
+  return 'company';
+}
+
+export function isSparePartsWarehouse(warehouse) {
+  if (!warehouse) return false;
+  return normalizeStockType(warehouse.stock_type) === 'spare_parts';
+}
+
+export function isMerchandiseWarehouse(warehouse) {
+  if (!warehouse) return false;
+  return normalizeStockType(warehouse.stock_type) !== 'spare_parts';
+}
+
+export function filterWarehousesByScope(warehouses = [], scope = 'merchandise') {
+  const list = Array.isArray(warehouses) ? warehouses : [];
+  const normalizedScope = String(scope || 'merchandise').trim().toLowerCase();
+  if (normalizedScope === 'all') {
+    return list;
+  }
+  if (SPARE_PARTS_ALIASES.has(normalizedScope)) {
+    return list.filter(isSparePartsWarehouse);
+  }
+  if (normalizedScope === 'company') {
+    return list.filter((w) => w && normalizeStockType(w.stock_type) === 'company');
+  }
+  if (normalizedScope === 'third_party' || normalizedScope === 'other_partner') {
+    return list.filter((w) => w && normalizeStockType(w.stock_type) === 'third_party');
+  }
+  return list.filter(isMerchandiseWarehouse);
+}
 
 function toId(val) {
   if (val === null || val === undefined || val === '') return null;
@@ -82,24 +126,31 @@ export function enrichWarehouse(warehouse, options = {}) {
   const activeClientId = toId(clientId);
   const activeSupplierId = toId(supplierId);
 
-  const fallbackClient = wid !== null ? resolvedMaps.warehouseToClient.get(wid) : null;
-  const fallbackSupplier = wid !== null ? resolvedMaps.warehouseToSupplier.get(wid) : null;
+  const normalizedStockType = normalizeStockType(warehouse.stock_type);
+  const isSpareParts = normalizedStockType === 'spare_parts';
 
-  const wClientId = toId(warehouse.client_id) ?? toId(warehouse.client?.id) ?? toId(fallbackClient?.id);
-  const wSupplierId = toId(warehouse.supplier_id) ?? toId(warehouse.supplier?.id) ?? toId(fallbackSupplier?.id);
+  const fallbackClient = !isSpareParts && wid !== null ? resolvedMaps.warehouseToClient.get(wid) : null;
+  const fallbackSupplier = !isSpareParts && wid !== null ? resolvedMaps.warehouseToSupplier.get(wid) : null;
+
+  const wClientId = isSpareParts
+    ? null
+    : (toId(warehouse.client_id) ?? toId(warehouse.client?.id) ?? toId(fallbackClient?.id));
+  const wSupplierId = isSpareParts
+    ? null
+    : (toId(warehouse.supplier_id) ?? toId(warehouse.supplier?.id) ?? toId(fallbackSupplier?.id));
 
   let ownerType = null;
   let ownerId = null;
   let ownerName = null;
 
-  if (wClientId !== null) {
+  if (!isSpareParts && wClientId !== null) {
     ownerType = 'client';
     ownerId = wClientId;
     ownerName = warehouse.client?.name
       || resolvedMaps.clientsById.get(wClientId)?.name
       || fallbackClient?.name
       || `#${wClientId}`;
-  } else if (wSupplierId !== null) {
+  } else if (!isSpareParts && wSupplierId !== null) {
     ownerType = 'supplier';
     ownerId = wSupplierId;
     ownerName = warehouse.supplier?.name
@@ -109,15 +160,18 @@ export function enrichWarehouse(warehouse, options = {}) {
   }
 
   const rawStockType = String(warehouse.stock_type || '').toLowerCase();
-  const isThirdParty = rawStockType === 'third_party'
-    || rawStockType === 'client'
-    || (rawStockType !== 'company' && (wClientId !== null || wSupplierId !== null));
+  const isThirdParty = !isSpareParts && (
+    normalizedStockType === 'third_party'
+    || (rawStockType !== 'company' && (wClientId !== null || wSupplierId !== null))
+  );
 
-  const matchesClient = activeClientId !== null && wClientId !== null && wClientId === activeClientId;
-  const matchesSupplier = activeSupplierId !== null && wSupplierId !== null && wSupplierId === activeSupplierId;
+  const matchesClient = !isSpareParts && activeClientId !== null && wClientId !== null && wClientId === activeClientId;
+  const matchesSupplier = !isSpareParts && activeSupplierId !== null && wSupplierId !== null && wSupplierId === activeSupplierId;
   const isLinked = matchesClient || matchesSupplier;
 
-  const group = isLinked ? 'linked' : (!isThirdParty ? 'company' : 'other_partner');
+  const group = isSpareParts
+    ? 'spare_parts'
+    : (isLinked ? 'linked' : (!isThirdParty ? 'company' : 'other_partner'));
   const name = warehouse.name || `#${warehouse.id}`;
 
   const ownerKindLabel = ownerType === 'client'
@@ -125,7 +179,9 @@ export function enrichWarehouse(warehouse, options = {}) {
     : (ownerType === 'supplier' ? t('supplier') : '');
 
   let title;
-  if (group === 'company') {
+  if (group === 'spare_parts') {
+    title = `${name} (${t('stock_type_spare_parts_short')})`;
+  } else if (group === 'company') {
     title = `${name} (${t('stock_type_company_short')})`;
   } else if (ownerName) {
     const sameName = ownerName.trim().toLowerCase() === name.trim().toLowerCase();
@@ -135,7 +191,9 @@ export function enrichWarehouse(warehouse, options = {}) {
   }
 
   let ownerBadgeLabel;
-  if (group === 'company') {
+  if (group === 'spare_parts') {
+    ownerBadgeLabel = t('spare_parts_stock');
+  } else if (group === 'company') {
     ownerBadgeLabel = t('company_stock');
   } else if (ownerName) {
     ownerBadgeLabel = `${ownerKindLabel}: ${ownerName}`;
@@ -144,7 +202,9 @@ export function enrichWarehouse(warehouse, options = {}) {
   }
 
   let shortChipTag;
-  if (group === 'company') {
+  if (group === 'spare_parts') {
+    shortChipTag = t('stock_type_spare_parts_short');
+  } else if (group === 'company') {
     shortChipTag = t('stock_type_company_short');
   } else if (ownerName) {
     shortChipTag = ownerName;
@@ -156,7 +216,7 @@ export function enrichWarehouse(warehouse, options = {}) {
     name,
     ownerName,
     ownerKindLabel,
-    isThirdParty ? t('third_party_stock') : t('company_stock'),
+    isSpareParts ? t('spare_parts_stock') : (isThirdParty ? t('third_party_stock') : t('company_stock')),
     isLinked ? t('linked_chamber') : '',
   ].filter(Boolean).join(' ');
 
@@ -171,8 +231,9 @@ export function enrichWarehouse(warehouse, options = {}) {
     matchesSupplier,
     isCompany: group === 'company',
     isThirdParty,
-    stockType: isThirdParty ? 'third_party' : 'company',
-    hasSejour: Boolean(warehouse.has_sejour),
+    isSpareParts,
+    stockType: isSpareParts ? 'spare_parts' : (isThirdParty ? 'third_party' : 'company'),
+    hasSejour: isSpareParts ? false : Boolean(warehouse.has_sejour),
     ownerType,
     ownerId,
     ownerName,
@@ -193,6 +254,7 @@ export function enrichWarehouse(warehouse, options = {}) {
 
 /**
  * Build grouped Vuetify 3 autocomplete items and structured chamber arrays.
+ * Defaults `scope` to `'merchandise'` so `spare_parts` warehouses are excluded unless explicitly requested.
  */
 export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
   const {
@@ -201,11 +263,17 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
     clients = [],
     suppliers = [],
     t = defaultT,
-    scope = 'all',
+    scope = 'merchandise',
     excludeIds = [],
     preserveOrder = false,
     formatItem = null,
   } = options;
+
+  const normalizedScope = String(scope || 'merchandise').trim().toLowerCase();
+  const stockScope = normalizedScope === 'all'
+    ? 'all'
+    : (SPARE_PARTS_ALIASES.has(normalizedScope) ? 'spare_parts' : 'merchandise');
+  const scopedWarehouses = filterWarehousesByScope(warehouses, stockScope);
 
   const maps = buildPartnerMaps(clients, suppliers);
   const excludeSet = new Set((excludeIds || []).map(toId).filter(id => id !== null));
@@ -221,8 +289,9 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
   const linkedChambers = [];
   const companyChambers = [];
   const otherPartnerChambers = [];
+  const sparePartsChambers = [];
 
-  (warehouses || []).forEach((w) => {
+  scopedWarehouses.forEach((w) => {
     const wid = toId(w?.id);
     if (wid === null || excludeSet.has(wid)) return;
 
@@ -240,7 +309,9 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
     allEnriched.push(item);
     byId.set(wid, item);
 
-    if (item.group === 'linked') {
+    if (item.group === 'spare_parts') {
+      sparePartsChambers.push(item);
+    } else if (item.group === 'linked') {
       linkedChambers.push(item);
     } else if (item.group === 'company') {
       companyChambers.push(item);
@@ -259,6 +330,7 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
       const ownerCmp = oa.localeCompare(ob);
       return ownerCmp !== 0 ? ownerCmp : a.name.localeCompare(b.name);
     });
+    sparePartsChambers.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   // Resolve concise label for active partner(s)
@@ -291,20 +363,24 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
     items.push(...list);
   };
 
-  if (scope === 'all' || scope === 'linked') {
+  const includeAllMerchandise = normalizedScope === 'all' || normalizedScope === 'merchandise';
+  if (includeAllMerchandise || normalizedScope === 'linked') {
     const linkedTitle = activePartnerLabel
       ? t('chambers_linked_to_partner', { name: activePartnerLabel })
       : t('linked_chambers');
     pushSection('linked', linkedTitle, linkedChambers);
   }
-  if (scope === 'all' || scope === 'company') {
+  if (includeAllMerchandise || normalizedScope === 'company') {
     pushSection('company', t('company_stock_chambers'), companyChambers);
   }
-  if (scope === 'all' || scope === 'other_partner') {
+  if (includeAllMerchandise || normalizedScope === 'other_partner') {
     const otherTitle = hasPartnerContext
       ? t('other_partner_chambers')
       : t('client_partner_stock');
     pushSection('other_partner', otherTitle, otherPartnerChambers);
+  }
+  if (normalizedScope === 'all' || SPARE_PARTS_ALIASES.has(normalizedScope)) {
+    pushSection('spare_parts', t('spare_parts_stock'), sparePartsChambers);
   }
 
   return {
@@ -314,6 +390,7 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
     linkedChambers,
     companyChambers,
     otherPartnerChambers,
+    sparePartsChambers,
     activePartnerLabel,
     activeClient,
     activeSupplier,
@@ -323,17 +400,22 @@ export function buildGroupedWarehouseOptions(warehouses = [], options = {}) {
       linked: linkedChambers.length,
       company: companyChambers.length,
       other_partner: otherPartnerChambers.length,
+      spare_parts: sparePartsChambers.length,
     },
   };
 }
 
 /**
- * Slice a pre-built grouped warehouse result by scope ('all' | 'linked' | 'company' | 'other_partner')
+ * Slice a pre-built grouped warehouse result by scope ('all' | 'merchandise' | 'linked' | 'company' | 'other_partner' | 'spare_parts')
  * without re-running partner enrichment.
  */
 export function getScopedWarehouseItems(whData, scope = 'all', t = defaultT) {
   if (!whData) return [];
-  if (scope === 'all' || !scope) return whData.items || [];
+  const normalizedScope = String(scope || 'all').trim().toLowerCase();
+  if (normalizedScope === 'all') return whData.items || [];
+  if (normalizedScope === 'merchandise') {
+    return (whData.items || []).filter(item => item.group !== 'spare_parts');
+  }
 
   const items = [];
   const pushSection = (key, title, list) => {
@@ -349,18 +431,20 @@ export function getScopedWarehouseItems(whData, scope = 'all', t = defaultT) {
     items.push(...list);
   };
 
-  if (scope === 'linked') {
+  if (normalizedScope === 'linked') {
     const linkedTitle = whData.activePartnerLabel
       ? t('chambers_linked_to_partner', { name: whData.activePartnerLabel })
       : t('linked_chambers');
     pushSection('linked', linkedTitle, whData.linkedChambers);
-  } else if (scope === 'company') {
+  } else if (normalizedScope === 'company') {
     pushSection('company', t('company_stock_chambers'), whData.companyChambers);
-  } else if (scope === 'other_partner') {
+  } else if (normalizedScope === 'other_partner') {
     const otherTitle = whData.hasPartnerContext
       ? t('other_partner_chambers')
       : t('client_partner_stock');
     pushSection('other_partner', otherTitle, whData.otherPartnerChambers);
+  } else if (SPARE_PARTS_ALIASES.has(normalizedScope)) {
+    pushSection('spare_parts', t('spare_parts_stock'), whData.sparePartsChambers);
   }
 
   return items;
@@ -433,6 +517,9 @@ export function getScopeFilterPills(counts = {}, options = {}) {
  */
 export function getGroupBadgeStyle(item, moduleHex = '#42A5F5') {
   if (!item) return { color: moduleHex, icon: 'mdi-warehouse' };
+  if (item.group === 'spare_parts' || item.stockType === 'spare_parts' || item.isSpareParts) {
+    return { color: '#2563EB', icon: 'mdi-tools' };
+  }
   if (item.group === 'linked') {
     return { color: moduleHex, icon: 'mdi-star' };
   }

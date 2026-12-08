@@ -328,12 +328,15 @@
                   item-title="title"
                   item-value="value"
                   :label="$t('warehouse')"
+                  :hint="!hasNoSparePartsWarehouses ? $t('spare_part_warehouse_type_hint') : undefined"
+                  :persistent-hint="!hasNoSparePartsWarehouses"
                   prepend-inner-icon="mdi-warehouse"
                   variant="outlined"
                   rounded
                   density="compact"
                   color="#2563EB"
                   clearable
+                  :error-messages="fieldErrors.warehouse_id"
                   hide-details="auto"
                   class="mb-2"
                 ></v-autocomplete>
@@ -372,6 +375,14 @@
                 ></v-autocomplete>
               </v-col>
             </v-row>
+
+            <div
+              v-if="hasNoSparePartsWarehouses"
+              class="sp-no-wh-hint mt-1 pa-2 px-3 rounded-lg d-flex align-center ga-2 text-caption font-weight-medium"
+            >
+              <v-icon size="16" color="#2563EB" class="flex-shrink-0">mdi-information-outline</v-icon>
+              <span>{{ $t('spare_part_no_spare_warehouses_hint') }}</span>
+            </div>
           </div>
 
           <!-- Section 3: Stock Levels, Unit & Valuation -->
@@ -566,6 +577,7 @@ import mitt from '@/plugins/mitt.js';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useSparePart } from '@/stores/SparePart';
+import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 
 export default {
   name: 'SparePartFormDialog',
@@ -610,8 +622,14 @@ export default {
     supplierOptions() {
       return (this.suppliers || []).map(s => ({ title: s.name, value: s.id }));
     },
+    sparePartsWarehouses() {
+      return filterWarehousesByScope(this.warehouses || [], 'spare_parts');
+    },
     warehouseOptions() {
-      return (this.warehouses || []).map(w => ({ title: w.name, value: w.id }));
+      return this.sparePartsWarehouses.map(w => ({ title: w.name, value: w.id }));
+    },
+    hasNoSparePartsWarehouses() {
+      return this.sparePartsWarehouses.length === 0;
     },
     unitOptions() {
       return [
@@ -863,6 +881,11 @@ export default {
 .sp-form-section {
   background: rgba(var(--v-theme-on-surface), 0.015);
   border-color: rgba(var(--v-theme-on-surface), 0.08) !important;
+}
+.sp-no-wh-hint {
+  background: rgba(37, 99, 235, 0.08);
+  border: 1px solid rgba(37, 99, 235, 0.24);
+  color: #2563EB;
 }
 .sp-inline-cat {
   background: rgba(37, 99, 235, 0.06);

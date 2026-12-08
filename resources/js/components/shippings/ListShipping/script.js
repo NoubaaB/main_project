@@ -108,7 +108,8 @@ export default {
     fishTypes() { return useFishType().list },
     guanoTypes() { return useGuanoType().list },
     packageTypes() { return usePackageType().list },
-    warehouses() { return useWarehouse().list },
+    allWarehouses() { return useWarehouse().list },
+    warehouses() { return useWarehouse().merchandiseWarehouses },
     fishProcessTypes() { return useFishProcessType().list },
     today() { return new Date().toISOString().slice(0, 10) },
     datePresetOptions() { return getDatePresetOptions(this.$t); },
@@ -209,7 +210,11 @@ export default {
       return this.dynamicAdvOptions?.articleTypes || [];
     },
     warehouseOptions() {
-      return this.dynamicAdvOptions?.warehouses || [];
+      const opts = this.dynamicAdvOptions?.warehouses || [];
+      const allList = this.allWarehouses || [];
+      if (!allList.length) return opts;
+      const merchIds = new Set((this.warehouses || []).map(w => Number(w.id)));
+      return opts.filter(o => merchIds.has(Number(o.value)));
     },
     fishFamilyOptions() {
       return this.dynamicAdvOptions?.fishFamilies || [];
@@ -353,6 +358,7 @@ export default {
     },
   },
   mounted() {
+    useWarehouse().initSync?.();
     this._isActive = true;
     this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);

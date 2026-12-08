@@ -1395,7 +1395,9 @@
                   >
                     <div class="d-flex align-center justify-space-between ga-2 mb-2">
                       <div class="d-flex align-center ga-2 min-w-0">
-                        <v-icon size="18" color="#2563EB">mdi-warehouse</v-icon>
+                        <v-icon size="18" :color="loc.isUnassigned ? 'warning' : '#2563EB'">
+                          {{ loc.isUnassigned ? 'mdi-help-circle-outline' : 'mdi-warehouse' }}
+                        </v-icon>
                         <span class="font-weight-bold text-high-emphasis text-truncate">{{ loc.warehouseName }}</span>
                       </div>
                       <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold fnm-currency-num">
@@ -1442,7 +1444,7 @@
       :part="editingPart"
       :categories="spareStore.categories"
       :suppliers="supplierStore.list"
-      :warehouses="warehouseStore.list"
+      :warehouses="sparePartsWarehouses"
       @saved="onPartSaved"
       @category-created="onInlineCategoryCreated"
     />
@@ -1739,6 +1741,7 @@ import { useSparePart } from '@/stores/SparePart';
 import { useSupplier } from '@/stores/Supplier';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useSection } from '@/stores/Section';
+import { filterWarehousesByScope, isSparePartsWarehouse } from '@/utils/warehouseSelectHelper';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
@@ -1855,8 +1858,13 @@ export default {
         value: c.id,
       }));
     },
+    sparePartsWarehouses() {
+      const fromGetter = this.warehouseStore.sparePartsWarehouses;
+      if (Array.isArray(fromGetter)) return fromGetter;
+      return filterWarehousesByScope(this.warehouseStore.list || [], 'spare_parts');
+    },
     warehouseOptions() {
-      return (this.warehouseStore.list || []).map(w => ({ title: w.name, value: w.id }));
+      return this.sparePartsWarehouses.map(w => ({ title: w.name, value: w.id }));
     },
     sectionOptions() {
       return (this.sectionStore.list || []).map(s => ({ title: s.name, value: s.id }));
@@ -1977,22 +1985,43 @@ export default {
     },
     locationSummaries() {
       const map = new Map();
+      const spareWhMap = new Map();
+      (this.sparePartsWarehouses || []).forEach(w => {
+        const wid = Number(w.id);
+        spareWhMap.set(wid, w);
+        map.set(wid, {
+          key: String(wid),
+          warehouseId: w.id,
+          warehouseName: w.name || `#${w.id}`,
+          skuCount: 0,
+          totalUnits: 0,
+          totalValue: 0,
+          alertCount: 0,
+          bins: new Set(),
+          isUnassigned: false,
+        });
+      });
+
       (this.spareStore.list || []).forEach(part => {
-        const wId = part.warehouse_id || 'unassigned';
-        const wName = part.warehouse?.name || this.$t('spare_part_unassigned_warehouse');
-        if (!map.has(wId)) {
-          map.set(wId, {
-            key: String(wId),
-            warehouseId: part.warehouse_id || null,
-            warehouseName: wName,
+        const rawWhId = part.warehouse_id ? Number(part.warehouse_id) : null;
+        const isSpareWh = rawWhId !== null && (spareWhMap.has(rawWhId) || isSparePartsWarehouse(part.warehouse));
+        const bucketKey = isSpareWh ? rawWhId : 'unassigned';
+        if (!map.has(bucketKey)) {
+          map.set(bucketKey, {
+            key: String(bucketKey),
+            warehouseId: isSpareWh ? rawWhId : null,
+            warehouseName: isSpareWh
+              ? (spareWhMap.get(rawWhId)?.name || part.warehouse?.name || `#${rawWhId}`)
+              : this.$t('spare_part_unassigned_warehouse'),
             skuCount: 0,
             totalUnits: 0,
             totalValue: 0,
             alertCount: 0,
             bins: new Set(),
+            isUnassigned: !isSpareWh,
           });
         }
-        const entry = map.get(wId);
+        const entry = map.get(bucketKey);
         entry.skuCount += 1;
         entry.totalUnits += Number(part.current_stock || 0);
         entry.totalValue += Number(part.stock_value || 0);
@@ -2061,9 +2090,18 @@ export default {
         this.spareStore.fetchCategories(false);
       }
     },
+    sparePartsWarehouses(newList) {
+      if (this.catalogFilters.warehouse_id && (this.warehouseStore.list || []).length > 0) {
+        const exists = (newList || []).some(w => Number(w.id) === Number(this.catalogFilters.warehouse_id));
+        if (!exists) {
+          this.catalogFilters.warehouse_id = null;
+        }
+      }
+    },
   },
   mounted() {
     this._isActive = true;
+    this.warehouseStore.initSync?.();
     this.bootstrapData(false);
     mitt.on('model-changed', this.onModelChanged);
   },
@@ -2248,9 +2286,7 @@ export default {
       this.activeTab = 'catalog';
     },
     filterCatalogByLocation(loc) {
-      if (loc.warehouseId) {
-        this.catalogFilters.warehouse_id = loc.warehouseId;
-      }
+      this.catalogFilters.warehouse_id = loc.warehouseId || null;
       this.activeTab = 'catalog';
     },
 

@@ -7,6 +7,7 @@ use App\Models\Warehouse;
 use App\Models\WarehouseCategory;
 use App\Services\WarehouseCacheService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class WarehouseResolver
 {
@@ -70,7 +71,8 @@ class WarehouseResolver
 
     private static function formatWarehouseNode(Warehouse $w): array
     {
-        $rates = $w->relationLoaded('sejourRates')
+        $isSpare = $w->isSparePartsStock();
+        $rates = (!$isSpare && $w->relationLoaded('sejourRates'))
             ? $w->sejourRates->map(fn ($r) => [
                 'id' => $r->id,
                 'warehouse_id' => (int) $r->warehouse_id,
@@ -89,30 +91,30 @@ class WarehouseResolver
             'description' => $w->description,
             'capacity' => (float) ($w->capacity ?? 0),
             'stock_type' => Warehouse::normalizeStockType($w->stock_type),
-            'warehouse_type' => $w->warehouse_type,
+            'warehouse_type' => $isSpare ? null : $w->warehouse_type,
             'warehouse_category_id' => $w->warehouse_category_id,
-            'client_id' => $w->client_id ? (int) $w->client_id : null,
-            'supplier_id' => $w->supplier_id ? (int) $w->supplier_id : null,
-            'has_sejour' => (bool) $w->has_sejour,
-            'operation_service_fee' => (float) ($w->operation_service_fee ?? 0),
-            'allow_production_effect' => (bool) $w->allow_production_effect,
-            'total_weight' => (float) ($w->total_weight ?? 0),
+            'client_id' => $isSpare ? null : ($w->client_id ? (int) $w->client_id : null),
+            'supplier_id' => $isSpare ? null : ($w->supplier_id ? (int) $w->supplier_id : null),
+            'has_sejour' => $isSpare ? false : (bool) $w->has_sejour,
+            'operation_service_fee' => $isSpare ? 0.0 : (float) ($w->operation_service_fee ?? 0),
+            'allow_production_effect' => $isSpare ? false : (bool) $w->allow_production_effect,
+            'total_weight' => $isSpare ? 0.0 : (float) ($w->total_weight ?? 0),
             'category' => $w->category ? [
                 'id' => $w->category->id,
                 'name' => $w->category->name,
                 'description' => $w->category->description,
             ] : null,
-            'client' => $w->client ? [
+            'client' => (!$isSpare && $w->client) ? [
                 'id' => $w->client->id,
                 'name' => $w->client->name,
             ] : null,
-            'supplier' => $w->supplier ? [
+            'supplier' => (!$isSpare && $w->supplier) ? [
                 'id' => $w->supplier->id,
                 'name' => $w->supplier->name,
             ] : null,
             'sejour_rates' => $rates,
             'sejourRates' => $rates,
-            'active_sejour_rate' => $w->active_sejour_rate,
+            'active_sejour_rate' => $isSpare ? null : $w->active_sejour_rate,
             'created_at' => (string) $w->created_at,
             'updated_at' => (string) $w->updated_at,
         ];
@@ -120,10 +122,12 @@ class WarehouseResolver
 
     public static function resolveWarehouses($root, array $args, $context)
     {
-        $rawRegime = $args['stock_regime'] ?? $args['stock_type'] ?? null;
-        $regime = ($rawRegime && strtolower((string) $rawRegime) !== 'all')
-            ? Warehouse::normalizeStockType((string) $rawRegime)
-            : 'all';
+        $rawRegime = strtolower(trim((string) ($args['stock_regime'] ?? $args['stock_type'] ?? '')));
+        $regime = match (true) {
+            $rawRegime === '' || $rawRegime === 'all' => 'all',
+            $rawRegime === 'merchandise' => 'merchandise',
+            default => Warehouse::normalizeStockType($rawRegime),
+        };
         $clientId = !empty($args['client_id']) ? (int) $args['client_id'] : null;
         $supplierId = !empty($args['supplier_id']) ? (int) $args['supplier_id'] : null;
 
@@ -135,7 +139,9 @@ class WarehouseResolver
             $query = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])
                 ->orderBy('name', 'asc');
 
-            if ($regime !== 'all') {
+            if ($regime === 'merchandise') {
+                $query->merchandise();
+            } elseif ($regime !== 'all') {
                 $query->where('stock_type', $regime);
             }
             if ($clientId !== null) {
@@ -292,47 +298,68 @@ class WarehouseResolver
     // Mutations
     public static function resolveCreateWarehouse($root, array $args, $context)
     {
-        $stockType = isset($args['stock_type'])
-            ? Warehouse::normalizeStockType($args['stock_type'])
-            : ((!empty($args['client_id']) || !empty($args['supplier_id'])) ? 'third_party' : 'company');
+        if (isset($args['stock_type']) && trim((string) $args['stock_type']) !== '') {
+            if (!Warehouse::isKnownStockTypeInput((string) $args['stock_type'])) {
+                throw ValidationException::withMessages([
+                    'stock_type' => ['Invalid stock_type. Expected company, third_party, or spare_parts.'],
+                ]);
+            }
+            $stockType = Warehouse::normalizeStockType((string) $args['stock_type']);
+        } else {
+            $stockType = (!empty($args['client_id']) || !empty($args['supplier_id']))
+                ? Warehouse::STOCK_TYPE_THIRD_PARTY
+                : Warehouse::STOCK_TYPE_COMPANY;
+        }
 
-        $w = Warehouse::create([
+        $payload = Warehouse::normalizePayloadForStockType([
             'name' => $args['name'],
             'description' => $args['description'] ?? null,
             'warehouse_category_id' => $args['warehouse_category_id'] ?? null,
             'warehouse_type' => $args['warehouse_type'] ?? 'FishType',
             'stock_type' => $stockType,
-            'client_id' => $stockType === 'company' ? null : ($args['client_id'] ?? null),
-            'supplier_id' => $stockType === 'company' ? null : ($args['supplier_id'] ?? null),
+            'client_id' => $args['client_id'] ?? null,
+            'supplier_id' => $args['supplier_id'] ?? null,
             'has_sejour' => (bool) ($args['has_sejour'] ?? false),
             'operation_service_fee' => $args['operation_service_fee'] ?? 0,
-        ]);
+        ], $stockType);
+
+        $w = Warehouse::create($payload);
         return self::resolveWarehouse($root, ['id' => $w->id], $context);
     }
 
     public static function resolveUpdateWarehouse($root, array $args, $context)
     {
         $w = Warehouse::findOrFail($args['id']);
-        if (isset($args['name'])) $w->name = $args['name'];
-        if (array_key_exists('description', $args)) $w->description = $args['description'];
-        if (array_key_exists('warehouse_category_id', $args)) $w->warehouse_category_id = $args['warehouse_category_id'];
-        if (isset($args['warehouse_type'])) $w->warehouse_type = $args['warehouse_type'];
-        if (isset($args['stock_type'])) {
-            $w->stock_type = Warehouse::normalizeStockType($args['stock_type']);
-            if ($w->stock_type === 'company') {
-                $w->client_id = null;
-                $w->supplier_id = null;
+
+        if (isset($args['stock_type']) && trim((string) $args['stock_type']) !== '') {
+            if (!Warehouse::isKnownStockTypeInput((string) $args['stock_type'])) {
+                throw ValidationException::withMessages([
+                    'stock_type' => ['Invalid stock_type. Expected company, third_party, or spare_parts.'],
+                ]);
             }
+            $targetStockType = Warehouse::normalizeStockType((string) $args['stock_type']);
+        } elseif ((!empty($args['client_id']) || !empty($args['supplier_id'])) && $w->isCompanyStock()) {
+            $targetStockType = Warehouse::STOCK_TYPE_THIRD_PARTY;
+        } else {
+            $targetStockType = Warehouse::normalizeStockType($w->stock_type);
         }
-        if (array_key_exists('client_id', $args) && $w->stock_type !== 'company') {
-            $w->client_id = $args['client_id'];
-        }
-        if (array_key_exists('supplier_id', $args) && $w->stock_type !== 'company') {
-            $w->supplier_id = $args['supplier_id'];
-        }
-        if (isset($args['has_sejour'])) $w->has_sejour = (bool) $args['has_sejour'];
-        if (isset($args['operation_service_fee'])) $w->operation_service_fee = $args['operation_service_fee'];
-        $w->save();
+
+        $w->validateStockTypeTransition($targetStockType);
+
+        $payload = [
+            'name' => $args['name'] ?? $w->name,
+            'description' => array_key_exists('description', $args) ? $args['description'] : $w->description,
+            'warehouse_category_id' => array_key_exists('warehouse_category_id', $args) ? $args['warehouse_category_id'] : $w->warehouse_category_id,
+            'warehouse_type' => $args['warehouse_type'] ?? $w->warehouse_type,
+            'stock_type' => $targetStockType,
+            'client_id' => array_key_exists('client_id', $args) ? $args['client_id'] : $w->client_id,
+            'supplier_id' => array_key_exists('supplier_id', $args) ? $args['supplier_id'] : $w->supplier_id,
+            'has_sejour' => isset($args['has_sejour']) ? (bool) $args['has_sejour'] : (bool) $w->has_sejour,
+            'operation_service_fee' => $args['operation_service_fee'] ?? $w->operation_service_fee,
+        ];
+
+        $payload = Warehouse::normalizePayloadForStockType($payload, $targetStockType, $w);
+        $w->update($payload);
         return self::resolveWarehouse($root, ['id' => $w->id], $context);
     }
 
