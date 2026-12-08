@@ -5130,5 +5130,16 @@
   "spare_parts_warehouse_scope_title": "Exclusivo del Almacén de Repuestos",
   "spare_parts_warehouse_scope_banner": "Este almacén aparece solo en el Almacén de Repuestos y nunca en Compras, Producción, Envíos, Transferencias, Inventario, Estancia o valoración WAP.",
   "spare_part_warehouse_type_hint": "Solo se pueden seleccionar aquí almacenes de Repuestos.",
-  "spare_part_no_spare_warehouses_hint": "No hay ningún almacén de Repuestos configurado aún. Cree uno con tipo « Almacén de Repuestos » en Gestión de Almacenes."
+  "spare_part_no_spare_warehouses_hint": "No hay ningún almacén de Repuestos configurado aún. Cree uno con tipo « Almacén de Repuestos » en Gestión de Almacenes.",
+  "charges_no_records": "No se encontraron cargos",
+  "charges_no_records_desc": "Prueba a ajustar los filtros o crea un nuevo registro de cargo.",
+  "shippings_no_records": "No se encontraron envíos",
+  "shippings_no_records_desc": "Prueba a ajustar los filtros o crea un nuevo registro de envío.",
+  "productions_no_records": "No se encontraron producciones",
+  "productions_no_records_desc": "Prueba a ajustar los filtros o registra una nueva producción.",
+  "inventories_no_records": "No se encontraron inventarios",
+  "inventories_no_records_desc": "Prueba a ajustar los filtros o añade un nuevo registro de inventario.",
+  "transfers_no_records": "No se encontraron transferencias entre almacenes",
+  "transfers_no_records_desc": "Prueba a ajustar los filtros o crea una nueva transferencia entre almacenes.",
+  "no_stock_resets_recorded_desc": "Los puntos de inicialización de stock aparecerán aquí una vez que se registre un cierre de almacén."
 }

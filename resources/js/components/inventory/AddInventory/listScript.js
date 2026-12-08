@@ -3,6 +3,7 @@ import { gqlGetInventories } from '@/services/appGraphql.js';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import mitt from '@/plugins/mitt.js';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
@@ -18,7 +19,9 @@ const C = '#6D4C41';
 
 export default {
   name: 'ListInventory',
+  components: { TableEmptyState },
   mixins: [tableConfigMixin, virtualTableMixin],
+  emits: ['edit-inventory', 'create-inventory'],
   data() {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
@@ -51,6 +54,7 @@ export default {
   computed: {
     main() { return useMain(); },
     auth() { return useAuth(); },
+    canCreateInventory() { return useAuth().hasPermission('inventory.create'); },
     lang() { return this.main.lang?.code || 'en'; },
     today() { return new Date().toISOString().slice(0, 10); },
     tableModuleKey() { return 'inventory'; },
@@ -78,6 +82,15 @@ export default {
       set(v) { if (v && v.start && v.end) this.dateRange = [v.start, v.end]; },
     },
     detailCats() { return this.auth.detail_inventory_category?.list || []; },
+    activeFilterCount() {
+      let count = this.searchQuery?.trim() ? 1 : 0;
+      if (this.colFilters) {
+        Object.values(this.colFilters).forEach(v => {
+          if (Array.isArray(v) && v.length) count += v.length;
+        });
+      }
+      return count;
+    },
     allHeaders() {
       return [
         { title: '', key: 'expand', sortable: false, width: 40, fixed: true },
@@ -282,6 +295,11 @@ export default {
       this.fetchInventories(true);
     },
     onColFilterChange() {
+      this.resetTableScroll?.();
+    },
+    clearAllFilters() {
+      this.searchQuery = '';
+      this.colFilters = {};
       this.resetTableScroll?.();
     },
     async fetchInventories(force = false) {

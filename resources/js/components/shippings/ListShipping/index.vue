@@ -1456,7 +1456,23 @@
               </td>
             </tr>
           </template>
-          <template v-else-if="colFilteredItems.length === 0"><tr><td :colspan="headers.length+1" class="text-center pa-8 text-grey">{{ $t('no_data_available') }}</td></tr></template>
+          <template v-else-if="colFilteredItems.length === 0">
+            <tr>
+              <td :colspan="headers.length + 1" class="pa-0 text-center">
+                <TableEmptyState
+                  icon="mdi-truck-fast"
+                  color="#4643a0"
+                  :title="$t('shippings_no_records')"
+                  :description="$t('shippings_no_records_desc')"
+                  :has-filters="activeFilterCount > 0"
+                  :can-create="canCreateShipping"
+                  :create-label="$t('add_shipping')"
+                  @clear-filters="clearAllFilters"
+                  @create="$router.push({ name: 'add_shipping' })"
+                />
+              </td>
+            </tr>
+          </template>
           <template v-else>
             <tr v-if="virtualTopHeight > 0" class="virtual-spacer-row" :style="{ height: virtualTopHeight + 'px' }">
               <td :colspan="headers.length + 1" :style="{ height: virtualTopHeight + 'px', padding: 0, border: 'none' }"></td>

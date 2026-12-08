@@ -1,9 +1,11 @@
 import axios from 'axios';
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
 import { useWarehouseTransferCategory } from '@/stores/WarehouseTransferCategory';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useTruck } from '@/stores/Truck';
 import mitt from '@/plugins/mitt.js';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
@@ -17,8 +19,9 @@ import {
 
 export default {
   name: 'ListWarehouseTransfer',
+  components: { TableEmptyState },
   mixins: [tableConfigMixin, virtualTableMixin],
-  emits: ['transfer-deleted'],
+  emits: ['transfer-deleted', 'create-transfer'],
   data() {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
@@ -50,6 +53,7 @@ export default {
   },
   computed: {
     main() { return useMain(); },
+    canCreateTransfer() { return useAuth().hasPermission('warehouse_transfers.create'); },
     cats() { return useWarehouseTransferCategory().list; },
     warehouses() { return useWarehouse().list; },
     trucks() { return useTruck().list; },
@@ -77,6 +81,15 @@ export default {
     dateRangeVC: {
       get() { return { start: this.dateRange[0], end: this.dateRange[1] || this.dateRange[0] }; },
       set(v) { if (v && v.start && v.end) this.dateRange = [v.start, v.end]; },
+    },
+    activeFilterCount() {
+      let count = this.searchQuery?.trim() ? 1 : 0;
+      if (this.colFilters) {
+        Object.values(this.colFilters).forEach(v => {
+          if (Array.isArray(v) && v.length) count += v.length;
+        });
+      }
+      return count;
     },
     allHeaders() {
       return [
@@ -263,6 +276,11 @@ export default {
       this.fetchTransfers(true);
     },
     onColFilterChange() {
+      this.resetTableScroll?.();
+    },
+    clearAllFilters() {
+      this.searchQuery = '';
+      this.colFilters = {};
       this.resetTableScroll?.();
     },
     async fetchTransfers(force = false) {

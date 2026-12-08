@@ -1,5 +1,6 @@
 import { toRaw } from 'vue';
 import axios from 'axios';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import { gqlGetProductions, gqlGetProductionAnalytics } from '@/services/appGraphql.js';
 import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
@@ -27,6 +28,7 @@ import {
 } from '@/utils/wsTablePatch.js';
 export default {
   name: 'ListProduction',
+  components: { TableEmptyState },
   data() {
     const range = getDatePresetRange('this_week');
     const start = range ? range.start : new Date();
@@ -112,6 +114,9 @@ export default {
   },
   computed: {
     main() { return useMain() },
+    canCreateProduction() {
+      return useAuth().hasPermission('production.create');
+    },
     canCreatePaymentOrder() {
       const auth = useAuth();
       return auth.hasPermission('supplier_invoices.create') || auth.hasPermission('supplier_invoices.settlement');
@@ -264,20 +269,6 @@ export default {
         ...ordered.filter(h => this.pinState[h.key] === 'right'),
         fixed[fixed.length - 1]
       ];
-    },
-    activeFilterCount() {
-      let count = 0;
-      Object.values(this.colFilters).forEach(vals => { if (vals && vals.length) count++; });
-      const af = this.advFilter;
-      if (af.warehouses?.length) count++;
-      if (af.articleType) count++;
-      if (af.fishFamilies?.length) count++;
-      if (af.fishFreshFrozen?.length) count++;
-      if (af.fishProcessTypes?.length) count++;
-      if (af.guanoTypes?.length) count++;
-      if (af.packageTypes?.length) count++;
-      if (this.searchQuery && this.searchQuery.trim()) count++;
-      return count;
     },
     itemsById() {
       const m = new Map();
@@ -1178,6 +1169,7 @@ export default {
       this.searchQuery = '';
       this.colFilters = {};
       this.clearAdvFilters();
+      this.resetTableScroll?.();
     },
     removeAdvFilterItem(category, val) {
       if (!this.advFilter) return;
@@ -1446,13 +1438,6 @@ export default {
           });
         }
       }
-    },
-    clearAllFilters() {
-      this.colFilters = {};
-      this.advFilter = { articleType: null, fishFamilies: [], fishFreshFrozen: [], fishProcessTypes: [], guanoTypes: [], packageTypes: [], warehouses: [] };
-      this.searchQuery = '';
-      this.dispatchWorkerFilter(0);
-      if (this.resetTableScroll) this.resetTableScroll();
     },
     cancelInvoice() { this.selected = []; this.invForm = { date: null, type_invoice: 'local', invoiceKind: 'supplier', trackingNumbers: [], trackingInput: '', openPaymentOrderAfterSave: false }; this.showInvoice = false; },
     openPaymentOrderForCreatedInvoice(inv) {

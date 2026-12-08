@@ -28,7 +28,7 @@
     <v-divider class="mx-4 mt-3" color="#F9A825"></v-divider>
 
     <!-- TAB: List Transfers -->
-    <ListWarehouseTransfer v-show="activeTab === 0" ref="listTransferRef" @transfer-deleted="showDeleteSnackbar" />
+    <ListWarehouseTransfer v-show="activeTab === 0" ref="listTransferRef" @transfer-deleted="showDeleteSnackbar" @create-transfer="activeTab = 1" />
 
     <!-- TAB: Add Transfer -->
     <v-card-text v-if="activeTab === 1" class="pa-0">

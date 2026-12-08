@@ -15,6 +15,7 @@ import { useFishProcessType } from '@/stores/FishProcessType';
 import mitt from '@/plugins/mitt.js';
 import * as XLSX from 'xlsx';
 import { createListWorker, extractAdvFilterOptions } from '@/utils/listDataWorker.js';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import {
   patchDateScopedList,
@@ -26,6 +27,9 @@ import {
 } from '@/utils/wsTablePatch.js';
 export default {
   name: 'ListCharge',
+  components: {
+    TableEmptyState,
+  },
   data() {
     const range = getDatePresetRange('this_week');
     const start = range ? range.start : new Date();
@@ -89,6 +93,9 @@ export default {
   },
   computed: {
     main() { return useMain() },
+    canCreateCharge() {
+      return useAuth().hasPermission('charges.create');
+    },
     canCreatePaymentOrder() {
       const auth = useAuth();
       return auth.hasPermission('supplier_invoices.create') || auth.hasPermission('supplier_invoices.settlement');
@@ -879,6 +886,7 @@ export default {
       this.searchQuery = '';
       this.colFilters = {};
       this.clearAdvFilters();
+      if (this.resetTableScroll) this.resetTableScroll();
     },
     removeAdvFilterItem(category, val) {
       if (!this.advFilter) return;

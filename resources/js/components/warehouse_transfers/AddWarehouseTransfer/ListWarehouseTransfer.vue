@@ -143,13 +143,13 @@
           <v-btn variant="tonal" color="#F9A825" rounded size="small" prepend-icon="mdi-refresh" @click="fetchTransfers(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
 
           <v-btn
-            v-if="Object.values(colFilters).some(f=>f&&f.length)"
+            v-if="activeFilterCount > 0"
             variant="text"
             color="warning"
             rounded="lg"
             size="small"
             prepend-icon="mdi-filter-off"
-            @click="colFilters={}"
+            @click="clearAllFilters"
           >
             {{ $t('clear_filters') }}
           </v-btn>
@@ -594,7 +594,23 @@
                 </td>
               </tr>
             </template>
-            <template v-else-if="colFilteredItems.length === 0"><tr><td :colspan="headers.length+1" class="text-center pa-8 text-grey">{{ $t('no_data_available') }}</td></tr></template>
+            <template v-else-if="colFilteredItems.length === 0">
+              <tr>
+                <td :colspan="headers.length + 1" class="pa-0 text-center">
+                  <TableEmptyState
+                    icon="mdi-swap-horizontal"
+                    color="#F9A825"
+                    :title="$t('transfers_no_records')"
+                    :description="$t('transfers_no_records_desc')"
+                    :has-filters="activeFilterCount > 0"
+                    :can-create="canCreateTransfer"
+                    :create-label="$t('add_warehouse_transfer')"
+                    @clear-filters="clearAllFilters"
+                    @create="$emit('create-transfer')"
+                  />
+                </td>
+              </tr>
+            </template>
             <template v-else>
               <tr v-if="virtualTopHeight > 0" class="virtual-spacer-row" :style="{ height: virtualTopHeight + 'px' }">
                 <td :colspan="headers.length + 1" :style="{ height: virtualTopHeight + 'px', padding: 0, border: 'none' }"></td>

@@ -614,29 +614,16 @@
             <!-- Empty State -->
             <template v-else-if="sortedItems.length === 0">
               <tr>
-                <td :colspan="totalColspan" class="pa-8 text-center">
+                <td :colspan="totalColspan" class="pa-0 text-center">
                   <slot name="no-data" :has-filters="totalActiveFilterCount > 0" :clear-filters="clearAllFilters">
-                    <div class="d-flex flex-column align-center justify-center">
-                      <v-icon size="42" :color="color" class="mb-2">{{ emptyIcon }}</v-icon>
-                      <div class="text-subtitle-1 font-weight-bold text-high-emphasis">
-                        {{ emptyTitle || $t('no_data_available') }}
-                      </div>
-                      <div v-if="emptyDescription" class="text-caption text-medium-emphasis mb-3">
-                        {{ emptyDescription }}
-                      </div>
-                      <v-btn
-                        v-if="totalActiveFilterCount > 0"
-                        variant="tonal"
-                        color="warning"
-                        rounded="lg"
-                        size="small"
-                        class="mt-2"
-                        prepend-icon="mdi-filter-off"
-                        @click="clearAllFilters"
-                      >
-                        {{ $t('clear_filters') }}
-                      </v-btn>
-                    </div>
+                    <TableEmptyState
+                      :icon="emptyIcon"
+                      :color="color"
+                      :title="emptyTitle || $t('no_data_available')"
+                      :description="emptyDescription"
+                      :has-filters="totalActiveFilterCount > 0"
+                      @clear-filters="clearAllFilters"
+                    />
                   </slot>
                 </td>
               </tr>
@@ -845,6 +832,7 @@
 <script>
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import { useMain } from '@/stores/Main';
 
 function hexToRgba(hex, alpha = 0.1) {
@@ -878,6 +866,7 @@ export default {
   components: {
     TableColumnFilter,
     TableColumnManager,
+    TableEmptyState,
   },
   props: {
     tableKey: { type: String, required: true },

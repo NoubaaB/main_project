@@ -1,6 +1,7 @@
 import { toRaw } from 'vue';
 import axios from 'axios';
 import { gqlGetShippings } from '@/services/appGraphql.js';
+import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import { useCompanySettings } from '@/stores/CompanySettings';
 import { useClient } from '@/stores/Client';
@@ -14,6 +15,7 @@ import { useFishProcessType } from '@/stores/FishProcessType';
 import mitt from '@/plugins/mitt.js';
 import * as XLSX from 'xlsx';
 import { createListWorker, extractAdvFilterOptions } from '@/utils/listDataWorker.js';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import {
   patchDateScopedList,
@@ -25,6 +27,9 @@ import {
 } from '@/utils/wsTablePatch.js';
 export default {
   name: 'ListShipping',
+  components: {
+    TableEmptyState,
+  },
   data() {
     const range = getDatePresetRange('this_week');
     const start = range ? range.start : new Date();
@@ -84,6 +89,9 @@ export default {
   },
   computed: {
     main() { return useMain() },
+    canCreateShipping() {
+      return useAuth().hasPermission('shippings.create');
+    },
     csStore() { return useCompanySettings() },
     clientStore() { return useClient() },
     currentLang() { return useMain().lang?.code || 'en' },
@@ -737,33 +745,6 @@ export default {
     },
     articleName(dc) { if (!dc.stockable_type || dc.stockable_type === 'text') return dc.article_description || '-'; const s = dc.stockable; return s ? (s.name || s[`name_${this.currentLang}`] || '-') : '-' },
     articleFamily(dc) { if ((dc.stockable_type === 'FishType' || dc.stockable_type?.includes('FishType')) && dc.stockable) { const fam = this.fishFamilies.find(f => f.id === dc.stockable.fish_family_id); return fam ? (fam[`name_${this.currentLang}`] || fam.name || '-') : '-' } return '-' },
-    clearAdvFilters() {
-      this.advFilter = {
-        articleTypes: [],
-        articleType: null,
-        fishFamilies: [],
-        fishFreshFrozen: [],
-        fishProcessTypes: [],
-        guanoTypes: [],
-        packageTypes: [],
-        warehouses: [],
-      };
-      this.dispatchWorkerFilter(0);
-    },
-    clearAllFilters() {
-      this.searchQuery = '';
-      this.colFilters = {};
-      this.clearAdvFilters();
-    },
-    removeAdvFilterItem(category, val) {
-      if (!this.advFilter) return;
-      if (Array.isArray(this.advFilter[category])) {
-        this.advFilter[category] = this.advFilter[category].filter(x => x !== val);
-      } else if (this.advFilter[category] === val) {
-        this.advFilter[category] = null;
-      }
-      this.dispatchWorkerFilter(0);
-    },
     confirmDelete(id) { this.deleteId = id; this.deleteBulk = false; this.deleteDialog = true },
     confirmBulkDelete() { this.deleteBulk = true; this.deleteDialog = true },
     async execDelete() {
@@ -1013,10 +994,9 @@ export default {
       this.dispatchWorkerFilter(0);
     },
     clearAllFilters() {
+      this.searchQuery = '';
       this.colFilters = {};
       this.clearAdvFilters();
-      this.searchQuery = '';
-      this.dispatchWorkerFilter(0);
       if (this.resetTableScroll) this.resetTableScroll();
     },
     removeAdvFilterItem(category, val) {

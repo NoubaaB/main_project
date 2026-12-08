@@ -148,13 +148,13 @@
           <v-btn variant="tonal" color="#6D4C41" rounded size="small" prepend-icon="mdi-refresh" @click="fetchInventories(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
 
           <v-btn
-            v-if="Object.values(colFilters).some(f=>f&&f.length)"
+            v-if="activeFilterCount > 0"
             variant="text"
             color="warning"
             rounded="lg"
             size="small"
             prepend-icon="mdi-filter-off"
-            @click="colFilters={}"
+            @click="clearAllFilters"
           >
             {{ $t('clear_filters') }}
           </v-btn>
@@ -603,7 +603,23 @@
                 </td>
               </tr>
             </template>
-            <template v-else-if="colFilteredItems.length === 0"><tr><td :colspan="headers.length+1" class="text-center pa-8 text-grey">{{ $t('no_data_available') }}</td></tr></template>
+            <template v-else-if="colFilteredItems.length === 0">
+              <tr>
+                <td :colspan="headers.length + 1" class="pa-0 text-center">
+                  <TableEmptyState
+                    icon="mdi-clipboard-text-clock-outline"
+                    color="#6D4C41"
+                    :title="$t('inventories_no_records')"
+                    :description="$t('inventories_no_records_desc')"
+                    :has-filters="activeFilterCount > 0"
+                    :can-create="canCreateInventory"
+                    :create-label="$t('add_inventory')"
+                    @clear-filters="clearAllFilters"
+                    @create="$emit('create-inventory')"
+                  />
+                </td>
+              </tr>
+            </template>
             <template v-else>
               <tr v-if="virtualTopHeight > 0" class="virtual-spacer-row" :style="{ height: virtualTopHeight + 'px' }">
                 <td :colspan="headers.length + 1" :style="{ height: virtualTopHeight + 'px', padding: 0, border: 'none' }"></td>

@@ -397,9 +397,13 @@
             </td>
           </tr>
           <tr v-if="!stockResets.length && !loadingResets">
-            <td colspan="8" class="text-center text-medium-emphasis py-6">
-              <v-icon size="32" color="#6D4C41" class="mb-1 d-block mx-auto" style="opacity: 0.5;">mdi-history</v-icon>
-              {{ $t('no_stock_resets_recorded') || 'No stock reset checkpoints recorded yet.' }}
+            <td colspan="8" class="pa-0 text-center">
+              <TableEmptyState
+                icon="mdi-history"
+                color="#6D4C41"
+                :title="$t('no_stock_resets_recorded')"
+                :description="$t('no_stock_resets_recorded_desc')"
+              />
             </td>
           </tr>
           </template>
@@ -580,9 +584,11 @@ import { useAuth } from '@/stores/Auth';
 import { useWarehouse } from '@/stores/Warehouse';
 import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
 import mitt from '@/plugins/mitt';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 
 export default {
   name: 'InitWarehouseStock',
+  components: { TableEmptyState },
   data() {
     const today = new Date().toISOString().substring(0, 10);
     return {

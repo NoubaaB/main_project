@@ -5130,5 +5130,16 @@
   "spare_parts_warehouse_scope_title": "Spare Parts Storekeeper Exclusive",
   "spare_parts_warehouse_scope_banner": "This warehouse appears only in Spare Parts Storekeeper and never in Charge, Production, Shipping, Transfers, Fish Inventory, Séjour, or WAP valuation.",
   "spare_part_warehouse_type_hint": "Only Spare Parts Stock warehouses are selectable here.",
-  "spare_part_no_spare_warehouses_hint": "No Spare Parts warehouse configured yet. Create a warehouse with type « Spare Parts Stock » in Warehouse Management."
+  "spare_part_no_spare_warehouses_hint": "No Spare Parts warehouse configured yet. Create a warehouse with type « Spare Parts Stock » in Warehouse Management.",
+  "charges_no_records": "No charges found",
+  "charges_no_records_desc": "Try adjusting your filters or create a new charge record.",
+  "shippings_no_records": "No shippings found",
+  "shippings_no_records_desc": "Try adjusting your filters or create a new shipping record.",
+  "productions_no_records": "No productions found",
+  "productions_no_records_desc": "Try adjusting your filters or register a new production record.",
+  "inventories_no_records": "No inventories found",
+  "inventories_no_records_desc": "Try adjusting your filters or add a new inventory record.",
+  "transfers_no_records": "No warehouse transfers found",
+  "transfers_no_records_desc": "Try adjusting your filters or create a new warehouse transfer.",
+  "no_stock_resets_recorded_desc": "Stock initialization checkpoints will appear here once a warehouse cutoff reset is created."
 }

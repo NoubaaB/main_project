@@ -52,7 +52,7 @@
     <v-divider class="mx-4 mt-3" color="#6D4C41"></v-divider>
 
     <!-- TAB: List Inventory -->
-    <ListInventory v-show="activeTab === 0" ref="listInventoryRef" @edit-inventory="onEditInventory" />
+    <ListInventory v-show="activeTab === 0" ref="listInventoryRef" @edit-inventory="onEditInventory" @create-inventory="navigateTab(1)" />
 
     <!-- TAB: Add / Edit Inventory -->
     <v-card-text v-if="activeTab === 1 || activeTab === 2" class="pa-0">
