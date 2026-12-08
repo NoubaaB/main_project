@@ -30,13 +30,19 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     RapportANouveau:      { name: 'list_supplier_invoice',    paramKey: null },
     AiTriggerAlert:       { name: 'home',                     paramKey: null },
     CustomChart:          { name: 'chart_management',         paramKey: null },
+    SparePart:            { name: 'spare_parts_management',   paramKey: null },
+    SparePartCategory:    { name: 'spare_parts_management',   paramKey: null, query: { tab: 'categories' } },
+    SparePartMovement:    { name: 'spare_parts_management',   paramKey: null, query: { tab: 'movements' } },
   };
 
   /* ── Module → List route mapping for bulk summary notifications ── */
   const listRouteMap = {
-    Charge:     { name: 'list_charge' },
-    Production: { name: 'production_list' },
-    Shipping:   { name: 'list_shipping' },
+    Charge:            { name: 'list_charge' },
+    Production:        { name: 'production_list' },
+    Shipping:          { name: 'list_shipping' },
+    SparePart:         { name: 'spare_parts_management' },
+    SparePartCategory: { name: 'spare_parts_management', query: { tab: 'categories' } },
+    SparePartMovement: { name: 'spare_parts_management', query: { tab: 'movements' } },
   };
 
   /* ── Module → Color mapping from claude.md design system ── */
@@ -57,6 +63,9 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     RapportANouveau:      '#7B1FA2',
     AiTriggerAlert:       '#42A5F5',
     CustomChart:          '#00BCD4',
+    SparePart:            '#2563EB',
+    SparePartCategory:    '#2563EB',
+    SparePartMovement:    '#2563EB',
   };
 
   /* ── Module → Icon mapping ── */
@@ -77,6 +86,9 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     RapportANouveau:      'mdi-book-open-page-variant-outline',
     AiTriggerAlert:       'mdi-robot-excited-outline',
     CustomChart:          'mdi-chart-areaspline',
+    SparePart:            'mdi-tools',
+    SparePartCategory:    'mdi-shape-outline',
+    SparePartMovement:    'mdi-swap-vertical-bold',
   };
 
   /* ── Module → i18n key mapping ── */
@@ -97,6 +109,9 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     RapportANouveau:      'notification_rapport_a_nouveau',
     AiTriggerAlert:       'notification_ai_trigger_alert',
     CustomChart:          'notification_custom_chart',
+    SparePart:            'notification_spare_part',
+    SparePartCategory:    'notification_spare_part_category',
+    SparePartMovement:    'notification_spare_part_movement',
   };
 
   /* ── Actions ─────────────────────────────────── */
@@ -207,6 +222,22 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     );
     if (isDuplicate) return;
 
+    let notifData = rd;
+    if (eventData.model === 'SparePart' || eventData.model === 'SparePartCategory' || eventData.model === 'SparePartMovement') {
+      const supplierName = typeof rd.supplier === 'object' ? rd.supplier?.name : rd.supplier;
+      const catName = typeof rd.category === 'object'
+        ? (rd.category?.name_fr || rd.category?.name || rd.category?.name_en || rd.category?.name_es)
+        : rd.category;
+      notifData = {
+        ...rd,
+        tracking: rd.tracking || rd.reference || rd.code || rd.name || '',
+        partner_name: rd.partner_name || rd.recipient_name || rd.machine_name || supplierName || '',
+        supplier: supplierName || '',
+        category: catName || '',
+        price: rd.price ?? (eventData.model === 'SparePartMovement' ? rd.total_cost : rd.unit_price),
+      };
+    }
+
     // Build a notification object matching the DB format
     const notification = {
       id: `rt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -214,7 +245,7 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
       type: eventData.model,
       action: eventData.action,
       record_id: eventData.record_id ?? 0,
-      data: rd,
+      data: notifData,
       actor_name: eventData.user_name,
       actor_id: eventData.actor_id,
       permission_key: eventData.permission_key,

@@ -60,8 +60,31 @@
       >
         <template v-slot:loading>
           <tr v-for="r in 6" :key="'bnm-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 5" :key="'bnm-c-' + c" class="pa-3 text-center">
-              <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+            <td
+              v-for="col in headers"
+              :key="'bnm-c-' + col.key + '-' + r"
+              class="pa-3"
+              :class="col.align === 'center' ? 'text-center' : 'text-left'"
+            >
+              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+              </div>
+              <div v-else-if="col.key === 'name'" class="d-flex align-center ga-2">
+                <v-skeleton-loader type="avatar" width="24" height="24" class="app-skel-cell flex-shrink-0" />
+                <v-skeleton-loader type="text" :width="r % 2 === 0 ? 156 : 132" class="app-skel-cell" />
+              </div>
+              <v-skeleton-loader
+                v-else-if="col.key === 'created_at'"
+                type="chip"
+                width="102"
+                class="app-skel-cell mx-auto"
+              />
+              <v-skeleton-loader
+                v-else
+                type="text"
+                width="95"
+                class="app-skel-cell mx-auto"
+              />
             </td>
           </tr>
         </template>
@@ -486,6 +509,35 @@ export default {
 .param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
 .param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
 .param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 13px !important;
+  border-radius: 6px !important;
+}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

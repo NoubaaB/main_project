@@ -149,6 +149,14 @@ class Role extends Model
             'order_transfers.edit',
             'order_transfers.delete',
 
+            // Spare Parts Storekeeper (Magasin Pièces de Rechange)
+            'spare_parts.view',
+            'spare_parts.create',
+            'spare_parts.edit',
+            'spare_parts.delete',
+            'spare_parts.stock_in',
+            'spare_parts.stock_out',
+
             // Settings & Master Parameters
             'settings.manage',
             'settings.warehouses',
@@ -262,6 +270,14 @@ class Role extends Model
                 'order_transfers.create',
                 'order_transfers.edit',
                 'order_transfers.delete',
+            ],
+            'spare_parts' => [
+                'spare_parts.view',
+                'spare_parts.create',
+                'spare_parts.edit',
+                'spare_parts.delete',
+                'spare_parts.stock_in',
+                'spare_parts.stock_out',
             ],
             'settings' => [
                 'settings.manage',

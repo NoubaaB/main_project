@@ -1394,8 +1394,21 @@
             </div>
 
             <div v-if="previewLoading" class="py-6">
-              <div v-if="form.display_type === 'statistic'" class="skel-bone rounded-xl mx-auto" style="width: 100%; height: 140px;"></div>
-              <div v-else class="skel-bone rounded-xl" style="width: 100%; height: 340px;"></div>
+              <div v-if="form.display_type === 'statistic'" class="kpi-executive-card rounded-xl pa-8 text-center mb-4">
+                <v-skeleton-loader type="text" width="140" class="app-skel-cell mx-auto mb-3" />
+                <v-skeleton-loader type="heading" width="180" height="44" class="app-skel-cell app-skel-kpi-num mx-auto mb-3" />
+                <v-skeleton-loader type="text" width="130" class="app-skel-cell mx-auto" />
+              </div>
+              <div v-else class="chart-box-card rounded-xl pa-4 mb-4">
+                <div class="d-flex align-center justify-space-between mb-3 px-2">
+                  <div class="d-flex align-center ga-2 flex-grow-1">
+                    <v-skeleton-loader type="avatar" width="22" height="22" class="app-skel-cell flex-shrink-0" />
+                    <v-skeleton-loader type="heading" width="40%" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader type="chip" width="76" class="app-skel-cell" />
+                </div>
+                <v-skeleton-loader type="image" height="360" class="rounded-xl app-skel-transparent" />
+              </div>
             </div>
 
             <template v-else>
@@ -1517,8 +1530,11 @@
           </div>
 
           <div v-if="previewLoading" class="py-4">
-            <div v-if="form.display_type === 'statistic'" class="skel-bone rounded-xl mx-auto" style="width: 100%; height: 110px;"></div>
-            <div v-else class="skel-bone rounded-xl" style="width: 100%; height: 260px;"></div>
+            <div v-if="form.display_type === 'statistic'" class="kpi-executive-card rounded-xl pa-6 text-center">
+              <v-skeleton-loader type="text" width="120" class="app-skel-cell mx-auto mb-2" />
+              <v-skeleton-loader type="heading" width="150" height="38" class="app-skel-cell app-skel-kpi-num-sm mx-auto" />
+            </div>
+            <v-skeleton-loader v-else type="image" height="280" class="rounded-xl app-skel-transparent" />
           </div>
           <template v-else>
             <div v-if="form.display_type === 'statistic'" class="kpi-executive-card rounded-xl pa-6 text-center">
@@ -2950,5 +2966,40 @@ export default {
 .ann-color-dot.is-selected {
   transform: scale(1.2);
   box-shadow: 0 0 0 2px #0d9488;
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 13px !important;
+  border-radius: 6px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__heading) {
+  height: 20px !important;
+  border-radius: 8px !important;
+}
+.app-skel-kpi-num :deep(.v-skeleton-loader__heading) {
+  height: 44px !important;
+  border-radius: 10px !important;
+}
+.app-skel-kpi-num-sm :deep(.v-skeleton-loader__heading) {
+  height: 38px !important;
+  border-radius: 10px !important;
+}
+.app-skel-transparent :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
 }
 </style>

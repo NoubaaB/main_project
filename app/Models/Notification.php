@@ -99,6 +99,9 @@ class Notification extends Model
             'RecordIssue'        => '',
             'AiTriggerAlert'     => 'ai_prompt.view',
             'CustomChart'        => 'settings.charts',
+            'SparePart'          => 'spare_parts.view',
+            'SparePartCategory'  => 'spare_parts.view',
+            'SparePartMovement'  => 'spare_parts.view',
         ];
     }
 
@@ -126,6 +129,9 @@ class Notification extends Model
             'RecordIssue'        => '',
             'AiTriggerAlert'     => 'index',
             'CustomChart'        => 'chart_management',
+            'SparePart'          => 'spare_parts_management',
+            'SparePartCategory'  => 'spare_parts_management',
+            'SparePartMovement'  => 'spare_parts_management',
         ];
     }
 }

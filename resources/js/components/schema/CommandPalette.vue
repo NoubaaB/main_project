@@ -152,6 +152,7 @@ export default {
         { routeName: 'list_shipping', title: t('list_shipping'), category: t('operations_logistics'), icon: 'mdi-package-variant-closed', color: '#4643a0', perm: 'shippings.view', keywords: ['shipping', 'envios', 'expedition', 'conteneurs'] },
         { routeName: 'add_shipping', title: t('add_shipping'), category: t('operations_logistics'), icon: 'mdi-plus-circle-outline', color: '#4643a0', perm: 'shippings.create', keywords: ['create', 'shipping', 'nuevo envio'] },
         { routeName: 'list_warehouse_transfer', title: t('list_warehouse_transfer'), category: t('operations_logistics'), icon: 'mdi-swap-horizontal', color: '#F9A825', perm: 'warehouse_transfers.view', keywords: ['transfer', 'transferencias', 'inter-warehouse', 'movement'] },
+        { routeName: 'spare_parts_management', title: t('spare_parts_management'), category: t('operations_logistics'), icon: 'mdi-tools', color: '#2563EB', perm: 'spare_parts.view', keywords: ['spare parts', 'pieces', 'rechange', 'magasin', 'magasinier', 'storekeeper', 'bon de sortie', 'repuestos', 'recambios', 'mro', 'stock'] },
 
         // Human Resources
         { routeName: 'workforce_management', title: t('workforce_management'), category: t('human_resources'), icon: 'mdi-account-multiple', color: '#1565C0', perm: 'workforce.view', keywords: ['workers', 'personal', 'ouvriers', 'salaries'] },

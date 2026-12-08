@@ -398,6 +398,34 @@ const routes = [
                         }
                     },
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    //  SPARE PARTS STOREKEEPER
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    {
+                        path: "/spare-parts",
+                        name: "spare_parts_management",
+                        keeplive: true,
+                        component: () => import("@/components/spare_parts/SparePartsManagement/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission('spare_parts.view') ? next() : next({ name: 'index' });
+                        }
+                    },
+                    {
+                        path: "/spare-parts/movements",
+                        redirect: { name: "spare_parts_management", query: { tab: "movements" } }
+                    },
+                    {
+                        path: "/spare-parts/categories",
+                        redirect: { name: "spare_parts_management", query: { tab: "categories" } }
+                    },
+                    {
+                        path: "/magasin-pieces",
+                        redirect: "/spare-parts"
+                    },
+                    {
+                        path: "/spare_parts",
+                        redirect: "/spare-parts"
+                    },
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     //  PARAMETERS
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     {

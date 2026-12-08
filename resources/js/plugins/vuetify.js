@@ -56,6 +56,7 @@ export const lightTheme = {
         transfer: '#F9A825',
         guano: '#388E3C',
         package: '#546E7A',
+        spare_parts: '#2563EB',
     },
     variables: {
         'border-color': '#0F172A',
@@ -95,6 +96,7 @@ export const darkTheme = {
         transfer: '#F9A825',
         guano: '#388E3C',
         package: '#546E7A',
+        spare_parts: '#2563EB',
     },
     variables: {
         'border-color': '#FFFFFF',

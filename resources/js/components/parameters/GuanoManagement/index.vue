@@ -51,8 +51,23 @@
       <v-data-table :headers="headers" :items="filteredItems" :loading="loading ? '#388E3C' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
         <template v-slot:loading>
           <tr v-for="r in 6" :key="'gm-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 5" :key="'gm-c-' + c" class="pa-3 text-center">
-              <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+            <td v-for="col in headers" :key="'gm-c-' + col.key + '-' + r" class="pa-3 text-center">
+              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+              </div>
+              <v-skeleton-loader
+                v-else-if="col.key === 'image'"
+                type="avatar"
+                width="32"
+                height="32"
+                class="app-skel-cell app-skel-square-avatar mx-auto"
+              />
+              <v-skeleton-loader
+                v-else
+                type="text"
+                :width="col.key === 'name_in_invoice' ? (r % 2 === 0 ? 124 : 108) : (r % 3 === 0 ? 116 : 98)"
+                class="app-skel-cell mx-auto"
+              />
             </td>
           </tr>
         </template>
@@ -364,4 +379,30 @@ export default {
 .param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 26px !important; font-size: 11px; }
 .param-filter-input :deep(.v-field__clearable) { font-size: 14px; }
 .param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 13px !important;
+  border-radius: 6px !important;
+}
+.app-skel-square-avatar :deep(.v-skeleton-loader__avatar) {
+  border-radius: 8px !important;
+}
 </style>

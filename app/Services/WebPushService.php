@@ -337,6 +337,9 @@ class WebPushService
                     'FortnightActivity' => '/fortnight_management',
                     'CostConfiguration' => '/cost_configuration_management',
                     'RapportANouveau'   => $this->rapportANouveauTargetUrl($recordData),
+                    'SparePart'         => '/spare-parts',
+                    'SparePartCategory' => '/spare-parts',
+                    'SparePartMovement' => '/spare-parts',
                     default => '/',
                 },
             };
@@ -358,6 +361,9 @@ class WebPushService
             'FortnightActivity' => "/fortnight_management",
             'CostConfiguration' => "/cost_configuration_management",
             'RapportANouveau'   => $this->rapportANouveauTargetUrl($recordData),
+            'SparePart'         => '/spare-parts',
+            'SparePartCategory' => '/spare-parts',
+            'SparePartMovement' => '/spare-parts',
             default             => "/",
         };
     }

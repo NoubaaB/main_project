@@ -419,6 +419,9 @@ export const useWebPush = defineStore('webPush', () => {
       OrderTransfer: '/order_transfers_page',
       FortnightActivity: '/fortnight_management',
       CostConfiguration: '/cost_configuration_management',
+      SparePart: '/spare-parts',
+      SparePartCategory: '/spare-parts?tab=categories',
+      SparePartMovement: '/spare-parts?tab=movements',
       RapportANouveau: `${data.partner_type === 'client' ? '/client_invoice/list_client_invoice' : '/supplier_invoice/list_supplier_invoice'}?tab=rapport_a_nouveau${data.year ? `&year=${data.year}` : ''}`,
     };
 
@@ -497,6 +500,8 @@ export const useWebPush = defineStore('webPush', () => {
       detailParts.push(`Ref: ${data.tracking_numbers.join(', ')}`);
     } else if (data.tracking_number) {
       detailParts.push(`Ref: ${data.tracking_number}`);
+    } else if (data.reference) {
+      detailParts.push(`Ref: ${data.reference}`);
     }
 
     if (data.weight || data.total_weight) {
@@ -512,6 +517,10 @@ export const useWebPush = defineStore('webPush', () => {
       detailParts.push(`${Number(data.total_ttc).toFixed(2)} ${currency}`);
     } else if (data.price || data.total_price) {
       detailParts.push(`${Number(data.price ?? data.total_price).toFixed(2)} ${currency}`);
+    } else if (data.total_cost !== undefined && data.total_cost !== null && Number(data.total_cost) > 0) {
+      detailParts.push(`${Number(data.total_cost).toFixed(2)} ${currency}`);
+    } else if (data.unit_price !== undefined && data.unit_price !== null && Number(data.unit_price) > 0) {
+      detailParts.push(`${Number(data.unit_price).toFixed(2)} ${currency}`);
     }
 
     const partnerName =

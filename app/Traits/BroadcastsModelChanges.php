@@ -358,6 +358,60 @@ trait BroadcastsModelChanges
                 if (isset($data['tracking_number'])) $snapshot['tracking'] = $data['tracking_number'];
                 if (isset($data['total_weight'])) $snapshot['weight'] = $data['total_weight'];
                 break;
+
+            case 'SparePart':
+                if (isset($data['reference'])) {
+                    $snapshot['tracking'] = $data['reference'];
+                    $snapshot['reference'] = $data['reference'];
+                }
+                if (isset($data['name'])) $snapshot['name'] = $data['name'];
+                if (isset($data['unit_price'])) $snapshot['price'] = $data['unit_price'];
+                if (isset($data['current_stock'])) $snapshot['current_stock'] = $data['current_stock'];
+                if (isset($data['min_stock'])) $snapshot['min_stock'] = $data['min_stock'];
+                if (isset($data['stock_status'])) $snapshot['stock_status'] = $data['stock_status'];
+                if (!empty($data['category']['name_fr']) || !empty($data['category']['name'])) {
+                    $snapshot['category'] = $data['category']['name_fr'] ?? $data['category']['name'];
+                }
+                if (!empty($data['supplier']['name'])) {
+                    $snapshot['supplier'] = $data['supplier']['name'];
+                }
+                break;
+
+            case 'SparePartCategory':
+                $catName = $data['name_fr'] ?? $data['name'] ?? $data['name_en'] ?? $data['name_es'] ?? null;
+                if ($catName) $snapshot['name'] = $catName;
+                if (!empty($data['code'])) $snapshot['tracking'] = $data['code'];
+                elseif ($catName) $snapshot['tracking'] = $catName;
+                break;
+
+            case 'SparePartMovement':
+                if (isset($data['reference'])) {
+                    $snapshot['tracking'] = $data['reference'];
+                    $snapshot['reference'] = $data['reference'];
+                }
+                if (isset($data['type'])) $snapshot['type'] = $data['type'];
+                if (isset($data['quantity'])) $snapshot['quantity'] = $data['quantity'];
+                if (isset($data['total_cost'])) {
+                    $snapshot['price'] = $data['total_cost'];
+                    $snapshot['total_cost'] = $data['total_cost'];
+                }
+                if (isset($data['stock_before'])) $snapshot['stock_before'] = $data['stock_before'];
+                if (isset($data['stock_after'])) $snapshot['stock_after'] = $data['stock_after'];
+                if (!empty($data['supplier']['name'])) {
+                    $snapshot['supplier'] = $data['supplier']['name'];
+                }
+                if (!empty($data['recipient_name'])) {
+                    $snapshot['partner_name'] = $data['recipient_name'];
+                } elseif (!empty($data['machine_name'])) {
+                    $snapshot['partner_name'] = $data['machine_name'];
+                }
+                if (!empty($data['spare_part']['name'])) {
+                    $snapshot['part_name'] = $data['spare_part']['name'];
+                }
+                if (!empty($data['spare_part']['reference'])) {
+                    $snapshot['part_reference'] = $data['spare_part']['reference'];
+                }
+                break;
         }
 
         return $snapshot;
@@ -416,7 +470,8 @@ trait BroadcastsModelChanges
                     'charge_category', 'shipping_category', 'production_category', 'supplier',
                     'trucks', 'fishery', 'ship', 'origin', 'production', 'supplier_invoice',
                     'client', 'warehouse', 'stockable', 'package_type', 'category',
-                    'invoice_items', 'invoices', 'creator', 'payment_orders'];
+                    'invoice_items', 'invoices', 'creator', 'payment_orders',
+                    'spare_part', 'spare_parts', 'movements', 'section', 'workforce'];
 
         $changedOld = [];
         $changedNew = [];
@@ -444,7 +499,8 @@ trait BroadcastsModelChanges
                     'charge_category', 'shipping_category', 'production_category',
                     'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production',
                     'supplier_invoice', 'client', 'warehouse', 'stockable', 'package_type',
-                    'category', 'deleted_at', 'invoice_items', 'invoices', 'creator', 'payment_orders'];
+                    'category', 'deleted_at', 'invoice_items', 'invoices', 'creator', 'payment_orders',
+                    'spare_part', 'spare_parts', 'movements', 'section', 'workforce'];
 
         return array_diff_key($data, array_flip($ignore));
     }

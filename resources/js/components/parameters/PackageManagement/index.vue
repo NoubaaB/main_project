@@ -61,8 +61,26 @@
       >
         <template v-slot:loading>
           <tr v-for="r in 6" :key="'pm-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 5" :key="'pm-c-' + c" class="pa-3 text-center">
-              <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+            <td v-for="col in headers" :key="'pm-c-' + col.key + '-' + r" class="pa-3 text-center">
+              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                <v-skeleton-loader v-for="a in 3" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+              </div>
+              <div v-else-if="col.key === 'components'" class="d-flex align-center justify-center ga-1">
+                <v-skeleton-loader type="chip" width="84" class="app-skel-cell" />
+                <v-skeleton-loader type="chip" width="76" class="app-skel-cell" />
+              </div>
+              <v-skeleton-loader
+                v-else-if="col.key === 'type_emballage'"
+                type="chip"
+                width="88"
+                class="app-skel-cell mx-auto"
+              />
+              <v-skeleton-loader
+                v-else
+                type="text"
+                :width="col.key === 'size' ? 48 : (col.key === 'name_in_invoice' ? (r % 2 === 0 ? 120 : 104) : (r % 2 === 0 ? 108 : 94))"
+                class="app-skel-cell mx-auto"
+              />
             </td>
           </tr>
         </template>
@@ -621,6 +639,31 @@
               class="rounded-xl param-table"
               hover
             >
+              <template v-slot:loading>
+                <tr v-for="r in 5" :key="'pm-sec-skel-' + r" class="app-skeleton-table-row">
+                  <td v-for="col in secondaryHeaders" :key="'pm-sec-c-' + col.key + '-' + r" class="pa-3 text-center">
+                    <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                      <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+                    </div>
+                    <div v-else-if="col.key === 'breakdown'" class="d-flex align-center justify-center ga-1">
+                      <v-skeleton-loader type="chip" width="94" class="app-skel-cell" />
+                      <v-skeleton-loader type="chip" width="82" class="app-skel-cell" />
+                    </div>
+                    <v-skeleton-loader
+                      v-else-if="col.key === 'date_end'"
+                      type="chip"
+                      width="90"
+                      class="app-skel-cell mx-auto"
+                    />
+                    <v-skeleton-loader
+                      v-else
+                      type="text"
+                      :width="col.key === 'unit_cost' ? 78 : 86"
+                      class="app-skel-cell mx-auto"
+                    />
+                  </td>
+                </tr>
+              </template>
               <template v-slot:[`item.date_start`]="{ item }">
                 <span>{{ main.formateDate(item.date_start) }}</span>
               </template>
@@ -1202,6 +1245,35 @@ export default {
 .pm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .pm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .pm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 13px !important;
+  border-radius: 6px !important;
+}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

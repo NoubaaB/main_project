@@ -526,6 +526,30 @@ Route::middleware(["auth:sanctum"])->group(
         Route::apiResource("cost-configurations", App\Http\Controllers\CostConfigurationController::class);
 
         // ═══════════════════════════════════════════
+        //  SPARE PARTS STOREKEEPER ROUTES
+        // ═══════════════════════════════════════════
+        Route::get("spare-part-categories", [App\Http\Controllers\SparePartController::class, "categoriesIndex"])->middleware('check.permission:spare_parts.view');
+        Route::post("spare-part-categories", [App\Http\Controllers\SparePartController::class, "categoriesStore"])->middleware('check.permission:spare_parts.create');
+        Route::post("spare-part-categories/bulk-delete", [App\Http\Controllers\SparePartController::class, "categoriesBulkDestroy"])->middleware('check.permission:spare_parts.delete');
+        Route::put("spare-part-categories/{category}", [App\Http\Controllers\SparePartController::class, "categoriesUpdate"])->whereNumber('category')->middleware('check.permission:spare_parts.edit');
+        Route::delete("spare-part-categories/{category}", [App\Http\Controllers\SparePartController::class, "categoriesDestroy"])->whereNumber('category')->middleware('check.permission:spare_parts.delete');
+
+        Route::get("spare-part-movements", [App\Http\Controllers\SparePartController::class, "movementsIndex"])->middleware('check.permission:spare_parts.view');
+
+        Route::get("spare-parts/summary", [App\Http\Controllers\SparePartController::class, "summary"])->middleware('check.permission:spare_parts.view');
+        Route::get("spare-parts/next-reference", [App\Http\Controllers\SparePartController::class, "nextReference"])->middleware('check.permission:spare_parts.view');
+        Route::post("spare-parts/bulk-delete", [App\Http\Controllers\SparePartController::class, "bulkDestroy"])->middleware('check.permission:spare_parts.delete');
+        Route::get("spare-parts", [App\Http\Controllers\SparePartController::class, "index"])->middleware('check.permission:spare_parts.view');
+        Route::get("spare-parts/{sparePart}", [App\Http\Controllers\SparePartController::class, "show"])->whereNumber('sparePart')->middleware('check.permission:spare_parts.view');
+        Route::post("spare-parts", [App\Http\Controllers\SparePartController::class, "store"])->middleware('check.permission:spare_parts.create');
+        Route::put("spare-parts/{sparePart}", [App\Http\Controllers\SparePartController::class, "update"])->whereNumber('sparePart')->middleware('check.permission:spare_parts.edit');
+        Route::delete("spare-parts/{sparePart}", [App\Http\Controllers\SparePartController::class, "destroy"])->whereNumber('sparePart')->middleware('check.permission:spare_parts.delete');
+
+        Route::post("spare-parts/{sparePart}/stock-in", [App\Http\Controllers\SparePartController::class, "stockIn"])->whereNumber('sparePart')->middleware('check.permission:spare_parts.stock_in');
+        Route::post("spare-parts/{sparePart}/stock-out", [App\Http\Controllers\SparePartController::class, "stockOut"])->whereNumber('sparePart')->middleware('check.permission:spare_parts.stock_out');
+        Route::post("spare-parts/{sparePart}/adjust", [App\Http\Controllers\SparePartController::class, "adjust"])->whereNumber('sparePart')->middleware('check.permission:spare_parts.edit|spare_parts.stock_in|spare_parts.stock_out');
+
+        // ═══════════════════════════════════════════
         //  HOME DASHBOARD OVERVIEW ROUTE
         // ═══════════════════════════════════════════
         Route::get("home/overview", [App\Http\Controllers\HomeController::class, "overview"]);

@@ -3,20 +3,83 @@
     <div class="cs-hero"><div class="cs-hero-inner"><div class="d-flex align-center ga-4"><div class="cs-hero-icon"><v-icon size="28" color="white">mdi-domain</v-icon></div><div><div class="cs-hero-title">{{ $t('company_settings') }}</div><div class="text-white text-caption" style="opacity:.7">{{ $t('company_settings_desc') }}</div></div></div></div></div>
     <v-card-text class="pa-6">
       <!-- Loading Skeleton Form -->
-      <div v-if="loading" class="pa-2">
-        <v-row>
-          <v-col cols="12" sm="6" md="4" v-for="i in 12" :key="'cs-skel-' + i">
-            <div class="d-flex flex-column ga-1 mb-3">
-              <div class="skel-bone" style="width: 35%; height: 11px;"></div>
-              <div class="skel-bone rounded-lg" style="width: 100%; height: 40px;"></div>
-            </div>
+      <div v-if="loading" class="pa-1">
+        <!-- General Info Section -->
+        <div class="d-flex align-center ga-2 mb-3">
+          <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
+          <v-skeleton-loader type="heading" width="150" class="app-skel-cell" />
+        </div>
+        <v-row dense>
+          <v-col cols="12" md="4" v-for="i in 2" :key="'cs-gen-' + i">
+            <v-skeleton-loader type="text" width="38%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+          <v-col cols="12" md="2" v-for="i in 2" :key="'cs-gen-sm-' + i">
+            <v-skeleton-loader type="text" width="48%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+          <v-col cols="12" class="mt-2">
+            <v-skeleton-loader type="text" width="20%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
           </v-col>
         </v-row>
-        <v-divider class="my-6"></v-divider>
-        <v-row>
-          <v-col cols="12" md="4" v-for="j in 3" :key="'cs-skel-logo-' + j" class="text-center">
-            <div class="skel-bone mx-auto mb-2" style="width: 50%; height: 12px;"></div>
-            <div class="skel-bone rounded-xl" style="width: 100%; height: 180px;"></div>
+
+        <v-divider class="my-4"></v-divider>
+
+        <!-- Localization & TVA Section -->
+        <div class="d-flex align-center justify-space-between mb-3">
+          <div class="d-flex align-center ga-2">
+            <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
+            <v-skeleton-loader type="heading" width="210" class="app-skel-cell" />
+          </div>
+          <v-skeleton-loader type="chip" width="110" class="app-skel-cell" />
+        </div>
+        <v-row dense class="mb-3">
+          <v-col cols="12" md="5">
+            <v-skeleton-loader type="text" width="36%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+          <v-col cols="12" md="4">
+            <v-skeleton-loader type="text" width="36%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+          <v-col cols="12" md="3">
+            <v-skeleton-loader type="text" width="42%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+        </v-row>
+        <v-skeleton-loader type="image" height="108" class="rounded-xl app-skel-transparent" />
+
+        <v-divider class="my-4"></v-divider>
+
+        <!-- Contact & Banking Sections -->
+        <div class="d-flex align-center ga-2 mb-3">
+          <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
+          <v-skeleton-loader type="heading" width="160" class="app-skel-cell" />
+        </div>
+        <v-row dense>
+          <v-col cols="12" md="4" v-for="i in 3" :key="'cs-contact-' + i">
+            <v-skeleton-loader type="text" width="36%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+          <v-col cols="12" md="6" v-for="i in 2" :key="'cs-bank-' + i" class="mt-2">
+            <v-skeleton-loader type="text" width="34%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+        </v-row>
+
+        <v-divider class="my-4"></v-divider>
+
+        <!-- Logos Section -->
+        <div class="d-flex align-center ga-2 mb-3">
+          <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
+          <v-skeleton-loader type="heading" width="145" class="app-skel-cell" />
+        </div>
+        <v-row dense class="justify-center">
+          <v-col cols="12" md="4" v-for="j in 3" :key="'cs-skel-logo-' + j" class="d-flex flex-column align-center text-center">
+            <v-skeleton-loader type="text" width="130" class="app-skel-cell mx-auto mb-2" />
+            <v-skeleton-loader type="image" height="180" class="rounded-xl app-skel-transparent w-100" style="max-width: 240px;" />
+            <v-skeleton-loader type="button" width="240" height="32" class="app-skel-cell mx-auto mt-2" />
           </v-col>
         </v-row>
       </div>
@@ -1003,6 +1066,45 @@ export default {
   justify-content: center;
   width: 100%;
   height: 100%;
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__button) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  border-radius: 8px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__heading) {
+  height: 18px !important;
+  border-radius: 6px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 12px !important;
+  border-radius: 6px !important;
+}
+.app-skel-input :deep(.v-skeleton-loader__heading) {
+  margin: 0 !important;
+  width: 100% !important;
+  height: 40px !important;
+  border-radius: 8px !important;
+}
+.app-skel-transparent :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
 }
 </style>
 

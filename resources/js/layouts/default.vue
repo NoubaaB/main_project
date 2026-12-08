@@ -71,6 +71,7 @@
     'ListProduction',
     'AddInventory',
     'AddWarehouseTransfer',
+    'SparePartsManagement',
     'ChargeProductionManagement',
     'WarehouseDashboard',
     'ListSupplierInvoice',

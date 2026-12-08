@@ -47,9 +47,23 @@
 
           <v-data-table :headers="familyHeaders" :items="filteredFamilies" :loading="loadingFamilies ? '#1565C0' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
             <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 5" :key="'fish-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+              <tr v-for="r in 6" :key="'fish-fam-skel-' + r" class="app-skeleton-table-row">
+                <td v-for="col in familyHeaders" :key="'fish-fam-c-' + col.key + '-' + r" class="pa-3 text-center">
+                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'fish_types_count'"
+                    type="chip"
+                    width="76"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="col.key === 'name_fr' ? (r % 2 === 0 ? 120 : 104) : (r % 3 === 0 ? 115 : 98)"
+                    class="app-skel-cell mx-auto"
+                  />
                 </td>
               </tr>
             </template>
@@ -107,9 +121,40 @@
 
           <v-data-table :headers="typeHeaders" :items="filteredTypes" :loading="loadingTypes ? '#1565C0' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
             <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 5" :key="'fish-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+              <tr v-for="r in 6" :key="'fish-type-skel-' + r" class="app-skeleton-table-row">
+                <td v-for="col in typeHeaders" :key="'fish-type-c-' + col.key + '-' + r" class="pa-3 text-center">
+                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                    <v-skeleton-loader v-for="a in 3" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'image'"
+                    type="avatar"
+                    width="32"
+                    height="32"
+                    class="app-skel-cell app-skel-square-avatar mx-auto"
+                  />
+                  <div v-else-if="col.key === 'productivity_color'" class="d-flex align-center justify-center ga-2">
+                    <v-skeleton-loader type="avatar" width="18" height="18" class="app-skel-cell" />
+                    <v-skeleton-loader type="text" width="56" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'type'"
+                    type="chip"
+                    width="78"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'fish_family' || col.key === 'fish_process_type'"
+                    type="chip"
+                    :width="r % 2 === 0 ? 102 : 90"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="col.key === 'name_in_invoice' ? (r % 2 === 0 ? 126 : 108) : (r % 2 === 0 ? 112 : 96)"
+                    class="app-skel-cell mx-auto"
+                  />
                 </td>
               </tr>
             </template>
@@ -196,9 +241,23 @@
 
           <v-data-table :headers="processHeaders" :items="filteredProcessTypes" :loading="loadingProcessTypes ? '#1565C0' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
             <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 5" :key="'fish-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+              <tr v-for="r in 6" :key="'fish-proc-skel-' + r" class="app-skeleton-table-row">
+                <td v-for="col in processHeaders" :key="'fish-proc-c-' + col.key + '-' + r" class="pa-3 text-center">
+                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'fish_types_count'"
+                    type="chip"
+                    width="76"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="col.key === 'description' ? (r % 2 === 0 ? 160 : 136) : (r % 2 === 0 ? 118 : 102)"
+                    class="app-skel-cell mx-auto"
+                  />
                 </td>
               </tr>
             </template>
@@ -691,9 +750,29 @@
             hover
           >
             <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in wapHeaders.length" :key="'fish-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+              <tr v-for="r in 6" :key="'fish-wap-skel-' + r" class="app-skeleton-table-row">
+                <td v-for="col in wapHeaders" :key="'fish-wap-c-' + col.key + '-' + r" class="pa-3 text-center">
+                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'warehouse'"
+                    type="chip"
+                    width="115"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'rule_status' || col.key === 'date_end'"
+                    type="chip"
+                    width="90"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="col.key === 'wap' ? 88 : 84"
+                    class="app-skel-cell mx-auto"
+                  />
                 </td>
               </tr>
             </template>
@@ -1607,6 +1686,38 @@ export default {
 .param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 26px !important; font-size: 11px; }
 .param-filter-input :deep(.v-field__clearable) { font-size: 14px; }
 .param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 13px !important;
+  border-radius: 6px !important;
+}
+.app-skel-square-avatar :deep(.v-skeleton-loader__avatar) {
+  border-radius: 8px !important;
+}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

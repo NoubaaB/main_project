@@ -126,6 +126,16 @@
 
 ---
 
+### 🔧 Spare Parts Storekeeper Module
+| Element | Value |
+|---|---|
+| **Hero Header** | `background: linear-gradient(135deg, #1E40AF 0%, #2563EB 40%, #60A5FA 100%)` |
+| **Button Color** | `#2563EB` |
+| **Vuetify color prop** | `spare_parts` or `#2563EB` |
+| **Applies to** | SparePartsManagement, SparePartFormDialog, SparePartStockDialog, SparePartHistoryDialog |
+
+---
+
 ## Implementation Rules
 
 > **EVERY UI element** inside a module page MUST use the module's **Button Color**. Never use generic Vuetify named colors (`info`, `teal`, `purple`, `blue`, `green`) — always use the exact hex value from this file.
@@ -165,5 +175,6 @@ Inventory:  header=#4E342E→#6D4C41→#8D6E63     btn=#6D4C41
 Transfer:   header=#F57F17→#F9A825→#FDD835      btn=#F9A825
 Guano:      header=#2E7D32→#388E3C→#66BB6A     btn=#388E3C
 Package:    header=#37474F→#546E7A→#78909C      btn=#546E7A
+SpareParts: header=#1E40AF→#2563EB→#60A5FA      btn=#2563EB
 ```
 

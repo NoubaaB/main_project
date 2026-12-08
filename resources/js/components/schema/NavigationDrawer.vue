@@ -782,6 +782,14 @@ export default {
                 ['mdi-view-list-outline', this.$t('list_warehouse_transfer'), 'list_warehouse_transfer', null, '#F9A825'],
               ]
             },
+            {
+              id: 'spare_parts',
+              icon: 'mdi-tools',
+              title: this.$t('spare_parts_management'),
+              color: '#2563EB',
+              url: 'spare_parts_management',
+              perm: 'spare_parts.view'
+            },
           ]
         },
         {
@@ -1213,6 +1221,8 @@ export default {
         '#42a5f5': '#38BDF8', // Charge/Workforce -> Sky blue
         '#1e88e5': '#60A5FA',
         '#1565c0': '#60A5FA',
+        '#2563eb': '#60A5FA',
+        '#1e40af': '#60A5FA',
         '#0288d1': '#38BDF8',
         '#3949ab': '#818CF8',
       };
@@ -1239,6 +1249,7 @@ export default {
         '#42a5f5': '#0284C7',
         '#1e88e5': '#1D4ED8',
         '#1565c0': '#1E40AF',
+        '#2563eb': '#1D4ED8',
         '#0288d1': '#0369A1',
         '#3949ab': '#312E81',
       };

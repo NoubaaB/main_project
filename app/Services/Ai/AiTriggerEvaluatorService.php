@@ -50,6 +50,9 @@ class AiTriggerEvaluatorService
         'static_charges' => '/parameters/static-charge-management',
         'storage_invoices' => '/storage-invoices',
         'quality_controls' => '/production/list',
+        'spare_parts' => '/spare-parts',
+        'spare_part_categories' => '/spare-parts',
+        'spare_part_movements' => '/spare-parts',
     ];
 
     public function __construct(
@@ -399,6 +402,7 @@ class AiTriggerEvaluatorService
                 'detail_shippings' => 'shippings',
                 'detail_inventories' => 'inventories',
                 'detail_warehouse_transfers' => 'warehouse_transfers',
+                'spare_part_movements' => 'spare_parts',
             ];
             if (isset($childParentMap[$cleanTable])) {
                 $targetTables[] = $childParentMap[$cleanTable];

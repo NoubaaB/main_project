@@ -67,6 +67,9 @@ class AppServiceProvider extends ServiceProvider
             \App\Models\WarehouseTransfer::class,
             \App\Models\WarehouseTransferCategory::class,
             \App\Models\QualityControl::class,
+            \App\Models\SparePartCategory::class,
+            \App\Models\SparePart::class,
+            \App\Models\SparePartMovement::class,
         ];
 
         foreach ($observedModels as $model) {

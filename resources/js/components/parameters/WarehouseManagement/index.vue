@@ -86,9 +86,36 @@
           </div>
           <v-data-table :headers="warehouseHeaders" :items="filteredWarehouses" :loading="loadingWarehouses ? '#a21ee5' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
             <template v-slot:loading>
-              <tr v-for="n in 6" :key="'skel-wh-' + n" class="skel-row">
-                <td v-for="c in warehouseHeaders.length" :key="'skel-wh-c-' + c" class="text-center">
-                  <div class="skel-bone mx-auto" :style="{ width: c === warehouseHeaders.length ? '60px' : (50 + (c * 13) % 40) + '%', height: '18px', borderRadius: '6px' }"></div>
+              <tr v-for="r in 6" :key="'wm-wh-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="(col, cIdx) in warehouseHeaders"
+                  :key="'wm-wh-c-' + col.key + '-' + r"
+                  :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+                  :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+                >
+                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                    <v-skeleton-loader
+                      v-for="a in 3"
+                      :key="'wm-wh-act-' + r + '-' + a"
+                      type="avatar"
+                      width="26"
+                      height="26"
+                      class="app-skel-cell"
+                    />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="isWarehouseChipCol(col.key)"
+                    type="chip"
+                    :width="getWarehouseChipWidth(col.key)"
+                    height="22"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="getTextSkeletonWidth(r, cIdx)"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
                 </td>
               </tr>
             </template>
@@ -172,9 +199,36 @@
           </div>
           <v-data-table :headers="categoryHeaders" :items="filteredCategories" :loading="loadingCategories ? '#a21ee5' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
             <template v-slot:loading>
-              <tr v-for="n in 6" :key="'skel-cat-' + n" class="skel-row">
-                <td v-for="c in categoryHeaders.length" :key="'skel-cat-c-' + c" class="text-center">
-                  <div class="skel-bone mx-auto" :style="{ width: c === categoryHeaders.length ? '60px' : (50 + (c * 13) % 40) + '%', height: '18px', borderRadius: '6px' }"></div>
+              <tr v-for="r in 6" :key="'wm-cat-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="(col, cIdx) in categoryHeaders"
+                  :key="'wm-cat-c-' + col.key + '-' + r"
+                  :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+                  :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+                >
+                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                    <v-skeleton-loader
+                      v-for="a in 2"
+                      :key="'wm-cat-act-' + r + '-' + a"
+                      type="avatar"
+                      width="26"
+                      height="26"
+                      class="app-skel-cell"
+                    />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="col.key === 'warehouse_count'"
+                    type="chip"
+                    width="76"
+                    height="22"
+                    class="app-skel-cell mx-auto"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="getTextSkeletonWidth(r, cIdx)"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
                 </td>
               </tr>
             </template>
@@ -351,9 +405,36 @@
                 hover
               >
                 <template v-slot:loading>
-                  <tr v-for="n in 6" :key="'skel-rate-' + n" class="skel-row">
-                    <td v-for="c in rateHeaders.length" :key="'skel-rate-c-' + c" class="text-center">
-                      <div class="skel-bone mx-auto" :style="{ width: c === rateHeaders.length ? '60px' : (50 + (c * 13) % 40) + '%', height: '18px', borderRadius: '6px' }"></div>
+                  <tr v-for="r in 6" :key="'wm-rate-skel-' + r" class="app-skeleton-table-row">
+                    <td
+                      v-for="(col, cIdx) in rateHeaders"
+                      :key="'wm-rate-c-' + col.key + '-' + r"
+                      :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+                      :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+                    >
+                      <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                        <v-skeleton-loader
+                          v-for="a in 2"
+                          :key="'wm-rate-act-' + r + '-' + a"
+                          type="avatar"
+                          width="26"
+                          height="26"
+                          class="app-skel-cell"
+                        />
+                      </div>
+                      <v-skeleton-loader
+                        v-else-if="col.key === 'end_date' || col.key === 'weight_unit'"
+                        type="chip"
+                        :width="col.key === 'end_date' ? 88 : 84"
+                        height="22"
+                        class="app-skel-cell mx-auto"
+                      />
+                      <v-skeleton-loader
+                        v-else
+                        type="text"
+                        :width="getTextSkeletonWidth(r, cIdx)"
+                        :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                      />
                     </td>
                   </tr>
                 </template>
@@ -905,6 +986,20 @@ export default {
   },
   methods: {
     formatNum(v) { return this.main.formatDisplayNumber(v); },
+    isWarehouseChipCol(key) {
+      return ['stock_type', 'partner', 'category', 'has_sejour', 'allow_production_effect'].includes(key);
+    },
+    getWarehouseChipWidth(key) {
+      if (key === 'stock_type') return 110;
+      if (key === 'partner') return 104;
+      if (key === 'category') return 84;
+      if (key === 'has_sejour' || key === 'allow_production_effect') return 76;
+      return 84;
+    },
+    getTextSkeletonWidth(row, colIdx) {
+      const widths = ['60%', '75%', '85%', '55%'];
+      return widths[(row + colIdx) % widths.length];
+    },
     async loadInitialData(force = false) {
       if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       await Promise.all([
@@ -1395,5 +1490,41 @@ export default {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;
   font-feature-settings: "tnum" 1 !important;
+}
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell) {
+  overflow: hidden;
+  background: transparent !important;
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+  margin: 0 !important;
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__text) {
+  height: 12px !important;
+  border-radius: 6px !important;
+  margin: 0 !important;
 }
 </style>

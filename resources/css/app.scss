@@ -756,9 +756,53 @@ input[type="number"],
 }
 .app-skeleton-table-row td {
   padding: 8px 12px !important;
+  vertical-align: middle !important;
+}
+.app-skeleton-table-row .app-skel-cell {
+  min-height: 0 !important;
+  background: transparent !important;
+
+  .v-skeleton-loader__chip {
+    height: 22px !important;
+    min-height: 0 !important;
+    max-height: 100% !important;
+    max-width: 100% !important;
+    border-radius: 999px !important;
+  }
+
+  .v-skeleton-loader__button {
+    height: 26px !important;
+    min-height: 0 !important;
+    max-height: 100% !important;
+    max-width: 100% !important;
+    border-radius: 8px !important;
+  }
+
+  .v-skeleton-loader__avatar {
+    width: 28px !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 28px !important;
+    min-height: 0 !important;
+    max-height: 100% !important;
+  }
+
+  .v-skeleton-loader__text {
+    height: 12px !important;
+    min-height: 0 !important;
+    border-radius: 6px !important;
+  }
 }
 .app-skel-cell {
   background: transparent !important;
+
+  &.mx-auto {
+    justify-content: center;
+  }
+
+  &.ml-auto {
+    justify-content: flex-end;
+  }
 
   &.v-skeleton-loader,
   .v-skeleton-loader {

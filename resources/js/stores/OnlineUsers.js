@@ -117,6 +117,7 @@ import { useClientInvoice } from '@/stores/ClientInvoice';
 import { useSupplierPayment } from '@/stores/SupplierPayment';
 import { useClientPayment } from '@/stores/ClientPayment';
 import { useDueInvoices } from '@/stores/DueInvoices';
+import { useSparePart } from '@/stores/SparePart';
 
 export const useOnlineUsers = defineStore('OnlineUsers', {
     state: () => ({
@@ -350,6 +351,33 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     } else {
                         shouldAlertUser = false;
                     }
+                } else if (data.model === 'SparePart' || data.model === 'SparePartCategory' || data.model === 'SparePartMovement') {
+                    shouldAlertUser = hasPerm;
+                    if (shouldAlertUser) {
+                        const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
+                        const actionLabel = actionLabels[data.action] || data.action;
+                        const actor = data.user_name || t('system');
+                        if (data.model === 'SparePartMovement') {
+                            const mType = rd.type || '';
+                            const refStr = rd.reference ? ` (${rd.reference})` : '';
+                            const qtyStr = rd.quantity !== undefined ? ` • ${rd.quantity}` : '';
+                            const partName = rd.spare_part?.name || rd.part_name || '';
+                            const mTypeKey = mType ? `spare_part_movement_${mType}` : 'notification_spare_part_movement';
+                            const translatedType = t(mTypeKey);
+                            const label = translatedType && translatedType !== mTypeKey ? translatedType : (mType || 'Movement');
+                            this.showSnackbar(
+                                `${actor}: ${label}${refStr}${partName ? ` — ${partName}` : ''}${qtyStr}`,
+                                '#2563EB'
+                            );
+                        } else if (data.model === 'SparePart') {
+                            const refStr = rd.reference ? ` (${rd.reference})` : '';
+                            const partLabel = rd.name ? `${rd.name}${refStr}` : (rd.reference || 'SparePart');
+                            this.showSnackbar(`${actor} ${actionLabel} ${partLabel}`, '#2563EB');
+                        } else {
+                            const catLabel = rd.name || rd.name_en || rd.name_fr || 'SparePartCategory';
+                            this.showSnackbar(`${actor} ${actionLabel} ${catLabel}`, '#2563EB');
+                        }
+                    }
                 } else {
                     const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
                     const actionLabel = actionLabels[data.action] || data.action;
@@ -567,6 +595,26 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
 
             if (model === 'WorkforceMovement') {
                 this._syncWorkforceMovementStore(data);
+                return;
+            }
+
+            if (model === 'SparePart' || model === 'SparePartCategory' || model === 'SparePartMovement') {
+                try {
+                    const spStore = useSparePart();
+                    if (typeof spStore.handleWsUpdate === 'function') {
+                        spStore.handleWsUpdate({
+                            model,
+                            action,
+                            record_id: recordId,
+                            record_data: recordData,
+                        });
+                    }
+                    if (model !== 'SparePartCategory' && typeof spStore.invalidateSummary === 'function') {
+                        spStore.invalidateSummary();
+                    }
+                } catch (e) {
+                    console.warn(`[WebSocket] Failed to update ${model}:`, e);
+                }
                 return;
             }
 

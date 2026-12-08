@@ -161,29 +161,37 @@
         </div>
       </v-card>
 
-      <!-- Loading State -->
-      <v-row v-if="store.loading" class="mt-2">
+      <!-- Loading State (Gallery Mode) -->
+      <v-row v-if="store.loading && listDisplayMode === 'gallery'" class="mt-2">
         <v-col v-for="i in 6" :key="'chart-skel-' + i" cols="12" sm="6" lg="4">
-          <v-card class="chart-gallery-card rounded-xl pa-4 d-flex flex-column ga-3" elevation="0">
+          <v-card class="chart-gallery-card rounded-xl pa-4 d-flex flex-column h-100" elevation="0">
             <!-- Header -->
-            <div class="d-flex align-center justify-space-between ga-2">
-              <div class="d-flex align-center ga-3">
-                <div class="skel-bone rounded-lg" style="width: 36px; height: 36px; flex-shrink: 0;"></div>
-                <div class="d-flex flex-column ga-1">
-                  <div class="skel-bone" style="width: 120px; height: 16px;"></div>
-                  <div class="skel-bone" style="width: 80px; height: 11px;"></div>
+            <div class="d-flex align-start justify-space-between ga-2 mb-3">
+              <div class="d-flex align-center ga-3 flex-grow-1 overflow-hidden">
+                <v-skeleton-loader type="avatar" width="36" height="36" class="app-skel-cell app-skel-square-avatar flex-shrink-0" />
+                <div class="d-flex flex-column ga-1 flex-grow-1">
+                  <v-skeleton-loader type="text" width="70%" class="app-skel-cell" />
+                  <v-skeleton-loader type="text" width="50%" class="app-skel-cell" />
                 </div>
               </div>
-              <div class="skel-bone" style="width: 36px; height: 20px; border-radius: 999px;"></div>
+              <v-skeleton-loader type="chip" width="38" class="app-skel-cell flex-shrink-0" />
             </div>
-            <!-- Chart Preview Area -->
-            <div class="skel-bone rounded-lg my-1" style="width: 100%; height: 170px;"></div>
+            <!-- Series Pills Summary -->
+            <div class="series-chips-box rounded-lg pa-2 mb-3">
+              <v-skeleton-loader type="text" width="78" class="app-skel-cell mb-2" />
+              <div class="d-flex align-center ga-1 flex-wrap">
+                <v-skeleton-loader type="chip" width="94" class="app-skel-cell" />
+                <v-skeleton-loader type="chip" width="84" class="app-skel-cell" />
+              </div>
+            </div>
             <!-- Footer -->
-            <div class="d-flex align-center justify-space-between pt-2 border-t">
-              <div class="skel-bone" style="width: 70px; height: 20px; border-radius: 999px;"></div>
-              <div class="d-flex ga-1">
-                <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
-                <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 pt-2 border-t mt-auto">
+              <div class="d-flex align-center ga-1">
+                <v-skeleton-loader type="chip" width="54" class="app-skel-cell" />
+                <v-skeleton-loader type="chip" width="76" class="app-skel-cell" />
+              </div>
+              <div class="d-flex align-center ga-1">
+                <v-skeleton-loader v-for="a in 4" :key="a" type="avatar" width="24" height="24" class="app-skel-cell" />
               </div>
             </div>
           </v-card>
@@ -191,7 +199,7 @@
       </v-row>
 
       <!-- Empty State -->
-      <div v-else-if="!filteredCharts.length" class="empty-charts-card rounded-xl pa-12 text-center my-4">
+      <div v-else-if="!store.loading && !filteredCharts.length" class="empty-charts-card rounded-xl pa-12 text-center my-4">
         <div class="empty-icon-wrap mx-auto mb-3">
           <v-icon size="40" color="#0d9488">mdi-chart-line-stacked</v-icon>
         </div>
@@ -405,8 +413,52 @@
         >
           <template v-slot:loading>
             <tr v-for="r in 6" :key="'cm-tbl-skel-' + r" class="app-skeleton-table-row">
-              <td v-for="c in 7" :key="'cm-c-' + c" class="pa-3 text-center">
-                <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+              <td
+                v-for="col in headers"
+                :key="'cm-c-' + col.key + '-' + r"
+                class="pa-3"
+                :class="col.align === 'center' ? 'text-center' : 'text-left'"
+              >
+                <div v-if="col.key === 'title'" class="d-flex align-center ga-2 py-1">
+                  <v-skeleton-loader type="avatar" width="28" height="28" class="app-skel-cell flex-shrink-0" />
+                  <div class="d-flex flex-column ga-1">
+                    <v-skeleton-loader type="text" :width="r % 2 === 0 ? 142 : 124" class="app-skel-cell" />
+                    <v-skeleton-loader type="text" width="88" class="app-skel-cell" />
+                  </div>
+                </div>
+                <v-skeleton-loader
+                  v-else-if="col.key === 'chart_type'"
+                  type="chip"
+                  width="82"
+                  class="app-skel-cell"
+                />
+                <v-skeleton-loader
+                  v-else-if="col.key === 'date_range_type'"
+                  type="chip"
+                  width="102"
+                  class="app-skel-cell"
+                />
+                <v-skeleton-loader
+                  v-else-if="col.key === 'series_count'"
+                  type="chip"
+                  width="80"
+                  class="app-skel-cell"
+                />
+                <v-skeleton-loader
+                  v-else-if="col.key === 'is_active'"
+                  type="chip"
+                  width="44"
+                  class="app-skel-cell"
+                />
+                <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                  <v-skeleton-loader v-for="a in 4" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
+                </div>
+                <v-skeleton-loader
+                  v-else
+                  type="text"
+                  width="95"
+                  class="app-skel-cell"
+                />
               </td>
             </tr>
           </template>
@@ -646,7 +698,18 @@
 
         <v-card-text class="param-dialog-body pa-4">
           <div v-if="previewModal.loading || !previewDialogReady" class="pa-4">
-            <div class="skel-bone rounded-xl" style="width: 100%; height: 380px;"></div>
+            <div v-if="previewModal.chart?.display_type === 'statistic'" class="kpi-executive-preview rounded-xl pa-8 text-center">
+              <v-skeleton-loader type="text" width="140" class="app-skel-cell mx-auto mb-3" />
+              <v-skeleton-loader type="heading" width="180" height="44" class="app-skel-cell app-skel-kpi-num mx-auto mb-3" />
+              <v-skeleton-loader type="text" width="120" class="app-skel-cell mx-auto" />
+            </div>
+            <v-card v-else class="rounded-xl border pa-4 app-skel-card" elevation="0">
+              <div class="d-flex align-center justify-space-between mb-3">
+                <v-skeleton-loader type="heading" width="38%" class="app-skel-cell" />
+                <v-skeleton-loader type="chip" width="88" class="app-skel-cell" />
+              </div>
+              <v-skeleton-loader type="image" height="316" class="rounded-xl app-skel-transparent" />
+            </v-card>
           </div>
           <template v-else>
             <div v-if="previewModal.chart?.display_type === 'statistic'" class="kpi-executive-preview rounded-xl pa-8 text-center">
@@ -1728,6 +1791,51 @@ export default {
 .param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
 .param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
 .param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.app-skel-cell :deep(.v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__text) {
+  height: 13px !important;
+  border-radius: 6px !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__heading) {
+  height: 20px !important;
+  border-radius: 8px !important;
+}
+.app-skel-kpi-num :deep(.v-skeleton-loader__heading) {
+  height: 44px !important;
+  border-radius: 10px !important;
+}
+.app-skel-square-avatar :deep(.v-skeleton-loader__avatar) {
+  border-radius: 10px !important;
+}
+.app-skel-transparent :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
+}
 .kpi-tile-val,
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;

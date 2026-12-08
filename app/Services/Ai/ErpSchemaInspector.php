@@ -74,6 +74,11 @@ class ErpSchemaInspector
         'inventories' => ['inventory.view'],
         'detail_inventories' => ['inventory.view'],
 
+        // Spare Parts / MRO Storekeeper
+        'spare_parts' => ['spare_parts.view'],
+        'spare_part_categories' => ['spare_parts.view'],
+        'spare_part_movements' => ['spare_parts.view'],
+
         // Workforce & Fortnight
         'workforces' => ['workforce.view'],
         'teams' => ['workforce.view', 'workforce.teams'],
@@ -487,9 +492,14 @@ class ErpSchemaInspector
             '- `charges` holds header totals (`total_price`, `total_weight`, `total_weight_invoice`, `tva_rate`, `tva_amount`, `total_ttc`, `supplier_id`, `charge_category_id`, `date`, `invoice_id`). Line items with `weight`, `unit_price`, `total_price`, `stockable_type`, `stockable_id`, `warehouse_id` live in `detail_charges` (`charge_id`).',
             '- Same parent/detail split applies to `productions`->`detail_productions`, `shippings`->`detail_shippings`, `inventories`->`detail_inventories`, `warehouse_transfers`->`detail_warehouse_transfers`.',
             '- FIFO stock lives in `warehouse_balances` (`remaining_weight`, `is_finished`, `unit_price`, `stockable_type`, `stockable_id`, `warehouse_id`) and consumptions in `warehouse_balance_operations`.',
-            '',
-            'AUTHORIZED TABLES (' . count($orderedNames) . '):',
         ];
+
+        if (isset($authorized['spare_parts']) || isset($authorized['spare_part_movements'])) {
+            $headerLines[] = '- Spare parts MRO: `spare_parts` (`reference`, `name`, `current_stock`, `min_stock`, `unit_price`, `bin_location`, `condition`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`); movements (`stock_in`, `stock_out`, `return`, `adjustment`) live in `spare_part_movements` (`quantity`, `quantity_delta`, `stock_before`, `stock_after`, `total_cost`, `workforce_id`, `recipient_name`, `section_id`, `machine_name`, `work_order_ref`).';
+        }
+
+        $headerLines[] = '';
+        $headerLines[] = 'AUTHORIZED TABLES (' . count($orderedNames) . '):';
 
         $output = implode("\n", $headerLines);
 
@@ -560,6 +570,7 @@ class ErpSchemaInspector
             'shippings', 'detail_shippings', 'shipping_categories', 'detail_shipping_categories',
             'warehouses', 'warehouse_balances', 'warehouse_balance_operations', 'sejour_rates',
             'inventories', 'detail_inventories', 'warehouse_transfers', 'detail_warehouse_transfers',
+            'spare_parts', 'spare_part_movements', 'spare_part_categories',
             'suppliers', 'clients', 'fish_types', 'fish_type_waps', 'package_types', 'guano_types',
             'supplier_invoices', 'supplier_payments', 'supplier_payment_orders',
             'client_invoices', 'client_payments', 'rapport_a_nouveaus', 'order_transfers',

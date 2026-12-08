@@ -102,6 +102,16 @@ export const MODULE_DEFINITIONS = [
     ]
   },
   {
+    key: 'spare_parts',
+    sectionKey: 'spare_parts_management',
+    fallbackSection: 'Spare Parts',
+    color: '#2563EB',
+    icon: 'mdi-tools',
+    routes: [
+      { name: 'spare_parts_management', titleKey: 'spare_parts_management', fallbackTitle: 'Spare Parts Store', icon: 'mdi-tools' },
+    ]
+  },
+  {
     key: 'workforce',
     sectionKey: 'workforce',
     fallbackSection: 'Workforce',

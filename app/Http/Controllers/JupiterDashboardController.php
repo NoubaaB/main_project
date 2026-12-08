@@ -500,7 +500,7 @@ class JupiterDashboardController extends Controller
         // ════════════════════════════════════════════════════════════════
         // 5. YIELD CALCULATION (Per Process Type)
         // ════════════════════════════════════════════════════════════════
-        // Guano yields by process type
+        // Guano yields by process type (guano_types maps via string `process` matching fish_process_types.name)
         $guanoYieldRows = DB::table('detail_productions')
             ->join('productions', 'productions.id', '=', 'detail_productions.production_id')
             ->join('guano_types', 'guano_types.id', '=', 'detail_productions.stockable_id')
@@ -508,10 +508,22 @@ class JupiterDashboardController extends Controller
             ->whereBetween('productions.date', [$start, $end])
             ->whereNull('productions.deleted_at')
             ->whereNull('detail_productions.deleted_at')
-            ->whereNotNull('guano_types.fish_process_type_id')
-            ->selectRaw("guano_types.fish_process_type_id, {$prodPeriodSelect} as period, SUM(detail_productions.weight) as total_guano")
-            ->groupByRaw("guano_types.fish_process_type_id, {$prodPeriodGroup}")
+            ->whereNotNull('guano_types.process')
+            ->where('guano_types.process', '!=', '')
+            ->selectRaw("guano_types.process as process_name, {$prodPeriodSelect} as period, SUM(detail_productions.weight) as total_guano")
+            ->groupByRaw("guano_types.process, {$prodPeriodGroup}")
             ->get();
+
+        $guanoByProcessPeriod = [];
+        foreach ($guanoYieldRows as $row) {
+            $procKey = mb_strtolower(trim((string) ($row->process_name ?? '')));
+            if ($procKey === '') {
+                continue;
+            }
+            $periodKey = (string) $row->period;
+            $guanoByProcessPeriod[$procKey][$periodKey] = ($guanoByProcessPeriod[$procKey][$periodKey] ?? 0.0)
+                + (float) ($row->total_guano ?? 0);
+        }
 
         // Frozen fish by process type
         $fishYieldRows = DB::table('detail_productions')
@@ -548,9 +560,10 @@ class JupiterDashboardController extends Controller
         $yieldSummary = [];
 
         foreach ($processTypes as $pt) {
-            $gMap = $guanoYieldRows->where('fish_process_type_id', $pt->id)->pluck('total_guano', 'period')->toArray();
-            $fMap = $fishYieldRows->where('fish_process_type_id', $pt->id)->pluck('total_frozen', 'period')->toArray();
-            $cMap = $freshYieldRows->where('fish_process_type_id', $pt->id)->pluck('total_fresh', 'period')->toArray();
+            $ptKey = mb_strtolower(trim((string) ($pt->name ?? '')));
+            $gMap  = $ptKey !== '' ? ($guanoByProcessPeriod[$ptKey] ?? []) : [];
+            $fMap  = $fishYieldRows->where('fish_process_type_id', $pt->id)->pluck('total_frozen', 'period')->toArray();
+            $cMap  = $freshYieldRows->where('fish_process_type_id', $pt->id)->pluck('total_fresh', 'period')->toArray();
 
             $guanoData  = [];
             $frozenData = [];
@@ -685,6 +698,19 @@ class JupiterDashboardController extends Controller
             ],
 
             'cost_lines' => $costLines,
+        ]);
+    }
+
+    /**
+     * GET /api/jupiter-dashboard/filter-options
+     */
+    public function filterOptions()
+    {
+        return response()->json([
+            'charge_categories'     => ChargeCategory::select('id', 'name', 'name_fr', 'name_en', 'name_es', 'is_production', 'description')->get(),
+            'production_categories' => ProductionCategory::select('id', 'name', 'name_fr', 'name_en', 'name_es')->get(),
+            'shipping_categories'   => ShippingCategory::select('id', 'name', 'name_fr', 'name_en', 'name_es', 'description', 'enable_ship_id')->get(),
+            'fish_process_types'    => FishProcessType::all(),
         ]);
     }
 
@@ -834,18 +860,22 @@ class JupiterDashboardController extends Controller
 
     private function getPeriodSelect(string $periodicity, string $column = 'date'): string
     {
+        $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+
         return match ($periodicity) {
-            'monthly' => "DATE_FORMAT($column, '%Y-%m')",
-            'yearly'  => "YEAR($column)",
+            'monthly' => $isSqlite ? "strftime('%Y-%m', $column)" : "DATE_FORMAT($column, '%Y-%m')",
+            'yearly'  => $isSqlite ? "strftime('%Y', $column)" : "YEAR($column)",
             default   => "DATE($column)",
         };
     }
 
     private function getPeriodGroup(string $periodicity, string $column = 'date'): string
     {
+        $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+
         return match ($periodicity) {
-            'monthly' => "DATE_FORMAT($column, '%Y-%m')",
-            'yearly'  => "YEAR($column)",
+            'monthly' => $isSqlite ? "strftime('%Y-%m', $column)" : "DATE_FORMAT($column, '%Y-%m')",
+            'yearly'  => $isSqlite ? "strftime('%Y', $column)" : "YEAR($column)",
             default   => "DATE($column)",
         };
     }

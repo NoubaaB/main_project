@@ -27,9 +27,43 @@
 
       <v-data-table :headers="headers" :items="filteredItems" :loading="loading ? '#F9A825' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
         <template v-slot:loading>
-          <tr v-for="n in 6" :key="'skel-' + n" class="skel-row">
-            <td v-for="c in headers.length" :key="'skel-c-' + c" class="text-center">
-              <div class="skel-bone mx-auto" :style="{ width: c === headers.length ? '60px' : (50 + (c * 13) % 40) + '%', height: '18px', borderRadius: '6px' }"></div>
+          <tr v-for="r in 6" :key="'wtc-skel-' + r" class="app-skeleton-table-row">
+            <td
+              v-for="(col, cIdx) in headers"
+              :key="'wtc-c-' + col.key + '-' + r"
+              :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+              :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+            >
+              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                <v-skeleton-loader
+                  v-for="a in 2"
+                  :key="'wtc-act-' + r + '-' + a"
+                  type="avatar"
+                  width="26"
+                  height="26"
+                  class="app-skel-cell"
+                />
+              </div>
+              <v-skeleton-loader
+                v-else-if="isChipSkeletonCol(col.key)"
+                type="chip"
+                :width="getChipSkeletonWidth(col.key)"
+                height="22"
+                :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+              />
+              <v-skeleton-loader
+                v-else-if="booleanKeys.includes(col.key)"
+                type="avatar"
+                width="20"
+                height="20"
+                class="app-skel-cell mx-auto"
+              />
+              <v-skeleton-loader
+                v-else
+                type="text"
+                :width="getTextSkeletonWidth(r, cIdx)"
+                :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+              />
             </td>
           </tr>
         </template>
@@ -292,6 +326,18 @@ export default {
     emptyForm() {
       return { name_fr: '', name_en: '', name_es: '', description: '', article_type: 'text', fish_type_filter: 'all', allow_weight: false, allow_package_type: false, allow_nbr_box: false, allow_warehouse: false, allow_trucks: false };
     },
+    isChipSkeletonCol(key) {
+      return key === 'article_type' || key === 'fish_type_filter';
+    },
+    getChipSkeletonWidth(key) {
+      if (key === 'article_type') return 88;
+      if (key === 'fish_type_filter') return 78;
+      return 84;
+    },
+    getTextSkeletonWidth(row, colIdx) {
+      const widths = ['60%', '75%', '85%', '55%'];
+      return widths[(row + colIdx) % widths.length];
+    },
     getCellDisplayValue(key, item) {
       if (this.booleanKeys.includes(key)) return item[key] ? this.$t('yes') : this.$t('no');
       if (key === 'article_type') return item.article_type || '';
@@ -398,4 +444,40 @@ export default {
 .param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 26px !important; font-size: 11px; }
 .param-filter-input :deep(.v-field__clearable) { font-size: 14px; }
 .param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
+.param-table :deep(.v-data-table-rows-loading),
+.param-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.param-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell) {
+  overflow: hidden;
+  background: transparent !important;
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+  margin: 0 !important;
+}
+.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__text) {
+  height: 12px !important;
+  border-radius: 6px !important;
+  margin: 0 !important;
+}
 </style>

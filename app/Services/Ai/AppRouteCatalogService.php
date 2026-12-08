@@ -60,6 +60,7 @@ class AppRouteCatalogService
         'static_charge_management' => 'settings.static_charges',
         'client_management' => 'settings.manage',
         'supplier_management' => 'settings.manage',
+        'spare_parts_management' => 'spare_parts.view',
     ];
 
     /**
@@ -74,6 +75,13 @@ class AppRouteCatalogService
         'warehouses' => ['warehouse', 'warehouses', 'entrepot', 'chambre', 'stock', 'sejour', 'storage', 'almacen', 'camara'],
         'inventory' => ['inventory', 'inventories', 'inventaire', 'inventario'],
         'warehouse_transfers' => ['transfer', 'transfers', 'transfert', 'transferts', 'traslado'],
+        'spare_parts' => [
+            'spare part', 'spare parts', 'spare_part', 'spare_parts', 'piece', 'pieces', 'pièce', 'pièces',
+            'rechange', 'magasin', 'magasinier', 'storekeeper', 'bon de sortie', 'stock out', 'stock_out',
+            'stock in', 'stock_in', 'roulement', 'courroie', 'filtre', 'compresseur', 'maintenance',
+            'machine', 'equipement', 'équipement', 'repuesto', 'repuestos', 'recambio', 'recambios',
+            'mro', 'rupture',
+        ],
         'billing_supplier' => ['supplier invoice', 'supplier_invoice', 'facture fournisseur', 'fournisseur', 'payment order', 'ordre de paiement', 'reglement fournisseur', 'settlement', 'factura proveedor'],
         'billing_client' => ['client invoice', 'client_invoice', 'facture client', 'client', 'reglement client', 'order transfer', 'ordre de virement', 'factura cliente'],
         'workforce' => ['workforce', 'worker', 'ouvrier', 'personnel', 'quinzaine', 'fortnight', 'pointage', 'absence', 'caporal', 'corporal', 'equipe', 'team', 'section', 'quincena'],
@@ -278,7 +286,7 @@ class AppRouteCatalogService
 
             // Favor primary list/create/dashboard routes over settings when scores tie
             if ($score > 0) {
-                if (str_contains($nameLower, 'list') || str_contains($nameLower, 'dashboard') || $nameLower === 'warehouses') {
+                if (str_contains($nameLower, 'list') || str_contains($nameLower, 'dashboard') || in_array($nameLower, ['warehouses', 'spare_parts_management'], true)) {
                     $score += 2;
                 }
                 if (str_contains($needle, 'add') || str_contains($needle, 'create') || str_contains($needle, 'ajouter') || str_contains($needle, 'nouveau') || str_contains($needle, 'crear')) {
@@ -762,6 +770,7 @@ class AppRouteCatalogService
             str_starts_with($path, '/warehouse-transfers') => 'warehouse_transfers',
             str_starts_with($path, '/warehouses'), str_starts_with($path, '/storage-invoices') => 'warehouses',
             str_starts_with($path, '/inventory') => 'inventory',
+            str_starts_with($path, '/spare-parts') => 'spare_parts',
             str_starts_with($path, '/supplier_invoice') => 'billing_supplier',
             str_starts_with($path, '/client_invoice'), str_starts_with($path, '/order-transfers') => 'billing_client',
             str_starts_with($path, '/workforce') => 'workforce',
@@ -779,6 +788,7 @@ class AppRouteCatalogService
             'warehouses' => '#a21ee5',
             'inventory' => '#6D4C41',
             'warehouse_transfers' => '#F9A825',
+            'spare_parts' => '#2563EB',
             'billing_supplier' => '#E65100',
             'billing_client' => '#00838F',
             'workforce' => '#1565C0',
