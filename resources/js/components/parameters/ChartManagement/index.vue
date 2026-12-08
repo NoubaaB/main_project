@@ -453,8 +453,10 @@
 
           <template #item.title="{ item }">
             <div class="d-flex align-center ga-2 py-1">
-              <v-avatar size="28" :color="getTypeBg(item.chart_type)">
-                <v-icon size="16" :color="getTypeColor(item.chart_type)">{{ getTypeIcon(item.chart_type) }}</v-icon>
+              <v-avatar size="28" :color="getTypeBg(item.display_type === 'statistic' ? 'statistic' : item.chart_type)">
+                <v-icon size="16" :color="getTypeColor(item.display_type === 'statistic' ? 'statistic' : item.chart_type)">
+                  {{ getTypeIcon(item.display_type === 'statistic' ? 'statistic' : item.chart_type) }}
+                </v-icon>
               </v-avatar>
               <div>
                 <div class="font-weight-bold text-subtitle-2">{{ item.title }}</div>
@@ -618,7 +620,13 @@
     </div>
 
     <!-- QUICK PREVIEW MODAL -->
-    <v-dialog v-model="previewModal.show" max-width="840" scrollable>
+    <v-dialog
+      v-model="previewModal.show"
+      max-width="840"
+      scrollable
+      transition="fade-transition"
+      @after-enter="onPreviewDialogEntered"
+    >
       <v-card class="param-dialog-card">
         <div class="param-dialog-header">
           <div class="d-flex align-center ga-3">
@@ -637,7 +645,7 @@
         </div>
 
         <v-card-text class="param-dialog-body pa-4">
-          <div v-if="previewModal.loading" class="pa-4">
+          <div v-if="previewModal.loading || !previewDialogReady" class="pa-4">
             <div class="skel-bone rounded-xl" style="width: 100%; height: 380px;"></div>
           </div>
           <template v-else>
@@ -779,8 +787,18 @@
 
 <script>
 import mitt from '@/plugins/mitt';
+import { useAuth } from '@/stores/Auth';
 import { useCustomChart } from '@/stores/CustomChart';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import {
+  getChartTypeIcon,
+  getChartTypeColor,
+  getChartTypeBg,
+  getChartTypeName,
+  getDateRangeLabel as formatDateRangeLabel,
+  getChartDesignBadges as buildChartDesignBadges,
+  computeChartStatSummary,
+} from '@/utils/chartMetadata';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import ChartForm from './ChartForm.vue';
 import ChartPreview from './ChartPreview.vue';
@@ -818,6 +836,8 @@ export default {
       },
       snackbarProgress: 100,
       snackbarTimer: null,
+      previewDialogReady: false,
+      previewDialogTimer: null,
       previewModal: {
         show: false,
         loading: false,
@@ -859,7 +879,7 @@ export default {
         counts[c.chart_type] = (counts[c.chart_type] || 0) + 1;
       });
       const topType = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-      return topType ? `${topType[0].toUpperCase()} (${topType[1]})` : 'Visualisations';
+      return topType ? `${topType[0].toUpperCase()} (${topType[1]})` : (this.$t('charts') || 'Charts');
     },
 
     navPillItems() {
@@ -904,14 +924,11 @@ export default {
     },
 
     previewStatValue() {
-      const first = this.previewModal.series?.[0];
-      if (!first?.data?.length) return '0.00';
-      const unit = first.measure_unit || '';
-      const total = first.data.reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
-      const suffix = unit ? ` ${unit}` : '';
-      const formatted = total.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u202F/g, ' ').replace(',', '.');
-      if (unit === '%') return formatted + '%';
-      return formatted + suffix;
+      if (!this.previewModal.chart) return '0.00';
+      return computeChartStatSummary(this.previewModal.chart, {
+        categories: this.previewModal.categories,
+        series: this.previewModal.series,
+      }).formatted;
     },
 
     filteredCharts() {
@@ -1105,30 +1122,103 @@ export default {
       ];
     },
   },
-  mounted() {
-    this._isActive = true;
-    this.fetchCharts();
-    mitt.on('model-changed', this._onMC);
+  watch: {
+    '$route.query.edit'(val) {
+      if (val && this._isActive) {
+        this.handleRouteEdit(val);
+      }
+    },
+    'previewModal.show'(open) {
+      window.clearTimeout(this.previewDialogTimer);
+      this.previewDialogTimer = null;
+      this.previewDialogReady = false;
+      if (open) {
+        this.previewDialogTimer = window.setTimeout(() => {
+          this.previewDialogReady = true;
+          this.previewDialogTimer = null;
+        }, 320);
+      }
+    },
   },
-  activated() {
+  async mounted() {
+    this._isActive = true;
+    mitt.on('model-changed', this._onMC);
+    await this.fetchCharts();
+    await this.handleRouteEdit();
+  },
+  async activated() {
     this._isActive = true;
     if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
-      this.fetchCharts(true);
+      await this.fetchCharts(this._hasLoaded && hasMissedWsSince(this._lastWsSeq));
     }
+    await this.handleRouteEdit();
   },
   deactivated() {
     this._isActive = false;
   },
   beforeUnmount() {
-    clearInterval(this.snackbarTimer);
+    window.clearInterval(this.snackbarTimer);
+    window.clearTimeout(this.previewDialogTimer);
+    this.previewDialogTimer = null;
     mitt.off('model-changed', this._onMC);
   },
   methods: {
     async fetchCharts(force = false) {
       if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
-      await this.store.fetch();
-      this._hasLoaded = true;
-      this._lastWsSeq = getWsReconnectSeq();
+      if (this._fetchPromise) {
+        if (force) this._pendingForceFetch = true;
+        return this._fetchPromise;
+      }
+      this._fetchPromise = (async () => {
+        try {
+          do {
+            this._pendingForceFetch = false;
+            await this.store.fetch();
+            this._hasLoaded = true;
+            this._lastWsSeq = getWsReconnectSeq();
+          } while (this._pendingForceFetch);
+        } finally {
+          this._fetchPromise = null;
+        }
+      })();
+      return this._fetchPromise;
+    },
+
+    async handleRouteEdit(rawEditId = this.$route?.query?.edit) {
+      if (rawEditId === undefined || rawEditId === null || rawEditId === '') return;
+      const editId = Number(rawEditId);
+      if (!Number.isFinite(editId) || editId <= 0) {
+        await this.clearRouteEditQuery();
+        return;
+      }
+      if (this._pendingRouteEditId === editId) return;
+      this._pendingRouteEditId = editId;
+
+      try {
+        if (!this._hasLoaded) {
+          await this.fetchCharts();
+        }
+        let found = this.charts.find(c => Number(c.id) === editId);
+        if (!found) {
+          await this.fetchCharts(true);
+          found = this.charts.find(c => Number(c.id) === editId);
+        }
+        if (found && this._isActive) {
+          this.editItem(found);
+        }
+      } finally {
+        await this.clearRouteEditQuery();
+        this._pendingRouteEditId = null;
+      }
+    },
+
+    async clearRouteEditQuery() {
+      if (this.$route?.name !== 'chart_management' || this.$route?.query?.edit === undefined) {
+        return;
+      }
+      const nextQuery = { ...this.$route.query };
+      delete nextQuery.edit;
+      await this.$router.replace({ name: 'chart_management', query: nextQuery }).catch(() => {});
     },
 
     onSnackbarVisibility(val) {
@@ -1165,10 +1255,21 @@ export default {
 
     _onMC(d) {
       if (!d) return;
-      const { model, action, recordData, userName, isBulk, isLocal, isOwnAction } = extractWsPayload(d);
+      const { model, action, recordData, isBulk, isLocal } = extractWsPayload(d);
       if (model !== 'CustomChart') return;
-      if (isBulk || (action !== 'deleted' && !recordData)) {
+      const auth = useAuth();
+      const userName = d.user_name || '';
+      const isOwnAction = isLocal || Boolean(d.actor_id && auth.user && Number(d.actor_id) === Number(auth.user.id));
+
+      if (isBulk || recordData?.reordered || (action !== 'deleted' && !recordData)) {
         this.fetchCharts(true);
+        if (!isLocal && !isOwnAction && this._isActive && recordData?.reordered) {
+          this.showSummarySnackbar({
+            text: this.$t('order_saved_success') || this.$t('chart_updated_success') || 'Ordre mis à jour',
+            color: 'info',
+            actor: userName,
+          });
+        }
         return;
       }
       this._lastWsSeq = getWsReconnectSeq();
@@ -1182,7 +1283,7 @@ export default {
           text: actionMsgMap[action] || (this.$t('chart_updated_success') || 'Données synchronisées'),
           color: action === 'deleted' ? 'error' : 'info',
           chart: recordData,
-          actor: userName || '',
+          actor: userName,
         });
       }
     },
@@ -1351,7 +1452,16 @@ export default {
       this.deletingItem = null;
     },
 
+    onPreviewDialogEntered() {
+      window.clearTimeout(this.previewDialogTimer);
+      this.previewDialogTimer = null;
+      if (this.previewModal.show) {
+        this.previewDialogReady = true;
+      }
+    },
+
     async openQuickPreview(chart) {
+      this.previewDialogReady = false;
       this.previewModal.chart = chart;
       this.previewModal.show = true;
       this.previewModal.loading = true;
@@ -1392,35 +1502,10 @@ export default {
     },
 
     getChartDesignBadges(chart) {
-      const opts = chart?.chart_options && typeof chart.chart_options === 'object' && !Array.isArray(chart.chart_options)
-        ? chart.chart_options
-        : {};
-      const badges = [];
-
-      if (chart?.chart_type === 'bar' && opts.bar_horizontal) {
-        badges.push({ icon: 'mdi-align-horizontal-left', label: this.$t('chart_badge_horizontal') || 'Horizontal', color: '#0d9488' });
-      }
-      if (opts.stacked) {
-        badges.push({ icon: 'mdi-layers-outline', label: this.$t('chart_badge_stacked') || 'Empilé', color: '#0284c7' });
-      }
-      if (['pie', 'donut'].includes(chart?.chart_type) && opts.pie_start_angle === -90 && opts.pie_end_angle === 90) {
-        badges.push({ icon: 'mdi-chart-arc', label: this.$t('chart_badge_half_donut') || 'Demi-donut', color: '#7c3aed' });
-      }
-      if (Array.isArray(opts.annotations_yaxis) && opts.annotations_yaxis.length > 0) {
-        const count = opts.annotations_yaxis.length;
-        badges.push({
-          icon: 'mdi-target',
-          label: count === 1 ? (this.$t('chart_badge_target') || 'Objectif') : (this.$t('chart_badge_targets', { count }) || `${count} Seuil(s)`),
-          color: '#e11d48',
-        });
-      }
-      if (opts.theme_palette && opts.theme_palette !== 'custom') {
-        badges.push({ icon: 'mdi-palette-outline', label: this.$t('chart_badge_palette') || opts.theme_palette, color: '#4f46e5' });
-      }
-      if (opts.drop_shadow_enabled || (chart?.series || []).some(s => s?.series_options?.drop_shadow_enabled)) {
-        badges.push({ icon: 'mdi-box-shadow', label: this.$t('chart_badge_shadow') || 'Ombre', color: '#d97706' });
-      }
-      return badges.slice(0, 3);
+      return buildChartDesignBadges(
+        chart,
+        (key, params) => (params !== undefined ? this.$t(key, params) : this.$t(key))
+      ).slice(0, 3);
     },
 
     resetFilters() {
@@ -1429,66 +1514,23 @@ export default {
     },
 
     getTypeIcon(type) {
-      const map = {
-        bar: 'mdi-chart-bar',
-        line: 'mdi-chart-line',
-        area: 'mdi-chart-areaspline',
-        donut: 'mdi-chart-donut',
-        pie: 'mdi-chart-pie',
-        mixed: 'mdi-chart-multiline',
-        radar: 'mdi-spider-web',
-        scatter: 'mdi-chart-scatter-plot',
-        polarArea: 'mdi-chart-arc',
-        statistic: 'mdi-numeric-1-box-outline',
-      };
-      return map[type] || 'mdi-chart-box-outline';
+      return getChartTypeIcon(type);
     },
 
     getTypeName(type) {
-      const map = {
-        bar: this.$t('visual_type_bar') || 'Barres',
-        line: this.$t('visual_type_line') || 'Courbe',
-        area: this.$t('visual_type_area') || 'Aires',
-        donut: this.$t('visual_type_donut') || 'Donut',
-        pie: this.$t('visual_type_pie') || 'Camembert',
-        mixed: this.$t('visual_type_mixed') || 'Mixte',
-        radar: this.$t('visual_type_radar') || 'Radar',
-        scatter: this.$t('visual_type_scatter') || 'Nuage de points',
-        polarArea: this.$t('visual_type_polar_area') || 'Zone polaire',
-        statistic: this.$t('visual_type_stat') || 'KPI',
-      };
-      return map[type] || type;
+      return getChartTypeName(type, (key, params) => (params !== undefined ? this.$t(key, params) : this.$t(key)));
     },
 
     getTypeColor(type) {
-      const map = {
-        bar: '#0d9488',
-        line: '#0284c7',
-        area: '#059669',
-        donut: '#7c3aed',
-        pie: '#e11d48',
-        mixed: '#d97706',
-        radar: '#4f46e5',
-        scatter: '#0891b2',
-        polarArea: '#db2777',
-        statistic: '#0d9488',
-      };
-      return map[type] || '#0d9488';
+      return getChartTypeColor(type);
     },
 
     getTypeBg(type) {
-      const color = this.getTypeColor(type);
-      return `${color}18`;
+      return getChartTypeBg(type);
     },
 
     getDateRangeLabel(rangeType) {
-      const map = {
-        dynamic: this.$t('dynamic_range') || 'Dynamique',
-        fixed_month: this.$t('fixed_month') || 'Mois Spécifique',
-        fixed_year: this.$t('fixed_year') || 'Année Fiscale',
-        all: this.$t('all_dates') || 'Tout l\'historique',
-      };
-      return map[rangeType] || rangeType;
+      return formatDateRangeLabel(rangeType, (key, params) => (params !== undefined ? this.$t(key, params) : this.$t(key)));
     },
   },
 };

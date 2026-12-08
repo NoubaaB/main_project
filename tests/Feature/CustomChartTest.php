@@ -840,3 +840,262 @@ test('supports scatter and polarArea types and rejects invalid types or non-arra
         ],
     ])->assertUnprocessable()->assertJsonValidationErrors(['chart_options', 'series.0.series_options']);
 });
+
+test('assigns sequential display_order on store, filters only_active=1, and validates & broadcasts reorder', function () {
+    $baseSeries = [
+        [
+            'name' => 'Weight',
+            'data_source' => 'charges',
+            'aggregate_field' => 'total_weight',
+            'aggregate_function' => 'sum',
+            'group_by' => 'month',
+        ],
+    ];
+
+    $c1 = $this->postJson('/api/custom-charts', [
+        'title' => 'Chart One',
+        'chart_type' => 'bar',
+        'display_type' => 'chart',
+        'date_range_type' => 'all',
+        'series' => $baseSeries,
+    ])->assertCreated()
+        ->assertJsonPath('custom_chart.display_order', 0)
+        ->json('custom_chart');
+
+    $c2 = $this->postJson('/api/custom-charts', [
+        'title' => 'Chart Two',
+        'chart_type' => 'line',
+        'display_type' => 'statistic',
+        'date_range_type' => 'all',
+        'display_order' => null,
+        'series' => $baseSeries,
+    ])->assertCreated()
+        ->assertJsonPath('custom_chart.display_order', 1)
+        ->json('custom_chart');
+
+    $c3 = $this->postJson('/api/custom-charts', [
+        'title' => 'Chart Three',
+        'chart_type' => 'area',
+        'display_type' => 'chart',
+        'date_range_type' => 'all',
+        'series' => $baseSeries,
+    ])->assertCreated()
+        ->assertJsonPath('custom_chart.display_order', 2)
+        ->json('custom_chart');
+
+    // Toggle Chart Two inactive and verify only_active=1 filtering
+    $this->postJson("/api/custom-charts/{$c2['id']}/toggle-active")
+        ->assertOk()
+        ->assertJsonPath('custom_chart.is_active', false);
+
+    $this->getJson('/api/custom-charts')
+        ->assertOk()
+        ->assertJsonCount(3, 'custom_charts');
+
+    $activeRes = $this->getJson('/api/custom-charts?only_active=1')
+        ->assertOk()
+        ->assertJsonCount(2, 'custom_charts');
+    expect(collect($activeRes->json('custom_charts'))->pluck('id')->all())
+        ->toBe([$c1['id'], $c3['id']]);
+
+    // Reject unknown chart ID on reorder
+    $this->postJson('/api/custom-charts/reorder', [
+        'items' => [
+            ['id' => 999999, 'display_order' => 0],
+        ],
+    ])->assertUnprocessable()->assertJsonValidationErrors(['items.0.id']);
+
+    // Reorder and verify DB + response + ModelChanged broadcast
+    Event::fake([ModelChanged::class]);
+
+    $reorderPayload = [
+        'items' => [
+            ['id' => $c3['id'], 'display_order' => 0],
+            ['id' => $c1['id'], 'display_order' => 1],
+            ['id' => $c2['id'], 'display_order' => 2],
+        ],
+    ];
+
+    $reorderRes = $this->postJson('/api/custom-charts/reorder', $reorderPayload)
+        ->assertOk()
+        ->assertJsonPath('message', 'Reordered')
+        ->assertJsonCount(3, 'custom_charts');
+
+    expect(collect($reorderRes->json('custom_charts'))->pluck('id')->all())
+        ->toBe([$c3['id'], $c1['id'], $c2['id']]);
+
+    $this->assertDatabaseHas('custom_charts', ['id' => $c3['id'], 'display_order' => 0]);
+    $this->assertDatabaseHas('custom_charts', ['id' => $c1['id'], 'display_order' => 1]);
+    $this->assertDatabaseHas('custom_charts', ['id' => $c2['id'], 'display_order' => 2]);
+
+    Event::assertDispatched(ModelChanged::class, function ($event) use ($reorderPayload) {
+        return $event->model === 'CustomChart'
+            && $event->action === 'updated'
+            && $event->recordId === 0
+            && ($event->recordData['is_bulk_summary'] ?? null) === false
+            && ($event->recordData['reordered'] ?? null) === true
+            && ($event->recordData['items'] ?? null) === $reorderPayload['items'];
+    });
+});
+
+test('includes meta and stat_summary in chart data and respects sort_order for formula series in preview and data', function () {
+    // Jan: Charge 1000, Production 750 => Yield 75%
+    // Feb: Charge 1000, Production 850 => Yield 85%
+    $chargeJan = Charge::create([
+        'date' => '2026-01-10',
+        'charge_category_id' => $this->chargeCategory->id,
+        'supplier_id' => $this->supplier->id,
+        'total_weight' => 1000,
+    ]);
+    DetailCharge::create([
+        'charge_id' => $chargeJan->id,
+        'detail_charge_category_id' => $this->detailChargeCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 1000,
+        'unit_price' => 5,
+        'total_price' => 5000,
+    ]);
+
+    $chargeFeb = Charge::create([
+        'date' => '2026-02-10',
+        'charge_category_id' => $this->chargeCategory->id,
+        'supplier_id' => $this->supplier->id,
+        'total_weight' => 1000,
+    ]);
+    DetailCharge::create([
+        'charge_id' => $chargeFeb->id,
+        'detail_charge_category_id' => $this->detailChargeCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 1000,
+        'unit_price' => 5,
+        'total_price' => 5000,
+    ]);
+
+    $prodJan = Production::create([
+        'date' => '2026-01-12',
+        'production_category_id' => $this->productionCategory->id,
+        'total_weight' => 750,
+    ]);
+    DetailProduction::create([
+        'production_id' => $prodJan->id,
+        'detail_production_category_id' => $this->detailProductionCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 750,
+        'unit_price' => 10,
+        'total_price' => 7500,
+    ]);
+
+    $prodFeb = Production::create([
+        'date' => '2026-02-12',
+        'production_category_id' => $this->productionCategory->id,
+        'total_weight' => 850,
+    ]);
+    DetailProduction::create([
+        'production_id' => $prodFeb->id,
+        'detail_production_category_id' => $this->detailProductionCategory->id,
+        'stockable_type' => 'FishType',
+        'stockable_id' => $this->fishMain->id,
+        'weight' => 850,
+        'unit_price' => 10,
+        'total_price' => 8500,
+    ]);
+
+    // Intentionally send series out of sort_order sequence:
+    // sort_order 1 = productions (750, 850), sort_order 0 = charges (1000, 1000), sort_order 2 = formula S1 / S0 * 100
+    $payload = [
+        'title' => 'Out-of-order Formula KPI',
+        'chart_type' => 'line',
+        'display_type' => 'statistic',
+        'date_range_type' => 'fixed_year',
+        'fixed_year' => 2026,
+        'grid_cols' => 4,
+        'is_active' => true,
+        'series' => [
+            [
+                'name' => 'Prod Second',
+                'series_type' => 'line',
+                'measure_unit' => 'Kg',
+                'is_visible' => true,
+                'data_source' => 'productions',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+                'filters' => ['category_id' => $this->productionCategory->id],
+                'sort_order' => 1,
+            ],
+            [
+                'name' => 'Charges First',
+                'series_type' => 'line',
+                'measure_unit' => 'Kg',
+                'is_visible' => true,
+                'data_source' => 'charges',
+                'aggregate_field' => 'total_weight',
+                'aggregate_function' => 'sum',
+                'group_by' => 'month',
+                'filters' => ['category_id' => $this->chargeCategory->id],
+                'sort_order' => 0,
+            ],
+            [
+                'name' => 'Yield Formula',
+                'series_type' => 'line',
+                'measure_unit' => '%',
+                'is_visible' => true,
+                'data_source' => 'productions',
+                'aggregate_field' => 'count',
+                'aggregate_function' => 'avg',
+                'group_by' => 'month',
+                'is_formula' => true,
+                'formula_expression' => 'S1 / S0 * 100',
+                'sort_order' => 2,
+            ],
+        ],
+    ];
+
+    // Preview must respect sort_order in both formula evaluation and output ordering, and include meta
+    $this->postJson('/api/custom-charts/preview', $payload)
+        ->assertOk()
+        ->assertJsonPath('categories', ['2026-01', '2026-02'])
+        ->assertJsonPath('meta.chart_type', 'line')
+        ->assertJsonPath('meta.display_type', 'statistic')
+        ->assertJsonPath('meta.grid_cols', 4)
+        ->assertJsonPath('meta.is_active', true)
+        ->assertJsonPath('series.0.name', 'Charges First')
+        ->assertJsonPath('series.1.name', 'Prod Second')
+        ->assertJsonPath('series.2.name', 'Yield Formula')
+        ->assertJsonPath('series.2.data', [75, 85]);
+
+    // Persisted KPI with hidden inputs and visible formula series
+    $kpiPayload = [
+        ...$payload,
+        'series' => [
+            [...$payload['series'][0], 'is_visible' => false],
+            [...$payload['series'][1], 'is_visible' => false],
+            [...$payload['series'][2], 'is_visible' => true],
+        ],
+    ];
+
+    $chartId = $this->postJson('/api/custom-charts', $kpiPayload)
+        ->assertCreated()
+        ->json('custom_chart.id');
+
+    $this->getJson("/api/custom-charts/{$chartId}/data")
+        ->assertOk()
+        ->assertJsonPath('categories', ['2026-01', '2026-02'])
+        ->assertJsonPath('series.0.name', 'Yield Formula')
+        ->assertJsonPath('series.0.data', [75, 85])
+        ->assertJsonPath('meta.chart_type', 'line')
+        ->assertJsonPath('meta.display_type', 'statistic')
+        ->assertJsonPath('meta.grid_cols', 4)
+        ->assertJsonPath('meta.is_active', true)
+        ->assertJsonPath('meta.stat_summary.aggregation_mode', 'avg')
+        ->assertJsonPath('meta.stat_summary.raw_value', 80)
+        ->assertJsonPath('meta.stat_summary.unit', '%')
+        ->assertJsonPath('meta.stat_summary.period_count', 2)
+        ->assertJsonPath('meta.stat_summary.latest_value', 85)
+        ->assertJsonPath('meta.stat_summary.latest_period', '2026-02')
+        ->assertJsonPath('meta.stat_summary.previous_value', 75)
+        ->assertJsonPath('meta.stat_summary.delta_pct', 13.33);
+});

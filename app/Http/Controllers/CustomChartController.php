@@ -15,7 +15,7 @@ class CustomChartController extends Controller
 
     public function index(Request $request)
     {
-        $query = CustomChart::with('series')->orderBy('display_order');
+        $query = CustomChart::with('series')->orderBy('display_order')->orderBy('id');
         if ($request->has('only_active') && filter_var($request->input('only_active'), FILTER_VALIDATE_BOOLEAN)) {
             $query->where('is_active', true);
         }
@@ -30,6 +30,16 @@ class CustomChartController extends Controller
             $seriesData = $data['series'];
             unset($data['series']);
             $data['created_by'] = Auth::id();
+
+            if (!array_key_exists('display_order', $data) || $data['display_order'] === null) {
+                $data['display_order'] = (CustomChart::max('display_order') ?? -1) + 1;
+            }
+            if (array_key_exists('grid_cols', $data) && $data['grid_cols'] === null) {
+                unset($data['grid_cols']);
+            }
+            if (array_key_exists('is_active', $data) && $data['is_active'] === null) {
+                unset($data['is_active']);
+            }
 
             $chart = CustomChart::create($data);
             $this->syncChartSeries($chart, $seriesData);
@@ -174,11 +184,28 @@ class CustomChartController extends Controller
 
     public function reorder(Request $request)
     {
-        $items = $request->validate(['items' => 'required|array', 'items.*.id' => 'required|integer', 'items.*.display_order' => 'required|integer']);
-        foreach ($items['items'] as $item) {
-            CustomChart::where('id', $item['id'])->update(['display_order' => $item['display_order']]);
-        }
-        return response()->json(['message' => 'Reordered']);
+        $items = $request->validate([
+            'items'                 => 'required|array|min:1',
+            'items.*.id'            => 'required|integer|exists:custom_charts,id',
+            'items.*.display_order' => 'required|integer',
+        ]);
+
+        DB::transaction(function () use ($items) {
+            foreach ($items['items'] as $item) {
+                CustomChart::where('id', $item['id'])->update(['display_order' => $item['display_order']]);
+            }
+        });
+
+        $this->broadcastChange('CustomChart', 'updated', 0, [
+            'is_bulk_summary' => false,
+            'reordered'       => true,
+            'items'           => $items['items'],
+        ]);
+
+        return response()->json([
+            'message'       => 'Reordered',
+            'custom_charts' => CustomChart::with('series')->orderBy('display_order')->orderBy('id')->get(),
+        ]);
     }
 
     public function duplicate(CustomChart $customChart)
@@ -187,7 +214,7 @@ class CustomChartController extends Controller
             $customChart->load('series');
             $newChart = $customChart->replicate(['id', 'created_at', 'updated_at']);
             $newChart->title = $customChart->title . ' (Copy)';
-            $newChart->display_order = (CustomChart::max('display_order') ?? 0) + 1;
+            $newChart->display_order = (CustomChart::max('display_order') ?? -1) + 1;
             $newChart->created_by = Auth::id();
             $newChart->save();
 
@@ -247,9 +274,10 @@ class CustomChartController extends Controller
 
         $seriesResults = [];
         $categories = [];
+        $orderedSeries = $customChart->series->sortBy('sort_order')->values();
 
-        // First pass: compute non-formula series
-        foreach ($customChart->series as $s) {
+        // First pass: compute non-formula series in sort_order sequence
+        foreach ($orderedSeries as $s) {
             if ($s->is_formula) {
                 $seriesResults[$s->id] = null; // placeholder
                 continue;
@@ -279,24 +307,26 @@ class CustomChartController extends Controller
         }
         unset($r);
 
-        // Second pass: compute formula series
-        foreach ($customChart->series as $s) {
+        // Second pass: compute formula series in sort_order sequence
+        foreach ($orderedSeries as $s) {
             if (!$s->is_formula) continue;
             $seriesResults[$s->id] = $this->evaluateFormula($s, $seriesResults, $categories, $customChart);
         }
 
         // Build final output — only include visible series
         $output = [];
-        foreach ($customChart->series->sortBy('sort_order') as $s) {
+        foreach ($orderedSeries as $s) {
             if ($s->is_visible === false) continue;
             $r = $seriesResults[$s->id] ?? ['data' => [], 'categories' => $categories];
             $output[] = [
-                'name'           => $s->name,
-                'type'           => $s->series_type ?: 'column',
-                'color'          => $s->color,
-                'measure_unit'   => $s->measure_unit ?: 'Kg',
-                'series_options' => $s->series_options ?: [],
-                'data'           => $r['data'],
+                'name'               => $s->name,
+                'type'               => $s->series_type ?: 'column',
+                'color'              => $s->color,
+                'measure_unit'       => $s->measure_unit ?: 'Kg',
+                'aggregate_function' => $s->aggregate_function ?: 'sum',
+                'is_formula'         => (bool) $s->is_formula,
+                'series_options'     => $s->series_options ?: [],
+                'data'               => $r['data'],
             ];
         }
 
@@ -304,6 +334,95 @@ class CustomChartController extends Controller
             'categories'    => $categories,
             'chart_options' => $customChart->chart_options ?: [],
             'series'        => $output,
+            'meta'          => [
+                'chart_type'   => $customChart->chart_type,
+                'display_type' => $customChart->display_type,
+                'grid_cols'    => (int) ($customChart->grid_cols ?? 6),
+                'is_active'    => $customChart->is_active === null ? true : (bool) $customChart->is_active,
+                'stat_summary' => $this->computeStatSummary($orderedSeries, $output, $categories),
+            ],
+        ];
+    }
+
+    /**
+     * Compute a safe KPI summary for the primary visible series.
+     */
+    private function computeStatSummary(\Illuminate\Support\Collection $orderedSeries, array $output, array $categories): ?array
+    {
+        if (empty($output)) {
+            return null;
+        }
+
+        $primaryOut = $output[0];
+        $primaryModel = $orderedSeries->first(fn ($s) => $s->is_visible !== false);
+        $unit = (string) ($primaryOut['measure_unit'] ?? $primaryModel?->measure_unit ?? '');
+        $aggFn = strtolower((string) ($primaryOut['aggregate_function'] ?? $primaryModel?->aggregate_function ?? 'sum'));
+        $isFormula = (bool) ($primaryOut['is_formula'] ?? $primaryModel?->is_formula ?? false);
+
+        if ($aggFn === 'min') {
+            $mode = 'min';
+        } elseif ($aggFn === 'max') {
+            $mode = 'max';
+        } elseif ($isFormula || $aggFn === 'avg' || $unit === '%' || $unit === 'DH/KG') {
+            $mode = 'avg';
+        } else {
+            $mode = 'sum';
+        }
+
+        $rawSeriesData = is_array($primaryOut['data'] ?? null) ? $primaryOut['data'] : [];
+        $validPoints = [];
+        foreach ($rawSeriesData as $idx => $val) {
+            if ($val === null || $val === '' || !is_numeric($val)) {
+                continue;
+            }
+            $num = (float) $val;
+            if (!is_finite($num)) {
+                continue;
+            }
+            $validPoints[] = [
+                'value'  => $num,
+                'period' => $categories[$idx] ?? null,
+            ];
+        }
+
+        $count = count($validPoints);
+        if ($count === 0) {
+            return [
+                'raw_value'        => 0.0,
+                'unit'             => $unit,
+                'aggregation_mode' => $mode,
+                'period_count'     => 0,
+                'latest_value'     => null,
+                'latest_period'    => null,
+                'previous_value'   => null,
+                'delta_pct'        => null,
+            ];
+        }
+
+        $values = array_column($validPoints, 'value');
+        $rawValue = match ($mode) {
+            'min'   => min($values),
+            'max'   => max($values),
+            'avg'   => array_sum($values) / $count,
+            default => array_sum($values),
+        };
+
+        $latest = $validPoints[$count - 1];
+        $previous = $count > 1 ? $validPoints[$count - 2] : null;
+        $deltaPct = null;
+        if ($previous !== null && abs($previous['value']) > 0) {
+            $deltaPct = round((($latest['value'] - $previous['value']) / abs($previous['value'])) * 100, 2);
+        }
+
+        return [
+            'raw_value'        => round((float) $rawValue, 2),
+            'unit'             => $unit,
+            'aggregation_mode' => $mode,
+            'period_count'     => $count,
+            'latest_value'     => round((float) $latest['value'], 2),
+            'latest_period'    => $latest['period'],
+            'previous_value'   => $previous !== null ? round((float) $previous['value'], 2) : null,
+            'delta_pct'        => $deltaPct,
         ];
     }
 
@@ -667,7 +786,8 @@ class CustomChartController extends Controller
             usort($aliases, fn($a, $b) => strlen($b) - strlen($a));
             foreach ($aliases as $alias) {
                 $val = $seriesById[$alias]['data'][$ci] ?? 0;
-                $localExpr = preg_replace('/\b' . preg_quote($alias, '/') . '\b/', (string)$val, $localExpr);
+                $safeVal = is_numeric($val) && (float) $val < 0 ? "({$val})" : (string) $val;
+                $localExpr = preg_replace('/\b' . preg_quote($alias, '/') . '\b/', $safeVal, $localExpr);
             }
 
             try {

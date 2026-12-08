@@ -1083,6 +1083,21 @@ export default {
           ? {
               text: labelText,
               borderColor,
+              borderRadius: 4,
+              ...(this.isHorizontalBar
+                ? {
+                    position: 'top',
+                    textAnchor: 'middle',
+                    orientation: 'horizontal',
+                    offsetX: 0,
+                    offsetY: 12,
+                  }
+                : {
+                    position: 'right',
+                    textAnchor: 'end',
+                    offsetX: -6,
+                    offsetY: 0,
+                  }),
               style: {
                 color: labelTextColor,
                 background: labelBgColor,
