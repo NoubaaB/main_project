@@ -188,29 +188,55 @@
     <v-data-table
       :headers="userHeaders"
       :items="filteredUsers"
-      :loading="loadingUsers"
+      :loading="loadingUsers ? '#AD1457' : false"
       density="comfortable"
-      class="rounded-lg border"
+      class="rounded-xl border urm-table param-table"
       hover
     >
       <template v-slot:loading>
-        <tr v-for="n in 6" :key="'skel-usr-' + n" class="skel-row">
-          <td v-for="(col, cIdx) in userHeaders" :key="'skel-u-col-' + cIdx" class="py-3">
-            <div v-if="cIdx === 0" class="d-flex align-center ga-2">
-              <div class="skel-bone skel-circle" style="width: 32px; height: 32px; min-width: 32px;"></div>
-              <div class="skel-bone" style="width: 120px; height: 16px; border-radius: 6px;"></div>
-            </div>
-            <div v-else-if="col.key === 'role'" class="d-flex align-center">
-              <div class="skel-bone" style="width: 90px; height: 24px; border-radius: 999px;"></div>
-            </div>
-            <div v-else-if="col.key === 'ai_model_access'" class="d-flex align-center justify-center">
-              <div class="skel-bone" style="width: 110px; height: 24px; border-radius: 999px;"></div>
+        <tr v-for="r in 6" :key="'urm-usr-skel-' + r" class="app-skeleton-table-row">
+          <td
+            v-for="(col, cIdx) in userHeaders"
+            :key="'urm-usr-c-' + col.key + '-' + r"
+            :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+            :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+          >
+            <div v-if="col.key === 'name'" class="d-flex align-center ga-2 py-1">
+              <v-skeleton-loader
+                type="avatar"
+                width="32"
+                height="32"
+                class="app-skel-cell flex-shrink-0"
+              />
+              <v-skeleton-loader
+                type="text"
+                :width="getNameSkeletonWidth(r)"
+                class="app-skel-cell"
+              />
             </div>
             <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-              <div class="skel-bone" style="width: 28px; height: 28px; border-radius: 6px;"></div>
-              <div class="skel-bone" style="width: 28px; height: 28px; border-radius: 6px;"></div>
+              <v-skeleton-loader
+                v-for="a in (auth.isSuperAdmin ? 4 : 2)"
+                :key="'urm-usr-act-' + r + '-' + a"
+                type="avatar"
+                width="26"
+                height="26"
+                class="app-skel-cell"
+              />
             </div>
-            <div v-else class="skel-bone" :style="{ width: (50 + (cIdx * 17) % 35) + '%', height: '16px', borderRadius: '6px' }"></div>
+            <v-skeleton-loader
+              v-else-if="isUserChipCol(col.key)"
+              type="chip"
+              :width="getUserChipWidth(col.key)"
+              height="22"
+              :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+            />
+            <v-skeleton-loader
+              v-else
+              type="text"
+              :width="getTextSkeletonWidth(r, cIdx)"
+              :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+            />
           </td>
         </tr>
       </template>
@@ -344,26 +370,55 @@
     <v-data-table
       :headers="roleHeaders"
       :items="filteredRoles"
-      :loading="loadingRoles"
+      :loading="loadingRoles ? '#AD1457' : false"
       density="comfortable"
-      class="rounded-lg border"
+      class="rounded-xl border urm-table param-table"
       hover
     >
       <template v-slot:loading>
-        <tr v-for="n in 6" :key="'skel-role-' + n" class="skel-row">
-          <td v-for="(col, cIdx) in roleHeaders" :key="'skel-r-col-' + cIdx" class="py-3">
-            <div v-if="cIdx === 0" class="d-flex align-center ga-2">
-              <div class="skel-bone skel-circle" style="width: 32px; height: 32px; min-width: 32px;"></div>
-              <div class="skel-bone" style="width: 110px; height: 16px; border-radius: 6px;"></div>
-            </div>
-            <div v-else-if="col.key === 'is_super_admin'" class="d-flex align-center">
-              <div class="skel-bone" style="width: 80px; height: 24px; border-radius: 999px;"></div>
+        <tr v-for="r in 6" :key="'urm-role-skel-' + r" class="app-skeleton-table-row">
+          <td
+            v-for="(col, cIdx) in roleHeaders"
+            :key="'urm-role-c-' + col.key + '-' + r"
+            :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+            :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+          >
+            <div v-if="col.key === 'name'" class="d-flex align-center ga-2 py-1">
+              <v-skeleton-loader
+                type="avatar"
+                width="32"
+                height="32"
+                class="app-skel-cell flex-shrink-0"
+              />
+              <v-skeleton-loader
+                type="text"
+                :width="getNameSkeletonWidth(r)"
+                class="app-skel-cell"
+              />
             </div>
             <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-              <div class="skel-bone" style="width: 28px; height: 28px; border-radius: 6px;"></div>
-              <div class="skel-bone" style="width: 28px; height: 28px; border-radius: 6px;"></div>
+              <v-skeleton-loader
+                v-for="a in 2"
+                :key="'urm-role-act-' + r + '-' + a"
+                type="avatar"
+                width="26"
+                height="26"
+                class="app-skel-cell"
+              />
             </div>
-            <div v-else class="skel-bone" :style="{ width: (50 + (cIdx * 17) % 35) + '%', height: '16px', borderRadius: '6px' }"></div>
+            <v-skeleton-loader
+              v-else-if="isRoleChipCol(col.key)"
+              type="chip"
+              :width="getRoleChipWidth(col.key)"
+              height="22"
+              :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+            />
+            <v-skeleton-loader
+              v-else
+              type="text"
+              :width="getTextSkeletonWidth(r, cIdx)"
+              :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+            />
           </td>
         </tr>
       </template>
@@ -1478,6 +1533,32 @@ export default {
     mitt.off('model-changed', this._onMC);
   },
   methods: {
+    isUserChipCol(key) {
+      return ['role', 'ai_model_access', 'is_active'].includes(key);
+    },
+    getUserChipWidth(key) {
+      if (key === 'role') return 96;
+      if (key === 'ai_model_access') return 120;
+      if (key === 'is_active') return 80;
+      return 84;
+    },
+    isRoleChipCol(key) {
+      return ['is_super_admin', 'permissions_count', 'users_count'].includes(key);
+    },
+    getRoleChipWidth(key) {
+      if (key === 'is_super_admin') return 96;
+      if (key === 'permissions_count') return 110;
+      if (key === 'users_count') return 64;
+      return 84;
+    },
+    getNameSkeletonWidth(row) {
+      const widths = [132, 114, 144, 120, 128, 108];
+      return widths[(row - 1) % widths.length];
+    },
+    getTextSkeletonWidth(row, colIdx) {
+      const widths = ['60%', '75%', '85%', '55%'];
+      return widths[(row + colIdx) % widths.length];
+    },
     getModelName(modelId) {
       if (!modelId) return '-';
       const m = this.allAiModels.find(item => item.id === modelId || item.key === modelId || item.slug === modelId);
@@ -2474,5 +2555,43 @@ export default {
 
 :deep(.v-slide-group__content .v-tab__slider) {
   display: none !important;
+}
+
+/* Data Table Skeleton Loader (matches Warehouse Management exact pattern) */
+.urm-table :deep(.v-data-table-rows-loading),
+.urm-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.urm-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.urm-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.urm-table :deep(.app-skeleton-table-row .app-skel-cell) {
+  overflow: hidden;
+  background: transparent !important;
+}
+.urm-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+}
+.urm-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+  margin: 0 !important;
+}
+.urm-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__text) {
+  height: 12px !important;
+  border-radius: 6px !important;
+  margin: 0 !important;
 }
 </style>

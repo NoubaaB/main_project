@@ -61,7 +61,37 @@
           <v-skeleton-loader type="heading" width="210" class="app-skel-cell" />
           <v-skeleton-loader type="chip" width="90" class="app-skel-cell" />
         </div>
-        <v-skeleton-loader type="image" height="190" class="rounded-lg app-skel-transparent" />
+        <div class="rounded-xl border overflow-hidden mrp-table">
+          <table class="w-100" style="border-collapse: collapse;">
+            <tbody>
+              <tr v-for="r in 4" :key="'mrp-init-log-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="(col, cIdx) in logHeaders"
+                  :key="'mrp-init-log-c-' + col.key + '-' + r"
+                  :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+                >
+                  <div v-if="col.key === 'email'" class="d-flex flex-column ga-1 py-1">
+                    <v-skeleton-loader type="text" :width="getLogNameSkeletonWidth(r)" class="app-skel-cell" />
+                    <v-skeleton-loader type="text" :width="getLogEmailSkeletonWidth(r)" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="isLogChipCol(col.key)"
+                    type="chip"
+                    :width="getLogChipWidth(col.key)"
+                    height="22"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="getTextSkeletonWidth(r, cIdx)"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -1032,12 +1062,40 @@
           <v-data-table
             :headers="logHeaders"
             :items="filteredLogs"
-            :loading="loading"
+            :loading="loading ? '#AD1457' : false"
             :items-per-page="10"
             density="compact"
-            class="rounded-lg border"
+            class="rounded-xl border mrp-table param-table"
             hover
           >
+            <template v-slot:loading>
+              <tr v-for="r in 6" :key="'mrp-log-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="(col, cIdx) in logHeaders"
+                  :key="'mrp-log-c-' + col.key + '-' + r"
+                  :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+                  :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+                >
+                  <div v-if="col.key === 'email'" class="d-flex flex-column ga-1 py-1">
+                    <v-skeleton-loader type="text" :width="getLogNameSkeletonWidth(r)" class="app-skel-cell" />
+                    <v-skeleton-loader type="text" :width="getLogEmailSkeletonWidth(r)" class="app-skel-cell" />
+                  </div>
+                  <v-skeleton-loader
+                    v-else-if="isLogChipCol(col.key)"
+                    type="chip"
+                    :width="getLogChipWidth(col.key)"
+                    height="22"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="getTextSkeletonWidth(r, cIdx)"
+                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                  />
+                </td>
+              </tr>
+            </template>
             <template #[`item.email`]="{ item }">
               <div class="py-1">
                 <div class="text-body-2 font-weight-bold text-high-emphasis">
@@ -1932,6 +1990,27 @@ export default {
     mitt.off('model-changed', this._onModelChanged);
   },
   methods: {
+    isLogChipCol(key) {
+      return ['channel', 'status', 'locale'].includes(key);
+    },
+    getLogChipWidth(key) {
+      if (key === 'channel') return 100;
+      if (key === 'status') return 80;
+      if (key === 'locale') return 44;
+      return 84;
+    },
+    getLogNameSkeletonWidth(row) {
+      const widths = [128, 108, 140, 116, 134, 112];
+      return widths[(row - 1) % widths.length];
+    },
+    getLogEmailSkeletonWidth(row) {
+      const widths = [176, 154, 188, 162, 170, 148];
+      return widths[(row - 1) % widths.length];
+    },
+    getTextSkeletonWidth(row, colIdx) {
+      const widths = ['60%', '75%', '85%', '55%'];
+      return widths[(row + colIdx) % widths.length];
+    },
     hydrateOrFetch() {
       const uid = Number(this.auth.user?.id || 0);
       if (
@@ -2999,5 +3078,43 @@ export default {
   width: 100% !important;
   height: 100% !important;
   border-radius: inherit !important;
+}
+
+/* Data Table Skeleton Loader (matches Warehouse Management exact pattern) */
+.mrp-table :deep(.v-data-table-rows-loading),
+.mrp-table :deep(.v-data-table-rows-loading > td) {
+  display: contents !important;
+}
+.mrp-table :deep(.app-skeleton-table-row > td) {
+  height: var(--v-table-row-height, 44px);
+  vertical-align: middle;
+}
+.mrp-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.mrp-table :deep(.app-skeleton-table-row .app-skel-cell) {
+  overflow: hidden;
+  background: transparent !important;
+}
+.mrp-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__avatar) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+}
+.mrp-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__chip) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+  margin: 0 !important;
+}
+.mrp-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__text) {
+  height: 12px !important;
+  border-radius: 6px !important;
+  margin: 0 !important;
 }
 </style>
