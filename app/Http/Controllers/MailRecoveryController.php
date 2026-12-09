@@ -9,6 +9,7 @@ use App\Services\DynamicMailService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class MailRecoveryController extends Controller
 {
@@ -131,6 +132,15 @@ class MailRecoveryController extends Controller
             'is_active' => 'sometimes|boolean',
         ]);
 
+        $submittedWebhookUrl = trim((string) ($data['webhook_url'] ?? ''));
+        if ($effectiveMailer === 'google_script' && $submittedWebhookUrl !== '') {
+            if ($urlIssue = MailSetting::appsScriptUrlIssue($submittedWebhookUrl)) {
+                throw ValidationException::withMessages([
+                    'webhook_url' => [$urlIssue],
+                ]);
+            }
+        }
+
         $encryption = array_key_exists('encryption', $data)
             ? strtolower(trim((string) ($data['encryption'] ?? '')))
             : $setting->encryption;
@@ -218,6 +228,7 @@ class MailRecoveryController extends Controller
                 'success' => true,
                 'message' => "Test email sent successfully to {$recipient}.",
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
                 'mail_setting' => $safeSetting,
             ], 200);
         }
@@ -230,6 +241,7 @@ class MailRecoveryController extends Controller
             'error' => $result['error'],
             'gmail_app_password_hint' => (bool) $result['gmail_app_password_hint'],
             'smtp_port_blocked' => (bool) ($result['smtp_port_blocked'] ?? false),
+            'transport_not_configured' => (bool) ($result['transport_not_configured'] ?? false),
             'mail_setting' => $safeSetting,
         ], 422);
     }
@@ -306,6 +318,7 @@ class MailRecoveryController extends Controller
                 'success' => true,
                 'log' => $logPayload,
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
                 'message' => "Password recovery email sent to {$user->email}.",
             ], 200);
         }
@@ -317,6 +330,7 @@ class MailRecoveryController extends Controller
             'error' => $result['error'],
             'gmail_app_password_hint' => (bool) $result['gmail_app_password_hint'],
             'smtp_port_blocked' => (bool) ($result['smtp_port_blocked'] ?? false),
+            'transport_not_configured' => (bool) ($result['transport_not_configured'] ?? false),
         ], 422);
     }
 

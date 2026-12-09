@@ -376,10 +376,35 @@ class DynamicMailService
     }
 
     /**
+     * Strip <script>, <style>, and <noscript> blocks plus HTML tags to extract readable visible text.
+     */
+    protected function extractVisibleHtmlText(string $html): string
+    {
+        $withoutBlocks = (string) preg_replace(
+            '#<(script|style|noscript)\b[^>]*>.*?</\1>#is',
+            ' ',
+            $html
+        );
+        $withoutBlocks = (string) preg_replace(
+            '#<(script|style|noscript)\b[^>]*>.*$#is',
+            ' ',
+            $withoutBlocks
+        );
+        $decoded = html_entity_decode(strip_tags($withoutBlocks), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return trim((string) preg_replace('/\s+/u', ' ', $decoded));
+    }
+
+    /**
      * Dispatch email over HTTPS Port 443 via Google Apps Script Gmail Bridge.
      */
     protected function sendViaGoogleScript(string $recipientEmail, Mailable $mailable, MailSetting $setting): void
     {
+        $recipientEmail = trim($recipientEmail);
+        if ($recipientEmail === '' || filter_var($recipientEmail, FILTER_VALIDATE_EMAIL) === false) {
+            throw new \RuntimeException('Recipient email address is missing or invalid.');
+        }
+
         $url = trim((string) ($setting->webhook_url ?? ''));
         if ($url === '' || filter_var($url, FILTER_VALIDATE_URL) === false || !str_starts_with(strtolower($url), 'https://')) {
             throw new \RuntimeException(
@@ -387,8 +412,12 @@ class DynamicMailService
             );
         }
 
+        if ($urlIssue = MailSetting::appsScriptUrlIssue($url)) {
+            throw new \RuntimeException($urlIssue);
+        }
+
+        $secret = trim((string) ($setting->decryptedApiKey() ?? ''));
         $payload = $this->extractMailablePayload($mailable, $setting);
-        $secret = $setting->decryptedApiKey() ?? '';
 
         $response = Http::timeout(15)
             ->acceptJson()
@@ -408,21 +437,67 @@ class DynamicMailService
                 'reply_to' => $payload['reply_to'],
             ]);
 
-        if (!$response->successful()) {
-            $detail = (string) ($response->json('error') ?? $response->json('message') ?? Str::limit(trim(strip_tags($response->body())), 240));
-            throw new \RuntimeException("Gmail HTTPS Bridge (Google Apps Script) returned HTTP {$response->status()}: {$detail}");
-        }
-
+        $status = $response->status();
+        $body = (string) $response->body();
+        $lowerBody = strtolower($body);
+        $contentType = strtolower((string) $response->header('Content-Type'));
         $json = $response->json();
-        if ($json === null && str_contains(strtolower($response->body()), '<html')) {
+
+        $isHtmlResponse = str_contains($contentType, 'text/html')
+            || str_contains($lowerBody, '<html')
+            || str_contains($lowerBody, '<!doctype html');
+
+        $isGoogleSignIn = str_contains($lowerBody, "window['ppconfig']")
+            || str_contains($lowerBody, 'window["ppconfig"]')
+            || str_contains($lowerBody, 'accounts.google.com')
+            || str_contains($lowerBody, 'servicelogin');
+
+        $visibleHtmlText = ($json === null && ($isHtmlResponse || $isGoogleSignIn))
+            ? $this->extractVisibleHtmlText($body)
+            : '';
+
+        if ($response->successful() && $json === null && $isHtmlResponse && str_contains(strtolower($visibleHtmlText), 'dopost')) {
             throw new \RuntimeException(
-                'Gmail HTTPS Bridge returned an HTML page instead of JSON. Ensure your Google Apps Script Web App is deployed with "Execute as: Me" and "Who has access: Anyone".'
+                'Gmail HTTPS Bridge error: Google Apps Script reported missing function doPost(e). In script.google.com, paste the full Code.gs (containing function doPost(e)), save (Ctrl+S), then click Deploy -> Manage deployments -> Edit -> Version: New version -> Deploy.'
             );
         }
 
-        if (is_array($json) && array_key_exists('success', $json) && $json['success'] === false) {
-            $err = (string) ($json['error'] ?? $json['message'] ?? 'Google Apps Script reported delivery failure.');
-            throw new \RuntimeException("Gmail HTTPS Bridge rejected delivery: {$err}");
+        if (
+            in_array($status, [401, 403], true)
+            || ($json === null && $isGoogleSignIn)
+            || (!$response->successful() && $json === null && $isHtmlResponse && $visibleHtmlText === '')
+        ) {
+            throw new \RuntimeException(
+                "Gmail HTTPS Bridge returned HTTP {$status} (Google Sign-In required). In script.google.com, click Deploy -> Manage deployments -> Edit (pencil icon), set \"Who has access\" from \"Only myself\" to \"Anyone\", and click Deploy."
+            );
+        }
+
+        if (!$response->successful()) {
+            $detail = $visibleHtmlText !== ''
+                ? Str::limit($visibleHtmlText, 240)
+                : (string) ($response->json('error') ?? $response->json('message') ?? Str::limit(trim(strip_tags($body)), 240));
+            throw new \RuntimeException("Gmail HTTPS Bridge (Google Apps Script) returned HTTP {$status}: {$detail}");
+        }
+
+        if ($json === null && $isHtmlResponse) {
+            $anyoneHint = 'Ensure your Google Apps Script Web App is deployed with "Execute as: Me" and "Who has access: Anyone".';
+            $message = $visibleHtmlText !== ''
+                ? 'Gmail HTTPS Bridge returned an HTML page instead of JSON: ' . Str::limit($visibleHtmlText, 220) . " — {$anyoneHint}"
+                : "Gmail HTTPS Bridge returned an HTML page instead of JSON. {$anyoneHint}";
+
+            throw new \RuntimeException($message);
+        }
+
+        if (is_array($json)) {
+            $explicitFailure = ($json['success'] ?? null) === false
+                || ($json['ok'] ?? null) === false
+                || ($json['sent'] ?? null) === false
+                || strtolower((string) ($json['status'] ?? '')) === 'error';
+
+            if ($explicitFailure) {
+                $err = (string) ($json['error'] ?? $json['message'] ?? 'Google Apps Script reported delivery failure.');
+                throw new \RuntimeException("Gmail HTTPS Bridge rejected delivery: {$err}");
+            }
         }
     }
 
@@ -510,7 +585,7 @@ class DynamicMailService
      * Generate a cryptographically secure hashed reset token, dispatch branded email,
      * and persist an auditable PasswordResetLog entry.
      *
-     * @return array{sent: bool, log: PasswordResetLog, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool}
+     * @return array{sent: bool, log: PasswordResetLog, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
     public function issueAndSendPasswordReset(
         User $user,
@@ -571,6 +646,7 @@ class DynamicMailService
                 'error' => $errorMsg,
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => true,
             ];
         }
 
@@ -595,6 +671,7 @@ class DynamicMailService
                 'error' => null,
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
             ];
         } catch (\Throwable $e) {
             $diagnostic = $this->diagnoseSmtpException($e, $setting);
@@ -618,6 +695,7 @@ class DynamicMailService
                 'error' => $diagnostic['message'],
                 'gmail_app_password_hint' => $diagnostic['gmail_app_password_hint'],
                 'smtp_port_blocked' => $diagnostic['smtp_port_blocked'],
+                'transport_not_configured' => $diagnostic['transport_not_configured'],
             ];
         }
     }
@@ -685,7 +763,7 @@ class DynamicMailService
     /**
      * Send a diagnostic test email through the active transport and persist telemetry on MailSetting.
      *
-     * @return array{sent: bool, mail_setting: MailSetting, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool}
+     * @return array{sent: bool, mail_setting: MailSetting, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
     public function sendTestEmail(string $recipientEmail, ?User $actor = null, ?string $locale = 'en'): array
     {
@@ -727,6 +805,7 @@ class DynamicMailService
                 'error' => null,
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
             ];
         } catch (\Throwable $e) {
             $diagnostic = $this->diagnoseSmtpException($e, $setting);
@@ -744,6 +823,7 @@ class DynamicMailService
                 'error' => $diagnostic['message'],
                 'gmail_app_password_hint' => $diagnostic['gmail_app_password_hint'],
                 'smtp_port_blocked' => $diagnostic['smtp_port_blocked'],
+                'transport_not_configured' => $diagnostic['transport_not_configured'],
             ];
         }
     }
@@ -1015,7 +1095,7 @@ class DynamicMailService
     /**
      * Produce sanitized, actionable mail transport diagnostics without ever exposing credentials.
      *
-     * @return array{message: string, gmail_app_password_hint: bool, smtp_port_blocked: bool}
+     * @return array{message: string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
     public function diagnoseSmtpException(\Throwable $e, MailSetting $setting): array
     {
@@ -1052,6 +1132,7 @@ class DynamicMailService
                 'message' => $friendly,
                 'gmail_app_password_hint' => true,
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
             ];
         }
 
@@ -1060,6 +1141,7 @@ class DynamicMailService
                 'message' => 'SMTP authentication failed. Please verify the SMTP username and password. Details: ' . Str::limit($raw, 300),
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
             ];
         }
 
@@ -1071,6 +1153,24 @@ class DynamicMailService
                     . 'Details: ' . Str::limit($raw, 260),
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => true,
+                'transport_not_configured' => false,
+            ];
+        }
+
+        $isTransportNotConfigured = str_contains($lower, 'webhook url is missing')
+            || str_contains($lower, 'api key is missing')
+            || str_contains($lower, 'shared secret is missing')
+            || str_contains($lower, 'disabled by administrator')
+            || str_contains($lower, 'editor url detected')
+            || str_contains($lower, 'macros/echo url detected')
+            || preg_match('#/dev(?=$|[\s/?.,:;!)])#', $lower) === 1;
+
+        if ($isTransportNotConfigured) {
+            return [
+                'message' => Str::limit($raw, 400),
+                'gmail_app_password_hint' => false,
+                'smtp_port_blocked' => false,
+                'transport_not_configured' => true,
             ];
         }
 
@@ -1078,6 +1178,7 @@ class DynamicMailService
             'message' => $raw !== '' ? Str::limit($raw, 400) : 'Unexpected mail transport error while sending email.',
             'gmail_app_password_hint' => false,
             'smtp_port_blocked' => false,
+            'transport_not_configured' => false,
         ];
     }
 }

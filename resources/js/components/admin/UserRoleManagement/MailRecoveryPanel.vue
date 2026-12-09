@@ -125,6 +125,35 @@
                   >
                     {{ mailForm.is_active ? $t('active') : $t('inactive') }}
                   </v-chip>
+                  <v-tooltip
+                    v-if="mailStatusChipTooltip"
+                    :text="mailStatusChipTooltip"
+                    location="top"
+                    max-width="320"
+                  >
+                    <template #activator="{ props: tipProps }">
+                      <v-chip
+                        v-bind="tipProps"
+                        size="x-small"
+                        :color="isMailConfiguredReady ? 'success' : 'warning'"
+                        variant="tonal"
+                        class="font-weight-bold"
+                        :prepend-icon="isMailConfiguredReady ? 'mdi-check-decagram-outline' : 'mdi-alert-circle-outline'"
+                      >
+                        {{ isMailConfiguredReady ? $t('mail_configured_ready') : $t('mail_setup_incomplete') }}
+                      </v-chip>
+                    </template>
+                  </v-tooltip>
+                  <v-chip
+                    v-else
+                    size="x-small"
+                    :color="isMailConfiguredReady ? 'success' : 'warning'"
+                    variant="tonal"
+                    class="font-weight-bold"
+                    :prepend-icon="isMailConfiguredReady ? 'mdi-check-decagram-outline' : 'mdi-alert-circle-outline'"
+                  >
+                    {{ isMailConfiguredReady ? $t('mail_configured_ready') : $t('mail_setup_incomplete') }}
+                  </v-chip>
                   <v-chip
                     v-if="mailForm.mailer === 'smtp' && mailSetting.has_password"
                     size="x-small"
@@ -321,6 +350,7 @@
                         rounded
                         color="#AD1457"
                         prepend-inner-icon="mdi-webhook"
+                        :error-messages="webhookUrlError"
                         autocomplete="off"
                         hide-details="auto"
                         class="mb-2"
@@ -597,9 +627,9 @@
                       {{ diagnoseResult.summary }}
                     </div>
 
-                    <!-- Prominent Firewall-Blocked Callout when SMTP is blocked but HTTPS 443 works -->
+                    <!-- Prominent Firewall-Blocked Callout when SMTP is blocked (only suggest switching if not already on google_script) -->
                     <v-alert
-                      v-if="!diagnoseResult.smtp_reachable && diagnoseResult.https_reachable"
+                      v-if="!diagnoseResult.smtp_reachable && diagnoseResult.https_reachable && mailForm.mailer !== 'google_script'"
                       color="warning"
                       variant="tonal"
                       rounded="lg"
@@ -656,6 +686,16 @@
                   </div>
                 </div>
 
+                <v-expand-transition>
+                  <div
+                    v-if="hasUnsavedMailChanges"
+                    class="mrp-unsaved-note d-flex align-center ga-2 text-caption px-3 py-1 rounded-lg mb-2"
+                  >
+                    <v-icon size="15" color="warning" class="flex-shrink-0">mdi-content-save-alert-outline</v-icon>
+                    <span class="font-weight-medium" style="line-height: 1.35;">{{ $t('mail_unsaved_changes_hint') }}</span>
+                  </div>
+                </v-expand-transition>
+
                 <div class="d-flex align-center flex-wrap flex-sm-nowrap ga-2">
                   <v-text-field
                     v-model="testRecipient"
@@ -675,12 +715,12 @@
                     variant="flat"
                     rounded
                     class="text-none font-weight-bold text-white flex-shrink-0 mrp-pressable"
-                    prepend-icon="mdi-send-check-outline"
-                    :loading="testingMail"
+                    :prepend-icon="hasUnsavedMailChanges ? 'mdi-content-save-move-outline' : 'mdi-send-check-outline'"
+                    :loading="testingMail || savingMail"
                     :disabled="!testRecipient || !testRecipient.trim()"
                     @click="sendTestEmail"
                   >
-                    {{ $t('send_test_email') }}
+                    {{ hasUnsavedMailChanges ? $t('mail_save_and_test') : $t('send_test_email') }}
                   </v-btn>
                 </div>
 
@@ -701,6 +741,20 @@
                       </div>
                       <div v-if="activeDiagnostic.message" class="text-caption mt-1" style="word-break: break-word;">
                         {{ activeDiagnostic.message }}
+                      </div>
+                      <div v-if="activeDiagnostic.needsAppsScriptSetup" class="mt-2">
+                        <v-btn
+                          type="button"
+                          size="small"
+                          color="#1565C0"
+                          variant="flat"
+                          rounded
+                          class="text-none font-weight-bold text-white mrp-pressable"
+                          prepend-icon="mdi-script-text-outline"
+                          @click="openAppsScriptDialog"
+                        >
+                          {{ $t('gmail_https_bridge_setup_btn') }}
+                        </v-btn>
                       </div>
                       <div
                         v-if="activeDiagnostic.gmailHint"
@@ -812,7 +866,7 @@
                 </div>
               </div>
 
-              <!-- Firewall Blocked Alert inside Account Recovery Center (when SMTP send fails with smtp_port_blocked) -->
+              <!-- Recovery Alert inside Account Recovery Center (SMTP blocked, unconfigured transport, or Gmail App Password hint) -->
               <v-expand-transition>
                 <v-alert
                   v-if="recoveryBlockedAlert"
@@ -820,16 +874,16 @@
                   variant="tonal"
                   rounded="xl"
                   density="compact"
-                  icon="mdi-shield-alert-outline"
+                  :icon="recoveryBlockedAlert.icon || 'mdi-shield-alert-outline'"
                   closable
                   class="mb-3"
                   @click:close="recoveryBlockedAlert = null"
                 >
                   <div class="text-caption font-weight-bold mb-1">
-                    {{ $t('mail_smtp_blocked_banner_title') }}
+                    {{ recoveryBlockedAlert.title || $t('mail_smtp_blocked_banner_title') }}
                   </div>
-                  <div class="text-caption mb-2" style="line-height: 1.45;">
-                    {{ $t('mail_smtp_blocked_banner_body') }}
+                  <div class="text-caption mb-2" style="line-height: 1.45; word-break: break-word;">
+                    {{ recoveryBlockedAlert.body || $t('mail_smtp_blocked_banner_body') }}
                   </div>
                   <div class="d-flex align-center flex-wrap ga-2">
                     <v-btn
@@ -1312,7 +1366,7 @@
     </v-dialog>
 
     <!-- ==================== SETUP GMAIL APPS SCRIPT MODAL ==================== -->
-    <v-dialog v-model="appsScriptDialog" max-width="680" scrollable>
+    <v-dialog v-model="appsScriptDialog" max-width="680" scrollable :retain-focus="false">
       <v-card class="rounded-xl">
         <div class="mrp-dialog-header">
           <v-icon size="22" color="white" class="mr-2">mdi-google</v-icon>
@@ -1324,6 +1378,20 @@
         </div>
 
         <v-card-text class="pa-5">
+          <v-alert
+            v-if="mailSetting.has_api_key && !String(mailForm.api_key || '').trim()"
+            variant="tonal"
+            color="#1565C0"
+            rounded="lg"
+            density="compact"
+            icon="mdi-shield-key-outline"
+            class="mb-4"
+          >
+            <div class="text-caption" style="line-height: 1.45;">
+              {{ $t('mail_existing_secret_notice') }}
+            </div>
+          </v-alert>
+
           <!-- 3-Step Setup Instructions -->
           <div class="d-flex flex-column ga-3 mb-4">
             <div class="mrp-step-row d-flex align-start ga-3">
@@ -1362,6 +1430,17 @@
               </div>
             </div>
           </div>
+
+          <v-alert
+            color="warning"
+            variant="tonal"
+            density="compact"
+            rounded="lg"
+            icon="mdi-account-group-outline"
+            class="mb-4 text-caption"
+          >
+            {{ $t('mail_apps_script_access_warning') }}
+          </v-alert>
 
           <!-- Ready-to-Copy Apps Script Code Box -->
           <div class="mrp-code-box rounded-xl border overflow-hidden">
@@ -1411,7 +1490,7 @@
     </v-dialog>
 
     <!-- ==================== MANUAL RECOVERY LINK MODAL ==================== -->
-    <v-dialog v-model="manualLinkDialog" max-width="560">
+    <v-dialog v-model="manualLinkDialog" max-width="560" :retain-focus="false">
       <v-card class="rounded-xl">
         <div class="mrp-dialog-header">
           <v-icon size="20" color="white" class="mr-2">mdi-link-variant-plus</v-icon>
@@ -1509,7 +1588,7 @@
     </v-dialog>
 
     <!-- ==================== LOG ERROR DETAIL DIALOG ==================== -->
-    <v-dialog v-model="errorDetailDialog" max-width="520">
+    <v-dialog v-model="errorDetailDialog" max-width="520" :retain-focus="false">
       <v-card class="rounded-xl">
         <v-card-title class="pa-4 pb-2 d-flex align-center ga-2">
           <v-icon color="error">mdi-alert-circle-outline</v-icon>
@@ -1678,6 +1757,29 @@ function bindGlobalCacheSync() {
   });
 }
 
+function isAppsScriptDevUrl(rawUrl) {
+  const url = String(rawUrl || '').trim().toLowerCase();
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    if (host.includes('script.google.com')) {
+      if (path.endsWith('/dev') || path.endsWith('/edit') || path === '/home' || path.startsWith('/home/')) {
+        return true;
+      }
+    }
+    if (host.includes('script.googleusercontent.com') && path.includes('/macros/echo')) {
+      return true;
+    }
+  } catch (e) {
+    if (/script\.google\.com\/.*\/(?:dev|edit)(?:[/?#]|$)/i.test(url)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function defaultMailSetting() {
   return {
     mailer: 'smtp',
@@ -1693,13 +1795,15 @@ function defaultMailSetting() {
     from_name: 'Jupiter ERP — Villamar',
     reset_expire_minutes: 60,
     is_active: true,
+    is_configured: false,
+    missing_requirements: [],
     last_tested_at: null,
     last_test_status: null,
     last_test_error: null,
   };
 }
 
-async function copyTextReliable(text) {
+async function copyTextReliable(text, containerEl = null) {
   if (!text) return false;
   try {
     if (navigator?.clipboard?.writeText) {
@@ -1709,20 +1813,34 @@ async function copyTextReliable(text) {
   } catch (e) {
     // Fallback below for non-HTTPS LAN origins
   }
+  let host = document.body;
+  let ta = null;
   try {
-    const ta = document.createElement('textarea');
+    const activeOverlay = document.activeElement && typeof document.activeElement.closest === 'function'
+      ? document.activeElement.closest('.v-overlay__content')
+      : null;
+    host = containerEl || activeOverlay || document.body;
+    ta = document.createElement('textarea');
     ta.value = text;
     ta.setAttribute('readonly', '');
     ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '0';
+    ta.style.width = '1px';
+    ta.style.height = '1px';
     ta.style.opacity = '0';
     ta.style.pointerEvents = 'none';
-    document.body.appendChild(ta);
+    host.appendChild(ta);
+    ta.focus({ preventScroll: true });
     ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
+    ta.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
   } catch (e) {
     return false;
+  } finally {
+    if (ta && ta.parentNode) {
+      ta.parentNode.removeChild(ta);
+    }
   }
 }
 
@@ -1734,8 +1852,12 @@ export default {
       type: Array,
       default: () => [],
     },
+    initialBridgeSwitch: {
+      type: Boolean,
+      default: false,
+    },
   },
-  emits: ['summary'],
+  emits: ['summary', 'bridge-switch-consumed'],
   data() {
     return {
       loading: false,
@@ -1807,6 +1929,7 @@ export default {
       },
       snackProgress: 100,
       snackTimer: null,
+      bridgeModalTimer: null,
     };
   },
   computed: {
@@ -1859,7 +1982,7 @@ export default {
     },
     appsScriptCode() {
       const typedSecret = String(this.mailForm.api_key || '').trim();
-      const secretLiteral = JSON.stringify(typedSecret || 'PASTE_YOUR_SHARED_SECRET_HERE');
+      const secretLiteral = JSON.stringify(typedSecret);
       const fallbackName = JSON.stringify(String(this.mailForm.from_name || 'Jupiter ERP — Villamar').trim() || 'Jupiter ERP — Villamar');
       return [
         `const SECRET = ${secretLiteral};`,
@@ -1867,29 +1990,36 @@ export default {
         'function doPost(e) {',
         '  try {',
         "    const data = JSON.parse((e && e.postData && e.postData.contents) || '{}');",
-        '    if (!SECRET || data.secret !== SECRET) {',
+        '    if (SECRET && data.secret !== SECRET) {',
         '      return ContentService',
-        "        .createTextOutput(JSON.stringify({ success: false, error: 'Unauthorized' }))",
+        "        .createTextOutput(JSON.stringify({ success: false, error: 'Unauthorized: shared secret mismatch' }))",
+        '        .setMimeType(ContentService.MimeType.JSON);',
+        '    }',
+        '',
+        "    const to = String((data && data.to) || '').trim();",
+        '    if (!to || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)) {',
+        '      return ContentService',
+        "        .createTextOutput(JSON.stringify({ success: false, error: 'Missing or invalid recipient email (to)' }))",
         '        .setMimeType(ContentService.MimeType.JSON);',
         '    }',
         '',
         '    const options = {',
-        "      htmlBody: data.html || '',",
-        `      name: data.from_name || ${fallbackName},`,
+        "      htmlBody: String(data.html || ''),",
+        `      name: String(data.from_name || ${fallbackName}),`,
         '    };',
-        '    if (data.reply_to) {',
-        '      options.replyTo = data.reply_to;',
+        "    if (data.reply_to && String(data.reply_to).indexOf('@') !== -1) {",
+        '      options.replyTo = String(data.reply_to).trim();',
         '    }',
         '',
         '    GmailApp.sendEmail(',
-        '      data.to,',
-        "      data.subject || 'Jupiter ERP',",
-        "      data.text || '',",
+        '      to,',
+        "      String(data.subject || 'Jupiter ERP').trim() || 'Jupiter ERP',",
+        "      String(data.text || ''),",
         '      options',
         '    );',
         '',
         '    return ContentService',
-        '      .createTextOutput(JSON.stringify({ success: true }))',
+        '      .createTextOutput(JSON.stringify({ success: true, sent_to: to }))',
         '      .setMimeType(ContentService.MimeType.JSON);',
         '  } catch (err) {',
         '    return ContentService',
@@ -1910,6 +2040,79 @@ export default {
         { title: this.$t('disabled'), short: this.$t('disabled'), value: '' },
       ];
     },
+    webhookUrlError() {
+      if (this.mailForm.mailer !== 'google_script') return [];
+      const url = String(this.mailForm.webhook_url || '').trim();
+      if (!url) return [];
+      if (isAppsScriptDevUrl(url)) {
+        return [this.$t('mail_apps_script_dev_url_hint')];
+      }
+      return [];
+    },
+    hasUnsavedMailChanges() {
+      const f = this.mailForm || {};
+      const s = this.mailSetting || {};
+      const norm = (v) => String(v ?? '').trim();
+      const mode = f.mailer || 'smtp';
+      const isSmtpMode = mode === 'smtp' || mode === 'log';
+      const isHttpsKeyMode = ['google_script', 'brevo', 'resend'].includes(mode);
+
+      if (mode !== (s.mailer || 'smtp')) return true;
+
+      if (isSmtpMode) {
+        if (String(f.password ?? '').trim() !== '') return true;
+        if (norm(f.host) !== norm(s.host || 'smtp.gmail.com')) return true;
+        if (Number(f.port || 0) !== Number(s.port || 587)) return true;
+        if (norm(f.encryption) !== norm(s.encryption)) return true;
+        if (norm(f.username) !== norm(s.username)) return true;
+      }
+
+      if (mode === 'google_script' && norm(f.webhook_url) !== norm(s.webhook_url)) {
+        return true;
+      }
+
+      if (isHttpsKeyMode && String(f.api_key ?? '').trim() !== '') {
+        return true;
+      }
+
+      if (norm(f.app_base_url) !== norm(s.app_base_url)) return true;
+      if (norm(f.from_address) !== norm(s.from_address)) return true;
+      if (norm(f.from_name) !== norm(s.from_name)) return true;
+      if (Number(f.reset_expire_minutes || 60) !== Number(s.reset_expire_minutes || 60)) return true;
+      if (Boolean(f.is_active) !== Boolean(s.is_active)) return true;
+
+      return false;
+    },
+    mailMissingConfigHint() {
+      const mode = this.mailForm.mailer || 'smtp';
+      if (mode === 'google_script') {
+        const url = String(this.mailForm.webhook_url || '').trim();
+        let validHttps = false;
+        if (url && /^https:\/\//i.test(url)) {
+          try {
+            const parsed = new URL(url);
+            validHttps = parsed.protocol === 'https:' && Boolean(parsed.hostname);
+          } catch (e) {
+            validHttps = false;
+          }
+        }
+        if (!validHttps) {
+          return this.$t('mail_missing_webhook_hint');
+        }
+        if (isAppsScriptDevUrl(url)) {
+          return this.$t('mail_apps_script_dev_url_hint');
+        }
+        return '';
+      }
+      if (mode === 'brevo' || mode === 'resend') {
+        const typedKey = String(this.mailForm.api_key || '').trim();
+        if (!this.mailSetting.has_api_key && !typedKey) {
+          return this.$t('mail_missing_api_key_hint');
+        }
+        return '';
+      }
+      return '';
+    },
     mailFormValid() {
       const hasFrom = Boolean(String(this.mailForm.from_address || '').trim());
       if (!hasFrom) return false;
@@ -1920,7 +2123,36 @@ export default {
           Number(this.mailForm.port) > 0
         );
       }
+      if (mode === 'google_script' && this.webhookUrlError.length > 0) {
+        return false;
+      }
       return true;
+    },
+    isMailConfiguredReady() {
+      if (this.mailMissingConfigHint || !this.mailFormValid) {
+        return false;
+      }
+      if (typeof this.mailSetting?.is_configured === 'boolean') {
+        if (!this.mailSetting.is_configured) {
+          return false;
+        }
+        if (this.hasUnsavedMailChanges && (this.mailForm.mailer || 'smtp') !== (this.mailSetting.mailer || 'smtp')) {
+          return false;
+        }
+        return true;
+      }
+      return true;
+    },
+    mailStatusChipTooltip() {
+      if (this.isMailConfiguredReady) return '';
+      if (this.mailMissingConfigHint) return this.mailMissingConfigHint;
+      if (this.hasUnsavedMailChanges) return this.$t('mail_unsaved_changes_hint');
+      const missing = Array.isArray(this.mailSetting?.missing_requirements)
+        ? this.mailSetting.missing_requirements
+        : [];
+      if (missing.includes('webhook_url')) return this.$t('mail_missing_webhook_hint');
+      if (missing.includes('api_key')) return this.$t('mail_missing_api_key_hint');
+      return this.$t('mail_setup_incomplete');
     },
     activeDiagnostic() {
       if (this.testDiagnostic) {
@@ -1935,11 +2167,15 @@ export default {
         const looksBlocked =
           (this.mailSetting.mailer || 'smtp') === 'smtp' &&
           /(10060|timed out|could not be established|connection refused|firewall|unreachable)/i.test(err);
+        const needsAppsScriptSetup =
+          this.mailForm.mailer === 'google_script' &&
+          (!String(this.mailForm.webhook_url || '').trim() || isAppsScriptDevUrl(this.mailForm.webhook_url));
         return {
           success: false,
           message: err,
           gmailHint: '',
           smtpPortBlocked: looksBlocked,
+          needsAppsScriptSetup,
         };
       }
       return null;
@@ -1971,6 +2207,16 @@ export default {
       ];
     },
   },
+  watch: {
+    initialBridgeSwitch(val) {
+      if (val && this.hasLoadedOnce && !this.loading) {
+        this.$nextTick(() => {
+          this.switchToGmailHttpsBridge();
+          this.$emit('bridge-switch-consumed');
+        });
+      }
+    },
+  },
   mounted() {
     bindGlobalCacheSync();
     const uiLang = String(this.main.lang?.code || 'en').toLowerCase();
@@ -1980,12 +2226,22 @@ export default {
     this.testRecipient = this.auth.user?.email || '';
 
     this.hydrateOrFetch();
+    if (this.initialBridgeSwitch && this.hasLoadedOnce && !this.loading) {
+      this.$nextTick(() => {
+        this.switchToGmailHttpsBridge();
+        this.$emit('bridge-switch-consumed');
+      });
+    }
     mitt.on('model-changed', this._onModelChanged);
   },
   beforeUnmount() {
     if (this.snackTimer) {
       clearInterval(this.snackTimer);
       this.snackTimer = null;
+    }
+    if (this.bridgeModalTimer) {
+      clearTimeout(this.bridgeModalTimer);
+      this.bridgeModalTimer = null;
     }
     mitt.off('model-changed', this._onModelChanged);
   },
@@ -2067,6 +2323,9 @@ export default {
     },
 
     selectTransport(mailer) {
+      if (this.mailForm.mailer !== mailer) {
+        this.testDiagnostic = null;
+      }
       this.mailForm.mailer = mailer;
     },
 
@@ -2081,17 +2340,36 @@ export default {
     },
 
     switchToGmailHttpsBridge() {
+      if (this.mailForm.mailer !== 'google_script') {
+        this.testDiagnostic = null;
+      }
       this.mailForm.mailer = 'google_script';
       this.$nextTick(() => {
         const el = this.$refs.mailConfigCard;
         if (el && typeof el.scrollIntoView === 'function') {
           el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
+        if (!String(this.mailForm.webhook_url || '').trim()) {
+          if (this.bridgeModalTimer) {
+            clearTimeout(this.bridgeModalTimer);
+          }
+          this.bridgeModalTimer = setTimeout(() => {
+            this.bridgeModalTimer = null;
+            this.openAppsScriptDialog();
+          }, 220);
+        }
       });
     },
 
     openAppsScriptDialog() {
       this.copiedAppsScript = false;
+      if (
+        !this.mailSetting.has_api_key &&
+        !String(this.mailForm.api_key || '').trim() &&
+        !String(this.mailForm.webhook_url || '').trim()
+      ) {
+        this.generateScriptSecret();
+      }
       this.appsScriptDialog = true;
     },
 
@@ -2168,15 +2446,25 @@ export default {
         });
       } finally {
         this.loading = false;
+        if (this.initialBridgeSwitch && this.hasLoadedOnce) {
+          this.$nextTick(() => {
+            this.switchToGmailHttpsBridge();
+            this.$emit('bridge-switch-consumed');
+          });
+        }
       }
     },
 
     async saveMailSettings() {
-      if (!this.mailFormValid) return;
+      if (!this.mailFormValid) return false;
       this.savingMail = true;
       try {
+        const mode = this.mailForm.mailer || 'smtp';
+        const isSmtpMode = mode === 'smtp' || mode === 'log';
+        const isHttpsKeyMode = ['google_script', 'brevo', 'resend'].includes(mode);
+
         const payload = {
-          mailer: this.mailForm.mailer || 'smtp',
+          mailer: mode,
           host: String(this.mailForm.host || '').trim() || 'smtp.gmail.com',
           port: Number(this.mailForm.port || 587),
           encryption: this.mailForm.encryption || null,
@@ -2188,10 +2476,10 @@ export default {
           reset_expire_minutes: Math.max(5, Math.min(1440, Number(this.mailForm.reset_expire_minutes || 60))),
           is_active: Boolean(this.mailForm.is_active),
         };
-        if (String(this.mailForm.password || '').trim() !== '') {
+        if (isSmtpMode && String(this.mailForm.password || '').trim() !== '') {
           payload.password = this.mailForm.password;
         }
-        if (String(this.mailForm.api_key || '').trim() !== '') {
+        if (isHttpsKeyMode && String(this.mailForm.api_key || '').trim() !== '') {
           payload.api_key = String(this.mailForm.api_key).trim();
         }
 
@@ -2240,6 +2528,7 @@ export default {
           icon: 'mdi-email-check-outline',
           details: summaryDetails,
         });
+        return true;
       } catch (e) {
         const msg = e.response?.data?.message || this.$t('error_occurred');
         this.triggerSummary({
@@ -2248,6 +2537,7 @@ export default {
           type: 'error',
           icon: 'mdi-alert-circle',
         });
+        return false;
       } finally {
         this.savingMail = false;
       }
@@ -2256,9 +2546,55 @@ export default {
     async sendTestEmail() {
       const recipient = String(this.testRecipient || '').trim();
       if (!recipient) return;
+
+      this.dismissedPersistedError = false;
+
+      const missingHint = this.mailMissingConfigHint;
+      if (missingHint) {
+        const needsAppsScriptSetup =
+          this.mailForm.mailer === 'google_script' &&
+          (!String(this.mailForm.webhook_url || '').trim() || isAppsScriptDevUrl(this.mailForm.webhook_url));
+        this.testDiagnostic = {
+          success: false,
+          message: missingHint,
+          gmailHint: '',
+          smtpPortBlocked: false,
+          needsAppsScriptSetup,
+        };
+        this.triggerSummary({
+          title: this.$t('test_email_failed'),
+          message: missingHint,
+          type: 'error',
+          icon: 'mdi-email-alert-outline',
+        });
+        return;
+      }
+
+      if (!this.mailFormValid) {
+        const incompleteMsg = this.$t('mail_setup_incomplete');
+        this.testDiagnostic = {
+          success: false,
+          message: incompleteMsg,
+          gmailHint: '',
+          smtpPortBlocked: false,
+          needsAppsScriptSetup: false,
+        };
+        this.triggerSummary({
+          title: this.$t('test_email_failed'),
+          message: incompleteMsg,
+          type: 'error',
+          icon: 'mdi-email-alert-outline',
+        });
+        return;
+      }
+
+      if (this.hasUnsavedMailChanges) {
+        const saved = await this.saveMailSettings();
+        if (!saved) return;
+      }
+
       this.testingMail = true;
       this.testDiagnostic = null;
-      this.dismissedPersistedError = false;
       try {
         const res = await axios.post('/api/admin/mail-settings/test', {
           recipient_email: recipient,
@@ -2274,6 +2610,7 @@ export default {
           message: data.message || recipient,
           gmailHint: '',
           smtpPortBlocked: false,
+          needsAppsScriptSetup: false,
         };
         this.triggerSummary({
           title: this.$t('test_email_sent_success'),
@@ -2295,11 +2632,17 @@ export default {
           ? data.gmail_app_password_hint
           : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
         const smtpPortBlocked = Boolean(data.smtp_port_blocked);
+        const transportNotConfigured = Boolean(data.transport_not_configured);
+        const needsAppsScriptSetup =
+          transportNotConfigured &&
+          this.mailForm.mailer === 'google_script' &&
+          (!String(this.mailForm.webhook_url || '').trim() || isAppsScriptDevUrl(this.mailForm.webhook_url));
         this.testDiagnostic = {
           success: false,
           message: errMsg,
           gmailHint: gmailHintText,
           smtpPortBlocked,
+          needsAppsScriptSetup,
         };
         this.triggerSummary({
           title: this.$t('test_email_failed'),
@@ -2395,8 +2738,26 @@ export default {
         const gmailHintText = typeof data.gmail_app_password_hint === 'string'
           ? data.gmail_app_password_hint
           : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
-        if (data.smtp_port_blocked) {
-          this.recoveryBlockedAlert = { user, message: errMsg };
+        if (data.smtp_port_blocked || data.transport_not_configured || data.gmail_app_password_hint) {
+          let alertTitle = this.$t('mail_smtp_blocked_banner_title');
+          let alertBody = this.$t('mail_smtp_blocked_banner_body');
+          let alertIcon = 'mdi-shield-alert-outline';
+          if (data.transport_not_configured) {
+            alertTitle = this.$t('mail_setup_incomplete');
+            alertBody = errMsg || this.mailMissingConfigHint || this.$t('mail_setup_incomplete');
+            alertIcon = 'mdi-email-alert-outline';
+          } else if (data.gmail_app_password_hint && !data.smtp_port_blocked) {
+            alertTitle = this.$t('gmail_smtp_hint_title');
+            alertBody = gmailHintText || this.$t('gmail_smtp_hint_body');
+            alertIcon = 'mdi-google';
+          }
+          this.recoveryBlockedAlert = {
+            user,
+            title: alertTitle,
+            body: alertBody,
+            icon: alertIcon,
+            message: errMsg,
+          };
         }
         this.triggerSummary({
           title: this.$t('recovery_email_failed'),
@@ -2927,6 +3288,11 @@ export default {
 .mrp-test-box {
   background: rgba(21, 101, 192, 0.04);
   border: 1px solid rgba(21, 101, 192, 0.2);
+}
+
+.mrp-unsaved-note {
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.3);
 }
 
 .mrp-search-wrap {

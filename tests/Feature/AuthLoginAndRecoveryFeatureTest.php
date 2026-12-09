@@ -746,7 +746,10 @@ test('google_script HTTPS port 443 transport sends payload via Http::fake and su
     Http::fake([
         'https://script.google.com/macros/s/AKfycbTest123/exec' => Http::sequence()
             ->push(['success' => true, 'id' => 'gmail-msg-1'], 200)
-            ->push(['success' => false, 'error' => 'Invalid shared secret bridge-secret-xyz'], 200),
+            ->push(['success' => false, 'error' => 'Invalid shared secret bridge-secret-xyz'], 200)
+            ->push(['sent' => false, 'error' => 'Missing or invalid recipient email'], 200)
+            ->push(['ok' => false, 'message' => 'Rejected bridge-secret-xyz'], 200)
+            ->push(['status' => 'error', 'error' => 'Daily Gmail quota exceeded'], 200),
     ]);
 
     // 1. Successful dispatch via Google Apps Script
@@ -789,6 +792,18 @@ test('google_script HTTPS port 443 transport sends payload via Http::fake and su
     expect($failRes->json('error'))->toContain('Gmail HTTPS Bridge rejected delivery');
     expect($failRes->getContent())->not->toContain('bridge-secret-xyz');
     expect($failRes->json('error'))->toContain('[REDACTED]');
+
+    // 3. Alternate failure keys (sent: false, ok: false, status: 'error') -> 422 & redacted
+    foreach (['Missing or invalid recipient email', '[REDACTED]', 'Daily Gmail quota exceeded'] as $expectedErrorFragment) {
+        $altFail = $this->postJson('/api/admin/mail-settings/test', [
+            'recipient_email' => 'ops@villamar.ma',
+            'locale' => 'en',
+        ]);
+        $altFail->assertStatus(422)->assertJson(['success' => false]);
+        expect($altFail->json('error'))->toContain('Gmail HTTPS Bridge rejected delivery');
+        expect($altFail->json('error'))->toContain($expectedErrorFragment);
+        expect($altFail->getContent())->not->toContain('bridge-secret-xyz');
+    }
 });
 
 test('brevo and resend HTTPS port 443 transports dispatch emails cleanly via Http::fake', function () {
@@ -1068,4 +1083,465 @@ test('super admin generate-reset-link creates single-use reset link, logs admin_
         'email' => 'hassan@villamar.ma',
         'password' => 'ManualResetPass#2026',
     ])->assertStatus(201);
+});
+
+test('MailSetting toSafeArray exposes is_configured and missing_requirements across smtp, google_script, brevo, resend, and log', function () {
+    // SMTP incomplete vs complete
+    $smtpIncomplete = new MailSetting([
+        'mailer' => 'smtp',
+        'host' => '',
+        'port' => 0,
+        'password' => 'top-secret-smtp-pass',
+        'from_address' => '',
+        'is_active' => true,
+    ]);
+    $smtpIncompleteSafe = $smtpIncomplete->toSafeArray();
+    expect($smtpIncompleteSafe['is_configured'])->toBeFalse();
+    expect($smtpIncompleteSafe['missing_requirements'])->toBe(['host', 'port', 'from_address']);
+    expect($smtpIncompleteSafe)->not->toHaveKey('password');
+    expect($smtpIncompleteSafe)->not->toHaveKey('api_key');
+
+    $smtpComplete = new MailSetting([
+        'mailer' => 'smtp',
+        'host' => 'smtp.gmail.com',
+        'port' => 587,
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    expect($smtpComplete->toSafeArray()['is_configured'])->toBeTrue();
+    expect($smtpComplete->toSafeArray()['missing_requirements'])->toBe([]);
+
+    // Google Script: missing all, /dev URL, optional secret (no api_key), and complete with secret
+    $gsMissing = new MailSetting([
+        'mailer' => 'google_script',
+        'webhook_url' => '',
+        'api_key' => null,
+        'from_address' => '',
+    ]);
+    expect($gsMissing->toSafeArray()['is_configured'])->toBeFalse();
+    expect($gsMissing->toSafeArray()['missing_requirements'])->toBe(['webhook_url', 'from_address']);
+
+    $gsDev = new MailSetting([
+        'mailer' => 'google_script',
+        'webhook_url' => 'https://script.google.com/macros/s/AKfycbDemo/dev',
+        'api_key' => 'gs-secret-abc',
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    expect($gsDev->toSafeArray()['is_configured'])->toBeFalse();
+    expect($gsDev->toSafeArray()['missing_requirements'])->toBe(['webhook_url']);
+
+    $gsOptionalSecret = new MailSetting([
+        'mailer' => 'google_script',
+        'webhook_url' => 'https://script.google.com/macros/s/AKfycbDemo/exec',
+        'api_key' => null,
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    $gsOptionalSecretSafe = $gsOptionalSecret->toSafeArray();
+    expect($gsOptionalSecretSafe['is_configured'])->toBeTrue();
+    expect($gsOptionalSecretSafe['missing_requirements'])->toBe([]);
+    expect($gsOptionalSecretSafe['has_api_key'])->toBeFalse();
+
+    $gsComplete = new MailSetting([
+        'mailer' => 'google_script',
+        'webhook_url' => 'https://script.google.com/macros/s/AKfycbDemo/exec',
+        'api_key' => 'gs-secret-abc',
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    $gsCompleteSafe = $gsComplete->toSafeArray();
+    expect($gsCompleteSafe['is_configured'])->toBeTrue();
+    expect($gsCompleteSafe['missing_requirements'])->toBe([]);
+    expect($gsCompleteSafe['has_api_key'])->toBeTrue();
+    expect($gsCompleteSafe)->not->toHaveKey('api_key');
+    expect($gsCompleteSafe)->not->toHaveKey('password');
+
+    // Brevo: missing key vs complete
+    $brevoIncomplete = new MailSetting([
+        'mailer' => 'brevo',
+        'api_key' => null,
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    expect($brevoIncomplete->toSafeArray()['is_configured'])->toBeFalse();
+    expect($brevoIncomplete->toSafeArray()['missing_requirements'])->toBe(['api_key']);
+
+    $brevoComplete = new MailSetting([
+        'mailer' => 'brevo',
+        'api_key' => 'xkeysib-123',
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    expect($brevoComplete->toSafeArray()['is_configured'])->toBeTrue();
+    expect($brevoComplete->toSafeArray()['missing_requirements'])->toBe([]);
+    expect($brevoComplete->toSafeArray())->not->toHaveKey('api_key');
+
+    // Resend: missing key + from_address vs complete
+    $resendIncomplete = new MailSetting([
+        'mailer' => 'resend',
+        'api_key' => null,
+        'from_address' => '',
+    ]);
+    expect($resendIncomplete->toSafeArray()['is_configured'])->toBeFalse();
+    expect($resendIncomplete->toSafeArray()['missing_requirements'])->toBe(['api_key', 'from_address']);
+
+    $resendComplete = new MailSetting([
+        'mailer' => 'resend',
+        'api_key' => 're_123',
+        'from_address' => 'bachirvillamar@gmail.com',
+    ]);
+    expect($resendComplete->toSafeArray()['is_configured'])->toBeTrue();
+    expect($resendComplete->toSafeArray()['missing_requirements'])->toBe([]);
+    expect($resendComplete->toSafeArray())->not->toHaveKey('api_key');
+
+    // Log mailer
+    $logIncomplete = new MailSetting([
+        'mailer' => 'log',
+        'from_address' => '',
+    ]);
+    expect($logIncomplete->toSafeArray()['is_configured'])->toBeFalse();
+    expect($logIncomplete->toSafeArray()['missing_requirements'])->toBe(['from_address']);
+});
+
+test('google_script rejects /dev and editor URLs on update and sendViaGoogleScript, and dispatches cleanly without shared secret', function () {
+    $superAdmin = makeUserWithRole(makeRole(true, [], 'SuperAdmin'));
+    Sanctum::actingAs($superAdmin);
+
+    // 1. PUT /api/admin/mail-settings rejects /dev, /edit, and macros/echo URLs with 422
+    foreach ([
+        'https://script.google.com/macros/s/AKfycbDemo123/dev',
+        'https://script.google.com/home/projects/abc123/edit',
+        'https://script.googleusercontent.com/macros/echo?user_content_key=temp123',
+    ] as $badUrl) {
+        $res = $this->putJson('/api/admin/mail-settings', [
+            'mailer' => 'google_script',
+            'webhook_url' => $badUrl,
+            'from_address' => 'bachirvillamar@gmail.com',
+            'from_name' => 'Jupiter ERP',
+            'reset_expire_minutes' => 60,
+            'is_active' => true,
+        ]);
+        $res->assertStatus(422)->assertJsonValidationErrors(['webhook_url']);
+        expect($res->json('errors.webhook_url.0'))->toContain('Deploy -> New deployment -> Web app');
+        expect($res->json('errors.webhook_url.0'))->toContain('/exec');
+    }
+
+    // 2. Partial update with empty webhook_url remains allowed for saving draft settings
+    $partialRes = $this->putJson('/api/admin/mail-settings', [
+        'mailer' => 'google_script',
+        'webhook_url' => '',
+        'from_address' => 'bachirvillamar@gmail.com',
+        'from_name' => 'Jupiter ERP',
+        'reset_expire_minutes' => 60,
+        'is_active' => true,
+    ]);
+    $partialRes->assertStatus(200);
+    expect($partialRes->json('mail_setting.is_configured'))->toBeFalse();
+    expect($partialRes->json('mail_setting.missing_requirements'))->toContain('webhook_url');
+
+    // 3. sendViaGoogleScript throws actionable RuntimeException on /dev URL without hitting HTTP
+    Http::fake([
+        'https://script.google.com/macros/s/AKfycbDemo123/exec' => Http::response([
+            'success' => true,
+            'message' => 'Email sent successfully',
+        ], 200),
+    ]);
+    $service = app(DynamicMailService::class);
+    $support = $service->getSupportContact();
+    $mailable = new TestSmtpMail('script.google.com', 443, 'https', 'bachirvillamar@gmail.com', 'Jupiter ERP', 'Admin', $support, 'en');
+
+    $devSetting = new MailSetting([
+        'mailer' => 'google_script',
+        'webhook_url' => '  https://script.google.com/macros/s/AKfycbDemo123/dev  ',
+        'api_key' => 'secret-xyz',
+        'from_address' => 'bachirvillamar@gmail.com',
+        'is_active' => true,
+    ]);
+
+    expect(fn () => $service->sendMailable('ops@villamar.ma', $mailable, $devSetting))
+        ->toThrow(RuntimeException::class, 'Deploy -> New deployment -> Web app');
+    Http::assertNothingSent();
+
+    // 4. sendViaGoogleScript dispatches cleanly when shared secret (api_key) is empty/null
+    MailSetting::current()->update([
+        'mailer' => 'google_script',
+        'webhook_url' => 'https://script.google.com/macros/s/AKfycbDemo123/exec',
+        'api_key' => null,
+        'from_address' => 'bachirvillamar@gmail.com',
+        'from_name' => 'Jupiter ERP',
+        'is_active' => true,
+    ]);
+
+    $testRes = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'ops@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $testRes->assertStatus(200)->assertJson([
+        'success' => true,
+        'mail_setting' => [
+            'is_configured' => true,
+            'has_api_key' => false,
+            'last_test_status' => 'success',
+        ],
+    ]);
+
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => $request->url() === 'https://script.google.com/macros/s/AKfycbDemo123/exec'
+        && $request['secret'] === ''
+        && $request['to'] === 'ops@villamar.ma');
+});
+
+test('google_script follows 302 Found redirect to script.googleusercontent.com cleanly via Http::fake and logs sent', function () {
+    $superAdmin = makeUserWithRole(makeRole(true, [], 'SuperAdmin'), ['name' => 'Elbachir Admin']);
+    $targetUser = makeUserWithRole(makeRole(false, [], 'Worker'), [
+        'name' => 'Omar Worker',
+        'email' => 'omar@villamar.ma',
+        'is_active' => true,
+    ]);
+    Sanctum::actingAs($superAdmin);
+
+    MailSetting::current()->update([
+        'mailer' => 'google_script',
+        'webhook_url' => 'https://script.google.com/macros/s/AKfycbRedirectTest/exec',
+        'api_key' => 'redirect-secret-123',
+        'from_address' => 'bachirvillamar@gmail.com',
+        'from_name' => 'Jupiter ERP — Villamar',
+        'is_active' => true,
+    ]);
+
+    Http::fake([
+        'https://script.google.com/macros/s/AKfycbRedirectTest/exec' => Http::sequence()
+            ->push('', 302, ['Location' => 'https://script.googleusercontent.com/macros/echo?user_content_key=demo_redirect']),
+        'https://script.googleusercontent.com/macros/echo*' => Http::sequence()
+            ->push(['success' => true, 'id' => 'redirected-ok-1'], 200),
+    ]);
+
+    $res = $this->postJson("/api/admin/users/{$targetUser->id}/send-password-reset", [
+        'locale' => 'en',
+    ]);
+
+    $res->assertStatus(200)->assertJson([
+        'success' => true,
+        'smtp_port_blocked' => false,
+        'transport_not_configured' => false,
+        'log' => [
+            'user_id' => $targetUser->id,
+            'email' => 'omar@villamar.ma',
+            'channel' => 'admin_resend',
+            'status' => 'sent',
+            'locale' => 'en',
+        ],
+    ]);
+
+    Http::assertSentCount(2);
+    Http::assertSent(fn ($request) => $request->method() === 'POST'
+        && $request->url() === 'https://script.google.com/macros/s/AKfycbRedirectTest/exec'
+        && $request['secret'] === 'redirect-secret-123'
+        && $request['to'] === 'omar@villamar.ma');
+    Http::assertSent(fn ($request) => $request->method() === 'GET'
+        && $request->url() === 'https://script.googleusercontent.com/macros/echo?user_content_key=demo_redirect');
+});
+
+test('test and send-password-reset return transport_not_configured true when google_script has no webhook_url or delivery is disabled', function () {
+    $superAdmin = makeUserWithRole(makeRole(true, [], 'SuperAdmin'));
+    $targetUser = makeUserWithRole(makeRole(false, [], 'Worker'), [
+        'email' => 'unconfigured@villamar.ma',
+        'is_active' => true,
+    ]);
+    Sanctum::actingAs($superAdmin);
+
+    $setting = MailSetting::current();
+    $setting->update([
+        'mailer' => 'google_script',
+        'webhook_url' => null,
+        'api_key' => null,
+        'from_address' => 'bachirvillamar@gmail.com',
+        'is_active' => true,
+    ]);
+
+    $testRes = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'admin@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $testRes->assertStatus(422)->assertJson([
+        'success' => false,
+        'gmail_app_password_hint' => false,
+        'smtp_port_blocked' => false,
+        'transport_not_configured' => true,
+    ]);
+    expect($testRes->json('error'))->toContain('webhook URL is missing');
+
+    $sendRes = $this->postJson("/api/admin/users/{$targetUser->id}/send-password-reset", [
+        'locale' => 'en',
+    ]);
+    $sendRes->assertStatus(422)->assertJson([
+        'success' => false,
+        'gmail_app_password_hint' => false,
+        'smtp_port_blocked' => false,
+        'transport_not_configured' => true,
+        'log' => [
+            'status' => 'failed',
+            'email' => 'unconfigured@villamar.ma',
+        ],
+    ]);
+    expect($sendRes->json('error'))->toContain('webhook URL is missing');
+
+    // Disabled by administrator also yields transport_not_configured: true
+    $setting->update(['is_active' => false]);
+    $disabledRes = $this->postJson("/api/admin/users/{$targetUser->id}/send-password-reset", [
+        'locale' => 'en',
+    ]);
+    $disabledRes->assertStatus(422)->assertJson([
+        'success' => false,
+        'transport_not_configured' => true,
+    ]);
+
+    // diagnoseSmtpException detects all missing configuration messages
+    $service = app(DynamicMailService::class);
+    foreach ([
+        'Gmail HTTPS Bridge webhook URL is missing or invalid.',
+        'Brevo API key is missing.',
+        'Google Apps Script shared secret is missing.',
+        'Google Apps Script /dev URL detected.',
+        'Outgoing mail delivery is currently disabled by administrator.',
+    ] as $msg) {
+        $diag = $service->diagnoseSmtpException(new RuntimeException($msg), $setting);
+        expect($diag['transport_not_configured'])->toBeTrue();
+        expect($diag['smtp_port_blocked'])->toBeFalse();
+        expect($diag['gmail_app_password_hint'])->toBeFalse();
+    }
+});
+
+test('google_script HTTP 401/403, missing doPost(e) 200 HTML, and HTML error responses return actionable guidance without raw JS leaks', function () {
+    $superAdmin = makeUserWithRole(makeRole(true, [], 'SuperAdmin'), ['name' => 'Super Admin']);
+    Sanctum::actingAs($superAdmin);
+
+    MailSetting::current()->update([
+        'mailer' => 'google_script',
+        'webhook_url' => 'https://script.google.com/macros/s/AKfycbAuthGateTest/exec',
+        'api_key' => 'bridge-access-secret-777',
+        'from_address' => 'bachirvillamar@gmail.com',
+        'from_name' => 'Jupiter ERP — Villamar',
+        'is_active' => true,
+    ]);
+
+    Http::fake([
+        'https://script.google.com/macros/s/AKfycbAuthGateTest/exec' => Http::sequence()
+            ->push(
+                "<html><script>window['ppConfig']={}</script></html>",
+                401,
+                ['Content-Type' => 'text/html; charset=UTF-8']
+            )
+            ->push(
+                '<html lang="en"><body><a href="https://accounts.google.com/ServiceLogin">Sign in</a></body></html>',
+                403,
+                ['Content-Type' => 'text/html']
+            )
+            ->push(
+                "<html><body><script>window['ppConfig']={};</script><div>خطأ تعذر العثور على دالة النص البرمجي: doPost</div></body></html>",
+                200,
+                ['Content-Type' => 'text/html; charset=UTF-8']
+            )
+            ->push(
+                '<html><head><style>.err{color:red}</style></head><body><script>var hidden=true;</script><div>Google Apps Script returned unexpected HTML error page</div></body></html>',
+                200,
+                ['Content-Type' => 'text/html']
+            )
+            ->push(
+                '<html><head><style>body{margin:0}</style></head><body><script>var emptyVisible=1;</script></body></html>',
+                200,
+                ['Content-Type' => 'text/html']
+            ),
+    ]);
+
+    // 1. HTTP 401 with Google ppConfig HTML -> 422 with clear "Who has access" -> "Anyone" guidance, zero raw JS leakage
+    $res401 = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'ops@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $res401->assertStatus(422)->assertJson([
+        'success' => false,
+        'gmail_app_password_hint' => false,
+        'smtp_port_blocked' => false,
+        'mail_setting' => [
+            'last_test_status' => 'failed',
+        ],
+    ]);
+    $error401 = (string) $res401->json('error');
+    expect($error401)->toContain('HTTP 401');
+    expect($error401)->toContain('Google Sign-In required');
+    expect($error401)->toContain('Deploy -> Manage deployments -> Edit (pencil icon)');
+    expect($error401)->toContain('Who has access');
+    expect($error401)->toContain('Only myself');
+    expect($error401)->toContain('Anyone');
+    expect($res401->json('mail_setting.last_test_error'))->toBe($error401);
+    expect($res401->getContent())->not->toContain('ppConfig');
+    expect($res401->getContent())->not->toContain('<script');
+    expect($res401->getContent())->not->toContain('<html');
+    expect($res401->getContent())->not->toContain('bridge-access-secret-777');
+
+    // 2. HTTP 403 with ServiceLogin HTML -> 422 with same actionable guidance, zero HTML/login URL leakage
+    $res403 = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'ops@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $res403->assertStatus(422)->assertJson([
+        'success' => false,
+        'mail_setting' => [
+            'last_test_status' => 'failed',
+        ],
+    ]);
+    expect((string) $res403->json('error'))->toContain('HTTP 403');
+    expect((string) $res403->json('error'))->toContain('Who has access');
+    expect((string) $res403->json('error'))->toContain('Anyone');
+    expect($res403->getContent())->not->toContain('ServiceLogin');
+    expect($res403->getContent())->not->toContain('accounts.google.com');
+
+    // 3. HTTP 200 OK HTML reporting missing doPost (even alongside ppConfig script) -> 422 with doPost(e) + New version guidance, zero JS leak
+    $res200DoPost = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'ops@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $res200DoPost->assertStatus(422)->assertJson([
+        'success' => false,
+        'gmail_app_password_hint' => false,
+        'smtp_port_blocked' => false,
+        'mail_setting' => [
+            'last_test_status' => 'failed',
+        ],
+    ]);
+    $errorDoPost = (string) $res200DoPost->json('error');
+    expect($errorDoPost)->toContain('doPost(e)');
+    expect($errorDoPost)->toContain('Version: New version');
+    expect($errorDoPost)->toContain('Code.gs');
+    expect($res200DoPost->json('mail_setting.last_test_error'))->toBe($errorDoPost);
+    expect($res200DoPost->getContent())->not->toContain('ppConfig');
+    expect($res200DoPost->getContent())->not->toContain('<script');
+
+    // 4. HTTP 200 OK HTML with visible non-doPost error -> strips <script>/<style> and surfaces visible error + Anyone hint
+    $res200Html = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'ops@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $res200Html->assertStatus(422)->assertJson([
+        'success' => false,
+        'mail_setting' => [
+            'last_test_status' => 'failed',
+        ],
+    ]);
+    expect((string) $res200Html->json('error'))->toContain('Gmail HTTPS Bridge returned an HTML page instead of JSON');
+    expect((string) $res200Html->json('error'))->toContain('Google Apps Script returned unexpected HTML error page');
+    expect((string) $res200Html->json('error'))->toContain('Who has access: Anyone');
+    expect($res200Html->getContent())->not->toContain('var hidden');
+    expect($res200Html->getContent())->not->toContain('color:red');
+
+    // 5. HTTP 200 OK HTML with no visible text after stripping <script>/<style> -> falls back cleanly to Anyone hint
+    $res200EmptyHtml = $this->postJson('/api/admin/mail-settings/test', [
+        'recipient_email' => 'ops@villamar.ma',
+        'locale' => 'en',
+    ]);
+    $res200EmptyHtml->assertStatus(422)->assertJson([
+        'success' => false,
+        'mail_setting' => [
+            'last_test_status' => 'failed',
+        ],
+    ]);
+    expect((string) $res200EmptyHtml->json('error'))->toContain('Gmail HTTPS Bridge returned an HTML page instead of JSON. Ensure your Google Apps Script Web App is deployed');
+    expect((string) $res200EmptyHtml->json('error'))->toContain('Who has access: Anyone');
+    expect($res200EmptyHtml->getContent())->not->toContain('emptyVisible');
 });

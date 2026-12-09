@@ -475,8 +475,11 @@
   <v-card-text v-else-if="activeTab === 2 && auth.isSuperAdmin" class="pa-4">
     <MailRecoveryPanel
       v-if="activeTab === 2 && auth.isSuperAdmin"
+      ref="mailRecoveryPanel"
       :users="users"
+      :initial-bridge-switch="pendingHttpsBridgeSwitch"
       @summary="onMailRecoverySummary"
+      @bridge-switch-consumed="pendingHttpsBridgeSwitch = false"
     />
   </v-card-text>
 </v-card>
@@ -962,14 +965,14 @@
           variant="tonal"
           rounded="lg"
           density="compact"
-          icon="mdi-shield-alert-outline"
+          :icon="quickRecoveryBlockedMeta?.icon || 'mdi-shield-alert-outline'"
           class="mt-4"
         >
           <div class="text-caption font-weight-bold mb-1">
-            {{ $t('mail_smtp_blocked_banner_title') }}
+            {{ quickRecoveryBlockedMeta?.title || $t('mail_smtp_blocked_banner_title') }}
           </div>
-          <div class="text-caption mb-2" style="line-height: 1.45;">
-            {{ $t('mail_smtp_blocked_banner_body') }}
+          <div class="text-caption mb-2" style="line-height: 1.45; word-break: break-word;">
+            {{ quickRecoveryBlockedMeta?.body || $t('mail_smtp_blocked_banner_body') }}
           </div>
           <div class="d-flex align-center flex-wrap ga-2">
             <v-btn
@@ -1300,6 +1303,8 @@ export default {
       quickRecoveryUser: null,
       quickRecoveryLocale: 'en',
       quickRecoveryBlocked: false,
+      quickRecoveryBlockedMeta: null,
+      pendingHttpsBridgeSwitch: false,
       sendingRecoveryUserId: null,
       // Quick Manual Recovery Link Modal (Super Admin Tab 0)
       generatingLinkUserId: null,
@@ -1475,6 +1480,11 @@ export default {
     },
   },
   watch: {
+    activeTab(val) {
+      if (val !== 2) {
+        this.pendingHttpsBridgeSwitch = false;
+      }
+    },
     'auth.isSuperAdmin'(isSuper) {
       if (!isSuper && this.activeTab === 2) {
         this.activeTab = 0;
@@ -1840,12 +1850,25 @@ export default {
       this.quickRecoveryUser = user;
       this.quickRecoveryLocale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
       this.quickRecoveryBlocked = false;
+      this.quickRecoveryBlockedMeta = null;
       this.quickRecoveryDialog = true;
     },
 
     openMailTabForHttpsBridge() {
+      const alreadyOnMailTab = this.activeTab === 2;
       this.quickRecoveryDialog = false;
       this.quickRecoveryBlocked = false;
+      this.quickRecoveryBlockedMeta = null;
+      if (
+        alreadyOnMailTab &&
+        this.$refs.mailRecoveryPanel &&
+        typeof this.$refs.mailRecoveryPanel.switchToGmailHttpsBridge === 'function'
+      ) {
+        this.$refs.mailRecoveryPanel.switchToGmailHttpsBridge();
+        this.pendingHttpsBridgeSwitch = false;
+        return;
+      }
+      this.pendingHttpsBridgeSwitch = true;
       this.activeTab = 2;
     },
 
@@ -1854,6 +1877,7 @@ export default {
       if (!this.auth.isSuperAdmin || !user) return;
       this.sendingRecoveryUserId = user.id;
       this.quickRecoveryBlocked = false;
+      this.quickRecoveryBlockedMeta = null;
       try {
         const res = await axios.post(`/api/admin/users/${user.id}/send-password-reset`, {
           locale: this.quickRecoveryLocale || 'en',
@@ -1896,8 +1920,25 @@ export default {
         const gmailHintText = typeof data.gmail_app_password_hint === 'string'
           ? data.gmail_app_password_hint
           : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
-        if (data.smtp_port_blocked) {
+        if (data.smtp_port_blocked || data.transport_not_configured || data.gmail_app_password_hint) {
+          let alertTitle = this.$t('mail_smtp_blocked_banner_title');
+          let alertBody = this.$t('mail_smtp_blocked_banner_body');
+          let alertIcon = 'mdi-shield-alert-outline';
+          if (data.transport_not_configured) {
+            alertTitle = this.$t('mail_setup_incomplete');
+            alertBody = errMsg || this.$t('mail_setup_incomplete');
+            alertIcon = 'mdi-email-alert-outline';
+          } else if (data.gmail_app_password_hint && !data.smtp_port_blocked) {
+            alertTitle = this.$t('gmail_smtp_hint_title');
+            alertBody = gmailHintText || this.$t('gmail_smtp_hint_body');
+            alertIcon = 'mdi-google';
+          }
           this.quickRecoveryBlocked = true;
+          this.quickRecoveryBlockedMeta = {
+            title: alertTitle,
+            body: alertBody,
+            icon: alertIcon,
+          };
         } else {
           this.quickRecoveryDialog = false;
         }
@@ -1934,6 +1975,7 @@ export default {
         }
         this.quickRecoveryDialog = false;
         this.quickRecoveryBlocked = false;
+        this.quickRecoveryBlockedMeta = null;
         this.quickManualLinkData = {
           user,
           reset_url: data.reset_url || '',

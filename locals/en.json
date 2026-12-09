@@ -5269,5 +5269,14 @@
   "reset_link_copied": "Recovery link copied to clipboard",
   "share_link_via_whatsapp": "Share via WhatsApp",
   "reset_link_expires_in": "Single-use link valid for {minutes} minutes",
-  "recovery_channel_manual_link": "Manual Link"
+  "recovery_channel_manual_link": "Manual Link",
+  "mail_unsaved_changes_hint": "Unsaved changes will be saved automatically before sending the test email.",
+  "mail_save_and_test": "Save & Send Test Email",
+  "mail_missing_webhook_hint": "Deploy your Gmail Apps Script Web App first and paste the HTTPS /exec URL above before sending a test email.",
+  "mail_missing_api_key_hint": "Enter the API key or Apps Script shared secret for the selected HTTPS transport before sending a test email.",
+  "mail_apps_script_dev_url_hint": "Apps Script /dev test URLs do not work for server requests. Use Deploy → New deployment → Web app and copy the /exec URL.",
+  "mail_existing_secret_notice": "An encrypted shared secret is already saved. Keep it in your existing Apps Script deployment, or generate a new secret below and re-save both.",
+  "mail_configured_ready": "Configured",
+  "mail_setup_incomplete": "Setup Incomplete",
+  "mail_apps_script_access_warning": "Important: Set \"Who has access\" to \"Anyone\" (NOT \"Only myself\"), otherwise Google returns HTTP 401 and blocks server delivery."
 }

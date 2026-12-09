@@ -5269,5 +5269,14 @@
   "reset_link_copied": "Enlace de recuperación copiado al portapapeles",
   "share_link_via_whatsapp": "Compartir por WhatsApp",
   "reset_link_expires_in": "Enlace de un solo uso válido durante {minutes} minutos",
-  "recovery_channel_manual_link": "Enlace manual"
+  "recovery_channel_manual_link": "Enlace manual",
+  "mail_unsaved_changes_hint": "Tus cambios sin guardar se guardarán automáticamente antes de enviar el correo de prueba.",
+  "mail_save_and_test": "Guardar y enviar prueba",
+  "mail_missing_webhook_hint": "Implementa primero tu aplicación web de Gmail Apps Script y pega la URL HTTPS /exec arriba antes de enviar un correo de prueba.",
+  "mail_missing_api_key_hint": "Introduce la clave API o el secreto compartido de Apps Script para el transporte HTTPS seleccionado antes de enviar un correo de prueba.",
+  "mail_apps_script_dev_url_hint": "Las URL de prueba /dev no funcionan para solicitudes del servidor. Usa Implementar → Nueva implementación → Aplicación web y copia la URL /exec.",
+  "mail_existing_secret_notice": "Ya hay un secreto compartido cifrado guardado. Mantenlo en tu implementación actual de Apps Script, o genera un nuevo secreto abajo y vuelve a guardar ambos.",
+  "mail_configured_ready": "Configurado",
+  "mail_setup_incomplete": "Configuración incompleta",
+  "mail_apps_script_access_warning": "Importante: Configure «Quién tiene acceso» en «Cualquier persona» (y NO en «Solo yo»), de lo contrario Google devolverá HTTP 401 y bloqueará el envío."
 }

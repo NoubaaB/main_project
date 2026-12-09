@@ -5269,5 +5269,14 @@
   "reset_link_copied": "Lien de récupération copié dans le presse-papiers",
   "share_link_via_whatsapp": "Partager via WhatsApp",
   "reset_link_expires_in": "Lien à usage unique valable pendant {minutes} minutes",
-  "recovery_channel_manual_link": "Lien manuel"
+  "recovery_channel_manual_link": "Lien manuel",
+  "mail_unsaved_changes_hint": "Les modifications non enregistrées seront sauvegardées automatiquement avant l'envoi de l'e-mail de test.",
+  "mail_save_and_test": "Enregistrer & envoyer un test",
+  "mail_missing_webhook_hint": "Déployez d'abord votre application Web Gmail Apps Script et collez l'URL HTTPS /exec ci-dessus avant d'envoyer un e-mail de test.",
+  "mail_missing_api_key_hint": "Saisissez la clé API ou le secret partagé Apps Script pour le transport HTTPS sélectionné avant d'envoyer un e-mail de test.",
+  "mail_apps_script_dev_url_hint": "Les URL de test /dev ne fonctionnent pas pour les requêtes serveur. Utilisez Déployer → Nouveau déploiement → Application Web et copiez l'URL /exec.",
+  "mail_existing_secret_notice": "Un secret partagé chiffré est déjà enregistré. Conservez-le dans votre déploiement Apps Script actuel, ou générez un nouveau secret ci-dessous et enregistrez à nouveau les deux.",
+  "mail_configured_ready": "Configuré",
+  "mail_setup_incomplete": "Configuration incomplète",
+  "mail_apps_script_access_warning": "Important : Définissez « Qui a accès » sur « Tout le monde » (et NON « Moi uniquement »), sinon Google renvoie une erreur HTTP 401 et bloque l'envoi."
 }
