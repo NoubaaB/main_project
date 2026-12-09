@@ -20,10 +20,15 @@ Route::controller(AuthController::class)->group(function () {
     Route::post("register", "register");
     //login route
     Route::post("login", "login");
+    //public password recovery routes
+    Route::post("auth/forgot-password", "forgotPassword");
+    Route::post("auth/reset-password/validate", "validateResetToken");
+    Route::post("auth/reset-password", "resetPassword");
 });
 
-// Public company logos endpoint (no auth required – used by login page)
+// Public company logos & branding/support endpoints (no auth required – used by login & reset pages)
 Route::get("public/company-logos", [App\Http\Controllers\CompanySettingController::class, "publicLogos"]);
+Route::get("public/company-branding", [App\Http\Controllers\CompanySettingController::class, "publicLogos"]);
 
 // Public application version info endpoint
 Route::get("version", function () {
@@ -77,6 +82,17 @@ Route::middleware(["auth:sanctum"])->group(
             Route::put('admin/roles/{role}', [App\Http\Controllers\RoleController::class, 'update']);
             Route::delete('admin/roles/{role}', [App\Http\Controllers\RoleController::class, 'destroy']);
         });
+
+        // ══════════════════════════════════════════════
+        //  MAIL CONFIGURATION & ACCOUNT RECOVERY (strict is_super_admin)
+        // ══════════════════════════════════════════════
+        Route::get('admin/mail-settings', [App\Http\Controllers\MailRecoveryController::class, 'index']);
+        Route::put('admin/mail-settings', [App\Http\Controllers\MailRecoveryController::class, 'update']);
+        Route::post('admin/mail-settings/test', [App\Http\Controllers\MailRecoveryController::class, 'test']);
+        Route::post('admin/mail-settings/diagnose', [App\Http\Controllers\MailRecoveryController::class, 'diagnose']);
+        Route::get('admin/mail-settings/preview-reset-email', [App\Http\Controllers\MailRecoveryController::class, 'previewResetEmail']);
+        Route::post('admin/users/{user}/send-password-reset', [App\Http\Controllers\MailRecoveryController::class, 'sendUserPasswordReset']);
+        Route::post('admin/users/{user}/generate-reset-link', [App\Http\Controllers\MailRecoveryController::class, 'generateResetLink']);
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  CHARGE ROUTES

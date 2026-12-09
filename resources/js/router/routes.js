@@ -16,6 +16,11 @@ const routes = [
     },
 
     {
+        path: "/reset-password",
+        redirect: (to) => ({ name: "reset_password", query: to.query })
+    },
+
+    {
         path: "/:pathMatch(.*)*",
         name: "NotFound",
         beforeEnter: function (to, from, next) {
@@ -698,15 +703,20 @@ const routes = [
                 path: "auth",
                 name: "auth",
                 redirect: { name: 'login' },
-                beforeEnter: function (to, from, next) {
-                    if (useAuth().is_auth) next({ name: 'index' });
-                    else next();
-                },
                 children: [
                     {
                         path: "login",
                         name: "login",
+                        beforeEnter: function (to, from, next) {
+                            if (useAuth().is_auth) next({ name: 'index' });
+                            else next();
+                        },
                         component: () => import("@/components/auth/login/Layout.vue")
+                    },
+                    {
+                        path: "reset-password",
+                        name: "reset_password",
+                        component: () => import("@/components/auth/reset/ResetPassword.vue")
                     }
                 ]
             }

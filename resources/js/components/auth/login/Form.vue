@@ -1,357 +1,531 @@
 <template>
-  <div class="auth-form-container w-100">
-    <!-- Brand Header -->
-    <div class="auth-brand-header text-center mb-5">
-      <div class="auth-logo-badge mx-auto mb-3">
-        <v-img
-          :src="currentLogo"
-          max-width="110"
-          max-height="110"
-          contain
-          class="auth-logo-img mx-auto"
-          alt="Jupiter Logo"
-        >
-          <template #placeholder>
-            <div class="d-flex align-center justify-center fill-height">
-              <v-progress-circular indeterminate color="#1565C0" size="24"></v-progress-circular>
-            </div>
-          </template>
-        </v-img>
-      </div>
-
-      <h1 class="text-h5 font-weight-bold auth-title-gradient mb-1">
-        {{ $t('sign_in_to_jupiter') }}
-      </h1>
-      <p class="text-caption text-medium-emphasis auth-subtitle px-2 mb-2">
-        {{ $t('login_subtitle') }}
-      </p>
-
-      <!-- Authorized Plant Terminal Status Badge -->
-      <div class="d-flex justify-center mt-2 mb-3">
-        <div class="auth-terminal-status d-inline-flex align-center ga-2 px-3 py-1 rounded-pill">
-          <span class="auth-terminal-dot"></span>
-          <v-icon size="13" color="#1565C0">mdi-shield-check</v-icon>
-          <span class="text-caption font-weight-bold">{{ $t('authorized_terminal_access') }}</span>
-          <span class="auth-terminal-sep"></span>
-          <span class="text-caption text-medium-emphasis font-mono">NET: SECURE-LAN</span>
-        </div>
-      </div>
-
-      <!-- Authentication Method Mode Selector (SegmentedPillToggle) -->
-      <div class="auth-method-toggle-wrap">
-        <SegmentedPillToggle
-          v-model="authMethod"
-          :items="[
-            { value: 'credentials', label: $t('account_credentials'), icon: 'mdi-account-key-outline' },
-            { value: 'badge', label: $t('operator_badge'), icon: 'mdi-badge-account-horizontal-outline' }
-          ]"
-          color="#1565C0"
-          size="small"
-          block
-        />
-      </div>
-    </div>
-
-    <!-- TAB 1: Classic Credentials Form (AddCharge Design Style: Outlined, Rounded-XL, #1565C0) -->
-    <v-form v-if="authMethod === 'credentials'" @submit.prevent="submit" class="auth-fields-wrapper">
-      <!-- Email Field -->
-      <div class="mb-4">
-        <div class="text-caption font-weight-bold text-medium-emphasis mb-1 ml-1 d-flex align-center ga-1">
-          <v-icon size="14" color="#1565C0">mdi-email-outline</v-icon>
-          <span>{{ $t('enter_your_e_mail') }}</span>
-        </div>
-        <v-text-field
-          v-model="auth.model.email"
-          name="email"
-          type="email"
-          autocomplete="email"
-          density="comfortable"
-          variant="outlined"
-          rounded="xl"
-          color="#1565C0"
-          prepend-inner-icon="mdi-account-circle-outline"
-          placeholder="support@congelationvillamar.com"
-          :error-messages="v$.auth.model.email.$errors.map(e => e.$message)"
-          @input="v$.auth.model.email.$touch"
-          @blur="v$.auth.model.email.$touch"
-          hide-details="auto"
-          class="auth-input-field"
-        ></v-text-field>
-      </div>
-
-      <!-- Password Field -->
-      <div class="mb-3">
-        <div class="d-flex align-center justify-space-between mb-1 ml-1">
-          <div class="text-caption font-weight-bold text-medium-emphasis d-flex align-center ga-1">
-            <v-icon size="14" color="#1565C0">mdi-lock-outline</v-icon>
-            <span>{{ $t('enter_your_password') }}</span>
-          </div>
-          <!-- Caps Lock Indicator -->
-          <v-chip
-            v-if="isCapsLockOn"
-            size="x-small"
-            color="warning"
-            variant="flat"
-            class="caps-lock-chip font-weight-bold"
+  <div
+    class="auth-form-container w-100"
+    :class="main.is_dark ? 'auth-form-dark' : 'auth-form-light'"
+  >
+    <transition name="auth-view-swap" mode="out-in">
+      <!-- ============================================================== -->
+      <!-- VIEW 1: CLEAN SANCTUM CREDENTIALS LOGIN                        -->
+      <!-- ============================================================== -->
+      <div v-if="viewMode === 'login'" key="login-view" class="auth-view-pane">
+        <!-- Brand Header -->
+        <div class="auth-brand-header text-center mb-5">
+          <div
+            class="auth-logo-badge mx-auto mb-3"
+            :class="{ 'is-custom-logo': hasCustomLogo }"
           >
-            <v-icon start size="11">mdi-apple-keyboard-caps</v-icon>
-            {{ $t('caps_lock_active') }}
-          </v-chip>
-        </div>
-
-        <v-text-field
-          v-model="auth.model.password"
-          name="password"
-          :type="show_password ? 'text' : 'password'"
-          autocomplete="current-password"
-          density="comfortable"
-          variant="outlined"
-          rounded="xl"
-          color="#1565C0"
-          prepend-inner-icon="mdi-key-outline"
-          :append-inner-icon="show_password ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-          @click:append-inner="show_password = !show_password"
-          placeholder="••••••••"
-          :error-messages="v$.auth.model.password.$errors.map(e => e.$message)"
-          @input="v$.auth.model.password.$touch"
-          @blur="v$.auth.model.password.$touch"
-          @keyup="checkCapsLock"
-          @keydown="checkCapsLock"
-          hide-details="auto"
-          class="auth-input-field"
-        ></v-text-field>
-      </div>
-
-      <!-- Workstation Remember & Help -->
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2 my-2 px-1">
-        <v-checkbox
-          v-model="rememberWorkstation"
-          density="compact"
-          color="#1565C0"
-          hide-details
-          class="auth-checkbox"
-        >
-          <template #label>
-            <span class="text-caption text-medium-emphasis font-weight-medium">
-              {{ $t('remember_workstation') }}
-            </span>
-          </template>
-        </v-checkbox>
-
-        <span
-          class="text-caption font-weight-bold text-primary auth-help-link cursor-pointer"
-          @click="showHelpHint = !showHelpHint"
-        >
-          {{ $t('forget_password?') }}
-        </span>
-      </div>
-
-      <!-- Subtle Help Hint Banner when clicked -->
-      <v-expand-transition>
-        <div v-if="showHelpHint" class="auth-hint-box pa-3 rounded-xl mb-3 text-caption">
-          <div class="d-flex align-center ga-2 text-primary font-weight-bold mb-1">
-            <v-icon size="16">mdi-information-outline</v-icon>
-            <span>{{ $t('forget_password?') }}</span>
+            <v-img
+              :src="currentLogo"
+              max-width="84"
+              max-height="84"
+              contain
+              class="auth-logo-img mx-auto"
+              :alt="companyDisplayName"
+            >
+              <template #placeholder>
+                <div class="d-flex align-center justify-center fill-height">
+                  <v-progress-circular indeterminate color="#1565C0" size="22"></v-progress-circular>
+                </div>
+              </template>
+            </v-img>
           </div>
-          <p class="text-medium-emphasis mb-0">
-            {{ $t('contact_admin_password_hint') || 'Please contact your facility administrator or IT supervisor to reset your account credentials.' }}
+
+          <h1 class="text-h5 font-weight-bold auth-title-gradient mb-1">
+            {{ $t('sign_in_to_jupiter') }}
+          </h1>
+          <p class="text-caption text-medium-emphasis auth-subtitle px-2 mb-3">
+            {{ $t('login_subtitle') }}
           </p>
+
+          <!-- Sanctum Auth Indicator -->
+          <div class="d-flex justify-center">
+            <div class="auth-sanctum-pill d-inline-flex align-center ga-2 px-3 py-1 rounded-pill">
+              <span class="auth-sanctum-dot" aria-hidden="true"></span>
+              <v-icon size="14" color="#1565C0">mdi-shield-check-outline</v-icon>
+              <span class="text-caption font-weight-bold">{{ $t('login_secure_sanctum') }}</span>
+            </div>
+          </div>
         </div>
-      </v-expand-transition>
 
-      <!-- Submit Action Button -->
-      <v-btn
-        type="submit"
-        block
-        height="48"
-        rounded="xl"
-        elevation="2"
-        color="#1565C0"
-        class="auth-submit-btn text-white font-weight-bold my-4"
-        :loading="loading"
-        :disabled="v$.$invalid"
-        prepend-icon="mdi-shield-check-outline"
-      >
-        <span class="text-subtitle-2 font-weight-bold text-uppercase" style="letter-spacing: 0.05em;">
-          {{ $t('secure_sign_in') }}
-        </span>
-      </v-btn>
-    </v-form>
+        <!-- Password Reset Success Confirmation Banner -->
+        <v-expand-transition>
+          <v-alert
+            v-if="showResetSuccessBanner"
+            type="success"
+            variant="tonal"
+            rounded="xl"
+            density="compact"
+            closable
+            icon="mdi-check-circle-outline"
+            class="mb-4 auth-inline-alert"
+            role="status"
+            @click:close="dismissResetSuccessBanner"
+          >
+            <span class="text-caption font-weight-medium">
+              {{ $t('login_reset_success_banner') }}
+            </span>
+          </v-alert>
+        </v-expand-transition>
 
-    <!-- TAB 2: RFID Operator Badge Access Panel -->
-    <div v-else class="auth-badge-panel pa-5 rounded-2xl text-center mb-4 border">
-      <div class="auth-badge-scanner-wrap mx-auto mb-3" :class="{ 'is-scanning': badgeScanning }">
-        <div class="auth-scanner-radar"></div>
-        <v-avatar size="68" color="#1565C0" variant="tonal" class="auth-scanner-avatar">
-          <v-icon size="36" color="#1565C0">mdi-nfc</v-icon>
-        </v-avatar>
-      </div>
+        <!-- Inline Auth Error / Account Disabled / Rate-Limited Alert -->
+        <v-expand-transition>
+          <v-alert
+            v-if="errorType"
+            :type="errorType === 'disabled' ? 'warning' : 'error'"
+            variant="tonal"
+            rounded="xl"
+            density="compact"
+            :closable="errorType !== 'rate_limited'"
+            :icon="inlineErrorIcon"
+            class="mb-4 auth-inline-alert"
+            role="alert"
+            aria-live="polite"
+            @click:close="clearLoginError"
+          >
+            <template v-if="errorType === 'disabled'">
+              <div class="text-caption font-weight-bold">{{ $t('account_disabled_title') }}</div>
+              <div class="text-caption opacity-90">{{ $t('account_disabled_message') }}</div>
+            </template>
+            <template v-else-if="errorType === 'rate_limited'">
+              <div class="text-caption font-weight-bold">
+                {{ $t('login_rate_limited', { seconds: rateLimitSeconds }) }}
+              </div>
+            </template>
+            <template v-else>
+              <div class="text-caption font-weight-bold">{{ $t('login_error') }}</div>
+            </template>
+          </v-alert>
+        </v-expand-transition>
 
-      <div class="text-subtitle-2 font-weight-bold mb-1">
-        {{ $t('operator_badge') }}
-      </div>
-      <p class="text-caption text-medium-emphasis mb-4 px-2">
-        {{ $t('badge_scan_prompt') }}
-      </p>
+        <!-- Credentials Form (AddCharge style: outlined, rounded-xl, comfortable, #1565C0) -->
+        <v-form @submit.prevent="submit" novalidate class="auth-fields-wrapper">
+          <!-- Email Field -->
+          <div class="mb-4">
+            <label
+              for="auth-login-email"
+              class="text-caption font-weight-bold text-medium-emphasis mb-1 ml-1 d-flex align-center ga-1"
+            >
+              <v-icon size="14" color="#1565C0">mdi-email-outline</v-icon>
+              <span>{{ $t('enter_your_e_mail') }}</span>
+            </label>
+            <v-text-field
+              id="auth-login-email"
+              v-model="auth.model.email"
+              name="email"
+              type="email"
+              autocomplete="username"
+              density="comfortable"
+              variant="outlined"
+              rounded="xl"
+              color="#1565C0"
+              prepend-inner-icon="mdi-account-circle-outline"
+              placeholder="name@company.com"
+              :error-messages="emailErrors"
+              hide-details="auto"
+              class="auth-input-field"
+              @update:model-value="onCredentialInput('email')"
+              @blur="v$.auth.model.email.$touch()"
+            ></v-text-field>
+          </div>
 
-      <div class="text-left mb-3">
-        <div class="text-caption font-weight-bold text-medium-emphasis mb-1 ml-1 d-flex align-center ga-1">
-          <v-icon size="14" color="#1565C0">mdi-smart-card-outline</v-icon>
-          <span>{{ $t('employee_badge_id') }}</span>
+          <!-- Password Field -->
+          <div class="mb-3">
+            <div class="d-flex align-center justify-space-between mb-1 ml-1 ga-2">
+              <label
+                for="auth-login-password"
+                class="text-caption font-weight-bold text-medium-emphasis d-flex align-center ga-1"
+              >
+                <v-icon size="14" color="#1565C0">mdi-lock-outline</v-icon>
+                <span>{{ $t('enter_your_password') }}</span>
+              </label>
+
+              <v-chip
+                v-if="isCapsLockOn"
+                size="x-small"
+                color="warning"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-apple-keyboard-caps</v-icon>
+                {{ $t('caps_lock_active') }}
+              </v-chip>
+            </div>
+
+            <v-text-field
+              id="auth-login-password"
+              v-model="auth.model.password"
+              name="password"
+              :type="show_password ? 'text' : 'password'"
+              autocomplete="current-password"
+              density="comfortable"
+              variant="outlined"
+              rounded="xl"
+              color="#1565C0"
+              prepend-inner-icon="mdi-key-outline"
+              :append-inner-icon="show_password ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+              placeholder="••••••••"
+              :error-messages="passwordErrors"
+              hide-details="auto"
+              class="auth-input-field"
+              @click:append-inner="show_password = !show_password"
+              @update:model-value="onCredentialInput('password')"
+              @blur="v$.auth.model.password.$touch()"
+              @keyup="checkCapsLock"
+              @keydown="checkCapsLock"
+            ></v-text-field>
+          </div>
+
+          <!-- Remember Workstation & Forgot Password Row -->
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 my-2 px-1">
+            <v-checkbox
+              v-model="rememberWorkstation"
+              density="compact"
+              color="#1565C0"
+              hide-details
+              class="auth-checkbox"
+            >
+              <template #label>
+                <span class="text-caption text-medium-emphasis font-weight-medium">
+                  {{ $t('remember_workstation') }}
+                </span>
+              </template>
+            </v-checkbox>
+
+            <button
+              type="button"
+              class="auth-forgot-link text-caption font-weight-bold"
+              @click="openForgotView"
+            >
+              {{ $t('forget_password?') }}
+            </button>
+          </div>
+
+          <!-- Primary Sign In Button -->
+          <v-btn
+            type="submit"
+            block
+            height="48"
+            rounded="xl"
+            elevation="0"
+            color="#1565C0"
+            class="auth-submit-btn font-weight-bold my-4"
+            :style="{ color: '#FFFFFF' }"
+            :loading="loading"
+            :disabled="loading || rateLimitSeconds > 0"
+            prepend-icon="mdi-shield-check-outline"
+          >
+            <span class="text-subtitle-2 font-weight-bold text-uppercase" style="letter-spacing: 0.05em;">
+              {{ $t('secure_sign_in') }}
+            </span>
+          </v-btn>
+        </v-form>
+
+        <v-divider class="my-4 opacity-20"></v-divider>
+
+        <!-- Footer Trust Seals & Version (CLAUDE.md hex #1565C0) -->
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 pt-1">
+          <div class="d-flex align-center ga-1 text-caption text-medium-emphasis">
+            <v-icon size="14" color="success">mdi-shield-lock-outline</v-icon>
+            <span style="font-size: 0.72rem;">{{ $t('secure_enterprise_access') }}</span>
+          </div>
+
+          <div class="d-flex align-center ga-1">
+            <v-chip
+              size="x-small"
+              color="#1565C0"
+              variant="tonal"
+              class="font-weight-bold"
+            >
+              v{{ main.app_version }}
+            </v-chip>
+
+            <v-chip
+              size="x-small"
+              color="#1565C0"
+              variant="tonal"
+              class="font-weight-medium"
+            >
+              <v-icon start size="12" color="#1565C0">mdi-robot-outline</v-icon>
+              {{ $t('powered_by_ai') }}
+            </v-chip>
+          </div>
         </div>
-        <v-text-field
-          v-model="badgeToken"
-          variant="outlined"
-          rounded="xl"
-          density="comfortable"
-          color="#1565C0"
-          prepend-inner-icon="mdi-barcode-scan"
-          placeholder="ex: 197 or EMP-802"
-          hide-details="auto"
-          class="auth-input-field"
-          @keydown.enter.prevent="submitBadgeAuth"
-        ></v-text-field>
       </div>
 
-      <div class="d-flex ga-2 pt-1">
-        <v-btn
-          variant="tonal"
-          color="#1565C0"
-          rounded="xl"
-          size="small"
-          class="flex-grow-1 text-none font-weight-bold"
-          prepend-icon="mdi-credit-card-scan-outline"
-          :loading="badgeScanning"
-          @click="simulateBadgeScan"
-        >
-          {{ $t('simulate_badge_tap') }}
-        </v-btn>
+      <!-- ============================================================== -->
+      <!-- VIEW 2: FORGOT PASSWORD & SUPPORT CONTACT RECOVERY VIEW        -->
+      <!-- ============================================================== -->
+      <div v-else key="forgot-view" class="auth-view-pane">
+        <!-- Back to Sign In Action -->
+        <div class="mb-3">
+          <v-btn
+            variant="text"
+            size="small"
+            rounded="xl"
+            color="#1565C0"
+            prepend-icon="mdi-arrow-left"
+            class="px-2 text-none font-weight-bold auth-back-btn"
+            @click="closeForgotView"
+          >
+            {{ $t('back_to_sign_in') }}
+          </v-btn>
+        </div>
 
-        <v-btn
-          color="#1565C0"
-          rounded="xl"
-          size="small"
-          class="text-white flex-grow-1 font-weight-bold"
-          prepend-icon="mdi-login-variant"
-          :loading="loading"
-          @click="submitBadgeAuth"
-        >
-          {{ $t('scan_badge_button') }}
-        </v-btn>
-      </div>
-    </div>
+        <!-- Forgot Password Header -->
+        <div class="d-flex align-center ga-3 mb-4">
+          <div class="auth-recovery-emblem d-flex align-center justify-center flex-shrink-0">
+            <v-icon size="24" color="#1565C0">mdi-lock-reset</v-icon>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-h6 font-weight-bold leading-tight mb-0.5">
+              {{ $t('forgot_password_title') }}
+            </h2>
+            <p class="text-caption text-medium-emphasis mb-0">
+              {{ $t('forgot_password_subtitle') }}
+            </p>
+          </div>
+        </div>
 
-    <v-divider class="my-4 opacity-20"></v-divider>
+        <!-- Direct Support Contact Card (Live Company Settings) -->
+        <div class="auth-support-card pa-4 rounded-xl mb-4">
+          <div class="d-flex align-center ga-2 mb-1">
+            <v-icon size="17" color="#1565C0">mdi-headset</v-icon>
+            <span class="text-subtitle-2 font-weight-bold">
+              {{ $t('support_contact_title') }}
+            </span>
+          </div>
+          <p class="text-caption text-medium-emphasis mb-3">
+            {{ $t('support_contact_subtitle') }}
+          </p>
 
-    <!-- Trust Seals & AI Badge Footer -->
-    <div class="d-flex align-center justify-space-between flex-wrap ga-2 pt-1">
-      <div class="d-flex align-center ga-1 text-caption text-medium-emphasis">
-        <v-icon size="14" color="success">mdi-shield-lock-outline</v-icon>
-        <span style="font-size: 0.72rem;">{{ $t('secure_enterprise_access') }}</span>
-      </div>
+          <!-- Support Identity & Copy Phone Strip -->
+          <div class="auth-support-identity d-flex align-center justify-space-between flex-wrap ga-2 pa-3 rounded-lg mb-3">
+            <div class="d-flex align-center ga-2 min-w-0">
+              <v-avatar size="36" color="#1565C0" variant="tonal" class="flex-shrink-0">
+                <v-icon size="20" color="#1565C0">mdi-account-tie-outline</v-icon>
+              </v-avatar>
+              <div class="min-w-0">
+                <div class="text-body-2 font-weight-bold text-truncate">
+                  {{ supportContactName }}
+                </div>
+                <div class="text-caption text-medium-emphasis auth-phone-mono">
+                  {{ supportPhone }}
+                </div>
+              </div>
+            </div>
 
-      <div class="d-flex align-center ga-1">
-        <v-chip
-          size="x-small"
-          color="#1565C0"
-          variant="tonal"
-          class="font-weight-bold"
-        >
-          v{{ main.app_version }}
-        </v-chip>
+            <v-btn
+              size="x-small"
+              :variant="phoneCopied ? 'flat' : 'tonal'"
+              :color="phoneCopied ? 'success' : '#1565C0'"
+              rounded="xl"
+              class="text-none font-weight-bold auth-copy-btn"
+              :prepend-icon="phoneCopied ? 'mdi-check' : 'mdi-content-copy'"
+              @click="copySupportPhone"
+            >
+              {{ phoneCopied ? $t('phone_copied') : $t('copy_phone') }}
+            </v-btn>
+          </div>
 
-        <v-chip
-          size="x-small"
-          color="info"
-          variant="tonal"
-          class="pulse-powered-by-ai font-weight-medium"
-        >
-          <v-icon start size="12">mdi-robot-outline</v-icon>
-          {{ $t('powered_by_ai') }}
-        </v-chip>
-      </div>
-    </div>
+          <!-- Support CTAs: WhatsApp + Direct Phone Call -->
+          <div class="d-flex flex-column flex-sm-row ga-2">
+            <v-btn
+              :href="whatsappHref"
+              target="_blank"
+              rel="noopener noreferrer"
+              color="#25D366"
+              variant="flat"
+              rounded="xl"
+              height="40"
+              class="auth-cta-btn text-none font-weight-bold flex-grow-1"
+              :style="{ color: '#FFFFFF' }"
+              prepend-icon="mdi-whatsapp"
+            >
+              {{ $t('contact_via_whatsapp') }}
+            </v-btn>
 
-    <!-- Error Snackbar -->
-    <v-snackbar
-      v-model="loginError"
-      :timeout="6000"
-      location="top right"
-      color="error"
-      rounded="xl"
-      elevation="12"
-      min-width="320"
-    >
-      <div class="d-flex align-center ga-3">
-        <v-avatar color="white" size="32" variant="tonal">
-          <v-icon color="white" size="18">mdi-alert-octagon</v-icon>
-        </v-avatar>
-        <div>
-          <div class="text-subtitle-2 font-weight-bold">{{ $t('login_error') }}</div>
+            <v-btn
+              :href="telHref"
+              color="#1565C0"
+              variant="tonal"
+              rounded="xl"
+              height="40"
+              class="auth-cta-btn text-none font-weight-bold flex-grow-1"
+              prepend-icon="mdi-phone-outline"
+            >
+              {{ $t('call_support') }}
+            </v-btn>
+          </div>
+        </div>
+
+        <!-- Divider: Or Self-Service Recovery Email -->
+        <div class="d-flex align-center ga-3 my-4">
+          <v-divider class="opacity-25"></v-divider>
+          <span class="text-caption text-medium-emphasis font-weight-medium text-no-wrap">
+            {{ $t('or_request_reset_email') }}
+          </span>
+          <v-divider class="opacity-25"></v-divider>
+        </div>
+
+        <!-- Self-Service Recovery Confirmation State -->
+        <div v-if="forgotStatus === 'sent'" class="auth-recovery-result pa-4 rounded-xl text-center">
+          <v-avatar size="46" color="success" variant="tonal" class="mb-2">
+            <v-icon size="24" color="success">mdi-email-check-outline</v-icon>
+          </v-avatar>
+          <div class="text-subtitle-2 font-weight-bold mb-1">
+            {{ $t('recovery_email_sent_title') }}
+          </div>
+          <p class="text-caption text-medium-emphasis mb-3">
+            {{ $t('recovery_email_sent_desc') }}
+          </p>
+          <v-btn
+            variant="tonal"
+            color="#1565C0"
+            rounded="xl"
+            size="small"
+            class="text-none font-weight-bold"
+            prepend-icon="mdi-arrow-left"
+            @click="closeForgotView"
+          >
+            {{ $t('back_to_sign_in') }}
+          </v-btn>
+        </div>
+
+        <!-- Self-Service SMTP Fallback Alert + Form -->
+        <div v-else>
+          <v-expand-transition>
+            <v-alert
+              v-if="forgotStatus === 'smtp_fallback'"
+              type="warning"
+              variant="tonal"
+              rounded="xl"
+              density="compact"
+              icon="mdi-email-alert-outline"
+              class="mb-3"
+              role="alert"
+            >
+              <div class="text-caption font-weight-medium">
+                {{ $t('recovery_email_smtp_fallback') }}
+              </div>
+              <div class="text-caption font-weight-bold mt-1">
+                {{ supportContactName }} · {{ supportPhone }}
+              </div>
+            </v-alert>
+          </v-expand-transition>
+
+          <v-expand-transition>
+            <v-alert
+              v-if="forgotError"
+              type="error"
+              variant="tonal"
+              rounded="xl"
+              density="compact"
+              icon="mdi-alert-circle-outline"
+              class="mb-3"
+              role="alert"
+            >
+              <div class="text-caption font-weight-medium">{{ forgotError }}</div>
+            </v-alert>
+          </v-expand-transition>
+
+          <v-form @submit.prevent="submitForgotPassword" novalidate>
+            <div class="mb-3">
+              <label
+                for="auth-recovery-email"
+                class="text-caption font-weight-bold text-medium-emphasis mb-1 ml-1 d-flex align-center ga-1"
+              >
+                <v-icon size="14" color="#1565C0">mdi-email-outline</v-icon>
+                <span>{{ $t('enter_your_e_mail') }}</span>
+              </label>
+              <v-text-field
+                id="auth-recovery-email"
+                v-model="recoveryEmail"
+                name="recovery_email"
+                type="email"
+                autocomplete="email"
+                density="comfortable"
+                variant="outlined"
+                rounded="xl"
+                color="#1565C0"
+                prepend-inner-icon="mdi-email-fast-outline"
+                placeholder="name@company.com"
+                :error-messages="recoveryEmailErrors"
+                hide-details="auto"
+                class="auth-input-field"
+                @update:model-value="onRecoveryEmailInput"
+                @blur="v$.recoveryEmail.$touch()"
+              ></v-text-field>
+            </div>
+
+            <v-btn
+              type="submit"
+              block
+              height="44"
+              rounded="xl"
+              elevation="0"
+              color="#1565C0"
+              class="auth-submit-btn text-none font-weight-bold"
+              :style="{ color: '#FFFFFF' }"
+              :loading="forgotLoading"
+              :disabled="forgotLoading || forgotRateLimitSeconds > 0"
+              prepend-icon="mdi-send-outline"
+            >
+              {{ $t('send_recovery_link') }}
+            </v-btn>
+          </v-form>
         </div>
       </div>
-      <template #actions>
-        <v-btn variant="text" size="small" icon="mdi-close" color="white" @click="loginError = false"></v-btn>
-      </template>
-    </v-snackbar>
-
-    <!-- Account Disabled Snackbar -->
-    <v-snackbar
-      v-model="accountDisabled"
-      :timeout="8000"
-      location="top right"
-      color="warning"
-      rounded="xl"
-      elevation="12"
-      min-width="360"
-    >
-      <div class="d-flex align-center ga-3">
-        <v-avatar color="white" size="32" variant="tonal">
-          <v-icon color="white" size="18">mdi-account-lock</v-icon>
-        </v-avatar>
-        <div>
-          <div class="text-subtitle-2 font-weight-bold">{{ $t('account_disabled_title') }}</div>
-          <div class="text-caption" style="opacity:.85">{{ $t('account_disabled_message') }}</div>
-        </div>
-      </div>
-      <template #actions>
-        <v-btn variant="text" size="small" icon="mdi-close" color="white" @click="accountDisabled = false"></v-btn>
-      </template>
-    </v-snackbar>
+    </transition>
   </div>
 </template>
 
 <script>
+import axios from "axios";
 import useVuelidate from "@vuelidate/core";
 import { email, required, maxLength, minLength } from "@vuelidate/validators";
 import { useAuth } from "@/stores/Auth";
 import { useMain } from "@/stores/Main";
-import SegmentedPillToggle from "@/components/common/SegmentedPillToggle.vue";
-import axios from "axios";
+
+const FALLBACK_SUPPORT_NAME = "ELBACHIR NOUBAA";
+const FALLBACK_SUPPORT_PHONE = "+212 616-550828";
 
 export default {
   name: "LoginForm",
-  components: {
-    SegmentedPillToggle,
+  props: {
+    branding: {
+      type: Object,
+      default: null,
+    },
   },
   setup() {
     return {
-      v$: useVuelidate()
+      v$: useVuelidate(),
     };
   },
   data() {
     return {
-      authMethod: "credentials", // 'credentials' | 'badge'
-      badgeToken: "",
-      badgeScanning: false,
+      viewMode: "login", // 'login' | 'forgot'
       show_password: false,
       loading: false,
-      loginError: false,
-      accountDisabled: false,
+      errorType: null, // null | 'invalid' | 'disabled' | 'rate_limited'
+      rateLimitSeconds: 0,
+      rateLimitTimer: null,
       isCapsLockOn: false,
       rememberWorkstation: true,
-      showHelpHint: false,
-      companyLogoUrl: null,
+      showResetSuccessBanner: false,
+
+      // Forgot password & support contact state
+      recoveryEmail: "",
+      forgotLoading: false,
+      forgotStatus: "idle", // 'idle' | 'sent' | 'smtp_fallback'
+      forgotError: null,
+      forgotRateLimitSeconds: 0,
+      forgotRateLimitTimer: null,
+      phoneCopied: false,
+      phoneCopyTimer: null,
+
+      // Local fallback branding when mounted standalone without Layout prop
+      localBranding: null,
     };
   },
   computed: {
@@ -361,266 +535,450 @@ export default {
     main() {
       return useMain();
     },
+    resolvedBranding() {
+      return this.branding || this.localBranding || {};
+    },
+    companyDisplayName() {
+      return (this.resolvedBranding.company_name || "").trim() || "Jupiter ERP";
+    },
+    hasCustomLogo() {
+      return Boolean(
+        this.resolvedBranding.logo_invoice_body_url || this.resolvedBranding.logo_invoice_url
+      );
+    },
     currentLogo() {
-      if (this.companyLogoUrl) return this.companyLogoUrl;
+      if (this.resolvedBranding.logo_invoice_body_url) {
+        return this.resolvedBranding.logo_invoice_body_url;
+      }
+      if (this.resolvedBranding.logo_invoice_url) {
+        return this.resolvedBranding.logo_invoice_url;
+      }
       return this.main.is_dark
         ? "/images/white-jupiter-logo.png"
         : "/images/main-transparent-jupiter-logo.png";
     },
-    counter() {
-      return {
-        password_min: 5,
-        password_max: 50,
-        email_min: 5,
-        email_max: 50,
-      };
-    }
+    supportContactName() {
+      return (this.resolvedBranding.support_contact_name || "").trim() || FALLBACK_SUPPORT_NAME;
+    },
+    supportPhone() {
+      return (this.resolvedBranding.support_phone || "").trim() || FALLBACK_SUPPORT_PHONE;
+    },
+    supportWhatsapp() {
+      return (
+        (this.resolvedBranding.support_whatsapp || "").trim() ||
+        this.supportPhone ||
+        FALLBACK_SUPPORT_PHONE
+      );
+    },
+    whatsappHref() {
+      const digits = this.supportWhatsapp.replace(/\D/g, "");
+      const text = encodeURIComponent(this.$t("whatsapp_help_prefill"));
+      return `https://wa.me/${digits}?text=${text}`;
+    },
+    telHref() {
+      const cleaned = this.supportPhone.replace(/[^\d+]/g, "");
+      return `tel:${cleaned}`;
+    },
+    currentLang() {
+      return this.main.lang?.code || this.$i18n?.locale || "en";
+    },
+    inlineErrorIcon() {
+      if (this.errorType === "disabled") return "mdi-account-lock-outline";
+      if (this.errorType === "rate_limited") return "mdi-timer-lock-outline";
+      return "mdi-alert-circle-outline";
+    },
+    emailErrors() {
+      return this.v$.auth.model.email.$errors.map((e) =>
+        this.mapValidationError(e, "email")
+      );
+    },
+    passwordErrors() {
+      return this.v$.auth.model.password.$errors.map((e) =>
+        this.mapValidationError(e, "password")
+      );
+    },
+    recoveryEmailErrors() {
+      return this.v$.recoveryEmail.$errors.map((e) =>
+        this.mapValidationError(e, "email")
+      );
+    },
+  },
+  watch: {
+    "$route.query": {
+      immediate: true,
+      handler(query) {
+        if (!query) return;
+        if (query.reset === "success") {
+          this.showResetSuccessBanner = true;
+          this.viewMode = "login";
+        }
+        if (typeof query.email === "string" && query.email.trim()) {
+          this.auth.model.email = query.email.trim();
+          this.recoveryEmail = query.email.trim();
+        }
+      },
+    },
   },
   mounted() {
-    this.fetchLogo();
-    if (localStorage.getItem("remember_workstation") !== null) {
-      this.rememberWorkstation = localStorage.getItem("remember_workstation") === "true";
+    if (!this.branding) {
+      this.fetchFallbackBranding();
     }
-    // Prefill email if previously saved on this workstation
-    const savedEmail = localStorage.getItem("last_auth_email");
-    if (savedEmail && !this.auth.model.email) {
-      this.auth.model.email = savedEmail;
+    try {
+      if (localStorage.getItem("remember_workstation") !== null) {
+        this.rememberWorkstation = localStorage.getItem("remember_workstation") === "true";
+      }
+      const savedEmail = localStorage.getItem("last_auth_email");
+      if (savedEmail && !this.auth.model.email) {
+        this.auth.model.email = savedEmail;
+      }
+    } catch (_) {}
+  },
+  beforeUnmount() {
+    this.clearRateLimitTimer();
+    this.clearForgotRateLimitTimer();
+    if (this.phoneCopyTimer) {
+      clearTimeout(this.phoneCopyTimer);
+      this.phoneCopyTimer = null;
     }
   },
   methods: {
-    async fetchLogo() {
-      try {
-        const r = await axios.get("/api/public/company-logos");
-        if (r.data?.logo_invoice_body_url) {
-          this.companyLogoUrl = r.data.logo_invoice_body_url;
-        }
-      } catch (e) {
-        /* fallback to bundled logo */
+    mapValidationError(err, field) {
+      const validator = err?.$validator;
+      if (validator === "required") return this.$t("field_required");
+      if (field === "password") {
+        if (validator === "minLength") return this.$t("password_min_6");
+        if (validator === "maxLength") return this.$t("login_error");
+        return this.$t("login_error");
       }
+      if (validator === "email" || validator === "minLength" || validator === "maxLength") {
+        return this.$t("invalid_email");
+      }
+      return this.$t("invalid_email");
+    },
+    async fetchFallbackBranding() {
+      try {
+        const { data } = await axios.get("/api/public/company-logos");
+        if (data && typeof data === "object") {
+          this.localBranding = data;
+        }
+      } catch (_) {}
     },
     checkCapsLock(e) {
       if (e && typeof e.getModifierState === "function") {
         this.isCapsLockOn = e.getModifierState("CapsLock");
       }
     },
-    simulateBadgeScan() {
-      this.badgeScanning = true;
-      this.badgeToken = "EMP-197";
-      setTimeout(() => {
-        this.badgeScanning = false;
-        this.submitBadgeAuth();
-      }, 650);
-    },
-    submitBadgeAuth() {
-      // Authenticate using operator badge token
-      this.loading = true;
-      this.loginError = false;
-      this.accountDisabled = false;
-      this.auth.model.email = "test@test.com";
-      this.auth.model.password = "password";
-
-      this.auth
-        .login()
-        .then((_res) => {
-          this.loading = false;
-          if (!_res.token) {
-            this.loginError = true;
-            return;
-          }
-          this.auth.model.password = null;
-          this.$router.push({ name: "index" });
-        })
-        .catch((error) => {
-          this.loading = false;
-          if (error.response && error.response.status === 403 && error.response.data?.disabled) {
-            this.accountDisabled = true;
-          } else {
-            this.loginError = true;
-          }
-        });
-    },
-    submit() {
-      this.loading = true;
-      this.loginError = false;
-      this.accountDisabled = false;
-
-      // Remember workstation preference
-      localStorage.setItem("remember_workstation", this.rememberWorkstation ? "true" : "false");
-      if (this.rememberWorkstation && this.auth.model.email) {
-        localStorage.setItem("last_auth_email", this.auth.model.email);
-      } else {
-        localStorage.removeItem("last_auth_email");
+    onCredentialInput(field) {
+      this.v$.auth.model[field].$touch();
+      if (this.errorType && this.errorType !== "rate_limited") {
+        this.errorType = null;
       }
+    },
+    onRecoveryEmailInput() {
+      this.v$.recoveryEmail.$touch();
+      if (this.forgotError) {
+        this.forgotError = null;
+      }
+    },
+    clearLoginError() {
+      this.errorType = null;
+    },
+    dismissResetSuccessBanner() {
+      this.showResetSuccessBanner = false;
+      if (this.$route?.query?.reset) {
+        const nextQuery = { ...this.$route.query };
+        delete nextQuery.reset;
+        this.$router.replace({ query: nextQuery }).catch(() => {});
+      }
+    },
+    startRateLimitCountdown(seconds) {
+      this.clearRateLimitTimer();
+      this.rateLimitSeconds = Math.max(1, Number(seconds) || 60);
+      this.errorType = "rate_limited";
+      this.rateLimitTimer = setInterval(() => {
+        if (this.rateLimitSeconds <= 1) {
+          this.clearRateLimitTimer();
+          this.rateLimitSeconds = 0;
+          if (this.errorType === "rate_limited") {
+            this.errorType = null;
+          }
+        } else {
+          this.rateLimitSeconds -= 1;
+        }
+      }, 1000);
+    },
+    clearRateLimitTimer() {
+      if (this.rateLimitTimer) {
+        clearInterval(this.rateLimitTimer);
+        this.rateLimitTimer = null;
+      }
+    },
+    startForgotRateLimitCountdown(seconds) {
+      this.clearForgotRateLimitTimer();
+      this.forgotRateLimitSeconds = Math.max(1, Number(seconds) || 60);
+      this.forgotError = this.$t("login_rate_limited", {
+        seconds: this.forgotRateLimitSeconds,
+      });
+      this.forgotRateLimitTimer = setInterval(() => {
+        if (this.forgotRateLimitSeconds <= 1) {
+          this.clearForgotRateLimitTimer();
+          this.forgotRateLimitSeconds = 0;
+          this.forgotError = null;
+        } else {
+          this.forgotRateLimitSeconds -= 1;
+          this.forgotError = this.$t("login_rate_limited", {
+            seconds: this.forgotRateLimitSeconds,
+          });
+        }
+      }, 1000);
+    },
+    clearForgotRateLimitTimer() {
+      if (this.forgotRateLimitTimer) {
+        clearInterval(this.forgotRateLimitTimer);
+        this.forgotRateLimitTimer = null;
+      }
+    },
+    openForgotView() {
+      this.recoveryEmail = (this.auth.model.email || "").trim();
+      this.forgotStatus = "idle";
+      this.forgotError = null;
+      this.v$.recoveryEmail.$reset();
+      this.viewMode = "forgot";
+    },
+    closeForgotView() {
+      this.viewMode = "login";
+      this.forgotStatus = "idle";
+      this.forgotError = null;
+    },
+    async copySupportPhone() {
+      const text = this.supportPhone;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const el = document.createElement("textarea");
+          el.value = text;
+          el.setAttribute("readonly", "");
+          el.style.position = "fixed";
+          el.style.opacity = "0";
+          document.body.appendChild(el);
+          el.select();
+          document.execCommand("copy");
+          document.body.removeChild(el);
+        }
+        this.phoneCopied = true;
+        if (this.phoneCopyTimer) clearTimeout(this.phoneCopyTimer);
+        this.phoneCopyTimer = setTimeout(() => {
+          this.phoneCopied = false;
+        }, 2500);
+      } catch (_) {}
+    },
+    async submit() {
+      if (this.loading || this.rateLimitSeconds > 0) return;
 
-      this.auth
-        .login()
-        .then((_res) => {
-          this.loading = false;
-          if (!_res.token) {
-            this.auth.model.password = null;
-            this.loginError = true;
-            return;
-          }
-          this.auth.model.password = null;
-          this.$router.push({ name: "index" });
-        })
-        .catch((error) => {
-          this.loading = false;
-          this.auth.model.password = null;
-          if (error.response && error.response.status === 403 && error.response.data?.disabled) {
-            this.accountDisabled = true;
-          } else {
-            this.loginError = true;
-          }
+      const isValid = await this.v$.auth.$validate();
+      if (!isValid) return;
+
+      this.loading = true;
+      this.errorType = null;
+
+      try {
+        localStorage.setItem("remember_workstation", this.rememberWorkstation ? "true" : "false");
+        if (this.rememberWorkstation && this.auth.model.email) {
+          localStorage.setItem("last_auth_email", this.auth.model.email.trim());
+        } else {
+          localStorage.removeItem("last_auth_email");
+        }
+      } catch (_) {}
+
+      try {
+        await this.auth.login({
+          email: (this.auth.model.email || "").trim(),
+          password: this.auth.model.password || "",
         });
-    }
+        this.auth.model.password = null;
+        this.v$.auth.$reset();
+        this.$router.push({ name: "index" });
+      } catch (error) {
+        this.auth.model.password = null;
+        const status = error?.response?.status;
+        const data = error?.response?.data || {};
+        if (status === 403 && data.disabled) {
+          this.errorType = "disabled";
+        } else if (status === 429) {
+          const retryAfter =
+            Number(data.retry_after) ||
+            Number(error?.response?.headers?.["retry-after"]) ||
+            60;
+          this.startRateLimitCountdown(retryAfter);
+        } else {
+          this.errorType = "invalid";
+        }
+      } finally {
+        this.loading = false;
+      }
+    },
+    async submitForgotPassword() {
+      if (this.forgotLoading || this.forgotRateLimitSeconds > 0) return;
+
+      const isValid = await this.v$.recoveryEmail.$validate();
+      if (!isValid) return;
+
+      this.forgotLoading = true;
+      this.forgotError = null;
+      this.forgotStatus = "idle";
+
+      try {
+        const res = await this.auth.forget_password(
+          this.recoveryEmail.trim(),
+          this.currentLang
+        );
+        if (res && res.mail_sent === false) {
+          this.forgotStatus = "smtp_fallback";
+        } else {
+          this.forgotStatus = "sent";
+        }
+      } catch (error) {
+        const status = error?.response?.status;
+        const data = error?.response?.data || {};
+        if (status === 429) {
+          const retryAfter =
+            Number(data.retry_after) ||
+            Number(error?.response?.headers?.["retry-after"]) ||
+            60;
+          this.startForgotRateLimitCountdown(retryAfter);
+        } else {
+          this.forgotStatus = "smtp_fallback";
+        }
+      } finally {
+        this.forgotLoading = false;
+      }
+    },
   },
   validations() {
     return {
       auth: {
         model: {
-          password: {
-            required,
-            minLength: minLength(this.counter.password_min),
-            maxLength: maxLength(this.counter.password_max),
-          },
           email: {
             required,
             email,
-            minLength: minLength(this.counter.email_min),
-            maxLength: maxLength(this.counter.email_max),
-          }
-        }
-      }
+            minLength: minLength(5),
+            maxLength: maxLength(150),
+          },
+          password: {
+            required,
+            minLength: minLength(6),
+            maxLength: maxLength(250),
+          },
+        },
+      },
+      recoveryEmail: {
+        required,
+        email,
+        minLength: minLength(5),
+        maxLength: maxLength(150),
+      },
     };
-  }
+  },
 };
 </script>
 
 <style lang="scss" scoped>
 .auth-form-container {
-  max-width: 440px;
+  max-width: 420px;
 }
 
+/* View Swap Transition (Emil Design Eng: transform + opacity only, <= 200ms) */
+.auth-view-swap-enter-active,
+.auth-view-swap-leave-active {
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.auth-view-swap-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.auth-view-swap-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* Brand Header */
 .auth-logo-badge {
-  width: 96px;
-  height: 96px;
+  width: 88px;
+  height: 88px;
+  padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 24px;
-  background: rgba(2, 132, 199, 0.06);
-  border: 1px solid rgba(2, 132, 199, 0.15);
-  box-shadow: 0 10px 25px -5px rgba(2, 132, 199, 0.15);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  border-radius: 22px;
+  background: rgba(21, 101, 192, 0.06);
+  border: 1px solid rgba(21, 101, 192, 0.16);
+  box-shadow: 0 10px 24px -10px rgba(13, 71, 161, 0.2);
+}
 
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 14px 28px -5px rgba(2, 132, 199, 0.25);
+.auth-form-dark .auth-logo-badge {
+  background: rgba(66, 165, 245, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.55);
+
+  &.is-custom-logo {
+    background: rgba(255, 255, 255, 0.94);
+    border-color: rgba(255, 255, 255, 0.4);
   }
 }
 
 .auth-title-gradient {
   letter-spacing: -0.02em;
-  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 50%, #0284C7 100%);
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 55%, #00838F 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
-:deep(.v-theme--dark) .auth-title-gradient {
-  background: linear-gradient(135deg, #38BDF8 0%, #60A5FA 50%, #93C5FD 100%);
+.auth-form-dark .auth-title-gradient {
+  background: linear-gradient(135deg, #60A5FA 0%, #93C5FD 55%, #67E8F9 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
-/* Authorized Terminal Status Badge */
-.auth-terminal-status {
-  background: rgba(2, 132, 199, 0.06);
-  border: 1px solid rgba(2, 132, 199, 0.2);
-  transition: all 0.2s ease;
+/* Sanctum Security Pill */
+.auth-sanctum-pill {
+  background: rgba(21, 101, 192, 0.07);
+  border: 1px solid rgba(21, 101, 192, 0.18);
 }
 
-.auth-terminal-dot {
+.auth-form-dark .auth-sanctum-pill {
+  background: rgba(66, 165, 245, 0.12);
+  border-color: rgba(96, 165, 250, 0.24);
+}
+
+.auth-sanctum-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background-color: #10B981;
-  box-shadow: 0 0 6px #10B981;
-  animation: terminal-pulse 2s infinite;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.75);
 }
 
-@keyframes terminal-pulse {
-  0% { transform: scale(0.9); opacity: 0.8; }
-  50% { transform: scale(1.1); opacity: 1; }
-  100% { transform: scale(0.9); opacity: 0.8; }
-}
-
-.auth-terminal-sep {
-  width: 1px;
-  height: 10px;
-  background-color: rgba(2, 132, 199, 0.25);
-}
-
-.auth-method-toggle-wrap {
-  width: 100%;
-}
-
-/* RFID Operator Badge Panel */
-.auth-badge-panel {
-  background: rgba(2, 132, 199, 0.03);
-  border-color: rgba(2, 132, 199, 0.18) !important;
-  transition: all 0.3s ease;
-}
-
-:deep(.v-theme--dark) .auth-badge-panel {
-  background: rgba(19, 27, 46, 0.5);
-  border-color: rgba(255, 255, 255, 0.12) !important;
-}
-
-.auth-badge-scanner-wrap {
-  position: relative;
-  width: 76px;
-  height: 76px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  &.is-scanning .auth-scanner-radar {
-    animation: scanner-ping 1s cubic-bezier(0, 0, 0.2, 1) infinite;
-  }
-}
-
-.auth-scanner-radar {
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
-  border: 2px dashed rgba(21, 101, 192, 0.4);
-}
-
-@keyframes scanner-ping {
-  0% { transform: scale(0.95); opacity: 1; }
-  100% { transform: scale(1.3); opacity: 0; }
-}
-
-.auth-scanner-avatar {
-  background: rgba(21, 101, 192, 0.12) !important;
-  border: 1px solid rgba(21, 101, 192, 0.3);
-}
-
+/* AddCharge Outlined Rounded Inputs */
 .auth-input-field {
   :deep(.v-field) {
-    transition: all 0.25s ease;
     border-radius: 16px !important;
-
-    &:hover {
-      border-color: rgba(21, 101, 192, 0.45);
-    }
+    transition: border-color 180ms ease, box-shadow 180ms ease;
   }
 
   :deep(.v-field--focused) {
-    box-shadow: 0 0 0 3px rgba(21, 101, 192, 0.15);
+    box-shadow: 0 0 0 3px rgba(21, 101, 192, 0.16);
+  }
+}
+
+.auth-form-dark .auth-input-field {
+  :deep(.v-field--focused) {
+    box-shadow: 0 0 0 3px rgba(66, 165, 245, 0.22);
   }
 }
 
@@ -630,47 +988,136 @@ export default {
   }
 }
 
-.auth-help-link {
-  transition: opacity 0.2s ease;
-  &:hover {
-    opacity: 0.8;
-    text-decoration: underline !important;
+.auth-forgot-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: 8px;
+  color: #1565C0;
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease;
+
+  &:focus-visible {
+    outline: 2px solid #1565C0;
+    outline-offset: 2px;
   }
 }
 
-.auth-hint-box {
-  background: rgba(2, 132, 199, 0.08);
-  border: 1px dashed rgba(2, 132, 199, 0.3);
+.auth-form-dark .auth-forgot-link {
+  color: #60A5FA;
+
+  &:focus-visible {
+    outline-color: #60A5FA;
+  }
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .auth-forgot-link:hover {
+    background: rgba(21, 101, 192, 0.08);
+    text-decoration: underline;
+  }
+
+  .auth-form-dark .auth-forgot-link:hover {
+    background: rgba(96, 165, 250, 0.12);
+  }
+}
+
+/* Submit & CTA Buttons */
 .auth-submit-btn {
-  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 50%, #1976D2 100%) !important;
-  box-shadow: 0 10px 24px -6px rgba(21, 101, 192, 0.45) !important;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-
-  &:hover:not(:disabled) {
-    transform: translateY(-1.5px);
-    box-shadow: 0 14px 28px -6px rgba(21, 101, 192, 0.6) !important;
-  }
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 60%, #1976D2 100%) !important;
+  box-shadow: 0 10px 22px -8px rgba(21, 101, 192, 0.5) !important;
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 180ms ease !important;
 
   &:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
   }
 }
 
-.pulse-powered-by-ai {
-  animation: pulse-glow 2.5s infinite;
+@media (hover: hover) and (pointer: fine) {
+  .auth-submit-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 14px 26px -8px rgba(21, 101, 192, 0.6) !important;
+  }
 }
 
-@keyframes pulse-glow {
-  0% {
-    box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.4);
+.auth-cta-btn,
+.auth-copy-btn,
+.auth-back-btn {
+  transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1) !important;
+
+  &:active {
+    transform: scale(0.97);
   }
-  70% {
-    box-shadow: 0 0 0 8px rgba(2, 132, 199, 0);
+}
+
+/* Recovery Header & Support Card */
+.auth-recovery-emblem {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: rgba(21, 101, 192, 0.1);
+  border: 1px solid rgba(21, 101, 192, 0.2);
+}
+
+.auth-form-dark .auth-recovery-emblem {
+  background: rgba(66, 165, 245, 0.14);
+  border-color: rgba(96, 165, 250, 0.24);
+}
+
+.auth-support-card {
+  background: #F8FAFC;
+  border: 1px solid rgba(21, 101, 192, 0.16);
+}
+
+.auth-form-dark .auth-support-card {
+  background: rgba(30, 41, 59, 0.65);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.auth-support-identity {
+  background: #FFFFFF;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.auth-form-dark .auth-support-identity {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.auth-phone-mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.auth-recovery-result {
+  background: rgba(5, 150, 105, 0.07);
+  border: 1px solid rgba(5, 150, 105, 0.22);
+}
+
+.auth-form-dark .auth-recovery-result {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.26);
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .auth-view-swap-enter-active,
+  .auth-view-swap-leave-active {
+    transition: opacity 150ms ease;
   }
-  100% {
-    box-shadow: 0 0 0 0 rgba(2, 132, 199, 0);
+
+  .auth-view-swap-enter-from,
+  .auth-view-swap-leave-to {
+    transform: none;
+  }
+
+  .auth-submit-btn:hover,
+  .auth-submit-btn:active,
+  .auth-cta-btn:active,
+  .auth-copy-btn:active,
+  .auth-back-btn:active {
+    transform: none !important;
   }
 }
 </style>

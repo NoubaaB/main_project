@@ -1,6 +1,37 @@
 import { defineStore } from "pinia";
 import axios from "axios";
 
+export const DEFAULT_SUPPORT_CONTACT = {
+    name: "ELBACHIR NOUBAA",
+    phone: "+212 616-550828",
+    whatsapp: "+212 616-550828",
+    email: "bachirvillamar@gmail.com",
+};
+
+export function normalizePhoneDigits(raw) {
+    return String(raw || "").replace(/[^0-9]/g, "");
+}
+
+export function buildSupportContact(settings = {}) {
+    const name = String(settings.support_contact_name || "").trim() || DEFAULT_SUPPORT_CONTACT.name;
+    const phone = String(settings.support_phone || "").trim() || DEFAULT_SUPPORT_CONTACT.phone;
+    const whatsapp = String(settings.support_whatsapp || "").trim() || phone || DEFAULT_SUPPORT_CONTACT.whatsapp;
+    const email = String(settings.support_email || "").trim() || DEFAULT_SUPPORT_CONTACT.email;
+    const whatsappDigits = normalizePhoneDigits(whatsapp);
+    const telHref = phone ? `tel:${phone.replace(/[^0-9+]/g, "")}` : "";
+    const whatsappHref = whatsappDigits ? `https://wa.me/${whatsappDigits}` : "";
+
+    return {
+        name,
+        phone,
+        whatsapp,
+        email,
+        whatsapp_digits: whatsappDigits,
+        whatsapp_url: whatsappHref,
+        tel_url: telHref,
+    };
+}
+
 export const DEFAULT_MOROCCAN_CITIES = [
     // Non-TVA / 0% Hors Champ Operational Cities (Provinces du Sud & Zones Franches Art. 92-I-36 CGI)
     { city: "Dakhla", region: "Dakhla-Oued Ed-Dahab", applies_tva: false, default_tva_rate: 0, reduced_tva_rate: 0, zone_type: "southern_province" },
@@ -209,7 +240,24 @@ export const useCompanySettings = defineStore("companySettings", {
                 ? payload.moroccan_cities
                 : (Array.isArray(moroccan_cities) ? moroccan_cities : null);
 
-            this.settings = { ...this.settings, ...rest };
+            const supportFallback = payload.support && typeof payload.support === "object"
+                ? {
+                    ...(rest.support_contact_name === undefined && payload.support.support_contact_name !== undefined
+                        ? { support_contact_name: payload.support.support_contact_name }
+                        : {}),
+                    ...(rest.support_phone === undefined && payload.support.support_phone !== undefined
+                        ? { support_phone: payload.support.support_phone }
+                        : {}),
+                    ...(rest.support_whatsapp === undefined && payload.support.support_whatsapp !== undefined
+                        ? { support_whatsapp: payload.support.support_whatsapp }
+                        : {}),
+                    ...(rest.support_email === undefined && payload.support.support_email !== undefined
+                        ? { support_email: payload.support.support_email }
+                        : {}),
+                }
+                : {};
+
+            this.settings = { ...this.settings, ...supportFallback, ...rest };
             if (resolvedCities && resolvedCities.length > 0) {
                 this.moroccanCitiesList = resolvedCities.map(normalizeCityEntry).filter(Boolean);
             }
@@ -275,7 +323,14 @@ export const useCompanySettings = defineStore("companySettings", {
         faxNumber: (state) => state.settings.fax_number || "",
         email: (state) => state.settings.email || "",
         bankName: (state) => state.settings.bank_name || "",
+        bankAgency: (state) => state.settings.bank_agency || "",
         bankAccountNumber: (state) => state.settings.bank_account_number || "",
+        iban: (state) => state.settings.iban || "",
+        supportContactName: (state) => state.settings.support_contact_name || "",
+        supportPhone: (state) => state.settings.support_phone || "",
+        supportWhatsapp: (state) => state.settings.support_whatsapp || "",
+        supportEmail: (state) => state.settings.support_email || "",
+        supportContact: (state) => buildSupportContact(state.settings),
         capital: (state) => state.settings.capital || "",
         ice: (state) => state.settings.ice || "",
         rc: (state) => state.settings.rc || "",

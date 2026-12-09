@@ -69,34 +69,63 @@ export const useAuth = defineStore("Auth", {
     };
   },
   actions: {
-    attemp: async function () {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${localStorage.getItem("token")}`;
-      return axios.get("/api/me").then(async response => {
-        this.user = response.data.user;
-        //init local store
-        this.init_local_store(response);
-        // Load per-user archives
-        const archive = useArchive();
-        archive.loadForUser(this.user.id);
-      })
+    clearLocalAuth: function () {
+      this.user = null;
+      this.token = null;
+      try {
+        localStorage.removeItem("token");
+      } catch (_) {}
+      delete axios.defaults.headers.common["Authorization"];
     },
-    login: async function () {
-      return axios.post("/api/login", {
-        email: this.model.email,
-        password: this.model.password,
-      }).then(async response => {
+    attemp: async function () {
+      const storedToken = localStorage.getItem("token");
+      if (!storedToken || storedToken === "null" || storedToken === "undefined") {
+        this.clearLocalAuth();
+        return null;
+      }
+      this.token = storedToken;
+      axios.defaults.headers.common["Authorization"] = `Bearer ${storedToken}`;
+      try {
+        const response = await axios.get("/api/me");
         this.user = response.data.user;
-        //init local store
+        // init local store
         this.init_local_store(response);
-        this.token = response.data.token;
-        localStorage.setItem('token', this.token);
-        axios.defaults.headers.common['Authorization'] = `Bearer ${this.token}`;
         // Load per-user archives
         const archive = useArchive();
         archive.loadForUser(this.user.id);
-        //get data
         return response.data;
-      });
+      } catch (err) {
+        this.clearLocalAuth();
+        const path = typeof window !== "undefined" ? window.location.pathname : "";
+        if (path.startsWith("/auth/reset-password") || path.startsWith("/reset-password")) {
+          return null;
+        }
+        throw err;
+      }
+    },
+    login: async function (credentials = null) {
+      const payload = {
+        email: (credentials?.email ?? this.model.email ?? "").trim(),
+        password: credentials?.password ?? this.model.password ?? "",
+      };
+      const response = await axios.post("/api/login", payload);
+      if (!response?.data?.token || !response?.data?.user) {
+        const err = new Error("Invalid authentication response");
+        err.response = response;
+        throw err;
+      }
+      this.user = response.data.user;
+      // init local store
+      this.init_local_store(response);
+      this.token = response.data.token;
+      try {
+        localStorage.setItem("token", this.token);
+      } catch (_) {}
+      axios.defaults.headers.common["Authorization"] = `Bearer ${this.token}`;
+      // Load per-user archives
+      const archive = useArchive();
+      archive.loadForUser(this.user.id);
+      return response.data;
     },
     init_local_store: function (response) {
       this.supplier.list = response.data.suppliers;
@@ -138,19 +167,37 @@ export const useAuth = defineStore("Auth", {
       this.user = user;
     },
     logout: async function () {
-      console.log("logout");
-      return axios.post("/api/logout",).then(response => {
-        this.user = null;
-        this.token = null;
-        localStorage.setItem('token', null);
+      try {
+        const response = await axios.post("/api/logout");
         return response.data;
+      } finally {
+        this.clearLocalAuth();
+      }
+    },
+    forget_password: async function (email = null, locale = null) {
+      const targetEmail = (email ?? this.model.email ?? "").trim();
+      const targetLocale = locale || localStorage.getItem("language") || "en";
+      const response = await axios.post("/api/auth/forgot-password", {
+        email: targetEmail,
+        locale: targetLocale,
       });
+      return response.data;
     },
-    forget_password: async function () {
-      console.log("this.state", this.model.email)
+    validate_reset_token: async function (email, token) {
+      const response = await axios.post("/api/auth/reset-password/validate", {
+        email: (email ?? "").trim(),
+        token: token ?? "",
+      });
+      return response.data;
     },
-    reset_password: async function (token) {
-      console.log("this.state", this.model.email, this.model.password, this.model.confirmPassword, token)
+    reset_password: async function ({ email, token, password, password_confirmation } = {}) {
+      const response = await axios.post("/api/auth/reset-password", {
+        email: (email ?? this.model.email ?? "").trim(),
+        token: token ?? "",
+        password: password ?? this.model.password ?? "",
+        password_confirmation: password_confirmation ?? this.model.confirmPassword ?? "",
+      });
+      return response.data;
     },
     update: async function (payload) {
       const response = await axios.post('/api/update', payload);

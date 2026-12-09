@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\CompanySetting;
+use App\Services\DynamicMailService;
 use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -43,6 +44,10 @@ class CompanySettingController extends Controller
             'company_tva_rate' => 'nullable|numeric|min:0|max:100',
             'bank_agency' => 'nullable|string|max:120',
             'iban' => 'nullable|string|max:60',
+            'support_contact_name' => 'nullable|string|max:120',
+            'support_phone' => 'nullable|string|max:50',
+            'support_whatsapp' => 'nullable|string|max:50',
+            'support_email' => 'nullable|email|max:120',
         ]);
 
         $allowed = [
@@ -52,6 +57,7 @@ class CompanySettingController extends Controller
             'swift_code', 'phone_number', 'tel', 'fax_number', 'fax', 'email',
             'bank_name', 'name_bank', 'bank_agency', 'bank_account_number', 'num_compte', 'iban', 'capital',
             'ice', 'rc', 'cnss', 'tva_number', 'tva', 'itp', 'name',
+            'support_contact_name', 'support_phone', 'support_whatsapp', 'support_email',
         ];
 
         $previousSettings = CompanySetting::getAllSettings();
@@ -156,6 +162,20 @@ class CompanySettingController extends Controller
             $settings['invoice_header_image_url'] = asset('storage/' . $settings['invoice_header_image_path']);
         }
 
+        // Public support contact defaults for Forgot Password & email templates
+        $settings['support_contact_name'] = trim((string) ($settings['support_contact_name'] ?? '')) !== ''
+            ? $settings['support_contact_name']
+            : DynamicMailService::DEFAULT_SUPPORT_CONTACT_NAME;
+        $settings['support_phone'] = trim((string) ($settings['support_phone'] ?? '')) !== ''
+            ? $settings['support_phone']
+            : DynamicMailService::DEFAULT_SUPPORT_PHONE;
+        $settings['support_whatsapp'] = trim((string) ($settings['support_whatsapp'] ?? '')) !== ''
+            ? $settings['support_whatsapp']
+            : DynamicMailService::DEFAULT_SUPPORT_WHATSAPP;
+        $settings['support_email'] = trim((string) ($settings['support_email'] ?? '')) !== ''
+            ? $settings['support_email']
+            : DynamicMailService::DEFAULT_SUPPORT_EMAIL;
+
         return $settings;
     }
 
@@ -225,8 +245,9 @@ class CompanySettingController extends Controller
     }
 
     /**
-     * Public endpoint – returns logo URLs without authentication.
-     * Used by login page and other unauthenticated views.
+     * Public endpoint – returns logo URLs and safe public branding/support contact without authentication.
+     * Used by login, forgot-password, and reset-password views.
+     * NEVER exposes SMTP credentials or private banking/fiscal data.
      */
     public function publicLogos()
     {
@@ -246,6 +267,20 @@ class CompanySettingController extends Controller
         if ($headerPath) {
             $logos['invoice_header_image_url'] = asset('storage/' . $headerPath);
         }
+
+        $companyName = trim((string) (CompanySetting::getValue('company_name') ?: CompanySetting::getValue('name') ?: config('app.name', 'Jupiter')));
+        $companyCity = trim((string) (CompanySetting::getValue('company_city') ?: CompanySetting::getValue('company_origin') ?: ''));
+        $supportName = trim((string) (CompanySetting::getValue('support_contact_name') ?? ''));
+        $supportPhone = trim((string) (CompanySetting::getValue('support_phone') ?? ''));
+        $supportWhatsapp = trim((string) (CompanySetting::getValue('support_whatsapp') ?? ''));
+        $supportEmail = trim((string) (CompanySetting::getValue('support_email') ?? ''));
+
+        $logos['company_name'] = $companyName !== '' ? $companyName : 'Jupiter';
+        $logos['company_city'] = $companyCity;
+        $logos['support_contact_name'] = $supportName !== '' ? $supportName : DynamicMailService::DEFAULT_SUPPORT_CONTACT_NAME;
+        $logos['support_phone'] = $supportPhone !== '' ? $supportPhone : DynamicMailService::DEFAULT_SUPPORT_PHONE;
+        $logos['support_whatsapp'] = $supportWhatsapp !== '' ? $supportWhatsapp : DynamicMailService::DEFAULT_SUPPORT_WHATSAPP;
+        $logos['support_email'] = $supportEmail !== '' ? $supportEmail : DynamicMailService::DEFAULT_SUPPORT_EMAIL;
 
         return response()->json($logos);
     }

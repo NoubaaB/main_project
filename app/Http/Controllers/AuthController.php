@@ -4,8 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\CompanySetting;
 use App\Models\CustomChart;
+use App\Models\MailSetting;
+use App\Models\PasswordResetLog;
 use App\Models\StaticCharge;
 use App\Models\User;
+use App\Services\DynamicMailService;
+use App\Traits\BroadcastsModelChanges;
 use App\Models\WarehouseCategory;
 use App\Models\Origin;
 use App\Models\Fishery;
@@ -32,14 +36,17 @@ use App\Models\DetailInventoryCategory;
 use App\Models\WarehouseTransferCategory;
 use App\Models\ProductionCategory;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Routing\Controllers\HasMiddleware;
 
 class AuthController extends Controller implements HasMiddleware
 {
-    //
+    use BroadcastsModelChanges;
 
     /**
      * Get the middleware that should be assigned to the controller.
@@ -47,7 +54,7 @@ class AuthController extends Controller implements HasMiddleware
     public static function middleware(): array
     {
         return [
-            new Middleware('auth:sanctum', except: ['register', 'login']),
+            new Middleware('auth:sanctum', except: ['register', 'login', 'forgotPassword', 'validateResetToken', 'resetPassword']),
         ];
     }
 
@@ -88,9 +95,21 @@ class AuthController extends Controller implements HasMiddleware
             'password' => 'required|string'
         ]);
 
+        $throttleKey = $this->loginThrottleKey($data['email'], (string) $request->ip());
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $retryAfter = max(1, RateLimiter::availableIn($throttleKey));
+            return response()->json([
+                'message' => "Too many login attempts. Please try again in {$retryAfter} seconds.",
+                'retry_after' => $retryAfter,
+                'rate_limited' => true,
+            ], 429);
+        }
+
         $user = User::where("email", $data['email'])->first();
         if (!$user || !Hash::check($data['password'], $user->password)) {
-            return response()->json(['message' => "email or password not correct"]);
+            RateLimiter::hit($throttleKey, 60);
+            return response()->json(['message' => "email or password not correct"], 401);
         }
 
         // Check if user account is disabled
@@ -101,6 +120,8 @@ class AuthController extends Controller implements HasMiddleware
             ], 403);
         }
 
+        RateLimiter::clear($throttleKey);
+
         //create token
         $token = $user->createToken($user->name)->plainTextToken;
         return response()->json([
@@ -108,6 +129,203 @@ class AuthController extends Controller implements HasMiddleware
             'token' => $token,
             ...$this->getData()
         ], 201);
+    }
+
+    /**
+     * Public password recovery request endpoint (rate-limited, never exposes SMTP credentials).
+     */
+    public function forgotPassword(Request $request, DynamicMailService $mailService): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => 'required|string|email|max:150',
+            'locale' => 'nullable|string|in:en,fr,es',
+        ]);
+
+        $normalizedEmail = strtolower(trim($data['email']));
+        $throttleKey = 'forgot-password:' . $normalizedEmail . '|' . (string) $request->ip();
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $retryAfter = max(1, RateLimiter::availableIn($throttleKey));
+            return response()->json([
+                'success' => false,
+                'mail_sent' => false,
+                'mail_error' => null,
+                'retry_after' => $retryAfter,
+                'message' => "Too many recovery requests. Please try again in {$retryAfter} seconds.",
+            ], 429);
+        }
+
+        RateLimiter::hit($throttleKey, 60);
+
+        $user = User::where('email', $data['email'])->first();
+        if (!$user || !$user->is_active) {
+            return response()->json([
+                'success' => true,
+                'mail_sent' => true,
+                'mail_error' => null,
+                'message' => 'If an active account exists for this email address, a password recovery link has been sent.',
+            ], 200);
+        }
+
+        $locale = $mailService->normalizeLocale($data['locale'] ?? 'en');
+        $result = $mailService->issueAndSendPasswordReset(
+            user: $user,
+            channel: 'self_request',
+            initiator: null,
+            locale: $locale,
+            ipAddress: $request->ip(),
+        );
+
+        if (!empty($result['log'])) {
+            $this->broadcastChange('PasswordResetLog', 'created', (int) $result['log']->id, $result['log']->toBroadcastArray());
+        }
+
+        return response()->json([
+            'success' => true,
+            'mail_sent' => (bool) $result['sent'],
+            'mail_error' => $result['sent'] ? null : 'mail_delivery_unavailable',
+            'message' => $result['sent']
+                ? 'A password recovery link has been sent to your email address.'
+                : 'We could not deliver the recovery email right now. Please contact technical support for immediate assistance.',
+        ], 200);
+    }
+
+    /**
+     * Public reset token validation endpoint for the ResetPassword page.
+     */
+    public function validateResetToken(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => 'required|string|email',
+            'token' => 'required|string',
+        ]);
+
+        $record = DB::table('password_reset_tokens')->where('email', $data['email'])->first();
+        if (!$record || !Hash::check($data['token'], (string) $record->token)) {
+            return response()->json([
+                'valid' => false,
+                'reason' => 'invalid',
+                'user_name' => null,
+                'expires_in_minutes' => null,
+            ], 200);
+        }
+
+        $expireMinutes = max(5, min(1440, (int) (MailSetting::current()->reset_expire_minutes ?: 60)));
+        $createdAt = $record->created_at ? Carbon::parse($record->created_at) : null;
+        $expiresAt = $createdAt?->copy()->addMinutes($expireMinutes);
+
+        if (!$expiresAt || $expiresAt->isPast()) {
+            return response()->json([
+                'valid' => false,
+                'reason' => 'expired',
+                'user_name' => null,
+                'expires_in_minutes' => 0,
+            ], 200);
+        }
+
+        $user = User::where('email', $data['email'])->first();
+        if (!$user || !$user->is_active) {
+            return response()->json([
+                'valid' => false,
+                'reason' => 'invalid',
+                'user_name' => null,
+                'expires_in_minutes' => null,
+            ], 200);
+        }
+
+        $remainingMinutes = max(1, (int) ceil(now()->diffInSeconds($expiresAt, false) / 60));
+
+        return response()->json([
+            'valid' => true,
+            'reason' => null,
+            'user_name' => $user->name,
+            'expires_in_minutes' => $remainingMinutes,
+        ], 200);
+    }
+
+    /**
+     * Public password reset completion endpoint: updates password, revokes all Sanctum tokens,
+     * consumes single-use token, and marks latest PasswordResetLog as used.
+     */
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => 'required|string|email',
+            'token' => 'required|string',
+            'password' => 'required|string|min:8|max:250|confirmed',
+            'password_confirmation' => 'required|string',
+        ]);
+
+        $record = DB::table('password_reset_tokens')->where('email', $data['email'])->first();
+        if (!$record || !Hash::check($data['token'], (string) $record->token)) {
+            return response()->json([
+                'success' => false,
+                'reason' => 'invalid',
+                'message' => 'This password reset link is invalid or has already been used.',
+                'errors' => ['token' => ['This password reset link is invalid or has already been used.']],
+            ], 422);
+        }
+
+        $expireMinutes = max(5, min(1440, (int) (MailSetting::current()->reset_expire_minutes ?: 60)));
+        $createdAt = $record->created_at ? Carbon::parse($record->created_at) : null;
+        $expiresAt = $createdAt?->copy()->addMinutes($expireMinutes);
+
+        if (!$expiresAt || $expiresAt->isPast()) {
+            DB::table('password_reset_tokens')->where('email', $data['email'])->delete();
+
+            return response()->json([
+                'success' => false,
+                'reason' => 'expired',
+                'message' => 'This password reset link has expired. Please request a new recovery link.',
+                'errors' => ['token' => ['This password reset link has expired.']],
+            ], 422);
+        }
+
+        $user = User::where('email', $data['email'])->first();
+        if (!$user || !$user->is_active) {
+            return response()->json([
+                'success' => false,
+                'reason' => 'invalid',
+                'message' => 'Account is unavailable for password reset.',
+                'errors' => ['email' => ['Account is unavailable for password reset.']],
+            ], 422);
+        }
+
+        // Update password, rotate remember_token, and revoke ALL existing Sanctum tokens across devices
+        $user->forceFill([
+            'password' => Hash::make($data['password']),
+            'remember_token' => Str::random(60),
+        ])->save();
+        $user->tokens()->delete();
+
+        // Single-use token cleanup
+        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+
+        // Clear any login rate limiter lock for this user & IP
+        RateLimiter::clear($this->loginThrottleKey($user->email, (string) $request->ip()));
+
+        // Mark latest sent reset log as used
+        $latestLog = PasswordResetLog::where('email', $user->email)
+            ->where('status', 'sent')
+            ->whereNull('used_at')
+            ->latest('id')
+            ->first();
+
+        if ($latestLog) {
+            $latestLog->update(['used_at' => now()]);
+            $latestLog->load(['user:id,name,email', 'initiator:id,name,email']);
+            $this->broadcastChange('PasswordResetLog', 'updated', (int) $latestLog->id, $latestLog->toBroadcastArray());
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Your password has been updated successfully. You can now sign in with your new password.',
+        ], 200);
+    }
+
+    private function loginThrottleKey(string $email, string $ip): string
+    {
+        return 'login:' . strtolower(trim($email)) . '|' . $ip;
     }
 
     public function logout(): JsonResponse
@@ -317,6 +535,19 @@ class AuthController extends Controller implements HasMiddleware
         if (!empty($company_settings['invoice_header_image_path'])) {
             $company_settings['invoice_header_image_url'] = asset('storage/' . $company_settings['invoice_header_image_path']);
         }
+
+        $company_settings['support_contact_name'] = trim((string) ($company_settings['support_contact_name'] ?? '')) !== ''
+            ? $company_settings['support_contact_name']
+            : DynamicMailService::DEFAULT_SUPPORT_CONTACT_NAME;
+        $company_settings['support_phone'] = trim((string) ($company_settings['support_phone'] ?? '')) !== ''
+            ? $company_settings['support_phone']
+            : DynamicMailService::DEFAULT_SUPPORT_PHONE;
+        $company_settings['support_whatsapp'] = trim((string) ($company_settings['support_whatsapp'] ?? '')) !== ''
+            ? $company_settings['support_whatsapp']
+            : DynamicMailService::DEFAULT_SUPPORT_WHATSAPP;
+        $company_settings['support_email'] = trim((string) ($company_settings['support_email'] ?? '')) !== ''
+            ? $company_settings['support_email']
+            : DynamicMailService::DEFAULT_SUPPORT_EMAIL;
 
         $data["company_settings"] = $company_settings;
         $data["fiscal_context"] = $fiscalContext;

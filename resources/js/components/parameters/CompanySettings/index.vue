@@ -52,7 +52,7 @@
 
         <v-divider class="my-4"></v-divider>
 
-        <!-- Contact & Banking Sections -->
+        <!-- Contact & Support Sections -->
         <div class="d-flex align-center ga-2 mb-3">
           <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
           <v-skeleton-loader type="heading" width="160" class="app-skel-cell" />
@@ -62,7 +62,35 @@
             <v-skeleton-loader type="text" width="36%" class="app-skel-cell mb-1" />
             <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
           </v-col>
-          <v-col cols="12" md="6" v-for="i in 2" :key="'cs-bank-' + i" class="mt-2">
+        </v-row>
+
+        <v-divider class="my-4"></v-divider>
+
+        <!-- Support & Password Recovery Contact Skeleton -->
+        <div class="d-flex align-center justify-space-between mb-3">
+          <div class="d-flex align-center ga-2">
+            <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
+            <v-skeleton-loader type="heading" width="230" class="app-skel-cell" />
+          </div>
+          <v-skeleton-loader type="chip" width="120" class="app-skel-cell" />
+        </div>
+        <v-row dense class="mb-2">
+          <v-col cols="12" md="6" v-for="i in 4" :key="'cs-support-' + i" class="mb-1">
+            <v-skeleton-loader type="text" width="38%" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+          </v-col>
+        </v-row>
+        <v-skeleton-loader type="image" height="96" class="rounded-xl app-skel-transparent" />
+
+        <v-divider class="my-4"></v-divider>
+
+        <!-- Banking Section Skeleton -->
+        <div class="d-flex align-center ga-2 mb-3">
+          <v-skeleton-loader type="avatar" width="20" height="20" class="app-skel-cell" />
+          <v-skeleton-loader type="heading" width="160" class="app-skel-cell" />
+        </div>
+        <v-row dense>
+          <v-col cols="12" md="6" v-for="i in 2" :key="'cs-bank-' + i">
             <v-skeleton-loader type="text" width="34%" class="app-skel-cell mb-1" />
             <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
           </v-col>
@@ -266,6 +294,166 @@
           <v-col cols="12" md="4"><v-text-field v-model="form.fax_number" :label="$t('fax_number')" prepend-inner-icon="mdi-fax" density="compact" variant="outlined" rounded clearable color="#546E7A" hide-details="auto" class="mb-2"></v-text-field></v-col>
           <v-col cols="12" md="4"><v-text-field v-model="form.email" :label="$t('email')" type="email" prepend-inner-icon="mdi-email-outline" density="compact" variant="outlined" rounded clearable color="#546E7A" hide-details="auto" class="mb-2"></v-text-field></v-col>
         </v-row>
+
+        <v-divider class="my-4"></v-divider>
+
+        <!-- Section: Support & Password Recovery Contact -->
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+          <div>
+            <div class="text-subtitle-2 font-weight-bold d-flex align-center">
+              <v-icon size="18" color="#546E7A" class="mr-1">mdi-lifebuoy</v-icon>
+              {{ $t('support_contact_section') }}
+            </div>
+            <div class="text-caption text-medium-emphasis">{{ $t('support_contact_section_desc') }}</div>
+          </div>
+          <v-chip
+            size="x-small"
+            color="#546E7A"
+            variant="tonal"
+            class="font-weight-bold"
+            prepend-icon="mdi-shield-lock-outline"
+          >
+            {{ liveSupportPreview.name }}
+          </v-chip>
+        </div>
+
+        <v-row dense>
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="form.support_contact_name"
+              :label="$t('support_contact_name')"
+              placeholder="ELBACHIR NOUBAA"
+              prepend-inner-icon="mdi-account-tie-voice-outline"
+              density="compact"
+              variant="outlined"
+              rounded="lg"
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="form.support_email"
+              :label="$t('support_email')"
+              type="email"
+              placeholder="bachirvillamar@gmail.com"
+              prepend-inner-icon="mdi-email-fast-outline"
+              density="compact"
+              variant="outlined"
+              rounded="lg"
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="form.support_phone"
+              :label="$t('support_phone')"
+              placeholder="+212 616-550828"
+              prepend-inner-icon="mdi-phone-outline"
+              density="compact"
+              variant="outlined"
+              rounded="lg"
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="form.support_whatsapp"
+              :label="$t('support_whatsapp')"
+              placeholder="+212 616-550828"
+              prepend-inner-icon="mdi-whatsapp"
+              density="compact"
+              variant="outlined"
+              rounded="lg"
+              clearable
+              color="#546E7A"
+              hide-details="auto"
+              class="mb-2"
+            ></v-text-field>
+          </v-col>
+        </v-row>
+
+        <!-- Live Support Contact Preview Card (mirrors Forgot Password & Reset Email footer) -->
+        <div class="support-preview-card pa-3 rounded-xl mt-1">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+            <div class="d-flex align-center ga-2">
+              <v-icon size="16" color="#546E7A">mdi-eye-outline</v-icon>
+              <span class="text-caption font-weight-bold text-uppercase" style="letter-spacing: .4px; color: #546E7A;">
+                {{ $t('support_preview_hint') }}
+              </span>
+            </div>
+            <v-chip
+              v-if="liveSupportPreview.email"
+              size="x-small"
+              color="#1565C0"
+              variant="tonal"
+              class="font-weight-bold"
+              prepend-icon="mdi-email-outline"
+            >
+              {{ liveSupportPreview.email }}
+            </v-chip>
+          </div>
+
+          <div class="support-preview-inner pa-3 rounded-xl d-flex flex-wrap align-center justify-space-between ga-3">
+            <div class="d-flex align-center ga-3" style="min-width: 0;">
+              <div class="support-preview-avatar">
+                <span class="text-subtitle-2 font-weight-bold text-white">{{ supportContactInitials }}</span>
+              </div>
+              <div style="min-width: 0;">
+                <div class="text-subtitle-2 font-weight-bold text-high-emphasis text-truncate">
+                  {{ liveSupportPreview.name }}
+                </div>
+                <div class="d-flex align-center flex-wrap ga-3 text-caption text-medium-emphasis mt-1">
+                  <span v-if="liveSupportPreview.phone" class="d-inline-flex align-center ga-1">
+                    <v-icon size="14" color="#1565C0">mdi-phone-outline</v-icon>
+                    <span>{{ liveSupportPreview.phone }}</span>
+                  </span>
+                  <span v-if="liveSupportPreview.whatsapp" class="d-inline-flex align-center ga-1">
+                    <v-icon size="14" color="#25D366">mdi-whatsapp</v-icon>
+                    <span>{{ liveSupportPreview.whatsapp }}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="d-flex align-center flex-wrap ga-2">
+              <v-btn
+                v-if="liveSupportPreview.whatsapp_url"
+                :href="liveSupportPreview.whatsapp_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                size="small"
+                variant="flat"
+                color="#25D366"
+                rounded="lg"
+                prepend-icon="mdi-whatsapp"
+                class="text-white font-weight-bold text-none"
+              >
+                {{ $t('contact_via_whatsapp') }}
+              </v-btn>
+              <v-btn
+                v-if="liveSupportPreview.tel_url"
+                :href="liveSupportPreview.tel_url"
+                size="small"
+                variant="tonal"
+                color="#1565C0"
+                rounded="lg"
+                prepend-icon="mdi-phone-outline"
+                class="font-weight-bold text-none"
+              >
+                {{ $t('call_support') }}
+              </v-btn>
+            </div>
+          </div>
+        </div>
 
         <v-divider class="my-4"></v-divider>
 
@@ -588,9 +776,15 @@
         class="mb-2"
         rounded
       />
-      <div class="d-flex align-center mb-2">
-        <v-icon :icon="snack.icon" :color="snack.color === 'error' ? 'error' : 'success'" class="mr-2" />
-        <span class="text-subtitle-1 font-weight-bold">{{ snack.title || snack.msg }}</span>
+      <div class="d-flex align-center justify-space-between ga-2 mb-2">
+        <div class="d-flex align-center">
+          <v-icon :icon="snack.icon" :color="snack.color === 'error' ? 'error' : 'success'" class="mr-2" />
+          <span class="text-subtitle-1 font-weight-bold">{{ snack.title || snack.msg }}</span>
+        </div>
+        <v-chip v-if="snack.isRemote" size="x-small" color="#546E7A" variant="flat" class="font-weight-bold text-white">
+          <v-icon start size="12">mdi-access-point</v-icon>
+          {{ $t('realtime_update') }}
+        </v-chip>
       </div>
       <template v-if="snack.details && snack.details.length">
         <v-divider class="mb-2" />
@@ -616,8 +810,11 @@
 
 <script>
 import axios from 'axios';
-import { useCompanySettings, buildFiscalContext } from '@/stores/CompanySettings';
+import { useCompanySettings, buildFiscalContext, buildSupportContact } from '@/stores/CompanySettings';
 import { useBankName } from '@/stores/BankName';
+import { useAuth } from '@/stores/Auth';
+import mitt from '@/plugins/mitt';
+import { extractWsPayload } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'CompanySettingsPage',
@@ -636,6 +833,10 @@ export default {
         phone_number: '',
         fax_number: '',
         email: '',
+        support_contact_name: '',
+        support_phone: '',
+        support_whatsapp: '',
+        support_email: '',
         bank_name: '',
         bank_agency: '',
         bank_account_number: '',
@@ -649,8 +850,9 @@ export default {
       logoInvoiceUrl: '', logoInvoiceBodyUrl: '', invoiceHeaderImageUrl: '',
       loading: false,
       saving: false,
-      snack: { show: false, title: '', msg: '', details: [], color: 'success', icon: 'mdi-check-circle', timeout: 8000, progress: 100 },
+      snack: { show: false, title: '', msg: '', details: [], color: 'success', icon: 'mdi-check-circle', timeout: 8000, progress: 100, isRemote: false },
       snackTimer: null,
+      _isActive: true,
       genderOptions: [{ title: this.$t('male'), value: 'male' }, { title: this.$t('female'), value: 'female' }],
       csStore: useCompanySettings(),
       bankNameStore: useBankName(),
@@ -659,6 +861,19 @@ export default {
     };
   },
   computed: {
+    auth() {
+      return useAuth();
+    },
+    liveSupportPreview() {
+      return buildSupportContact(this.form);
+    },
+    supportContactInitials() {
+      const parts = String(this.liveSupportPreview.name || 'S').trim().split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        return (parts[0][0] + parts[1][0]).toUpperCase();
+      }
+      return String(parts[0] || 'S').slice(0, 2).toUpperCase();
+    },
     bankNameOptions() {
       return (this.bankNameStore.list || []).map(b => b.name).filter(Boolean);
     },
@@ -701,10 +916,21 @@ export default {
     },
   },
   mounted() {
+    this._isActive = true;
     this.loadFromStore();
     this.bankNameStore.fetchAll();
+    mitt.on('model-changed', this._onCompanySettingsWs);
   },
-  beforeUnmount() { if (this.snackTimer) clearInterval(this.snackTimer); },
+  activated() {
+    this._isActive = true;
+  },
+  deactivated() {
+    this._isActive = false;
+  },
+  beforeUnmount() {
+    if (this.snackTimer) clearInterval(this.snackTimer);
+    mitt.off('model-changed', this._onCompanySettingsWs);
+  },
   methods: {
     onCityChange(val) {
       const cityStr = typeof val === 'object' && val !== null
@@ -748,15 +974,32 @@ export default {
         }
       }, stepMs);
     },
+    _onCompanySettingsWs(d) {
+      if (!d) return;
+      const { model, recordData, isLocal } = extractWsPayload(d);
+      if (model !== 'CompanySetting') return;
+      if (recordData && typeof recordData === 'object') {
+        this.csStore.setSettings(recordData);
+        if (!this.saving) {
+          this.populateForm(this.csStore.getSettings);
+        }
+      }
+      const actorId = Number(d.actor_id || d.user_id || 0);
+      const myId = Number(this.auth.user?.id || 0);
+      if (!isLocal && this._isActive && !this.saving && (!actorId || actorId !== myId)) {
+        this.showFiscalSummarySnackbar(this.csStore.fiscalContext, true);
+      }
+    },
     showSnackbar(msg, color = 'success', icon = 'mdi-check-circle') {
       this.snack.title = msg;
       this.snack.msg = msg;
       this.snack.details = [];
       this.snack.color = color;
       this.snack.icon = icon;
+      this.snack.isRemote = false;
       this.startSnackbarCountdown(8000);
     },
-    showFiscalSummarySnackbar(fiscalContext) {
+    showFiscalSummarySnackbar(fiscalContext, isRemote = false) {
       const fc = fiscalContext || this.liveFiscalContext;
       const badgeText = fc.applies_tva
         ? this.$t('tva_applied_badge', { city: fc.company_city, rate: fc.default_tva_rate })
@@ -765,12 +1008,17 @@ export default {
       this.snack.msg = '';
       this.snack.color = 'success';
       this.snack.icon = 'mdi-check-circle';
+      this.snack.isRemote = Boolean(isRemote);
       const details = [
         { icon: 'mdi-city-variant-outline', label: this.$t('company_city'), value: fc.company_city, color: '#546E7A' },
         { icon: 'mdi-scale-balance', label: this.$t('tva_regime'), value: this.regimeDisplayLabel(fc.regime_mode), color: '#546E7A' },
         { icon: 'mdi-percent-outline', label: this.$t('tva_rate'), value: `${fc.default_tva_rate}%`, color: fc.applies_tva ? '#546E7A' : 'success', valueClass: fc.applies_tva ? '' : 'text-success' },
         { icon: 'mdi-shield-check-outline', label: this.$t('badge'), value: badgeText, color: fc.applies_tva ? '#546E7A' : 'success', valueClass: fc.applies_tva ? '' : 'text-success' },
       ];
+      const supportSummary = [this.liveSupportPreview.name, this.liveSupportPreview.phone].filter(Boolean).join(' • ');
+      if (supportSummary) {
+        details.push({ icon: 'mdi-lifebuoy', label: this.$t('support_contact_section'), value: supportSummary, color: '#546E7A' });
+      }
       const bankSummary = [this.form.bank_name, this.form.bank_agency, this.form.bank_account_number].filter(Boolean).join(' • ');
       if (bankSummary) {
         details.push({ icon: 'mdi-bank-outline', label: this.$t('banking_info'), value: bankSummary, color: '#546E7A' });
@@ -790,8 +1038,11 @@ export default {
       const s = this.csStore.getSettings;
       if (s && Object.keys(s).length > 0) {
         this.populateForm(s);
+        if (s.support_contact_name === undefined) {
+          this.fetchSettings(true);
+        }
       } else {
-        this.fetchSettings();
+        this.fetchSettings(false);
       }
     },
     populateForm(s) {
@@ -813,15 +1064,17 @@ export default {
       this.logoInvoiceBodyUrl = s.logo_invoice_body_url || '';
       this.invoiceHeaderImageUrl = s.invoice_header_image_url || '';
     },
-    async fetchSettings() {
-      this.loading = true;
+    async fetchSettings(silent = false) {
+      if (!silent) this.loading = true;
       try {
         const r = await axios.get('/api/company-settings');
         const s = r.data.settings || {};
         this.csStore.setSettings(r.data);
         this.populateForm(s);
       } catch(e) { console.error(e); }
-      finally { this.loading = false; }
+      finally {
+        if (!silent) this.loading = false;
+      }
     },
     async save() {
       this.saving = true;
@@ -835,6 +1088,10 @@ export default {
           : String(this.form.bank_name || '').trim();
         const payload = {
           ...this.form,
+          support_contact_name: String(this.form.support_contact_name || '').trim() || null,
+          support_phone: String(this.form.support_phone || '').trim() || null,
+          support_whatsapp: String(this.form.support_whatsapp || '').trim() || null,
+          support_email: String(this.form.support_email || '').trim() || null,
           bank_name: bankNameStr,
           bank_agency: String(this.form.bank_agency || '').trim(),
           bank_account_number: String(this.form.bank_account_number || '').trim(),
@@ -854,7 +1111,8 @@ export default {
         this.populateForm(updatedSettings);
         this.showFiscalSummarySnackbar(r.data.fiscal_context || this.csStore.fiscalContext);
       } catch(e) {
-        this.showSnackbar(this.$t('error_occurred'), 'error', 'mdi-alert-circle');
+        const msg = e.response?.data?.message || this.$t('error_occurred');
+        this.showSnackbar(msg, 'error', 'mdi-alert-circle');
       }
       this.saving = false;
     },
@@ -922,6 +1180,30 @@ export default {
 .cs-hero-icon{width:52px;height:52px;border-radius:14px;background:rgba(255,255,255,.18);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.15)}
 .cs-hero-title{font-size:19px;font-weight:800;letter-spacing:.3px}
 .fiscal-preview-card{border:1px solid rgba(84,110,122,.22);background:rgba(84,110,122,.04)}
+.support-preview-card {
+  border: 1px solid rgba(84, 110, 122, 0.24);
+  background: rgba(84, 110, 122, 0.04);
+}
+.support-preview-inner {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
+  background: rgb(var(--v-theme-surface));
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.support-preview-inner:hover {
+  border-color: rgba(84, 110, 122, 0.35);
+  box-shadow: 0 4px 14px rgba(84, 110, 122, 0.08);
+}
+.support-preview-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 55%, #546E7A 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(21, 101, 192, 0.25);
+}
 
 /* ── Logo Dropzone ── */
 .logo-label {

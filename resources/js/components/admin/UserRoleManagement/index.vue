@@ -64,14 +64,11 @@
     <div class="d-flex flex-wrap align-center ga-3">
       <SegmentedPillToggle
         v-model="activeTab"
-        :items="[
-          { value: 0, label: $t('users'), icon: 'mdi-account-multiple', badge: users.length },
-          { value: 1, label: $t('roles'), icon: 'mdi-shield-lock-outline', badge: roles.length }
-        ]"
+        :items="tabItems"
         color="#AD1457"
       />
 
-      <v-divider vertical class="mx-1 d-none d-sm-block" style="height:28px;"></v-divider>
+      <v-divider v-if="activeTab !== 2" vertical class="mx-1 d-none d-sm-block" style="height:28px;"></v-divider>
 
       <!-- Status Chips for Users -->
       <div v-if="activeTab === 0" class="d-flex align-center ga-2">
@@ -131,7 +128,7 @@
     </div>
 
     <!-- Right Section: Search Toolbar (AddCharge style) + Action Button -->
-    <div class="d-flex align-center ga-2 flex-grow-1 flex-sm-grow-0 justify-end">
+    <div v-if="activeTab === 0 || activeTab === 1" class="d-flex align-center ga-2 flex-grow-1 flex-sm-grow-0 justify-end">
       <div class="urm-search-wrap">
         <v-icon size="16" class="urm-search-icon">mdi-magnify</v-icon>
         <input
@@ -165,7 +162,7 @@
         {{ $t('add_user') }}
       </v-btn>
       <v-btn
-        v-else
+        v-else-if="activeTab === 1"
         color="#AD1457"
         variant="flat"
         rounded
@@ -175,6 +172,12 @@
       >
         {{ $t('add_role') }}
       </v-btn>
+    </div>
+
+    <div v-else-if="activeTab === 2 && auth.isSuperAdmin" class="d-flex align-center ga-2">
+      <v-chip color="#AD1457" variant="tonal" size="small" class="font-weight-bold" prepend-icon="mdi-crown">
+        {{ $t('super_admin') }}
+      </v-chip>
     </div>
   </div>
 
@@ -281,6 +284,41 @@
         <v-btn icon size="x-small" variant="tonal" color="#AD1457" class="mr-1" @click="openUserDialog(item)">
           <v-icon size="14">mdi-pencil</v-icon>
         </v-btn>
+        <v-tooltip v-if="auth.isSuperAdmin" :text="$t('send_recovery_email')" location="top">
+          <template #activator="{ props }">
+            <v-btn
+              v-bind="props"
+              icon
+              size="x-small"
+              variant="tonal"
+              color="#1565C0"
+              class="mr-1"
+              :disabled="!item.is_active"
+              :loading="sendingRecoveryUserId === item.id"
+              @click="openQuickRecoveryDialog(item)"
+            >
+              <v-icon size="14">mdi-email-fast-outline</v-icon>
+            </v-btn>
+          </template>
+        </v-tooltip>
+        <v-tooltip v-if="auth.isSuperAdmin" :text="$t('generate_reset_link')" location="top">
+          <template #activator="{ props }">
+            <v-btn
+              v-bind="props"
+              icon
+              size="x-small"
+              variant="tonal"
+              color="#00838F"
+              class="mr-1"
+              :aria-label="$t('generate_reset_link')"
+              :disabled="!item.is_active"
+              :loading="generatingLinkUserId === item.id"
+              @click="execQuickGenerateResetLink(item)"
+            >
+              <v-icon size="14">mdi-link-variant-plus</v-icon>
+            </v-btn>
+          </template>
+        </v-tooltip>
         <v-tooltip :text="item.is_active ? $t('disable_user') : $t('enable_user')" location="top">
           <template #activator="{ props }">
             <v-btn
@@ -355,7 +393,7 @@
       </template>
 
       <template v-slot:[`item.users_count`]="{ item }">
-        <v-chip size="small" color="info" variant="tonal" prepend-icon="mdi-account-multiple">
+        <v-chip size="small" color="#1565C0" variant="tonal" prepend-icon="mdi-account-multiple">
           {{ item.users_count || 0 }}
         </v-chip>
       </template>
@@ -376,6 +414,15 @@
         </v-btn>
       </template>
     </v-data-table>
+  </v-card-text>
+
+  <!-- ==================== TAB 2: MAIL & ACCOUNT RECOVERY (SUPER ADMIN) ==================== -->
+  <v-card-text v-else-if="activeTab === 2 && auth.isSuperAdmin" class="pa-4">
+    <MailRecoveryPanel
+      v-if="activeTab === 2 && auth.isSuperAdmin"
+      :users="users"
+      @summary="onMailRecoverySummary"
+    />
   </v-card-text>
 </v-card>
 
@@ -823,6 +870,194 @@
   </v-card>
 </v-dialog>
 
+<!-- Quick Send Password Recovery Email Confirmation Dialog (Super Admin) -->
+<v-dialog v-model="quickRecoveryDialog" max-width="460">
+  <v-card class="rounded-xl">
+    <div class="urm-dialog-header">
+      <v-icon size="20" color="white" class="mr-2">mdi-email-fast-outline</v-icon>
+      {{ $t('confirm_send_recovery_title') }}
+      <v-spacer></v-spacer>
+      <v-btn icon variant="text" color="white" size="small" @click="quickRecoveryDialog = false">
+        <v-icon>mdi-close</v-icon>
+      </v-btn>
+    </div>
+    <v-card-text class="pa-5">
+      <p class="text-body-2 mb-4">
+        {{ $t('confirm_send_recovery_desc', { name: quickRecoveryUser?.name || '', email: quickRecoveryUser?.email || '' }) }}
+      </p>
+      <v-select
+        v-model="quickRecoveryLocale"
+        :items="recoveryLocaleOptions"
+        item-title="title"
+        item-value="value"
+        :label="$t('email_language')"
+        variant="outlined"
+        density="compact"
+        rounded
+        color="#AD1457"
+        class="text-urm"
+        prepend-inner-icon="mdi-translate"
+        hide-details
+      ></v-select>
+
+      <v-expand-transition>
+        <v-alert
+          v-if="quickRecoveryBlocked"
+          color="warning"
+          variant="tonal"
+          rounded="lg"
+          density="compact"
+          icon="mdi-shield-alert-outline"
+          class="mt-4"
+        >
+          <div class="text-caption font-weight-bold mb-1">
+            {{ $t('mail_smtp_blocked_banner_title') }}
+          </div>
+          <div class="text-caption mb-2" style="line-height: 1.45;">
+            {{ $t('mail_smtp_blocked_banner_body') }}
+          </div>
+          <div class="d-flex align-center flex-wrap ga-2">
+            <v-btn
+              v-if="quickRecoveryUser"
+              type="button"
+              size="small"
+              color="#AD1457"
+              variant="flat"
+              rounded
+              class="text-none font-weight-bold text-white"
+              prepend-icon="mdi-link-variant-plus"
+              :loading="generatingLinkUserId === quickRecoveryUser.id"
+              @click="execQuickGenerateResetLink(quickRecoveryUser, quickRecoveryLocale)"
+            >
+              {{ $t('generate_reset_link') }}
+            </v-btn>
+            <v-btn
+              type="button"
+              size="small"
+              color="#1565C0"
+              variant="tonal"
+              rounded
+              class="text-none font-weight-bold"
+              prepend-icon="mdi-google"
+              @click="openMailTabForHttpsBridge"
+            >
+              {{ $t('switch_to_gmail_https_bridge') }}
+            </v-btn>
+          </div>
+        </v-alert>
+      </v-expand-transition>
+    </v-card-text>
+    <v-card-actions class="pa-5 pt-0">
+      <v-spacer></v-spacer>
+      <v-btn @click="quickRecoveryDialog = false" variant="text" rounded class="text-none">{{ $t('cancel') }}</v-btn>
+      <v-btn
+        color="#1565C0"
+        variant="flat"
+        rounded
+        class="text-none font-weight-bold text-white"
+        prepend-icon="mdi-email-fast-outline"
+        :loading="sendingRecoveryUserId !== null"
+        @click="execQuickRecovery"
+      >
+        {{ $t('send_recovery_email') }}
+      </v-btn>
+    </v-card-actions>
+  </v-card>
+</v-dialog>
+
+<!-- Instant Manual Recovery Link Dialog (Super Admin Tab 0) -->
+<v-dialog v-model="quickManualLinkDialog" max-width="560">
+  <v-card class="rounded-xl">
+    <div class="urm-dialog-header">
+      <v-icon size="20" color="white" class="mr-2">mdi-link-variant-plus</v-icon>
+      {{ $t('manual_reset_link_modal_title') }}
+      <v-spacer></v-spacer>
+      <v-btn icon variant="text" color="white" size="small" @click="quickManualLinkDialog = false">
+        <v-icon>mdi-close</v-icon>
+      </v-btn>
+    </div>
+    <v-card-text v-if="quickManualLinkData" class="pa-5">
+      <div class="urm-manual-user-bar rounded-xl pa-3 mb-4 d-flex align-center justify-space-between flex-wrap ga-2">
+        <div class="d-flex align-center ga-3" style="min-width: 0;">
+          <v-avatar size="38" color="rgba(173, 20, 87, 0.14)">
+            <span class="text-subtitle-2 font-weight-bold" style="color: #AD1457;">
+              {{ (quickManualLinkData.user?.name || 'U').charAt(0).toUpperCase() }}
+            </span>
+          </v-avatar>
+          <div style="min-width: 0;">
+            <div class="text-body-2 font-weight-bold text-high-emphasis text-truncate">
+              {{ quickManualLinkData.user?.name || '-' }}
+            </div>
+            <div class="text-caption text-medium-emphasis text-truncate">
+              {{ quickManualLinkData.user?.email || '-' }}
+            </div>
+          </div>
+        </div>
+        <v-chip
+          size="small"
+          color="#1565C0"
+          variant="tonal"
+          class="font-weight-bold"
+          prepend-icon="mdi-timer-sand"
+        >
+          {{ $t('reset_link_expires_in', { minutes: quickManualLinkData.expire_minutes }) }}
+        </v-chip>
+      </div>
+
+      <p class="text-body-2 text-medium-emphasis mb-3" style="line-height: 1.5;">
+        {{ $t('manual_reset_link_modal_desc', { name: quickManualLinkData.user?.name || '', email: quickManualLinkData.user?.email || '' }) }}
+      </p>
+
+      <v-textarea
+        :model-value="quickManualLinkData.reset_url"
+        readonly
+        rows="2"
+        auto-grow
+        variant="outlined"
+        density="compact"
+        rounded
+        color="#1565C0"
+        prepend-inner-icon="mdi-link-lock"
+        hide-details
+        class="urm-url-textarea mb-4"
+        @focus="$event.target.select()"
+      ></v-textarea>
+
+      <div class="d-flex align-center flex-wrap ga-2">
+        <v-btn
+          type="button"
+          :color="quickCopiedResetLink ? 'success' : '#1565C0'"
+          variant="flat"
+          rounded
+          class="text-none font-weight-bold text-white flex-grow-1"
+          :prepend-icon="quickCopiedResetLink ? 'mdi-check-circle' : 'mdi-content-copy'"
+          @click="copyQuickResetLink"
+        >
+          {{ quickCopiedResetLink ? $t('reset_link_copied') : $t('copy_reset_link') }}
+        </v-btn>
+
+        <v-btn
+          :href="quickManualLinkWhatsAppHref"
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="flat"
+          rounded
+          class="text-none font-weight-bold flex-grow-1 urm-whatsapp-btn"
+          prepend-icon="mdi-whatsapp"
+        >
+          {{ $t('share_link_via_whatsapp') }}
+        </v-btn>
+      </div>
+    </v-card-text>
+    <v-card-actions class="pa-5 pt-0">
+      <v-spacer></v-spacer>
+      <v-btn variant="text" rounded class="text-none" @click="quickManualLinkDialog = false">
+        {{ $t('close') }}
+      </v-btn>
+    </v-card-actions>
+  </v-card>
+</v-dialog>
+
 <!-- ============================================================
      Summary Snackbar with Countdown Progress Bar (Rule 5)
      ============================================================ -->
@@ -845,7 +1080,7 @@
       </v-icon>
       <span class="text-subtitle-2 font-weight-bold">{{ summarySnackbar.title }}</span>
     </div>
-    <v-chip v-if="summarySnackbar.isRemote" size="x-small" color="info" variant="flat" class="font-weight-bold text-white">
+    <v-chip v-if="summarySnackbar.isRemote" size="x-small" color="#1565C0" variant="flat" class="font-weight-bold text-white">
       <v-icon start size="12">mdi-access-point</v-icon>
       {{ $t('realtime_update') }}
     </v-chip>
@@ -907,6 +1142,7 @@ import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import mitt from '@/plugins/mitt';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import MailRecoveryPanel from './MailRecoveryPanel.vue';
 import {
   extractWsPayload,
   patchUnscopedList,
@@ -976,7 +1212,7 @@ function filterNonEmbeddingAiModels(list) {
 
 export default {
   name: 'UserRoleManagement',
-  components: { SegmentedPillToggle },
+  components: { SegmentedPillToggle, MailRecoveryPanel },
   data() {
     return {
       _isActive: true,
@@ -1004,6 +1240,17 @@ export default {
       },
       savingUser: false,
       togglingUserId: null,
+      // Quick Password Recovery Dialog (Super Admin Tab 0)
+      quickRecoveryDialog: false,
+      quickRecoveryUser: null,
+      quickRecoveryLocale: 'en',
+      quickRecoveryBlocked: false,
+      sendingRecoveryUserId: null,
+      // Quick Manual Recovery Link Modal (Super Admin Tab 0)
+      generatingLinkUserId: null,
+      quickManualLinkDialog: false,
+      quickManualLinkData: null,
+      quickCopiedResetLink: false,
       // Roles
       roles: [],
       loadingRoles: false,
@@ -1038,6 +1285,30 @@ export default {
   computed: {
     auth() { return useAuth(); },
     main() { return useMain(); },
+
+    tabItems() {
+      const items = [
+        { value: 0, label: this.$t('users'), icon: 'mdi-account-multiple', badge: this.users.length },
+        { value: 1, label: this.$t('roles'), icon: 'mdi-shield-lock-outline', badge: this.roles.length },
+      ];
+      if (this.auth.isSuperAdmin) {
+        items.push({ value: 2, label: this.$t('mail_and_recovery'), icon: 'mdi-email-lock-outline' });
+      }
+      return items;
+    },
+
+    recoveryLocaleOptions() {
+      return [
+        { title: 'English (EN)', value: 'en' },
+        { title: 'Français (FR)', value: 'fr' },
+        { title: 'Español (ES)', value: 'es' },
+      ];
+    },
+
+    quickManualLinkWhatsAppHref() {
+      const text = this.quickManualLinkData?.whatsapp_text || this.quickManualLinkData?.reset_url || '';
+      return `https://wa.me/?text=${encodeURIComponent(text)}`;
+    },
 
     activeUsersCount() {
       return (this.users || []).filter(u => u.is_active).length;
@@ -1128,7 +1399,7 @@ export default {
         { title: this.$t('ai_model_access'), key: 'ai_model_access', align: 'center' },
         { title: this.$t('status'), key: 'is_active', align: 'center' },
         { title: this.$t('created_at'), key: 'created_at', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '192px' },
       ];
     },
 
@@ -1138,7 +1409,7 @@ export default {
         { title: this.$t('super_admin'), key: 'is_super_admin', align: 'center' },
         { title: this.$t('permissions'), key: 'permissions_count', align: 'center' },
         { title: this.$t('users_count'), key: 'users_count', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '192px' },
       ];
     },
 
@@ -1149,6 +1420,11 @@ export default {
     },
   },
   watch: {
+    'auth.isSuperAdmin'(isSuper) {
+      if (!isSuper && this.activeTab === 2) {
+        this.activeTab = 0;
+      }
+    },
     'roleForm.permissions': {
       handler(newPerms, oldPerms) {
         if (!oldPerms) return;
@@ -1475,6 +1751,184 @@ export default {
         });
       }
       this.togglingUserId = null;
+    },
+
+    openQuickRecoveryDialog(user) {
+      if (!this.auth.isSuperAdmin || !user || !user.is_active) return;
+      const uiLang = String(this.main.lang?.code || 'en').toLowerCase();
+      this.quickRecoveryUser = user;
+      this.quickRecoveryLocale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
+      this.quickRecoveryBlocked = false;
+      this.quickRecoveryDialog = true;
+    },
+
+    openMailTabForHttpsBridge() {
+      this.quickRecoveryDialog = false;
+      this.quickRecoveryBlocked = false;
+      this.activeTab = 2;
+    },
+
+    async execQuickRecovery() {
+      const user = this.quickRecoveryUser;
+      if (!this.auth.isSuperAdmin || !user) return;
+      this.sendingRecoveryUserId = user.id;
+      this.quickRecoveryBlocked = false;
+      try {
+        const res = await axios.post(`/api/admin/users/${user.id}/send-password-reset`, {
+          locale: this.quickRecoveryLocale || 'en',
+        });
+        const log = res.data?.log || null;
+        if (log) {
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(log.id || 0),
+            record_data: log,
+            _local: true,
+          });
+        }
+        this.quickRecoveryDialog = false;
+        this.triggerSummarySnackbar({
+          title: this.$t('recovery_email_dispatched'),
+          type: 'success',
+          icon: 'mdi-email-fast-outline',
+          entity: 'User',
+          isRemote: false,
+          details: {
+            name: user.name,
+            email: user.email,
+            role: user.role?.name,
+          },
+        });
+      } catch (e) {
+        const data = e.response?.data || {};
+        if (data.log) {
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(data.log.id || 0),
+            record_data: data.log,
+            _local: true,
+          });
+        }
+        const errMsg = data.error || data.message || this.$t('recovery_email_failed');
+        const gmailHintText = typeof data.gmail_app_password_hint === 'string'
+          ? data.gmail_app_password_hint
+          : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
+        if (data.smtp_port_blocked) {
+          this.quickRecoveryBlocked = true;
+        } else {
+          this.quickRecoveryDialog = false;
+        }
+        this.triggerSummarySnackbar({
+          title: this.$t('recovery_email_failed'),
+          message: gmailHintText ? `${errMsg} — ${gmailHintText}` : errMsg,
+          type: 'error',
+          icon: 'mdi-email-alert-outline',
+          entity: '',
+        });
+      } finally {
+        this.sendingRecoveryUserId = null;
+      }
+    },
+
+    async execQuickGenerateResetLink(user, preferredLocale = null) {
+      if (!this.auth.isSuperAdmin || !user || !user.is_active) return;
+      this.generatingLinkUserId = user.id;
+      try {
+        const uiLang = String(preferredLocale || this.main.lang?.code || 'en').toLowerCase();
+        const locale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
+        const res = await axios.post(`/api/admin/users/${user.id}/generate-reset-link`, {
+          locale,
+        });
+        const data = res.data || {};
+        if (data.log) {
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(data.log.id || 0),
+            record_data: data.log,
+            _local: true,
+          });
+        }
+        this.quickRecoveryDialog = false;
+        this.quickRecoveryBlocked = false;
+        this.quickManualLinkData = {
+          user,
+          reset_url: data.reset_url || '',
+          expires_at: data.expires_at || null,
+          expire_minutes: Number(data.expire_minutes || 60),
+          whatsapp_text: data.whatsapp_text || data.reset_url || '',
+          locale,
+        };
+        this.quickCopiedResetLink = false;
+        this.quickManualLinkDialog = true;
+        this.triggerSummarySnackbar({
+          title: this.$t('manual_reset_link_modal_title'),
+          type: 'success',
+          icon: 'mdi-link-variant-plus',
+          entity: 'User',
+          isRemote: false,
+          details: {
+            name: user.name,
+            email: user.email,
+            role: user.role?.name,
+          },
+        });
+      } catch (e) {
+        const data = e.response?.data || {};
+        const msg = data.error || data.message || this.$t('error_occurred');
+        this.triggerSummarySnackbar({
+          title: this.$t('error'),
+          message: msg,
+          type: 'error',
+          icon: 'mdi-alert-circle',
+          entity: '',
+        });
+      } finally {
+        this.generatingLinkUserId = null;
+      }
+    },
+
+    async copyQuickResetLink() {
+      const url = this.quickManualLinkData?.reset_url || '';
+      if (!url) return;
+      let ok = false;
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url);
+          ok = true;
+        }
+      } catch (e) {
+        // Fallback below for non-HTTPS LAN origins
+      }
+      if (!ok) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          ta.style.pointerEvents = 'none';
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (e) {
+          ok = false;
+        }
+      }
+      if (ok) {
+        this.quickCopiedResetLink = true;
+        setTimeout(() => {
+          this.quickCopiedResetLink = false;
+        }, 2500);
+      }
+    },
+
+    onMailRecoverySummary(snap) {
+      if (!snap || snap._handledLocally) return;
+      this.triggerSummarySnackbar(snap);
     },
 
     // ============ ROLES ============
@@ -1847,6 +2301,26 @@ export default {
 }
 
 .urm-dialog-header { background: linear-gradient(135deg, #B71C1C 0%, #880E4F 40%, #AD1457 100%); color: white; padding: 16px 22px; display: flex; align-items: center; font-size: 16px; font-weight: 700; border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+.urm-manual-user-bar {
+  background: rgba(var(--v-theme-on-surface), 0.035);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+.urm-url-textarea :deep(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+  word-break: break-all;
+}
+.urm-whatsapp-btn {
+  background-color: #25D366 !important;
+  color: #062814 !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .urm-whatsapp-btn:hover {
+    background-color: #1EBE5D !important;
+  }
+}
 
 /* Granular Permission Group Card */
 .perm-group-card {
