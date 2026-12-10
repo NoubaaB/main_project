@@ -377,6 +377,24 @@
         <v-btn icon size="x-small" variant="tonal" color="#AD1457" class="mr-1" @click="openUserDialog(item)">
           <v-icon size="14">mdi-pencil</v-icon>
         </v-btn>
+        <v-tooltip v-if="auth.isSuperAdmin" :text="quickLinkDisabledReason(item) || $t('generate_and_copy_reset_link')" location="top">
+          <template #activator="{ props }">
+            <span v-bind="props" class="d-inline-block mr-1">
+              <v-btn
+                icon
+                size="x-small"
+                variant="tonal"
+                :color="copiedQuickLinkUserId === item.id ? 'success' : '#AD1457'"
+                :disabled="Boolean(quickLinkDisabledReason(item))"
+                :loading="generatingQuickLinkUserId === item.id"
+                :aria-label="$t('generate_and_copy_reset_link')"
+                @click="execQuickGenerateLink(item)"
+              >
+                <v-icon size="14">{{ copiedQuickLinkUserId === item.id ? 'mdi-check' : 'mdi-link-variant-plus' }}</v-icon>
+              </v-btn>
+            </span>
+          </template>
+        </v-tooltip>
         <v-tooltip v-if="auth.isSuperAdmin" :text="quickRecoveryDisabledReason(item) || $t('send_recovery_email')" location="top">
           <template #activator="{ props }">
             <span v-bind="props" class="d-inline-block mr-1">
@@ -1108,6 +1126,15 @@
   </v-card>
 </v-dialog>
 
+<ManualResetLinkDialog
+  v-model="manualLinkDialog"
+  :user="manualLinkState.user"
+  :reset-url="manualLinkState.resetUrl"
+  :whatsapp-text="manualLinkState.whatsappText"
+  :expire-minutes="manualLinkState.expireMinutes"
+  :auto-copied="manualLinkState.autoCopied"
+/>
+
 <!-- ============================================================
      Summary Snackbar with Countdown Progress Bar (Rule 5)
      ============================================================ -->
@@ -1195,6 +1222,8 @@ import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import MailRecoveryPanel from './MailRecoveryPanel.vue';
+import ManualResetLinkDialog from './ManualResetLinkDialog.vue';
+import { requestManualRecoveryLink } from '@/utils/recoveryLinkHelper';
 import {
   extractWsPayload,
   patchUnscopedList,
@@ -1264,7 +1293,7 @@ function filterNonEmbeddingAiModels(list) {
 
 export default {
   name: 'UserRoleManagement',
-  components: { SegmentedPillToggle, TableColumnFilter, TableEmptyState, MailRecoveryPanel },
+  components: { SegmentedPillToggle, TableColumnFilter, TableEmptyState, MailRecoveryPanel, ManualResetLinkDialog },
   data() {
     return {
       _isActive: true,
@@ -1301,6 +1330,16 @@ export default {
       quickRecoveryLocale: 'en',
       quickRecoveryErrorMeta: null,
       sendingRecoveryUserId: null,
+      generatingQuickLinkUserId: null,
+      copiedQuickLinkUserId: null,
+      manualLinkDialog: false,
+      manualLinkState: {
+        user: null,
+        resetUrl: '',
+        whatsappText: '',
+        expireMinutes: 60,
+        autoCopied: false,
+      },
       // Roles
       roles: [],
       loadingRoles: false,
@@ -1640,6 +1679,12 @@ export default {
       if (!u.is_active) return this.$t('recovery_send_disabled_inactive');
       if (u.can_recover_password === false) return this.$t('recovery_send_disabled_blocked');
       if (this.isUserAtDailyLimit(u)) return this.$t('recovery_send_disabled_limit');
+      return '';
+    },
+    quickLinkDisabledReason(u) {
+      if (!u) return '';
+      if (!u.is_active) return this.$t('recovery_send_disabled_inactive');
+      if (u.can_recover_password === false) return this.$t('recovery_send_disabled_blocked');
       return '';
     },
     onPanelUserUpdated(updatedUser) {
@@ -2069,6 +2114,74 @@ export default {
         });
       } finally {
         this.sendingRecoveryUserId = null;
+      }
+    },
+
+    async execQuickGenerateLink(user) {
+      if (!this.auth.isSuperAdmin || !user || this.quickLinkDisabledReason(user)) return;
+      this.generatingQuickLinkUserId = user.id;
+      try {
+        const uiLang = String(this.main.lang?.code || 'en').toLowerCase().slice(0, 2);
+        const locale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
+        const data = await requestManualRecoveryLink(user.id, locale);
+        if (data.log) {
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(data.log.id || 0),
+            record_data: data.log,
+            _local: true,
+          });
+        }
+        if (data.copied) {
+          this.copiedQuickLinkUserId = user.id;
+          setTimeout(() => {
+            if (this.copiedQuickLinkUserId === user.id) {
+              this.copiedQuickLinkUserId = null;
+            }
+          }, 2500);
+        }
+        this.manualLinkState = {
+          user,
+          resetUrl: data.reset_url,
+          whatsappText: data.whatsapp_text || '',
+          expireMinutes: Number(data.expire_minutes || 60),
+          autoCopied: Boolean(data.copied),
+        };
+        this.manualLinkDialog = true;
+        this.triggerSummarySnackbar({
+          title: data.copied ? this.$t('reset_link_generated_copied') : this.$t('manual_reset_link_modal_title'),
+          type: 'success',
+          icon: data.copied ? 'mdi-check-circle' : 'mdi-link-variant-plus',
+          entity: 'User',
+          isRemote: false,
+          details: {
+            name: user.name,
+            email: user.email,
+            role: user.role?.name,
+          },
+        });
+      } catch (e) {
+        const data = e.response?.data || {};
+        if (data.log) {
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(data.log.id || 0),
+            record_data: data.log,
+            _local: true,
+          });
+        }
+        const errMsg = data.error || data.message || this.$t('recovery_link_generate_failed');
+        this.triggerSummarySnackbar({
+          title: this.$t('recovery_link_generate_failed'),
+          message: errMsg,
+          type: 'error',
+          icon: 'mdi-alert-circle',
+          entity: '',
+        });
+      } finally {
+        this.generatingQuickLinkUserId = null;
       }
     },
 

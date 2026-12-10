@@ -1021,31 +1021,60 @@
               </div>
             </template>
 
-            <!-- Actions: Send Recovery Email -->
+            <!-- Actions: Copy Recovery Link Icon + Send Recovery Email -->
             <template #[`item.actions`]="{ item }">
-              <v-tooltip
-                :text="sendDisabledReason(item) || $t('send_recovery_email')"
-                location="top"
-                max-width="300"
-              >
-                <template #activator="{ props: tipProps }">
-                  <span v-bind="tipProps" class="d-inline-block">
-                    <v-btn
-                      size="small"
-                      variant="tonal"
-                      color="#1565C0"
-                      rounded="lg"
-                      class="text-none font-weight-bold mrp-pressable"
-                      prepend-icon="mdi-email-fast-outline"
-                      :disabled="Boolean(sendDisabledReason(item))"
-                      :loading="dispatchingUserId === item.id"
-                      @click="openConfirmDialog(item)"
-                    >
-                      {{ item._hasHistory ? $t('resend_recovery_email') : $t('send_recovery_email') }}
-                    </v-btn>
-                  </span>
-                </template>
-              </v-tooltip>
+              <div class="d-inline-flex align-center justify-end ga-2">
+                <v-tooltip
+                  :text="manualLinkDisabledReason(item) || $t('generate_and_copy_reset_link')"
+                  location="top"
+                  max-width="300"
+                >
+                  <template #activator="{ props: tipProps }">
+                    <span v-bind="tipProps" class="d-inline-block">
+                      <v-btn
+                        icon
+                        size="small"
+                        variant="tonal"
+                        :color="copiedLinkUserId === item.id ? 'success' : '#AD1457'"
+                        rounded="lg"
+                        class="mrp-pressable"
+                        :disabled="Boolean(manualLinkDisabledReason(item))"
+                        :loading="generatingLinkUserId === item.id"
+                        :aria-label="$t('generate_and_copy_reset_link')"
+                        @click="generateAndCopyResetLink(item)"
+                      >
+                        <v-icon size="18">
+                          {{ copiedLinkUserId === item.id ? 'mdi-check' : 'mdi-link-variant-plus' }}
+                        </v-icon>
+                      </v-btn>
+                    </span>
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  :text="sendDisabledReason(item) || $t('send_recovery_email')"
+                  location="top"
+                  max-width="300"
+                >
+                  <template #activator="{ props: tipProps }">
+                    <span v-bind="tipProps" class="d-inline-block">
+                      <v-btn
+                        size="small"
+                        variant="tonal"
+                        color="#1565C0"
+                        rounded="lg"
+                        class="text-none font-weight-bold mrp-pressable"
+                        prepend-icon="mdi-email-fast-outline"
+                        :disabled="Boolean(sendDisabledReason(item))"
+                        :loading="dispatchingUserId === item.id"
+                        @click="openConfirmDialog(item)"
+                      >
+                        {{ item._hasHistory ? $t('resend_recovery_email') : $t('send_recovery_email') }}
+                      </v-btn>
+                    </span>
+                  </template>
+                </v-tooltip>
+              </div>
             </template>
 
             <template #no-data>
@@ -1477,6 +1506,16 @@
       </v-card>
     </v-dialog>
 
+    <!-- ==================== MANUAL PASSWORD RECOVERY LINK DIALOG ==================== -->
+    <ManualResetLinkDialog
+      v-model="manualLinkDialog"
+      :user="manualLinkState.user"
+      :reset-url="manualLinkState.resetUrl"
+      :whatsapp-text="manualLinkState.whatsappText"
+      :expire-minutes="manualLinkState.expireMinutes"
+      :auto-copied="manualLinkState.autoCopied"
+    />
+
     <!-- ==================== LOG ERROR DETAIL DIALOG ==================== -->
     <v-dialog v-model="errorDetailDialog" max-width="520" :retain-focus="false">
       <v-card class="rounded-xl">
@@ -1579,6 +1618,8 @@ import { useMain } from '@/stores/Main';
 import mitt from '@/plugins/mitt';
 import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
+import ManualResetLinkDialog from './ManualResetLinkDialog.vue';
+import { copyTextReliable, requestManualRecoveryLink } from '@/utils/recoveryLinkHelper';
 import {
   extractWsPayload,
   getWsReconnectSeq,
@@ -1693,7 +1734,7 @@ function bindGlobalCacheSync() {
         _panelCache.logs = next.slice(0, 250);
         if (recordData.user_id) {
           const prevSum = _panelCache.userRecoverySummary?.[recordData.user_id] || {};
-          const sentDelta = existingIdx === -1 && recordData.status === 'sent' && isSameLocalDay(recordData.created_at) ? 1 : 0;
+          const sentDelta = existingIdx === -1 && recordData.status === 'sent' && recordData.channel !== 'admin_manual_link' && isSameLocalDay(recordData.created_at) ? 1 : 0;
           const prevSentToday = Number(prevSum.sent_today ?? 0);
           const limit = Number(prevSum.daily_recovery_limit ?? 10);
           const nextSentToday = prevSentToday + sentDelta;
@@ -1717,50 +1758,9 @@ function bindGlobalCacheSync() {
   });
 }
 
-async function copyTextReliable(text, containerEl = null) {
-  if (!text) return false;
-  try {
-    if (navigator?.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch (e) {
-    // Fallback below for non-HTTPS LAN origins
-  }
-  let host = document.body;
-  let ta = null;
-  try {
-    const activeOverlay = document.activeElement && typeof document.activeElement.closest === 'function'
-      ? document.activeElement.closest('.v-overlay__content')
-      : null;
-    host = containerEl || activeOverlay || document.body;
-    ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.top = '0';
-    ta.style.left = '0';
-    ta.style.width = '1px';
-    ta.style.height = '1px';
-    ta.style.opacity = '0';
-    ta.style.pointerEvents = 'none';
-    host.appendChild(ta);
-    ta.focus({ preventScroll: true });
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    return document.execCommand('copy');
-  } catch (e) {
-    return false;
-  } finally {
-    if (ta && ta.parentNode) {
-      ta.parentNode.removeChild(ta);
-    }
-  }
-}
-
 export default {
   name: 'MailRecoveryPanel',
-  components: { TableEmptyState, TableColumnFilter },
+  components: { TableEmptyState, TableColumnFilter, ManualResetLinkDialog },
   props: {
     users: {
       type: Array,
@@ -1800,6 +1800,17 @@ export default {
       limitEditValue: 10,
       savingLimitUserId: null,
       dispatchingUserId: null,
+      generatingLinkUserId: null,
+      copiedLinkUserId: null,
+      copiedLinkTimer: null,
+      manualLinkDialog: false,
+      manualLinkState: {
+        user: null,
+        resetUrl: '',
+        whatsappText: '',
+        expireMinutes: 60,
+        autoCopied: false,
+      },
       confirmDialog: false,
       confirmUser: null,
       confirmLocale: 'en',
@@ -2073,6 +2084,10 @@ export default {
     if (this.snackTimer) {
       clearInterval(this.snackTimer);
       this.snackTimer = null;
+    }
+    if (this.copiedLinkTimer) {
+      clearTimeout(this.copiedLinkTimer);
+      this.copiedLinkTimer = null;
     }
     mitt.off('model-changed', this._onModelChanged);
   },
@@ -2587,6 +2602,94 @@ export default {
         this.savingLimitUserId = null;
       }
     },
+    manualLinkDisabledReason(user) {
+      if (!user) return '';
+      if (!user.is_active) return this.$t('recovery_send_disabled_inactive');
+      if (!user._canRecover) return this.$t('recovery_send_disabled_blocked');
+      return '';
+    },
+    async generateAndCopyResetLink(user) {
+      if (!user || this.manualLinkDisabledReason(user)) return;
+      this.generatingLinkUserId = user.id;
+      try {
+        const data = await requestManualRecoveryLink(user.id, this.selectedLocale || 'en');
+        if (data.summary && typeof data.summary === 'object') {
+          this.userRecoverySummary = {
+            ...this.userRecoverySummary,
+            [user.id]: { ...(this.userRecoverySummary?.[user.id] || {}), ...data.summary },
+          };
+        }
+        if (data.log) {
+          this.upsertLogEntry(data.log);
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(data.log.id || 0),
+            record_data: data.log,
+            _local: true,
+          });
+        }
+        if (data.copied) {
+          this.copiedLinkUserId = user.id;
+          if (this.copiedLinkTimer) clearTimeout(this.copiedLinkTimer);
+          this.copiedLinkTimer = setTimeout(() => {
+            if (this.copiedLinkUserId === user.id) {
+              this.copiedLinkUserId = null;
+            }
+          }, 2500);
+        }
+        this.manualLinkState = {
+          user,
+          resetUrl: data.reset_url,
+          whatsappText: data.whatsapp_text || '',
+          expireMinutes: Number(data.expire_minutes || 60),
+          autoCopied: Boolean(data.copied),
+        };
+        this.manualLinkDialog = true;
+        this.triggerSummary({
+          title: data.copied ? this.$t('reset_link_generated_copied') : this.$t('manual_reset_link_modal_title'),
+          type: 'success',
+          icon: data.copied ? 'mdi-check-circle' : 'mdi-link-variant-plus',
+          details: [
+            { icon: 'mdi-account', label: this.$t('user'), value: user.name, color: '#AD1457' },
+            { icon: 'mdi-email-outline', label: this.$t('email'), value: user.email, color: '#1565C0' },
+            {
+              icon: 'mdi-timer-sand',
+              label: this.$t('validity'),
+              value: `${Number(data.expire_minutes || 60)} min`,
+              color: '#059669',
+            },
+          ],
+        });
+      } catch (e) {
+        const data = e.response?.data || {};
+        if (data.summary && typeof data.summary === 'object') {
+          this.userRecoverySummary = {
+            ...this.userRecoverySummary,
+            [user.id]: { ...(this.userRecoverySummary?.[user.id] || {}), ...data.summary },
+          };
+        }
+        if (data.log) {
+          this.upsertLogEntry(data.log);
+          mitt.emit('model-changed', {
+            model: 'PasswordResetLog',
+            action: 'created',
+            record_id: Number(data.log.id || 0),
+            record_data: data.log,
+            _local: true,
+          });
+        }
+        const errMsg = data.error || data.message || this.$t('recovery_link_generate_failed');
+        this.triggerSummary({
+          title: this.$t('recovery_link_generate_failed'),
+          message: errMsg,
+          type: 'error',
+          icon: 'mdi-alert-circle',
+        });
+      } finally {
+        this.generatingLinkUserId = null;
+      }
+    },
     sendDisabledReason(user) {
       if (!user) return '';
       if (!user.is_active) return this.$t('recovery_send_disabled_inactive');
@@ -2695,7 +2798,7 @@ export default {
 
       if (log.user_id) {
         const prevSum = this.userRecoverySummary?.[log.user_id] || {};
-        const isNewSentToday = existsIdx === -1 && log.status === 'sent' && isSameLocalDay(log.created_at);
+        const isNewSentToday = existsIdx === -1 && log.status === 'sent' && log.channel !== 'admin_manual_link' && isSameLocalDay(log.created_at);
         const prevSentToday = Number(prevSum.sent_today ?? 0);
         const limit = Number(prevSum.daily_recovery_limit ?? 10);
         const nextSentToday = prevSentToday + (isNewSentToday ? 1 : 0);
@@ -2860,6 +2963,13 @@ export default {
       };
     },
     channelChipMeta(channel) {
+      if (channel === 'admin_manual_link') {
+        return {
+          color: '#0D9488',
+          icon: 'mdi-link-variant',
+          label: this.$t('recovery_channel_manual_link'),
+        };
+      }
       if (channel === 'admin_resend') {
         return {
           color: '#AD1457',

@@ -45,13 +45,15 @@ class PasswordResetLog extends Model
     }
 
     /**
-     * Scope successful ('sent') recovery logs dispatched today for a specific user.
+     * Scope successful ('sent') recovery email logs dispatched today for a specific user.
+     * Excludes manual copy links ('admin_manual_link') so offline link sharing stays available.
      */
     public function scopeSentTodayForUser($query, int $userId)
     {
         return $query
             ->where('user_id', $userId)
             ->where('status', self::STATUS_SENT)
+            ->where('channel', '!=', 'admin_manual_link')
             ->where('created_at', '>=', now()->startOfDay());
     }
 

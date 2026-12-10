@@ -5340,5 +5340,9 @@
   "smtp_env_status_title": "Configuration de messagerie SMTP",
   "smtp_network_diag_running": "Vérification DNS et connectivité TCP pour les ports SMTP 465 et 587...",
   "smtp_network_diag_title": "Diagnostic réseau SMTP (465 / 587)",
-  "test_smtp_network_btn": "Tester le réseau SMTP (465/587)"
+  "test_smtp_network_btn": "Tester le réseau SMTP (465/587)",
+  "generate_and_copy_reset_link": "Générer et copier le lien de récupération",
+  "reset_link_generated_copied": "Lien de récupération généré et copié",
+  "recovery_link_label": "Lien de récupération à usage unique",
+  "recovery_link_generate_failed": "Échec de la génération du lien de récupération"
 }

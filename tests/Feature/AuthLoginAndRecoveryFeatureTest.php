@@ -883,3 +883,93 @@ test('UserManagementController exposes, validates, and broadcasts can_recover_pa
     expect($found['sent_today'])->toBe(1);
     expect($found['remaining_today'])->toBe(14);
 });
+
+test('super admin can generate and copy single-use manual recovery links with spam/inactive guards and intact email quota', function () {
+    Event::fake([ModelChanged::class]);
+
+    $superAdmin = makeUserWithRole(makeRole(true, [], 'SuperAdmin'), ['email' => 'sa-link@villamar.ma']);
+    $staffRole = makeRole(false, ['users.manage'], 'StaffManager');
+    $manager = makeUserWithRole($staffRole, ['email' => 'mgr-link@villamar.ma']);
+    $target = makeUserWithRole(makeRole(false, [], 'Operator'), [
+        'name' => 'Recovery Target',
+        'email' => 'target-link@villamar.ma',
+        'is_active' => true,
+        'can_recover_password' => true,
+        'daily_recovery_limit' => 10,
+    ]);
+    $inactive = makeUserWithRole(makeRole(false, [], 'Operator'), [
+        'email' => 'inactive-link@villamar.ma',
+        'is_active' => false,
+    ]);
+    $blocked = makeUserWithRole(makeRole(false, [], 'Operator'), [
+        'email' => 'blocked-link@villamar.ma',
+        'is_active' => true,
+        'can_recover_password' => false,
+    ]);
+
+    // Strict Super Admin guard blocks non-super-admin
+    Sanctum::actingAs($manager);
+    $this->postJson("/api/admin/users/{$target->id}/generate-reset-link", ['locale' => 'fr'])
+        ->assertStatus(403);
+
+    Sanctum::actingAs($superAdmin);
+
+    // Rejects inactive and spam-blocked users
+    $this->postJson("/api/admin/users/{$inactive->id}/generate-reset-link")
+        ->assertStatus(422)
+        ->assertJson(['success' => false]);
+
+    $this->postJson("/api/admin/users/{$blocked->id}/generate-reset-link", ['locale' => 'es'])
+        ->assertStatus(422)
+        ->assertJson([
+            'success' => false,
+            'recovery_disabled' => true,
+            'log' => [
+                'channel' => 'admin_manual_link',
+                'status' => 'blocked',
+            ],
+        ]);
+
+    // Valid user succeeds, broadcasts log, preserves email quota, and produces working reset link
+    $res = $this->postJson("/api/admin/users/{$target->id}/generate-reset-link", ['locale' => 'fr']);
+    $res->assertStatus(200)->assertJson([
+        'success' => true,
+        'locale' => 'fr',
+        'expire_minutes' => 60,
+        'log' => [
+            'user_id' => $target->id,
+            'channel' => 'admin_manual_link',
+            'status' => 'sent',
+            'locale' => 'fr',
+        ],
+        'summary' => [
+            'sent_today' => 0,
+            'remaining_today' => 10,
+        ],
+    ]);
+
+    $resetUrl = (string) $res->json('reset_url');
+    expect($resetUrl)->toContain('/auth/reset-password?token=');
+    expect($resetUrl)->toContain('email=' . urlencode('target-link@villamar.ma'));
+    expect((string) $res->json('whatsapp_text'))->toContain($resetUrl);
+    Event::assertDispatched(ModelChanged::class, fn (ModelChanged $e) => $e->model === 'PasswordResetLog' && $e->action === 'created');
+
+    parse_str((string) parse_url($resetUrl, PHP_URL_QUERY), $queryParams);
+    $plainToken = $queryParams['token'] ?? '';
+    expect($plainToken)->not->toBeEmpty();
+
+    $this->postJson('/api/auth/reset-password/validate', [
+        'token' => $plainToken,
+        'email' => 'target-link@villamar.ma',
+    ])->assertStatus(200)->assertJson(['valid' => true]);
+
+    $this->postJson('/api/auth/reset-password', [
+        'token' => $plainToken,
+        'email' => 'target-link@villamar.ma',
+        'password' => 'ManualLinkNewPass123!',
+        'password_confirmation' => 'ManualLinkNewPass123!',
+    ])->assertStatus(200)->assertJson(['success' => true]);
+
+    $target->refresh();
+    expect(Hash::check('ManualLinkNewPass123!', $target->password))->toBeTrue();
+});
