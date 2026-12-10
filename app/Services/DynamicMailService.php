@@ -3,21 +3,15 @@
 namespace App\Services;
 
 use App\Mail\PasswordResetMail;
-use App\Mail\TestSmtpMail;
 use App\Models\CompanySetting;
-use App\Models\MailSetting;
 use App\Models\PasswordResetLog;
 use App\Models\User;
 use Illuminate\Mail\Mailable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
-use Illuminate\Support\Testing\Fakes\MailFake;
-use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
-use Symfony\Component\Mailer\Transport\Smtp\Stream\SocketStream;
 
 class DynamicMailService
 {
@@ -25,6 +19,9 @@ class DynamicMailService
     public const DEFAULT_SUPPORT_PHONE = '+212 616-550828';
     public const DEFAULT_SUPPORT_WHATSAPP = '+212 616-550828';
     public const DEFAULT_SUPPORT_EMAIL = 'bachirvillamar@gmail.com';
+
+    public const DEFAULT_RESET_EXPIRE_MINUTES = 60;
+    public const DEFAULT_DAILY_RECOVERY_LIMIT = 10;
 
     /**
      * Normalize requested email language to en|fr|es.
@@ -89,7 +86,197 @@ class DynamicMailService
     }
 
     /**
-     * Locate a valid local CA certificate bundle (e.g., Windows XAMPP curl-ca-bundle.crt) for strict TLS verification.
+     * Resolve configured reset link lifetime in minutes from company_settings (5..1440, default 60).
+     */
+    public function getResetExpireMinutes(): int
+    {
+        $raw = (int) (CompanySetting::getValue('recovery_reset_expire_minutes', (string) self::DEFAULT_RESET_EXPIRE_MINUTES)
+            ?: self::DEFAULT_RESET_EXPIRE_MINUTES);
+
+        return max(5, min(1440, $raw));
+    }
+
+    /**
+     * Resolve global default daily recovery limit per user from company_settings (1..500, default 10).
+     */
+    public function getDefaultDailyLimit(): int
+    {
+        $raw = (int) (CompanySetting::getValue('recovery_default_daily_limit', (string) self::DEFAULT_DAILY_RECOVERY_LIMIT)
+            ?: self::DEFAULT_DAILY_RECOVERY_LIMIT);
+
+        return max(1, min(500, $raw));
+    }
+
+    /**
+     * Determine whether outgoing password recovery mail delivery is enabled in company_settings.
+     */
+    public function isRecoveryMailActive(): bool
+    {
+        $raw = CompanySetting::getValue('recovery_mail_active', '1');
+        if ($raw === null || trim($raw) === '') {
+            return true;
+        }
+
+        $parsed = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+
+        return $parsed ?? true;
+    }
+
+    /**
+     * Read recovery policy and diagnostic test telemetry from company_settings.
+     *
+     * @return array<string, mixed>
+     */
+    public function getRecoveryPolicy(): array
+    {
+        $all = CompanySetting::getAllSettings();
+
+        $expireMinutes = max(5, min(1440, (int) (($all['recovery_reset_expire_minutes'] ?? '') ?: self::DEFAULT_RESET_EXPIRE_MINUTES)));
+        $defaultDailyLimit = max(1, min(500, (int) (($all['recovery_default_daily_limit'] ?? '') ?: self::DEFAULT_DAILY_RECOVERY_LIMIT)));
+
+        $rawActive = $all['recovery_mail_active'] ?? '1';
+        $isActive = ($rawActive === null || trim((string) $rawActive) === '')
+            ? true
+            : (filter_var($rawActive, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true);
+
+        $lastTestedAt = trim((string) ($all['recovery_last_tested_at'] ?? ''));
+        $lastTestStatus = trim((string) ($all['recovery_last_test_status'] ?? ''));
+        $lastTestError = trim((string) ($all['recovery_last_test_error'] ?? ''));
+        $updatedBy = isset($all['recovery_updated_by']) && is_numeric($all['recovery_updated_by'])
+            ? (int) $all['recovery_updated_by']
+            : null;
+        $updatedAt = trim((string) ($all['recovery_updated_at'] ?? ''));
+
+        return [
+            'reset_expire_minutes' => $expireMinutes,
+            'default_daily_limit' => $defaultDailyLimit,
+            'is_active' => $isActive,
+            'last_tested_at' => $lastTestedAt !== '' ? $lastTestedAt : null,
+            'last_test_status' => $lastTestStatus !== '' ? $lastTestStatus : null,
+            'last_test_error' => $lastTestError !== '' ? $lastTestError : null,
+            'updated_by' => $updatedBy,
+            'updated_at' => $updatedAt !== '' ? $updatedAt : null,
+        ];
+    }
+
+    /**
+     * Return read-only .env SMTP configuration summary merged with company_settings recovery policy.
+     * Guaranteed never to expose MAIL_PASSWORD.
+     *
+     * @return array<string, mixed>
+     */
+    public function getSmtpSummary(): array
+    {
+        $smtpConfig = (array) config('mail.mailers.smtp', []);
+        $host = trim((string) ($smtpConfig['host'] ?? ''));
+        $port = (int) ($smtpConfig['port'] ?? 0);
+        $scheme = strtolower(trim((string) ($smtpConfig['scheme'] ?? '')));
+        $username = trim((string) ($smtpConfig['username'] ?? ''));
+        $password = (string) ($smtpConfig['password'] ?? '');
+        $hasPassword = trim($password) !== '';
+
+        $fromAddress = trim((string) config('mail.from.address', ''));
+        $fromName = trim((string) config('mail.from.name', config('app.name', 'Atlantic Kan Fish')));
+
+        if ($scheme === '') {
+            $encryption = $port === 465 ? 'smtps' : ($port === 587 ? 'tls' : 'smtp');
+        } else {
+            $encryption = $scheme;
+        }
+
+        $missing = [];
+        if ($host === '') {
+            $missing[] = 'host';
+        }
+        if ($port <= 0) {
+            $missing[] = 'port';
+        }
+        if ($fromAddress === '') {
+            $missing[] = 'from_address';
+        }
+        if (!$hasPassword && !in_array(strtolower($host), ['127.0.0.1', 'localhost'], true)) {
+            $missing[] = 'password';
+        }
+
+        $configured = count($missing) === 0;
+        $policy = $this->getRecoveryPolicy();
+
+        return [
+            'id' => 1,
+            'mailer' => 'smtp',
+            'transport' => 'smtp',
+            'supported_transports' => ['smtp'],
+            'configured_mailer' => strtolower(trim((string) config('mail.default', 'smtp'))),
+            'config_source' => '.env',
+            'host' => $host,
+            'port' => $port,
+            'scheme' => $scheme !== '' ? $scheme : null,
+            'encryption' => $encryption,
+            'username' => $username,
+            'has_password' => $hasPassword,
+            'from_address' => $fromAddress,
+            'from_name' => $fromName,
+            'app_base_url' => $this->resolvePublicBaseUrl(),
+            'configured' => $configured,
+            'is_configured' => $configured,
+            'missing_requirements' => $missing,
+            'reset_expire_minutes' => $policy['reset_expire_minutes'],
+            'default_daily_limit' => $policy['default_daily_limit'],
+            'is_active' => $policy['is_active'],
+            'last_tested_at' => $policy['last_tested_at'],
+            'last_test_status' => $policy['last_test_status'],
+            'last_test_error' => $policy['last_test_error'],
+            'updated_by' => $policy['updated_by'],
+            'updated_at' => $policy['updated_at'],
+        ];
+    }
+
+    /**
+     * Compute today's sent recovery email usage vs per-user daily limit.
+     *
+     * @return array{limit: int, sent_today: int, remaining_today: int, limit_reached: bool}
+     */
+    public function getDailyRecoveryUsage(User $user): array
+    {
+        $limit = $user->effectiveDailyRecoveryLimit();
+        $sentToday = PasswordResetLog::sentTodayForUser((int) $user->id)->count();
+        $remainingToday = max(0, $limit - $sentToday);
+        $limitReached = $limit <= 0 || $sentToday >= $limit;
+
+        return [
+            'limit' => $limit,
+            'sent_today' => $sentToday,
+            'remaining_today' => $remainingToday,
+            'limit_reached' => $limitReached,
+        ];
+    }
+
+    /**
+     * Persist a 'blocked' PasswordResetLog audit entry when recovery access is disabled or daily limit is reached.
+     */
+    public function recordBlockedResetLog(
+        User $user,
+        string $channel = 'self_request',
+        ?User $initiator = null,
+        string $errorMessage = 'Password recovery request blocked.',
+        ?string $locale = 'en',
+        ?string $ipAddress = null
+    ): PasswordResetLog {
+        return PasswordResetLog::create([
+            'user_id' => $user->id,
+            'email' => $user->email,
+            'initiated_by' => $initiator?->id,
+            'channel' => $channel,
+            'status' => PasswordResetLog::STATUS_BLOCKED,
+            'error_message' => $errorMessage,
+            'locale' => $this->normalizeLocale($locale),
+            'expires_at' => null,
+            'ip_address' => $ipAddress,
+        ])->load(['user:id,name,email', 'initiator:id,name,email']);
+    }
+
+    /**
+     * Locate a valid local CA certificate bundle (e.g., Windows XAMPP curl-ca-bundle.crt).
      */
     public function resolveCaBundlePath(): ?string
     {
@@ -112,7 +299,7 @@ class DynamicMailService
     }
 
     /**
-     * Resolve a domain name to its IPv4 address first so Windows PHP does not stall on unreachable IPv6 [10051].
+     * Resolve a domain name to its IPv4 address for diagnostics probing.
      */
     public function resolveIpv4Host(string $host): string
     {
@@ -144,25 +331,20 @@ class DynamicMailService
 
     /**
      * Resolve the canonical public base URL for password reset links:
-     * (1) MailSetting.app_base_url if non-empty
+     * (1) Optional CompanySetting 'recovery_app_base_url' if non-empty
      * (2) config('app.url') if non-empty AND not localhost/127.0.0.1
      * (3) Live HTTP request()->getSchemeAndHttpHost() when host is non-empty and not localhost
      * (4) Fallback to config('app.url') or url('/')
      */
-    public function resolvePublicBaseUrl(?MailSetting $setting = null): string
+    public function resolvePublicBaseUrl(): string
     {
-        $effectiveSetting = $setting;
-        if ($effectiveSetting === null) {
-            try {
-                $effectiveSetting = MailSetting::current();
-            } catch (\Throwable) {
-                $effectiveSetting = null;
+        try {
+            $override = rtrim(trim((string) CompanySetting::getValue('recovery_app_base_url', '')), '/');
+            if ($override !== '') {
+                return $override;
             }
-        }
-
-        $override = rtrim(trim((string) ($effectiveSetting?->app_base_url ?? '')), '/');
-        if ($override !== '') {
-            return $override;
+        } catch (\Throwable) {
+            // Safe fallback before migrations run
         }
 
         $configUrl = rtrim(trim((string) config('app.url', '')), '/');
@@ -187,394 +369,19 @@ class DynamicMailService
     }
 
     /**
-     * Configure the runtime 'dynamic_smtp' mailer directly from the DB MailSetting row.
-     *
-     * @param array{host?: string, port?: int, encryption?: ?string, timeout?: int}|null $smtpOverrides
+     * Dispatch a Mailable strictly via Laravel's Mail facade using .env SMTP configuration.
      */
-    public function configureDynamicMailer(MailSetting $setting, ?array $smtpOverrides = null): string
+    public function sendMailable(string $recipientEmail, Mailable $mailable): void
     {
-        $mailer = strtolower(trim((string) ($setting->mailer ?: 'smtp')));
-        $sslOptions = null;
-
-        if ($mailer === 'smtp') {
-            $originalHost = trim((string) ($smtpOverrides['host'] ?? ($setting->host ?: 'smtp.gmail.com')));
-            $port = (int) ($smtpOverrides['port'] ?? ($setting->port ?: 587));
-            $encryption = strtolower(trim((string) ($smtpOverrides['encryption'] ?? ($setting->encryption ?? ''))));
-            $timeout = (int) ($smtpOverrides['timeout'] ?? 8);
-
-            if (in_array($encryption, ['ssl', 'smtps'], true)) {
-                $scheme = 'smtps';
-                $autoTls = true;
-            } elseif (in_array($encryption, ['tls', 'starttls'], true)) {
-                $scheme = 'smtp';
-                $autoTls = true;
-            } elseif ($encryption === '' || $encryption === 'none') {
-                $scheme = 'smtp';
-                $autoTls = false;
-            } else {
-                $scheme = $port === 465 ? 'smtps' : 'smtp';
-                $autoTls = true;
-            }
-
-            $connectHost = $this->resolveIpv4Host($originalHost);
-            $sslOptions = [
-                'peer_name' => $originalHost,
-                'verify_peer' => true,
-                'verify_peer_name' => true,
-            ];
-            $caFile = $this->resolveCaBundlePath();
-            if ($caFile !== null) {
-                $sslOptions['cafile'] = $caFile;
-            }
-
-            $localDomain = parse_url($this->resolvePublicBaseUrl($setting), PHP_URL_HOST) ?: 'localhost';
-
-            config([
-                'mail.mailers.dynamic_smtp' => [
-                    'transport' => 'smtp',
-                    'scheme' => $scheme,
-                    'host' => $connectHost,
-                    'port' => $port,
-                    'encryption' => $encryption !== '' && $encryption !== 'none' ? $encryption : null,
-                    'auto_tls' => $autoTls,
-                    'username' => $setting->username,
-                    'password' => $setting->decryptedPassword(),
-                    'timeout' => $timeout,
-                    'local_domain' => $localDomain,
-                    'stream' => [
-                        'ssl' => $sslOptions,
-                    ],
-                ],
-            ]);
-        } else {
-            config([
-                'mail.mailers.dynamic_smtp' => [
-                    'transport' => in_array($mailer, ['log', 'array', 'sendmail'], true) ? $mailer : 'log',
-                ],
-            ]);
-        }
-
-        if (!empty($setting->from_address)) {
-            config([
-                'mail.from.address' => $setting->from_address,
-                'mail.from.name' => $setting->from_name ?: config('app.name', 'Jupiter ERP — Villamar'),
-            ]);
-        }
-
-        if (!(Mail::getFacadeRoot() instanceof MailFake)) {
-            Mail::purge('dynamic_smtp');
-
-            if ($mailer === 'smtp' && $sslOptions !== null) {
-                $resolvedMailer = Mail::mailer('dynamic_smtp');
-                $symfonyTransport = $resolvedMailer->getSymfonyTransport();
-                if ($symfonyTransport instanceof EsmtpTransport) {
-                    $stream = $symfonyTransport->getStream();
-                    if ($stream instanceof SocketStream) {
-                        $existing = $stream->getStreamOptions();
-                        $existing['ssl'] = array_merge($existing['ssl'] ?? [], $sslOptions);
-                        $stream->setStreamOptions($existing);
-                    }
-                }
-            }
-        }
-
-        return 'dynamic_smtp';
+        Mail::to($recipientEmail)->send($mailable);
     }
 
     /**
-     * Dispatch a Mailable through the configured transport (SMTP or HTTPS Port 443 APIs)
-     * while remaining fully compatible with Mail::fake() and Http::fake().
+     * Build the frontend password reset URL using non-localhost APP_URL or live HTTP host.
      */
-    public function sendMailable(string $recipientEmail, Mailable $mailable, MailSetting $setting): void
+    public function buildResetUrl(string $plainToken, string $email): string
     {
-        if (Mail::getFacadeRoot() instanceof MailFake) {
-            Mail::to($recipientEmail)->send($mailable);
-            return;
-        }
-
-        $mailer = strtolower(trim((string) ($setting->mailer ?: 'smtp')));
-
-        if ($mailer === 'google_script') {
-            $this->sendViaGoogleScript($recipientEmail, $mailable, $setting);
-            return;
-        }
-
-        if ($mailer === 'brevo') {
-            $this->sendViaBrevo($recipientEmail, $mailable, $setting);
-            return;
-        }
-
-        if ($mailer === 'resend') {
-            $this->sendViaResend($recipientEmail, $mailable, $setting);
-            return;
-        }
-
-        $mailerName = $this->configureDynamicMailer($setting);
-
-        if ($mailer !== 'smtp') {
-            Mail::mailer($mailerName)->to($recipientEmail)->send($mailable);
-            return;
-        }
-
-        try {
-            Mail::mailer($mailerName)->to($recipientEmail)->send($mailable);
-        } catch (\Throwable $e) {
-            $hostLower = strtolower(trim((string) ($setting->host ?: 'smtp.gmail.com')));
-            $port = (int) ($setting->port ?: 587);
-
-            if ($hostLower === 'smtp.gmail.com' && $port === 587 && $this->isConnectionBlockedMessage($e->getMessage())) {
-                Log::info('[DynamicMailService] smtp.gmail.com:587 connection timed out; attempting fast fallback to smtp.gmail.com:465 (smtps).');
-                $fallbackMailer = $this->configureDynamicMailer($setting, [
-                    'host' => 'smtp.gmail.com',
-                    'port' => 465,
-                    'encryption' => 'ssl',
-                    'timeout' => 5,
-                ]);
-                Mail::mailer($fallbackMailer)->to($recipientEmail)->send($mailable);
-                return;
-            }
-
-            throw $e;
-        }
-    }
-
-    /**
-     * Extract subject, HTML body, plain-text body, and sender metadata from a Mailable.
-     *
-     * @return array{subject: string, html: string, text: string, from_email: string, from_name: string, reply_to: string}
-     */
-    protected function extractMailablePayload(Mailable $mailable, MailSetting $setting): array
-    {
-        $subject = method_exists($mailable, 'resolvedSubject')
-            ? (string) $mailable->resolvedSubject()
-            : (string) ($mailable->envelope()->subject ?? 'Notification');
-
-        $html = $mailable->render();
-
-        if (method_exists($mailable, 'renderText')) {
-            $text = (string) $mailable->renderText();
-        } else {
-            $content = method_exists($mailable, 'content') ? $mailable->content() : null;
-            if ($content !== null && !empty($content->text)) {
-                $text = trim(view($content->text, $content->with)->render());
-            } else {
-                $text = trim((string) preg_replace('/\s+/', ' ', strip_tags($html)));
-            }
-        }
-
-        $fromEmail = trim((string) ($setting->from_address ?: $setting->username ?: config('mail.from.address', self::DEFAULT_SUPPORT_EMAIL)));
-        $fromName = trim((string) ($setting->from_name ?: config('app.name', 'Jupiter ERP — Villamar')));
-
-        return [
-            'subject' => $subject,
-            'html' => $html,
-            'text' => $text,
-            'from_email' => $fromEmail,
-            'from_name' => $fromName,
-            'reply_to' => $fromEmail,
-        ];
-    }
-
-    /**
-     * Strip <script>, <style>, and <noscript> blocks plus HTML tags to extract readable visible text.
-     */
-    protected function extractVisibleHtmlText(string $html): string
-    {
-        $withoutBlocks = (string) preg_replace(
-            '#<(script|style|noscript)\b[^>]*>.*?</\1>#is',
-            ' ',
-            $html
-        );
-        $withoutBlocks = (string) preg_replace(
-            '#<(script|style|noscript)\b[^>]*>.*$#is',
-            ' ',
-            $withoutBlocks
-        );
-        $decoded = html_entity_decode(strip_tags($withoutBlocks), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-
-        return trim((string) preg_replace('/\s+/u', ' ', $decoded));
-    }
-
-    /**
-     * Dispatch email over HTTPS Port 443 via Google Apps Script Gmail Bridge.
-     */
-    protected function sendViaGoogleScript(string $recipientEmail, Mailable $mailable, MailSetting $setting): void
-    {
-        $recipientEmail = trim($recipientEmail);
-        if ($recipientEmail === '' || filter_var($recipientEmail, FILTER_VALIDATE_EMAIL) === false) {
-            throw new \RuntimeException('Recipient email address is missing or invalid.');
-        }
-
-        $url = trim((string) ($setting->webhook_url ?? ''));
-        if ($url === '' || filter_var($url, FILTER_VALIDATE_URL) === false || !str_starts_with(strtolower($url), 'https://')) {
-            throw new \RuntimeException(
-                'Gmail HTTPS Bridge webhook URL is missing or invalid. Please paste your deployed Google Apps Script https://script.google.com/macros/s/.../exec URL.'
-            );
-        }
-
-        if ($urlIssue = MailSetting::appsScriptUrlIssue($url)) {
-            throw new \RuntimeException($urlIssue);
-        }
-
-        $secret = trim((string) ($setting->decryptedApiKey() ?? ''));
-        $payload = $this->extractMailablePayload($mailable, $setting);
-
-        $response = Http::timeout(15)
-            ->acceptJson()
-            ->withOptions([
-                'allow_redirects' => [
-                    'max' => 5,
-                    'strict' => false,
-                ],
-            ])
-            ->post($url, [
-                'secret' => $secret,
-                'to' => $recipientEmail,
-                'subject' => $payload['subject'],
-                'html' => $payload['html'],
-                'text' => $payload['text'],
-                'from_name' => $payload['from_name'],
-                'reply_to' => $payload['reply_to'],
-            ]);
-
-        $status = $response->status();
-        $body = (string) $response->body();
-        $lowerBody = strtolower($body);
-        $contentType = strtolower((string) $response->header('Content-Type'));
-        $json = $response->json();
-
-        $isHtmlResponse = str_contains($contentType, 'text/html')
-            || str_contains($lowerBody, '<html')
-            || str_contains($lowerBody, '<!doctype html');
-
-        $isGoogleSignIn = str_contains($lowerBody, "window['ppconfig']")
-            || str_contains($lowerBody, 'window["ppconfig"]')
-            || str_contains($lowerBody, 'accounts.google.com')
-            || str_contains($lowerBody, 'servicelogin');
-
-        $visibleHtmlText = ($json === null && ($isHtmlResponse || $isGoogleSignIn))
-            ? $this->extractVisibleHtmlText($body)
-            : '';
-
-        if ($response->successful() && $json === null && $isHtmlResponse && str_contains(strtolower($visibleHtmlText), 'dopost')) {
-            throw new \RuntimeException(
-                'Gmail HTTPS Bridge error: Google Apps Script reported missing function doPost(e). In script.google.com, paste the full Code.gs (containing function doPost(e)), save (Ctrl+S), then click Deploy -> Manage deployments -> Edit -> Version: New version -> Deploy.'
-            );
-        }
-
-        if (
-            in_array($status, [401, 403], true)
-            || ($json === null && $isGoogleSignIn)
-            || (!$response->successful() && $json === null && $isHtmlResponse && $visibleHtmlText === '')
-        ) {
-            throw new \RuntimeException(
-                "Gmail HTTPS Bridge returned HTTP {$status} (Google Sign-In required). In script.google.com, click Deploy -> Manage deployments -> Edit (pencil icon), set \"Who has access\" from \"Only myself\" to \"Anyone\", and click Deploy."
-            );
-        }
-
-        if (!$response->successful()) {
-            $detail = $visibleHtmlText !== ''
-                ? Str::limit($visibleHtmlText, 240)
-                : (string) ($response->json('error') ?? $response->json('message') ?? Str::limit(trim(strip_tags($body)), 240));
-            throw new \RuntimeException("Gmail HTTPS Bridge (Google Apps Script) returned HTTP {$status}: {$detail}");
-        }
-
-        if ($json === null && $isHtmlResponse) {
-            $anyoneHint = 'Ensure your Google Apps Script Web App is deployed with "Execute as: Me" and "Who has access: Anyone".';
-            $message = $visibleHtmlText !== ''
-                ? 'Gmail HTTPS Bridge returned an HTML page instead of JSON: ' . Str::limit($visibleHtmlText, 220) . " — {$anyoneHint}"
-                : "Gmail HTTPS Bridge returned an HTML page instead of JSON. {$anyoneHint}";
-
-            throw new \RuntimeException($message);
-        }
-
-        if (is_array($json)) {
-            $explicitFailure = ($json['success'] ?? null) === false
-                || ($json['ok'] ?? null) === false
-                || ($json['sent'] ?? null) === false
-                || strtolower((string) ($json['status'] ?? '')) === 'error';
-
-            if ($explicitFailure) {
-                $err = (string) ($json['error'] ?? $json['message'] ?? 'Google Apps Script reported delivery failure.');
-                throw new \RuntimeException("Gmail HTTPS Bridge rejected delivery: {$err}");
-            }
-        }
-    }
-
-    /**
-     * Dispatch email over HTTPS Port 443 via Brevo Transactional Email API.
-     */
-    protected function sendViaBrevo(string $recipientEmail, Mailable $mailable, MailSetting $setting): void
-    {
-        $apiKey = trim((string) ($setting->decryptedApiKey() ?? ''));
-        if ($apiKey === '') {
-            throw new \RuntimeException('Brevo API key is missing. Please configure and save your Brevo API key.');
-        }
-
-        $payload = $this->extractMailablePayload($mailable, $setting);
-
-        $response = Http::timeout(15)
-            ->acceptJson()
-            ->withHeaders([
-                'api-key' => $apiKey,
-            ])
-            ->post('https://api.brevo.com/v3/smtp/email', [
-                'sender' => [
-                    'name' => $payload['from_name'],
-                    'email' => $payload['from_email'],
-                ],
-                'to' => [
-                    ['email' => $recipientEmail],
-                ],
-                'subject' => $payload['subject'],
-                'htmlContent' => $payload['html'],
-                'textContent' => $payload['text'],
-            ]);
-
-        if (!$response->successful()) {
-            $detail = (string) ($response->json('message') ?? $response->json('code') ?? Str::limit(trim(strip_tags($response->body())), 240));
-            throw new \RuntimeException("Brevo API delivery failed (HTTP {$response->status()}): {$detail}");
-        }
-    }
-
-    /**
-     * Dispatch email over HTTPS Port 443 via Resend Email API.
-     */
-    protected function sendViaResend(string $recipientEmail, Mailable $mailable, MailSetting $setting): void
-    {
-        $apiKey = trim((string) ($setting->decryptedApiKey() ?? ''));
-        if ($apiKey === '') {
-            throw new \RuntimeException('Resend API key is missing. Please configure and save your Resend API key.');
-        }
-
-        $payload = $this->extractMailablePayload($mailable, $setting);
-        $fromHeader = $payload['from_name'] !== ''
-            ? sprintf('%s <%s>', $payload['from_name'], $payload['from_email'])
-            : $payload['from_email'];
-
-        $response = Http::timeout(15)
-            ->acceptJson()
-            ->withToken($apiKey)
-            ->post('https://api.resend.com/emails', [
-                'from' => $fromHeader,
-                'to' => [$recipientEmail],
-                'subject' => $payload['subject'],
-                'html' => $payload['html'],
-                'text' => $payload['text'],
-            ]);
-
-        if (!$response->successful()) {
-            $detail = (string) ($response->json('message') ?? $response->json('name') ?? Str::limit(trim(strip_tags($response->body())), 240));
-            throw new \RuntimeException("Resend API delivery failed (HTTP {$response->status()}): {$detail}");
-        }
-    }
-
-    /**
-     * Build the frontend password reset URL using app_base_url, non-localhost APP_URL, or live HTTP host.
-     */
-    public function buildResetUrl(string $plainToken, string $email, ?MailSetting $setting = null): string
-    {
-        $baseUrl = $this->resolvePublicBaseUrl($setting);
+        $baseUrl = $this->resolvePublicBaseUrl();
 
         return $baseUrl
             . '/auth/reset-password?token=' . urlencode($plainToken)
@@ -582,10 +389,18 @@ class DynamicMailService
     }
 
     /**
-     * Generate a cryptographically secure hashed reset token, dispatch branded email,
+     * Generate a cryptographically secure hashed reset token, dispatch branded email via Laravel Mail (.env SMTP),
      * and persist an auditable PasswordResetLog entry.
      *
-     * @return array{sent: bool, log: PasswordResetLog, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
+     * @return array{
+     *     sent: bool,
+     *     log: PasswordResetLog,
+     *     error: ?string,
+     *     gmail_app_password_hint: bool,
+     *     smtp_port_blocked: bool,
+     *     transport_not_configured: bool,
+     *     recovery_inactive?: bool
+     * }
      */
     public function issueAndSendPasswordReset(
         User $user,
@@ -595,45 +410,61 @@ class DynamicMailService
         ?string $ipAddress = null
     ): array {
         $normalizedLocale = $this->normalizeLocale($locale);
-        $setting = MailSetting::current();
-        $expireMinutes = max(5, min(1440, (int) ($setting->reset_expire_minutes ?: 60)));
+        $expireMinutes = $this->getResetExpireMinutes();
         $expiresAt = now()->addMinutes($expireMinutes);
-
-        $plainToken = Str::random(64);
-        $hashedToken = Hash::make($plainToken);
-
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $user->email],
-            [
-                'token' => $hashedToken,
-                'created_at' => now(),
-            ]
-        );
-
-        $resetUrl = $this->buildResetUrl($plainToken, $user->email, $setting);
         $support = $this->getSupportContact();
 
-        $mailable = new PasswordResetMail(
-            userName: $user->name,
-            userEmail: $user->email,
-            resetUrl: $resetUrl,
-            expireMinutes: $expireMinutes,
-            locale: $normalizedLocale,
-            isAdminInitiated: $channel === 'admin_resend',
-            initiatorName: $initiator?->name,
-            support: $support,
-            fromAddress: $setting->from_address ?: $setting->username,
-            fromName: $setting->from_name ?: 'Jupiter ERP — Villamar',
-        );
+        if (!$user->can_recover_password) {
+            $errorMsg = 'Password recovery is disabled for this account by an administrator.';
+            $log = $this->recordBlockedResetLog(
+                user: $user,
+                channel: $channel,
+                initiator: $initiator,
+                errorMessage: $errorMsg,
+                locale: $normalizedLocale,
+                ipAddress: $ipAddress,
+            );
 
-        if (!$setting->is_active) {
+            return [
+                'sent' => false,
+                'log' => $log,
+                'error' => $errorMsg,
+                'gmail_app_password_hint' => false,
+                'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
+            ];
+        }
+
+        $usage = $this->getDailyRecoveryUsage($user);
+        if ($usage['limit_reached']) {
+            $errorMsg = "Daily recovery mail limit reached ({$usage['sent_today']}/{$usage['limit']}).";
+            $log = $this->recordBlockedResetLog(
+                user: $user,
+                channel: $channel,
+                initiator: $initiator,
+                errorMessage: $errorMsg,
+                locale: $normalizedLocale,
+                ipAddress: $ipAddress,
+            );
+
+            return [
+                'sent' => false,
+                'log' => $log,
+                'error' => $errorMsg,
+                'gmail_app_password_hint' => false,
+                'smtp_port_blocked' => false,
+                'transport_not_configured' => false,
+            ];
+        }
+
+        if (!$this->isRecoveryMailActive()) {
             $errorMsg = 'Outgoing mail delivery is currently disabled by administrator.';
             $log = PasswordResetLog::create([
                 'user_id' => $user->id,
                 'email' => $user->email,
                 'initiated_by' => $initiator?->id,
                 'channel' => $channel,
-                'status' => 'failed',
+                'status' => PasswordResetLog::STATUS_FAILED,
                 'error_message' => $errorMsg,
                 'locale' => $normalizedLocale,
                 'expires_at' => $expiresAt,
@@ -647,18 +478,45 @@ class DynamicMailService
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => true,
+                'recovery_inactive' => true,
             ];
         }
 
+        $plainToken = Str::random(64);
+        $hashedToken = Hash::make($plainToken);
+
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $user->email],
+            [
+                'token' => $hashedToken,
+                'created_at' => now(),
+            ]
+        );
+
+        $resetUrl = $this->buildResetUrl($plainToken, $user->email);
+
+        $mailable = new PasswordResetMail(
+            userName: $user->name,
+            userEmail: $user->email,
+            resetUrl: $resetUrl,
+            expireMinutes: $expireMinutes,
+            locale: $normalizedLocale,
+            isAdminInitiated: $channel === 'admin_resend',
+            initiatorName: $initiator?->name,
+            support: $support,
+            fromAddress: (string) config('mail.from.address', ''),
+            fromName: (string) config('mail.from.name', $support['company_name']),
+        );
+
         try {
-            $this->sendMailable($user->email, $mailable, $setting);
+            $this->sendMailable($user->email, $mailable);
 
             $log = PasswordResetLog::create([
                 'user_id' => $user->id,
                 'email' => $user->email,
                 'initiated_by' => $initiator?->id,
                 'channel' => $channel,
-                'status' => 'sent',
+                'status' => PasswordResetLog::STATUS_SENT,
                 'error_message' => null,
                 'locale' => $normalizedLocale,
                 'expires_at' => $expiresAt,
@@ -674,7 +532,7 @@ class DynamicMailService
                 'transport_not_configured' => false,
             ];
         } catch (\Throwable $e) {
-            $diagnostic = $this->diagnoseSmtpException($e, $setting);
+            $diagnostic = $this->diagnoseSmtpException($e);
             Log::warning('[DynamicMailService] Password reset dispatch failed for ' . $user->email . ': ' . $diagnostic['message']);
 
             $log = PasswordResetLog::create([
@@ -682,7 +540,7 @@ class DynamicMailService
                 'email' => $user->email,
                 'initiated_by' => $initiator?->id,
                 'channel' => $channel,
-                'status' => 'failed',
+                'status' => PasswordResetLog::STATUS_FAILED,
                 'error_message' => $diagnostic['message'],
                 'locale' => $normalizedLocale,
                 'expires_at' => $expiresAt,
@@ -701,8 +559,7 @@ class DynamicMailService
     }
 
     /**
-     * Generate a single-use manual password recovery link for Super Admin copy / WhatsApp handoff
-     * without requiring outbound email delivery.
+     * Generate a single-use manual password recovery link for Super Admin copy / WhatsApp handoff.
      *
      * @return array{reset_url: string, expires_at: string, expire_minutes: int, locale: string, whatsapp_text: string, log: PasswordResetLog}
      */
@@ -713,8 +570,7 @@ class DynamicMailService
         ?string $ipAddress = null
     ): array {
         $normalizedLocale = $this->normalizeLocale($locale);
-        $setting = MailSetting::current();
-        $expireMinutes = max(5, min(1440, (int) ($setting->reset_expire_minutes ?: 60)));
+        $expireMinutes = $this->getResetExpireMinutes();
         $expiresAt = now()->addMinutes($expireMinutes);
 
         $plainToken = Str::random(64);
@@ -728,7 +584,7 @@ class DynamicMailService
             ]
         );
 
-        $resetUrl = $this->buildResetUrl($plainToken, $user->email, $setting);
+        $resetUrl = $this->buildResetUrl($plainToken, $user->email);
         $support = $this->getSupportContact();
         $companyName = $support['company_name'];
 
@@ -743,7 +599,7 @@ class DynamicMailService
             'email' => $user->email,
             'initiated_by' => $initiator->id,
             'channel' => 'admin_manual_link',
-            'status' => 'sent',
+            'status' => PasswordResetLog::STATUS_SENT,
             'error_message' => null,
             'locale' => $normalizedLocale,
             'expires_at' => $expiresAt,
@@ -761,65 +617,57 @@ class DynamicMailService
     }
 
     /**
-     * Send a diagnostic test email through the active transport and persist telemetry on MailSetting.
+     * Send a diagnostic test email strictly via Laravel Mail (.env SMTP) and persist telemetry in company_settings.
      *
-     * @return array{sent: bool, mail_setting: MailSetting, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
+     * @return array{sent: bool, mail_setting: array<string, mixed>, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
     public function sendTestEmail(string $recipientEmail, ?User $actor = null, ?string $locale = 'en'): array
     {
         $normalizedLocale = $this->normalizeLocale($locale);
-        $setting = MailSetting::current();
         $support = $this->getSupportContact();
-        $mailer = strtolower(trim((string) ($setting->mailer ?: 'smtp')));
+        $expireMinutes = $this->getResetExpireMinutes();
+        $baseUrl = $this->resolvePublicBaseUrl();
 
-        [$displayHost, $displayPort, $displayEncryption] = match ($mailer) {
-            'google_script' => ['script.google.com (Gmail HTTPS Bridge)', 443, 'https'],
-            'brevo' => ['api.brevo.com (Brevo HTTPS API)', 443, 'https'],
-            'resend' => ['api.resend.com (Resend HTTPS API)', 443, 'https'],
-            default => [$setting->host ?: 'smtp.gmail.com', (int) ($setting->port ?: 587), $setting->encryption],
-        };
-
-        $mailable = new TestSmtpMail(
-            smtpHost: $displayHost,
-            smtpPort: $displayPort,
-            smtpEncryption: $displayEncryption,
-            fromAddress: $setting->from_address ?: $setting->username,
-            fromName: $setting->from_name ?: 'Jupiter ERP — Villamar',
-            actorName: $actor?->name,
-            support: $support,
+        $mailable = new PasswordResetMail(
+            userName: $actor?->name ?: 'Super Admin',
+            userEmail: $recipientEmail,
+            resetUrl: $baseUrl . '/login',
+            expireMinutes: $expireMinutes,
             locale: $normalizedLocale,
+            isAdminInitiated: true,
+            initiatorName: $actor?->name,
+            support: $support,
+            fromAddress: (string) config('mail.from.address', ''),
+            fromName: (string) config('mail.from.name', $support['company_name']),
+            isTest: true,
         );
 
         try {
-            $this->sendMailable($recipientEmail, $mailable, $setting);
+            $this->sendMailable($recipientEmail, $mailable);
 
-            $setting->update([
-                'last_tested_at' => now(),
-                'last_test_status' => 'success',
-                'last_test_error' => null,
-            ]);
+            CompanySetting::setValue('recovery_last_tested_at', now()->toIso8601String());
+            CompanySetting::setValue('recovery_last_test_status', 'success');
+            CompanySetting::setValue('recovery_last_test_error', null);
 
             return [
                 'sent' => true,
-                'mail_setting' => $setting->fresh(),
+                'mail_setting' => $this->getSmtpSummary(),
                 'error' => null,
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => false,
             ];
         } catch (\Throwable $e) {
-            $diagnostic = $this->diagnoseSmtpException($e, $setting);
-            Log::warning('[DynamicMailService] Mail test failed: ' . $diagnostic['message']);
+            $diagnostic = $this->diagnoseSmtpException($e);
+            Log::warning('[DynamicMailService] SMTP test failed: ' . $diagnostic['message']);
 
-            $setting->update([
-                'last_tested_at' => now(),
-                'last_test_status' => 'failed',
-                'last_test_error' => $diagnostic['message'],
-            ]);
+            CompanySetting::setValue('recovery_last_tested_at', now()->toIso8601String());
+            CompanySetting::setValue('recovery_last_test_status', 'failed');
+            CompanySetting::setValue('recovery_last_test_error', $diagnostic['message']);
 
             return [
                 'sent' => false,
-                'mail_setting' => $setting->fresh(),
+                'mail_setting' => $this->getSmtpSummary(),
                 'error' => $diagnostic['message'],
                 'gmail_app_password_hint' => $diagnostic['gmail_app_password_hint'],
                 'smtp_port_blocked' => $diagnostic['smtp_port_blocked'],
@@ -829,18 +677,17 @@ class DynamicMailService
     }
 
     /**
-     * Render a live HTML preview of the branded PasswordResetMail for the admin preview modal.
+     * Render a live HTML and plain-text preview of the localized PasswordResetMail template.
      *
-     * @return array{html: string, subject: string, locale: string}
+     * @return array{html: string, text: string, subject: string, locale: string}
      */
     public function renderPreviewResetEmail(?string $locale = 'en'): array
     {
         $normalizedLocale = $this->normalizeLocale($locale);
-        $setting = MailSetting::current();
         $support = $this->getSupportContact();
-        $expireMinutes = max(5, min(1440, (int) ($setting->reset_expire_minutes ?: 60)));
+        $expireMinutes = $this->getResetExpireMinutes();
 
-        $sampleUrl = $this->buildResetUrl('sample-secure-preview-token-64chars', 'operator@villamar.ma', $setting);
+        $sampleUrl = $this->buildResetUrl('sample-secure-preview-token-64chars', 'operator@villamar.ma');
 
         $mailable = new PasswordResetMail(
             userName: 'Ahmed Benali',
@@ -851,139 +698,102 @@ class DynamicMailService
             isAdminInitiated: true,
             initiatorName: $support['support_contact_name'],
             support: $support,
-            fromAddress: $setting->from_address ?: $setting->username,
-            fromName: $setting->from_name ?: 'Jupiter ERP — Villamar',
+            fromAddress: (string) config('mail.from.address', ''),
+            fromName: (string) config('mail.from.name', $support['company_name']),
         );
 
         return [
             'html' => $mailable->render(),
+            'text' => $mailable->renderText(),
             'subject' => $mailable->resolvedSubject(),
             'locale' => $normalizedLocale,
         ];
     }
 
     /**
-     * Run fast 2.5s network/port probes for DNS, outbound SMTP (configured, 587, 465),
-     * and HTTPS 443 mail endpoints (Google Apps Script, Brevo, Resend).
+     * Run fast DNS and TCP/TLS port checks strictly for the configured .env SMTP host (ports 465 and 587).
      *
      * @return array{
+     *     host: string,
+     *     configured_port: int,
+     *     configured_scheme: string,
      *     checks: array<int, array{key: string, label: string, ok: bool, latency_ms: int, detail: string}>,
      *     smtp_reachable: bool,
-     *     https_reachable: bool,
-     *     recommended_mailer: 'smtp'|'google_script',
+     *     port_465_reachable: bool,
+     *     port_587_reachable: bool,
      *     summary: string
      * }
      */
-    public function diagnoseNetworkConnectivity(MailSetting $setting): array
+    public function diagnoseNetworkConnectivity(): array
     {
+        $host = trim((string) config('mail.mailers.smtp.host', 'smtp.gmail.com')) ?: 'smtp.gmail.com';
+        $configuredPort = (int) (config('mail.mailers.smtp.port', 465) ?: 465);
+        $scheme = strtolower(trim((string) config('mail.mailers.smtp.scheme', 'smtps'))) ?: 'smtps';
+
         $checks = [];
+        $checks[] = $this->probeDnsHost($host);
 
-        // 1. DNS resolution for smtp.gmail.com (IPv4 & IPv6)
-        $checks[] = $this->probeDnsGmail();
-
-        // 2. Configured SMTP host:port
-        $cfgHost = trim((string) ($setting->host ?: 'smtp.gmail.com'));
-        $cfgPort = (int) ($setting->port ?: 587);
-        $cfgEnc = strtolower(trim((string) ($setting->encryption ?? '')));
-        $cfgUseSsl = in_array($cfgEnc, ['ssl', 'smtps'], true) || $cfgPort === 465;
-
-        $configuredProbe = $this->probeSocket($cfgHost, $cfgPort, $cfgUseSsl, 2.5);
+        $probe465 = $this->probeSocket($host, 465, true, 2.5);
         $checks[] = [
-            'key' => 'smtp_configured',
-            'label' => "Configured SMTP ({$cfgHost}:{$cfgPort})",
-            'ok' => $configuredProbe['ok'],
-            'latency_ms' => $configuredProbe['latency_ms'],
-            'detail' => $configuredProbe['detail'],
+            'key' => 'smtp_465',
+            'label' => "SMTP 465 SSL ({$host})",
+            'ok' => $probe465['ok'],
+            'latency_ms' => $probe465['latency_ms'],
+            'detail' => $probe465['detail'],
         ];
 
-        // 3. smtp.gmail.com:587 (IPv4 TCP) — reuse if identical to configured SMTP
-        if (strtolower($cfgHost) === 'smtp.gmail.com' && $cfgPort === 587 && !$cfgUseSsl) {
-            $gmail587 = $configuredProbe;
-        } else {
-            $gmail587 = $this->probeSocket('smtp.gmail.com', 587, false, 2.5);
+        $probe587 = $this->probeSocket($host, 587, false, 2.5);
+        $checks[] = [
+            'key' => 'smtp_587',
+            'label' => "SMTP 587 STARTTLS ({$host})",
+            'ok' => $probe587['ok'],
+            'latency_ms' => $probe587['latency_ms'],
+            'detail' => $probe587['detail'],
+        ];
+
+        $configuredReachable = ($configuredPort === 465 && $probe465['ok']) || ($configuredPort === 587 && $probe587['ok']);
+        if (!in_array($configuredPort, [465, 587], true) && $configuredPort > 0) {
+            $useSsl = in_array($scheme, ['ssl', 'smtps'], true);
+            $probeCustom = $this->probeSocket($host, $configuredPort, $useSsl, 2.5);
+            $configuredReachable = $probeCustom['ok'];
+            $checks[] = [
+                'key' => 'smtp_configured',
+                'label' => "Configured SMTP ({$host}:{$configuredPort})",
+                'ok' => $probeCustom['ok'],
+                'latency_ms' => $probeCustom['latency_ms'],
+                'detail' => $probeCustom['detail'],
+            ];
         }
-        $checks[] = [
-            'key' => 'smtp_gmail_587',
-            'label' => 'SMTP 587 (smtp.gmail.com)',
-            'ok' => $gmail587['ok'],
-            'latency_ms' => $gmail587['latency_ms'],
-            'detail' => $gmail587['detail'],
-        ];
 
-        // 4. smtp.gmail.com:465 (IPv4 SSL) — reuse if identical to configured SMTP
-        if (strtolower($cfgHost) === 'smtp.gmail.com' && $cfgPort === 465 && $cfgUseSsl) {
-            $gmail465 = $configuredProbe;
-        } else {
-            $gmail465 = $this->probeSocket('smtp.gmail.com', 465, true, 2.5);
-        }
-        $checks[] = [
-            'key' => 'smtp_gmail_465',
-            'label' => 'SMTP 465 SSL (smtp.gmail.com)',
-            'ok' => $gmail465['ok'],
-            'latency_ms' => $gmail465['latency_ms'],
-            'detail' => $gmail465['detail'],
-        ];
-
-        // 5. HTTPS 443 — Google Apps Script Gmail Bridge
-        $httpsGoogleScript = $this->probeSocket('script.google.com', 443, true, 2.5);
-        $checks[] = [
-            'key' => 'https_google_script',
-            'label' => 'HTTPS 443 (Google Script)',
-            'ok' => $httpsGoogleScript['ok'],
-            'latency_ms' => $httpsGoogleScript['latency_ms'],
-            'detail' => $httpsGoogleScript['detail'],
-        ];
-
-        // 6. HTTPS 443 — Brevo API
-        $httpsBrevo = $this->probeSocket('api.brevo.com', 443, true, 2.5);
-        $checks[] = [
-            'key' => 'https_brevo',
-            'label' => 'HTTPS 443 (Brevo)',
-            'ok' => $httpsBrevo['ok'],
-            'latency_ms' => $httpsBrevo['latency_ms'],
-            'detail' => $httpsBrevo['detail'],
-        ];
-
-        // 7. HTTPS 443 — Resend API
-        $httpsResend = $this->probeSocket('api.resend.com', 443, true, 2.5);
-        $checks[] = [
-            'key' => 'https_resend',
-            'label' => 'HTTPS 443 (Resend)',
-            'ok' => $httpsResend['ok'],
-            'latency_ms' => $httpsResend['latency_ms'],
-            'detail' => $httpsResend['detail'],
-        ];
-
-        $smtpReachable = $configuredProbe['ok'] || $gmail587['ok'] || $gmail465['ok'];
-        $httpsReachable = $httpsGoogleScript['ok'] || $httpsBrevo['ok'] || $httpsResend['ok'];
-        $recommendedMailer = $smtpReachable ? 'smtp' : 'google_script';
+        $smtpReachable = $configuredReachable || $probe465['ok'] || $probe587['ok'];
 
         if ($smtpReachable) {
-            $summary = 'Outbound SMTP ports are reachable. Standard SMTP delivery is available on this network.';
-        } elseif ($httpsReachable) {
-            $summary = 'Outbound SMTP ports (587/465) are blocked by your network firewall or ISP, while HTTPS port 443 is open. Recommended: switch to Gmail HTTPS Bridge (Google Apps Script), Brevo API, or Resend API.';
+            $summary = "Outbound SMTP connectivity to {$host} is reachable.";
         } else {
-            $summary = 'Neither outbound SMTP (587/465) nor HTTPS (443) mail endpoints could be reached from this server. Verify internet connectivity or use Generate Manual Recovery Link.';
+            $summary = "Outbound SMTP ports (465/587) on {$host} are unreachable — TCP traffic is being blocked upstream by your router, corporate firewall, or ISP.";
         }
 
         return [
+            'host' => $host,
+            'configured_port' => $configuredPort,
+            'configured_scheme' => $scheme,
             'checks' => $checks,
             'smtp_reachable' => $smtpReachable,
-            'https_reachable' => $httpsReachable,
-            'recommended_mailer' => $recommendedMailer,
+            'port_465_reachable' => $probe465['ok'],
+            'port_587_reachable' => $probe587['ok'],
             'summary' => $summary,
         ];
     }
 
     /**
-     * Probe DNS A / AAAA records for smtp.gmail.com.
+     * Probe DNS A / AAAA records for the configured SMTP host.
      *
      * @return array{key: string, label: string, ok: bool, latency_ms: int, detail: string}
      */
-    protected function probeDnsGmail(): array
+    protected function probeDnsHost(string $host = 'smtp.gmail.com'): array
     {
         $start = microtime(true);
-        $records = @dns_get_record('smtp.gmail.com', DNS_A | DNS_AAAA);
+        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
         $latencyMs = (int) round((microtime(true) - $start) * 1000);
 
         $ipv4 = [];
@@ -1000,8 +810,8 @@ class DynamicMailService
         }
 
         if (empty($ipv4)) {
-            $fallbackIp = $this->resolveIpv4Host('smtp.gmail.com');
-            if ($fallbackIp !== 'smtp.gmail.com') {
+            $fallbackIp = $this->resolveIpv4Host($host);
+            if ($fallbackIp !== $host) {
                 $ipv4[] = $fallbackIp;
             }
         }
@@ -1016,11 +826,11 @@ class DynamicMailService
         }
 
         return [
-            'key' => 'dns_gmail',
-            'label' => 'DNS (smtp.gmail.com)',
+            'key' => 'dns_smtp',
+            'label' => "DNS ({$host})",
             'ok' => $ok,
             'latency_ms' => $latencyMs,
-            'detail' => $ok ? implode(' | ', $parts) : 'DNS lookup failed for smtp.gmail.com.',
+            'detail' => $ok ? implode(' | ', $parts) : "DNS lookup failed for {$host}.",
         ];
     }
 
@@ -1077,7 +887,7 @@ class DynamicMailService
     }
 
     /**
-     * Determine whether an exception message reflects a network/firewall blocked outbound port.
+     * Determine whether an exception message reflects a network/firewall blocked outbound SMTP port.
      */
     protected function isConnectionBlockedMessage(string $message): bool
     {
@@ -1093,22 +903,23 @@ class DynamicMailService
     }
 
     /**
-     * Produce sanitized, actionable mail transport diagnostics without ever exposing credentials.
+     * Produce sanitized, actionable SMTP diagnostics without ever exposing MAIL_PASSWORD.
      *
      * @return array{message: string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
-    public function diagnoseSmtpException(\Throwable $e, MailSetting $setting): array
+    public function diagnoseSmtpException(\Throwable $e): array
     {
         $raw = trim($e->getMessage());
 
-        // Redact any accidental credential substring (SMTP password or API key) before returning or persisting
-        foreach ([$setting->decryptedPassword(), $setting->decryptedApiKey()] as $secret) {
-            if ($secret !== null && $secret !== '') {
-                $raw = str_replace($secret, '[REDACTED]', $raw);
-            }
+        $host = trim((string) config('mail.mailers.smtp.host', 'smtp.gmail.com'));
+        $port = (int) config('mail.mailers.smtp.port', 465);
+        $username = trim((string) config('mail.mailers.smtp.username', ''));
+        $password = (string) config('mail.mailers.smtp.password', '');
+
+        if ($password !== '') {
+            $raw = str_replace($password, '[REDACTED]', $raw);
         }
 
-        $mailer = strtolower(trim((string) ($setting->mailer ?: 'smtp')));
         $lower = strtolower($raw);
         $isAuthFailure = str_contains($lower, '535')
             || str_contains($lower, '534-5.7.9')
@@ -1118,14 +929,12 @@ class DynamicMailService
             || str_contains($lower, 'authentication failed')
             || str_contains($lower, 'failed to authenticate');
 
-        $isGmail = str_contains(strtolower((string) $setting->host), 'gmail')
-            || str_contains(strtolower((string) $setting->username), '@gmail.com');
+        $isGmail = str_contains(strtolower($host), 'gmail')
+            || str_contains(strtolower($username), '@gmail.com');
 
-        $gmailHint = $mailer === 'smtp' && $isAuthFailure && $isGmail;
-
-        if ($gmailHint) {
+        if ($isAuthFailure && $isGmail) {
             $friendly = 'SMTP authentication failed (Gmail 535 / Application-specific password required). '
-                . 'Google requires a 16-character Gmail App Password generated under Google Account → Security → 2-Step Verification → App Passwords instead of your regular Gmail password. '
+                . 'Google requires a 16-character Gmail App Password configured in .env (MAIL_PASSWORD) under Google Account → Security → 2-Step Verification → App Passwords. '
                 . 'Details: ' . Str::limit($raw, 280);
 
             return [
@@ -1136,20 +945,18 @@ class DynamicMailService
             ];
         }
 
-        if ($mailer === 'smtp' && $isAuthFailure) {
+        if ($isAuthFailure) {
             return [
-                'message' => 'SMTP authentication failed. Please verify the SMTP username and password. Details: ' . Str::limit($raw, 300),
+                'message' => 'SMTP authentication failed. Please verify MAIL_USERNAME and MAIL_PASSWORD in .env. Details: ' . Str::limit($raw, 300),
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => false,
             ];
         }
 
-        $isPortBlocked = $mailer === 'smtp' && $this->isConnectionBlockedMessage($raw);
-        if ($isPortBlocked) {
+        if ($this->isConnectionBlockedMessage($raw)) {
             return [
-                'message' => "Unable to connect to SMTP server {$setting->host}:{$setting->port} — outbound SMTP ports 587/465 appear blocked by your network firewall or ISP. "
-                    . 'Switch to Gmail HTTPS Bridge (Port 443) or Brevo/Resend HTTPS API (Port 443), or use Generate Manual Recovery Link for immediate user recovery. '
+                'message' => "Unable to connect to SMTP server {$host}:{$port} — outbound TCP traffic to SMTP ports 465/587 is blocked upstream by your router, corporate firewall, or ISP (DNS resolves, HTTPS port 443 works, but SMTP ports 465/587 time out). "
                     . 'Details: ' . Str::limit($raw, 260),
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => true,
@@ -1157,17 +964,14 @@ class DynamicMailService
             ];
         }
 
-        $isTransportNotConfigured = str_contains($lower, 'webhook url is missing')
-            || str_contains($lower, 'api key is missing')
-            || str_contains($lower, 'shared secret is missing')
-            || str_contains($lower, 'disabled by administrator')
-            || str_contains($lower, 'editor url detected')
-            || str_contains($lower, 'macros/echo url detected')
-            || preg_match('#/dev(?=$|[\s/?.,:;!)])#', $lower) === 1;
+        $isNotConfigured = str_contains($lower, 'disabled by administrator')
+            || $host === ''
+            || $port <= 0
+            || trim((string) config('mail.from.address', '')) === '';
 
-        if ($isTransportNotConfigured) {
+        if ($isNotConfigured) {
             return [
-                'message' => Str::limit($raw, 400),
+                'message' => $raw !== '' ? Str::limit($raw, 400) : 'SMTP mail configuration in .env is incomplete.',
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => true,
@@ -1175,7 +979,7 @@ class DynamicMailService
         }
 
         return [
-            'message' => $raw !== '' ? Str::limit($raw, 400) : 'Unexpected mail transport error while sending email.',
+            'message' => $raw !== '' ? Str::limit($raw, 400) : 'Unexpected SMTP transport error while sending email.',
             'gmail_app_password_hint' => false,
             'smtp_port_blocked' => false,
             'transport_not_configured' => false,

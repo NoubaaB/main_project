@@ -110,19 +110,27 @@
                 size="30"
                 :color="invalidReason === 'expired' ? 'warning' : 'error'"
               >
-                {{ invalidReason === 'expired' ? 'mdi-clock-alert-outline' : 'mdi-link-variant-off' }}
+                {{
+                  invalidReason === 'recovery_disabled'
+                    ? 'mdi-shield-lock-outline'
+                    : (invalidReason === 'expired' ? 'mdi-clock-alert-outline' : 'mdi-link-variant-off')
+                }}
               </v-icon>
             </div>
 
             <h1 class="text-h6 font-weight-bold mb-1">
               {{
-                invalidReason === 'expired'
-                  ? $t('reset_link_expired_title')
-                  : $t('reset_link_invalid_title')
+                invalidReason === 'recovery_disabled'
+                  ? $t('reset_recovery_disabled_title')
+                  : (invalidReason === 'expired' ? $t('reset_link_expired_title') : $t('reset_link_invalid_title'))
               }}
             </h1>
             <p class="text-caption text-medium-emphasis px-2 mb-0">
-              {{ $t('reset_link_invalid_desc') }}
+              {{
+                invalidReason === 'recovery_disabled'
+                  ? $t('reset_recovery_disabled_desc')
+                  : $t('reset_link_invalid_desc')
+              }}
             </p>
           </div>
 
@@ -518,7 +526,7 @@ export default {
   data() {
     return {
       viewState: "loading", // 'loading' | 'invalid' | 'form' | 'success'
-      invalidReason: "invalid", // 'invalid' | 'expired'
+      invalidReason: "invalid", // 'invalid' | 'expired' | 'recovery_disabled'
       token: "",
       email: "",
       userName: "",
@@ -671,6 +679,11 @@ export default {
         this.isCapsLockOn = e.getModifierState("CapsLock");
       }
     },
+    resolveInvalidReason(reason) {
+      if (reason === "expired") return "expired";
+      if (reason === "recovery_disabled") return "recovery_disabled";
+      return "invalid";
+    },
     async initAndValidateToken() {
       const query = this.$route?.query || {};
       this.token = typeof query.token === "string" ? query.token.trim() : "";
@@ -693,11 +706,14 @@ export default {
           this.expiresInMinutes = res.expires_in_minutes ?? null;
           this.viewState = "form";
         } else {
-          this.invalidReason = res?.reason === "expired" ? "expired" : "invalid";
+          this.invalidReason = this.resolveInvalidReason(res?.reason);
           this.viewState = "invalid";
         }
-      } catch (_) {
-        this.invalidReason = "invalid";
+      } catch (error) {
+        const data = error?.response?.data || {};
+        this.invalidReason = data.recovery_disabled
+          ? "recovery_disabled"
+          : this.resolveInvalidReason(data.reason);
         this.viewState = "invalid";
       }
     },
@@ -720,9 +736,17 @@ export default {
         this.auth.clearLocalAuth();
         this.viewState = "success";
       } catch (error) {
+        const status = error?.response?.status;
         const data = error?.response?.data || {};
-        if (data.reason === "expired" || data.reason === "invalid") {
-          this.invalidReason = data.reason;
+        if (
+          data.reason === "expired" ||
+          data.reason === "invalid" ||
+          data.reason === "recovery_disabled" ||
+          (status === 403 && data.recovery_disabled)
+        ) {
+          this.invalidReason = data.recovery_disabled
+            ? "recovery_disabled"
+            : this.resolveInvalidReason(data.reason);
           this.viewState = "invalid";
           return;
         }

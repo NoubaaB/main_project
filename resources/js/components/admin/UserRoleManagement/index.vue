@@ -127,34 +127,46 @@
       </div>
     </div>
 
-    <!-- Right Section: Search Toolbar (AddCharge style) + Action Button -->
-    <div v-if="activeTab === 0 || activeTab === 1" class="d-flex align-center ga-2 flex-grow-1 flex-sm-grow-0 justify-end">
-      <div class="urm-search-wrap">
-        <v-icon size="16" class="urm-search-icon">mdi-magnify</v-icon>
-        <input
-          v-model="searchQuery"
-          type="text"
-          class="urm-search-input"
-          :placeholder="activeTab === 0 ? $t('search_users') : $t('search_roles')"
-          spellcheck="false"
-        />
-        <v-btn
-          v-if="searchQuery"
-          icon
-          size="20"
-          variant="text"
-          class="urm-search-clear"
-          @click="searchQuery = ''"
-        >
-          <v-icon size="12">mdi-close</v-icon>
-        </v-btn>
-      </div>
+    <!-- Right Section: Search Toolbar (AddCharge style) + Clear Filters + Action Button -->
+    <div v-if="activeTab === 0 || activeTab === 1" class="d-flex align-center ga-2 flex-grow-1 flex-sm-grow-0 justify-end flex-wrap">
+      <v-btn
+        v-if="activeTab === 0 && hasUserHeaderFilters"
+        type="button"
+        variant="tonal"
+        color="warning"
+        rounded="lg"
+        size="small"
+        class="text-none font-weight-bold"
+        prepend-icon="mdi-filter-off"
+        @click="clearUserHeaderFilters"
+      >
+        {{ $t('clear_header_filters') }}
+        <v-badge
+          :content="activeUserHeaderFilterCount"
+          color="warning"
+          inline
+          class="ml-1"
+        ></v-badge>
+      </v-btn>
+
+      <v-text-field
+        v-model="searchQuery"
+        :placeholder="activeTab === 0 ? $t('search_users') : $t('search_roles')"
+        variant="outlined"
+        density="compact"
+        rounded="lg"
+        color="#AD1457"
+        prepend-inner-icon="mdi-magnify"
+        clearable
+        hide-details
+        style="min-width: 220px; max-width: 280px;"
+      ></v-text-field>
 
       <v-btn
         v-if="activeTab === 0"
         color="#AD1457"
         variant="flat"
-        rounded
+        rounded="lg"
         class="urm-add-btn"
         prepend-icon="mdi-account-plus"
         @click="openUserDialog(null)"
@@ -165,7 +177,7 @@
         v-else-if="activeTab === 1"
         color="#AD1457"
         variant="flat"
-        rounded
+        rounded="lg"
         class="urm-add-btn"
         prepend-icon="mdi-shield-plus"
         @click="openRoleDialog(null)"
@@ -193,6 +205,39 @@
       class="rounded-xl border urm-table param-table"
       hover
     >
+      <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
+        <tr>
+          <th
+            v-for="col in columns"
+            :key="col.key"
+            class="urm-th"
+            :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
+            :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+          >
+            <div
+              class="d-inline-flex align-center ga-1"
+              :class="col.align === 'center' ? 'justify-center' : (col.align === 'right' || col.align === 'end' ? 'justify-end' : 'justify-start')"
+            >
+              <span
+                class="urm-th-title"
+                :class="{ 'cursor-pointer': col.sortable !== false }"
+                @click="col.sortable !== false ? toggleSort(col) : null"
+              >
+                {{ col.title }}
+              </span>
+              <v-icon v-if="isSorted(col)" size="13" color="#AD1457">{{ getSortIcon(col) }}</v-icon>
+              <TableColumnFilter
+                v-if="col.key !== 'actions'"
+                v-model="userHeaderFilters[col.key]"
+                :options="getUserHeaderFilterOptions(col.key)"
+                :title="col.title"
+                color="#AD1457"
+              />
+            </div>
+          </th>
+        </tr>
+      </template>
+
       <template v-slot:loading>
         <tr v-for="r in 6" :key="'urm-usr-skel-' + r" class="app-skeleton-table-row">
           <td
@@ -216,7 +261,7 @@
             </div>
             <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
               <v-skeleton-loader
-                v-for="a in (auth.isSuperAdmin ? 4 : 2)"
+                v-for="a in (auth.isSuperAdmin ? 3 : 2)"
                 :key="'urm-usr-act-' + r + '-' + a"
                 type="avatar"
                 width="26"
@@ -294,13 +339,35 @@
         </div>
       </template>
 
+      <template v-slot:[`item.can_recover_password`]="{ item }">
+        <div class="d-inline-flex align-center justify-center flex-wrap ga-1">
+          <v-chip
+            size="x-small"
+            :color="item.can_recover_password !== false ? 'success' : 'error'"
+            variant="tonal"
+            class="font-weight-bold"
+            :prepend-icon="item.can_recover_password !== false ? 'mdi-shield-check-outline' : 'mdi-shield-off-outline'"
+          >
+            {{ item.can_recover_password !== false ? $t('recovery_access_enabled') : $t('recovery_access_blocked_spam') }}
+          </v-chip>
+          <v-chip
+            size="x-small"
+            :color="getUserQuotaColor(item)"
+            variant="tonal"
+            class="font-weight-bold fnm-currency-num"
+          >
+            {{ Number(item.sent_today ?? 0) }} / {{ Number(item.daily_recovery_limit ?? 10) }}
+          </v-chip>
+        </div>
+      </template>
+
       <template v-slot:[`item.is_active`]="{ item }">
         <v-chip :color="item.is_active ? 'success' : 'error'" size="small" variant="tonal" :prepend-icon="item.is_active ? 'mdi-check-circle' : 'mdi-close-circle'">
           {{ item.is_active ? $t('active') : $t('disabled') }}
         </v-chip>
       </template>
 
-      <template v-slot:[`item.created_at`]="{ item }">
+      <template v-slot:[`item.created_date`]="{ item }">
         <span class="text-caption text-medium-emphasis">
           {{ item.created_at ? new Date(item.created_at).toLocaleDateString() : '-' }}
         </span>
@@ -310,39 +377,21 @@
         <v-btn icon size="x-small" variant="tonal" color="#AD1457" class="mr-1" @click="openUserDialog(item)">
           <v-icon size="14">mdi-pencil</v-icon>
         </v-btn>
-        <v-tooltip v-if="auth.isSuperAdmin" :text="$t('send_recovery_email')" location="top">
+        <v-tooltip v-if="auth.isSuperAdmin" :text="quickRecoveryDisabledReason(item) || $t('send_recovery_email')" location="top">
           <template #activator="{ props }">
-            <v-btn
-              v-bind="props"
-              icon
-              size="x-small"
-              variant="tonal"
-              color="#1565C0"
-              class="mr-1"
-              :disabled="!item.is_active"
-              :loading="sendingRecoveryUserId === item.id"
-              @click="openQuickRecoveryDialog(item)"
-            >
-              <v-icon size="14">mdi-email-fast-outline</v-icon>
-            </v-btn>
-          </template>
-        </v-tooltip>
-        <v-tooltip v-if="auth.isSuperAdmin" :text="$t('generate_reset_link')" location="top">
-          <template #activator="{ props }">
-            <v-btn
-              v-bind="props"
-              icon
-              size="x-small"
-              variant="tonal"
-              color="#00838F"
-              class="mr-1"
-              :aria-label="$t('generate_reset_link')"
-              :disabled="!item.is_active"
-              :loading="generatingLinkUserId === item.id"
-              @click="execQuickGenerateResetLink(item)"
-            >
-              <v-icon size="14">mdi-link-variant-plus</v-icon>
-            </v-btn>
+            <span v-bind="props" class="d-inline-block mr-1">
+              <v-btn
+                icon
+                size="x-small"
+                variant="tonal"
+                color="#1565C0"
+                :disabled="Boolean(quickRecoveryDisabledReason(item))"
+                :loading="sendingRecoveryUserId === item.id"
+                @click="openQuickRecoveryDialog(item)"
+              >
+                <v-icon size="14">mdi-email-fast-outline</v-icon>
+              </v-btn>
+            </span>
           </template>
         </v-tooltip>
         <v-tooltip :text="item.is_active ? $t('disable_user') : $t('enable_user')" location="top">
@@ -361,6 +410,17 @@
             </v-btn>
           </template>
         </v-tooltip>
+      </template>
+
+      <template #no-data>
+        <TableEmptyState
+          icon="mdi-account-search-outline"
+          color="#AD1457"
+          :title="$t('no_data')"
+          :has-filters="hasAnyUserTabFilter"
+          :clear-filters-label="$t('clear_filters')"
+          @clear-filters="clearAllUserTabFilters"
+        />
       </template>
     </v-data-table>
   </v-card-text>
@@ -468,6 +528,17 @@
           <v-icon size="14">mdi-delete</v-icon>
         </v-btn>
       </template>
+
+      <template #no-data>
+        <TableEmptyState
+          icon="mdi-shield-off-outline"
+          color="#AD1457"
+          :title="$t('no_data')"
+          :has-filters="roleFilter !== 'all' || Boolean(String(searchQuery || '').trim())"
+          :clear-filters-label="$t('clear_filters')"
+          @clear-filters="roleFilter = 'all'; searchQuery = ''"
+        />
+      </template>
     </v-data-table>
   </v-card-text>
 
@@ -477,9 +548,9 @@
       v-if="activeTab === 2 && auth.isSuperAdmin"
       ref="mailRecoveryPanel"
       :users="users"
-      :initial-bridge-switch="pendingHttpsBridgeSwitch"
       @summary="onMailRecoverySummary"
-      @bridge-switch-consumed="pendingHttpsBridgeSwitch = false"
+      @user-updated="onPanelUserUpdated"
+      @users-refresh="fetchUsers(true)"
     />
   </v-card-text>
 </v-card>
@@ -501,7 +572,7 @@
             :label="$t('name')"
             variant="outlined"
             density="compact"
-            rounded
+            rounded="lg"
             color="#AD1457"
             class="text-urm"
             prepend-inner-icon="mdi-account"
@@ -515,7 +586,7 @@
             type="email"
             variant="outlined"
             density="compact"
-            rounded
+            rounded="lg"
             color="#AD1457"
             class="text-urm"
             prepend-inner-icon="mdi-email"
@@ -529,7 +600,7 @@
             type="password"
             variant="outlined"
             density="compact"
-            rounded
+            rounded="lg"
             color="#AD1457"
             class="text-urm"
             prepend-inner-icon="mdi-lock"
@@ -545,7 +616,7 @@
             :label="$t('role')"
             variant="outlined"
             density="compact"
-            rounded
+            rounded="lg"
             color="#AD1457"
             class="text-urm"
             prepend-inner-icon="mdi-shield-account"
@@ -560,6 +631,48 @@
               </v-list-item>
             </template>
           </v-select>
+        </v-col>
+
+        <!-- Password Recovery Access & Daily Quota Section -->
+        <v-col cols="12" class="mt-2">
+          <div class="pa-3 rounded-lg border" style="background: rgba(21, 101, 192, 0.04); border-color: rgba(21, 101, 192, 0.24) !important;">
+            <div class="d-flex align-center ga-2 mb-2">
+              <v-icon color="#1565C0" size="18">mdi-email-lock-outline</v-icon>
+              <span class="text-caption font-weight-bold" style="color: #1565C0;">{{ $t('recovery_access_col') }} &amp; {{ $t('daily_quota_col') }}</span>
+            </div>
+            <v-row dense align="center">
+              <v-col cols="12" sm="7">
+                <v-switch
+                  v-model="userForm.can_recover_password"
+                  :label="$t('recovery_access_col')"
+                  color="#AD1457"
+                  density="compact"
+                  inset
+                  hide-details
+                ></v-switch>
+                <div class="text-caption text-medium-emphasis" style="font-size: 11px !important;">
+                  {{ $t('recovery_user_access_hint') }}
+                </div>
+              </v-col>
+              <v-col cols="12" sm="5">
+                <v-text-field
+                  v-model.number="userForm.daily_recovery_limit"
+                  :label="$t('daily_recovery_limit')"
+                  :hint="$t('daily_recovery_limit_hint')"
+                  persistent-hint
+                  type="number"
+                  min="1"
+                  max="500"
+                  :suffix="$t('per_day_unit')"
+                  variant="outlined"
+                  density="compact"
+                  rounded="lg"
+                  color="#AD1457"
+                  prepend-inner-icon="mdi-speedometer"
+                ></v-text-field>
+              </v-col>
+            </v-row>
+          </div>
         </v-col>
 
         <!-- AI Model Access Control Section -->
@@ -951,7 +1064,7 @@
         :label="$t('email_language')"
         variant="outlined"
         density="compact"
-        rounded
+        rounded="lg"
         color="#AD1457"
         class="text-urm"
         prepend-inner-icon="mdi-translate"
@@ -960,157 +1073,36 @@
 
       <v-expand-transition>
         <v-alert
-          v-if="quickRecoveryBlocked"
+          v-if="quickRecoveryErrorMeta"
           color="warning"
           variant="tonal"
           rounded="lg"
           density="compact"
-          :icon="quickRecoveryBlockedMeta?.icon || 'mdi-shield-alert-outline'"
+          :icon="quickRecoveryErrorMeta.icon || 'mdi-shield-alert-outline'"
           class="mt-4"
         >
           <div class="text-caption font-weight-bold mb-1">
-            {{ quickRecoveryBlockedMeta?.title || $t('mail_smtp_blocked_banner_title') }}
+            {{ quickRecoveryErrorMeta.title }}
           </div>
-          <div class="text-caption mb-2" style="line-height: 1.45; word-break: break-word;">
-            {{ quickRecoveryBlockedMeta?.body || $t('mail_smtp_blocked_banner_body') }}
-          </div>
-          <div class="d-flex align-center flex-wrap ga-2">
-            <v-btn
-              v-if="quickRecoveryUser"
-              type="button"
-              size="small"
-              color="#AD1457"
-              variant="flat"
-              rounded
-              class="text-none font-weight-bold text-white"
-              prepend-icon="mdi-link-variant-plus"
-              :loading="generatingLinkUserId === quickRecoveryUser.id"
-              @click="execQuickGenerateResetLink(quickRecoveryUser, quickRecoveryLocale)"
-            >
-              {{ $t('generate_reset_link') }}
-            </v-btn>
-            <v-btn
-              type="button"
-              size="small"
-              color="#1565C0"
-              variant="tonal"
-              rounded
-              class="text-none font-weight-bold"
-              prepend-icon="mdi-google"
-              @click="openMailTabForHttpsBridge"
-            >
-              {{ $t('switch_to_gmail_https_bridge') }}
-            </v-btn>
+          <div class="text-caption" style="line-height: 1.45; word-break: break-word;">
+            {{ quickRecoveryErrorMeta.body }}
           </div>
         </v-alert>
       </v-expand-transition>
     </v-card-text>
     <v-card-actions class="pa-5 pt-0">
       <v-spacer></v-spacer>
-      <v-btn @click="quickRecoveryDialog = false" variant="text" rounded class="text-none">{{ $t('cancel') }}</v-btn>
+      <v-btn @click="quickRecoveryDialog = false" variant="text" rounded="lg" class="text-none">{{ $t('cancel') }}</v-btn>
       <v-btn
         color="#1565C0"
         variant="flat"
-        rounded
+        rounded="lg"
         class="text-none font-weight-bold text-white"
         prepend-icon="mdi-email-fast-outline"
         :loading="sendingRecoveryUserId !== null"
         @click="execQuickRecovery"
       >
         {{ $t('send_recovery_email') }}
-      </v-btn>
-    </v-card-actions>
-  </v-card>
-</v-dialog>
-
-<!-- Instant Manual Recovery Link Dialog (Super Admin Tab 0) -->
-<v-dialog v-model="quickManualLinkDialog" max-width="560">
-  <v-card class="rounded-xl">
-    <div class="urm-dialog-header">
-      <v-icon size="20" color="white" class="mr-2">mdi-link-variant-plus</v-icon>
-      {{ $t('manual_reset_link_modal_title') }}
-      <v-spacer></v-spacer>
-      <v-btn icon variant="text" color="white" size="small" @click="quickManualLinkDialog = false">
-        <v-icon>mdi-close</v-icon>
-      </v-btn>
-    </div>
-    <v-card-text v-if="quickManualLinkData" class="pa-5">
-      <div class="urm-manual-user-bar rounded-xl pa-3 mb-4 d-flex align-center justify-space-between flex-wrap ga-2">
-        <div class="d-flex align-center ga-3" style="min-width: 0;">
-          <v-avatar size="38" color="rgba(173, 20, 87, 0.14)">
-            <span class="text-subtitle-2 font-weight-bold" style="color: #AD1457;">
-              {{ (quickManualLinkData.user?.name || 'U').charAt(0).toUpperCase() }}
-            </span>
-          </v-avatar>
-          <div style="min-width: 0;">
-            <div class="text-body-2 font-weight-bold text-high-emphasis text-truncate">
-              {{ quickManualLinkData.user?.name || '-' }}
-            </div>
-            <div class="text-caption text-medium-emphasis text-truncate">
-              {{ quickManualLinkData.user?.email || '-' }}
-            </div>
-          </div>
-        </div>
-        <v-chip
-          size="small"
-          color="#1565C0"
-          variant="tonal"
-          class="font-weight-bold"
-          prepend-icon="mdi-timer-sand"
-        >
-          {{ $t('reset_link_expires_in', { minutes: quickManualLinkData.expire_minutes }) }}
-        </v-chip>
-      </div>
-
-      <p class="text-body-2 text-medium-emphasis mb-3" style="line-height: 1.5;">
-        {{ $t('manual_reset_link_modal_desc', { name: quickManualLinkData.user?.name || '', email: quickManualLinkData.user?.email || '' }) }}
-      </p>
-
-      <v-textarea
-        :model-value="quickManualLinkData.reset_url"
-        readonly
-        rows="2"
-        auto-grow
-        variant="outlined"
-        density="compact"
-        rounded
-        color="#1565C0"
-        prepend-inner-icon="mdi-link-lock"
-        hide-details
-        class="urm-url-textarea mb-4"
-        @focus="$event.target.select()"
-      ></v-textarea>
-
-      <div class="d-flex align-center flex-wrap ga-2">
-        <v-btn
-          type="button"
-          :color="quickCopiedResetLink ? 'success' : '#1565C0'"
-          variant="flat"
-          rounded
-          class="text-none font-weight-bold text-white flex-grow-1"
-          :prepend-icon="quickCopiedResetLink ? 'mdi-check-circle' : 'mdi-content-copy'"
-          @click="copyQuickResetLink"
-        >
-          {{ quickCopiedResetLink ? $t('reset_link_copied') : $t('copy_reset_link') }}
-        </v-btn>
-
-        <v-btn
-          :href="quickManualLinkWhatsAppHref"
-          target="_blank"
-          rel="noopener noreferrer"
-          variant="flat"
-          rounded
-          class="text-none font-weight-bold flex-grow-1 urm-whatsapp-btn"
-          prepend-icon="mdi-whatsapp"
-        >
-          {{ $t('share_link_via_whatsapp') }}
-        </v-btn>
-      </div>
-    </v-card-text>
-    <v-card-actions class="pa-5 pt-0">
-      <v-spacer></v-spacer>
-      <v-btn variant="text" rounded class="text-none" @click="quickManualLinkDialog = false">
-        {{ $t('close') }}
       </v-btn>
     </v-card-actions>
   </v-card>
@@ -1200,6 +1192,8 @@ import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import mitt from '@/plugins/mitt';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
+import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import MailRecoveryPanel from './MailRecoveryPanel.vue';
 import {
   extractWsPayload,
@@ -1270,7 +1264,7 @@ function filterNonEmbeddingAiModels(list) {
 
 export default {
   name: 'UserRoleManagement',
-  components: { SegmentedPillToggle, MailRecoveryPanel },
+  components: { SegmentedPillToggle, TableColumnFilter, TableEmptyState, MailRecoveryPanel },
   data() {
     return {
       _isActive: true,
@@ -1279,6 +1273,7 @@ export default {
       activeTab: 0,
       searchQuery: '',
       userStatusFilter: 'all', // 'all', 'active', 'disabled'
+      userHeaderFilters: {},
       roleFilter: 'all', // 'all', 'super_admin'
       // AI Models (synced live from RoleController / UserManagementController; strictly non-embedding)
       allAiModels: filterNonEmbeddingAiModels(FALLBACK_AI_MODELS),
@@ -1295,6 +1290,8 @@ export default {
         can_select_ai_model: true,
         allowed_ai_models: [],
         default_ai_model: DEFAULT_AI_MODEL_ID,
+        can_recover_password: true,
+        daily_recovery_limit: 10,
       },
       savingUser: false,
       togglingUserId: null,
@@ -1302,15 +1299,8 @@ export default {
       quickRecoveryDialog: false,
       quickRecoveryUser: null,
       quickRecoveryLocale: 'en',
-      quickRecoveryBlocked: false,
-      quickRecoveryBlockedMeta: null,
-      pendingHttpsBridgeSwitch: false,
+      quickRecoveryErrorMeta: null,
       sendingRecoveryUserId: null,
-      // Quick Manual Recovery Link Modal (Super Admin Tab 0)
-      generatingLinkUserId: null,
-      quickManualLinkDialog: false,
-      quickManualLinkData: null,
-      quickCopiedResetLink: false,
       // Roles
       roles: [],
       loadingRoles: false,
@@ -1365,9 +1355,18 @@ export default {
       ];
     },
 
-    quickManualLinkWhatsAppHref() {
-      const text = this.quickManualLinkData?.whatsapp_text || this.quickManualLinkData?.reset_url || '';
-      return `https://wa.me/?text=${encodeURIComponent(text)}`;
+    activeUserHeaderFilterCount() {
+      return Object.values(this.userHeaderFilters || {}).filter((arr) => Array.isArray(arr) && arr.length > 0).length;
+    },
+    hasUserHeaderFilters() {
+      return this.activeUserHeaderFilterCount > 0;
+    },
+    hasAnyUserTabFilter() {
+      return (
+        this.userStatusFilter !== 'all' ||
+        Boolean(String(this.searchQuery || '').trim()) ||
+        this.hasUserHeaderFilters
+      );
     },
 
     activeUsersCount() {
@@ -1409,13 +1408,19 @@ export default {
       } else if (this.userStatusFilter === 'disabled') {
         list = list.filter(u => !u.is_active);
       }
-      if (this.searchQuery.trim()) {
+      if (this.searchQuery && this.searchQuery.trim()) {
         const q = this.searchQuery.toLowerCase();
         list = list.filter(u =>
           (u.name && u.name.toLowerCase().includes(q)) ||
           (u.email && u.email.toLowerCase().includes(q)) ||
           (u.role?.name && u.role.name.toLowerCase().includes(q))
         );
+      }
+      const filters = this.userHeaderFilters || {};
+      for (const [key, selected] of Object.entries(filters)) {
+        if (Array.isArray(selected) && selected.length > 0) {
+          list = list.filter(u => selected.includes(this.getUserHeaderFilterValue(u, key)));
+        }
       }
       return list;
     },
@@ -1457,9 +1462,10 @@ export default {
         { title: this.$t('email'), key: 'email', align: 'start' },
         { title: this.$t('role'), key: 'role', align: 'center' },
         { title: this.$t('ai_model_access'), key: 'ai_model_access', align: 'center' },
+        { title: this.$t('recovery_access_col'), key: 'can_recover_password', align: 'center' },
         { title: this.$t('status'), key: 'is_active', align: 'center' },
-        { title: this.$t('created_at'), key: 'created_at', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '192px' },
+        { title: this.$t('created_at'), key: 'created_date', align: 'center' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '148px' },
       ];
     },
 
@@ -1476,15 +1482,12 @@ export default {
     userFormValid() {
       if (!this.userForm.name || !this.userForm.email || !this.userForm.role_id) return false;
       if (!this.editingUser && !this.userForm.password) return false;
+      const limit = Number(this.userForm.daily_recovery_limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) return false;
       return true;
     },
   },
   watch: {
-    activeTab(val) {
-      if (val !== 2) {
-        this.pendingHttpsBridgeSwitch = false;
-      }
-    },
     'auth.isSuperAdmin'(isSuper) {
       if (!isSuper && this.activeTab === 2) {
         this.activeTab = 0;
@@ -1544,13 +1547,109 @@ export default {
   },
   methods: {
     isUserChipCol(key) {
-      return ['role', 'ai_model_access', 'is_active'].includes(key);
+      return ['role', 'ai_model_access', 'can_recover_password', 'is_active'].includes(key);
     },
     getUserChipWidth(key) {
       if (key === 'role') return 96;
       if (key === 'ai_model_access') return 120;
+      if (key === 'can_recover_password') return 142;
       if (key === 'is_active') return 80;
       return 84;
+    },
+    getUserAiLabel(u) {
+      if (u.role?.is_super_admin) return this.$t('all_models_super_admin');
+      if (u.can_select_ai_model_computed) {
+        return (u.effective_allowed_ai_models && u.effective_allowed_ai_models.length < this.allAiModels.length)
+          ? `${u.effective_allowed_ai_models.length} ${this.$t('models_allowed')}`
+          : this.$t('all_models');
+      }
+      return this.getModelName(u.effective_default_ai_model);
+    },
+    getUserHeaderFilterValue(u, key) {
+      if (key === 'name') return String(u.name || '-');
+      if (key === 'email') return String(u.email || '-');
+      if (key === 'role') return String(u.role?.name || '-');
+      if (key === 'ai_model_access') return String(this.getUserAiLabel(u) || '-');
+      if (key === 'can_recover_password') return u.can_recover_password !== false ? 'enabled' : 'blocked';
+      if (key === 'is_active') return u.is_active ? 'active' : 'disabled';
+      if (key === 'created_date') return u.created_at ? String(u.created_at).slice(0, 10) : '-';
+      return String(u[key] ?? '-');
+    },
+    getUserHeaderFilterLabel(key, val) {
+      if (key === 'can_recover_password') {
+        return val === 'enabled' ? this.$t('recovery_access_enabled') : this.$t('recovery_access_blocked_spam');
+      }
+      if (key === 'is_active') return val === 'active' ? this.$t('active') : this.$t('disabled');
+      return val;
+    },
+    getUserHeaderFilterOptions(key) {
+      const allVals = new Set();
+      (this.users || []).forEach((u) => allVals.add(this.getUserHeaderFilterValue(u, key)));
+      const counts = {};
+      const q = String(this.searchQuery || '').trim().toLowerCase();
+      const filters = this.userHeaderFilters || {};
+      (this.users || []).forEach((u) => {
+        if (this.userStatusFilter === 'active' && !u.is_active) return;
+        if (this.userStatusFilter === 'disabled' && u.is_active) return;
+        if (q && !(
+          (u.name && u.name.toLowerCase().includes(q)) ||
+          (u.email && u.email.toLowerCase().includes(q)) ||
+          (u.role?.name && u.role.name.toLowerCase().includes(q))
+        )) return;
+        for (const [fk, sel] of Object.entries(filters)) {
+          if (fk === key) continue;
+          if (Array.isArray(sel) && sel.length > 0 && !sel.includes(this.getUserHeaderFilterValue(u, fk))) return;
+        }
+        const val = this.getUserHeaderFilterValue(u, key);
+        counts[val] = (counts[val] || 0) + 1;
+      });
+      const keys = [...allVals];
+      if (key === 'created_date') {
+        keys.sort((a, b) => b.localeCompare(a));
+      } else {
+        keys.sort((a, b) => this.getUserHeaderFilterLabel(key, a).localeCompare(this.getUserHeaderFilterLabel(key, b), undefined, { numeric: true, sensitivity: 'base' }));
+      }
+      return keys.map((val) => ({
+        value: val,
+        label: this.getUserHeaderFilterLabel(key, val),
+        count: counts[val] ?? 0,
+      }));
+    },
+    clearUserHeaderFilters() {
+      this.userHeaderFilters = {};
+    },
+    clearAllUserTabFilters() {
+      this.searchQuery = '';
+      this.userStatusFilter = 'all';
+      this.userHeaderFilters = {};
+    },
+    isUserAtDailyLimit(u) {
+      const limit = Math.max(1, Number(u?.daily_recovery_limit ?? 10));
+      const sent = Math.max(0, Number(u?.sent_today ?? 0));
+      return sent >= limit;
+    },
+    getUserQuotaColor(u) {
+      const limit = Math.max(1, Number(u?.daily_recovery_limit ?? 10));
+      const sent = Math.max(0, Number(u?.sent_today ?? 0));
+      if (sent >= limit) return 'error';
+      if (sent >= Math.ceil(limit * 0.8)) return 'warning';
+      return '#059669';
+    },
+    quickRecoveryDisabledReason(u) {
+      if (!u) return '';
+      if (!u.is_active) return this.$t('recovery_send_disabled_inactive');
+      if (u.can_recover_password === false) return this.$t('recovery_send_disabled_blocked');
+      if (this.isUserAtDailyLimit(u)) return this.$t('recovery_send_disabled_limit');
+      return '';
+    },
+    onPanelUserUpdated(updatedUser) {
+      if (!updatedUser || !updatedUser.id) return;
+      patchUnscopedList(this.users, {
+        action: 'updated',
+        record_id: Number(updatedUser.id),
+        record_data: updatedUser,
+      });
+      this._syncRoleCountsAndRefs();
     },
     isRoleChipCol(key) {
       return ['is_super_admin', 'permissions_count', 'users_count'].includes(key);
@@ -1611,7 +1710,7 @@ export default {
           this.triggerSummarySnackbar({
             title: this.$t('realtime_update'),
             message: `${userPayload.name} (${action})`,
-            type: 'info',
+            type: 'success',
             icon: 'mdi-account-sync',
             entity: 'User',
             isRemote: true,
@@ -1626,6 +1725,26 @@ export default {
                 : (this.$t('assigned_locked_model') + ': ' + this.getModelName(userPayload.effective_default_ai_model)),
             },
           });
+        }
+        return;
+      }
+
+      if (model === 'PasswordResetLog') {
+        const logPayload = (d.record_data && typeof d.record_data === 'object') ? d.record_data : null;
+        if (!isLocal && logPayload && logPayload.user_id && logPayload.status === 'sent') {
+          const uid = Number(logPayload.user_id);
+          const idx = (this.users || []).findIndex((u) => Number(u.id) === uid);
+          if (idx !== -1) {
+            const cur = this.users[idx];
+            const nextSent = Number(cur.sent_today ?? 0) + 1;
+            const limit = Number(cur.daily_recovery_limit ?? 10);
+            this.users.splice(idx, 1, {
+              ...cur,
+              sent_today: nextSent,
+              remaining_today: Math.max(0, limit - nextSent),
+              limit_reached: nextSent >= limit,
+            });
+          }
         }
         return;
       }
@@ -1663,7 +1782,7 @@ export default {
           this.triggerSummarySnackbar({
             title: this.$t('realtime_update'),
             message: `${rolePayload.name} (${action})`,
-            type: 'info',
+            type: 'success',
             icon: 'mdi-shield-sync',
             entity: 'Role',
             isRemote: true,
@@ -1706,6 +1825,8 @@ export default {
           can_select_ai_model: user.can_select_ai_model !== null ? !!user.can_select_ai_model : !!user.can_select_ai_model_computed,
           allowed_ai_models: Array.isArray(user.allowed_ai_models) ? [...user.allowed_ai_models] : (Array.isArray(user.effective_allowed_ai_models) ? [...user.effective_allowed_ai_models] : []),
           default_ai_model: user.default_ai_model || user.effective_default_ai_model || fallbackDefault,
+          can_recover_password: user.can_recover_password !== false,
+          daily_recovery_limit: Number(user.daily_recovery_limit ?? 10),
         };
       } else {
         this.userForm = {
@@ -1716,6 +1837,8 @@ export default {
           can_select_ai_model: true,
           allowed_ai_models: [],
           default_ai_model: fallbackDefault,
+          can_recover_password: true,
+          daily_recovery_limit: 10,
         };
       }
       this.userDialog = true;
@@ -1731,6 +1854,8 @@ export default {
           can_select_ai_model: this.userForm.can_select_ai_model,
           allowed_ai_models: this.userForm.allowed_ai_models && this.userForm.allowed_ai_models.length ? this.userForm.allowed_ai_models : null,
           default_ai_model: this.userForm.default_ai_model || this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID,
+          can_recover_password: Boolean(this.userForm.can_recover_password),
+          daily_recovery_limit: Math.max(1, Math.min(500, Number(this.userForm.daily_recovery_limit || 10))),
         };
         if (this.userForm.password) {
           payload.password = this.userForm.password;
@@ -1845,44 +1970,33 @@ export default {
     },
 
     openQuickRecoveryDialog(user) {
-      if (!this.auth.isSuperAdmin || !user || !user.is_active) return;
-      const uiLang = String(this.main.lang?.code || 'en').toLowerCase();
+      if (!this.auth.isSuperAdmin || !user || this.quickRecoveryDisabledReason(user)) return;
+      const uiLang = String(this.main.lang?.code || 'en').toLowerCase().slice(0, 2);
       this.quickRecoveryUser = user;
       this.quickRecoveryLocale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
-      this.quickRecoveryBlocked = false;
-      this.quickRecoveryBlockedMeta = null;
+      this.quickRecoveryErrorMeta = null;
       this.quickRecoveryDialog = true;
-    },
-
-    openMailTabForHttpsBridge() {
-      const alreadyOnMailTab = this.activeTab === 2;
-      this.quickRecoveryDialog = false;
-      this.quickRecoveryBlocked = false;
-      this.quickRecoveryBlockedMeta = null;
-      if (
-        alreadyOnMailTab &&
-        this.$refs.mailRecoveryPanel &&
-        typeof this.$refs.mailRecoveryPanel.switchToGmailHttpsBridge === 'function'
-      ) {
-        this.$refs.mailRecoveryPanel.switchToGmailHttpsBridge();
-        this.pendingHttpsBridgeSwitch = false;
-        return;
-      }
-      this.pendingHttpsBridgeSwitch = true;
-      this.activeTab = 2;
     },
 
     async execQuickRecovery() {
       const user = this.quickRecoveryUser;
       if (!this.auth.isSuperAdmin || !user) return;
       this.sendingRecoveryUserId = user.id;
-      this.quickRecoveryBlocked = false;
-      this.quickRecoveryBlockedMeta = null;
+      this.quickRecoveryErrorMeta = null;
       try {
         const res = await axios.post(`/api/admin/users/${user.id}/send-password-reset`, {
           locale: this.quickRecoveryLocale || 'en',
         });
-        const log = res.data?.log || null;
+        const data = res.data || {};
+        if (data.summary && typeof data.summary === 'object') {
+          this.onPanelUserUpdated({
+            ...user,
+            sent_today: data.summary.sent_today ?? user.sent_today,
+            daily_recovery_limit: data.summary.daily_recovery_limit ?? user.daily_recovery_limit,
+            can_recover_password: data.summary.can_recover_password ?? user.can_recover_password,
+          });
+        }
+        const log = data.log || null;
         if (log) {
           mitt.emit('model-changed', {
             model: 'PasswordResetLog',
@@ -1920,21 +2034,25 @@ export default {
         const gmailHintText = typeof data.gmail_app_password_hint === 'string'
           ? data.gmail_app_password_hint
           : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
-        if (data.smtp_port_blocked || data.transport_not_configured || data.gmail_app_password_hint) {
-          let alertTitle = this.$t('mail_smtp_blocked_banner_title');
-          let alertBody = this.$t('mail_smtp_blocked_banner_body');
+        if (data.smtp_port_blocked || data.gmail_app_password_hint || data.recovery_disabled || data.daily_limit_reached) {
+          let alertTitle = this.$t('recovery_email_failed');
+          let alertBody = errMsg;
           let alertIcon = 'mdi-shield-alert-outline';
-          if (data.transport_not_configured) {
-            alertTitle = this.$t('mail_setup_incomplete');
-            alertBody = errMsg || this.$t('mail_setup_incomplete');
-            alertIcon = 'mdi-email-alert-outline';
-          } else if (data.gmail_app_password_hint && !data.smtp_port_blocked) {
+          if (data.smtp_port_blocked) {
+            alertTitle = this.$t('test_email_failed');
+            alertBody = this.$t('smtp_env_blocked_hint');
+          } else if (data.gmail_app_password_hint) {
             alertTitle = this.$t('gmail_smtp_hint_title');
             alertBody = gmailHintText || this.$t('gmail_smtp_hint_body');
             alertIcon = 'mdi-google';
+          } else if (data.recovery_disabled) {
+            alertTitle = this.$t('recovery_access_blocked_spam');
+            alertBody = this.$t('recovery_send_disabled_blocked');
+          } else if (data.daily_limit_reached) {
+            alertTitle = this.$t('daily_quota_at_limit');
+            alertBody = this.$t('recovery_send_disabled_limit');
           }
-          this.quickRecoveryBlocked = true;
-          this.quickRecoveryBlockedMeta = {
+          this.quickRecoveryErrorMeta = {
             title: alertTitle,
             body: alertBody,
             icon: alertIcon,
@@ -1951,101 +2069,6 @@ export default {
         });
       } finally {
         this.sendingRecoveryUserId = null;
-      }
-    },
-
-    async execQuickGenerateResetLink(user, preferredLocale = null) {
-      if (!this.auth.isSuperAdmin || !user || !user.is_active) return;
-      this.generatingLinkUserId = user.id;
-      try {
-        const uiLang = String(preferredLocale || this.main.lang?.code || 'en').toLowerCase();
-        const locale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
-        const res = await axios.post(`/api/admin/users/${user.id}/generate-reset-link`, {
-          locale,
-        });
-        const data = res.data || {};
-        if (data.log) {
-          mitt.emit('model-changed', {
-            model: 'PasswordResetLog',
-            action: 'created',
-            record_id: Number(data.log.id || 0),
-            record_data: data.log,
-            _local: true,
-          });
-        }
-        this.quickRecoveryDialog = false;
-        this.quickRecoveryBlocked = false;
-        this.quickRecoveryBlockedMeta = null;
-        this.quickManualLinkData = {
-          user,
-          reset_url: data.reset_url || '',
-          expires_at: data.expires_at || null,
-          expire_minutes: Number(data.expire_minutes || 60),
-          whatsapp_text: data.whatsapp_text || data.reset_url || '',
-          locale,
-        };
-        this.quickCopiedResetLink = false;
-        this.quickManualLinkDialog = true;
-        this.triggerSummarySnackbar({
-          title: this.$t('manual_reset_link_modal_title'),
-          type: 'success',
-          icon: 'mdi-link-variant-plus',
-          entity: 'User',
-          isRemote: false,
-          details: {
-            name: user.name,
-            email: user.email,
-            role: user.role?.name,
-          },
-        });
-      } catch (e) {
-        const data = e.response?.data || {};
-        const msg = data.error || data.message || this.$t('error_occurred');
-        this.triggerSummarySnackbar({
-          title: this.$t('error'),
-          message: msg,
-          type: 'error',
-          icon: 'mdi-alert-circle',
-          entity: '',
-        });
-      } finally {
-        this.generatingLinkUserId = null;
-      }
-    },
-
-    async copyQuickResetLink() {
-      const url = this.quickManualLinkData?.reset_url || '';
-      if (!url) return;
-      let ok = false;
-      try {
-        if (navigator?.clipboard?.writeText) {
-          await navigator.clipboard.writeText(url);
-          ok = true;
-        }
-      } catch (e) {
-        // Fallback below for non-HTTPS LAN origins
-      }
-      if (!ok) {
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = url;
-          ta.setAttribute('readonly', '');
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          ta.style.pointerEvents = 'none';
-          document.body.appendChild(ta);
-          ta.select();
-          ok = document.execCommand('copy');
-          document.body.removeChild(ta);
-        } catch (e) {
-          ok = false;
-        }
-      }
-      if (ok) {
-        this.quickCopiedResetLink = true;
-        setTimeout(() => {
-          this.quickCopiedResetLink = false;
-        }, 2500);
       }
     },
 
@@ -2424,6 +2447,8 @@ export default {
 }
 
 .urm-dialog-header { background: linear-gradient(135deg, #B71C1C 0%, #880E4F 40%, #AD1457 100%); color: white; padding: 16px 22px; display: flex; align-items: center; font-size: 16px; font-weight: 700; border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.urm-th { padding: 10px 12px !important; white-space: nowrap; border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity)); background: rgba(var(--v-theme-surface), 1); }
+.urm-th-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.35px; opacity: 0.78; }
 
 .urm-manual-user-bar {
   background: rgba(var(--v-theme-on-surface), 0.035);

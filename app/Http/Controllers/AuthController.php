@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\CompanySetting;
 use App\Models\CustomChart;
-use App\Models\MailSetting;
 use App\Models\PasswordResetLog;
 use App\Models\StaticCharge;
 use App\Models\User;
@@ -132,7 +131,7 @@ class AuthController extends Controller implements HasMiddleware
     }
 
     /**
-     * Public password recovery request endpoint (rate-limited, never exposes SMTP credentials).
+     * Public password recovery request endpoint (rate-limited, spam-guarded, daily-limit-enforced).
      */
     public function forgotPassword(Request $request, DynamicMailService $mailService): JsonResponse
     {
@@ -157,17 +156,67 @@ class AuthController extends Controller implements HasMiddleware
 
         RateLimiter::hit($throttleKey, 60);
 
+        $support = $mailService->getSupportContact();
         $user = User::where('email', $data['email'])->first();
         if (!$user || !$user->is_active) {
             return response()->json([
                 'success' => true,
                 'mail_sent' => true,
                 'mail_error' => null,
+                'support' => $support,
                 'message' => 'If an active account exists for this email address, a password recovery link has been sent.',
             ], 200);
         }
 
         $locale = $mailService->normalizeLocale($data['locale'] ?? 'en');
+
+        if (!$user->can_recover_password) {
+            $log = $mailService->recordBlockedResetLog(
+                user: $user,
+                channel: 'self_request',
+                initiator: null,
+                errorMessage: 'Password recovery is disabled for this account by an administrator.',
+                locale: $locale,
+                ipAddress: $request->ip(),
+            );
+            $this->broadcastChange('PasswordResetLog', 'created', (int) $log->id, $log->toBroadcastArray());
+
+            return response()->json([
+                'success' => false,
+                'mail_sent' => false,
+                'recovery_disabled' => true,
+                'mail_error' => 'recovery_disabled',
+                'message' => 'Password recovery is disabled for your account. Please contact technical support for assistance.',
+                'support' => $support,
+            ], 403);
+        }
+
+        $usage = $mailService->getDailyRecoveryUsage($user);
+        if ($usage['limit_reached']) {
+            $errorMsg = "Daily recovery mail limit reached ({$usage['sent_today']}/{$usage['limit']}).";
+            $log = $mailService->recordBlockedResetLog(
+                user: $user,
+                channel: 'self_request',
+                initiator: null,
+                errorMessage: $errorMsg,
+                locale: $locale,
+                ipAddress: $request->ip(),
+            );
+            $this->broadcastChange('PasswordResetLog', 'created', (int) $log->id, $log->toBroadcastArray());
+
+            return response()->json([
+                'success' => false,
+                'mail_sent' => false,
+                'daily_limit_reached' => true,
+                'mail_error' => 'daily_limit_reached',
+                'daily_limit' => $usage['limit'],
+                'sent_today' => $usage['sent_today'],
+                'remaining_today' => $usage['remaining_today'],
+                'message' => "Daily password recovery limit reached ({$usage['sent_today']}/{$usage['limit']}). Please try again tomorrow or contact technical support.",
+                'support' => $support,
+            ], 429);
+        }
+
         $result = $mailService->issueAndSendPasswordReset(
             user: $user,
             channel: 'self_request',
@@ -180,10 +229,20 @@ class AuthController extends Controller implements HasMiddleware
             $this->broadcastChange('PasswordResetLog', 'created', (int) $result['log']->id, $result['log']->toBroadcastArray());
         }
 
+        $mailError = null;
+        if (!$result['sent']) {
+            $mailError = !empty($result['recovery_inactive'])
+                ? 'recovery_inactive'
+                : 'mail_delivery_unavailable';
+        }
+
         return response()->json([
             'success' => true,
             'mail_sent' => (bool) $result['sent'],
-            'mail_error' => $result['sent'] ? null : 'mail_delivery_unavailable',
+            'mail_error' => $mailError,
+            'daily_limit' => $usage['limit'],
+            'sent_today' => $result['sent'] ? ($usage['sent_today'] + 1) : $usage['sent_today'],
+            'support' => $support,
             'message' => $result['sent']
                 ? 'A password recovery link has been sent to your email address.'
                 : 'We could not deliver the recovery email right now. Please contact technical support for immediate assistance.',
@@ -193,7 +252,7 @@ class AuthController extends Controller implements HasMiddleware
     /**
      * Public reset token validation endpoint for the ResetPassword page.
      */
-    public function validateResetToken(Request $request): JsonResponse
+    public function validateResetToken(Request $request, DynamicMailService $mailService): JsonResponse
     {
         $data = $request->validate([
             'email' => 'required|string|email',
@@ -210,7 +269,27 @@ class AuthController extends Controller implements HasMiddleware
             ], 200);
         }
 
-        $expireMinutes = max(5, min(1440, (int) (MailSetting::current()->reset_expire_minutes ?: 60)));
+        $user = User::where('email', $data['email'])->first();
+        if (!$user || !$user->is_active) {
+            return response()->json([
+                'valid' => false,
+                'reason' => 'invalid',
+                'user_name' => null,
+                'expires_in_minutes' => null,
+            ], 200);
+        }
+
+        if (!$user->can_recover_password) {
+            return response()->json([
+                'valid' => false,
+                'reason' => 'recovery_disabled',
+                'user_name' => null,
+                'expires_in_minutes' => null,
+                'support' => $mailService->getSupportContact(),
+            ], 200);
+        }
+
+        $expireMinutes = $mailService->getResetExpireMinutes();
         $createdAt = $record->created_at ? Carbon::parse($record->created_at) : null;
         $expiresAt = $createdAt?->copy()->addMinutes($expireMinutes);
 
@@ -220,16 +299,6 @@ class AuthController extends Controller implements HasMiddleware
                 'reason' => 'expired',
                 'user_name' => null,
                 'expires_in_minutes' => 0,
-            ], 200);
-        }
-
-        $user = User::where('email', $data['email'])->first();
-        if (!$user || !$user->is_active) {
-            return response()->json([
-                'valid' => false,
-                'reason' => 'invalid',
-                'user_name' => null,
-                'expires_in_minutes' => null,
             ], 200);
         }
 
@@ -247,7 +316,7 @@ class AuthController extends Controller implements HasMiddleware
      * Public password reset completion endpoint: updates password, revokes all Sanctum tokens,
      * consumes single-use token, and marks latest PasswordResetLog as used.
      */
-    public function resetPassword(Request $request): JsonResponse
+    public function resetPassword(Request $request, DynamicMailService $mailService): JsonResponse
     {
         $data = $request->validate([
             'email' => 'required|string|email',
@@ -266,7 +335,27 @@ class AuthController extends Controller implements HasMiddleware
             ], 422);
         }
 
-        $expireMinutes = max(5, min(1440, (int) (MailSetting::current()->reset_expire_minutes ?: 60)));
+        $user = User::where('email', $data['email'])->first();
+        if (!$user || !$user->is_active) {
+            return response()->json([
+                'success' => false,
+                'reason' => 'invalid',
+                'message' => 'Account is unavailable for password reset.',
+                'errors' => ['email' => ['Account is unavailable for password reset.']],
+            ], 422);
+        }
+
+        if (!$user->can_recover_password) {
+            return response()->json([
+                'success' => false,
+                'recovery_disabled' => true,
+                'reason' => 'recovery_disabled',
+                'message' => 'Password recovery is disabled for your account. Please contact technical support.',
+                'support' => $mailService->getSupportContact(),
+            ], 403);
+        }
+
+        $expireMinutes = $mailService->getResetExpireMinutes();
         $createdAt = $record->created_at ? Carbon::parse($record->created_at) : null;
         $expiresAt = $createdAt?->copy()->addMinutes($expireMinutes);
 
@@ -278,16 +367,6 @@ class AuthController extends Controller implements HasMiddleware
                 'reason' => 'expired',
                 'message' => 'This password reset link has expired. Please request a new recovery link.',
                 'errors' => ['token' => ['This password reset link has expired.']],
-            ], 422);
-        }
-
-        $user = User::where('email', $data['email'])->first();
-        if (!$user || !$user->is_active) {
-            return response()->json([
-                'success' => false,
-                'reason' => 'invalid',
-                'message' => 'Account is unavailable for password reset.',
-                'errors' => ['email' => ['Account is unavailable for password reset.']],
             ], 422);
         }
 
@@ -306,7 +385,7 @@ class AuthController extends Controller implements HasMiddleware
 
         // Mark latest sent reset log as used
         $latestLog = PasswordResetLog::where('email', $user->email)
-            ->where('status', 'sent')
+            ->where('status', PasswordResetLog::STATUS_SENT)
             ->whereNull('used_at')
             ->latest('id')
             ->first();

@@ -208,7 +208,7 @@
             rounded="xl"
             elevation="0"
             color="#1565C0"
-            class="auth-submit-btn font-weight-bold my-4"
+            class="auth-submit-btn font-weight-bold mt-4 mb-2"
             :style="{ color: '#FFFFFF' }"
             :loading="loading"
             :disabled="loading || rateLimitSeconds > 0"
@@ -217,6 +217,21 @@
             <span class="text-subtitle-2 font-weight-bold text-uppercase" style="letter-spacing: 0.05em;">
               {{ $t('secure_sign_in') }}
             </span>
+          </v-btn>
+
+          <!-- Dedicated Recovery Forgotten Password Button -->
+          <v-btn
+            type="button"
+            block
+            height="44"
+            rounded="xl"
+            variant="tonal"
+            color="#1565C0"
+            class="auth-recovery-cta-btn text-none font-weight-bold mb-4"
+            prepend-icon="mdi-email-lock-outline"
+            @click="openForgotView"
+          >
+            {{ $t('recover_forgotten_password') }}
           </v-btn>
         </v-form>
 
@@ -358,11 +373,12 @@
           </div>
         </div>
 
-        <!-- Divider: Or Self-Service Recovery Email -->
+        <!-- Recovery Mail Section -->
         <div class="d-flex align-center ga-3 my-4">
           <v-divider class="opacity-25"></v-divider>
-          <span class="text-caption text-medium-emphasis font-weight-medium text-no-wrap">
-            {{ $t('or_request_reset_email') }}
+          <span class="text-caption text-medium-emphasis font-weight-semibold text-no-wrap d-inline-flex align-center ga-1">
+            <v-icon size="14" color="#1565C0">mdi-email-lock-outline</v-icon>
+            <span>{{ $t('recovery_mail_option_title') }}</span>
           </span>
           <v-divider class="opacity-25"></v-divider>
         </div>
@@ -391,8 +407,51 @@
           </v-btn>
         </div>
 
-        <!-- Self-Service SMTP Fallback Alert + Form -->
+        <!-- Self-Service Alerts (Recovery Disabled / Daily Limit Reached / SMTP Fallback) + Recovery Mail Form -->
         <div v-else>
+          <!-- 403 Recovery Disabled by Admin -->
+          <v-expand-transition>
+            <v-alert
+              v-if="forgotStatus === 'recovery_disabled'"
+              type="warning"
+              variant="tonal"
+              rounded="xl"
+              density="compact"
+              icon="mdi-shield-lock-outline"
+              class="mb-3"
+              role="alert"
+            >
+              <div class="text-caption font-weight-medium">
+                {{ $t('forgot_recovery_disabled_notice') }}
+              </div>
+              <div class="text-caption font-weight-bold mt-1">
+                {{ supportContactName }} · {{ supportPhone }}
+              </div>
+            </v-alert>
+          </v-expand-transition>
+
+          <!-- 429 Daily Recovery Limit Reached -->
+          <v-expand-transition>
+            <v-alert
+              v-if="forgotStatus === 'daily_limit_reached'"
+              type="warning"
+              variant="tonal"
+              rounded="xl"
+              density="compact"
+              icon="mdi-speedometer"
+              class="mb-3"
+              role="alert"
+            >
+              <div class="text-caption font-weight-medium">
+                {{ $t('forgot_daily_limit_notice', { sent: dailyLimitInfo.sent_today, limit: dailyLimitInfo.daily_limit }) }}
+              </div>
+              <div class="text-caption font-weight-bold mt-1">
+                {{ supportContactName }} · {{ supportPhone }}
+              </div>
+            </v-alert>
+          </v-expand-transition>
+
+          <!-- SMTP Delivery Unavailable Fallback -->
           <v-expand-transition>
             <v-alert
               v-if="forgotStatus === 'smtp_fallback'"
@@ -470,7 +529,7 @@
               :disabled="forgotLoading || forgotRateLimitSeconds > 0"
               prepend-icon="mdi-send-outline"
             >
-              {{ $t('send_recovery_link') }}
+              {{ $t('send_recovery_email_btn') }}
             </v-btn>
           </v-form>
         </div>
@@ -517,8 +576,9 @@ export default {
       // Forgot password & support contact state
       recoveryEmail: "",
       forgotLoading: false,
-      forgotStatus: "idle", // 'idle' | 'sent' | 'smtp_fallback'
+      forgotStatus: "idle", // 'idle' | 'sent' | 'smtp_fallback' | 'recovery_disabled' | 'daily_limit_reached'
       forgotError: null,
+      dailyLimitInfo: { sent_today: 0, daily_limit: 10 },
       forgotRateLimitSeconds: 0,
       forgotRateLimitTimer: null,
       phoneCopied: false,
@@ -580,7 +640,11 @@ export default {
       return `tel:${cleaned}`;
     },
     currentLang() {
-      return this.main.lang?.code || this.$i18n?.locale || "en";
+      const code = String(this.main.lang?.code || this.$i18n?.locale || "en")
+        .trim()
+        .toLowerCase()
+        .slice(0, 2);
+      return ["en", "fr", "es"].includes(code) ? code : "en";
     },
     inlineErrorIcon() {
       if (this.errorType === "disabled") return "mdi-account-lock-outline";
@@ -676,8 +740,15 @@ export default {
     },
     onRecoveryEmailInput() {
       this.v$.recoveryEmail.$touch();
-      if (this.forgotError) {
+      if (this.forgotError && this.forgotRateLimitSeconds <= 0) {
         this.forgotError = null;
+      }
+      if (
+        this.forgotStatus === "recovery_disabled" ||
+        this.forgotStatus === "daily_limit_reached" ||
+        this.forgotStatus === "smtp_fallback"
+      ) {
+        this.forgotStatus = "idle";
       }
     },
     clearLoginError() {
@@ -742,6 +813,7 @@ export default {
       this.recoveryEmail = (this.auth.model.email || "").trim();
       this.forgotStatus = "idle";
       this.forgotError = null;
+      this.dailyLimitInfo = { sent_today: 0, daily_limit: 10 };
       this.v$.recoveryEmail.$reset();
       this.viewMode = "forgot";
     },
@@ -749,6 +821,7 @@ export default {
       this.viewMode = "login";
       this.forgotStatus = "idle";
       this.forgotError = null;
+      this.dailyLimitInfo = { sent_today: 0, daily_limit: 10 };
     },
     async copySupportPhone() {
       const text = this.supportPhone;
@@ -833,7 +906,15 @@ export default {
           this.recoveryEmail.trim(),
           this.currentLang
         );
-        if (res && res.mail_sent === false) {
+        if (res && (res.recovery_disabled || res.mail_error === "recovery_disabled")) {
+          this.forgotStatus = "recovery_disabled";
+        } else if (res && (res.daily_limit_reached || res.mail_error === "daily_limit_reached")) {
+          this.dailyLimitInfo = {
+            sent_today: Number(res.sent_today ?? 0),
+            daily_limit: Number(res.daily_limit ?? 10),
+          };
+          this.forgotStatus = "daily_limit_reached";
+        } else if (res && res.mail_sent === false) {
           this.forgotStatus = "smtp_fallback";
         } else {
           this.forgotStatus = "sent";
@@ -841,12 +922,33 @@ export default {
       } catch (error) {
         const status = error?.response?.status;
         const data = error?.response?.data || {};
-        if (status === 429) {
+        if (
+          (status === 403 && (data.recovery_disabled !== false)) ||
+          data.recovery_disabled === true ||
+          data.mail_error === "recovery_disabled"
+        ) {
+          this.forgotStatus = "recovery_disabled";
+        } else if (
+          status === 429 &&
+          (data.daily_limit_reached === true || data.mail_error === "daily_limit_reached")
+        ) {
+          this.dailyLimitInfo = {
+            sent_today: Number(data.sent_today ?? 0),
+            daily_limit: Number(data.daily_limit ?? 10),
+          };
+          this.forgotStatus = "daily_limit_reached";
+        } else if (status === 429) {
           const retryAfter =
             Number(data.retry_after) ||
             Number(error?.response?.headers?.["retry-after"]) ||
             60;
           this.startForgotRateLimitCountdown(retryAfter);
+        } else if (status === 422) {
+          const firstValidationErr = data.errors
+            ? Object.values(data.errors).flat()[0]
+            : null;
+          this.forgotError =
+            firstValidationErr || data.message || this.$t("invalid_email");
         } else {
           this.forgotStatus = "smtp_fallback";
         }
@@ -1043,7 +1145,8 @@ export default {
 
 .auth-cta-btn,
 .auth-copy-btn,
-.auth-back-btn {
+.auth-back-btn,
+.auth-recovery-cta-btn {
   transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1) !important;
 
   &:active {
@@ -1116,7 +1219,8 @@ export default {
   .auth-submit-btn:active,
   .auth-cta-btn:active,
   .auth-copy-btn:active,
-  .auth-back-btn:active {
+  .auth-back-btn:active,
+  .auth-recovery-cta-btn:active {
     transform: none !important;
   }
 }

@@ -87,6 +87,19 @@ class User extends Authenticatable
         'allowed_ai_models',
         'default_ai_model',
         'is_active',
+        'can_recover_password',
+        'daily_recovery_limit',
+    ];
+
+    /**
+     * Default attribute values aligned with schema defaults.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'is_active' => true,
+        'can_recover_password' => true,
+        'daily_recovery_limit' => 10,
     ];
 
     /**
@@ -113,6 +126,8 @@ class User extends Authenticatable
             'can_select_ai_model' => 'boolean',
             'allowed_ai_models' => 'array',
             'is_active' => 'boolean',
+            'can_recover_password' => 'boolean',
+            'daily_recovery_limit' => 'integer',
         ];
     }
 
@@ -137,6 +152,22 @@ class User extends Authenticatable
     public function isSuperAdmin(): bool
     {
         return $this->role && $this->role->is_super_admin;
+    }
+
+    /**
+     * Resolve the user's effective daily password recovery email limit (default 10).
+     */
+    public function effectiveDailyRecoveryLimit(): int
+    {
+        return (int) ($this->daily_recovery_limit ?? 10);
+    }
+
+    /**
+     * Accessor for effective daily password recovery limit.
+     */
+    public function getEffectiveDailyRecoveryLimitAttribute(): int
+    {
+        return $this->effectiveDailyRecoveryLimit();
     }
 
     public static function defaultConfiguredAiModel(): string

@@ -2,90 +2,90 @@
   <div class="mrp-root">
     <!-- ==================== LOADING SKELETON (ZERO CLS) ==================== -->
     <div v-if="loading && !hasLoadedOnce" class="pa-1">
+      <!-- KPI Strip Skeleton -->
+      <div class="mrp-kpi-row mb-4">
+        <div v-for="k in 7" :key="'mrp-kpi-sk-' + k" class="mrp-kpi-tile">
+          <v-skeleton-loader type="avatar" width="38" height="38" class="app-skel-cell flex-shrink-0" />
+          <div class="flex-grow-1">
+            <v-skeleton-loader type="text" width="76" class="app-skel-cell mb-1" />
+            <v-skeleton-loader type="heading" width="40" class="app-skel-cell" />
+          </div>
+        </div>
+      </div>
+
       <v-row>
-        <v-col cols="12" lg="6">
+        <v-col cols="12" lg="7">
           <div class="mrp-panel-card rounded-xl border pa-5">
             <div class="d-flex align-center justify-space-between mb-4">
               <div class="d-flex align-center ga-3">
                 <v-skeleton-loader type="avatar" width="42" height="42" class="app-skel-cell" />
                 <div>
-                  <v-skeleton-loader type="heading" width="210" class="app-skel-cell mb-1" />
-                  <v-skeleton-loader type="text" width="270" class="app-skel-cell" />
+                  <v-skeleton-loader type="heading" width="220" class="app-skel-cell mb-1" />
+                  <v-skeleton-loader type="text" width="290" class="app-skel-cell" />
                 </div>
               </div>
               <v-skeleton-loader type="chip" width="96" class="app-skel-cell" />
             </div>
-            <v-row dense>
-              <v-col cols="12" sm="6" v-for="i in 8" :key="'mrp-skel-f-' + i" class="mb-2">
-                <v-skeleton-loader type="text" width="40%" class="app-skel-cell mb-1" />
-                <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input" />
+            <v-row dense class="mb-3">
+              <v-col cols="12" sm="6" v-for="i in 4" :key="'mrp-skel-env-' + i">
+                <v-skeleton-loader type="heading" height="54" class="rounded-lg app-skel-input" />
               </v-col>
             </v-row>
-            <v-skeleton-loader type="image" height="72" class="rounded-lg app-skel-transparent my-3" />
-            <div class="d-flex ga-2 mt-3">
-              <v-skeleton-loader type="button" width="160" height="36" class="app-skel-cell" />
-              <v-skeleton-loader type="button" width="175" height="36" class="app-skel-cell" />
+            <div class="d-flex ga-2 mb-4">
+              <v-skeleton-loader type="button" width="180" height="36" class="app-skel-cell" />
+              <v-skeleton-loader type="button" width="200" height="36" class="app-skel-cell" />
             </div>
+            <v-skeleton-loader type="heading" height="72" class="rounded-xl app-skel-input" />
           </div>
         </v-col>
 
-        <v-col cols="12" lg="6">
+        <v-col cols="12" lg="5">
           <div class="mrp-panel-card rounded-xl border pa-5">
             <div class="d-flex align-center justify-space-between mb-4">
               <div class="d-flex align-center ga-3">
                 <v-skeleton-loader type="avatar" width="42" height="42" class="app-skel-cell" />
                 <div>
-                  <v-skeleton-loader type="heading" width="200" class="app-skel-cell mb-1" />
-                  <v-skeleton-loader type="text" width="250" class="app-skel-cell" />
+                  <v-skeleton-loader type="heading" width="190" class="app-skel-cell mb-1" />
+                  <v-skeleton-loader type="text" width="240" class="app-skel-cell" />
                 </div>
               </div>
-              <v-skeleton-loader type="chip" width="84" class="app-skel-cell" />
+              <v-skeleton-loader type="chip" width="80" class="app-skel-cell" />
             </div>
-            <v-skeleton-loader type="heading" height="38" class="rounded-pill app-skel-input mb-3" />
-            <div v-for="u in 5" :key="'mrp-skel-u-' + u" class="d-flex align-center justify-space-between py-2 border-b">
-              <div class="d-flex align-center ga-2">
-                <v-skeleton-loader type="avatar" width="34" height="34" class="app-skel-cell" />
-                <div>
-                  <v-skeleton-loader type="text" width="130" class="app-skel-cell mb-1" />
-                  <v-skeleton-loader type="text" width="170" class="app-skel-cell" />
-                </div>
-              </div>
-              <v-skeleton-loader type="button" width="110" height="30" class="app-skel-cell" />
-            </div>
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input mb-3" />
+            <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input mb-3" />
+            <v-skeleton-loader type="text" width="60%" class="app-skel-cell mb-4" />
+            <v-skeleton-loader type="button" width="180" height="38" class="app-skel-cell" />
           </div>
         </v-col>
       </v-row>
 
+      <!-- Table Skeleton -->
       <div class="mrp-panel-card rounded-xl border pa-5 mt-4">
         <div class="d-flex align-center justify-space-between mb-3">
-          <v-skeleton-loader type="heading" width="210" class="app-skel-cell" />
+          <v-skeleton-loader type="heading" width="240" class="app-skel-cell" />
           <v-skeleton-loader type="chip" width="90" class="app-skel-cell" />
         </div>
         <div class="rounded-xl border overflow-hidden mrp-table">
           <table class="w-100" style="border-collapse: collapse;">
             <tbody>
-              <tr v-for="r in 4" :key="'mrp-init-log-skel-' + r" class="app-skeleton-table-row">
+              <tr v-for="r in 5" :key="'mrp-init-usr-skel-' + r" class="app-skeleton-table-row">
                 <td
-                  v-for="(col, cIdx) in logHeaders"
-                  :key="'mrp-init-log-c-' + col.key + '-' + r"
-                  :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
+                  v-for="(col, cIdx) in userTableHeaders"
+                  :key="'mrp-init-usr-c-' + col.key + '-' + r"
+                  :class="col.align === 'end' ? 'text-right' : (col.align === 'start' ? 'text-left' : 'text-center')"
                 >
-                  <div v-if="col.key === 'email'" class="d-flex flex-column ga-1 py-1">
-                    <v-skeleton-loader type="text" :width="getLogNameSkeletonWidth(r)" class="app-skel-cell" />
-                    <v-skeleton-loader type="text" :width="getLogEmailSkeletonWidth(r)" class="app-skel-cell" />
-                  </div>
                   <v-skeleton-loader
-                    v-else-if="isLogChipCol(col.key)"
+                    v-if="isUserChipCol(col.key)"
                     type="chip"
-                    :width="getLogChipWidth(col.key)"
+                    :width="getUserChipWidth(col.key)"
                     height="22"
-                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                    :class="['app-skel-cell', col.align === 'start' ? '' : 'mx-auto']"
                   />
                   <v-skeleton-loader
                     v-else
                     type="text"
                     :width="getTextSkeletonWidth(r, cIdx)"
-                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                    :class="['app-skel-cell', col.align === 'start' ? '' : 'mx-auto']"
                   />
                 </td>
               </tr>
@@ -97,486 +97,260 @@
 
     <!-- ==================== LOADED CONTENT ==================== -->
     <template v-else>
+      <!-- ==================== KPI OVERVIEW STRIP ==================== -->
+      <div class="mrp-kpi-row mb-4">
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(173, 20, 87, 0.12); color: #AD1457;">
+            <v-icon size="20">mdi-account-group-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_kpi_total_users') }}</span>
+            <span class="mrp-kpi-val">{{ enrichedUsers.length }}</span>
+          </div>
+        </div>
+
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(5, 150, 105, 0.12); color: #059669;">
+            <v-icon size="20">mdi-shield-check-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_kpi_enabled') }}</span>
+            <span class="mrp-kpi-val">{{ enabledRecoveryCount }}</span>
+          </div>
+        </div>
+
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(220, 38, 38, 0.12); color: #DC2626;">
+            <v-icon size="20">mdi-shield-off-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_kpi_blocked') }}</span>
+            <span class="mrp-kpi-val">{{ blockedRecoveryCount }}</span>
+          </div>
+        </div>
+
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(21, 101, 192, 0.12); color: #1565C0;">
+            <v-icon size="20">mdi-email-multiple-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_kpi_total_dispatches') }}</span>
+            <span class="mrp-kpi-val">{{ normalizedLogs.length }}</span>
+          </div>
+        </div>
+
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(21, 101, 192, 0.12); color: #1565C0;">
+            <v-icon size="20">mdi-email-check-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_status_sent') }}</span>
+            <span class="mrp-kpi-val">{{ logCounts.sent }}</span>
+          </div>
+        </div>
+
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(5, 150, 105, 0.12); color: #059669;">
+            <v-icon size="20">mdi-check-decagram-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_status_used') }}</span>
+            <span class="mrp-kpi-val">{{ logCounts.used }}</span>
+          </div>
+        </div>
+
+        <div class="mrp-kpi-tile">
+          <div class="mrp-kpi-icon-pill" style="background: rgba(217, 119, 6, 0.12); color: #D97706;">
+            <v-icon size="20">mdi-email-alert-outline</v-icon>
+          </div>
+          <div class="mrp-kpi-info">
+            <span class="mrp-kpi-label">{{ $t('recovery_kpi_failed_blocked') }}</span>
+            <span class="mrp-kpi-val">{{ logCounts.failed + logCounts.blocked }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== TOP CARDS: .ENV SMTP STATUS + POLICY ==================== -->
       <v-row>
-        <!-- ==================== LEFT: MAIL SERVER & HTTPS TRANSPORTS CARD ==================== -->
-        <v-col cols="12" lg="6">
-          <div ref="mailConfigCard" class="h-100">
+        <!-- LEFT CARD: SINGLE SMTP (.env) READ-ONLY STATUS, DIAGNOSTICS & TEST EMAIL -->
+        <v-col cols="12" lg="7">
           <v-card class="mrp-panel-card rounded-xl border h-100 d-flex flex-column" elevation="0">
             <div class="mrp-accent-strip mrp-accent-mail"></div>
             <v-card-text class="pa-5 flex-grow-1 d-flex flex-column">
-              <!-- Card Header -->
+              <!-- Card Header & Status Badges -->
               <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-4">
                 <div class="d-flex align-center ga-3">
                   <div class="mrp-icon-badge" style="background: rgba(21, 101, 192, 0.12); color: #1565C0;">
                     <v-icon size="22">mdi-email-lock-outline</v-icon>
                   </div>
                   <div>
-                    <div class="text-subtitle-1 font-weight-bold text-high-emphasis">{{ $t('mail_config_title') }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ $t('mail_config_desc') }}</div>
+                    <div class="text-subtitle-1 font-weight-bold text-high-emphasis">
+                      {{ $t('smtp_env_status_title') }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis">
+                      {{ $t('smtp_env_status_desc') }}
+                    </div>
                   </div>
                 </div>
+
                 <div class="d-flex align-center flex-wrap ga-2">
                   <v-chip
                     size="x-small"
-                    :color="mailForm.is_active ? 'success' : 'grey'"
-                    variant="tonal"
-                    class="font-weight-bold"
-                    :prepend-icon="mailForm.is_active ? 'mdi-check-circle-outline' : 'mdi-pause-circle-outline'"
-                  >
-                    {{ mailForm.is_active ? $t('active') : $t('inactive') }}
-                  </v-chip>
-                  <v-tooltip
-                    v-if="mailStatusChipTooltip"
-                    :text="mailStatusChipTooltip"
-                    location="top"
-                    max-width="320"
-                  >
-                    <template #activator="{ props: tipProps }">
-                      <v-chip
-                        v-bind="tipProps"
-                        size="x-small"
-                        :color="isMailConfiguredReady ? 'success' : 'warning'"
-                        variant="tonal"
-                        class="font-weight-bold"
-                        :prepend-icon="isMailConfiguredReady ? 'mdi-check-decagram-outline' : 'mdi-alert-circle-outline'"
-                      >
-                        {{ isMailConfiguredReady ? $t('mail_configured_ready') : $t('mail_setup_incomplete') }}
-                      </v-chip>
-                    </template>
-                  </v-tooltip>
-                  <v-chip
-                    v-else
-                    size="x-small"
-                    :color="isMailConfiguredReady ? 'success' : 'warning'"
-                    variant="tonal"
-                    class="font-weight-bold"
-                    :prepend-icon="isMailConfiguredReady ? 'mdi-check-decagram-outline' : 'mdi-alert-circle-outline'"
-                  >
-                    {{ isMailConfiguredReady ? $t('mail_configured_ready') : $t('mail_setup_incomplete') }}
-                  </v-chip>
-                  <v-chip
-                    v-if="mailForm.mailer === 'smtp' && mailSetting.has_password"
-                    size="x-small"
                     color="#1565C0"
+                    variant="flat"
+                    class="font-weight-bold text-white"
+                    prepend-icon="mdi-server-network"
+                  >
+                    {{ $t('mail_transport_mode') }}: SMTP
+                  </v-chip>
+
+                  <v-chip
+                    size="x-small"
+                    color="#AD1457"
+                    variant="tonal"
+                    class="font-weight-bold"
+                    prepend-icon="mdi-file-cog-outline"
+                  >
+                    {{ $t('laravel_mail_facade_env') }}
+                  </v-chip>
+
+                  <v-chip
+                    size="x-small"
+                    :color="isSmtpConfigured ? 'success' : 'warning'"
+                    variant="tonal"
+                    class="font-weight-bold"
+                    :prepend-icon="isSmtpConfigured ? 'mdi-check-decagram-outline' : 'mdi-alert-circle-outline'"
+                  >
+                    {{ isSmtpConfigured ? $t('mail_configured_ready') : $t('mail_missing_badge') }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="mailSetting.has_password"
+                    size="x-small"
+                    color="success"
                     variant="tonal"
                     class="font-weight-bold"
                     prepend-icon="mdi-lock-check-outline"
                   >
-                    {{ $t('mail_password_stored_badge') }}
-                  </v-chip>
-                  <v-chip
-                    v-if="mailForm.mailer !== 'smtp' && mailSetting.has_api_key"
-                    size="x-small"
-                    color="#1565C0"
-                    variant="tonal"
-                    class="font-weight-bold"
-                    prepend-icon="mdi-shield-key-outline"
-                  >
-                    {{ $t('mail_api_key_stored_badge') }}
+                    {{ $t('smtp_env_password_configured') }}
                   </v-chip>
                 </div>
               </div>
 
-              <!-- Mail Transport & Configuration Form -->
-              <v-form @submit.prevent="saveMailSettings">
-                <!-- Delivery Method / Transport Selector -->
-                <div class="mb-3">
-                  <div class="d-flex align-center ga-1 mb-2">
-                    <v-icon size="15" color="#AD1457">mdi-transit-connection-variant</v-icon>
-                    <span class="text-caption font-weight-bold text-medium-emphasis">{{ $t('mail_transport_mode') }}</span>
+              <!-- Read-Only .env SMTP Telemetry Grid (Never Exposes Secrets) -->
+              <div class="mrp-env-grid mb-4">
+                <div class="mrp-env-cell">
+                  <div class="mrp-env-label">
+                    <v-icon size="13" color="#1565C0">mdi-server-network</v-icon>
+                    <span>{{ $t('mail_host_port') }}</span>
                   </div>
-                  <div class="mrp-transport-grid" role="radiogroup" :aria-label="$t('mail_transport_mode')">
-                    <button
-                      v-for="opt in transportOptions"
-                      :key="opt.value"
-                      type="button"
-                      role="radio"
-                      :aria-checked="mailForm.mailer === opt.value"
-                      class="mrp-transport-pill"
-                      :class="{
-                        'is-active': mailForm.mailer === opt.value,
-                        'is-https': opt.isHttps,
-                      }"
-                      @click="selectTransport(opt.value)"
-                    >
-                      <div class="mrp-transport-pill-icon">
-                        <v-icon size="16">{{ opt.icon }}</v-icon>
-                      </div>
-                      <span class="mrp-transport-pill-label">{{ opt.label }}</span>
-                      <v-icon
-                        v-if="mailForm.mailer === opt.value"
-                        size="16"
-                        :color="opt.isHttps ? '#1565C0' : '#AD1457'"
-                        class="flex-shrink-0"
-                      >
-                        mdi-check-circle
-                      </v-icon>
-                    </button>
+                  <div class="mrp-env-value text-truncate">
+                    {{ smtpHostPortLabel }}
                   </div>
                 </div>
 
-                <!-- ==================== SMTP TRANSPORT FIELDS ==================== -->
-                <template v-if="mailForm.mailer === 'smtp' || mailForm.mailer === 'log'">
-                  <v-row dense>
-                    <v-col cols="12" sm="5">
-                      <v-text-field
-                        v-model="mailForm.host"
-                        :label="$t('mail_host')"
-                        placeholder="smtp.gmail.com"
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-server-network"
-                        hide-details="auto"
-                        class="mb-2"
-                      ></v-text-field>
-                    </v-col>
-                    <v-col cols="5" sm="3">
-                      <v-text-field
-                        v-model.number="mailForm.port"
-                        :label="$t('mail_port')"
-                        placeholder="587"
-                        type="number"
-                        min="1"
-                        max="65535"
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-ethernet"
-                        hide-details="auto"
-                        class="mb-2"
-                      ></v-text-field>
-                    </v-col>
-                    <v-col cols="7" sm="4">
-                      <v-select
-                        v-model="mailForm.encryption"
-                        :items="encryptionOptions"
-                        item-title="title"
-                        item-value="value"
-                        :label="$t('mail_encryption')"
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-shield-key-outline"
-                        hide-details="auto"
-                        class="mb-2"
-                      >
-                        <template #selection="{ item }">
-                          <span class="text-body-2 font-weight-medium text-no-wrap">{{ item.raw?.short || item.title }}</span>
-                        </template>
-                      </v-select>
-                    </v-col>
-
-                    <v-col cols="12" sm="6">
-                      <v-text-field
-                        v-model="mailForm.username"
-                        :label="$t('mail_username')"
-                        placeholder="bachirvillamar@gmail.com"
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-account-key-outline"
-                        autocomplete="off"
-                        hide-details="auto"
-                        class="mb-2"
-                      ></v-text-field>
-                    </v-col>
-                    <v-col cols="12" sm="6">
-                      <v-text-field
-                        v-model="mailForm.password"
-                        :label="$t('mail_password')"
-                        :type="showPassword ? 'text' : 'password'"
-                        :placeholder="mailSetting.has_password ? '••••••••••••••••' : ''"
-                        :hint="mailSetting.has_password ? $t('mail_password_stored_hint') : ''"
-                        persistent-hint
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-key-variant"
-                        :append-inner-icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-                        autocomplete="new-password"
-                        hide-details="auto"
-                        class="mb-2"
-                        @click:append-inner="showPassword = !showPassword"
-                      ></v-text-field>
-                    </v-col>
-                  </v-row>
-                </template>
-
-                <!-- ==================== GMAIL HTTPS BRIDGE (GOOGLE APPS SCRIPT — PORT 443) ==================== -->
-                <template v-else-if="mailForm.mailer === 'google_script'">
-                  <div class="mrp-bridge-card rounded-xl pa-3 mb-3">
-                    <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-2">
-                      <div class="d-flex align-center ga-2">
-                        <div class="mrp-bridge-icon">
-                          <v-icon size="18" color="#1565C0">mdi-google</v-icon>
-                        </div>
-                        <span class="text-caption font-weight-bold text-high-emphasis">
-                          {{ $t('gmail_https_bridge_title') }}
-                        </span>
-                      </div>
-                      <v-btn
-                        type="button"
-                        size="x-small"
-                        color="#1565C0"
-                        variant="flat"
-                        rounded
-                        class="text-none font-weight-bold text-white mrp-pressable"
-                        prepend-icon="mdi-script-text-outline"
-                        @click="openAppsScriptDialog"
-                      >
-                        {{ $t('gmail_https_bridge_setup_btn') }}
-                      </v-btn>
-                    </div>
-                    <div class="text-caption text-medium-emphasis" style="line-height: 1.48;">
-                      {{ $t('gmail_https_bridge_desc') }}
-                    </div>
+                <div class="mrp-env-cell">
+                  <div class="mrp-env-label">
+                    <v-icon size="13" color="#1565C0">mdi-shield-key-outline</v-icon>
+                    <span>{{ $t('mail_encryption') }}</span>
                   </div>
+                  <div class="mrp-env-value text-uppercase">
+                    {{ smtpSchemeLabel }}
+                  </div>
+                </div>
 
-                  <v-row dense>
-                    <v-col cols="12">
-                      <v-text-field
-                        v-model="mailForm.webhook_url"
-                        :label="$t('mail_webhook_url')"
-                        :placeholder="$t('mail_webhook_url_placeholder')"
-                        type="url"
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-webhook"
-                        :error-messages="webhookUrlError"
-                        autocomplete="off"
-                        hide-details="auto"
-                        class="mb-2"
-                      ></v-text-field>
-                    </v-col>
-                    <v-col cols="12">
-                      <v-text-field
-                        v-model="mailForm.api_key"
-                        :label="$t('mail_script_secret')"
-                        :type="showApiKey ? 'text' : 'password'"
-                        :placeholder="mailSetting.has_api_key ? '••••••••••••••••' : ''"
-                        :hint="mailSetting.has_api_key ? $t('mail_api_key_stored_hint') : ''"
-                        persistent-hint
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-shield-key-outline"
-                        autocomplete="new-password"
-                        hide-details="auto"
-                        class="mb-2"
-                      >
-                        <template #append-inner>
-                          <div class="d-flex align-center ga-1">
-                            <v-tooltip :text="$t('mail_generate_secret')" location="top">
-                              <template #activator="{ props: tipProps }">
-                                <v-btn
-                                  v-bind="tipProps"
-                                  type="button"
-                                  icon
-                                  size="24"
-                                  variant="tonal"
-                                  color="#1565C0"
-                                  :aria-label="$t('mail_generate_secret')"
-                                  @click.stop="generateScriptSecret"
-                                >
-                                  <v-icon size="15">mdi-key-plus</v-icon>
-                                </v-btn>
-                              </template>
-                            </v-tooltip>
-                            <v-btn
-                              type="button"
-                              icon
-                              size="24"
-                              variant="text"
-                              color="#AD1457"
-                              @click.stop="showApiKey = !showApiKey"
-                            >
-                              <v-icon size="16">{{ showApiKey ? 'mdi-eye-off-outline' : 'mdi-eye-outline' }}</v-icon>
-                            </v-btn>
-                          </div>
-                        </template>
-                      </v-text-field>
-                    </v-col>
-                  </v-row>
-                </template>
+                <div class="mrp-env-cell">
+                  <div class="mrp-env-label">
+                    <v-icon size="13" color="#1565C0">mdi-account-key-outline</v-icon>
+                    <span>{{ $t('mail_username') }}</span>
+                  </div>
+                  <div class="mrp-env-value text-truncate">
+                    {{ mailSetting.username || $t('mail_missing_badge') }}
+                  </div>
+                </div>
 
-                <!-- ==================== BREVO / RESEND HTTPS API (PORT 443) ==================== -->
-                <template v-else-if="mailForm.mailer === 'brevo' || mailForm.mailer === 'resend'">
-                  <v-row dense>
-                    <v-col cols="12">
-                      <v-text-field
-                        v-model="mailForm.api_key"
-                        :label="$t('mail_api_key')"
-                        :type="showApiKey ? 'text' : 'password'"
-                        :placeholder="mailSetting.has_api_key ? '••••••••••••••••' : ''"
-                        :hint="mailSetting.has_api_key ? $t('mail_api_key_stored_hint') : ''"
-                        persistent-hint
-                        variant="outlined"
-                        density="compact"
-                        rounded
-                        color="#AD1457"
-                        prepend-inner-icon="mdi-key-chain-variant"
-                        :append-inner-icon="showApiKey ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-                        autocomplete="new-password"
-                        hide-details="auto"
-                        class="mb-2"
-                        @click:append-inner="showApiKey = !showApiKey"
-                      ></v-text-field>
-                    </v-col>
-                  </v-row>
-                </template>
+                <div class="mrp-env-cell">
+                  <div class="mrp-env-label">
+                    <v-icon size="13" color="#AD1457">mdi-email-fast-outline</v-icon>
+                    <span>{{ $t('mail_from_address') }}</span>
+                  </div>
+                  <div class="mrp-env-value text-truncate">
+                    {{ smtpFromLabel }}
+                  </div>
+                </div>
+              </div>
 
-                <!-- ==================== COMMON SENDER, APP BASE URL & EXPIRY FIELDS ==================== -->
-                <v-row dense>
-                  <v-col cols="12" sm="6">
-                    <v-text-field
-                      v-model="mailForm.from_address"
-                      :label="$t('mail_from_address')"
-                      placeholder="bachirvillamar@gmail.com"
-                      type="email"
-                      variant="outlined"
-                      density="compact"
-                      rounded
-                      color="#AD1457"
-                      prepend-inner-icon="mdi-email-send-outline"
-                      hide-details="auto"
-                      class="mb-2"
-                    ></v-text-field>
-                  </v-col>
-                  <v-col cols="12" sm="6">
-                    <v-text-field
-                      v-model="mailForm.from_name"
-                      :label="$t('mail_from_name')"
-                      placeholder="Jupiter ERP — Villamar"
-                      variant="outlined"
-                      density="compact"
-                      rounded
-                      color="#AD1457"
-                      prepend-inner-icon="mdi-badge-account-horizontal-outline"
-                      hide-details="auto"
-                      class="mb-2"
-                    ></v-text-field>
-                  </v-col>
+              <!-- Missing .env Requirements Notice -->
+              <v-alert
+                v-if="!isSmtpConfigured"
+                type="warning"
+                variant="tonal"
+                rounded="lg"
+                density="compact"
+                icon="mdi-alert-circle-outline"
+                class="mb-4"
+              >
+                <div class="text-caption font-weight-medium">
+                  {{ $t('mail_setup_incomplete') }}
+                  <span v-if="missingRequirementsText" class="font-weight-bold ml-1">
+                    ({{ missingRequirementsText }})
+                  </span>
+                </div>
+              </v-alert>
 
-                  <v-col cols="12">
-                    <v-text-field
-                      v-model="mailForm.app_base_url"
-                      :label="$t('mail_app_base_url')"
-                      :placeholder="defaultAppOrigin"
-                      :hint="$t('mail_app_base_url_hint')"
-                      persistent-hint
-                      type="url"
-                      variant="outlined"
-                      density="compact"
-                      rounded
-                      color="#AD1457"
-                      prepend-inner-icon="mdi-web"
-                      hide-details="auto"
-                      class="mb-2"
-                    ></v-text-field>
-                  </v-col>
-
-                  <v-col cols="12" sm="6">
-                    <v-text-field
-                      v-model.number="mailForm.reset_expire_minutes"
-                      :label="$t('mail_reset_expire_minutes')"
-                      type="number"
-                      min="5"
-                      max="1440"
-                      :suffix="$t('ai_unit_minutes_short')"
-                      variant="outlined"
-                      density="compact"
-                      rounded
-                      color="#AD1457"
-                      prepend-inner-icon="mdi-timer-sand"
-                      hide-details="auto"
-                      class="mb-2"
-                    ></v-text-field>
-                  </v-col>
-                  <v-col cols="12" sm="6" class="d-flex align-center">
-                    <v-switch
-                      v-model="mailForm.is_active"
-                      :label="$t('mail_active_toggle')"
-                      color="#AD1457"
-                      density="compact"
-                      inset
-                      hide-details
-                      class="ml-1"
-                    ></v-switch>
-                  </v-col>
-                </v-row>
-
-                <!-- Gmail SMTP App Password Guidance Alert (SMTP mode only) -->
-                <v-alert
-                  v-if="mailForm.mailer === 'smtp' || mailForm.mailer === 'log'"
-                  variant="tonal"
+              <!-- Action Row: Preview Template + Test SMTP Network (465/587) + Refresh -->
+              <div class="d-flex align-center flex-wrap ga-2 mb-4">
+                <v-btn
+                  type="button"
                   color="#1565C0"
+                  variant="tonal"
                   rounded="lg"
-                  density="compact"
-                  icon="mdi-google"
-                  class="mt-2 mb-3 mrp-gmail-alert"
+                  size="small"
+                  class="text-none font-weight-bold mrp-pressable"
+                  prepend-icon="mdi-email-search-outline"
+                  @click="openPreviewDialog"
                 >
-                  <div class="text-caption font-weight-bold mb-1">{{ $t('gmail_smtp_hint_title') }}</div>
-                  <div class="text-caption" style="line-height: 1.45;">{{ $t('gmail_smtp_hint_body') }}</div>
-                </v-alert>
+                  {{ $t('preview_email_template') }}
+                </v-btn>
 
-                <!-- Save, Preview & Network Diagnostics Buttons -->
-                <div class="d-flex align-center flex-wrap ga-2 mt-2 mb-4">
-                  <v-btn
-                    type="submit"
-                    color="#AD1457"
-                    variant="flat"
-                    rounded
-                    class="text-none font-weight-bold mrp-primary-btn mrp-pressable"
-                    prepend-icon="mdi-content-save-check-outline"
-                    :loading="savingMail"
-                    :disabled="!mailFormValid"
-                  >
-                    {{ $t('save_mail_settings') }}
-                  </v-btn>
+                <v-btn
+                  type="button"
+                  color="#1565C0"
+                  variant="outlined"
+                  rounded="lg"
+                  size="small"
+                  class="text-none font-weight-bold mrp-pressable"
+                  prepend-icon="mdi-lan-check"
+                  :loading="diagnosingNetwork"
+                  @click="runNetworkDiagnostics"
+                >
+                  {{ $t('test_smtp_network_btn') }}
+                </v-btn>
 
-                  <v-btn
-                    type="button"
-                    color="#1565C0"
-                    variant="tonal"
-                    rounded
-                    class="text-none font-weight-bold mrp-pressable"
-                    prepend-icon="mdi-email-search-outline"
-                    @click="openPreviewDialog"
-                  >
-                    {{ $t('preview_email_template') }}
-                  </v-btn>
+                <v-btn
+                  type="button"
+                  color="#AD1457"
+                  variant="text"
+                  rounded="lg"
+                  size="small"
+                  class="text-none font-weight-bold ml-auto"
+                  prepend-icon="mdi-refresh"
+                  :loading="loading"
+                  @click="fetchMailSettings(true)"
+                >
+                  {{ $t('refresh') }}
+                </v-btn>
+              </div>
 
-                  <v-btn
-                    type="button"
-                    color="#1565C0"
-                    variant="outlined"
-                    rounded
-                    class="text-none font-weight-bold mrp-pressable"
-                    prepend-icon="mdi-lan-check"
-                    :loading="diagnosingNetwork"
-                    @click="runNetworkDiagnostics"
-                  >
-                    {{ $t('mail_diagnose_btn') }}
-                  </v-btn>
-                </div>
-              </v-form>
-
-              <!-- ==================== LIVE NETWORK & PORT DIAGNOSTICS RESULTS ==================== -->
+              <!-- SMTP-Only Network Diagnostics Results (465/587) -->
               <v-expand-transition>
                 <div v-if="diagnosingNetwork || diagnoseResult" class="mrp-diag-box rounded-xl pa-3 mb-4">
                   <div class="d-flex align-center justify-space-between ga-2 mb-2">
                     <div class="d-flex align-center ga-2">
                       <v-icon size="16" color="#1565C0">mdi-lan-connect</v-icon>
-                      <span class="text-caption font-weight-bold text-high-emphasis">{{ $t('mail_diagnose_title') }}</span>
+                      <span class="text-caption font-weight-bold text-high-emphasis">
+                        {{ $t('smtp_network_diag_title') }}
+                      </span>
                     </div>
                     <v-btn
                       v-if="!diagnosingNetwork"
@@ -591,13 +365,13 @@
 
                   <div v-if="diagnosingNetwork" class="py-2">
                     <v-progress-linear indeterminate color="#1565C0" height="3" rounded class="mb-2" />
-                    <div class="text-caption text-medium-emphasis">{{ $t('mail_diagnose_running') }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('smtp_network_diag_running') }}</div>
                   </div>
 
                   <template v-else-if="diagnoseResult">
                     <div class="d-flex flex-wrap ga-2 mb-2">
                       <v-tooltip
-                        v-for="chk in diagnoseResult.checks || []"
+                        v-for="chk in smtpDiagnosticChecks"
                         :key="chk.key || chk.label"
                         :text="chk.detail || chk.label"
                         location="top"
@@ -623,13 +397,12 @@
                       </v-tooltip>
                     </div>
 
-                    <div v-if="diagnoseResult.summary" class="text-caption text-medium-emphasis mb-2" style="line-height: 1.45;">
+                    <div v-if="diagnoseResult.summary" class="text-caption text-medium-emphasis" style="line-height: 1.45;">
                       {{ diagnoseResult.summary }}
                     </div>
 
-                    <!-- Prominent Firewall-Blocked Callout when SMTP is blocked (only suggest switching if not already on google_script) -->
                     <v-alert
-                      v-if="!diagnoseResult.smtp_reachable && diagnoseResult.https_reachable && mailForm.mailer !== 'google_script'"
+                      v-if="diagnoseResult.smtp_reachable === false"
                       color="warning"
                       variant="tonal"
                       rounded="lg"
@@ -637,32 +410,15 @@
                       icon="mdi-shield-alert-outline"
                       class="mt-2"
                     >
-                      <div class="text-caption font-weight-bold mb-1">
-                        {{ $t('mail_smtp_blocked_banner_title') }}
+                      <div class="text-caption" style="line-height: 1.45;">
+                        {{ $t('smtp_env_blocked_hint') }}
                       </div>
-                      <div class="text-caption mb-2" style="line-height: 1.45;">
-                        {{ $t('mail_smtp_blocked_banner_body') }}
-                      </div>
-                      <v-btn
-                        type="button"
-                        size="small"
-                        color="#1565C0"
-                        variant="flat"
-                        rounded
-                        class="text-none font-weight-bold text-white mrp-pressable"
-                        prepend-icon="mdi-google"
-                        @click="switchToGmailHttpsBridge"
-                      >
-                        {{ $t('switch_to_gmail_https_bridge') }}
-                      </v-btn>
                     </v-alert>
                   </template>
                 </div>
               </v-expand-transition>
 
-              <v-divider class="mb-4"></v-divider>
-
-              <!-- Inline Test Email & Diagnostics Strip -->
+              <!-- Send Test Email Strip -->
               <div class="mrp-test-box rounded-xl pa-3 mt-auto">
                 <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
                   <div class="d-flex align-center ga-2">
@@ -686,45 +442,80 @@
                   </div>
                 </div>
 
-                <v-expand-transition>
-                  <div
-                    v-if="hasUnsavedMailChanges"
-                    class="mrp-unsaved-note d-flex align-center ga-2 text-caption px-3 py-1 rounded-lg mb-2"
+                <!-- Quick-Fill Recipients -->
+                <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                  <span class="text-caption text-medium-emphasis">{{ $t('quick_fill_label') }}:</span>
+                  <v-chip
+                    size="x-small"
+                    color="#1565C0"
+                    :variant="testRecipient === 'bachirakf@gmail.com' ? 'flat' : 'tonal'"
+                    class="cursor-pointer font-weight-medium"
+                    prepend-icon="mdi-flash-outline"
+                    @click="testRecipient = 'bachirakf@gmail.com'"
                   >
-                    <v-icon size="15" color="warning" class="flex-shrink-0">mdi-content-save-alert-outline</v-icon>
-                    <span class="font-weight-medium" style="line-height: 1.35;">{{ $t('mail_unsaved_changes_hint') }}</span>
-                  </div>
-                </v-expand-transition>
+                    bachirakf@gmail.com
+                  </v-chip>
+                  <v-chip
+                    v-if="auth.user?.email && auth.user.email !== 'bachirakf@gmail.com'"
+                    size="x-small"
+                    color="#AD1457"
+                    :variant="testRecipient === auth.user.email ? 'flat' : 'tonal'"
+                    class="cursor-pointer font-weight-medium"
+                    prepend-icon="mdi-account-outline"
+                    @click="testRecipient = auth.user.email"
+                  >
+                    {{ auth.user.email }}
+                  </v-chip>
+                </div>
 
-                <div class="d-flex align-center flex-wrap flex-sm-nowrap ga-2">
+                <div class="d-flex align-center flex-wrap flex-md-nowrap ga-2">
                   <v-text-field
                     v-model="testRecipient"
                     :label="$t('test_email_recipient')"
+                    placeholder="bachirakf@gmail.com"
                     type="email"
                     variant="outlined"
                     density="compact"
-                    rounded
+                    rounded="lg"
                     color="#AD1457"
                     prepend-inner-icon="mdi-email-fast-outline"
                     hide-details
                     class="flex-grow-1"
+                    style="min-width: 210px;"
                   ></v-text-field>
 
+                  <v-select
+                    v-model="testLocale"
+                    :items="localeOptions"
+                    item-title="short"
+                    item-value="value"
+                    :label="$t('email_language')"
+                    variant="outlined"
+                    density="compact"
+                    rounded="lg"
+                    color="#AD1457"
+                    prepend-inner-icon="mdi-translate"
+                    hide-details
+                    style="min-width: 112px; max-width: 125px;"
+                  ></v-select>
+
                   <v-btn
+                    type="button"
                     color="#1565C0"
                     variant="flat"
-                    rounded
+                    rounded="lg"
+                    height="40"
                     class="text-none font-weight-bold text-white flex-shrink-0 mrp-pressable"
-                    :prepend-icon="hasUnsavedMailChanges ? 'mdi-content-save-move-outline' : 'mdi-send-check-outline'"
-                    :loading="testingMail || savingMail"
+                    prepend-icon="mdi-send-check-outline"
+                    :loading="testingMail"
                     :disabled="!testRecipient || !testRecipient.trim()"
                     @click="sendTestEmail"
                   >
-                    {{ hasUnsavedMailChanges ? $t('mail_save_and_test') : $t('send_test_email') }}
+                    {{ $t('send_test_email') }}
                   </v-btn>
                 </div>
 
-                <!-- Inline Diagnostic Banner -->
+                <!-- Inline Actionable Diagnostic Alert -->
                 <v-expand-transition>
                   <div v-if="activeDiagnostic" class="mt-3">
                     <v-alert
@@ -742,20 +533,6 @@
                       <div v-if="activeDiagnostic.message" class="text-caption mt-1" style="word-break: break-word;">
                         {{ activeDiagnostic.message }}
                       </div>
-                      <div v-if="activeDiagnostic.needsAppsScriptSetup" class="mt-2">
-                        <v-btn
-                          type="button"
-                          size="small"
-                          color="#1565C0"
-                          variant="flat"
-                          rounded
-                          class="text-none font-weight-bold text-white mrp-pressable"
-                          prepend-icon="mdi-script-text-outline"
-                          @click="openAppsScriptDialog"
-                        >
-                          {{ $t('gmail_https_bridge_setup_btn') }}
-                        </v-btn>
-                      </div>
                       <div
                         v-if="activeDiagnostic.gmailHint"
                         class="text-caption mt-2 pa-2 rounded-lg"
@@ -767,27 +544,10 @@
                       </div>
                       <div
                         v-if="activeDiagnostic.smtpPortBlocked"
-                        class="text-caption mt-2 pa-3 rounded-lg mrp-blocked-callout"
+                        class="text-caption mt-2 pa-2 rounded-lg mrp-blocked-callout"
                       >
-                        <div class="d-flex align-center ga-1 font-weight-bold mb-1">
-                          <v-icon size="15" color="warning">mdi-shield-alert-outline</v-icon>
-                          <span>{{ $t('mail_smtp_blocked_banner_title') }}</span>
-                        </div>
-                        <div class="mb-2" style="line-height: 1.45;">
-                          {{ $t('mail_smtp_blocked_banner_body') }}
-                        </div>
-                        <v-btn
-                          type="button"
-                          size="small"
-                          color="#1565C0"
-                          variant="flat"
-                          rounded
-                          class="text-none font-weight-bold text-white mrp-pressable"
-                          prepend-icon="mdi-google"
-                          @click="switchToGmailHttpsBridge"
-                        >
-                          {{ $t('switch_to_gmail_https_bridge') }}
-                        </v-btn>
+                        <v-icon size="14" color="warning" class="mr-1">mdi-shield-alert-outline</v-icon>
+                        {{ $t('smtp_env_blocked_hint') }}
                       </div>
                     </v-alert>
                   </div>
@@ -795,281 +555,544 @@
               </div>
             </v-card-text>
           </v-card>
-          </div>
         </v-col>
 
-        <!-- ==================== RIGHT: ACCOUNT RECOVERY & RESEND MAIL CARD ==================== -->
-        <v-col cols="12" lg="6">
+        <!-- RIGHT CARD: EDITABLE RECOVERY POLICY CONTROLS -->
+        <v-col cols="12" lg="5">
           <v-card class="mrp-panel-card rounded-xl border h-100 d-flex flex-column" elevation="0">
             <div class="mrp-accent-strip mrp-accent-urm"></div>
             <v-card-text class="pa-5 flex-grow-1 d-flex flex-column">
-              <!-- Card Header -->
-              <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-3">
+              <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-4">
                 <div class="d-flex align-center ga-3">
                   <div class="mrp-icon-badge" style="background: rgba(173, 20, 87, 0.12); color: #AD1457;">
-                    <v-icon size="22">mdi-account-key-outline</v-icon>
+                    <v-icon size="22">mdi-shield-edit-outline</v-icon>
                   </div>
                   <div>
-                    <div class="text-subtitle-1 font-weight-bold text-high-emphasis">{{ $t('user_recovery_center_title') }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ $t('user_recovery_center_desc') }}</div>
+                    <div class="text-subtitle-1 font-weight-bold text-high-emphasis">
+                      {{ $t('recovery_policy_title') }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis">
+                      {{ $t('recovery_policy_desc') }}
+                    </div>
                   </div>
                 </div>
-                <v-btn
-                  icon
-                  size="small"
+
+                <v-chip
+                  size="x-small"
+                  :color="policyForm.is_active ? 'success' : 'grey'"
                   variant="tonal"
-                  color="#AD1457"
-                  :loading="loading"
-                  :title="$t('refresh')"
-                  @click="fetchMailSettings(true)"
+                  class="font-weight-bold"
+                  :prepend-icon="policyForm.is_active ? 'mdi-check-circle-outline' : 'mdi-pause-circle-outline'"
                 >
-                  <v-icon size="18">mdi-refresh</v-icon>
-                </v-btn>
+                  {{ policyForm.is_active ? $t('active') : $t('inactive') }}
+                </v-chip>
               </div>
 
-              <!-- Search + Email Language Picker Toolbar -->
-              <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
-                <div class="mrp-search-wrap flex-grow-1">
-                  <v-icon size="16" color="#AD1457" style="opacity: 0.75;">mdi-magnify</v-icon>
-                  <input
-                    v-model="userSearch"
-                    type="text"
-                    class="mrp-search-input"
-                    :placeholder="$t('search_users')"
-                    spellcheck="false"
-                  />
+              <v-form @submit.prevent="saveMailSettings" class="flex-grow-1 d-flex flex-column">
+                <v-row dense>
+                  <v-col cols="12" sm="6">
+                    <v-text-field
+                      v-model.number="policyForm.default_daily_limit"
+                      :label="$t('default_daily_limit_label')"
+                      type="number"
+                      min="1"
+                      max="500"
+                      :suffix="$t('per_day_unit')"
+                      variant="outlined"
+                      density="compact"
+                      rounded="lg"
+                      color="#AD1457"
+                      prepend-inner-icon="mdi-speedometer"
+                      hide-details="auto"
+                      class="mb-3"
+                    ></v-text-field>
+                  </v-col>
+
+                  <v-col cols="12" sm="6">
+                    <v-text-field
+                      v-model.number="policyForm.reset_expire_minutes"
+                      :label="$t('mail_reset_expire_minutes')"
+                      type="number"
+                      min="5"
+                      max="1440"
+                      :suffix="$t('ai_unit_minutes_short')"
+                      variant="outlined"
+                      density="compact"
+                      rounded="lg"
+                      color="#AD1457"
+                      prepend-inner-icon="mdi-timer-sand"
+                      hide-details="auto"
+                      class="mb-3"
+                    ></v-text-field>
+                  </v-col>
+                </v-row>
+
+                <div class="mrp-policy-switches rounded-xl pa-3 mb-4 d-flex flex-column ga-2">
+                  <div>
+                    <v-switch
+                      v-model="policyForm.is_active"
+                      :label="$t('mail_active_toggle')"
+                      color="#AD1457"
+                      density="compact"
+                      inset
+                      hide-details
+                    ></v-switch>
+                  </div>
+
+                  <v-divider></v-divider>
+
+                  <div>
+                    <v-switch
+                      v-model="policyForm.apply_default_to_all_users"
+                      :label="$t('apply_default_to_all_users')"
+                      color="#AD1457"
+                      density="compact"
+                      inset
+                      hide-details
+                    ></v-switch>
+                    <div class="text-caption text-medium-emphasis ml-1" style="font-size: 11px !important;">
+                      {{ $t('apply_default_to_all_users_hint') }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Gmail App Password Quick Reference -->
+                <v-alert
+                  variant="tonal"
+                  color="#1565C0"
+                  rounded="lg"
+                  density="compact"
+                  icon="mdi-google"
+                  class="mb-4"
+                >
+                  <div class="text-caption font-weight-bold mb-1">{{ $t('gmail_smtp_hint_title') }}</div>
+                  <div class="text-caption" style="line-height: 1.45;">{{ $t('gmail_smtp_hint_body') }}</div>
+                </v-alert>
+
+                <div class="d-flex align-center justify-end ga-2 mt-auto">
                   <v-btn
-                    v-if="userSearch"
-                    icon
-                    size="20"
-                    variant="text"
-                    @click="userSearch = ''"
+                    type="submit"
+                    color="#AD1457"
+                    variant="flat"
+                    rounded="lg"
+                    block
+                    height="40"
+                    class="text-none font-weight-bold text-white mrp-primary-btn mrp-pressable"
+                    prepend-icon="mdi-content-save-check-outline"
+                    :loading="savingMail"
+                    :disabled="!policyFormValid"
                   >
-                    <v-icon size="12">mdi-close</v-icon>
+                    {{ $t('save_recovery_policy') }}
                   </v-btn>
                 </div>
-
-                <div class="d-flex align-center ga-1 flex-shrink-0">
-                  <span class="text-caption text-medium-emphasis mr-1 d-none d-sm-inline">{{ $t('email_language') }}:</span>
-                  <div class="mrp-lang-pills">
-                    <button
-                      v-for="lang in localeOptions"
-                      :key="lang.value"
-                      type="button"
-                      class="mrp-lang-pill"
-                      :class="{ 'is-active': selectedLocale === lang.value }"
-                      @click="selectedLocale = lang.value"
-                    >
-                      {{ lang.short }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Recovery Alert inside Account Recovery Center (SMTP blocked, unconfigured transport, or Gmail App Password hint) -->
-              <v-expand-transition>
-                <v-alert
-                  v-if="recoveryBlockedAlert"
-                  color="warning"
-                  variant="tonal"
-                  rounded="xl"
-                  density="compact"
-                  :icon="recoveryBlockedAlert.icon || 'mdi-shield-alert-outline'"
-                  closable
-                  class="mb-3"
-                  @click:close="recoveryBlockedAlert = null"
-                >
-                  <div class="text-caption font-weight-bold mb-1">
-                    {{ recoveryBlockedAlert.title || $t('mail_smtp_blocked_banner_title') }}
-                  </div>
-                  <div class="text-caption mb-2" style="line-height: 1.45; word-break: break-word;">
-                    {{ recoveryBlockedAlert.body || $t('mail_smtp_blocked_banner_body') }}
-                  </div>
-                  <div class="d-flex align-center flex-wrap ga-2">
-                    <v-btn
-                      v-if="recoveryBlockedAlert.user"
-                      type="button"
-                      size="small"
-                      color="#AD1457"
-                      variant="flat"
-                      rounded
-                      class="text-none font-weight-bold text-white mrp-pressable"
-                      prepend-icon="mdi-link-variant-plus"
-                      :loading="generatingLinkUserId === recoveryBlockedAlert.user.id"
-                      @click="generateManualResetLink(recoveryBlockedAlert.user)"
-                    >
-                      {{ $t('generate_reset_link') }}
-                    </v-btn>
-                    <v-btn
-                      type="button"
-                      size="small"
-                      color="#1565C0"
-                      variant="tonal"
-                      rounded
-                      class="text-none font-weight-bold mrp-pressable"
-                      prepend-icon="mdi-google"
-                      @click="switchToGmailHttpsBridge"
-                    >
-                      {{ $t('switch_to_gmail_https_bridge') }}
-                    </v-btn>
-                  </div>
-                </v-alert>
-              </v-expand-transition>
-
-              <!-- Scrollable User List -->
-              <div class="mrp-user-list rounded-xl border flex-grow-1">
-                <template v-if="filteredUsers.length > 0">
-                  <div
-                    v-for="u in filteredUsers"
-                    :key="u.id"
-                    class="mrp-user-row pa-3 d-flex align-center justify-space-between flex-wrap ga-2"
-                  >
-                    <div class="d-flex align-center ga-3" style="min-width: 0; flex: 1 1 200px;">
-                      <v-avatar size="36" :color="u.role?.is_super_admin ? 'rgba(173, 20, 87, 0.14)' : 'rgba(21, 101, 192, 0.12)'">
-                        <span
-                          class="text-caption font-weight-bold"
-                          :style="{ color: u.role?.is_super_admin ? '#AD1457' : '#1565C0' }"
-                        >
-                          {{ (u.name || 'U').charAt(0).toUpperCase() }}
-                        </span>
-                      </v-avatar>
-                      <div style="min-width: 0;">
-                        <div class="d-flex align-center flex-wrap ga-1">
-                          <span class="text-body-2 font-weight-bold text-high-emphasis text-truncate">{{ u.name }}</span>
-                          <v-chip
-                            size="x-small"
-                            :color="u.role?.is_super_admin ? '#AD1457' : '#1565C0'"
-                            variant="tonal"
-                            class="font-weight-medium"
-                          >
-                            <v-icon v-if="u.role?.is_super_admin" start size="11">mdi-crown</v-icon>
-                            {{ u.role?.name || '-' }}
-                          </v-chip>
-                          <v-chip
-                            v-if="!u.is_active"
-                            size="x-small"
-                            color="error"
-                            variant="tonal"
-                            class="font-weight-medium"
-                          >
-                            {{ $t('disabled') }}
-                          </v-chip>
-                        </div>
-                        <div class="text-caption text-medium-emphasis text-truncate">{{ u.email }}</div>
-                      </div>
-                    </div>
-
-                    <!-- Last Recovery Status + Dispatch CTA -->
-                    <div class="d-flex align-center ga-2 flex-wrap justify-end">
-                      <div class="text-right">
-                        <v-tooltip
-                          v-if="getUserRecoveryInfo(u).error_message"
-                          :text="getUserRecoveryInfo(u).error_message"
-                          location="top"
-                          max-width="320"
-                        >
-                          <template #activator="{ props: tipProps }">
-                            <v-chip
-                              v-bind="tipProps"
-                              size="x-small"
-                              :color="statusChipMeta(getUserRecoveryInfo(u).effectiveStatus).color"
-                              variant="tonal"
-                              class="font-weight-bold"
-                              :prepend-icon="statusChipMeta(getUserRecoveryInfo(u).effectiveStatus).icon"
-                            >
-                              {{ statusChipMeta(getUserRecoveryInfo(u).effectiveStatus).label }}
-                            </v-chip>
-                          </template>
-                        </v-tooltip>
-                        <v-chip
-                          v-else
-                          size="x-small"
-                          :color="statusChipMeta(getUserRecoveryInfo(u).effectiveStatus).color"
-                          variant="tonal"
-                          class="font-weight-bold"
-                          :prepend-icon="statusChipMeta(getUserRecoveryInfo(u).effectiveStatus).icon"
-                        >
-                          {{ statusChipMeta(getUserRecoveryInfo(u).effectiveStatus).label }}
-                        </v-chip>
-                        <div
-                          v-if="getUserRecoveryInfo(u).timestamp"
-                          class="text-caption text-medium-emphasis"
-                          style="font-size: 10.5px !important;"
-                        >
-                          {{ formatDateTime(getUserRecoveryInfo(u).timestamp) }}
-                        </div>
-                      </div>
-
-                      <div class="d-flex align-center ga-1">
-                        <v-tooltip :text="$t('generate_reset_link')" location="top">
-                          <template #activator="{ props: tipProps }">
-                            <v-btn
-                              v-bind="tipProps"
-                              icon
-                              size="small"
-                              variant="tonal"
-                              color="#00838F"
-                              rounded
-                              class="mrp-pressable"
-                              :aria-label="$t('generate_reset_link')"
-                              :disabled="!u.is_active"
-                              :loading="generatingLinkUserId === u.id"
-                              @click="generateManualResetLink(u)"
-                            >
-                              <v-icon size="17">mdi-link-variant-plus</v-icon>
-                            </v-btn>
-                          </template>
-                        </v-tooltip>
-
-                        <v-btn
-                          size="small"
-                          variant="tonal"
-                          color="#1565C0"
-                          rounded
-                          class="text-none font-weight-bold mrp-pressable"
-                          prepend-icon="mdi-email-fast-outline"
-                          :disabled="!u.is_active"
-                          :loading="dispatchingUserId === u.id"
-                          @click="openConfirmDialog(u)"
-                        >
-                          {{ getUserRecoveryInfo(u).hasHistory ? $t('resend_recovery_email') : $t('send_recovery_email') }}
-                        </v-btn>
-                      </div>
-                    </div>
-                  </div>
-                </template>
-                <TableEmptyState
-                  v-else
-                  icon="mdi-account-search-outline"
-                  color="#AD1457"
-                  :title="$t('no_data')"
-                  :has-filters="Boolean(userSearch.trim())"
-                  :clear-filters-label="$t('clear_filters')"
-                  @clear-filters="userSearch = ''"
-                />
-              </div>
+              </v-form>
             </v-card-text>
           </v-card>
         </v-col>
       </v-row>
 
-      <!-- ==================== BOTTOM: RECOVERY DISPATCH HISTORY TABLE ==================== -->
+      <!-- ==================== TABLE 1: USERS RECOVERY ACCESS & DAILY QUOTA ==================== -->
       <v-card class="mrp-panel-card rounded-xl border mt-4" elevation="0">
+        <div class="mrp-accent-strip mrp-accent-urm"></div>
         <v-card-text class="pa-5">
+          <!-- Toolbar -->
+          <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
+            <div class="d-flex align-center ga-3">
+              <div class="mrp-icon-badge" style="background: rgba(173, 20, 87, 0.12); color: #AD1457;">
+                <v-icon size="20">mdi-account-key-outline</v-icon>
+              </div>
+              <div>
+                <div class="d-flex align-center ga-2">
+                  <span class="text-subtitle-1 font-weight-bold text-high-emphasis">
+                    {{ $t('recovery_users_table_title') }}
+                  </span>
+                  <v-chip size="x-small" color="#AD1457" variant="tonal" class="font-weight-bold">
+                    {{ filteredUsers.length }} / {{ enrichedUsers.length }}
+                  </v-chip>
+                </div>
+                <div class="text-caption text-medium-emphasis">
+                  {{ $t('recovery_users_table_desc') }}
+                </div>
+              </div>
+            </div>
+
+            <div class="d-flex align-center flex-wrap ga-2">
+              <!-- AddCharge-style Search -->
+              <v-text-field
+                v-model="userSearch"
+                :placeholder="$t('search_users')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#AD1457"
+                prepend-inner-icon="mdi-magnify"
+                clearable
+                hide-details
+                style="min-width: 220px; max-width: 280px;"
+              ></v-text-field>
+
+              <!-- Clear Header Filters Button -->
+              <v-btn
+                v-if="hasUserHeaderFilters"
+                type="button"
+                variant="tonal"
+                color="warning"
+                rounded="lg"
+                size="small"
+                class="text-none font-weight-bold"
+                prepend-icon="mdi-filter-off"
+                @click="clearUserHeaderFilters"
+              >
+                {{ $t('clear_header_filters') }}
+                <v-badge
+                  :content="activeUserHeaderFilterCount"
+                  color="warning"
+                  inline
+                  class="ml-1"
+                ></v-badge>
+              </v-btn>
+
+              <!-- Email Language Pills -->
+              <div class="d-flex align-center ga-1">
+                <span class="text-caption text-medium-emphasis mr-1 d-none d-md-inline">{{ $t('email_language') }}:</span>
+                <div class="mrp-lang-pills">
+                  <button
+                    v-for="lang in localeOptions"
+                    :key="'usr-lang-' + lang.value"
+                    type="button"
+                    class="mrp-lang-pill"
+                    :class="{ 'is-active': selectedLocale === lang.value }"
+                    @click="selectedLocale = lang.value"
+                  >
+                    {{ lang.short }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <v-data-table
+            :headers="userTableHeaders"
+            :items="filteredUsers"
+            :loading="loading ? '#AD1457' : false"
+            :items-per-page="10"
+            density="comfortable"
+            class="rounded-xl border mrp-table param-table"
+            hover
+          >
+            <!-- Custom Headers with <TableColumnFilter> -->
+            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
+              <tr>
+                <th
+                  v-for="col in columns"
+                  :key="col.key"
+                  class="mrp-th"
+                  :class="col.align === 'end' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
+                  :style="col.width ? { width: col.width, minWidth: col.width } : {}"
+                >
+                  <div
+                    class="d-inline-flex align-center ga-1"
+                    :class="col.align === 'center' ? 'justify-center' : (col.align === 'end' ? 'justify-end' : 'justify-start')"
+                  >
+                    <span
+                      class="mrp-th-title"
+                      :class="{ 'cursor-pointer': col.sortable !== false }"
+                      @click="col.sortable !== false ? toggleSort(col) : null"
+                    >
+                      {{ col.title }}
+                    </span>
+                    <v-icon v-if="isSorted(col)" size="13" color="#AD1457">{{ getSortIcon(col) }}</v-icon>
+                    <TableColumnFilter
+                      v-if="col.key !== 'actions'"
+                      v-model="userHeaderFilters[col.key]"
+                      :options="getUserFilterOptions(col.key)"
+                      :title="col.title"
+                      color="#AD1457"
+                    />
+                  </div>
+                </th>
+              </tr>
+            </template>
+
+            <!-- Zero-CLS Skeleton Rows -->
+            <template v-slot:loading>
+              <tr v-for="r in 6" :key="'mrp-usr-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="(col, cIdx) in userTableHeaders"
+                  :key="'mrp-usr-c-' + col.key + '-' + r"
+                  :class="col.align === 'end' ? 'text-right' : (col.align === 'start' ? 'text-left' : 'text-center')"
+                >
+                  <v-skeleton-loader
+                    v-if="isUserChipCol(col.key)"
+                    type="chip"
+                    :width="getUserChipWidth(col.key)"
+                    height="22"
+                    :class="['app-skel-cell', col.align === 'start' ? '' : 'mx-auto']"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="getTextSkeletonWidth(r, cIdx)"
+                    :class="['app-skel-cell', col.align === 'start' ? '' : 'mx-auto']"
+                  />
+                </td>
+              </tr>
+            </template>
+
+            <!-- User Name -->
+            <template #[`item.name`]="{ item }">
+              <div class="d-flex align-center ga-2 py-1">
+                <v-avatar
+                  size="30"
+                  :color="item.role?.is_super_admin ? 'rgba(173, 20, 87, 0.14)' : 'rgba(21, 101, 192, 0.12)'"
+                >
+                  <span
+                    class="text-caption font-weight-bold"
+                    :style="{ color: item.role?.is_super_admin ? '#AD1457' : '#1565C0' }"
+                  >
+                    {{ (item.name || 'U').charAt(0).toUpperCase() }}
+                  </span>
+                </v-avatar>
+                <span class="font-weight-bold text-body-2">{{ item.name }}</span>
+              </div>
+            </template>
+
+            <!-- Email -->
+            <template #[`item.email`]="{ item }">
+              <span class="text-caption text-medium-emphasis">{{ item.email }}</span>
+            </template>
+
+            <!-- Role -->
+            <template #[`item.role`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="item.role?.is_super_admin ? '#AD1457' : '#1565C0'"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon v-if="item.role?.is_super_admin" start size="11">mdi-crown</v-icon>
+                {{ item.role?.name || '-' }}
+              </v-chip>
+            </template>
+
+            <!-- Account Active -->
+            <template #[`item.is_active`]="{ item }">
+              <v-chip
+                size="x-small"
+                :color="item.is_active ? 'success' : 'error'"
+                variant="tonal"
+                class="font-weight-bold"
+                :prepend-icon="item.is_active ? 'mdi-check-circle' : 'mdi-close-circle'"
+              >
+                {{ item.is_active ? $t('active') : $t('disabled') }}
+              </v-chip>
+            </template>
+
+            <!-- Recovery Access / Spam Control -->
+            <template #[`item.can_recover_password`]="{ item }">
+              <div class="d-inline-flex align-center justify-center ga-2">
+                <v-switch
+                  :model-value="item._canRecover"
+                  color="#AD1457"
+                  density="compact"
+                  inset
+                  hide-details
+                  :loading="togglingRecoveryUserId === item.id"
+                  :disabled="togglingRecoveryUserId === item.id"
+                  @update:model-value="toggleUserRecovery(item, $event)"
+                ></v-switch>
+                <v-chip
+                  size="x-small"
+                  :color="item._canRecover ? 'success' : 'error'"
+                  variant="tonal"
+                  class="font-weight-bold"
+                  :prepend-icon="item._canRecover ? 'mdi-shield-check-outline' : 'mdi-shield-off-outline'"
+                >
+                  {{ item._canRecover ? $t('recovery_access_enabled') : $t('recovery_access_blocked_spam') }}
+                </v-chip>
+              </div>
+            </template>
+
+            <!-- Daily Quota (sent_today / daily_recovery_limit + Popover Inline Edit) -->
+            <template #[`item.daily_limit_status`]="{ item }">
+              <div class="d-inline-flex align-center justify-center ga-2">
+                <div class="mrp-quota-wrap">
+                  <v-chip
+                    size="x-small"
+                    :color="item._quotaColor"
+                    variant="tonal"
+                    class="font-weight-bold fnm-currency-num"
+                  >
+                    {{ item._sentToday }} / {{ item._dailyLimit }}
+                  </v-chip>
+                  <v-progress-linear
+                    :model-value="item._quotaPct"
+                    :color="item._quotaColor"
+                    height="3"
+                    rounded
+                    class="mt-1"
+                    style="width: 72px;"
+                  ></v-progress-linear>
+                </div>
+
+                <!-- Popover Edit Limit -->
+                <v-menu
+                  :model-value="limitMenuOpenId === item.id"
+                  :close-on-content-click="false"
+                  location="bottom end"
+                  @update:model-value="val => { if (!val && limitMenuOpenId === item.id) limitMenuOpenId = null; }"
+                >
+                  <template #activator="{ props: menuProps }">
+                    <v-tooltip :text="$t('edit_daily_limit')" location="top">
+                      <template #activator="{ props: tipProps }">
+                        <v-btn
+                          v-bind="{ ...menuProps, ...tipProps }"
+                          icon
+                          size="24"
+                          variant="tonal"
+                          color="#AD1457"
+                          @click="openLimitEditor(item)"
+                        >
+                          <v-icon size="13">mdi-pencil-outline</v-icon>
+                        </v-btn>
+                      </template>
+                    </v-tooltip>
+                  </template>
+
+                  <v-card class="rounded-xl pa-3" min-width="240" elevation="10">
+                    <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1">
+                      <v-icon size="15" color="#AD1457">mdi-speedometer</v-icon>
+                      <span>{{ $t('edit_daily_limit') }} — {{ item.name }}</span>
+                    </div>
+                    <v-text-field
+                      v-model.number="limitEditValue"
+                      :label="$t('daily_recovery_limit')"
+                      type="number"
+                      min="1"
+                      max="500"
+                      variant="outlined"
+                      density="compact"
+                      rounded="lg"
+                      color="#AD1457"
+                      hide-details
+                      class="mb-2"
+                      @keyup.enter="saveUserRecoveryLimit(item)"
+                    ></v-text-field>
+                    <div class="d-flex justify-end ga-1">
+                      <v-btn
+                        size="x-small"
+                        variant="text"
+                        rounded="lg"
+                        class="text-none"
+                        @click="limitMenuOpenId = null"
+                      >
+                        {{ $t('cancel') }}
+                      </v-btn>
+                      <v-btn
+                        size="x-small"
+                        color="#AD1457"
+                        variant="flat"
+                        rounded="lg"
+                        class="text-none font-weight-bold text-white"
+                        :loading="savingLimitUserId === item.id"
+                        :disabled="!isValidLimitValue(limitEditValue)"
+                        @click="saveUserRecoveryLimit(item)"
+                      >
+                        {{ $t('save') }}
+                      </v-btn>
+                    </div>
+                  </v-card>
+                </v-menu>
+              </div>
+            </template>
+
+            <!-- Last Recovery Status -->
+            <template #[`item.last_status`]="{ item }">
+              <div class="d-inline-flex flex-column align-center">
+                <div class="d-inline-flex align-center ga-1">
+                  <v-chip
+                    size="x-small"
+                    :color="statusChipMeta(item._lastStatus).color"
+                    variant="tonal"
+                    class="font-weight-bold"
+                    :prepend-icon="statusChipMeta(item._lastStatus).icon"
+                  >
+                    {{ statusChipMeta(item._lastStatus).label }}
+                  </v-chip>
+                  <v-tooltip v-if="item._lastError" :text="item._lastError" location="top" max-width="320">
+                    <template #activator="{ props: tipProps }">
+                      <v-icon v-bind="tipProps" size="14" color="error">mdi-information-outline</v-icon>
+                    </template>
+                  </v-tooltip>
+                </div>
+                <span v-if="item._lastTimestamp" class="text-caption text-medium-emphasis" style="font-size: 10.5px !important;">
+                  {{ formatDateTime(item._lastTimestamp) }}
+                </span>
+              </div>
+            </template>
+
+            <!-- Actions: Send Recovery Email -->
+            <template #[`item.actions`]="{ item }">
+              <v-tooltip
+                :text="sendDisabledReason(item) || $t('send_recovery_email')"
+                location="top"
+                max-width="300"
+              >
+                <template #activator="{ props: tipProps }">
+                  <span v-bind="tipProps" class="d-inline-block">
+                    <v-btn
+                      size="small"
+                      variant="tonal"
+                      color="#1565C0"
+                      rounded="lg"
+                      class="text-none font-weight-bold mrp-pressable"
+                      prepend-icon="mdi-email-fast-outline"
+                      :disabled="Boolean(sendDisabledReason(item))"
+                      :loading="dispatchingUserId === item.id"
+                      @click="openConfirmDialog(item)"
+                    >
+                      {{ item._hasHistory ? $t('resend_recovery_email') : $t('send_recovery_email') }}
+                    </v-btn>
+                  </span>
+                </template>
+              </v-tooltip>
+            </template>
+
+            <template #no-data>
+              <TableEmptyState
+                icon="mdi-account-search-outline"
+                color="#AD1457"
+                :title="$t('no_data')"
+                :has-filters="hasAnyUserFilter"
+                :clear-filters-label="$t('clear_filters')"
+                @clear-filters="clearAllUserFilters"
+              />
+            </template>
+          </v-data-table>
+        </v-card-text>
+      </v-card>
+
+      <!-- ==================== TABLE 2: RECOVERY DISPATCH HISTORY ==================== -->
+      <v-card class="mrp-panel-card rounded-xl border mt-4" elevation="0">
+        <div class="mrp-accent-strip mrp-accent-mail"></div>
+        <v-card-text class="pa-5">
+          <!-- Header & Toolbar -->
           <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
             <div class="d-flex align-center ga-3">
               <div class="mrp-icon-badge" style="background: rgba(21, 101, 192, 0.12); color: #1565C0;">
                 <v-icon size="20">mdi-history</v-icon>
               </div>
               <div class="d-flex align-center ga-2">
-                <span class="text-subtitle-1 font-weight-bold text-high-emphasis">{{ $t('recovery_audit_log_title') }}</span>
+                <span class="text-subtitle-1 font-weight-bold text-high-emphasis">
+                  {{ $t('recovery_audit_log_title') }}
+                </span>
                 <v-chip size="x-small" color="#1565C0" variant="tonal" class="font-weight-bold">
-                  {{ filteredLogs.length }}
+                  {{ filteredLogs.length }} / {{ normalizedLogs.length }}
                 </v-chip>
               </div>
             </div>
 
-            <!-- Status Filter Chips + Refresh -->
+            <!-- Quick Status Pills -->
             <div class="d-flex align-center flex-wrap ga-2">
               <v-chip
                 :variant="logStatusFilter === 'all' ? 'flat' : 'outlined'"
@@ -1110,59 +1133,148 @@
                 <v-icon start size="13">mdi-email-alert-outline</v-icon>
                 {{ $t('recovery_status_failed') }}
               </v-chip>
+              <v-chip
+                :variant="logStatusFilter === 'blocked' ? 'flat' : 'outlined'"
+                color="warning"
+                size="small"
+                class="cursor-pointer font-weight-medium"
+                @click="logStatusFilter = logStatusFilter === 'blocked' ? 'all' : 'blocked'"
+              >
+                <v-icon start size="13">mdi-shield-off-outline</v-icon>
+                {{ $t('recovery_status_blocked') }}
+              </v-chip>
             </div>
+          </div>
+
+          <!-- Search + Clear Header Filters + XLSX Export Toolbar -->
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex align-center flex-wrap ga-2 flex-grow-1">
+              <v-text-field
+                v-model="logSearch"
+                :placeholder="$t('recovery_logs_search_placeholder')"
+                variant="outlined"
+                density="compact"
+                rounded="lg"
+                color="#1565C0"
+                prepend-inner-icon="mdi-magnify"
+                clearable
+                hide-details
+                style="min-width: 240px; max-width: 380px;"
+              ></v-text-field>
+
+              <v-btn
+                v-if="hasLogHeaderFilters"
+                type="button"
+                variant="tonal"
+                color="warning"
+                rounded="lg"
+                size="small"
+                class="text-none font-weight-bold"
+                prepend-icon="mdi-filter-off"
+                @click="clearLogHeaderFilters"
+              >
+                {{ $t('clear_header_filters') }}
+                <v-badge
+                  :content="activeLogHeaderFilterCount"
+                  color="warning"
+                  inline
+                  class="ml-1"
+                ></v-badge>
+              </v-btn>
+            </div>
+
+            <v-btn
+              type="button"
+              color="#059669"
+              variant="tonal"
+              rounded="lg"
+              size="small"
+              class="text-none font-weight-bold"
+              prepend-icon="mdi-microsoft-excel"
+              :disabled="filteredLogs.length === 0"
+              @click="exportLogsXlsx"
+            >
+              {{ $t('export_xlsx') }}
+            </v-btn>
           </div>
 
           <v-data-table
             :headers="logHeaders"
             :items="filteredLogs"
-            :loading="loading ? '#AD1457' : false"
+            :loading="loading ? '#1565C0' : false"
             :items-per-page="10"
             density="compact"
             class="rounded-xl border mrp-table param-table"
             hover
           >
+            <!-- Custom Headers with <TableColumnFilter> on all 7 columns -->
+            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
+              <tr>
+                <th
+                  v-for="col in columns"
+                  :key="col.key"
+                  class="mrp-th"
+                  :class="col.align === 'end' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
+                  :style="col.width ? { width: col.width, minWidth: col.width } : {}"
+                >
+                  <div
+                    class="d-inline-flex align-center ga-1"
+                    :class="col.align === 'center' ? 'justify-center' : (col.align === 'end' ? 'justify-end' : 'justify-start')"
+                  >
+                    <span
+                      class="mrp-th-title"
+                      :class="{ 'cursor-pointer': col.sortable !== false }"
+                      @click="col.sortable !== false ? toggleSort(col) : null"
+                    >
+                      {{ col.title }}
+                    </span>
+                    <v-icon v-if="isSorted(col)" size="13" color="#1565C0">{{ getSortIcon(col) }}</v-icon>
+                    <TableColumnFilter
+                      v-model="logHeaderFilters[col.key]"
+                      :options="getLogFilterOptions(col.key)"
+                      :title="col.title"
+                      color="#1565C0"
+                    />
+                  </div>
+                </th>
+              </tr>
+            </template>
+
+            <!-- Zero-CLS Skeleton Rows -->
             <template v-slot:loading>
               <tr v-for="r in 6" :key="'mrp-log-skel-' + r" class="app-skeleton-table-row">
                 <td
                   v-for="(col, cIdx) in logHeaders"
                   :key="'mrp-log-c-' + col.key + '-' + r"
-                  :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
-                  :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
+                  :class="col.align === 'end' ? 'text-right' : (col.align === 'start' ? 'text-left' : 'text-center')"
                 >
-                  <div v-if="col.key === 'email'" class="d-flex flex-column ga-1 py-1">
-                    <v-skeleton-loader type="text" :width="getLogNameSkeletonWidth(r)" class="app-skel-cell" />
-                    <v-skeleton-loader type="text" :width="getLogEmailSkeletonWidth(r)" class="app-skel-cell" />
-                  </div>
                   <v-skeleton-loader
-                    v-else-if="isLogChipCol(col.key)"
+                    v-if="isLogChipCol(col.key)"
                     type="chip"
                     :width="getLogChipWidth(col.key)"
                     height="22"
-                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                    :class="['app-skel-cell', col.align === 'end' ? 'ml-auto' : (col.align === 'start' ? '' : 'mx-auto')]"
                   />
                   <v-skeleton-loader
                     v-else
                     type="text"
                     :width="getTextSkeletonWidth(r, cIdx)"
-                    :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
+                    :class="['app-skel-cell', col.align === 'end' ? 'ml-auto' : (col.align === 'start' ? '' : 'mx-auto')]"
                   />
                 </td>
               </tr>
             </template>
-            <template #[`item.email`]="{ item }">
-              <div class="py-1">
-                <div class="text-body-2 font-weight-bold text-high-emphasis">
-                  {{ item.user?.name || resolveUserName(item.user_id, item.email) }}
-                </div>
-                <div class="text-caption text-medium-emphasis">{{ item.email }}</div>
-              </div>
+
+            <template #[`item.user_name`]="{ item }">
+              <span class="text-body-2 font-weight-bold text-high-emphasis">{{ item.user_name }}</span>
             </template>
 
-            <template #[`item.initiator`]="{ item }">
-              <span class="text-body-2">
-                {{ item.initiator?.name || (item.channel === 'self_request' ? $t('recovery_channel_self') : $t('system')) }}
-              </span>
+            <template #[`item.email`]="{ item }">
+              <span class="text-caption text-medium-emphasis">{{ item.email }}</span>
+            </template>
+
+            <template #[`item.initiator_name`]="{ item }">
+              <span class="text-body-2">{{ item.initiator_name }}</span>
             </template>
 
             <template #[`item.channel`]="{ item }">
@@ -1177,16 +1289,16 @@
               </v-chip>
             </template>
 
-            <template #[`item.status`]="{ item }">
+            <template #[`item.effective_status`]="{ item }">
               <div class="d-inline-flex align-center ga-1">
                 <v-chip
                   size="x-small"
-                  :color="statusChipMeta(resolveLogEffectiveStatus(item)).color"
+                  :color="statusChipMeta(item.effective_status).color"
                   variant="tonal"
                   class="font-weight-bold"
-                  :prepend-icon="statusChipMeta(resolveLogEffectiveStatus(item)).icon"
+                  :prepend-icon="statusChipMeta(item.effective_status).icon"
                 >
-                  {{ statusChipMeta(resolveLogEffectiveStatus(item)).label }}
+                  {{ statusChipMeta(item.effective_status).label }}
                 </v-chip>
                 <v-tooltip v-if="item.error_message" :text="item.error_message" location="top" max-width="340">
                   <template #activator="{ props: tipProps }">
@@ -1195,7 +1307,7 @@
                       icon
                       size="22"
                       variant="text"
-                      color="error"
+                      :color="item.effective_status === 'blocked' ? 'warning' : 'error'"
                       @click="openErrorDetail(item)"
                     >
                       <v-icon size="15">mdi-alert-circle-outline</v-icon>
@@ -1211,7 +1323,7 @@
               </v-chip>
             </template>
 
-            <template #[`item.created_at`]="{ item }">
+            <template #[`item.created_date`]="{ item }">
               <span class="text-caption text-medium-emphasis">
                 {{ item.created_at ? formatDateTime(item.created_at) : '-' }}
               </span>
@@ -1222,9 +1334,9 @@
                 icon="mdi-email-outline"
                 color="#1565C0"
                 :title="$t('no_data')"
-                :has-filters="logStatusFilter !== 'all'"
+                :has-filters="hasAnyLogFilter"
                 :clear-filters-label="$t('clear_filters')"
-                @clear-filters="logStatusFilter = 'all'"
+                @clear-filters="clearAllLogFilters"
               />
             </template>
           </v-data-table>
@@ -1263,24 +1375,34 @@
           </div>
 
           <div class="d-flex align-center ga-1">
-            <v-btn
-              icon
-              size="x-small"
-              :variant="previewViewport === 'desktop' ? 'flat' : 'tonal'"
-              color="#1565C0"
-              @click="previewViewport = 'desktop'"
-            >
-              <v-icon size="16">mdi-monitor</v-icon>
-            </v-btn>
-            <v-btn
-              icon
-              size="x-small"
-              :variant="previewViewport === 'mobile' ? 'flat' : 'tonal'"
-              color="#1565C0"
-              @click="previewViewport = 'mobile'"
-            >
-              <v-icon size="16">mdi-cellphone</v-icon>
-            </v-btn>
+            <v-tooltip :text="$t('preview_desktop')" location="top">
+              <template #activator="{ props: tipProps }">
+                <v-btn
+                  v-bind="tipProps"
+                  icon
+                  size="x-small"
+                  :variant="previewViewport === 'desktop' ? 'flat' : 'tonal'"
+                  color="#1565C0"
+                  @click="previewViewport = 'desktop'"
+                >
+                  <v-icon size="16">mdi-monitor</v-icon>
+                </v-btn>
+              </template>
+            </v-tooltip>
+            <v-tooltip :text="$t('preview_mobile')" location="top">
+              <template #activator="{ props: tipProps }">
+                <v-btn
+                  v-bind="tipProps"
+                  icon
+                  size="x-small"
+                  :variant="previewViewport === 'mobile' ? 'flat' : 'tonal'"
+                  color="#1565C0"
+                  @click="previewViewport = 'mobile'"
+                >
+                  <v-icon size="16">mdi-cellphone</v-icon>
+                </v-btn>
+              </template>
+            </v-tooltip>
           </div>
         </div>
 
@@ -1306,7 +1428,7 @@
 
         <v-card-actions class="pa-4 pt-2">
           <v-spacer></v-spacer>
-          <v-btn variant="tonal" color="#1565C0" rounded class="text-none font-weight-bold" @click="previewDialog = false">
+          <v-btn variant="tonal" color="#1565C0" rounded="lg" class="text-none font-weight-bold" @click="previewDialog = false">
             {{ $t('close') }}
           </v-btn>
         </v-card-actions>
@@ -1338,7 +1460,7 @@
             :label="$t('email_language')"
             variant="outlined"
             density="compact"
-            rounded
+            rounded="lg"
             color="#AD1457"
             prepend-inner-icon="mdi-translate"
             hide-details
@@ -1347,241 +1469,19 @@
 
         <v-card-actions class="pa-5 pt-0">
           <v-spacer></v-spacer>
-          <v-btn variant="text" rounded class="text-none" @click="confirmDialog = false">
+          <v-btn variant="text" rounded="lg" class="text-none" @click="confirmDialog = false">
             {{ $t('cancel') }}
           </v-btn>
           <v-btn
             color="#1565C0"
             variant="flat"
-            rounded
+            rounded="lg"
             class="text-none font-weight-bold text-white"
             prepend-icon="mdi-email-fast-outline"
             :loading="dispatchingUserId !== null"
             @click="confirmDispatchRecovery"
           >
-            {{ confirmUser && getUserRecoveryInfo(confirmUser).hasHistory ? $t('resend_recovery_email') : $t('send_recovery_email') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <!-- ==================== SETUP GMAIL APPS SCRIPT MODAL ==================== -->
-    <v-dialog v-model="appsScriptDialog" max-width="680" scrollable :retain-focus="false">
-      <v-card class="rounded-xl">
-        <div class="mrp-dialog-header">
-          <v-icon size="22" color="white" class="mr-2">mdi-google</v-icon>
-          <span>{{ $t('gmail_https_bridge_modal_title') }}</span>
-          <v-spacer></v-spacer>
-          <v-btn icon variant="text" color="white" size="small" @click="appsScriptDialog = false">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-        </div>
-
-        <v-card-text class="pa-5">
-          <v-alert
-            v-if="mailSetting.has_api_key && !String(mailForm.api_key || '').trim()"
-            variant="tonal"
-            color="#1565C0"
-            rounded="lg"
-            density="compact"
-            icon="mdi-shield-key-outline"
-            class="mb-4"
-          >
-            <div class="text-caption" style="line-height: 1.45;">
-              {{ $t('mail_existing_secret_notice') }}
-            </div>
-          </v-alert>
-
-          <!-- 3-Step Setup Instructions -->
-          <div class="d-flex flex-column ga-3 mb-4">
-            <div class="mrp-step-row d-flex align-start ga-3">
-              <div class="mrp-step-badge">1</div>
-              <div class="flex-grow-1">
-                <div class="text-body-2 text-high-emphasis" style="line-height: 1.5;">
-                  {{ $t('gmail_https_bridge_step_1') }}
-                </div>
-                <v-btn
-                  href="https://script.google.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  size="x-small"
-                  color="#1565C0"
-                  variant="tonal"
-                  rounded
-                  class="text-none font-weight-bold mt-2"
-                  prepend-icon="mdi-open-in-new"
-                >
-                  script.google.com
-                </v-btn>
-              </div>
-            </div>
-
-            <div class="mrp-step-row d-flex align-start ga-3">
-              <div class="mrp-step-badge">2</div>
-              <div class="flex-grow-1 text-body-2 text-high-emphasis" style="line-height: 1.5;">
-                {{ $t('gmail_https_bridge_step_2') }}
-              </div>
-            </div>
-
-            <div class="mrp-step-row d-flex align-start ga-3">
-              <div class="mrp-step-badge">3</div>
-              <div class="flex-grow-1 text-body-2 text-high-emphasis" style="line-height: 1.5;">
-                {{ $t('gmail_https_bridge_step_3') }}
-              </div>
-            </div>
-          </div>
-
-          <v-alert
-            color="warning"
-            variant="tonal"
-            density="compact"
-            rounded="lg"
-            icon="mdi-account-group-outline"
-            class="mb-4 text-caption"
-          >
-            {{ $t('mail_apps_script_access_warning') }}
-          </v-alert>
-
-          <!-- Ready-to-Copy Apps Script Code Box -->
-          <div class="mrp-code-box rounded-xl border overflow-hidden">
-            <div class="mrp-code-toolbar px-3 py-2 d-flex align-center justify-space-between flex-wrap ga-2 border-b">
-              <div class="d-flex align-center ga-2">
-                <v-icon size="16" color="#1565C0">mdi-code-braces</v-icon>
-                <span class="text-caption font-weight-bold text-high-emphasis">Code.gs</span>
-              </div>
-              <div class="d-flex align-center ga-2">
-                <v-btn
-                  type="button"
-                  size="x-small"
-                  color="#AD1457"
-                  variant="tonal"
-                  rounded
-                  class="text-none font-weight-bold"
-                  prepend-icon="mdi-key-plus"
-                  @click="generateScriptSecret"
-                >
-                  {{ $t('mail_generate_secret') }}
-                </v-btn>
-                <v-btn
-                  type="button"
-                  size="x-small"
-                  :color="copiedAppsScript ? 'success' : '#1565C0'"
-                  variant="flat"
-                  rounded
-                  class="text-none font-weight-bold text-white"
-                  :prepend-icon="copiedAppsScript ? 'mdi-check-circle' : 'mdi-content-copy'"
-                  @click="copyAppsScriptCode"
-                >
-                  {{ copiedAppsScript ? $t('apps_script_copied') : $t('copy_apps_script') }}
-                </v-btn>
-              </div>
-            </div>
-            <pre class="mrp-code-pre pa-3"><code>{{ appsScriptCode }}</code></pre>
-          </div>
-        </v-card-text>
-
-        <v-card-actions class="pa-5 pt-0">
-          <v-spacer></v-spacer>
-          <v-btn variant="tonal" color="#1565C0" rounded class="text-none font-weight-bold" @click="appsScriptDialog = false">
-            {{ $t('close') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <!-- ==================== MANUAL RECOVERY LINK MODAL ==================== -->
-    <v-dialog v-model="manualLinkDialog" max-width="560" :retain-focus="false">
-      <v-card class="rounded-xl">
-        <div class="mrp-dialog-header">
-          <v-icon size="20" color="white" class="mr-2">mdi-link-variant-plus</v-icon>
-          <span>{{ $t('manual_reset_link_modal_title') }}</span>
-          <v-spacer></v-spacer>
-          <v-btn icon variant="text" color="white" size="small" @click="manualLinkDialog = false">
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-        </div>
-
-        <v-card-text v-if="manualLinkData" class="pa-5">
-          <!-- User Badge + Single-Use Expiry Chip -->
-          <div class="mrp-manual-user-bar rounded-xl pa-3 mb-4 d-flex align-center justify-space-between flex-wrap ga-2">
-            <div class="d-flex align-center ga-3" style="min-width: 0;">
-              <v-avatar size="38" color="rgba(173, 20, 87, 0.14)">
-                <span class="text-subtitle-2 font-weight-bold" style="color: #AD1457;">
-                  {{ (manualLinkData.user?.name || 'U').charAt(0).toUpperCase() }}
-                </span>
-              </v-avatar>
-              <div style="min-width: 0;">
-                <div class="text-body-2 font-weight-bold text-high-emphasis text-truncate">
-                  {{ manualLinkData.user?.name || '-' }}
-                </div>
-                <div class="text-caption text-medium-emphasis text-truncate">
-                  {{ manualLinkData.user?.email || '-' }}
-                </div>
-              </div>
-            </div>
-            <v-chip
-              size="small"
-              color="#1565C0"
-              variant="tonal"
-              class="font-weight-bold"
-              prepend-icon="mdi-timer-sand"
-            >
-              {{ $t('reset_link_expires_in', { minutes: manualLinkData.expire_minutes }) }}
-            </v-chip>
-          </div>
-
-          <p class="text-body-2 text-medium-emphasis mb-3" style="line-height: 1.5;">
-            {{ $t('manual_reset_link_modal_desc', { name: manualLinkData.user?.name || '', email: manualLinkData.user?.email || '' }) }}
-          </p>
-
-          <!-- Read-only Selectable Reset URL Box -->
-          <v-textarea
-            :model-value="manualLinkData.reset_url"
-            readonly
-            rows="2"
-            auto-grow
-            variant="outlined"
-            density="compact"
-            rounded
-            color="#1565C0"
-            prepend-inner-icon="mdi-link-lock"
-            hide-details
-            class="mrp-url-textarea mb-4"
-            @focus="$event.target.select()"
-          ></v-textarea>
-
-          <!-- Action Buttons: Copy & WhatsApp Share -->
-          <div class="d-flex align-center flex-wrap ga-2">
-            <v-btn
-              type="button"
-              :color="copiedResetLink ? 'success' : '#1565C0'"
-              variant="flat"
-              rounded
-              class="text-none font-weight-bold text-white flex-grow-1 mrp-pressable"
-              :prepend-icon="copiedResetLink ? 'mdi-check-circle' : 'mdi-content-copy'"
-              @click="copyManualResetLink"
-            >
-              {{ copiedResetLink ? $t('reset_link_copied') : $t('copy_reset_link') }}
-            </v-btn>
-
-            <v-btn
-              :href="manualLinkWhatsAppHref"
-              target="_blank"
-              rel="noopener noreferrer"
-              variant="flat"
-              rounded
-              class="text-none font-weight-bold flex-grow-1 mrp-whatsapp-btn mrp-pressable"
-              prepend-icon="mdi-whatsapp"
-            >
-              {{ $t('share_link_via_whatsapp') }}
-            </v-btn>
-          </div>
-        </v-card-text>
-
-        <v-card-actions class="pa-5 pt-0">
-          <v-spacer></v-spacer>
-          <v-btn variant="text" rounded class="text-none" @click="manualLinkDialog = false">
-            {{ $t('close') }}
+            {{ confirmUser && confirmUser._hasHistory ? $t('resend_recovery_email') : $t('send_recovery_email') }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -1591,8 +1491,10 @@
     <v-dialog v-model="errorDetailDialog" max-width="520" :retain-focus="false">
       <v-card class="rounded-xl">
         <v-card-title class="pa-4 pb-2 d-flex align-center ga-2">
-          <v-icon color="error">mdi-alert-circle-outline</v-icon>
-          <span class="text-subtitle-1 font-weight-bold">{{ $t('recovery_status_failed') }} — {{ $t('details') }}</span>
+          <v-icon :color="errorDetailLog?.effective_status === 'blocked' ? 'warning' : 'error'">
+            mdi-alert-circle-outline
+          </v-icon>
+          <span class="text-subtitle-1 font-weight-bold">{{ $t('recovery_error_detail_title') }}</span>
           <v-spacer></v-spacer>
           <v-btn icon variant="text" size="small" @click="errorDetailDialog = false">
             <v-icon>mdi-close</v-icon>
@@ -1600,7 +1502,7 @@
         </v-card-title>
         <v-card-text class="pa-4 pt-2">
           <div v-if="errorDetailLog" class="mb-3 text-caption text-medium-emphasis">
-            <strong>{{ errorDetailLog.email }}</strong> • {{ formatDateTime(errorDetailLog.created_at) }}
+            <strong>{{ errorDetailLog.email }}</strong> · {{ formatDateTime(errorDetailLog.created_at) }}
           </div>
           <pre class="mrp-error-pre pa-3 rounded-lg">{{ errorDetailLog?.error_message || '-' }}</pre>
         </v-card-text>
@@ -1609,7 +1511,7 @@
             size="small"
             variant="tonal"
             color="#1565C0"
-            rounded
+            rounded="lg"
             class="text-none"
             :prepend-icon="copiedError ? 'mdi-check' : 'mdi-content-copy'"
             @click="copyErrorText"
@@ -1617,14 +1519,14 @@
             {{ copiedError ? $t('copied') : $t('copy') }}
           </v-btn>
           <v-spacer></v-spacer>
-          <v-btn variant="text" rounded class="text-none" @click="errorDetailDialog = false">
+          <v-btn variant="text" rounded="lg" class="text-none" @click="errorDetailDialog = false">
             {{ $t('close') }}
           </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <!-- ==================== SUMMARY SNACKBAR WITH COUNTDOWN (RULE 5) ==================== -->
+    <!-- Summary Snackbar -->
     <v-snackbar
       v-model="snack.show"
       :timeout="7000"
@@ -1681,10 +1583,12 @@
 
 <script>
 import axios from 'axios';
+import * as XLSX from 'xlsx';
 import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import mitt from '@/plugins/mitt';
 import TableEmptyState from '@/components/common/TableEmptyState.vue';
+import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import {
   extractWsPayload,
   getWsReconnectSeq,
@@ -1704,15 +1608,54 @@ const _panelCache = {
 
 let _globalCacheListenerBound = false;
 
+function defaultMailSetting() {
+  return {
+    mailer: 'smtp',
+    transport: 'smtp',
+    config_source: '.env',
+    host: '',
+    port: 465,
+    scheme: 'smtps',
+    encryption: 'smtps',
+    username: '',
+    has_password: false,
+    from_address: '',
+    from_name: '',
+    app_base_url: '',
+    configured: false,
+    is_configured: false,
+    missing_requirements: [],
+    reset_expire_minutes: 60,
+    default_daily_limit: 10,
+    is_active: true,
+    last_tested_at: null,
+    last_test_status: null,
+    last_test_error: null,
+  };
+}
+
 function resolveEffectiveLogStatus(log) {
   if (!log) return 'never';
   if (log.effective_status) return log.effective_status;
   if (log.last_status) return log.last_status;
   if (log.used_at || log.last_used_at) return 'used';
+  if (log.status === 'blocked') return 'blocked';
   if (log.status === 'used') return 'used';
   if (log.status === 'failed') return 'failed';
   if (log.status === 'sent') return 'sent';
   return 'never';
+}
+
+function isSameLocalDay(isoString) {
+  if (!isoString) return false;
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return false;
+  const now = new Date();
+  return (
+    dt.getFullYear() === now.getFullYear() &&
+    dt.getMonth() === now.getMonth() &&
+    dt.getDate() === now.getDate()
+  );
 }
 
 function bindGlobalCacheSync() {
@@ -1721,32 +1664,60 @@ function bindGlobalCacheSync() {
   mitt.on('model-changed', (d) => {
     if (!d || !_panelCache.loaded) return;
     const { model, recordData } = extractWsPayload(d);
-    if (model === 'MailSetting') {
+    if (model === 'CompanySetting') {
       if (recordData && typeof recordData === 'object') {
-        _panelCache.mailSetting = { ...(_panelCache.mailSetting || defaultMailSetting()), ...recordData };
-      } else {
-        _panelCache.loaded = false;
+        const nextMs = { ...(_panelCache.mailSetting || defaultMailSetting()) };
+        if (recordData.reset_expire_minutes != null || recordData.recovery_reset_expire_minutes != null) {
+          nextMs.reset_expire_minutes = Number(recordData.reset_expire_minutes ?? recordData.recovery_reset_expire_minutes) || 60;
+        }
+        if (recordData.default_daily_limit != null || recordData.recovery_default_daily_limit != null) {
+          nextMs.default_daily_limit = Number(recordData.default_daily_limit ?? recordData.recovery_default_daily_limit) || 10;
+        }
+        if (recordData.is_active !== undefined || recordData.recovery_mail_active != null) {
+          const rawAct = recordData.is_active !== undefined ? recordData.is_active : recordData.recovery_mail_active;
+          nextMs.is_active = Boolean(rawAct === true || rawAct === 1 || rawAct === '1' || rawAct === 'true');
+        }
+        if (recordData.last_tested_at !== undefined || recordData.recovery_last_tested_at !== undefined) {
+          nextMs.last_tested_at = recordData.last_tested_at ?? recordData.recovery_last_tested_at ?? null;
+        }
+        if (recordData.last_test_status !== undefined || recordData.recovery_last_test_status !== undefined) {
+          nextMs.last_test_status = recordData.last_test_status ?? recordData.recovery_last_test_status ?? null;
+        }
+        if (recordData.last_test_error !== undefined || recordData.recovery_last_test_error !== undefined) {
+          nextMs.last_test_error = recordData.last_test_error ?? recordData.recovery_last_test_error ?? null;
+        }
+        _panelCache.mailSetting = nextMs;
       }
       return;
     }
     if (model === 'PasswordResetLog') {
       if (recordData && typeof recordData === 'object') {
         const logId = Number(recordData.id || 0);
-        const next = [...(_panelCache.logs || [])];
-        if (logId > 0) {
-          const idx = next.findIndex((item) => Number(item.id) === logId);
-          if (idx !== -1) next.splice(idx, 1, { ...next[idx], ...recordData });
-          else next.unshift(recordData);
+        const prevLogs = _panelCache.logs || [];
+        const existingIdx = logId > 0 ? prevLogs.findIndex((item) => Number(item.id) === logId) : -1;
+        const next = [...prevLogs];
+        if (existingIdx !== -1) {
+          next.splice(existingIdx, 1, { ...next[existingIdx], ...recordData });
         } else {
           next.unshift(recordData);
         }
-        _panelCache.logs = next.slice(0, 50);
+        _panelCache.logs = next.slice(0, 250);
         if (recordData.user_id) {
+          const prevSum = _panelCache.userRecoverySummary?.[recordData.user_id] || {};
+          const sentDelta = existingIdx === -1 && recordData.status === 'sent' && isSameLocalDay(recordData.created_at) ? 1 : 0;
+          const prevSentToday = Number(prevSum.sent_today ?? 0);
+          const limit = Number(prevSum.daily_recovery_limit ?? 10);
+          const nextSentToday = prevSentToday + sentDelta;
           _panelCache.userRecoverySummary = {
             ...(_panelCache.userRecoverySummary || {}),
             [recordData.user_id]: {
+              ...prevSum,
               ...recordData,
               effective_status: resolveEffectiveLogStatus(recordData),
+              last_status: resolveEffectiveLogStatus(recordData),
+              sent_today: nextSentToday,
+              remaining_today: Math.max(0, limit - nextSentToday),
+              limit_reached: limit <= 0 || nextSentToday >= limit,
             },
           };
         }
@@ -1755,52 +1726,6 @@ function bindGlobalCacheSync() {
       }
     }
   });
-}
-
-function isAppsScriptDevUrl(rawUrl) {
-  const url = String(rawUrl || '').trim().toLowerCase();
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.toLowerCase();
-    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
-    if (host.includes('script.google.com')) {
-      if (path.endsWith('/dev') || path.endsWith('/edit') || path === '/home' || path.startsWith('/home/')) {
-        return true;
-      }
-    }
-    if (host.includes('script.googleusercontent.com') && path.includes('/macros/echo')) {
-      return true;
-    }
-  } catch (e) {
-    if (/script\.google\.com\/.*\/(?:dev|edit)(?:[/?#]|$)/i.test(url)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function defaultMailSetting() {
-  return {
-    mailer: 'smtp',
-    host: 'smtp.gmail.com',
-    port: 587,
-    encryption: 'tls',
-    username: 'bachirvillamar@gmail.com',
-    has_password: false,
-    webhook_url: '',
-    has_api_key: false,
-    app_base_url: '',
-    from_address: 'bachirvillamar@gmail.com',
-    from_name: 'Jupiter ERP — Villamar',
-    reset_expire_minutes: 60,
-    is_active: true,
-    is_configured: false,
-    missing_requirements: [],
-    last_tested_at: null,
-    last_test_status: null,
-    last_test_error: null,
-  };
 }
 
 async function copyTextReliable(text, containerEl = null) {
@@ -1846,18 +1771,14 @@ async function copyTextReliable(text, containerEl = null) {
 
 export default {
   name: 'MailRecoveryPanel',
-  components: { TableEmptyState },
+  components: { TableEmptyState, TableColumnFilter },
   props: {
     users: {
       type: Array,
       default: () => [],
     },
-    initialBridgeSwitch: {
-      type: Boolean,
-      default: false,
-    },
   },
-  emits: ['summary', 'bridge-switch-consumed'],
+  emits: ['summary', 'user-updated', 'users-refresh'],
   data() {
     return {
       loading: false,
@@ -1865,59 +1786,43 @@ export default {
       savingMail: false,
       testingMail: false,
       diagnosingNetwork: false,
-      showPassword: false,
-      showApiKey: false,
       mailSetting: defaultMailSetting(),
-      mailForm: {
-        mailer: 'smtp',
-        host: 'smtp.gmail.com',
-        port: 587,
-        encryption: 'tls',
-        username: 'bachirvillamar@gmail.com',
-        password: '',
-        webhook_url: '',
-        api_key: '',
-        app_base_url: '',
-        from_address: 'bachirvillamar@gmail.com',
-        from_name: 'Jupiter ERP — Villamar',
+      policyForm: {
+        default_daily_limit: 10,
         reset_expire_minutes: 60,
         is_active: true,
+        apply_default_to_all_users: false,
       },
-      testRecipient: '',
+      testRecipient: 'bachirakf@gmail.com',
+      testLocale: 'en',
       testDiagnostic: null,
       dismissedPersistedError: false,
       diagnoseResult: null,
-      recoveryBlockedAlert: null,
-      // Setup Gmail Apps Script modal
-      appsScriptDialog: false,
-      copiedAppsScript: false,
-      // Instant manual recovery link modal
-      generatingLinkUserId: null,
-      manualLinkDialog: false,
-      manualLinkData: null,
-      copiedResetLink: false,
       logs: [],
       userRecoverySummary: {},
       userSearch: '',
+      userHeaderFilters: {},
+      logSearch: '',
       logStatusFilter: 'all',
+      logHeaderFilters: {},
       selectedLocale: 'en',
+      togglingRecoveryUserId: null,
+      limitMenuOpenId: null,
+      limitEditValue: 10,
+      savingLimitUserId: null,
       dispatchingUserId: null,
-      // Confirm recovery modal
       confirmDialog: false,
       confirmUser: null,
       confirmLocale: 'en',
-      // Preview modal
       previewDialog: false,
       previewLocale: 'en',
       previewHtml: '',
       previewSubject: '',
       loadingPreview: false,
       previewViewport: 'desktop',
-      // Error detail dialog
       errorDetailDialog: false,
       errorDetailLog: null,
       copiedError: false,
-      // Rule 5 Summary Snackbar
       snack: {
         show: false,
         title: '',
@@ -1929,7 +1834,6 @@ export default {
       },
       snackProgress: 100,
       snackTimer: null,
-      bridgeModalTimer: null,
     };
   },
   computed: {
@@ -1946,213 +1850,43 @@ export default {
         { short: 'ES', label: 'Español (ES)', value: 'es' },
       ];
     },
-    defaultAppOrigin() {
-      if (typeof window !== 'undefined' && window.location?.origin) {
-        return window.location.origin;
-      }
-      return 'https://villamar.jupiter.local';
-    },
-    transportOptions() {
-      return [
-        {
-          value: 'smtp',
-          label: this.$t('mail_transport_smtp'),
-          icon: 'mdi-server-network',
-          isHttps: false,
-        },
-        {
-          value: 'google_script',
-          label: this.$t('mail_transport_google_script'),
-          icon: 'mdi-google',
-          isHttps: true,
-        },
-        {
-          value: 'brevo',
-          label: this.$t('mail_transport_brevo'),
-          icon: 'mdi-send-circle-outline',
-          isHttps: true,
-        },
-        {
-          value: 'resend',
-          label: this.$t('mail_transport_resend'),
-          icon: 'mdi-lightning-bolt-outline',
-          isHttps: true,
-        },
-      ];
-    },
-    appsScriptCode() {
-      const typedSecret = String(this.mailForm.api_key || '').trim();
-      const secretLiteral = JSON.stringify(typedSecret);
-      const fallbackName = JSON.stringify(String(this.mailForm.from_name || 'Jupiter ERP — Villamar').trim() || 'Jupiter ERP — Villamar');
-      return [
-        `const SECRET = ${secretLiteral};`,
-        '',
-        'function doPost(e) {',
-        '  try {',
-        "    const data = JSON.parse((e && e.postData && e.postData.contents) || '{}');",
-        '    if (SECRET && data.secret !== SECRET) {',
-        '      return ContentService',
-        "        .createTextOutput(JSON.stringify({ success: false, error: 'Unauthorized: shared secret mismatch' }))",
-        '        .setMimeType(ContentService.MimeType.JSON);',
-        '    }',
-        '',
-        "    const to = String((data && data.to) || '').trim();",
-        '    if (!to || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)) {',
-        '      return ContentService',
-        "        .createTextOutput(JSON.stringify({ success: false, error: 'Missing or invalid recipient email (to)' }))",
-        '        .setMimeType(ContentService.MimeType.JSON);',
-        '    }',
-        '',
-        '    const options = {',
-        "      htmlBody: String(data.html || ''),",
-        `      name: String(data.from_name || ${fallbackName}),`,
-        '    };',
-        "    if (data.reply_to && String(data.reply_to).indexOf('@') !== -1) {",
-        '      options.replyTo = String(data.reply_to).trim();',
-        '    }',
-        '',
-        '    GmailApp.sendEmail(',
-        '      to,',
-        "      String(data.subject || 'Jupiter ERP').trim() || 'Jupiter ERP',",
-        "      String(data.text || ''),",
-        '      options',
-        '    );',
-        '',
-        '    return ContentService',
-        '      .createTextOutput(JSON.stringify({ success: true, sent_to: to }))',
-        '      .setMimeType(ContentService.MimeType.JSON);',
-        '  } catch (err) {',
-        '    return ContentService',
-        '      .createTextOutput(JSON.stringify({ success: false, error: String(err) }))',
-        '      .setMimeType(ContentService.MimeType.JSON);',
-        '  }',
-        '}',
-      ].join('\n');
-    },
-    manualLinkWhatsAppHref() {
-      const text = this.manualLinkData?.whatsapp_text || this.manualLinkData?.reset_url || '';
-      return `https://wa.me/?text=${encodeURIComponent(text)}`;
-    },
-    encryptionOptions() {
-      return [
-        { title: 'TLS (587)', short: 'TLS', value: 'tls' },
-        { title: 'SSL (465)', short: 'SSL', value: 'ssl' },
-        { title: this.$t('disabled'), short: this.$t('disabled'), value: '' },
-      ];
-    },
-    webhookUrlError() {
-      if (this.mailForm.mailer !== 'google_script') return [];
-      const url = String(this.mailForm.webhook_url || '').trim();
-      if (!url) return [];
-      if (isAppsScriptDevUrl(url)) {
-        return [this.$t('mail_apps_script_dev_url_hint')];
-      }
-      return [];
-    },
-    hasUnsavedMailChanges() {
-      const f = this.mailForm || {};
-      const s = this.mailSetting || {};
-      const norm = (v) => String(v ?? '').trim();
-      const mode = f.mailer || 'smtp';
-      const isSmtpMode = mode === 'smtp' || mode === 'log';
-      const isHttpsKeyMode = ['google_script', 'brevo', 'resend'].includes(mode);
-
-      if (mode !== (s.mailer || 'smtp')) return true;
-
-      if (isSmtpMode) {
-        if (String(f.password ?? '').trim() !== '') return true;
-        if (norm(f.host) !== norm(s.host || 'smtp.gmail.com')) return true;
-        if (Number(f.port || 0) !== Number(s.port || 587)) return true;
-        if (norm(f.encryption) !== norm(s.encryption)) return true;
-        if (norm(f.username) !== norm(s.username)) return true;
-      }
-
-      if (mode === 'google_script' && norm(f.webhook_url) !== norm(s.webhook_url)) {
-        return true;
-      }
-
-      if (isHttpsKeyMode && String(f.api_key ?? '').trim() !== '') {
-        return true;
-      }
-
-      if (norm(f.app_base_url) !== norm(s.app_base_url)) return true;
-      if (norm(f.from_address) !== norm(s.from_address)) return true;
-      if (norm(f.from_name) !== norm(s.from_name)) return true;
-      if (Number(f.reset_expire_minutes || 60) !== Number(s.reset_expire_minutes || 60)) return true;
-      if (Boolean(f.is_active) !== Boolean(s.is_active)) return true;
-
-      return false;
-    },
-    mailMissingConfigHint() {
-      const mode = this.mailForm.mailer || 'smtp';
-      if (mode === 'google_script') {
-        const url = String(this.mailForm.webhook_url || '').trim();
-        let validHttps = false;
-        if (url && /^https:\/\//i.test(url)) {
-          try {
-            const parsed = new URL(url);
-            validHttps = parsed.protocol === 'https:' && Boolean(parsed.hostname);
-          } catch (e) {
-            validHttps = false;
-          }
-        }
-        if (!validHttps) {
-          return this.$t('mail_missing_webhook_hint');
-        }
-        if (isAppsScriptDevUrl(url)) {
-          return this.$t('mail_apps_script_dev_url_hint');
-        }
-        return '';
-      }
-      if (mode === 'brevo' || mode === 'resend') {
-        const typedKey = String(this.mailForm.api_key || '').trim();
-        if (!this.mailSetting.has_api_key && !typedKey) {
-          return this.$t('mail_missing_api_key_hint');
-        }
-        return '';
-      }
-      return '';
-    },
-    mailFormValid() {
-      const hasFrom = Boolean(String(this.mailForm.from_address || '').trim());
-      if (!hasFrom) return false;
-      const mode = this.mailForm.mailer || 'smtp';
-      if (mode === 'smtp') {
-        return Boolean(
-          String(this.mailForm.host || '').trim() &&
-          Number(this.mailForm.port) > 0
-        );
-      }
-      if (mode === 'google_script' && this.webhookUrlError.length > 0) {
-        return false;
-      }
-      return true;
-    },
-    isMailConfiguredReady() {
-      if (this.mailMissingConfigHint || !this.mailFormValid) {
-        return false;
+    isSmtpConfigured() {
+      if (typeof this.mailSetting?.configured === 'boolean') {
+        return this.mailSetting.configured;
       }
       if (typeof this.mailSetting?.is_configured === 'boolean') {
-        if (!this.mailSetting.is_configured) {
-          return false;
-        }
-        if (this.hasUnsavedMailChanges && (this.mailForm.mailer || 'smtp') !== (this.mailSetting.mailer || 'smtp')) {
-          return false;
-        }
-        return true;
+        return this.mailSetting.is_configured;
       }
-      return true;
+      return Boolean(this.mailSetting?.host && this.mailSetting?.port && this.mailSetting?.from_address);
     },
-    mailStatusChipTooltip() {
-      if (this.isMailConfiguredReady) return '';
-      if (this.mailMissingConfigHint) return this.mailMissingConfigHint;
-      if (this.hasUnsavedMailChanges) return this.$t('mail_unsaved_changes_hint');
+    missingRequirementsText() {
       const missing = Array.isArray(this.mailSetting?.missing_requirements)
         ? this.mailSetting.missing_requirements
         : [];
-      if (missing.includes('webhook_url')) return this.$t('mail_missing_webhook_hint');
-      if (missing.includes('api_key')) return this.$t('mail_missing_api_key_hint');
-      return this.$t('mail_setup_incomplete');
+      return missing.join(', ');
+    },
+    smtpHostPortLabel() {
+      const host = String(this.mailSetting?.host || '').trim();
+      const port = this.mailSetting?.port;
+      if (!host) return this.$t('mail_missing_badge');
+      return port ? `${host}:${port}` : host;
+    },
+    smtpSchemeLabel() {
+      return String(this.mailSetting?.encryption || this.mailSetting?.scheme || 'smtps').toUpperCase();
+    },
+    smtpFromLabel() {
+      const addr = String(this.mailSetting?.from_address || '').trim();
+      const name = String(this.mailSetting?.from_name || '').trim();
+      if (!addr) return this.$t('mail_missing_badge');
+      return name ? `${name} (${addr})` : addr;
+    },
+    smtpDiagnosticChecks() {
+      return Array.isArray(this.diagnoseResult?.checks) ? this.diagnoseResult.checks : [];
+    },
+    policyFormValid() {
+      const limit = Number(this.policyForm.default_daily_limit);
+      const expire = Number(this.policyForm.reset_expire_minutes);
+      return Number.isInteger(limit) && limit >= 1 && limit <= 500 && Number.isInteger(expire) && expire >= 5 && expire <= 1440;
     },
     activeDiagnostic() {
       if (this.testDiagnostic) {
@@ -2164,74 +1898,186 @@ export default {
         this.mailSetting?.last_test_error
       ) {
         const err = String(this.mailSetting.last_test_error || '');
-        const looksBlocked =
-          (this.mailSetting.mailer || 'smtp') === 'smtp' &&
-          /(10060|timed out|could not be established|connection refused|firewall|unreachable)/i.test(err);
-        const needsAppsScriptSetup =
-          this.mailForm.mailer === 'google_script' &&
-          (!String(this.mailForm.webhook_url || '').trim() || isAppsScriptDevUrl(this.mailForm.webhook_url));
+        const looksBlocked = /(10060|10051|timed out|could not be established|connection refused|firewall|unreachable)/i.test(err);
+        const looksGmailAuth = /(535|534-5\.7\.9|application-specific password|badcredentials|username and password not accepted)/i.test(err);
         return {
           success: false,
           message: err,
-          gmailHint: '',
+          gmailHint: looksGmailAuth ? this.$t('gmail_smtp_hint_body') : '',
           smtpPortBlocked: looksBlocked,
-          needsAppsScriptSetup,
         };
       }
       return null;
     },
-    filteredUsers() {
+    enrichedUsers() {
       const list = Array.isArray(this.users) ? this.users : [];
-      const q = String(this.userSearch || '').trim().toLowerCase();
-      if (!q) return list;
-      return list.filter((u) => {
-        const name = String(u.name || '').toLowerCase();
-        const email = String(u.email || '').toLowerCase();
-        const role = String(u.role?.name || '').toLowerCase();
-        return name.includes(q) || email.includes(q) || role.includes(q);
+      return list.map((u) => {
+        const summary =
+          this.userRecoverySummary?.[u.id] ||
+          this.userRecoverySummary?.[String(u.id)] ||
+          null;
+        const canRecover = (summary?.can_recover_password ?? u.can_recover_password ?? true) !== false;
+        const dailyLimit = Math.max(
+          1,
+          Number(summary?.daily_recovery_limit ?? u.daily_recovery_limit ?? this.mailSetting?.default_daily_limit ?? 10)
+        );
+        const sentToday = Math.max(0, Number(summary?.sent_today ?? u.sent_today ?? 0));
+        const limitReached = Boolean(summary?.limit_reached ?? (sentToday >= dailyLimit));
+        const quotaPct = Math.min(100, Math.round((sentToday / dailyLimit) * 100));
+        const quotaColor = limitReached
+          ? 'error'
+          : (sentToday >= Math.ceil(dailyLimit * 0.8) ? 'warning' : '#059669');
+        const info = this.getUserRecoveryInfo(u, summary);
+
+        return {
+          ...u,
+          _canRecover: canRecover,
+          _dailyLimit: dailyLimit,
+          _sentToday: sentToday,
+          _limitReached: limitReached,
+          _quotaPct: quotaPct,
+          _quotaColor: quotaColor,
+          _lastStatus: info.effectiveStatus,
+          _lastTimestamp: info.timestamp,
+          _lastError: info.error_message,
+          _hasHistory: info.hasHistory,
+        };
       });
     },
-    filteredLogs() {
+    enabledRecoveryCount() {
+      return this.enrichedUsers.filter((u) => u._canRecover).length;
+    },
+    blockedRecoveryCount() {
+      return this.enrichedUsers.filter((u) => !u._canRecover).length;
+    },
+    userTableHeaders() {
+      return [
+        { title: this.$t('user'), key: 'name', align: 'start' },
+        { title: this.$t('email'), key: 'email', align: 'start' },
+        { title: this.$t('role'), key: 'role', align: 'center' },
+        { title: this.$t('account_status'), key: 'is_active', align: 'center' },
+        { title: this.$t('recovery_access_col'), key: 'can_recover_password', align: 'center' },
+        { title: this.$t('daily_quota_col'), key: 'daily_limit_status', align: 'center' },
+        { title: this.$t('last_recovery_status'), key: 'last_status', align: 'center' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false },
+      ];
+    },
+    activeUserHeaderFilterCount() {
+      return Object.values(this.userHeaderFilters || {}).filter((arr) => Array.isArray(arr) && arr.length > 0).length;
+    },
+    hasUserHeaderFilters() {
+      return this.activeUserHeaderFilterCount > 0;
+    },
+    hasAnyUserFilter() {
+      return Boolean(String(this.userSearch || '').trim()) || this.hasUserHeaderFilters;
+    },
+    filteredUsers() {
+      let list = this.enrichedUsers;
+      const q = String(this.userSearch || '').trim().toLowerCase();
+      if (q) {
+        list = list.filter((u) =>
+          String(u.name || '').toLowerCase().includes(q) ||
+          String(u.email || '').toLowerCase().includes(q) ||
+          String(u.role?.name || '').toLowerCase().includes(q)
+        );
+      }
+      const filters = this.userHeaderFilters || {};
+      for (const [key, selected] of Object.entries(filters)) {
+        if (Array.isArray(selected) && selected.length > 0) {
+          list = list.filter((u) => selected.includes(this.getUserFilterValue(u, key)));
+        }
+      }
+      return list;
+    },
+    normalizedLogs() {
       const list = Array.isArray(this.logs) ? this.logs : [];
-      if (this.logStatusFilter === 'all') return list;
-      return list.filter((log) => this.resolveLogEffectiveStatus(log) === this.logStatusFilter);
+      return list.map((log) => {
+        const effStatus = resolveEffectiveLogStatus(log);
+        const userName = log.user_name || log.user?.name || this.resolveUserName(log.user_id, log.email);
+        const initiatorName =
+          log.initiator_name ||
+          log.initiator?.name ||
+          (log.channel === 'self_request' ? this.$t('self_service') : this.$t('system'));
+        const createdDate = log.created_date || (log.created_at ? String(log.created_at).slice(0, 10) : '-');
+        return {
+          ...log,
+          user_name: userName,
+          initiator_name: initiatorName,
+          effective_status: effStatus,
+          locale: String(log.locale || 'en').toLowerCase(),
+          created_date: createdDate,
+        };
+      });
+    },
+    logCounts() {
+      const counts = { sent: 0, used: 0, failed: 0, blocked: 0 };
+      this.normalizedLogs.forEach((l) => {
+        if (l.effective_status === 'sent') counts.sent += 1;
+        else if (l.effective_status === 'used') counts.used += 1;
+        else if (l.effective_status === 'failed') counts.failed += 1;
+        else if (l.effective_status === 'blocked') counts.blocked += 1;
+      });
+      return counts;
     },
     logHeaders() {
       return [
-        { title: this.$t('email'), key: 'email', align: 'start' },
-        { title: this.$t('created_by'), key: 'initiator', align: 'start' },
-        { title: this.$t('source'), key: 'channel', align: 'center' },
-        { title: this.$t('status'), key: 'status', align: 'center' },
+        { title: this.$t('recovery_col_target_user'), key: 'user_name', align: 'start' },
+        { title: this.$t('recovery_col_target_email'), key: 'email', align: 'start' },
+        { title: this.$t('recovery_col_initiated_by'), key: 'initiator_name', align: 'start' },
+        { title: this.$t('recovery_col_channel'), key: 'channel', align: 'center' },
+        { title: this.$t('status'), key: 'effective_status', align: 'center' },
         { title: this.$t('language'), key: 'locale', align: 'center' },
-        { title: this.$t('date'), key: 'created_at', align: 'end' },
+        { title: this.$t('date'), key: 'created_date', align: 'end' },
       ];
     },
-  },
-  watch: {
-    initialBridgeSwitch(val) {
-      if (val && this.hasLoadedOnce && !this.loading) {
-        this.$nextTick(() => {
-          this.switchToGmailHttpsBridge();
-          this.$emit('bridge-switch-consumed');
-        });
+    activeLogHeaderFilterCount() {
+      return Object.values(this.logHeaderFilters || {}).filter((arr) => Array.isArray(arr) && arr.length > 0).length;
+    },
+    hasLogHeaderFilters() {
+      return this.activeLogHeaderFilterCount > 0;
+    },
+    hasAnyLogFilter() {
+      return (
+        this.logStatusFilter !== 'all' ||
+        Boolean(String(this.logSearch || '').trim()) ||
+        this.hasLogHeaderFilters
+      );
+    },
+    filteredLogs() {
+      let list = this.normalizedLogs;
+      if (this.logStatusFilter !== 'all') {
+        list = list.filter((l) => l.effective_status === this.logStatusFilter);
       }
+      const q = String(this.logSearch || '').trim().toLowerCase();
+      if (q) {
+        list = list.filter((l) =>
+          String(l.user_name || '').toLowerCase().includes(q) ||
+          String(l.email || '').toLowerCase().includes(q) ||
+          String(l.initiator_name || '').toLowerCase().includes(q) ||
+          String(l.channel || '').toLowerCase().includes(q) ||
+          String(l.effective_status || '').toLowerCase().includes(q) ||
+          String(l.error_message || '').toLowerCase().includes(q)
+        );
+      }
+      const filters = this.logHeaderFilters || {};
+      for (const [key, selected] of Object.entries(filters)) {
+        if (Array.isArray(selected) && selected.length > 0) {
+          list = list.filter((l) => selected.includes(this.getLogFilterValue(l, key)));
+        }
+      }
+      return list;
     },
   },
   mounted() {
     bindGlobalCacheSync();
-    const uiLang = String(this.main.lang?.code || 'en').toLowerCase();
-    this.selectedLocale = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
-    this.confirmLocale = this.selectedLocale;
-    this.previewLocale = this.selectedLocale;
-    this.testRecipient = this.auth.user?.email || '';
+    const uiLang = String(this.main.lang?.code || 'en').toLowerCase().slice(0, 2);
+    const normLang = ['en', 'fr', 'es'].includes(uiLang) ? uiLang : 'en';
+    this.selectedLocale = normLang;
+    this.confirmLocale = normLang;
+    this.previewLocale = normLang;
+    this.testLocale = normLang;
 
     this.hydrateOrFetch();
-    if (this.initialBridgeSwitch && this.hasLoadedOnce && !this.loading) {
-      this.$nextTick(() => {
-        this.switchToGmailHttpsBridge();
-        this.$emit('bridge-switch-consumed');
-      });
-    }
     mitt.on('model-changed', this._onModelChanged);
   },
   beforeUnmount() {
@@ -2239,33 +2085,147 @@ export default {
       clearInterval(this.snackTimer);
       this.snackTimer = null;
     }
-    if (this.bridgeModalTimer) {
-      clearTimeout(this.bridgeModalTimer);
-      this.bridgeModalTimer = null;
-    }
     mitt.off('model-changed', this._onModelChanged);
   },
   methods: {
+    isUserChipCol(key) {
+      return ['role', 'is_active', 'can_recover_password', 'daily_limit_status', 'last_status', 'actions'].includes(key);
+    },
+    getUserChipWidth(key) {
+      if (key === 'role') return 92;
+      if (key === 'is_active') return 74;
+      if (key === 'can_recover_password') return 112;
+      if (key === 'daily_limit_status') return 84;
+      if (key === 'last_status') return 88;
+      if (key === 'actions') return 132;
+      return 84;
+    },
     isLogChipCol(key) {
-      return ['channel', 'status', 'locale'].includes(key);
+      return ['channel', 'effective_status', 'locale'].includes(key);
     },
     getLogChipWidth(key) {
       if (key === 'channel') return 100;
-      if (key === 'status') return 80;
-      if (key === 'locale') return 44;
+      if (key === 'effective_status') return 82;
+      if (key === 'locale') return 46;
       return 84;
     },
-    getLogNameSkeletonWidth(row) {
-      const widths = [128, 108, 140, 116, 134, 112];
-      return widths[(row - 1) % widths.length];
-    },
-    getLogEmailSkeletonWidth(row) {
-      const widths = [176, 154, 188, 162, 170, 148];
-      return widths[(row - 1) % widths.length];
-    },
     getTextSkeletonWidth(row, colIdx) {
-      const widths = ['60%', '75%', '85%', '55%'];
+      const widths = ['62%', '78%', '86%', '58%'];
       return widths[(row + colIdx) % widths.length];
+    },
+    getUserFilterValue(u, key) {
+      if (key === 'name') return String(u.name || '-');
+      if (key === 'email') return String(u.email || '-');
+      if (key === 'role') return String(u.role?.name || '-');
+      if (key === 'is_active') return u.is_active ? 'active' : 'disabled';
+      if (key === 'can_recover_password') return u._canRecover ? 'enabled' : 'blocked';
+      if (key === 'daily_limit_status') return u._limitReached ? 'at_limit' : 'active';
+      if (key === 'last_status') return String(u._lastStatus || 'never');
+      return String(u[key] ?? '-');
+    },
+    getUserFilterLabel(key, val) {
+      if (key === 'is_active') return val === 'active' ? this.$t('active') : this.$t('disabled');
+      if (key === 'can_recover_password') {
+        return val === 'enabled' ? this.$t('recovery_access_enabled') : this.$t('recovery_access_blocked_spam');
+      }
+      if (key === 'daily_limit_status') {
+        return val === 'at_limit' ? this.$t('daily_quota_at_limit') : this.$t('daily_quota_active');
+      }
+      if (key === 'last_status') return this.statusChipMeta(val).label;
+      return val;
+    },
+    getUserFilterOptions(key) {
+      const allVals = new Set();
+      (this.enrichedUsers || []).forEach((u) => allVals.add(this.getUserFilterValue(u, key)));
+      const counts = {};
+      const q = String(this.userSearch || '').trim().toLowerCase();
+      const filters = this.userHeaderFilters || {};
+      (this.enrichedUsers || []).forEach((u) => {
+        if (q && !(
+          String(u.name || '').toLowerCase().includes(q) ||
+          String(u.email || '').toLowerCase().includes(q) ||
+          String(u.role?.name || '').toLowerCase().includes(q)
+        )) return;
+        for (const [fk, sel] of Object.entries(filters)) {
+          if (fk === key) continue;
+          if (Array.isArray(sel) && sel.length > 0 && !sel.includes(this.getUserFilterValue(u, fk))) return;
+        }
+        const val = this.getUserFilterValue(u, key);
+        counts[val] = (counts[val] || 0) + 1;
+      });
+      return [...allVals]
+        .sort((a, b) => this.getUserFilterLabel(key, a).localeCompare(this.getUserFilterLabel(key, b), undefined, { numeric: true, sensitivity: 'base' }))
+        .map((val) => ({
+          value: val,
+          label: this.getUserFilterLabel(key, val),
+          count: counts[val] ?? 0,
+        }));
+    },
+    getLogFilterValue(l, key) {
+      if (key === 'user_name') return String(l.user_name || '-');
+      if (key === 'email') return String(l.email || '-');
+      if (key === 'initiator_name') return String(l.initiator_name || '-');
+      if (key === 'channel') return String(l.channel || 'self_request');
+      if (key === 'effective_status') return String(l.effective_status || 'sent');
+      if (key === 'locale') return String(l.locale || 'en').toLowerCase();
+      if (key === 'created_date') return String(l.created_date || '-');
+      return String(l[key] ?? '-');
+    },
+    getLogFilterLabel(key, val) {
+      if (key === 'channel') return this.channelChipMeta(val).label;
+      if (key === 'effective_status') return this.statusChipMeta(val).label;
+      if (key === 'locale') return val.toUpperCase();
+      return val;
+    },
+    getLogFilterOptions(key) {
+      const allVals = new Set();
+      (this.normalizedLogs || []).forEach((l) => allVals.add(this.getLogFilterValue(l, key)));
+      const counts = {};
+      const q = String(this.logSearch || '').trim().toLowerCase();
+      const filters = this.logHeaderFilters || {};
+      (this.normalizedLogs || []).forEach((l) => {
+        if (this.logStatusFilter !== 'all' && l.effective_status !== this.logStatusFilter) return;
+        if (q && !(
+          String(l.user_name || '').toLowerCase().includes(q) ||
+          String(l.email || '').toLowerCase().includes(q) ||
+          String(l.initiator_name || '').toLowerCase().includes(q) ||
+          String(l.channel || '').toLowerCase().includes(q) ||
+          String(l.effective_status || '').toLowerCase().includes(q) ||
+          String(l.error_message || '').toLowerCase().includes(q)
+        )) return;
+        for (const [fk, sel] of Object.entries(filters)) {
+          if (fk === key) continue;
+          if (Array.isArray(sel) && sel.length > 0 && !sel.includes(this.getLogFilterValue(l, fk))) return;
+        }
+        const val = this.getLogFilterValue(l, key);
+        counts[val] = (counts[val] || 0) + 1;
+      });
+      const keys = [...allVals];
+      if (key === 'created_date') {
+        keys.sort((a, b) => b.localeCompare(a));
+      } else {
+        keys.sort((a, b) => this.getLogFilterLabel(key, a).localeCompare(this.getLogFilterLabel(key, b), undefined, { numeric: true, sensitivity: 'base' }));
+      }
+      return keys.map((val) => ({
+        value: val,
+        label: this.getLogFilterLabel(key, val),
+        count: counts[val] ?? 0,
+      }));
+    },
+    clearUserHeaderFilters() {
+      this.userHeaderFilters = {};
+    },
+    clearAllUserFilters() {
+      this.userSearch = '';
+      this.userHeaderFilters = {};
+    },
+    clearLogHeaderFilters() {
+      this.logHeaderFilters = {};
+    },
+    clearAllLogFilters() {
+      this.logSearch = '';
+      this.logStatusFilter = 'all';
+      this.logHeaderFilters = {};
     },
     hydrateOrFetch() {
       const uid = Number(this.auth.user?.id || 0);
@@ -2275,7 +2235,7 @@ export default {
         !hasMissedWsSince(_panelCache.lastWsSeq)
       ) {
         if (_panelCache.mailSetting) {
-          this.applyMailSetting(_panelCache.mailSetting, true);
+          this.applyMailSetting(_panelCache.mailSetting);
         }
         this.logs = Array.isArray(_panelCache.logs) ? [..._panelCache.logs] : [];
         this.userRecoverySummary = _panelCache.userRecoverySummary
@@ -2286,7 +2246,6 @@ export default {
       }
       this.fetchMailSettings(true);
     },
-
     persistCache() {
       _panelCache.userId = Number(this.auth.user?.id || 0);
       _panelCache.loaded = true;
@@ -2295,130 +2254,17 @@ export default {
       _panelCache.logs = [...this.logs];
       _panelCache.userRecoverySummary = { ...this.userRecoverySummary };
     },
-
-    applyMailSetting(ms, preserveTypedSecrets = false) {
+    applyMailSetting(ms) {
       if (!ms || typeof ms !== 'object') return;
       const merged = { ...defaultMailSetting(), ...ms };
       this.mailSetting = merged;
-      const currentPwd = preserveTypedSecrets ? this.mailForm.password : '';
-      const currentApiKey = preserveTypedSecrets ? this.mailForm.api_key : '';
-      this.mailForm = {
-        mailer: merged.mailer || 'smtp',
-        host: merged.host || 'smtp.gmail.com',
-        port: Number(merged.port || 587),
-        encryption: merged.encryption || '',
-        username: merged.username || '',
-        password: currentPwd,
-        webhook_url: merged.webhook_url || '',
-        api_key: currentApiKey,
-        app_base_url: merged.app_base_url || '',
-        from_address: merged.from_address || '',
-        from_name: merged.from_name || '',
-        reset_expire_minutes: Number(merged.reset_expire_minutes || 60),
+      this.policyForm = {
+        default_daily_limit: Math.max(1, Math.min(500, Number(merged.default_daily_limit || 10))),
+        reset_expire_minutes: Math.max(5, Math.min(1440, Number(merged.reset_expire_minutes || 60))),
         is_active: Boolean(merged.is_active),
+        apply_default_to_all_users: false,
       };
-      if (!this.testRecipient) {
-        this.testRecipient = this.auth.user?.email || merged.from_address || '';
-      }
     },
-
-    selectTransport(mailer) {
-      if (this.mailForm.mailer !== mailer) {
-        this.testDiagnostic = null;
-      }
-      this.mailForm.mailer = mailer;
-    },
-
-    transportLabel(mailer) {
-      const map = {
-        smtp: this.$t('mail_transport_smtp'),
-        google_script: this.$t('mail_transport_google_script'),
-        brevo: this.$t('mail_transport_brevo'),
-        resend: this.$t('mail_transport_resend'),
-      };
-      return map[mailer] || String(mailer || 'smtp').toUpperCase();
-    },
-
-    switchToGmailHttpsBridge() {
-      if (this.mailForm.mailer !== 'google_script') {
-        this.testDiagnostic = null;
-      }
-      this.mailForm.mailer = 'google_script';
-      this.$nextTick(() => {
-        const el = this.$refs.mailConfigCard;
-        if (el && typeof el.scrollIntoView === 'function') {
-          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-        if (!String(this.mailForm.webhook_url || '').trim()) {
-          if (this.bridgeModalTimer) {
-            clearTimeout(this.bridgeModalTimer);
-          }
-          this.bridgeModalTimer = setTimeout(() => {
-            this.bridgeModalTimer = null;
-            this.openAppsScriptDialog();
-          }, 220);
-        }
-      });
-    },
-
-    openAppsScriptDialog() {
-      this.copiedAppsScript = false;
-      if (
-        !this.mailSetting.has_api_key &&
-        !String(this.mailForm.api_key || '').trim() &&
-        !String(this.mailForm.webhook_url || '').trim()
-      ) {
-        this.generateScriptSecret();
-      }
-      this.appsScriptDialog = true;
-    },
-
-    generateScriptSecret() {
-      const bytes = new Uint8Array(24);
-      if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
-        window.crypto.getRandomValues(bytes);
-      } else {
-        for (let i = 0; i < bytes.length; i += 1) {
-          bytes[i] = Math.floor(Math.random() * 256);
-        }
-      }
-      this.mailForm.api_key = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      this.showApiKey = true;
-    },
-
-    async copyAppsScriptCode() {
-      const ok = await copyTextReliable(this.appsScriptCode);
-      if (ok) {
-        this.copiedAppsScript = true;
-        setTimeout(() => {
-          this.copiedAppsScript = false;
-        }, 2500);
-      }
-    },
-
-    dismissTestDiagnostic() {
-      this.testDiagnostic = null;
-      this.dismissedPersistedError = true;
-    },
-
-    async runNetworkDiagnostics() {
-      this.diagnosingNetwork = true;
-      try {
-        const res = await axios.post('/api/admin/mail-settings/diagnose');
-        this.diagnoseResult = res.data || null;
-      } catch (e) {
-        const msg = e.response?.data?.message || this.$t('error_occurred');
-        this.triggerSummary({
-          title: this.$t('error'),
-          message: msg,
-          type: 'error',
-          icon: 'mdi-alert-circle',
-        });
-      } finally {
-        this.diagnosingNetwork = false;
-      }
-    },
-
     async fetchMailSettings(force = false) {
       if (!force && this.hasLoadedOnce && !hasMissedWsSince(_panelCache.lastWsSeq)) return;
       this.loading = true;
@@ -2427,7 +2273,7 @@ export default {
         const res = await axios.get('/api/admin/mail-settings');
         const data = res.data || {};
         if (data.mail_setting) {
-          this.applyMailSetting(data.mail_setting, false);
+          this.applyMailSetting(data.mail_setting);
         }
         this.logs = Array.isArray(data.logs) ? data.logs : [];
         this.userRecoverySummary =
@@ -2446,87 +2292,67 @@ export default {
         });
       } finally {
         this.loading = false;
-        if (this.initialBridgeSwitch && this.hasLoadedOnce) {
-          this.$nextTick(() => {
-            this.switchToGmailHttpsBridge();
-            this.$emit('bridge-switch-consumed');
-          });
-        }
       }
     },
-
     async saveMailSettings() {
-      if (!this.mailFormValid) return false;
+      if (!this.policyFormValid) return false;
       this.savingMail = true;
       try {
-        const mode = this.mailForm.mailer || 'smtp';
-        const isSmtpMode = mode === 'smtp' || mode === 'log';
-        const isHttpsKeyMode = ['google_script', 'brevo', 'resend'].includes(mode);
-
         const payload = {
-          mailer: mode,
-          host: String(this.mailForm.host || '').trim() || 'smtp.gmail.com',
-          port: Number(this.mailForm.port || 587),
-          encryption: this.mailForm.encryption || null,
-          username: String(this.mailForm.username || '').trim() || null,
-          webhook_url: String(this.mailForm.webhook_url || '').trim() || null,
-          app_base_url: String(this.mailForm.app_base_url || '').trim() || null,
-          from_address: String(this.mailForm.from_address || '').trim(),
-          from_name: String(this.mailForm.from_name || '').trim() || null,
-          reset_expire_minutes: Math.max(5, Math.min(1440, Number(this.mailForm.reset_expire_minutes || 60))),
-          is_active: Boolean(this.mailForm.is_active),
+          default_daily_limit: Math.max(1, Math.min(500, Number(this.policyForm.default_daily_limit || 10))),
+          reset_expire_minutes: Math.max(5, Math.min(1440, Number(this.policyForm.reset_expire_minutes || 60))),
+          is_active: Boolean(this.policyForm.is_active),
+          apply_default_to_all_users: Boolean(this.policyForm.apply_default_to_all_users),
         };
-        if (isSmtpMode && String(this.mailForm.password || '').trim() !== '') {
-          payload.password = this.mailForm.password;
-        }
-        if (isHttpsKeyMode && String(this.mailForm.api_key || '').trim() !== '') {
-          payload.api_key = String(this.mailForm.api_key).trim();
-        }
-
         const res = await axios.put('/api/admin/mail-settings', payload);
-        if (res.data?.mail_setting) {
-          this.applyMailSetting(res.data.mail_setting, false);
+        const data = res.data || {};
+        if (data.mail_setting) {
+          this.applyMailSetting(data.mail_setting);
         }
-        this.mailForm.password = '';
-        this.mailForm.api_key = '';
-        this.showPassword = false;
-        this.showApiKey = false;
+        if (data.user_recovery_summary && typeof data.user_recovery_summary === 'object') {
+          this.userRecoverySummary = { ...data.user_recovery_summary };
+        }
+        if (payload.apply_default_to_all_users) {
+          this.$emit('users-refresh');
+        }
         this.persistCache();
 
         mitt.emit('model-changed', {
-          model: 'MailSetting',
+          model: 'CompanySetting',
           action: 'updated',
-          record_id: Number(this.mailSetting.id || 1),
-          record_data: { ...this.mailSetting },
+          record_id: 0,
+          record_data: {
+            recovery_reset_expire_minutes: this.mailSetting.reset_expire_minutes,
+            recovery_default_daily_limit: this.mailSetting.default_daily_limit,
+            recovery_mail_active: this.mailSetting.is_active ? '1' : '0',
+          },
           _local: true,
         });
 
-        const summaryDetails = [
-          {
-            icon: 'mdi-transit-connection-variant',
-            label: this.$t('mail_transport_mode'),
-            value: this.transportLabel(this.mailSetting.mailer),
-            color: '#1565C0',
-          },
-          {
-            icon: 'mdi-email-send-outline',
-            label: this.$t('mail_from_address'),
-            value: this.mailSetting.from_address || '-',
-            color: '#AD1457',
-          },
-          {
-            icon: 'mdi-timer-sand',
-            label: this.$t('mail_reset_expire_minutes'),
-            value: `${this.mailSetting.reset_expire_minutes} ${this.$t('ai_unit_minutes_short')}`,
-            color: '#1565C0',
-          },
-        ];
-
         this.triggerSummary({
-          title: this.$t('mail_settings_saved'),
+          title: this.$t('recovery_policy_saved'),
           type: 'success',
-          icon: 'mdi-email-check-outline',
-          details: summaryDetails,
+          icon: 'mdi-shield-check-outline',
+          details: [
+            {
+              icon: 'mdi-speedometer',
+              label: this.$t('default_daily_limit_label'),
+              value: `${this.mailSetting.default_daily_limit} ${this.$t('per_day_unit')}`,
+              color: '#AD1457',
+            },
+            {
+              icon: 'mdi-timer-sand',
+              label: this.$t('mail_reset_expire_minutes'),
+              value: `${this.mailSetting.reset_expire_minutes} ${this.$t('ai_unit_minutes_short')}`,
+              color: '#1565C0',
+            },
+            {
+              icon: 'mdi-email-lock-outline',
+              label: this.$t('recovery_policy_active_status'),
+              value: this.mailSetting.is_active ? this.$t('active') : this.$t('inactive'),
+              color: this.mailSetting.is_active ? '#059669' : '#64748B',
+            },
+          ],
         });
         return true;
       } catch (e) {
@@ -2542,67 +2368,42 @@ export default {
         this.savingMail = false;
       }
     },
-
+    async runNetworkDiagnostics() {
+      this.diagnosingNetwork = true;
+      try {
+        const res = await axios.post('/api/admin/mail-settings/diagnostics');
+        this.diagnoseResult = res.data || null;
+      } catch (e) {
+        const msg = e.response?.data?.message || this.$t('error_occurred');
+        this.triggerSummary({
+          title: this.$t('error'),
+          message: msg,
+          type: 'error',
+          icon: 'mdi-alert-circle',
+        });
+      } finally {
+        this.diagnosingNetwork = false;
+      }
+    },
+    dismissTestDiagnostic() {
+      this.testDiagnostic = null;
+      this.dismissedPersistedError = true;
+    },
     async sendTestEmail() {
       const recipient = String(this.testRecipient || '').trim();
       if (!recipient) return;
 
       this.dismissedPersistedError = false;
-
-      const missingHint = this.mailMissingConfigHint;
-      if (missingHint) {
-        const needsAppsScriptSetup =
-          this.mailForm.mailer === 'google_script' &&
-          (!String(this.mailForm.webhook_url || '').trim() || isAppsScriptDevUrl(this.mailForm.webhook_url));
-        this.testDiagnostic = {
-          success: false,
-          message: missingHint,
-          gmailHint: '',
-          smtpPortBlocked: false,
-          needsAppsScriptSetup,
-        };
-        this.triggerSummary({
-          title: this.$t('test_email_failed'),
-          message: missingHint,
-          type: 'error',
-          icon: 'mdi-email-alert-outline',
-        });
-        return;
-      }
-
-      if (!this.mailFormValid) {
-        const incompleteMsg = this.$t('mail_setup_incomplete');
-        this.testDiagnostic = {
-          success: false,
-          message: incompleteMsg,
-          gmailHint: '',
-          smtpPortBlocked: false,
-          needsAppsScriptSetup: false,
-        };
-        this.triggerSummary({
-          title: this.$t('test_email_failed'),
-          message: incompleteMsg,
-          type: 'error',
-          icon: 'mdi-email-alert-outline',
-        });
-        return;
-      }
-
-      if (this.hasUnsavedMailChanges) {
-        const saved = await this.saveMailSettings();
-        if (!saved) return;
-      }
-
       this.testingMail = true;
       this.testDiagnostic = null;
       try {
         const res = await axios.post('/api/admin/mail-settings/test', {
-          recipient_email: recipient,
-          locale: this.selectedLocale || 'en',
+          test_email: recipient,
+          locale: this.testLocale || 'en',
         });
         const data = res.data || {};
         if (data.mail_setting) {
-          this.applyMailSetting(data.mail_setting, true);
+          this.applyMailSetting(data.mail_setting);
         }
         this.persistCache();
         this.testDiagnostic = {
@@ -2610,7 +2411,6 @@ export default {
           message: data.message || recipient,
           gmailHint: '',
           smtpPortBlocked: false,
-          needsAppsScriptSetup: false,
         };
         this.triggerSummary({
           title: this.$t('test_email_sent_success'),
@@ -2618,13 +2418,14 @@ export default {
           icon: 'mdi-send-check-outline',
           details: [
             { icon: 'mdi-email-fast-outline', label: this.$t('test_email_recipient'), value: recipient, color: '#1565C0' },
-            { icon: 'mdi-transit-connection-variant', label: this.$t('mail_transport_mode'), value: this.transportLabel(this.mailSetting.mailer), color: '#AD1457' },
+            { icon: 'mdi-server-network', label: this.$t('mail_transport_mode'), value: 'SMTP (.env)', color: '#AD1457' },
+            { icon: 'mdi-translate', label: this.$t('email_language'), value: (this.testLocale || 'en').toUpperCase(), color: '#1565C0' },
           ],
         });
       } catch (e) {
         const data = e.response?.data || {};
         if (data.mail_setting) {
-          this.applyMailSetting(data.mail_setting, true);
+          this.applyMailSetting(data.mail_setting);
           this.persistCache();
         }
         const errMsg = data.error || data.message || this.$t('test_email_failed');
@@ -2632,17 +2433,11 @@ export default {
           ? data.gmail_app_password_hint
           : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
         const smtpPortBlocked = Boolean(data.smtp_port_blocked);
-        const transportNotConfigured = Boolean(data.transport_not_configured);
-        const needsAppsScriptSetup =
-          transportNotConfigured &&
-          this.mailForm.mailer === 'google_script' &&
-          (!String(this.mailForm.webhook_url || '').trim() || isAppsScriptDevUrl(this.mailForm.webhook_url));
         this.testDiagnostic = {
           success: false,
           message: errMsg,
           gmailHint: gmailHintText,
           smtpPortBlocked,
-          needsAppsScriptSetup,
         };
         this.triggerSummary({
           title: this.$t('test_email_failed'),
@@ -2654,18 +2449,16 @@ export default {
         this.testingMail = false;
       }
     },
-
     async openPreviewDialog() {
       this.previewDialog = true;
       await this.fetchEmailPreview(this.previewLocale || this.selectedLocale || 'en');
     },
-
     async fetchEmailPreview(locale) {
       const targetLocale = ['en', 'fr', 'es'].includes(locale) ? locale : 'en';
       this.previewLocale = targetLocale;
       this.loadingPreview = true;
       try {
-        const res = await axios.get('/api/admin/mail-settings/preview-reset-email', {
+        const res = await axios.get('/api/admin/mail-settings/preview', {
           params: { locale: targetLocale },
         });
         this.previewHtml = res.data?.html || '';
@@ -2682,14 +2475,142 @@ export default {
         this.loadingPreview = false;
       }
     },
-
+    async toggleUserRecovery(user, nextVal) {
+      if (!user) return;
+      this.togglingRecoveryUserId = user.id;
+      try {
+        const res = await axios.patch(`/api/admin/users/${user.id}/toggle-recovery`, {
+          can_recover_password: Boolean(nextVal),
+        });
+        const data = res.data || {};
+        const updatedUser = data.user || { ...user, can_recover_password: Boolean(nextVal) };
+        const prevSum = this.userRecoverySummary?.[user.id] || {};
+        const nextSum = data.summary && typeof data.summary === 'object'
+          ? { ...prevSum, ...data.summary }
+          : { ...prevSum, can_recover_password: Boolean(updatedUser.can_recover_password) };
+        this.userRecoverySummary = {
+          ...this.userRecoverySummary,
+          [user.id]: nextSum,
+        };
+        this.persistCache();
+        this.$emit('user-updated', updatedUser);
+        mitt.emit('model-changed', {
+          model: 'User',
+          action: 'updated',
+          record_id: Number(updatedUser.id),
+          record_data: updatedUser,
+          _local: true,
+        });
+        const isEnabled = Boolean(updatedUser.can_recover_password);
+        this.triggerSummary({
+          title: isEnabled ? this.$t('recovery_toggle_enabled_title') : this.$t('recovery_toggle_disabled_title'),
+          type: isEnabled ? 'success' : 'error',
+          icon: isEnabled ? 'mdi-shield-check-outline' : 'mdi-shield-off-outline',
+          details: [
+            { icon: 'mdi-account', label: this.$t('user'), value: updatedUser.name, color: '#AD1457' },
+            { icon: 'mdi-email-outline', label: this.$t('email'), value: updatedUser.email, color: '#1565C0' },
+            {
+              icon: isEnabled ? 'mdi-check-circle-outline' : 'mdi-block-helper',
+              label: this.$t('recovery_access_col'),
+              value: isEnabled ? this.$t('recovery_access_enabled') : this.$t('recovery_access_blocked_spam'),
+              color: isEnabled ? '#059669' : '#DC2626',
+            },
+          ],
+        });
+      } catch (e) {
+        const msg = e.response?.data?.message || this.$t('error_occurred');
+        this.triggerSummary({
+          title: this.$t('error'),
+          message: msg,
+          type: 'error',
+          icon: 'mdi-alert-circle',
+        });
+      } finally {
+        this.togglingRecoveryUserId = null;
+      }
+    },
+    openLimitEditor(user) {
+      this.limitEditValue = Number(user?._dailyLimit || user?.daily_recovery_limit || 10);
+      this.limitMenuOpenId = user.id;
+    },
+    isValidLimitValue(val) {
+      const n = Number(val);
+      return Number.isInteger(n) && n >= 1 && n <= 500;
+    },
+    async saveUserRecoveryLimit(user) {
+      const limit = Number(this.limitEditValue);
+      if (!user || !this.isValidLimitValue(limit)) return;
+      this.savingLimitUserId = user.id;
+      try {
+        const res = await axios.patch(`/api/admin/users/${user.id}/recovery-limit`, {
+          daily_recovery_limit: limit,
+        });
+        const data = res.data || {};
+        const updatedUser = data.user || { ...user, daily_recovery_limit: limit };
+        const prevSum = this.userRecoverySummary?.[user.id] || {};
+        const sentToday = Number(data.summary?.sent_today ?? prevSum.sent_today ?? user._sentToday ?? 0);
+        const nextSum = data.summary && typeof data.summary === 'object'
+          ? { ...prevSum, ...data.summary }
+          : {
+              ...prevSum,
+              daily_recovery_limit: limit,
+              sent_today: sentToday,
+              remaining_today: Math.max(0, limit - sentToday),
+              limit_reached: sentToday >= limit,
+            };
+        this.userRecoverySummary = {
+          ...this.userRecoverySummary,
+          [user.id]: nextSum,
+        };
+        this.limitMenuOpenId = null;
+        this.persistCache();
+        this.$emit('user-updated', updatedUser);
+        mitt.emit('model-changed', {
+          model: 'User',
+          action: 'updated',
+          record_id: Number(updatedUser.id),
+          record_data: updatedUser,
+          _local: true,
+        });
+        this.triggerSummary({
+          title: this.$t('daily_limit_updated'),
+          type: 'success',
+          icon: 'mdi-speedometer',
+          details: [
+            { icon: 'mdi-account', label: this.$t('user'), value: updatedUser.name, color: '#AD1457' },
+            {
+              icon: 'mdi-counter',
+              label: this.$t('daily_quota_col'),
+              value: `${sentToday} / ${limit}`,
+              color: '#1565C0',
+            },
+          ],
+        });
+      } catch (e) {
+        const msg = e.response?.data?.message || this.$t('error_occurred');
+        this.triggerSummary({
+          title: this.$t('error'),
+          message: msg,
+          type: 'error',
+          icon: 'mdi-alert-circle',
+        });
+      } finally {
+        this.savingLimitUserId = null;
+      }
+    },
+    sendDisabledReason(user) {
+      if (!user) return '';
+      if (!user.is_active) return this.$t('recovery_send_disabled_inactive');
+      if (!user._canRecover) return this.$t('recovery_send_disabled_blocked');
+      if (user._limitReached) return this.$t('recovery_send_disabled_limit');
+      return '';
+    },
     openConfirmDialog(user) {
-      if (!user || !user.is_active) return;
+      if (!user || this.sendDisabledReason(user)) return;
       this.confirmUser = user;
       this.confirmLocale = this.selectedLocale || 'en';
       this.confirmDialog = true;
     },
-
     async confirmDispatchRecovery() {
       const user = this.confirmUser;
       if (!user) return;
@@ -2699,6 +2620,18 @@ export default {
           locale: this.confirmLocale || 'en',
         });
         const data = res.data || {};
+        if (data.summary && typeof data.summary === 'object') {
+          this.userRecoverySummary = {
+            ...this.userRecoverySummary,
+            [user.id]: { ...(this.userRecoverySummary?.[user.id] || {}), ...data.summary },
+          };
+          this.$emit('user-updated', {
+            ...user,
+            sent_today: data.summary.sent_today ?? user.sent_today,
+            daily_recovery_limit: data.summary.daily_recovery_limit ?? user.daily_recovery_limit,
+            can_recover_password: data.summary.can_recover_password ?? user.can_recover_password,
+          });
+        }
         if (data.log) {
           this.upsertLogEntry(data.log);
           mitt.emit('model-changed', {
@@ -2709,20 +2642,31 @@ export default {
             _local: true,
           });
         }
-        this.recoveryBlockedAlert = null;
         this.confirmDialog = false;
         this.triggerSummary({
           title: this.$t('recovery_email_dispatched'),
           type: 'success',
           icon: 'mdi-email-fast-outline',
           details: [
-            { icon: 'mdi-account', label: this.$t('name'), value: user.name, color: '#AD1457' },
+            { icon: 'mdi-account', label: this.$t('user'), value: user.name, color: '#AD1457' },
             { icon: 'mdi-email-outline', label: this.$t('email'), value: user.email, color: '#1565C0' },
             { icon: 'mdi-translate', label: this.$t('email_language'), value: (this.confirmLocale || 'en').toUpperCase(), color: '#1565C0' },
           ],
         });
       } catch (e) {
         const data = e.response?.data || {};
+        if (data.summary && typeof data.summary === 'object') {
+          this.userRecoverySummary = {
+            ...this.userRecoverySummary,
+            [user.id]: { ...(this.userRecoverySummary?.[user.id] || {}), ...data.summary },
+          };
+          this.$emit('user-updated', {
+            ...user,
+            sent_today: data.summary.sent_today ?? user.sent_today,
+            daily_recovery_limit: data.summary.daily_recovery_limit ?? user.daily_recovery_limit,
+            can_recover_password: data.summary.can_recover_password ?? user.can_recover_password,
+          });
+        }
         if (data.log) {
           this.upsertLogEntry(data.log);
           mitt.emit('model-changed', {
@@ -2738,27 +2682,6 @@ export default {
         const gmailHintText = typeof data.gmail_app_password_hint === 'string'
           ? data.gmail_app_password_hint
           : (data.gmail_app_password_hint ? this.$t('gmail_smtp_hint_body') : '');
-        if (data.smtp_port_blocked || data.transport_not_configured || data.gmail_app_password_hint) {
-          let alertTitle = this.$t('mail_smtp_blocked_banner_title');
-          let alertBody = this.$t('mail_smtp_blocked_banner_body');
-          let alertIcon = 'mdi-shield-alert-outline';
-          if (data.transport_not_configured) {
-            alertTitle = this.$t('mail_setup_incomplete');
-            alertBody = errMsg || this.mailMissingConfigHint || this.$t('mail_setup_incomplete');
-            alertIcon = 'mdi-email-alert-outline';
-          } else if (data.gmail_app_password_hint && !data.smtp_port_blocked) {
-            alertTitle = this.$t('gmail_smtp_hint_title');
-            alertBody = gmailHintText || this.$t('gmail_smtp_hint_body');
-            alertIcon = 'mdi-google';
-          }
-          this.recoveryBlockedAlert = {
-            user,
-            title: alertTitle,
-            body: alertBody,
-            icon: alertIcon,
-            message: errMsg,
-          };
-        }
         this.triggerSummary({
           title: this.$t('recovery_email_failed'),
           message: gmailHintText ? `${errMsg} — ${gmailHintText}` : errMsg,
@@ -2769,80 +2692,185 @@ export default {
         this.dispatchingUserId = null;
       }
     },
+    upsertLogEntry(log) {
+      if (!log || typeof log !== 'object') return;
+      const logId = Number(log.id || 0);
+      const nextLogs = [...this.logs];
+      const existsIdx = logId > 0 ? nextLogs.findIndex((item) => Number(item.id) === logId) : -1;
+      if (existsIdx !== -1) {
+        nextLogs.splice(existsIdx, 1, { ...nextLogs[existsIdx], ...log });
+      } else {
+        nextLogs.unshift(log);
+      }
+      this.logs = nextLogs.slice(0, 250);
 
-    async generateManualResetLink(user) {
-      if (!user || !user.is_active) return;
-      this.generatingLinkUserId = user.id;
-      try {
-        const locale = this.selectedLocale || 'en';
-        const res = await axios.post(`/api/admin/users/${user.id}/generate-reset-link`, {
-          locale,
-        });
-        const data = res.data || {};
-        if (data.log) {
-          this.upsertLogEntry(data.log);
-          mitt.emit('model-changed', {
-            model: 'PasswordResetLog',
-            action: 'created',
-            record_id: Number(data.log.id || 0),
-            record_data: data.log,
-            _local: true,
+      if (log.user_id) {
+        const prevSum = this.userRecoverySummary?.[log.user_id] || {};
+        const isNewSentToday = existsIdx === -1 && log.status === 'sent' && isSameLocalDay(log.created_at);
+        const prevSentToday = Number(prevSum.sent_today ?? 0);
+        const limit = Number(prevSum.daily_recovery_limit ?? 10);
+        const nextSentToday = prevSentToday + (isNewSentToday ? 1 : 0);
+        const effStatus = resolveEffectiveLogStatus(log);
+        this.userRecoverySummary = {
+          ...this.userRecoverySummary,
+          [log.user_id]: {
+            ...prevSum,
+            ...log,
+            effective_status: effStatus,
+            last_status: effStatus,
+            last_sent_at: log.created_at || prevSum.last_sent_at,
+            last_used_at: log.used_at || prevSum.last_used_at,
+            last_error: log.error_message ?? prevSum.last_error,
+            sent_today: nextSentToday,
+            remaining_today: Math.max(0, limit - nextSentToday),
+            limit_reached: limit <= 0 || nextSentToday >= limit,
+          },
+        };
+      }
+      this.persistCache();
+    },
+    _onModelChanged(d) {
+      if (!d) return;
+      const { model, recordData, isBulk, isLocal } = extractWsPayload(d);
+      const actorId = Number(d.actor_id || d.user_id || 0);
+      const myId = Number(this.auth.user?.id || 0);
+      const isRemoteUpdate = !isLocal && (!actorId || actorId !== myId);
+
+      if (model === 'CompanySetting') {
+        if (recordData && typeof recordData === 'object') {
+          const updatedMs = { ...this.mailSetting };
+          let changed = false;
+          if (recordData.reset_expire_minutes != null || recordData.recovery_reset_expire_minutes != null) {
+            updatedMs.reset_expire_minutes = Number(recordData.reset_expire_minutes ?? recordData.recovery_reset_expire_minutes) || 60;
+            changed = true;
+          }
+          if (recordData.default_daily_limit != null || recordData.recovery_default_daily_limit != null) {
+            updatedMs.default_daily_limit = Number(recordData.default_daily_limit ?? recordData.recovery_default_daily_limit) || 10;
+            changed = true;
+          }
+          if (recordData.is_active !== undefined || recordData.recovery_mail_active != null) {
+            const rawAct = recordData.is_active !== undefined ? recordData.is_active : recordData.recovery_mail_active;
+            updatedMs.is_active = Boolean(rawAct === true || rawAct === 1 || rawAct === '1' || rawAct === 'true');
+            changed = true;
+          }
+          if (recordData.last_tested_at !== undefined || recordData.recovery_last_tested_at !== undefined) {
+            updatedMs.last_tested_at = recordData.last_tested_at ?? recordData.recovery_last_tested_at ?? null;
+          }
+          if (recordData.last_test_status !== undefined || recordData.recovery_last_test_status !== undefined) {
+            updatedMs.last_test_status = recordData.last_test_status ?? recordData.recovery_last_test_status ?? null;
+          }
+          if (recordData.last_test_error !== undefined || recordData.recovery_last_test_error !== undefined) {
+            updatedMs.last_test_error = recordData.last_test_error ?? recordData.recovery_last_test_error ?? null;
+          }
+          if (changed) {
+            this.applyMailSetting(updatedMs);
+            this.persistCache();
+            if (isRemoteUpdate) {
+              this.triggerSummary({
+                title: this.$t('recovery_policy_saved'),
+                type: 'success',
+                icon: 'mdi-shield-sync-outline',
+                isRemote: true,
+                details: [
+                  {
+                    icon: 'mdi-speedometer',
+                    label: this.$t('default_daily_limit_label'),
+                    value: `${updatedMs.default_daily_limit} ${this.$t('per_day_unit')}`,
+                    color: '#AD1457',
+                  },
+                ],
+              });
+            }
+          }
+        }
+        return;
+      }
+
+      if (model === 'User') {
+        if (isBulk || !recordData || !recordData.id) {
+          this.fetchMailSettings(true);
+          return;
+        }
+        if (recordData && typeof recordData === 'object' && recordData.id) {
+          const prevSum = this.userRecoverySummary?.[recordData.id] || {};
+          const nextLimit = Number(recordData.daily_recovery_limit ?? prevSum.daily_recovery_limit ?? 10);
+          const nextSent = Number(recordData.sent_today ?? prevSum.sent_today ?? 0);
+          this.userRecoverySummary = {
+            ...this.userRecoverySummary,
+            [recordData.id]: {
+              ...prevSum,
+              ...(recordData.can_recover_password !== undefined ? { can_recover_password: Boolean(recordData.can_recover_password) } : {}),
+              daily_recovery_limit: nextLimit,
+              sent_today: nextSent,
+              remaining_today: Math.max(0, nextLimit - nextSent),
+              limit_reached: nextLimit <= 0 || nextSent >= nextLimit,
+            },
+          };
+          this.persistCache();
+        }
+        return;
+      }
+
+      if (model === 'PasswordResetLog') {
+        if (recordData && typeof recordData === 'object') {
+          this.upsertLogEntry(recordData);
+        } else {
+          this.fetchMailSettings(true);
+        }
+        if (isRemoteUpdate && recordData) {
+          const eff = resolveEffectiveLogStatus(recordData);
+          this.triggerSummary({
+            title: eff === 'failed' || eff === 'blocked'
+              ? this.$t('recovery_email_failed')
+              : this.$t('recovery_email_dispatched'),
+            type: eff === 'failed' || eff === 'blocked' ? 'error' : 'success',
+            icon: eff === 'failed' || eff === 'blocked' ? 'mdi-email-alert-outline' : 'mdi-email-fast-outline',
+            isRemote: true,
+            details: [
+              { icon: 'mdi-email-outline', label: this.$t('email'), value: recordData.email || '-', color: '#1565C0' },
+              {
+                icon: 'mdi-check-decagram-outline',
+                label: this.$t('status'),
+                value: this.statusChipMeta(eff).label,
+                color: eff === 'failed' || eff === 'blocked' ? 'error' : '#AD1457',
+              },
+            ],
           });
         }
-        this.recoveryBlockedAlert = null;
-        this.manualLinkData = {
-          user,
-          reset_url: data.reset_url || '',
-          expires_at: data.expires_at || null,
-          expire_minutes: Number(data.expire_minutes || this.mailSetting.reset_expire_minutes || 60),
-          whatsapp_text: data.whatsapp_text || data.reset_url || '',
-          locale,
-        };
-        this.copiedResetLink = false;
-        this.manualLinkDialog = true;
-        this.triggerSummary({
-          title: this.$t('manual_reset_link_modal_title'),
-          type: 'success',
-          icon: 'mdi-link-variant-plus',
-          details: [
-            { icon: 'mdi-account', label: this.$t('name'), value: user.name, color: '#AD1457' },
-            { icon: 'mdi-email-outline', label: this.$t('email'), value: user.email, color: '#1565C0' },
-            { icon: 'mdi-link-variant', label: this.$t('source'), value: this.$t('recovery_channel_manual_link'), color: '#00838F' },
-          ],
-        });
-      } catch (e) {
-        const data = e.response?.data || {};
-        const msg = data.error || data.message || this.$t('error_occurred');
-        this.triggerSummary({
-          title: this.$t('error'),
-          message: msg,
-          type: 'error',
-          icon: 'mdi-alert-circle',
-        });
-      } finally {
-        this.generatingLinkUserId = null;
       }
     },
-
-    async copyManualResetLink() {
-      const url = this.manualLinkData?.reset_url || '';
-      const ok = await copyTextReliable(url);
-      if (ok) {
-        this.copiedResetLink = true;
-        setTimeout(() => {
-          this.copiedResetLink = false;
-        }, 2500);
+    getUserRecoveryInfo(user, summary = null) {
+      if (!user) {
+        return { effectiveStatus: 'never', timestamp: null, error_message: null, hasHistory: false };
       }
-    },
+      const fromSummary =
+        summary ||
+        this.userRecoverySummary?.[user.id] ||
+        this.userRecoverySummary?.[String(user.id)] ||
+        null;
+      const fromLogs =
+        (this.logs || []).find(
+          (l) =>
+            Number(l.user_id) === Number(user.id) ||
+            (l.email && user.email && String(l.email).toLowerCase() === String(user.email).toLowerCase())
+        ) || null;
 
+      const latest = fromSummary?.last_status || fromSummary?.status ? fromSummary : (fromLogs || null);
+      if (!latest) {
+        return { effectiveStatus: 'never', timestamp: null, error_message: null, hasHistory: false };
+      }
+      const effectiveStatus = resolveEffectiveLogStatus(latest);
+      if (effectiveStatus === 'never') {
+        return { effectiveStatus: 'never', timestamp: null, error_message: null, hasHistory: false };
+      }
+      return {
+        effectiveStatus,
+        timestamp: latest.used_at || latest.last_used_at || latest.created_at || latest.sent_at || latest.last_sent_at || null,
+        error_message: latest.error_message || latest.last_error || null,
+        hasHistory: true,
+      };
+    },
     channelChipMeta(channel) {
-      if (channel === 'admin_manual_link') {
-        return {
-          color: '#00838F',
-          icon: 'mdi-link-variant',
-          label: this.$t('recovery_channel_manual_link'),
-        };
-      }
       if (channel === 'admin_resend') {
         return {
           color: '#AD1457',
@@ -2856,123 +2884,6 @@ export default {
         label: this.$t('recovery_channel_self'),
       };
     },
-
-    upsertLogEntry(log) {
-      if (!log || typeof log !== 'object') return;
-      const logId = Number(log.id || 0);
-      const nextLogs = [...this.logs];
-      if (logId > 0) {
-        const idx = nextLogs.findIndex((item) => Number(item.id) === logId);
-        if (idx !== -1) {
-          nextLogs.splice(idx, 1, { ...nextLogs[idx], ...log });
-        } else {
-          nextLogs.unshift(log);
-        }
-      } else {
-        nextLogs.unshift(log);
-      }
-      this.logs = nextLogs.slice(0, 50);
-
-      if (log.user_id) {
-        this.userRecoverySummary = {
-          ...this.userRecoverySummary,
-          [log.user_id]: {
-            ...log,
-            effective_status: this.resolveLogEffectiveStatus(log),
-          },
-        };
-      }
-      this.persistCache();
-    },
-
-    _onModelChanged(d) {
-      if (!d) return;
-      const { model, recordData, isLocal } = extractWsPayload(d);
-      const actorId = Number(d.actor_id || d.user_id || 0);
-      const myId = Number(this.auth.user?.id || 0);
-      const isRemoteUpdate = !isLocal && (!actorId || actorId !== myId);
-
-      if (model === 'MailSetting') {
-        if (recordData && typeof recordData === 'object') {
-          this.applyMailSetting(recordData, true);
-          this.persistCache();
-        } else {
-          this.fetchMailSettings(true);
-        }
-        if (isRemoteUpdate) {
-          this.triggerSummary({
-            title: this.$t('mail_settings_saved'),
-            type: 'success',
-            icon: 'mdi-email-sync-outline',
-            isRemote: true,
-            details: [
-              { icon: 'mdi-transit-connection-variant', label: this.$t('mail_transport_mode'), value: this.transportLabel(this.mailSetting.mailer), color: '#1565C0' },
-              { icon: 'mdi-email-send-outline', label: this.$t('mail_from_address'), value: this.mailSetting.from_address || '-', color: '#AD1457' },
-            ],
-          });
-        }
-        return;
-      }
-
-      if (model === 'PasswordResetLog') {
-        if (recordData && typeof recordData === 'object') {
-          this.upsertLogEntry(recordData);
-        } else {
-          this.fetchMailSettings(true);
-        }
-        if (isRemoteUpdate && recordData) {
-          const eff = this.resolveLogEffectiveStatus(recordData);
-          const isManualLink = recordData.channel === 'admin_manual_link';
-          this.triggerSummary({
-            title: eff === 'failed'
-              ? this.$t('recovery_email_failed')
-              : (isManualLink ? this.$t('manual_reset_link_modal_title') : this.$t('recovery_email_dispatched')),
-            type: eff === 'failed' ? 'error' : 'success',
-            icon: eff === 'failed'
-              ? 'mdi-email-alert-outline'
-              : (isManualLink ? 'mdi-link-variant-plus' : 'mdi-email-fast-outline'),
-            isRemote: true,
-            details: [
-              { icon: 'mdi-email-outline', label: this.$t('email'), value: recordData.email || '-', color: '#1565C0' },
-              { icon: 'mdi-check-decagram-outline', label: this.$t('status'), value: this.statusChipMeta(eff).label, color: eff === 'failed' ? 'error' : '#AD1457' },
-            ],
-          });
-        }
-      }
-    },
-
-    resolveLogEffectiveStatus(log) {
-      return resolveEffectiveLogStatus(log);
-    },
-
-    getUserRecoveryInfo(user) {
-      if (!user) {
-        return { effectiveStatus: 'never', timestamp: null, error_message: null, hasHistory: false };
-      }
-      const fromSummary =
-        this.userRecoverySummary?.[user.id] ||
-        this.userRecoverySummary?.[String(user.id)] ||
-        null;
-      const fromLogs =
-        (this.logs || []).find(
-          (l) =>
-            Number(l.user_id) === Number(user.id) ||
-            (l.email && user.email && String(l.email).toLowerCase() === String(user.email).toLowerCase())
-        ) || null;
-
-      const latest = fromSummary || fromLogs;
-      if (!latest) {
-        return { effectiveStatus: 'never', timestamp: null, error_message: null, hasHistory: false };
-      }
-      const effectiveStatus = this.resolveLogEffectiveStatus(latest);
-      return {
-        effectiveStatus,
-        timestamp: latest.used_at || latest.last_used_at || latest.created_at || latest.sent_at || latest.last_sent_at || null,
-        error_message: latest.error_message || latest.last_error || null,
-        hasHistory: true,
-      };
-    },
-
     statusChipMeta(status) {
       if (status === 'used') {
         return {
@@ -2988,6 +2899,13 @@ export default {
           label: this.$t('recovery_status_sent'),
         };
       }
+      if (status === 'blocked') {
+        return {
+          color: 'warning',
+          icon: 'mdi-shield-off-outline',
+          label: this.$t('recovery_status_blocked'),
+        };
+      }
       if (status === 'failed') {
         return {
           color: 'error',
@@ -3001,12 +2919,10 @@ export default {
         label: this.$t('never_sent'),
       };
     },
-
     resolveUserName(userId, fallbackEmail) {
       const matched = (this.users || []).find((u) => Number(u.id) === Number(userId));
       return matched?.name || fallbackEmail || '-';
     },
-
     formatDateTime(iso) {
       if (!iso) return '-';
       const dt = new Date(iso);
@@ -3022,13 +2938,11 @@ export default {
         return dt.toLocaleString();
       }
     },
-
     openErrorDetail(log) {
       this.errorDetailLog = log;
       this.copiedError = false;
       this.errorDetailDialog = true;
     },
-
     async copyErrorText() {
       const text = this.errorDetailLog?.error_message || '';
       const ok = await copyTextReliable(text);
@@ -3039,7 +2953,24 @@ export default {
         }, 2000);
       }
     },
-
+    exportLogsXlsx() {
+      if (!this.filteredLogs.length) return;
+      const rows = this.filteredLogs.map((l) => ({
+        [this.$t('recovery_col_target_user')]: l.user_name,
+        [this.$t('recovery_col_target_email')]: l.email,
+        [this.$t('recovery_col_initiated_by')]: l.initiator_name,
+        [this.$t('recovery_col_channel')]: this.channelChipMeta(l.channel).label,
+        [this.$t('status')]: this.statusChipMeta(l.effective_status).label,
+        [this.$t('language')]: (l.locale || 'en').toUpperCase(),
+        [this.$t('date')]: this.formatDateTime(l.created_at),
+        [this.$t('details')]: l.error_message || '',
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'RecoveryLogs');
+      const stamp = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `password-recovery-logs-${stamp}.xlsx`);
+    },
     triggerSummary(snap) {
       if (this.snackTimer) clearInterval(this.snackTimer);
       this.snack = {
@@ -3060,13 +2991,11 @@ export default {
       }, 100);
       this.$emit('summary', { ...snap, _handledLocally: true });
     },
-
     onSnackModelChange(val) {
       if (!val) {
         this.closeSnack();
       }
     },
-
     closeSnack() {
       if (this.snackTimer) {
         clearInterval(this.snackTimer);
@@ -3079,6 +3008,50 @@ export default {
 </script>
 
 <style scoped>
+.mrp-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.mrp-kpi-tile {
+  background: rgba(var(--v-theme-surface), 0.9);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mrp-kpi-icon-pill {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.mrp-kpi-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mrp-kpi-label {
+  font-size: 0.68rem;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.35px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mrp-kpi-val {
+  font-size: 1.15rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
 .mrp-panel-card {
   position: relative;
   overflow: hidden;
@@ -3107,6 +3080,44 @@ export default {
   flex-shrink: 0;
 }
 
+.mrp-env-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .mrp-env-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.mrp-env-cell {
+  background: rgba(21, 101, 192, 0.045);
+  border: 1px solid rgba(21, 101, 192, 0.16);
+  border-radius: 12px;
+  padding: 9px 12px;
+  min-width: 0;
+}
+.mrp-env-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(var(--v-theme-on-surface), 0.64);
+  margin-bottom: 3px;
+}
+.mrp-env-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(var(--v-theme-on-surface), 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.mrp-policy-switches {
+  background: rgba(173, 20, 87, 0.04);
+  border: 1px solid rgba(173, 20, 87, 0.16);
+}
+
 .mrp-primary-btn {
   box-shadow: 0 3px 10px rgba(173, 20, 87, 0.28) !important;
 }
@@ -3118,103 +3129,6 @@ export default {
   transform: scale(0.97);
 }
 
-/* Delivery Method / Transport Selector */
-.mrp-transport-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-@media (max-width: 480px) {
-  .mrp-transport-grid {
-    grid-template-columns: 1fr;
-  }
-}
-.mrp-transport-pill {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  border: 1.5px solid rgba(var(--v-theme-on-surface), 0.14);
-  background: rgba(var(--v-theme-surface), 0.75);
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-  transition: border-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
-              background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
-              transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.mrp-transport-pill:active {
-  transform: scale(0.98);
-}
-.mrp-transport-pill:focus-visible {
-  outline: 2px solid #1565C0;
-  outline-offset: 2px;
-}
-@media (hover: hover) and (pointer: fine) {
-  .mrp-transport-pill:hover:not(.is-active) {
-    border-color: rgba(21, 101, 192, 0.45);
-    background: rgba(21, 101, 192, 0.06);
-  }
-}
-.mrp-transport-pill.is-active {
-  border-color: #AD1457;
-  background: rgba(173, 20, 87, 0.1);
-  box-shadow: 0 2px 8px rgba(173, 20, 87, 0.14);
-}
-.mrp-transport-pill.is-active.is-https {
-  border-color: #1565C0;
-  background: rgba(21, 101, 192, 0.11);
-  box-shadow: 0 2px 8px rgba(21, 101, 192, 0.16);
-}
-.mrp-transport-pill-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  color: #1565C0;
-}
-.mrp-transport-pill.is-active .mrp-transport-pill-icon {
-  background: #AD1457;
-  color: #FFFFFF;
-}
-.mrp-transport-pill.is-active.is-https .mrp-transport-pill-icon {
-  background: #1565C0;
-  color: #FFFFFF;
-}
-.mrp-transport-pill-label {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.25;
-}
-:global(.v-theme--dark) .mrp-transport-pill-icon {
-  color: #90CAF9;
-}
-
-/* Gmail HTTPS Bridge Info Card */
-.mrp-bridge-card {
-  background: rgba(21, 101, 192, 0.07);
-  border: 1px solid rgba(21, 101, 192, 0.28);
-}
-.mrp-bridge-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(21, 101, 192, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-/* Network & Port Diagnostics Box */
 .mrp-diag-box {
   background: rgba(21, 101, 192, 0.045);
   border: 1px solid rgba(21, 101, 192, 0.22);
@@ -3225,102 +3139,9 @@ export default {
   border: 1px solid rgba(217, 119, 6, 0.35);
 }
 
-/* Apps Script Setup Modal */
-.mrp-step-badge {
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
-  background: #1565C0;
-  color: #FFFFFF;
-  font-size: 12px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-.mrp-code-box {
-  border-color: rgba(var(--v-theme-on-surface), 0.14) !important;
-  background: rgba(var(--v-theme-on-surface), 0.035);
-}
-.mrp-code-toolbar {
-  background: rgba(21, 101, 192, 0.06);
-}
-.mrp-code-pre {
-  margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-x: auto;
-  max-height: 280px;
-}
-
-/* Manual Recovery Link Modal */
-.mrp-manual-user-bar {
-  background: rgba(var(--v-theme-on-surface), 0.035);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
-.mrp-url-textarea :deep(textarea) {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: 1.45;
-  word-break: break-all;
-}
-.mrp-whatsapp-btn {
-  background-color: #25D366 !important;
-  color: #062814 !important;
-}
-@media (hover: hover) and (pointer: fine) {
-  .mrp-whatsapp-btn:hover {
-    background-color: #1EBE5D !important;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mrp-pressable,
-  .mrp-transport-pill {
-    transition: opacity 150ms ease;
-    transform: none !important;
-  }
-}
-
 .mrp-test-box {
   background: rgba(21, 101, 192, 0.04);
   border: 1px solid rgba(21, 101, 192, 0.2);
-}
-
-.mrp-unsaved-note {
-  background: rgba(217, 119, 6, 0.1);
-  border: 1px solid rgba(217, 119, 6, 0.3);
-}
-
-.mrp-search-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(var(--v-theme-surface), 0.9);
-  border: 1.5px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: 9999px;
-  padding: 5px 14px;
-  min-width: 190px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.mrp-search-wrap:focus-within {
-  border-color: #AD1457;
-  box-shadow: 0 0 0 3px rgba(173, 20, 87, 0.16);
-}
-.mrp-search-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  font-size: 0.82rem;
-  font-family: inherit;
-  color: inherit;
-}
-.mrp-search-input::placeholder {
-  opacity: 0.55;
 }
 
 .mrp-lang-pills {
@@ -3351,21 +3172,24 @@ export default {
   color: #FFFFFF;
 }
 
-.mrp-user-list {
-  max-height: 470px;
-  overflow-y: auto;
-  border-color: rgba(var(--v-theme-on-surface), 0.09) !important;
-  background: rgba(var(--v-theme-on-surface), 0.015);
+.mrp-th {
+  padding: 10px 12px !important;
+  white-space: nowrap;
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-surface), 1);
 }
-.mrp-user-row {
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-  transition: background-color 0.16s ease;
+.mrp-th-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.35px;
+  opacity: 0.78;
 }
-.mrp-user-row:last-child {
-  border-bottom: none;
-}
-.mrp-user-row:hover {
-  background: rgba(173, 20, 87, 0.035);
+
+.mrp-quota-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .mrp-dialog-header {
@@ -3414,6 +3238,13 @@ export default {
   margin: 0;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .mrp-pressable {
+    transition: opacity 150ms ease;
+    transform: none !important;
+  }
+}
+
 .app-skel-cell :deep(.v-skeleton-loader__avatar),
 .app-skel-cell :deep(.v-skeleton-loader__button) {
   width: 100% !important;
@@ -3446,7 +3277,7 @@ export default {
   border-radius: inherit !important;
 }
 
-/* Data Table Skeleton Loader (matches Warehouse Management exact pattern) */
+/* Data Table Skeleton Loader */
 .mrp-table :deep(.v-data-table-rows-loading),
 .mrp-table :deep(.v-data-table-rows-loading > td) {
   display: contents !important;

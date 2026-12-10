@@ -176,7 +176,16 @@ export const useAuth = defineStore("Auth", {
     },
     forget_password: async function (email = null, locale = null) {
       const targetEmail = (email ?? this.model.email ?? "").trim();
-      const targetLocale = locale || localStorage.getItem("language") || "en";
+      let rawLocale = locale;
+      if (!rawLocale) {
+        try {
+          rawLocale = localStorage.getItem("language");
+        } catch (_) {
+          rawLocale = "en";
+        }
+      }
+      const normalizedLocale = String(rawLocale || "en").trim().toLowerCase().slice(0, 2);
+      const targetLocale = ["en", "fr", "es"].includes(normalizedLocale) ? normalizedLocale : "en";
       const response = await axios.post("/api/auth/forgot-password", {
         email: targetEmail,
         locale: targetLocale,
@@ -185,15 +194,15 @@ export const useAuth = defineStore("Auth", {
     },
     validate_reset_token: async function (email, token) {
       const response = await axios.post("/api/auth/reset-password/validate", {
-        email: (email ?? "").trim(),
-        token: token ?? "",
+        email: String(email ?? "").trim(),
+        token: String(token ?? "").trim(),
       });
       return response.data;
     },
     reset_password: async function ({ email, token, password, password_confirmation } = {}) {
       const response = await axios.post("/api/auth/reset-password", {
-        email: (email ?? this.model.email ?? "").trim(),
-        token: token ?? "",
+        email: String(email ?? this.model.email ?? "").trim(),
+        token: String(token ?? "").trim(),
         password: password ?? this.model.password ?? "",
         password_confirmation: password_confirmation ?? this.model.confirmPassword ?? "",
       });
@@ -218,6 +227,10 @@ export const useAuth = defineStore("Auth", {
     isAdmin: (state) => {
       if (state.user?.role?.is_super_admin) return true;
       return (state.user?.role?.permissions || []).includes('users.manage');
+    },
+    canRecoverPassword: (state) => {
+      if (!state.user) return false;
+      return state.user.can_recover_password !== false;
     },
     hasPermission: (state) => (key) => {
       if (!state.user?.role) return false;

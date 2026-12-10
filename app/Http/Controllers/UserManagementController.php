@@ -2,38 +2,74 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\User;
+use App\Models\PasswordResetLog;
 use App\Models\Role;
+use App\Models\User;
+use App\Services\DynamicMailService;
 use App\Traits\BroadcastsModelChanges;
-use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 class UserManagementController extends Controller
 {
     use BroadcastsModelChanges;
 
+    public function __construct(
+        private ?DynamicMailService $mailService = null
+    ) {
+        $this->mailService ??= app(DynamicMailService::class);
+    }
+
     /**
-     * List all users with their roles.
+     * Format a user record consistently with AI permissions and password recovery quota fields.
+     *
+     * @return array<string, mixed>
+     */
+    private function formatUser(User $user, int $sentToday): array
+    {
+        $limit = $user->effectiveDailyRecoveryLimit();
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role_id' => $user->role_id,
+            'role' => $user->role,
+            'can_select_ai_model' => $user->can_select_ai_model,
+            'can_select_ai_model_computed' => $user->can_select_ai_model_computed,
+            'allowed_ai_models' => $user->allowed_ai_models,
+            'effective_allowed_ai_models' => $user->effective_allowed_ai_models,
+            'default_ai_model' => $user->default_ai_model,
+            'effective_default_ai_model' => $user->effective_default_ai_model,
+            'is_active' => (bool) $user->is_active,
+            'can_recover_password' => (bool) ($user->can_recover_password ?? true),
+            'daily_recovery_limit' => $limit,
+            'sent_today' => $sentToday,
+            'remaining_today' => max(0, $limit - $sentToday),
+            'limit_reached' => $limit <= 0 || $sentToday >= $limit,
+            'created_at' => $user->created_at,
+        ];
+    }
+
+    /**
+     * List all users with their roles and today's recovery usage.
      */
     public function index(): JsonResponse
     {
-        $users = User::with('role')->get()->map(function ($user) {
-            return [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role_id' => $user->role_id,
-                'role' => $user->role,
-                'can_select_ai_model' => $user->can_select_ai_model,
-                'can_select_ai_model_computed' => $user->can_select_ai_model_computed,
-                'allowed_ai_models' => $user->allowed_ai_models,
-                'effective_allowed_ai_models' => $user->effective_allowed_ai_models,
-                'default_ai_model' => $user->default_ai_model,
-                'effective_default_ai_model' => $user->effective_default_ai_model,
-                'is_active' => $user->is_active,
-                'created_at' => $user->created_at,
-            ];
+        $sentTodayByUser = PasswordResetLog::query()
+            ->whereNotNull('user_id')
+            ->where('status', PasswordResetLog::STATUS_SENT)
+            ->where('created_at', '>=', now()->startOfDay())
+            ->selectRaw('user_id, COUNT(*) as cnt')
+            ->groupBy('user_id')
+            ->pluck('cnt', 'user_id');
+
+        $users = User::with('role')->get()->map(function (User $user) use ($sentTodayByUser) {
+            $sentToday = (int) ($sentTodayByUser[$user->id] ?? 0);
+
+            return $this->formatUser($user, $sentToday);
         });
 
         return response()->json([
@@ -56,6 +92,8 @@ class UserManagementController extends Controller
             'allowed_ai_models' => 'nullable|array',
             'allowed_ai_models.*' => 'string|max:150',
             'default_ai_model' => 'nullable|string|max:150',
+            'can_recover_password' => 'sometimes|boolean',
+            'daily_recovery_limit' => 'sometimes|nullable|integer|min:1|max:500',
         ]);
 
         $normalized = $this->normalizeAndValidateAiModels(
@@ -71,30 +109,24 @@ class UserManagementController extends Controller
         $data['default_ai_model'] = $normalized['default_ai_model'] ?? $fallbackDefault;
         $data['password'] = Hash::make($data['password']);
         $data['is_active'] = true;
+        $data['can_recover_password'] = array_key_exists('can_recover_password', $data)
+            ? (bool) $data['can_recover_password']
+            : true;
+        $data['daily_recovery_limit'] = isset($data['daily_recovery_limit'])
+            ? (int) $data['daily_recovery_limit']
+            : $this->mailService->getDefaultDailyLimit();
 
         $user = User::create($data);
         $user->load('role');
 
-        $this->broadcastChange('User', 'created', $user->id, [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'role_id' => $user->role_id,
-            'role' => $user->role,
-            'can_select_ai_model' => $user->can_select_ai_model,
-            'can_select_ai_model_computed' => $user->can_select_ai_model_computed,
-            'allowed_ai_models' => $user->allowed_ai_models,
-            'effective_allowed_ai_models' => $user->effective_allowed_ai_models,
-            'default_ai_model' => $user->default_ai_model,
-            'effective_default_ai_model' => $user->effective_default_ai_model,
-            'is_active' => $user->is_active,
-        ]);
+        $payload = $this->formatUser($user, 0);
+        $this->broadcastChange('User', 'created', $user->id, $payload);
 
-        return response()->json(['user' => $user], 201);
+        return response()->json(['user' => $payload], 201);
     }
 
     /**
-     * Update user details (role, name, email, optionally password, AI model permissions).
+     * Update user details (role, name, email, optionally password, AI model permissions, recovery quota).
      */
     public function update(Request $request, User $user): JsonResponse
     {
@@ -107,6 +139,8 @@ class UserManagementController extends Controller
             'allowed_ai_models' => 'nullable|array',
             'allowed_ai_models.*' => 'string|max:150',
             'default_ai_model' => 'nullable|string|max:150',
+            'can_recover_password' => 'sometimes|boolean',
+            'daily_recovery_limit' => 'sometimes|nullable|integer|min:1|max:500',
         ]);
 
         $normalized = $this->normalizeAndValidateAiModels(
@@ -121,9 +155,8 @@ class UserManagementController extends Controller
         if ($request->user()->id === $user->id) {
             $newRole = Role::find($data['role_id']);
             if ($user->isSuperAdmin() && !$newRole->is_super_admin) {
-                // Check if there are other super admin users
                 $otherSuperAdmins = User::where('id', '!=', $user->id)
-                    ->whereHas('role', fn($q) => $q->where('is_super_admin', true))
+                    ->whereHas('role', fn ($q) => $q->where('is_super_admin', true))
                     ->count();
                 if ($otherSuperAdmins === 0) {
                     return response()->json([
@@ -134,6 +167,13 @@ class UserManagementController extends Controller
         }
 
         $fallbackDefault = User::defaultConfiguredAiModel();
+        $canRecover = array_key_exists('can_recover_password', $data)
+            ? (bool) $data['can_recover_password']
+            : (bool) ($user->can_recover_password ?? true);
+        $dailyLimit = array_key_exists('daily_recovery_limit', $data) && $data['daily_recovery_limit'] !== null
+            ? (int) $data['daily_recovery_limit']
+            : $user->effectiveDailyRecoveryLimit();
+
         $updateData = [
             'name' => $data['name'],
             'email' => $data['email'],
@@ -141,6 +181,8 @@ class UserManagementController extends Controller
             'can_select_ai_model' => array_key_exists('can_select_ai_model', $data) ? $data['can_select_ai_model'] : $user->can_select_ai_model,
             'allowed_ai_models' => array_key_exists('allowed_ai_models', $data) ? $normalized['allowed_ai_models'] : $user->allowed_ai_models,
             'default_ai_model' => $normalized['default_ai_model'] ?? $user->default_ai_model ?? $fallbackDefault,
+            'can_recover_password' => $canRecover,
+            'daily_recovery_limit' => $dailyLimit,
         ];
 
         if (!empty($data['password'])) {
@@ -150,22 +192,16 @@ class UserManagementController extends Controller
         $user->update($updateData);
         $user->load('role');
 
-        $this->broadcastChange('User', 'updated', $user->id, [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'role_id' => $user->role_id,
-            'role' => $user->role,
-            'can_select_ai_model' => $user->can_select_ai_model,
-            'can_select_ai_model_computed' => $user->can_select_ai_model_computed,
-            'allowed_ai_models' => $user->allowed_ai_models,
-            'effective_allowed_ai_models' => $user->effective_allowed_ai_models,
-            'default_ai_model' => $user->default_ai_model,
-            'effective_default_ai_model' => $user->effective_default_ai_model,
-            'is_active' => $user->is_active,
-        ]);
+        if (!$canRecover) {
+            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        }
 
-        return response()->json(['user' => $user]);
+        $usage = $this->mailService->getDailyRecoveryUsage($user);
+        $payload = $this->formatUser($user, $usage['sent_today']);
+
+        $this->broadcastChange('User', 'updated', $user->id, $payload);
+
+        return response()->json(['user' => $payload]);
     }
 
     /**
@@ -173,7 +209,6 @@ class UserManagementController extends Controller
      */
     public function toggleActive(Request $request, User $user): JsonResponse
     {
-        // Cannot disable your own account
         if ($request->user()->id === $user->id) {
             return response()->json(['message' => 'Cannot disable your own account.'], 422);
         }
@@ -181,22 +216,17 @@ class UserManagementController extends Controller
         $user->update(['is_active' => !$user->is_active]);
         $user->load('role');
 
-        // If user was disabled, revoke all their tokens
         if (!$user->is_active) {
             $user->tokens()->delete();
         }
 
-        $this->broadcastChange('User', 'updated', $user->id, [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'role_id' => $user->role_id,
-            'role' => $user->role,
-            'is_active' => $user->is_active,
-        ]);
+        $usage = $this->mailService->getDailyRecoveryUsage($user);
+        $payload = $this->formatUser($user, $usage['sent_today']);
+
+        $this->broadcastChange('User', 'updated', $user->id, $payload);
 
         return response()->json([
-            'user' => $user,
+            'user' => $payload,
             'message' => $user->is_active ? 'User enabled successfully.' : 'User disabled successfully.',
         ]);
     }
@@ -224,4 +254,3 @@ class UserManagementController extends Controller
         ];
     }
 }
-

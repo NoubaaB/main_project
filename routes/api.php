@@ -89,8 +89,12 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get('admin/mail-settings', [App\Http\Controllers\MailRecoveryController::class, 'index']);
         Route::put('admin/mail-settings', [App\Http\Controllers\MailRecoveryController::class, 'update']);
         Route::post('admin/mail-settings/test', [App\Http\Controllers\MailRecoveryController::class, 'test']);
+        Route::post('admin/mail-settings/diagnostics', [App\Http\Controllers\MailRecoveryController::class, 'diagnose']);
         Route::post('admin/mail-settings/diagnose', [App\Http\Controllers\MailRecoveryController::class, 'diagnose']);
+        Route::get('admin/mail-settings/preview', [App\Http\Controllers\MailRecoveryController::class, 'previewResetEmail']);
         Route::get('admin/mail-settings/preview-reset-email', [App\Http\Controllers\MailRecoveryController::class, 'previewResetEmail']);
+        Route::patch('admin/users/{user}/toggle-recovery', [App\Http\Controllers\MailRecoveryController::class, 'toggleRecovery']);
+        Route::patch('admin/users/{user}/recovery-limit', [App\Http\Controllers\MailRecoveryController::class, 'updateRecoveryLimit']);
         Route::post('admin/users/{user}/send-password-reset', [App\Http\Controllers\MailRecoveryController::class, 'sendUserPasswordReset']);
         Route::post('admin/users/{user}/generate-reset-link', [App\Http\Controllers\MailRecoveryController::class, 'generateResetLink']);
 

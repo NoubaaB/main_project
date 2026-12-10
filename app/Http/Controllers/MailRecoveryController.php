@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\MailSetting;
+use App\Models\CompanySetting;
 use App\Models\PasswordResetLog;
 use App\Models\User;
 use App\Services\DynamicMailService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\DB;
 
 class MailRecoveryController extends Controller
 {
@@ -23,7 +23,7 @@ class MailRecoveryController extends Controller
 
     /**
      * Strict Super Admin guard: only roles with is_super_admin === true are permitted.
-     * Even users with 'users.manage' permission cannot access SMTP secrets or recovery dispatch.
+     * Even users with 'users.manage' permission cannot manage recovery mail policy or quotas.
      */
     private function ensureStrictSuperAdmin(Request $request): ?JsonResponse
     {
@@ -38,38 +38,37 @@ class MailRecoveryController extends Controller
     }
 
     /**
-     * GET /api/admin/mail-settings
-     * Return safe SMTP configuration (never the password), recent recovery logs, per-user summary, and support contact.
+     * Build per-user recovery summary map across ALL users (even those with 0 logs).
+     *
+     * @return array<int, array<string, mixed>>
      */
-    public function index(Request $request): JsonResponse
+    private function buildAllUsersSummary(): array
     {
-        if ($denied = $this->ensureStrictSuperAdmin($request)) {
-            return $denied;
-        }
+        $startOfDay = now()->startOfDay();
 
-        $setting = MailSetting::current();
+        $sentTodayByUser = PasswordResetLog::query()
+            ->whereNotNull('user_id')
+            ->where('status', PasswordResetLog::STATUS_SENT)
+            ->where('created_at', '>=', $startOfDay)
+            ->selectRaw('user_id, COUNT(*) as cnt')
+            ->groupBy('user_id')
+            ->pluck('cnt', 'user_id');
 
-        $logs = PasswordResetLog::with(['user:id,name,email', 'initiator:id,name,email'])
-            ->latest('id')
-            ->limit(50)
-            ->get();
-
-        // Build per-user recovery summary across all logs with user_id
         $allUserLogs = PasswordResetLog::with(['initiator:id,name,email'])
             ->whereNotNull('user_id')
             ->orderByDesc('id')
             ->get();
 
-        $summary = [];
+        $logStats = [];
         foreach ($allUserLogs as $log) {
             $uid = (int) $log->user_id;
-            if (!isset($summary[$uid])) {
+            if (!isset($logStats[$uid])) {
                 $effectiveStatus = $log->used_at ? 'used' : $log->status;
-                $summary[$uid] = [
-                    'user_id' => $uid,
+                $logStats[$uid] = [
                     'total_count' => 0,
                     'sent_count' => 0,
                     'failed_count' => 0,
+                    'blocked_count' => 0,
                     'last_log_id' => $log->id,
                     'status' => $effectiveStatus,
                     'last_status' => $effectiveStatus,
@@ -84,25 +83,177 @@ class MailRecoveryController extends Controller
                 ];
             }
 
-            $summary[$uid]['total_count']++;
-            if ($log->status === 'sent') {
-                $summary[$uid]['sent_count']++;
-            } elseif ($log->status === 'failed') {
-                $summary[$uid]['failed_count']++;
+            $logStats[$uid]['total_count']++;
+            if ($log->status === PasswordResetLog::STATUS_SENT) {
+                $logStats[$uid]['sent_count']++;
+            } elseif ($log->status === PasswordResetLog::STATUS_FAILED) {
+                $logStats[$uid]['failed_count']++;
+            } elseif ($log->status === PasswordResetLog::STATUS_BLOCKED) {
+                $logStats[$uid]['blocked_count']++;
             }
         }
 
+        $summary = [];
+        $users = User::query()
+            ->select(['id', 'can_recover_password', 'daily_recovery_limit'])
+            ->orderBy('id')
+            ->get();
+
+        foreach ($users as $u) {
+            $uid = (int) $u->id;
+            $limit = $u->effectiveDailyRecoveryLimit();
+            $sentToday = (int) ($sentTodayByUser[$uid] ?? 0);
+            $remainingToday = max(0, $limit - $sentToday);
+            $limitReached = $limit <= 0 || $sentToday >= $limit;
+            $stats = $logStats[$uid] ?? [
+                'total_count' => 0,
+                'sent_count' => 0,
+                'failed_count' => 0,
+                'blocked_count' => 0,
+                'last_log_id' => null,
+                'status' => 'never',
+                'last_status' => 'never',
+                'raw_status' => null,
+                'last_channel' => null,
+                'last_locale' => null,
+                'last_sent_at' => null,
+                'last_used_at' => null,
+                'last_expires_at' => null,
+                'last_error' => null,
+                'initiated_by_name' => null,
+            ];
+
+            $summary[$uid] = array_merge([
+                'user_id' => $uid,
+                'can_recover_password' => (bool) ($u->can_recover_password ?? true),
+                'daily_recovery_limit' => $limit,
+                'sent_today' => $sentToday,
+                'remaining_today' => $remainingToday,
+                'limit_reached' => $limitReached,
+                'has_history' => $stats['total_count'] > 0,
+            ], $stats);
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Build recovery summary entry for a single user.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildSingleUserSummary(User $user): array
+    {
+        $usage = $this->mailService->getDailyRecoveryUsage($user);
+
+        $userLogs = PasswordResetLog::with(['initiator:id,name,email'])
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->get();
+
+        $latest = $userLogs->first();
+        $effectiveStatus = $latest ? ($latest->used_at ? 'used' : $latest->status) : 'never';
+
+        $sentCount = 0;
+        $failedCount = 0;
+        $blockedCount = 0;
+        foreach ($userLogs as $log) {
+            if ($log->status === PasswordResetLog::STATUS_SENT) {
+                $sentCount++;
+            } elseif ($log->status === PasswordResetLog::STATUS_FAILED) {
+                $failedCount++;
+            } elseif ($log->status === PasswordResetLog::STATUS_BLOCKED) {
+                $blockedCount++;
+            }
+        }
+
+        return [
+            'user_id' => (int) $user->id,
+            'can_recover_password' => (bool) ($user->can_recover_password ?? true),
+            'daily_recovery_limit' => $usage['limit'],
+            'sent_today' => $usage['sent_today'],
+            'remaining_today' => $usage['remaining_today'],
+            'limit_reached' => $usage['limit_reached'],
+            'has_history' => $userLogs->count() > 0,
+            'total_count' => $userLogs->count(),
+            'sent_count' => $sentCount,
+            'failed_count' => $failedCount,
+            'blocked_count' => $blockedCount,
+            'last_log_id' => $latest?->id,
+            'status' => $effectiveStatus,
+            'last_status' => $effectiveStatus,
+            'raw_status' => $latest?->status,
+            'last_channel' => $latest?->channel,
+            'last_locale' => $latest ? ($latest->locale ?: 'en') : null,
+            'last_sent_at' => $latest?->created_at?->toIso8601String(),
+            'last_used_at' => $latest?->used_at?->toIso8601String(),
+            'last_expires_at' => $latest?->expires_at?->toIso8601String(),
+            'last_error' => $latest?->error_message,
+            'initiated_by_name' => $latest?->initiator?->name,
+        ];
+    }
+
+    /**
+     * Format User payload consistently for API responses and real-time broadcasts.
+     *
+     * @return array<string, mixed>
+     */
+    private function formatUserPayload(User $user): array
+    {
+        $user->loadMissing('role');
+        $usage = $this->mailService->getDailyRecoveryUsage($user);
+
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role_id' => $user->role_id,
+            'role' => $user->role,
+            'can_select_ai_model' => $user->can_select_ai_model,
+            'can_select_ai_model_computed' => $user->can_select_ai_model_computed,
+            'allowed_ai_models' => $user->allowed_ai_models,
+            'effective_allowed_ai_models' => $user->effective_allowed_ai_models,
+            'default_ai_model' => $user->default_ai_model,
+            'effective_default_ai_model' => $user->effective_default_ai_model,
+            'is_active' => (bool) $user->is_active,
+            'can_recover_password' => (bool) ($user->can_recover_password ?? true),
+            'daily_recovery_limit' => $usage['limit'],
+            'sent_today' => $usage['sent_today'],
+            'remaining_today' => $usage['remaining_today'],
+            'limit_reached' => $usage['limit_reached'],
+            'created_at' => $user->created_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * GET /api/admin/mail-settings
+     * Return read-only .env SMTP summary + recovery policy, latest 250 logs, all-user recovery summary, and support contact.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        if ($denied = $this->ensureStrictSuperAdmin($request)) {
+            return $denied;
+        }
+
+        $logs = PasswordResetLog::with(['user:id,name,email', 'initiator:id,name,email'])
+            ->latest('id')
+            ->limit(250)
+            ->get();
+
+        $summary = $this->buildAllUsersSummary();
+
         return response()->json([
-            'mail_setting' => $setting->toSafeArray(),
+            'mail_setting' => $this->mailService->getSmtpSummary(),
             'logs' => $logs->map(fn (PasswordResetLog $log) => $log->toBroadcastArray())->values(),
-            'user_recovery_summary' => empty($summary) ? (object) [] : $summary,
+            'user_recovery_summary' => (object) $summary,
             'support' => $this->mailService->getSupportContact(),
         ], 200);
     }
 
     /**
      * PUT /api/admin/mail-settings
-     * Validate and persist mail transport settings; preserves stored encrypted secrets when blank/omitted.
+     * Persist recovery policy (reset_expire_minutes, default_daily_limit, is_active) in company_settings.
+     * Optionally propagates default_daily_limit to all users. Never alters .env secrets.
      */
     public function update(Request $request): JsonResponse
     {
@@ -110,96 +261,43 @@ class MailRecoveryController extends Controller
             return $denied;
         }
 
-        $setting = MailSetting::current();
-        $oldSafe = $setting->toSafeArray();
-
-        $effectiveMailer = strtolower(trim((string) $request->input('mailer', $setting->mailer ?: 'smtp')));
-        $isSmtp = $effectiveMailer === 'smtp';
-
         $data = $request->validate([
-            'mailer' => 'sometimes|string|in:smtp,google_script,brevo,resend,log',
-            'host' => ($isSmtp ? 'required' : 'nullable') . '|string|max:255',
-            'port' => ($isSmtp ? 'required' : 'nullable') . '|integer|min:1|max:65535',
-            'encryption' => 'nullable|string|in:tls,ssl,starttls,smtps,none,',
-            'username' => 'nullable|string|max:255',
-            'password' => 'nullable|string|max:500',
-            'webhook_url' => 'nullable|url|max:1000',
-            'api_key' => 'nullable|string|max:500',
-            'app_base_url' => 'nullable|url|max:255',
-            'from_address' => 'required|email|max:255',
-            'from_name' => 'nullable|string|max:255',
             'reset_expire_minutes' => 'required|integer|min:5|max:1440',
-            'is_active' => 'sometimes|boolean',
+            'default_daily_limit' => 'required|integer|min:1|max:500',
+            'is_active' => 'required|boolean',
+            'apply_default_to_all_users' => 'sometimes|boolean',
         ]);
 
-        $submittedWebhookUrl = trim((string) ($data['webhook_url'] ?? ''));
-        if ($effectiveMailer === 'google_script' && $submittedWebhookUrl !== '') {
-            if ($urlIssue = MailSetting::appsScriptUrlIssue($submittedWebhookUrl)) {
-                throw ValidationException::withMessages([
-                    'webhook_url' => [$urlIssue],
-                ]);
-            }
+        $oldSummary = $this->mailService->getSmtpSummary();
+        $expireMinutes = (int) $data['reset_expire_minutes'];
+        $defaultDailyLimit = (int) $data['default_daily_limit'];
+        $isActive = (bool) $data['is_active'];
+
+        CompanySetting::setValue('recovery_reset_expire_minutes', (string) $expireMinutes);
+        CompanySetting::setValue('recovery_default_daily_limit', (string) $defaultDailyLimit);
+        CompanySetting::setValue('recovery_mail_active', $isActive ? '1' : '0');
+        CompanySetting::setValue('recovery_updated_by', (string) $request->user()->id);
+        CompanySetting::setValue('recovery_updated_at', now()->toIso8601String());
+
+        $appliedToAll = !empty($data['apply_default_to_all_users']);
+        if ($appliedToAll) {
+            User::query()->update(['daily_recovery_limit' => $defaultDailyLimit]);
+            $this->broadcastChange('User', 'updated', 0);
         }
 
-        $encryption = array_key_exists('encryption', $data)
-            ? strtolower(trim((string) ($data['encryption'] ?? '')))
-            : $setting->encryption;
-        if ($encryption === '' || $encryption === 'none') {
-            $encryption = null;
-        }
-
-        $host = array_key_exists('host', $data) && $data['host'] !== null && trim((string) $data['host']) !== ''
-            ? trim((string) $data['host'])
-            : ($setting->host ?: 'smtp.gmail.com');
-
-        $port = array_key_exists('port', $data) && $data['port'] !== null
-            ? (int) $data['port']
-            : (int) ($setting->port ?: 587);
-
-        $updatePayload = [
-            'mailer' => $data['mailer'] ?? $setting->mailer ?? 'smtp',
-            'host' => $host,
-            'port' => $port,
-            'encryption' => $encryption,
-            'username' => array_key_exists('username', $data) ? ($data['username'] !== null ? trim((string) $data['username']) : null) : $setting->username,
-            'webhook_url' => array_key_exists('webhook_url', $data)
-                ? ($data['webhook_url'] !== null && trim((string) $data['webhook_url']) !== '' ? trim((string) $data['webhook_url']) : null)
-                : $setting->webhook_url,
-            'app_base_url' => array_key_exists('app_base_url', $data)
-                ? ($data['app_base_url'] !== null && trim((string) $data['app_base_url']) !== '' ? rtrim(trim((string) $data['app_base_url']), '/') : null)
-                : $setting->app_base_url,
-            'from_address' => trim($data['from_address']),
-            'from_name' => array_key_exists('from_name', $data) ? ($data['from_name'] !== null ? trim((string) $data['from_name']) : null) : $setting->from_name,
-            'reset_expire_minutes' => (int) $data['reset_expire_minutes'],
-            'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : $setting->is_active,
-            'updated_by' => $request->user()->id,
-        ];
-
-        // Only overwrite the encrypted password when a non-empty value is explicitly supplied
-        if ($request->filled('password')) {
-            $updatePayload['password'] = (string) $data['password'];
-        }
-
-        // Only overwrite the encrypted API key / Apps Script secret when a non-empty value is explicitly supplied
-        if ($request->filled('api_key')) {
-            $updatePayload['api_key'] = (string) $data['api_key'];
-        }
-
-        $setting->update($updatePayload);
-        $setting->refresh();
-
-        $safeArray = $setting->toSafeArray();
-        $this->broadcastChange('MailSetting', 'updated', (int) $setting->id, $safeArray, $oldSafe);
+        $newSummary = $this->mailService->getSmtpSummary();
+        $this->broadcastChange('CompanySetting', 'updated', 0, $newSummary, $oldSummary);
 
         return response()->json([
-            'mail_setting' => $safeArray,
-            'message' => 'Mail settings updated successfully.',
+            'mail_setting' => $newSummary,
+            'applied_to_all_users' => $appliedToAll,
+            'message' => 'Recovery mail policy updated successfully.',
         ], 200);
     }
 
     /**
      * POST /api/admin/mail-settings/test
-     * Dispatch a diagnostic TestSmtpMail using DB config and persist test telemetry.
+     * Dispatch a diagnostic PasswordResetMail strictly via Laravel Mail (.env SMTP) and persist telemetry.
      */
     public function test(Request $request): JsonResponse
     {
@@ -207,48 +305,47 @@ class MailRecoveryController extends Controller
             return $denied;
         }
 
-        $data = $request->validate([
-            'recipient_email' => 'nullable|email|max:255',
-            'locale' => 'nullable|string|in:en,fr,es',
-        ]);
-
-        $recipient = trim((string) ($data['recipient_email'] ?? ''));
-        if ($recipient === '') {
-            $recipient = (string) $request->user()->email;
+        if (!$request->has('test_email') && $request->has('recipient_email')) {
+            $request->merge(['test_email' => $request->input('recipient_email')]);
         }
 
+        $data = $request->validate([
+            'test_email' => 'required|email|max:255',
+            'locale' => 'sometimes|nullable|string|in:en,fr,es',
+        ]);
+
+        $recipient = trim((string) $data['test_email']);
         $locale = $this->mailService->normalizeLocale($data['locale'] ?? 'en');
         $result = $this->mailService->sendTestEmail($recipient, $request->user(), $locale);
-        $safeSetting = $result['mail_setting']->toSafeArray();
+        $summary = $result['mail_setting'];
 
-        $this->broadcastChange('MailSetting', 'updated', (int) $result['mail_setting']->id, $safeSetting);
+        $this->broadcastChange('CompanySetting', 'updated', 0, $summary);
 
         if ($result['sent']) {
             return response()->json([
                 'success' => true,
                 'message' => "Test email sent successfully to {$recipient}.",
+                'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => false,
-                'mail_setting' => $safeSetting,
+                'mail_setting' => $summary,
             ], 200);
         }
 
-        $mailer = strtolower(trim((string) ($safeSetting['mailer'] ?? 'smtp')));
-
         return response()->json([
             'success' => false,
-            'message' => $mailer === 'smtp' ? 'SMTP test failed.' : 'Mail delivery test failed.',
+            'message' => 'SMTP test failed.',
             'error' => $result['error'],
             'gmail_app_password_hint' => (bool) $result['gmail_app_password_hint'],
             'smtp_port_blocked' => (bool) ($result['smtp_port_blocked'] ?? false),
             'transport_not_configured' => (bool) ($result['transport_not_configured'] ?? false),
-            'mail_setting' => $safeSetting,
+            'mail_setting' => $summary,
         ], 422);
     }
 
     /**
-     * POST /api/admin/mail-settings/diagnose
-     * Probe outbound SMTP (configured, 587, 465) vs HTTPS 443 (Google Script, Brevo, Resend) connectivity.
+     * POST /api/admin/mail-settings/diagnostics (and alias /diagnose)
+     * Probe DNS + TCP connectivity strictly for the .env SMTP host (ports 465 and 587).
      */
     public function diagnose(Request $request): JsonResponse
     {
@@ -256,14 +353,15 @@ class MailRecoveryController extends Controller
             return $denied;
         }
 
-        $diagnostics = $this->mailService->diagnoseNetworkConnectivity(MailSetting::current());
-
-        return response()->json($diagnostics, 200);
+        return response()->json(
+            $this->mailService->diagnoseNetworkConnectivity(),
+            200
+        );
     }
 
     /**
-     * GET /api/admin/mail-settings/preview-reset-email
-     * Render the live branded PasswordResetMail HTML template for EN/FR/ES preview.
+     * GET /api/admin/mail-settings/preview (and alias /preview-reset-email)
+     * Render the localized PasswordResetMail HTML & plain-text preview.
      */
     public function previewResetEmail(Request $request): JsonResponse
     {
@@ -280,8 +378,81 @@ class MailRecoveryController extends Controller
     }
 
     /**
+     * PATCH /api/admin/users/{user}/toggle-recovery
+     * Enable or disable password recovery access (spam protection) for a user.
+     * Deletes pending reset tokens immediately when disabled.
+     */
+    public function toggleRecovery(Request $request, User $user): JsonResponse
+    {
+        if ($denied = $this->ensureStrictSuperAdmin($request)) {
+            return $denied;
+        }
+
+        $data = $request->validate([
+            'can_recover_password' => 'sometimes|boolean',
+        ]);
+
+        $newState = array_key_exists('can_recover_password', $data)
+            ? (bool) $data['can_recover_password']
+            : !(bool) ($user->can_recover_password ?? true);
+
+        $user->update(['can_recover_password' => $newState]);
+        $user->refresh();
+
+        if (!$newState) {
+            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        }
+
+        $userPayload = $this->formatUserPayload($user);
+        $summary = $this->buildSingleUserSummary($user);
+
+        $this->broadcastChange('User', 'updated', (int) $user->id, $userPayload);
+
+        return response()->json([
+            'success' => true,
+            'user' => $userPayload,
+            'summary' => $summary,
+            'message' => $newState
+                ? "Password recovery enabled for {$user->email}."
+                : "Password recovery disabled for {$user->email}.",
+        ], 200);
+    }
+
+    /**
+     * PATCH /api/admin/users/{user}/recovery-limit
+     * Update a user's per-day password recovery email limit (1..500).
+     */
+    public function updateRecoveryLimit(Request $request, User $user): JsonResponse
+    {
+        if ($denied = $this->ensureStrictSuperAdmin($request)) {
+            return $denied;
+        }
+
+        $data = $request->validate([
+            'daily_recovery_limit' => 'required|integer|min:1|max:500',
+        ]);
+
+        $user->update([
+            'daily_recovery_limit' => (int) $data['daily_recovery_limit'],
+        ]);
+        $user->refresh();
+
+        $userPayload = $this->formatUserPayload($user);
+        $summary = $this->buildSingleUserSummary($user);
+
+        $this->broadcastChange('User', 'updated', (int) $user->id, $userPayload);
+
+        return response()->json([
+            'success' => true,
+            'user' => $userPayload,
+            'summary' => $summary,
+            'message' => "Daily recovery limit updated to {$user->daily_recovery_limit} for {$user->email}.",
+        ], 200);
+    }
+
+    /**
      * POST /api/admin/users/{user}/send-password-reset
-     * Dispatch or resend a branded password recovery email to an active user.
+     * Dispatch or resend a branded password recovery email to an eligible user via Laravel Mail (.env SMTP).
      */
     public function sendUserPasswordReset(Request $request, User $user): JsonResponse
     {
@@ -293,6 +464,8 @@ class MailRecoveryController extends Controller
             'locale' => 'nullable|string|in:en,fr,es',
         ]);
 
+        $locale = $this->mailService->normalizeLocale($data['locale'] ?? 'en');
+
         if (!$user->is_active) {
             return response()->json([
                 'success' => false,
@@ -301,7 +474,55 @@ class MailRecoveryController extends Controller
             ], 422);
         }
 
-        $locale = $this->mailService->normalizeLocale($data['locale'] ?? 'en');
+        if (!$user->can_recover_password) {
+            $errorMsg = 'Password recovery is disabled for this user account.';
+            $log = $this->mailService->recordBlockedResetLog(
+                user: $user,
+                channel: 'admin_resend',
+                initiator: $request->user(),
+                errorMessage: $errorMsg,
+                locale: $locale,
+                ipAddress: $request->ip(),
+            );
+            $logPayload = $log->toBroadcastArray();
+            $this->broadcastChange('PasswordResetLog', 'created', (int) $log->id, $logPayload);
+
+            return response()->json([
+                'success' => false,
+                'recovery_disabled' => true,
+                'log' => $logPayload,
+                'summary' => $this->buildSingleUserSummary($user),
+                'message' => "Password recovery is disabled for {$user->email}.",
+                'error' => $errorMsg,
+            ], 422);
+        }
+
+        $usage = $this->mailService->getDailyRecoveryUsage($user);
+        if ($usage['limit_reached']) {
+            $errorMsg = "Daily recovery mail limit reached ({$usage['sent_today']}/{$usage['limit']}).";
+            $log = $this->mailService->recordBlockedResetLog(
+                user: $user,
+                channel: 'admin_resend',
+                initiator: $request->user(),
+                errorMessage: $errorMsg,
+                locale: $locale,
+                ipAddress: $request->ip(),
+            );
+            $logPayload = $log->toBroadcastArray();
+            $this->broadcastChange('PasswordResetLog', 'created', (int) $log->id, $logPayload);
+
+            return response()->json([
+                'success' => false,
+                'daily_limit_reached' => true,
+                'daily_limit' => $usage['limit'],
+                'sent_today' => $usage['sent_today'],
+                'log' => $logPayload,
+                'summary' => $this->buildSingleUserSummary($user),
+                'message' => "Daily recovery mail limit reached ({$usage['sent_today']}/{$usage['limit']}) for {$user->email}.",
+                'error' => $errorMsg,
+            ], 422);
+        }
+
         $result = $this->mailService->issueAndSendPasswordReset(
             user: $user,
             channel: 'admin_resend',
@@ -317,6 +538,7 @@ class MailRecoveryController extends Controller
             return response()->json([
                 'success' => true,
                 'log' => $logPayload,
+                'summary' => $this->buildSingleUserSummary($user),
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => false,
                 'message' => "Password recovery email sent to {$user->email}.",
@@ -326,8 +548,10 @@ class MailRecoveryController extends Controller
         return response()->json([
             'success' => false,
             'log' => $logPayload,
+            'summary' => $this->buildSingleUserSummary($user),
             'message' => "Failed to send password recovery email to {$user->email}.",
             'error' => $result['error'],
+            'recovery_inactive' => (bool) ($result['recovery_inactive'] ?? false),
             'gmail_app_password_hint' => (bool) $result['gmail_app_password_hint'],
             'smtp_port_blocked' => (bool) ($result['smtp_port_blocked'] ?? false),
             'transport_not_configured' => (bool) ($result['transport_not_configured'] ?? false),
@@ -336,7 +560,7 @@ class MailRecoveryController extends Controller
 
     /**
      * POST /api/admin/users/{user}/generate-reset-link
-     * Generate a single-use password recovery URL & WhatsApp handoff text directly for an active user.
+     * Generate a single-use password recovery URL & WhatsApp handoff text for an eligible user.
      */
     public function generateResetLink(Request $request, User $user): JsonResponse
     {
@@ -357,6 +581,30 @@ class MailRecoveryController extends Controller
         }
 
         $locale = $this->mailService->normalizeLocale($data['locale'] ?? 'en');
+
+        if (!$user->can_recover_password) {
+            $errorMsg = 'Password recovery is disabled for this user account.';
+            $log = $this->mailService->recordBlockedResetLog(
+                user: $user,
+                channel: 'admin_manual_link',
+                initiator: $request->user(),
+                errorMessage: $errorMsg,
+                locale: $locale,
+                ipAddress: $request->ip(),
+            );
+            $logPayload = $log->toBroadcastArray();
+            $this->broadcastChange('PasswordResetLog', 'created', (int) $log->id, $logPayload);
+
+            return response()->json([
+                'success' => false,
+                'recovery_disabled' => true,
+                'log' => $logPayload,
+                'summary' => $this->buildSingleUserSummary($user),
+                'message' => "Password recovery is disabled for {$user->email}.",
+                'error' => $errorMsg,
+            ], 422);
+        }
+
         $result = $this->mailService->generateManualResetLink(
             user: $user,
             initiator: $request->user(),
@@ -375,6 +623,7 @@ class MailRecoveryController extends Controller
             'locale' => $result['locale'],
             'whatsapp_text' => $result['whatsapp_text'],
             'log' => $logPayload,
+            'summary' => $this->buildSingleUserSummary($user),
             'message' => "Single-use password recovery link generated for {$user->email}.",
         ], 200);
     }

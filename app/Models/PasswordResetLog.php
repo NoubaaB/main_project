@@ -7,6 +7,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PasswordResetLog extends Model
 {
+    public const STATUS_SENT = 'sent';
+    public const STATUS_FAILED = 'failed';
+    public const STATUS_BLOCKED = 'blocked';
+
     protected $table = 'password_reset_logs';
 
     protected $fillable = [
@@ -38,6 +42,17 @@ class PasswordResetLog extends Model
     public function initiator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'initiated_by')->withTrashed();
+    }
+
+    /**
+     * Scope successful ('sent') recovery logs dispatched today for a specific user.
+     */
+    public function scopeSentTodayForUser($query, int $userId)
+    {
+        return $query
+            ->where('user_id', $userId)
+            ->where('status', self::STATUS_SENT)
+            ->where('created_at', '>=', now()->startOfDay());
     }
 
     /**
