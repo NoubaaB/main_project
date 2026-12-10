@@ -64,7 +64,7 @@ test('migration drops mail_settings, adds user recovery limit/access columns, an
     expect(CompanySetting::getValue('recovery_mail_active'))->toBe('1');
 });
 
-test('DynamicMailService getSmtpSummary reads .env Laravel mail config and never exposes MAIL_PASSWORD', function () {
+test('DynamicMailService getSmtpSummary reads mail config without exposing secrets, .env, or framework details', function () {
     config([
         'mail.default' => 'smtp',
         'mail.mailers.smtp.host' => 'smtp.gmail.com',
@@ -77,6 +77,7 @@ test('DynamicMailService getSmtpSummary reads .env Laravel mail config and never
     ]);
 
     $summary = app(DynamicMailService::class)->getSmtpSummary();
+    $json = json_encode($summary);
 
     expect($summary['mailer'])->toBe('smtp');
     expect($summary['transport'])->toBe('smtp');
@@ -93,7 +94,11 @@ test('DynamicMailService getSmtpSummary reads .env Laravel mail config and never
     expect($summary['default_daily_limit'])->toBe(10);
     expect($summary['is_active'])->toBeTrue();
     expect($summary)->not->toHaveKey('password');
-    expect(json_encode($summary))->not->toContain('super-secret-app-pass-1234');
+    expect($summary)->not->toHaveKey('config_source');
+    expect($json)->not->toContain('super-secret-app-pass-1234');
+    expect(strtolower($json))->not->toContain('.env');
+    expect(strtolower($json))->not->toContain('laravel');
+    expect(strtolower($json))->not->toContain('facade');
 });
 
 test('public company logos and company branding endpoints return safe support fields without secrets', function () {
@@ -734,17 +739,41 @@ test('super admin index, policy update (including apply_default_to_all_users), t
     expect($keys)->toBe(['dns_smtp', 'smtp_465', 'smtp_587']);
     app()->forgetInstance(DynamicMailService::class);
 
-    // 5. GET /api/admin/mail-settings/preview returns localized HTML + text in EN/FR/ES
+    // 5. GET /api/admin/mail-settings/preview returns localized HTML + text in EN/FR/ES without framework or .env info
     foreach (['en' => 'Create New Password', 'fr' => 'Créer un nouveau mot de passe', 'es' => 'Crear nueva contraseña'] as $loc => $cta) {
         $prevRes = $this->getJson("/api/admin/mail-settings/preview?locale={$loc}");
         $prevRes->assertStatus(200);
         expect($prevRes->json('locale'))->toBe($loc);
-        expect((string) $prevRes->json('html'))->toContain($cta);
-        expect((string) $prevRes->json('text'))->not->toBeEmpty();
+        $html = (string) $prevRes->json('html');
+        $text = (string) $prevRes->json('text');
+        expect($html)->toContain($cta);
+        expect($text)->not->toBeEmpty();
+
+        foreach (['.env', 'laravel', 'facade', 'symfony', 'sanctum', 'vuetify'] as $forbidden) {
+            expect(strtolower($html))->not->toContain($forbidden);
+            expect(strtolower($text))->not->toContain($forbidden);
+        }
+
+        $testMail = new PasswordResetMail(
+            userName: 'Test User',
+            userEmail: 'verify@villamar.ma',
+            resetUrl: 'https://villamar.jupiter.local/login',
+            expireMinutes: 60,
+            locale: $loc,
+            isAdminInitiated: true,
+            support: app(DynamicMailService::class)->getSupportContact(),
+            isTest: true
+        );
+        $testHtml = $testMail->render();
+        $testText = $testMail->renderText();
+        foreach (['.env', 'laravel', 'facade', 'symfony', 'sanctum', 'vuetify', 'smtp.gmail.com'] as $forbidden) {
+            expect(strtolower($testHtml))->not->toContain($forbidden);
+            expect(strtolower($testText))->not->toContain($forbidden);
+        }
     }
 });
 
-test('smtp failure diagnostics redact MAIL_PASSWORD and detect Gmail 535 and blocked ports', function () {
+test('smtp failure diagnostics redact credentials, omit .env/PHP internals, and detect Gmail 535 and blocked ports', function () {
     config([
         'mail.mailers.smtp.host' => 'smtp.gmail.com',
         'mail.mailers.smtp.port' => 465,
@@ -774,6 +803,9 @@ test('smtp failure diagnostics redact MAIL_PASSWORD and detect Gmail 535 and blo
     ]);
     expect($res->getContent())->not->toContain('secret-gmail-app-pwd');
     expect($res->json('error'))->toContain('[REDACTED]');
+    expect(strtolower($res->getContent()))->not->toContain('.env');
+    expect(strtolower($res->getContent()))->not->toContain('mail_password');
+    expect(strtolower($res->getContent()))->not->toContain('stream_socket_client');
 
     app()->forgetInstance(DynamicMailService::class);
 });

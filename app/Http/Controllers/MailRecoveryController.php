@@ -227,7 +227,7 @@ class MailRecoveryController extends Controller
 
     /**
      * GET /api/admin/mail-settings
-     * Return read-only .env SMTP summary + recovery policy, latest 250 logs, all-user recovery summary, and support contact.
+     * Return read-only SMTP summary + recovery policy, latest 250 logs, all-user recovery summary, and support contact.
      */
     public function index(Request $request): JsonResponse
     {
@@ -253,7 +253,7 @@ class MailRecoveryController extends Controller
     /**
      * PUT /api/admin/mail-settings
      * Persist recovery policy (reset_expire_minutes, default_daily_limit, is_active) in company_settings.
-     * Optionally propagates default_daily_limit to all users. Never alters .env secrets.
+     * Optionally propagates default_daily_limit to all users.
      */
     public function update(Request $request): JsonResponse
     {
@@ -297,7 +297,7 @@ class MailRecoveryController extends Controller
 
     /**
      * POST /api/admin/mail-settings/test
-     * Dispatch a diagnostic PasswordResetMail strictly via Laravel Mail (.env SMTP) and persist telemetry.
+     * Dispatch a diagnostic verification PasswordResetMail via SMTP and persist telemetry.
      */
     public function test(Request $request): JsonResponse
     {
@@ -345,7 +345,7 @@ class MailRecoveryController extends Controller
 
     /**
      * POST /api/admin/mail-settings/diagnostics (and alias /diagnose)
-     * Probe DNS + TCP connectivity strictly for the .env SMTP host (ports 465 and 587).
+     * Probe DNS + TCP connectivity strictly for the configured SMTP host (ports 465 and 587).
      */
     public function diagnose(Request $request): JsonResponse
     {

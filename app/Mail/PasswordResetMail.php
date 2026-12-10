@@ -68,9 +68,9 @@ class PasswordResetMail extends Mailable
 
         if ($this->isTest) {
             return match ($this->mailLocale) {
-                'fr' => "Test SMTP réussi — {$company} (Jupiter ERP)",
-                'es' => "Prueba SMTP exitosa — {$company} (Jupiter ERP)",
-                default => "SMTP Test Successful — {$company} (Jupiter ERP)",
+                'fr' => "Vérification d'envoi des e-mails réussie — {$company} (Jupiter ERP)",
+                'es' => "Verificación de correo exitosa — {$company} (Jupiter ERP)",
+                default => "Email Delivery Verification Successful — {$company} (Jupiter ERP)",
             };
         }
 
@@ -118,7 +118,7 @@ class PasswordResetMail extends Mailable
     }
 
     /**
-     * Render the plain-text multipart alternative cleanly for HTTPS API transports.
+     * Render the plain-text multipart alternative cleanly.
      */
     public function renderText(): string
     {
@@ -136,26 +136,23 @@ class PasswordResetMail extends Mailable
     public function localizedCopy(): array
     {
         if ($this->isTest) {
-            $host = trim((string) config('mail.mailers.smtp.host', 'smtp.gmail.com'));
-            $port = (int) config('mail.mailers.smtp.port', 465);
-
             return match ($this->mailLocale) {
                 'fr' => [
-                    'badge' => 'JUPITER ERP • DIAGNOSTIC SMTP',
-                    'title' => 'Test de configuration SMTP réussi',
-                    'subtitle' => "Transport Laravel Mail (.env) vérifié sur {$host}:{$port}",
+                    'badge' => 'JUPITER ERP • VÉRIFICATION E-MAIL',
+                    'title' => 'Service de messagerie vérifié',
+                    'subtitle' => 'Messagerie sortante opérationnelle pour la récupération de compte',
                     'greeting' => 'Bonjour',
                     'admin_notice_title' => 'Test envoyé par un administrateur',
-                    'admin_notice_body' => "Cet e-mail de vérification a été envoyé via la configuration SMTP (.env) sur {$host}:{$port} pour confirmer que la récupération de mot de passe est opérationnelle.",
+                    'admin_notice_body' => 'Cet e-mail de vérification a été envoyé pour confirmer que les messages de récupération de mot de passe sont opérationnels.',
                     'admin_initiated_by' => 'Déclenché par',
-                    'intro' => 'Vérification de la délivrabilité des e-mails pour le destinataire',
-                    'instruction' => 'La connexion SMTP authentifiée fonctionne correctement. Vous pouvez ouvrir le portail de connexion ci-dessous :',
+                    'intro' => 'Confirmation de la réception des e-mails pour le destinataire',
+                    'instruction' => 'La messagerie sortante fonctionne correctement. Vous pouvez ouvrir le portail de connexion ci-dessous :',
                     'cta' => 'Ouvrir Jupiter ERP',
-                    'expiry_prefix' => 'Expiration configurée :',
+                    'expiry_prefix' => 'Validité configurée :',
                     'minutes' => 'min',
                     'fallback_label' => 'Lien de vérification du portail :',
-                    'security_title' => 'Diagnostic SMTP',
-                    'security_body' => "Aucun jeton de réinitialisation réel n'a été généré pour ce message de test. Les mots de passe SMTP restent protégés côté serveur dans .env.",
+                    'security_title' => 'Note de vérification',
+                    'security_body' => "Aucun jeton de réinitialisation réel n'a été généré pour ce message de vérification. Vos identifiants restent protégés côté serveur.",
                     'support_title' => 'Support Technique',
                     'support_subtitle' => 'Notre responsable technique reste joignable directement par WhatsApp ou téléphone :',
                     'whatsapp_cta' => 'Contacter via WhatsApp',
@@ -164,21 +161,21 @@ class PasswordResetMail extends Mailable
                     'footer_rights' => 'Système de gestion ERP sécurisé — Tous droits réservés.',
                 ],
                 'es' => [
-                    'badge' => 'JUPITER ERP • DIAGNÓSTICO SMTP',
-                    'title' => 'Prueba de configuración SMTP exitosa',
-                    'subtitle' => "Transporte Laravel Mail (.env) verificado en {$host}:{$port}",
+                    'badge' => 'JUPITER ERP • VERIFICACIÓN DE CORREO',
+                    'title' => 'Servicio de correo verificado',
+                    'subtitle' => 'Mensajería saliente operativa para la recuperación de cuentas',
                     'greeting' => 'Hola',
                     'admin_notice_title' => 'Prueba enviada por un administrador',
-                    'admin_notice_body' => "Este correo de verificación se envió mediante la configuración SMTP (.env) en {$host}:{$port} para confirmar que la recuperación de contraseña está operativa.",
+                    'admin_notice_body' => 'Este correo de verificación se envió para confirmar que los mensajes de recuperación de contraseña están operativos.',
                     'admin_initiated_by' => 'Iniciado por',
-                    'intro' => 'Verificación de entrega de correo para el destinatario',
-                    'instruction' => 'La conexión SMTP autenticada funciona correctamente. Puede acceder al portal a continuación:',
+                    'intro' => 'Confirmación de entrega de correo para el destinatario',
+                    'instruction' => 'Su servicio de correo saliente funciona correctamente. Puede acceder al portal a continuación:',
                     'cta' => 'Abrir Jupiter ERP',
                     'expiry_prefix' => 'Expiración configurada:',
                     'minutes' => 'min',
                     'fallback_label' => 'Enlace de verificación del portal:',
-                    'security_title' => 'Diagnóstico SMTP',
-                    'security_body' => 'No se generó ningún token real de restablecimiento para este mensaje de prueba. Las credenciales SMTP permanecen protegidas en .env.',
+                    'security_title' => 'Nota de verificación',
+                    'security_body' => 'No se generó ningún enlace real de restablecimiento para este mensaje de verificación. Las credenciales permanecen protegidas en el servidor.',
                     'support_title' => 'Soporte Técnico',
                     'support_subtitle' => 'Puede contactar directamente con nuestro responsable de soporte técnico:',
                     'whatsapp_cta' => 'Contactar por WhatsApp',
@@ -187,21 +184,21 @@ class PasswordResetMail extends Mailable
                     'footer_rights' => 'Sistema ERP empresarial seguro — Todos los derechos reservados.',
                 ],
                 default => [
-                    'badge' => 'JUPITER ERP • SMTP DIAGNOSTICS',
-                    'title' => 'SMTP Configuration Verified',
-                    'subtitle' => "Laravel Mail (.env) transport verified on {$host}:{$port}",
+                    'badge' => 'JUPITER ERP • EMAIL VERIFICATION',
+                    'title' => 'Mail Service Verified',
+                    'subtitle' => 'Outgoing email service operational for account recovery',
                     'greeting' => 'Hello',
-                    'admin_notice_title' => 'Diagnostic Test Sent by Administrator',
-                    'admin_notice_body' => "This verification message was dispatched using the .env SMTP configuration ({$host}:{$port}) to confirm password recovery emails are operational.",
+                    'admin_notice_title' => 'Verification Message Sent by Administrator',
+                    'admin_notice_body' => 'This verification message was sent to confirm that outgoing password recovery emails are operational.',
                     'admin_initiated_by' => 'Triggered by',
-                    'intro' => 'Confirming outbound SMTP delivery to recipient',
-                    'instruction' => 'Your authenticated SMTP connection is working properly. You can open the portal below:',
+                    'intro' => 'Confirming outbound email delivery to recipient',
+                    'instruction' => 'Your outgoing mail connection is working properly. You can open the portal below:',
                     'cta' => 'Open Jupiter ERP',
-                    'expiry_prefix' => 'Configured link TTL:',
+                    'expiry_prefix' => 'Configured link validity:',
                     'minutes' => 'min',
-                    'fallback_label' => 'Portal verification URL:',
-                    'security_title' => 'SMTP Diagnostics Note',
-                    'security_body' => 'No real password reset token was generated for this diagnostic test email. SMTP credentials remain protected server-side in .env.',
+                    'fallback_label' => 'Portal URL:',
+                    'security_title' => 'Verification Note',
+                    'security_body' => 'No real password reset token was generated for this verification email. Server credentials remain securely protected.',
                     'support_title' => 'Technical Support',
                     'support_subtitle' => 'Reach our technical support coordinator directly via WhatsApp or phone:',
                     'whatsapp_cta' => 'Message on WhatsApp',

@@ -160,8 +160,8 @@ class DynamicMailService
     }
 
     /**
-     * Return read-only .env SMTP configuration summary merged with company_settings recovery policy.
-     * Guaranteed never to expose MAIL_PASSWORD.
+     * Return read-only outgoing SMTP configuration summary merged with company_settings recovery policy.
+     * Guaranteed never to expose server mail credentials.
      *
      * @return array<string, mixed>
      */
@@ -207,7 +207,6 @@ class DynamicMailService
             'transport' => 'smtp',
             'supported_transports' => ['smtp'],
             'configured_mailer' => strtolower(trim((string) config('mail.default', 'smtp'))),
-            'config_source' => '.env',
             'host' => $host,
             'port' => $port,
             'scheme' => $scheme !== '' ? $scheme : null,
@@ -389,7 +388,7 @@ class DynamicMailService
     }
 
     /**
-     * Generate a cryptographically secure hashed reset token, dispatch branded email via Laravel Mail (.env SMTP),
+     * Generate a cryptographically secure hashed reset token, dispatch branded email via SMTP,
      * and persist an auditable PasswordResetLog entry.
      *
      * @return array{
@@ -617,7 +616,7 @@ class DynamicMailService
     }
 
     /**
-     * Send a diagnostic test email strictly via Laravel Mail (.env SMTP) and persist telemetry in company_settings.
+     * Send a diagnostic test email via configured SMTP and persist telemetry in company_settings.
      *
      * @return array{sent: bool, mail_setting: array<string, mixed>, error: ?string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
@@ -903,7 +902,7 @@ class DynamicMailService
     }
 
     /**
-     * Produce sanitized, actionable SMTP diagnostics without ever exposing MAIL_PASSWORD.
+     * Produce sanitized, actionable SMTP diagnostics without ever exposing credentials or framework internals.
      *
      * @return array{message: string, gmail_app_password_hint: bool, smtp_port_blocked: bool, transport_not_configured: bool}
      */
@@ -920,6 +919,11 @@ class DynamicMailService
             $raw = str_replace($password, '[REDACTED]', $raw);
         }
 
+        // Strip internal framework/runtime function names from user-facing messages
+        $raw = preg_replace('/\bstream_socket_client\(\):\s*/i', '', $raw) ?? $raw;
+        $raw = preg_replace('/\bSymfony\\\\Component\\\\Mailer\\\\[^:\s]+:?\s*/i', '', $raw) ?? $raw;
+        $raw = trim($raw);
+
         $lower = strtolower($raw);
         $isAuthFailure = str_contains($lower, '535')
             || str_contains($lower, '534-5.7.9')
@@ -934,7 +938,7 @@ class DynamicMailService
 
         if ($isAuthFailure && $isGmail) {
             $friendly = 'SMTP authentication failed (Gmail 535 / Application-specific password required). '
-                . 'Google requires a 16-character Gmail App Password configured in .env (MAIL_PASSWORD) under Google Account → Security → 2-Step Verification → App Passwords. '
+                . 'Google requires a 16-character Gmail App Password configured in the server mail settings under Google Account → Security → 2-Step Verification → App Passwords. '
                 . 'Details: ' . Str::limit($raw, 280);
 
             return [
@@ -947,7 +951,7 @@ class DynamicMailService
 
         if ($isAuthFailure) {
             return [
-                'message' => 'SMTP authentication failed. Please verify MAIL_USERNAME and MAIL_PASSWORD in .env. Details: ' . Str::limit($raw, 300),
+                'message' => 'SMTP authentication failed. Please verify the configured server mail username and password. Details: ' . Str::limit($raw, 300),
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => false,
@@ -971,7 +975,7 @@ class DynamicMailService
 
         if ($isNotConfigured) {
             return [
-                'message' => $raw !== '' ? Str::limit($raw, 400) : 'SMTP mail configuration in .env is incomplete.',
+                'message' => $raw !== '' ? Str::limit($raw, 400) : 'Outgoing mail server configuration is incomplete.',
                 'gmail_app_password_hint' => false,
                 'smtp_port_blocked' => false,
                 'transport_not_configured' => true,

@@ -170,9 +170,9 @@
         </div>
       </div>
 
-      <!-- ==================== TOP CARDS: .ENV SMTP STATUS + POLICY ==================== -->
+      <!-- ==================== TOP CARDS: SMTP STATUS + POLICY ==================== -->
       <v-row>
-        <!-- LEFT CARD: SINGLE SMTP (.env) READ-ONLY STATUS, DIAGNOSTICS & TEST EMAIL -->
+        <!-- LEFT CARD: SINGLE SMTP READ-ONLY STATUS, DIAGNOSTICS & TEST EMAIL -->
         <v-col cols="12" lg="7">
           <v-card class="mrp-panel-card rounded-xl border h-100 d-flex flex-column" elevation="0">
             <div class="mrp-accent-strip mrp-accent-mail"></div>
@@ -206,16 +206,6 @@
 
                   <v-chip
                     size="x-small"
-                    color="#AD1457"
-                    variant="tonal"
-                    class="font-weight-bold"
-                    prepend-icon="mdi-file-cog-outline"
-                  >
-                    {{ $t('laravel_mail_facade_env') }}
-                  </v-chip>
-
-                  <v-chip
-                    size="x-small"
                     :color="isSmtpConfigured ? 'success' : 'warning'"
                     variant="tonal"
                     class="font-weight-bold"
@@ -237,7 +227,7 @@
                 </div>
               </div>
 
-              <!-- Read-Only .env SMTP Telemetry Grid (Never Exposes Secrets) -->
+              <!-- Read-Only SMTP Telemetry Grid (Never Exposes Secrets) -->
               <div class="mrp-env-grid mb-4">
                 <div class="mrp-env-cell">
                   <div class="mrp-env-label">
@@ -280,7 +270,7 @@
                 </div>
               </div>
 
-              <!-- Missing .env Requirements Notice -->
+              <!-- Missing Server Requirements Notice -->
               <v-alert
                 v-if="!isSmtpConfigured"
                 type="warning"
@@ -1612,7 +1602,6 @@ function defaultMailSetting() {
   return {
     mailer: 'smtp',
     transport: 'smtp',
-    config_source: '.env',
     host: '',
     port: 465,
     scheme: 'smtps',
@@ -2418,7 +2407,7 @@ export default {
           icon: 'mdi-send-check-outline',
           details: [
             { icon: 'mdi-email-fast-outline', label: this.$t('test_email_recipient'), value: recipient, color: '#1565C0' },
-            { icon: 'mdi-server-network', label: this.$t('mail_transport_mode'), value: 'SMTP (.env)', color: '#AD1457' },
+            { icon: 'mdi-server-network', label: this.$t('mail_transport_mode'), value: 'SMTP', color: '#AD1457' },
             { icon: 'mdi-translate', label: this.$t('email_language'), value: (this.testLocale || 'en').toUpperCase(), color: '#1565C0' },
           ],
         });

@@ -5,7 +5,7 @@
   >
     <transition name="auth-view-swap" mode="out-in">
       <!-- ============================================================== -->
-      <!-- VIEW 1: CLEAN SANCTUM CREDENTIALS LOGIN                        -->
+      <!-- VIEW 1: CLEAN ENTERPRISE CREDENTIALS LOGIN                  -->
       <!-- ============================================================== -->
       <div v-if="viewMode === 'login'" key="login-view" class="auth-view-pane">
         <!-- Brand Header -->
@@ -37,7 +37,7 @@
             {{ $t('login_subtitle') }}
           </p>
 
-          <!-- Sanctum Auth Indicator -->
+          <!-- Security Auth Indicator -->
           <div class="d-flex justify-center">
             <div class="auth-sanctum-pill d-inline-flex align-center ga-2 px-3 py-1 rounded-pill">
               <span class="auth-sanctum-dot" aria-hidden="true"></span>
