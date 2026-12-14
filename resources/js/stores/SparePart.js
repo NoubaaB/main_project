@@ -46,6 +46,11 @@ function computeStockStatus(part) {
   return 'in_stock';
 }
 
+function normalizeIdArray(val) {
+  if (!Array.isArray(val)) return [];
+  return [...new Set(val.map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+}
+
 export const useSparePart = defineStore('spare_part', {
   state: () => ({
     list: [],
@@ -109,7 +114,7 @@ export const useSparePart = defineStore('spare_part', {
       const isClient = data.model === 'ClientInvoice';
       if (!isSupplier && !isClient) return;
 
-      const { action, recordId, recordData, isBulk } = extractWsPayload(data);
+      const { action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
       const idKey = isSupplier ? 'supplier_invoice_id' : 'client_invoice_id';
       const relKey = isSupplier ? 'supplier_invoice' : 'client_invoice';
 
@@ -118,6 +123,9 @@ export const useSparePart = defineStore('spare_part', {
       if (isBulk) {
         if (this.hasLoadedMovements) {
           this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+        }
+        if (this.hasLoadedParts) {
+          this.fetchParts(this.lastPartsParams || {}, true).catch(() => {});
         }
         return;
       }
@@ -157,12 +165,42 @@ export const useSparePart = defineStore('spare_part', {
         });
       }
 
-      const hasSpareItems =
-        (Array.isArray(normalizedData?.spare_part_movement_ids) && normalizedData.spare_part_movement_ids.length > 0) ||
-        (Array.isArray(normalizedData?.spare_part_items) && normalizedData.spare_part_items.length > 0);
+      const numRecordId = Number(recordId);
+      const idsField = isSupplier ? 'supplier_invoice_ids' : 'client_invoice_ids';
+      const countField = isSupplier ? 'supplier_invoices_count' : 'client_invoices_count';
+      let matchedCatalogPart = false;
+      if (action === 'deleted' && Number.isFinite(numRecordId) && numRecordId > 0 && Array.isArray(this.parts)) {
+        this.parts.forEach((p) => {
+          if (p && Array.isArray(p[idsField]) && p[idsField].includes(numRecordId)) {
+            p[idsField] = p[idsField].filter((id) => id !== numRecordId);
+            p[countField] = Math.max(0, Number(p[countField] || 0) - 1);
+            matchedCatalogPart = true;
+          }
+        });
+      }
 
-      if ((action === 'created' || action === 'updated') && patchedCount === 0 && hasSpareItems && this.hasLoadedMovements) {
+      const expectedMovementIdsCount = Array.isArray(normalizedData?.spare_part_movement_ids)
+        ? normalizedData.spare_part_movement_ids.length
+        : 0;
+      const hasSpareItems =
+        expectedMovementIdsCount > 0 ||
+        (Array.isArray(normalizedData?.spare_part_items) && normalizedData.spare_part_items.length > 0);
+      const hasSparePartIds =
+        Array.isArray(normalizedData?.spare_part_items) &&
+        normalizedData.spare_part_items.some((it) => Number(it?.spare_part_id) > 0);
+      const touchesSpareParts = hasSpareItems || hasSparePartIds || patchedCount > 0 || matchedCatalogPart;
+
+      if (
+        (action === 'created' || action === 'updated') &&
+        hasSpareItems &&
+        this.hasLoadedMovements &&
+        (patchedCount === 0 || (expectedMovementIdsCount > 0 && patchedCount < expectedMovementIdsCount))
+      ) {
         this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+      }
+
+      if (!isLocal && touchesSpareParts && this.hasLoadedParts) {
+        this.fetchParts(this.lastPartsParams || {}, true).catch(() => {});
       }
     },
 
@@ -205,6 +243,10 @@ export const useSparePart = defineStore('spare_part', {
       merged.is_active = merged.is_active === undefined ? true : Boolean(merged.is_active);
       merged.stock_status = computeStockStatus(merged);
       merged.stock_value = Math.round(merged.current_stock * merged.unit_price * 100) / 100;
+      merged.supplier_invoice_ids = normalizeIdArray(merged.supplier_invoice_ids);
+      merged.client_invoice_ids = normalizeIdArray(merged.client_invoice_ids);
+      merged.supplier_invoices_count = Number(merged.supplier_invoices_count ?? 0) || 0;
+      merged.client_invoices_count = Number(merged.client_invoices_count ?? 0) || 0;
 
       if (merged.spare_part_category_id) {
         const catId = Number(merged.spare_part_category_id);

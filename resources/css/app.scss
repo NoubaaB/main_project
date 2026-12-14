@@ -1509,5 +1509,593 @@ input[type="number"],
   }
 }
 
+/* =========================================================================
+ * SHARED ERP INVOICED ROW DISTINCTION, SEAL CHIP & SPOTLIGHT FILTER SYSTEM
+ * Applies across .lc-row, .ls-row, .lp-row, and .sp-dt-row (Light + Dark)
+ * ========================================================================= */
+
+@keyframes erpInvoicedDotPulse {
+  0%, 100% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+}
+
+@keyframes erpInvoicedSheen {
+  0%, 72% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  94%, 100% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes erpJustInvoicedSweep {
+  0% {
+    box-shadow:
+      inset 0 0 0 2px rgba(var(--erp-inv-rgb), 0.72),
+      0 0 0 0 rgba(var(--erp-inv-rgb), 0.3);
+  }
+  28% {
+    box-shadow:
+      inset 0 0 0 1px rgba(var(--erp-inv-rgb), 0.48),
+      0 0 18px 2px rgba(var(--erp-inv-rgb), 0.24);
+  }
+  65% {
+    box-shadow:
+      inset 0 0 0 1px rgba(var(--erp-inv-rgb), 0.22),
+      0 0 8px 0 rgba(var(--erp-inv-rgb), 0.1);
+  }
+  100% {
+    box-shadow:
+      inset 0 0 0 0 rgba(var(--erp-inv-rgb), 0),
+      0 0 0 0 rgba(var(--erp-inv-rgb), 0);
+  }
+}
+
+@keyframes erpInvoiceSealPop {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.45;
+  }
+  60% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Default semantic tokens (emerald) + supplier/client/both variants */
+.erp-row-invoiced,
+.erp-invoiced-chip,
+.erp-invoiced-lock-badge {
+  --erp-inv-accent: #059669;
+  --erp-inv-rgb: 5, 150, 105;
+  --erp-inv-chip-text: #047857;
+}
+
+.erp-row-invoiced--supplier,
+.erp-invoiced-chip--supplier,
+.erp-invoiced-lock-badge--supplier {
+  --erp-inv-accent: #E65100;
+  --erp-inv-rgb: 230, 81, 0;
+  --erp-inv-chip-text: #BF360C;
+}
+
+.erp-row-invoiced--client,
+.erp-invoiced-chip--client,
+.erp-invoiced-lock-badge--client {
+  --erp-inv-accent: #00838F;
+  --erp-inv-rgb: 0, 131, 143;
+  --erp-inv-chip-text: #006064;
+}
+
+.erp-row-invoiced--both,
+.erp-invoiced-chip--both,
+.erp-invoiced-lock-badge--both {
+  --erp-inv-accent: #059669;
+  --erp-inv-rgb: 5, 150, 105;
+  --erp-inv-chip-text: #047857;
+}
+
+.theme-dark,
+.v-theme--dark,
+[data-theme="dark"] {
+  .erp-row-invoiced,
+  .erp-invoiced-chip,
+  .erp-invoiced-lock-badge {
+    --erp-inv-chip-text: #34D399;
+  }
+
+  .erp-row-invoiced--supplier,
+  .erp-invoiced-chip--supplier,
+  .erp-invoiced-lock-badge--supplier {
+    --erp-inv-chip-text: #FFB74D;
+  }
+
+  .erp-row-invoiced--client,
+  .erp-invoiced-chip--client,
+  .erp-invoiced-lock-badge--client {
+    --erp-inv-chip-text: #4DD0E1;
+  }
+
+  .erp-row-invoiced--both,
+  .erp-invoiced-chip--both,
+  .erp-invoiced-lock-badge--both {
+    --erp-inv-chip-text: #34D399;
+  }
+}
+
+/* Row Tinted Wash + Bold 4px Left Rail Accent */
+tr.erp-row-invoiced,
+tr.lc-row.erp-row-invoiced,
+tr.ls-row.erp-row-invoiced,
+tr.lp-row.erp-row-invoiced,
+tr.sp-dt-row.erp-row-invoiced {
+  background-color: transparent !important;
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--erp-inv-rgb), 0.085) 0%,
+    rgba(var(--erp-inv-rgb), 0.025) 100%
+  ) !important;
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  > td {
+    border-bottom-color: rgba(var(--erp-inv-rgb), 0.16) !important;
+    transition: border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  > td:first-child {
+    box-shadow: inset 4px 0 0 var(--erp-inv-accent) !important;
+    transition: box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+/* Opaque Pinned Columns Unified With Row Wash */
+tr.erp-row-invoiced > td.lc-col-pin,
+tr.erp-row-invoiced > td.ls-col-pin,
+tr.erp-row-invoiced > td.lp-col-pin,
+tr.erp-row-invoiced > td.sp-dt-col-pin {
+  background-color: rgb(var(--v-theme-surface)) !important;
+  background-image: linear-gradient(
+    90deg,
+    rgba(var(--erp-inv-rgb), 0.085),
+    rgba(var(--erp-inv-rgb), 0.05)
+  ) !important;
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Dark Theme Row Wash & Pinned Columns */
+.theme-dark,
+.v-theme--dark,
+[data-theme="dark"] {
+  tr.erp-row-invoiced,
+  tr.lc-row.erp-row-invoiced,
+  tr.ls-row.erp-row-invoiced,
+  tr.lp-row.erp-row-invoiced,
+  tr.sp-dt-row.erp-row-invoiced {
+    background-image: linear-gradient(
+      90deg,
+      rgba(var(--erp-inv-rgb), 0.16) 0%,
+      rgba(var(--erp-inv-rgb), 0.055) 100%
+    ) !important;
+
+    > td {
+      border-bottom-color: rgba(var(--erp-inv-rgb), 0.24) !important;
+    }
+  }
+
+  tr.erp-row-invoiced > td.lc-col-pin,
+  tr.erp-row-invoiced > td.ls-col-pin,
+  tr.erp-row-invoiced > td.lp-col-pin,
+  tr.erp-row-invoiced > td.sp-dt-col-pin {
+    background-color: rgb(var(--v-theme-surface)) !important;
+    background-image: linear-gradient(
+      90deg,
+      rgba(var(--erp-inv-rgb), 0.16),
+      rgba(var(--erp-inv-rgb), 0.09)
+    ) !important;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  tr.erp-row-invoiced:hover,
+  tr.lc-row.erp-row-invoiced:hover,
+  tr.ls-row.erp-row-invoiced:hover,
+  tr.lp-row.erp-row-invoiced:hover,
+  tr.sp-dt-row.erp-row-invoiced:hover {
+    background-image: linear-gradient(
+      90deg,
+      rgba(var(--erp-inv-rgb), 0.13) 0%,
+      rgba(var(--erp-inv-rgb), 0.045) 100%
+    ) !important;
+
+    > td:first-child {
+      box-shadow: inset 5px 0 0 var(--erp-inv-accent) !important;
+    }
+
+    > td.lc-col-pin,
+    > td.ls-col-pin,
+    > td.lp-col-pin,
+    > td.sp-dt-col-pin {
+      background-image: linear-gradient(
+        90deg,
+        rgba(var(--erp-inv-rgb), 0.13),
+        rgba(var(--erp-inv-rgb), 0.075)
+      ) !important;
+    }
+  }
+
+  .theme-dark,
+  .v-theme--dark,
+  [data-theme="dark"] {
+    tr.erp-row-invoiced:hover,
+    tr.lc-row.erp-row-invoiced:hover,
+    tr.ls-row.erp-row-invoiced:hover,
+    tr.lp-row.erp-row-invoiced:hover,
+    tr.sp-dt-row.erp-row-invoiced:hover {
+      background-image: linear-gradient(
+        90deg,
+        rgba(var(--erp-inv-rgb), 0.22) 0%,
+        rgba(var(--erp-inv-rgb), 0.085) 100%
+      ) !important;
+
+      > td.lc-col-pin,
+      > td.ls-col-pin,
+      > td.lp-col-pin,
+      > td.sp-dt-col-pin {
+        background-image: linear-gradient(
+          90deg,
+          rgba(var(--erp-inv-rgb), 0.22),
+          rgba(var(--erp-inv-rgb), 0.12)
+        ) !important;
+      }
+    }
+  }
+}
+
+/* Celebratory One-Shot Sweep (Local Invoicing & Live WebSocket Sync) */
+tr.erp-row-invoiced--just-invoiced,
+tr.lc-row.erp-row-invoiced--just-invoiced,
+tr.ls-row.erp-row-invoiced--just-invoiced,
+tr.lp-row.erp-row-invoiced--just-invoiced,
+tr.sp-dt-row.erp-row-invoiced--just-invoiced {
+  animation: erpJustInvoicedSweep 2.6s cubic-bezier(0.23, 1, 0.32, 1) 1;
+
+  .erp-invoiced-chip {
+    animation: erpInvoiceSealPop 520ms cubic-bezier(0.23, 1, 0.32, 1) 1;
+  }
+}
+
+/* Animated Verified Seal Chip */
+.erp-invoiced-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  color: var(--erp-inv-chip-text, var(--erp-inv-accent));
+  background-color: rgba(var(--erp-inv-rgb), 0.11);
+  border: 1px solid rgba(var(--erp-inv-rgb), 0.36);
+  transition:
+    transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 55%;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(255, 255, 255, 0.38) 50%,
+      rgba(255, 255, 255, 0) 100%
+    );
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+    animation: erpInvoicedSheen 5.5s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  &:active {
+    transform: scale(0.97);
+  }
+}
+
+.erp-invoiced-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: erpInvoicedDotPulse 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.theme-dark,
+.v-theme--dark,
+[data-theme="dark"] {
+  .erp-invoiced-chip {
+    background-color: rgba(var(--erp-inv-rgb), 0.2);
+    border-color: rgba(var(--erp-inv-rgb), 0.5);
+
+    &::after {
+      background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.22) 50%,
+        rgba(255, 255, 255, 0) 100%
+      );
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .erp-invoiced-chip:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(var(--erp-inv-rgb), 0.24);
+    background-color: rgba(var(--erp-inv-rgb), 0.17);
+    border-color: rgba(var(--erp-inv-rgb), 0.54);
+  }
+
+  .erp-invoiced-chip:active {
+    transform: scale(0.97);
+  }
+
+  .theme-dark,
+  .v-theme--dark,
+  [data-theme="dark"] {
+    .erp-invoiced-chip:hover {
+      background-color: rgba(var(--erp-inv-rgb), 0.28);
+      border-color: rgba(var(--erp-inv-rgb), 0.66);
+    }
+  }
+}
+
+/* Left-Edge Sealed Badge Next to Checkbox */
+.erp-invoiced-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  color: var(--erp-inv-chip-text, var(--erp-inv-accent));
+  background-color: rgba(var(--erp-inv-rgb), 0.13);
+  border: 1px solid rgba(var(--erp-inv-rgb), 0.3);
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.theme-dark,
+.v-theme--dark,
+[data-theme="dark"] {
+  .erp-invoiced-lock-badge {
+    background-color: rgba(var(--erp-inv-rgb), 0.22);
+    border-color: rgba(var(--erp-inv-rgb), 0.46);
+  }
+}
+
+/* Spotlight Segmented Filter Pill Group */
+.erp-invoice-spotlight {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9999px;
+  background-color: #F1F5F9;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.erp-invoice-spotlight__btn,
+.erp-invoice-spotlight-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  min-height: 28px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  &:active {
+    transform: scale(0.97);
+  }
+
+  &.erp-invoice-spotlight__btn--active,
+  &.erp-invoice-spotlight-btn--active,
+  &[aria-pressed="true"] {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border-color: rgba(15, 23, 42, 0.1);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+  }
+
+  &.erp-invoice-spotlight__btn--supplier.erp-invoice-spotlight__btn--active,
+  &.erp-invoice-spotlight-btn--supplier.erp-invoice-spotlight-btn--active,
+  &.erp-invoice-spotlight__btn--supplier[aria-pressed="true"] {
+    color: #BF360C;
+    border-color: rgba(230, 81, 0, 0.34);
+    box-shadow: 0 1px 5px rgba(230, 81, 0, 0.16);
+  }
+
+  &.erp-invoice-spotlight__btn--client.erp-invoice-spotlight__btn--active,
+  &.erp-invoice-spotlight-btn--client.erp-invoice-spotlight-btn--active,
+  &.erp-invoice-spotlight__btn--client[aria-pressed="true"] {
+    color: #006064;
+    border-color: rgba(0, 131, 143, 0.34);
+    box-shadow: 0 1px 5px rgba(0, 131, 143, 0.16);
+  }
+
+  &.erp-invoice-spotlight__btn--invoiced.erp-invoice-spotlight__btn--active,
+  &.erp-invoice-spotlight-btn--invoiced.erp-invoice-spotlight-btn--active,
+  &.erp-invoice-spotlight__btn--both.erp-invoice-spotlight__btn--active,
+  &.erp-invoice-spotlight-btn--both.erp-invoice-spotlight-btn--active,
+  &.erp-invoice-spotlight__btn--invoiced[aria-pressed="true"],
+  &.erp-invoice-spotlight__btn--both[aria-pressed="true"] {
+    color: #047857;
+    border-color: rgba(5, 150, 105, 0.34);
+    box-shadow: 0 1px 5px rgba(5, 150, 105, 0.16);
+  }
+}
+
+.theme-dark,
+.v-theme--dark,
+[data-theme="dark"] {
+  .erp-invoice-spotlight {
+    background-color: #0B0F19;
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .erp-invoice-spotlight__btn,
+  .erp-invoice-spotlight-btn {
+    color: #94A3B8;
+
+    &.erp-invoice-spotlight__btn--active,
+    &.erp-invoice-spotlight-btn--active,
+    &[aria-pressed="true"] {
+      background-color: #1E293B;
+      color: #F8FAFC;
+      border-color: rgba(255, 255, 255, 0.14);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+    }
+
+    &.erp-invoice-spotlight__btn--supplier.erp-invoice-spotlight__btn--active,
+    &.erp-invoice-spotlight-btn--supplier.erp-invoice-spotlight-btn--active,
+    &.erp-invoice-spotlight__btn--supplier[aria-pressed="true"] {
+      color: #FFB74D;
+      background-color: rgba(230, 81, 0, 0.18);
+      border-color: rgba(230, 81, 0, 0.45);
+    }
+
+    &.erp-invoice-spotlight__btn--client.erp-invoice-spotlight__btn--active,
+    &.erp-invoice-spotlight-btn--client.erp-invoice-spotlight-btn--active,
+    &.erp-invoice-spotlight__btn--client[aria-pressed="true"] {
+      color: #4DD0E1;
+      background-color: rgba(0, 131, 143, 0.2);
+      border-color: rgba(0, 131, 143, 0.45);
+    }
+
+    &.erp-invoice-spotlight__btn--invoiced.erp-invoice-spotlight__btn--active,
+    &.erp-invoice-spotlight-btn--invoiced.erp-invoice-spotlight-btn--active,
+    &.erp-invoice-spotlight__btn--both.erp-invoice-spotlight__btn--active,
+    &.erp-invoice-spotlight-btn--both.erp-invoice-spotlight-btn--active,
+    &.erp-invoice-spotlight__btn--invoiced[aria-pressed="true"],
+    &.erp-invoice-spotlight__btn--both[aria-pressed="true"] {
+      color: #34D399;
+      background-color: rgba(5, 150, 105, 0.18);
+      border-color: rgba(5, 150, 105, 0.45);
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .erp-invoice-spotlight__btn:hover:not(.erp-invoice-spotlight__btn--active):not([aria-pressed="true"]),
+  .erp-invoice-spotlight-btn:hover:not(.erp-invoice-spotlight-btn--active):not([aria-pressed="true"]) {
+    background-color: rgba(15, 23, 42, 0.06);
+    color: #0F172A;
+  }
+
+  .theme-dark,
+  .v-theme--dark,
+  [data-theme="dark"] {
+    .erp-invoice-spotlight__btn:hover:not(.erp-invoice-spotlight__btn--active):not([aria-pressed="true"]),
+    .erp-invoice-spotlight-btn:hover:not(.erp-invoice-spotlight-btn--active):not([aria-pressed="true"]) {
+      background-color: rgba(255, 255, 255, 0.07);
+      color: #F8FAFC;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erp-invoiced-dot {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1;
+  }
+
+  .erp-invoiced-chip::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+
+  tr.erp-row-invoiced--just-invoiced,
+  tr.lc-row.erp-row-invoiced--just-invoiced,
+  tr.ls-row.erp-row-invoiced--just-invoiced,
+  tr.lp-row.erp-row-invoiced--just-invoiced,
+  tr.sp-dt-row.erp-row-invoiced--just-invoiced,
+  tr.erp-row-invoiced--just-invoiced .erp-invoiced-chip {
+    animation: none !important;
+  }
+
+  tr.erp-row-invoiced,
+  tr.erp-row-invoiced > td,
+  tr.erp-row-invoiced > td:first-child,
+  tr.erp-row-invoiced > td.lc-col-pin,
+  tr.erp-row-invoiced > td.ls-col-pin,
+  tr.erp-row-invoiced > td.lp-col-pin,
+  tr.erp-row-invoiced > td.sp-dt-col-pin,
+  .erp-invoiced-chip,
+  .erp-invoiced-lock-badge,
+  .erp-invoice-spotlight,
+  .erp-invoice-spotlight__btn,
+  .erp-invoice-spotlight-btn {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+
 
 

@@ -162,4 +162,9 @@ class SparePart extends Model
             ->orderByDesc('date')
             ->orderByDesc('id');
     }
+
+    public function invoiceItems(): HasMany
+    {
+        return $this->hasMany(SparePartInvoiceItem::class, 'spare_part_id');
+    }
 }

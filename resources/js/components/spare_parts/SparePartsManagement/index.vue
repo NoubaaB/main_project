@@ -364,6 +364,7 @@
             selectable
             expandable
             show-footer
+            :row-class="getCatalogRowClass"
             v-model:selected="selectedPartIds"
             v-model:search="catalogFilters.search"
             :search-placeholder="$t('spare_part_search_placeholder')"
@@ -381,6 +382,43 @@
             :empty-description="$t('spare_part_no_parts_desc')"
             @clear-filters="clearCatalogFilters"
           >
+            <template #toolbar-left-extra>
+              <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
+                <button
+                  type="button"
+                  class="erp-invoice-spotlight-btn"
+                  :class="{ 'erp-invoice-spotlight-btn--active': catalogFilters.invoiceStatusFilter === 'all' }"
+                  :aria-pressed="catalogFilters.invoiceStatusFilter === 'all'"
+                  @click="catalogFilters.invoiceStatusFilter = 'all'"
+                >
+                  <span>{{ $t('all') }}</span>
+                  <span class="opacity-75 fnm-currency-num">{{ catalogSpotlightCounts.total }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="erp-invoice-spotlight-btn erp-invoice-spotlight-btn--invoiced"
+                  :class="{ 'erp-invoice-spotlight-btn--active': catalogFilters.invoiceStatusFilter === 'invoiced' }"
+                  :aria-pressed="catalogFilters.invoiceStatusFilter === 'invoiced'"
+                  @click="catalogFilters.invoiceStatusFilter = catalogFilters.invoiceStatusFilter === 'invoiced' ? 'all' : 'invoiced'"
+                >
+                  <v-icon size="13" :color="catalogFilters.invoiceStatusFilter === 'invoiced' ? '#059669' : '#2563EB'">mdi-check-decagram</v-icon>
+                  <span>{{ $t('invoiced') }}</span>
+                  <span class="opacity-75 fnm-currency-num">{{ catalogSpotlightCounts.invoiced }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="erp-invoice-spotlight-btn"
+                  :class="{ 'erp-invoice-spotlight-btn--active': catalogFilters.invoiceStatusFilter === 'not_invoiced' }"
+                  :aria-pressed="catalogFilters.invoiceStatusFilter === 'not_invoiced'"
+                  @click="catalogFilters.invoiceStatusFilter = catalogFilters.invoiceStatusFilter === 'not_invoiced' ? 'all' : 'not_invoiced'"
+                >
+                  <v-icon size="13">mdi-clock-outline</v-icon>
+                  <span>{{ $t('not_invoiced') }}</span>
+                  <span class="opacity-75 fnm-currency-num">{{ catalogSpotlightCounts.notInvoiced }}</span>
+                </button>
+              </div>
+            </template>
+
             <template #bulk-actions="{ selected, selectedItems }">
               <v-btn
                 v-if="canCreateSupplierInvoice && selected.length > 0"
@@ -458,9 +496,47 @@
 
             <template #[`item.reference`]="{ item }">
               <div class="py-1 text-start">
-                <v-chip size="x-small" color="#2563EB" variant="flat" class="text-white font-weight-bold fnm-currency-num">
-                  {{ item.reference }}
-                </v-chip>
+                <div class="d-flex align-center flex-wrap ga-1">
+                  <v-chip size="x-small" color="#2563EB" variant="flat" class="text-white font-weight-bold fnm-currency-num">
+                    {{ item.reference }}
+                  </v-chip>
+                  <v-tooltip
+                    v-if="Number(item.supplier_invoices_count || 0) > 0 || Number(item.client_invoices_count || 0) > 0"
+                    :text="$t('inv_distinction_part_invoiced_tooltip', { supplier: Number(item.supplier_invoices_count || 0), client: Number(item.client_invoices_count || 0) })"
+                    location="top"
+                  >
+                    <template #activator="{ props: invTipProps }">
+                      <span v-bind="invTipProps" class="d-inline-flex align-center ga-1">
+                        <v-chip
+                          v-if="Number(item.supplier_invoices_count || 0) > 0"
+                          size="x-small"
+                          color="#E65100"
+                          variant="tonal"
+                          class="erp-invoiced-chip erp-invoiced-chip--supplier font-weight-bold fnm-currency-num px-1"
+                        >
+                          <template #prepend>
+                            <span class="erp-invoiced-dot mr-1"></span>
+                            <v-icon size="11" class="mr-0-5">mdi-truck-delivery-outline</v-icon>
+                          </template>
+                          {{ item.supplier_invoices_count }}
+                        </v-chip>
+                        <v-chip
+                          v-if="Number(item.client_invoices_count || 0) > 0"
+                          size="x-small"
+                          color="#00838F"
+                          variant="tonal"
+                          class="erp-invoiced-chip erp-invoiced-chip--client font-weight-bold fnm-currency-num px-1"
+                        >
+                          <template #prepend>
+                            <span class="erp-invoiced-dot mr-1"></span>
+                            <v-icon size="11" class="mr-0-5">mdi-account-group-outline</v-icon>
+                          </template>
+                          {{ item.client_invoices_count }}
+                        </v-chip>
+                      </span>
+                    </template>
+                  </v-tooltip>
+                </div>
                 <div v-if="item.oem_reference" class="text-caption text-medium-emphasis mt-1 fnm-currency-num text-truncate">
                   OEM: {{ item.oem_reference }}
                 </div>
@@ -640,6 +716,44 @@
                       @click.stop="openHistoryDialog(item, null)"
                     >
                       <v-icon size="15">mdi-history</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  v-if="canViewSupplierInvoice && item.supplier_invoice_ids?.length > 0"
+                  :text="$t('view_supplier_invoice')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon
+                      size="28"
+                      variant="tonal"
+                      color="#E65100"
+                      @click.stop="navigateToInvoice('supplier', item.supplier_invoice_ids)"
+                    >
+                      <v-icon size="15">mdi-file-document-check-outline</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  v-if="canViewClientInvoice && item.client_invoice_ids?.length > 0"
+                  :text="$t('view_client_invoice')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon
+                      size="28"
+                      variant="tonal"
+                      color="#00838F"
+                      @click.stop="navigateToInvoice('client', item.client_invoice_ids)"
+                    >
+                      <v-icon size="15">mdi-receipt-text-check-outline</v-icon>
                     </v-btn>
                   </template>
                 </v-tooltip>
@@ -1032,6 +1146,7 @@
             selectable
             expandable
             show-footer
+            :row-class="getMovementRowClass"
             v-model:selected="selectedMovementIds"
             v-model:search="movementFilters.search"
             :search-placeholder="$t('spare_part_search_movements')"
@@ -1041,13 +1156,50 @@
             :get-sort-value="getMovementSortValue"
             :get-export-value="getMovementExportValue"
             :get-search-text="getMovementSearchText"
-            :actions-width="96"
+            :actions-width="movementActionsWidth"
             export-filename="spare_parts_movements"
             :items-per-page="15"
             empty-icon="mdi-swap-vertical-bold"
             :empty-title="$t('spare_part_no_movements')"
             @clear-filters="clearMovementFilters"
           >
+            <template #toolbar-left-extra>
+              <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
+                <button
+                  type="button"
+                  class="erp-invoice-spotlight-btn"
+                  :class="{ 'erp-invoice-spotlight-btn--active': movementFilters.invoiceStatusFilter === 'all' }"
+                  :aria-pressed="movementFilters.invoiceStatusFilter === 'all'"
+                  @click="movementFilters.invoiceStatusFilter = 'all'"
+                >
+                  <span>{{ $t('all') }}</span>
+                  <span class="opacity-75 fnm-currency-num">{{ movementSpotlightCounts.total }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="erp-invoice-spotlight-btn erp-invoice-spotlight-btn--invoiced"
+                  :class="{ 'erp-invoice-spotlight-btn--active': movementFilters.invoiceStatusFilter === 'invoiced' }"
+                  :aria-pressed="movementFilters.invoiceStatusFilter === 'invoiced'"
+                  @click="movementFilters.invoiceStatusFilter = movementFilters.invoiceStatusFilter === 'invoiced' ? 'all' : 'invoiced'"
+                >
+                  <v-icon size="13" :color="movementFilters.invoiceStatusFilter === 'invoiced' ? '#059669' : '#2563EB'">mdi-check-decagram</v-icon>
+                  <span>{{ $t('invoiced') }}</span>
+                  <span class="opacity-75 fnm-currency-num">{{ movementSpotlightCounts.invoiced }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="erp-invoice-spotlight-btn"
+                  :class="{ 'erp-invoice-spotlight-btn--active': movementFilters.invoiceStatusFilter === 'not_invoiced' }"
+                  :aria-pressed="movementFilters.invoiceStatusFilter === 'not_invoiced'"
+                  @click="movementFilters.invoiceStatusFilter = movementFilters.invoiceStatusFilter === 'not_invoiced' ? 'all' : 'not_invoiced'"
+                >
+                  <v-icon size="13">mdi-clock-outline</v-icon>
+                  <span>{{ $t('not_invoiced') }}</span>
+                  <span class="opacity-75 fnm-currency-num">{{ movementSpotlightCounts.notInvoiced }}</span>
+                </button>
+              </div>
+            </template>
+
             <template #bulk-actions="{ selected, selectedItems }">
               <v-btn
                 v-if="canCreateSupplierInvoice && selected.length > 0"
@@ -1202,10 +1354,13 @@
                       size="x-small"
                       color="#E65100"
                       variant="tonal"
-                      class="font-weight-bold fnm-currency-num cursor-pointer"
+                      class="erp-invoiced-chip erp-invoiced-chip--supplier font-weight-bold fnm-currency-num cursor-pointer"
                       @click.stop="navigateToInvoice('supplier', item.supplier_invoice_id || item.supplier_invoice?.id)"
                     >
-                      <v-icon start size="12">mdi-truck-delivery-outline</v-icon>
+                      <template #prepend>
+                        <span class="erp-invoiced-dot mr-1"></span>
+                        <v-icon size="12" class="mr-1">mdi-truck-delivery-outline</v-icon>
+                      </template>
                       {{ formatInvoiceBadge(item.supplier_invoice, item.supplier_invoice_id) }}
                     </v-chip>
                   </template>
@@ -1222,10 +1377,13 @@
                       size="x-small"
                       color="#00838F"
                       variant="tonal"
-                      class="font-weight-bold fnm-currency-num cursor-pointer"
+                      class="erp-invoiced-chip erp-invoiced-chip--client font-weight-bold fnm-currency-num cursor-pointer"
                       @click.stop="navigateToInvoice('client', item.client_invoice_id || item.client_invoice?.id)"
                     >
-                      <v-icon start size="12">mdi-account-group-outline</v-icon>
+                      <template #prepend>
+                        <span class="erp-invoiced-dot mr-1"></span>
+                        <v-icon size="12" class="mr-1">mdi-account-group-outline</v-icon>
+                      </template>
                       {{ formatInvoiceBadge(item.client_invoice, item.client_invoice_id) }}
                     </v-chip>
                   </template>
@@ -1271,6 +1429,44 @@
                       @click.stop="openPrintableMovement(item)"
                     >
                       <v-icon size="15">mdi-printer-outline</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  v-if="canViewSupplierInvoice && getMovementInvoiceIds(item, 'supplier').length > 0"
+                  :text="$t('view_supplier_invoice')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon
+                      size="28"
+                      variant="tonal"
+                      color="#E65100"
+                      @click.stop="navigateToInvoice('supplier', getMovementInvoiceIds(item, 'supplier'))"
+                    >
+                      <v-icon size="15">mdi-file-document-check-outline</v-icon>
+                    </v-btn>
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  v-if="canViewClientInvoice && getMovementInvoiceIds(item, 'client').length > 0"
+                  :text="$t('view_client_invoice')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      icon
+                      size="28"
+                      variant="tonal"
+                      color="#00838F"
+                      @click.stop="navigateToInvoice('client', getMovementInvoiceIds(item, 'client'))"
+                    >
+                      <v-icon size="15">mdi-receipt-text-check-outline</v-icon>
                     </v-btn>
                   </template>
                 </v-tooltip>
@@ -2015,6 +2211,7 @@ export default {
         warehouse_id: null,
         stock_status: 'all',
         condition: 'all',
+        invoiceStatusFilter: 'all',
       },
       movementDateMenu: false,
       movementFilters: {
@@ -2023,7 +2220,10 @@ export default {
         section_id: null,
         date_start: '',
         date_end: '',
+        invoiceStatusFilter: 'all',
       },
+      recentlyInvoicedPartIds: {},
+      recentlyInvoicedMovementIds: {},
       categorySearch: '',
       selectedPartIds: [],
       selectedMovementIds: [],
@@ -2163,7 +2363,8 @@ export default {
         this.catalogFilters.category_id ||
         this.catalogFilters.warehouse_id ||
         this.catalogFilters.stock_status !== 'all' ||
-        this.catalogFilters.condition !== 'all'
+        this.catalogFilters.condition !== 'all' ||
+        this.catalogFilters.invoiceStatusFilter !== 'all'
       );
     },
     externalCatalogFilterCount() {
@@ -2172,6 +2373,7 @@ export default {
       if (this.catalogFilters.warehouse_id) count++;
       if (this.catalogFilters.stock_status && this.catalogFilters.stock_status !== 'all') count++;
       if (this.catalogFilters.condition && this.catalogFilters.condition !== 'all') count++;
+      if (this.catalogFilters.invoiceStatusFilter && this.catalogFilters.invoiceStatusFilter !== 'all') count++;
       return count;
     },
     movementDatePresetOptions() {
@@ -2232,7 +2434,8 @@ export default {
         this.movementFilters.type !== 'all' ||
         this.movementFilters.section_id ||
         this.movementFilters.date_start ||
-        this.movementFilters.date_end
+        this.movementFilters.date_end ||
+        this.movementFilters.invoiceStatusFilter !== 'all'
       );
     },
     externalMovementFilterCount() {
@@ -2240,9 +2443,10 @@ export default {
       if (this.movementFilters.type && this.movementFilters.type !== 'all') count++;
       if (this.movementFilters.section_id) count++;
       if (this.movementFilters.date_start || this.movementFilters.date_end) count++;
+      if (this.movementFilters.invoiceStatusFilter && this.movementFilters.invoiceStatusFilter !== 'all') count++;
       return count;
     },
-    externallyFilteredParts() {
+    catalogBaseFilteredParts() {
       let rows = this.spareStore.list || [];
       if (this.catalogFilters.category_id) {
         rows = rows.filter(p => Number(p.spare_part_category_id) === Number(this.catalogFilters.category_id));
@@ -2262,7 +2466,29 @@ export default {
       }
       return rows;
     },
-    externallyFilteredMovements() {
+    catalogSpotlightCounts() {
+      const base = this.catalogBaseFilteredParts;
+      let invoiced = 0;
+      for (let i = 0; i < base.length; i++) {
+        if (this.isPartInvoiced(base[i])) invoiced++;
+      }
+      return {
+        total: base.length,
+        invoiced,
+        notInvoiced: base.length - invoiced,
+      };
+    },
+    externallyFilteredParts() {
+      const rows = this.catalogBaseFilteredParts;
+      if (this.catalogFilters.invoiceStatusFilter === 'invoiced') {
+        return rows.filter(p => this.isPartInvoiced(p));
+      }
+      if (this.catalogFilters.invoiceStatusFilter === 'not_invoiced') {
+        return rows.filter(p => !this.isPartInvoiced(p));
+      }
+      return rows;
+    },
+    movementBaseFilteredRows() {
       let rows = this.spareStore.movements || [];
       if (this.movementFilters.type && this.movementFilters.type !== 'all') {
         rows = rows.filter(m => m.type === this.movementFilters.type);
@@ -2278,17 +2504,59 @@ export default {
       }
       return rows;
     },
+    movementSpotlightCounts() {
+      const base = this.movementBaseFilteredRows;
+      let invoiced = 0;
+      for (let i = 0; i < base.length; i++) {
+        if (this.isMovementInvoiced(base[i])) invoiced++;
+      }
+      return {
+        total: base.length,
+        invoiced,
+        notInvoiced: base.length - invoiced,
+      };
+    },
+    externallyFilteredMovements() {
+      const rows = this.movementBaseFilteredRows;
+      if (this.movementFilters.invoiceStatusFilter === 'invoiced') {
+        return rows.filter(m => this.isMovementInvoiced(m));
+      }
+      if (this.movementFilters.invoiceStatusFilter === 'not_invoiced') {
+        return rows.filter(m => !this.isMovementInvoiced(m));
+      }
+      return rows;
+    },
     catalogActionCount() {
+      const hasAnySupplierInv =
+        this.canViewSupplierInvoice &&
+        (this.spareStore.list || []).some(p => (p?.supplier_invoice_ids?.length || 0) > 0);
+      const hasAnyClientInv =
+        this.canViewClientInvoice &&
+        (this.spareStore.list || []).some(p => (p?.client_invoice_ids?.length || 0) > 0);
       return (
         (this.canStockIn ? 1 : 0) +
         (this.canStockOut ? 1 : 0) +
         1 + // history button
+        (hasAnySupplierInv ? 1 : 0) +
+        (hasAnyClientInv ? 1 : 0) +
         (this.canEdit ? 1 : 0) +
         (this.canDelete ? 1 : 0)
       );
     },
     catalogActionsWidth() {
       return Math.max(88, this.catalogActionCount * 32 + 24);
+    },
+    movementActionCount() {
+      const hasAnySupplierInv =
+        this.canViewSupplierInvoice &&
+        (this.spareStore.movements || []).some(m => this.getMovementInvoiceIds(m, 'supplier').length > 0);
+      const hasAnyClientInv =
+        this.canViewClientInvoice &&
+        (this.spareStore.movements || []).some(m => this.getMovementInvoiceIds(m, 'client').length > 0);
+      return 2 + (hasAnySupplierInv ? 1 : 0) + (hasAnyClientInv ? 1 : 0);
+    },
+    movementActionsWidth() {
+      return Math.max(96, this.movementActionCount * 32 + 24);
     },
     categoryActionCount() {
       return (this.canEdit ? 1 : 0) + (this.canDelete ? 1 : 0);
@@ -2354,7 +2622,7 @@ export default {
     },
     catalogHeaders() {
       return [
-        { title: this.$t('spare_part_reference'), key: 'reference', align: 'start', width: 145, skeletonType: 'chip', skeletonWidth: 92 },
+        { title: this.$t('spare_part_reference'), key: 'reference', align: 'start', width: 175, skeletonType: 'chip', skeletonWidth: 92 },
         { title: this.$t('spare_part_name'), key: 'name', align: 'start', width: 245, skeletonType: 'text' },
         { title: this.$t('category'), key: 'category', align: 'center', width: 155, skeletonType: 'chip', skeletonWidth: 105 },
         { title: this.$t('spare_part_location_col'), key: 'location', align: 'start', width: 160, skeletonType: 'text' },
@@ -2375,7 +2643,7 @@ export default {
         { title: this.$t('spare_part_assignment_reason'), key: 'context', align: 'start', width: 230, skeletonType: 'text' },
         { title: this.$t('total'), key: 'total_cost', align: 'end', width: 135, skeletonType: 'text', skeletonWidth: '70%' },
         { title: this.$t('invoice_state'), key: 'invoice_status', align: 'center', width: 170, skeletonType: 'chip', skeletonWidth: 112 },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, fixed: true, width: 96, skeletonType: 'actions', skeletonCount: 2 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, fixed: true, width: this.movementActionsWidth, skeletonType: 'actions', skeletonCount: this.movementActionCount },
       ];
     },
     categoryHeaders() {
@@ -2438,6 +2706,14 @@ export default {
   beforeUnmount() {
     mitt.off('model-changed', this.onModelChanged);
     window.clearInterval(this.snackbarTimer);
+    if (this._recentPartTimers) {
+      Object.values(this._recentPartTimers).forEach(t => clearTimeout(t));
+      this._recentPartTimers = {};
+    }
+    if (this._recentMovementTimers) {
+      Object.values(this._recentMovementTimers).forEach(t => clearTimeout(t));
+      this._recentMovementTimers = {};
+    }
   },
   methods: {
     async bootstrapData(force = false) {
@@ -2478,13 +2754,33 @@ export default {
       if (model === 'SupplierInvoice' || model === 'ClientInvoice') {
         this._lastWsSeq = getWsReconnectSeq();
         const isSupplier = model === 'SupplierInvoice';
-        const movementIds = Array.isArray(recordData?.spare_part_movement_ids)
-          ? recordData.spare_part_movement_ids
-          : [];
         const spareItems = Array.isArray(recordData?.spare_part_items)
           ? recordData.spare_part_items
           : [];
+        const derivedMoveIds = spareItems
+          .map(it => Number(it?.spare_part_movement_id))
+          .filter(n => Number.isFinite(n) && n > 0);
+        const movementIds = [
+          ...new Set([
+            ...(Array.isArray(recordData?.spare_part_movement_ids) ? recordData.spare_part_movement_ids : []),
+            ...derivedMoveIds,
+          ].map(Number).filter(n => Number.isFinite(n) && n > 0)),
+        ];
+        const partIdsFromItems = spareItems
+          .map(it => Number(it?.spare_part_id))
+          .filter(n => Number.isFinite(n) && n > 0);
+        const moveIdSet = new Set(movementIds);
+        const partIdsFromLoadedMovements = (this.spareStore.movements || [])
+          .filter(m => moveIdSet.has(Number(m?.id)))
+          .map(m => Number(m?.spare_part_id))
+          .filter(n => Number.isFinite(n) && n > 0);
+        const partIds = [...new Set([...partIdsFromItems, ...partIdsFromLoadedMovements])];
         const touchesSpareParts = movementIds.length > 0 || spareItems.length > 0;
+
+        if (!isLocal && action === 'created' && touchesSpareParts) {
+          this.markRecentlyInvoicedParts(partIds);
+          this.markRecentlyInvoicedMovements(movementIds);
+        }
 
         if (!isLocal && this._isActive && touchesSpareParts && Number(d.actor_id || d.user_id || 0) !== Number(this.auth.user?.id || 0)) {
           const actor = d.user_name || '';
@@ -2623,6 +2919,116 @@ export default {
       this.activeTab = 'movements';
       this.movementFilters.type = 'stock_out';
     },
+    isPartInvoiced(part) {
+      if (!part) return false;
+      return (
+        Number(part.supplier_invoices_count || 0) > 0 ||
+        Number(part.client_invoices_count || 0) > 0 ||
+        (part.supplier_invoice_ids?.length || 0) > 0 ||
+        (part.client_invoice_ids?.length || 0) > 0
+      );
+    },
+    getMovementInvoiceIds(mv, kind) {
+      if (!mv) return [];
+      const raw = kind === 'supplier'
+        ? [
+            mv.supplier_invoice_id,
+            mv.supplier_invoice?.id,
+            ...(Array.isArray(mv.supplier_invoice_ids) ? mv.supplier_invoice_ids : []),
+          ]
+        : [
+            mv.client_invoice_id,
+            mv.client_invoice?.id,
+            ...(Array.isArray(mv.client_invoice_ids) ? mv.client_invoice_ids : []),
+          ];
+      return [...new Set(raw.map(Number).filter(n => Number.isFinite(n) && n > 0))];
+    },
+    isMovementInvoiced(mv) {
+      if (!mv) return false;
+      return this.getMovementInvoiceIds(mv, 'supplier').length > 0 || this.getMovementInvoiceIds(mv, 'client').length > 0;
+    },
+    getCatalogRowClass(item) {
+      if (!item) return '';
+      const hasSup = Number(item.supplier_invoices_count || 0) > 0 || (item.supplier_invoice_ids?.length || 0) > 0;
+      const hasCli = Number(item.client_invoices_count || 0) > 0 || (item.client_invoice_ids?.length || 0) > 0;
+      if (!hasSup && !hasCli) return '';
+      const classes = ['erp-row-invoiced'];
+      if (hasSup && hasCli) {
+        classes.push('erp-row-invoiced--both');
+      } else if (hasSup) {
+        classes.push('erp-row-invoiced--supplier');
+      } else {
+        classes.push('erp-row-invoiced--client');
+      }
+      if (this.recentlyInvoicedPartIds?.[item.id]) {
+        classes.push('erp-row-invoiced--just-invoiced');
+      }
+      return classes.join(' ');
+    },
+    getMovementRowClass(item) {
+      if (!item) return '';
+      const hasSup = Boolean(item.supplier_invoice_id || item.supplier_invoice?.id);
+      const hasCli = Boolean(item.client_invoice_id || item.client_invoice?.id);
+      if (!hasSup && !hasCli) return '';
+      const classes = ['erp-row-invoiced'];
+      if (hasSup && hasCli) {
+        classes.push('erp-row-invoiced--both');
+      } else if (hasSup) {
+        classes.push('erp-row-invoiced--supplier');
+      } else {
+        classes.push('erp-row-invoiced--client');
+      }
+      if (this.recentlyInvoicedMovementIds?.[item.id]) {
+        classes.push('erp-row-invoiced--just-invoiced');
+      }
+      return classes.join(' ');
+    },
+    markRecentlyInvoicedParts(ids = []) {
+      const cleanIds = (Array.isArray(ids) ? ids : [ids])
+        .map(Number)
+        .filter(n => Number.isFinite(n) && n > 0);
+      if (!cleanIds.length) return;
+      if (!this._recentPartTimers) this._recentPartTimers = {};
+      const next = { ...(this.recentlyInvoicedPartIds || {}) };
+      cleanIds.forEach((id) => {
+        next[id] = true;
+        if (this._recentPartTimers[id]) {
+          clearTimeout(this._recentPartTimers[id]);
+        }
+        this._recentPartTimers[id] = setTimeout(() => {
+          if (this.recentlyInvoicedPartIds && this.recentlyInvoicedPartIds[id]) {
+            const updated = { ...this.recentlyInvoicedPartIds };
+            delete updated[id];
+            this.recentlyInvoicedPartIds = updated;
+          }
+          delete this._recentPartTimers[id];
+        }, 2600);
+      });
+      this.recentlyInvoicedPartIds = next;
+    },
+    markRecentlyInvoicedMovements(ids = []) {
+      const cleanIds = (Array.isArray(ids) ? ids : [ids])
+        .map(Number)
+        .filter(n => Number.isFinite(n) && n > 0);
+      if (!cleanIds.length) return;
+      if (!this._recentMovementTimers) this._recentMovementTimers = {};
+      const next = { ...(this.recentlyInvoicedMovementIds || {}) };
+      cleanIds.forEach((id) => {
+        next[id] = true;
+        if (this._recentMovementTimers[id]) {
+          clearTimeout(this._recentMovementTimers[id]);
+        }
+        this._recentMovementTimers[id] = setTimeout(() => {
+          if (this.recentlyInvoicedMovementIds && this.recentlyInvoicedMovementIds[id]) {
+            const updated = { ...this.recentlyInvoicedMovementIds };
+            delete updated[id];
+            this.recentlyInvoicedMovementIds = updated;
+          }
+          delete this._recentMovementTimers[id];
+        }, 2600);
+      });
+      this.recentlyInvoicedMovementIds = next;
+    },
     clearCatalogFilters() {
       this.catalogFilters = {
         search: '',
@@ -2630,6 +3036,7 @@ export default {
         warehouse_id: null,
         stock_status: 'all',
         condition: 'all',
+        invoiceStatusFilter: 'all',
       };
     },
     applyMovementDatePreset(presetKey) {
@@ -2651,6 +3058,7 @@ export default {
         section_id: null,
         date_start: '',
         date_end: '',
+        invoiceStatusFilter: 'all',
       };
     },
     filterCatalogByCategory(catId) {
@@ -2734,7 +3142,9 @@ export default {
       this.invoiceSelectedRecords = Array.isArray(records) ? [...records] : [];
       this.invoiceDialog = true;
     },
-    async onInvoiceCreated({ kind, invoice }) {
+    async onInvoiceCreated({ kind, invoice, movementIds }) {
+      const selectedSnapshot = [...(this.invoiceSelectedRecords || [])];
+      const sourceModeSnapshot = this.invoiceSourceMode;
       this.selectedPartIds = [];
       this.selectedMovementIds = [];
 
@@ -2746,6 +3156,26 @@ export default {
         refreshTasks.push(this.spareStore.fetchMovements(this.spareStore.lastMovementsParams || {}, { force: true }));
       }
       await Promise.allSettled(refreshTasks);
+
+      const partIdsFromItems = Array.isArray(invoice?.spare_part_items)
+        ? invoice.spare_part_items.map(it => Number(it?.spare_part_id))
+        : [];
+      const partIdsFromSelection = sourceModeSnapshot === 'catalog'
+        ? selectedSnapshot.map(r => Number(r?.id))
+        : selectedSnapshot.map(r => Number(r?.spare_part_id));
+      const invoicedPartIds = [...new Set([...partIdsFromItems, ...partIdsFromSelection])]
+        .filter(n => Number.isFinite(n) && n > 0);
+
+      const invoicedMovementIds = [
+        ...new Set([
+          ...(Array.isArray(movementIds) ? movementIds : []),
+          ...(Array.isArray(invoice?.spare_part_movement_ids) ? invoice.spare_part_movement_ids : []),
+          ...(Array.isArray(invoice?.spare_part_items) ? invoice.spare_part_items.map(it => Number(it?.spare_part_movement_id)) : []),
+        ].map(Number).filter(n => Number.isFinite(n) && n > 0)),
+      ];
+
+      this.markRecentlyInvoicedParts(invoicedPartIds);
+      this.markRecentlyInvoicedMovements(invoicedMovementIds);
 
       const isSupplier = kind === 'supplier';
       const accent = isSupplier ? '#E65100' : '#00838F';
@@ -2764,21 +3194,22 @@ export default {
         invoiceRoute: this.buildInvoiceRoute(kind, invoice?.id),
       });
     },
-    buildInvoiceRoute(kind, invoiceId) {
+    buildInvoiceRoute(kind, invoiceIds) {
       const isSupplier = kind === 'supplier';
-      const id = Number(invoiceId || 0);
-      if (id > 0) {
+      const rawList = Array.isArray(invoiceIds) ? invoiceIds : [invoiceIds];
+      const ids = [...new Set(rawList.map(Number).filter(n => Number.isFinite(n) && n > 0))];
+      if (ids.length > 0) {
         if (isSupplier && this.canViewSupplierInvoice) {
-          return { name: 'view_supplier_invoice', query: { ids: JSON.stringify([id]) } };
+          return { name: 'view_supplier_invoice', query: { ids: JSON.stringify(ids) } };
         }
         if (!isSupplier && this.canViewClientInvoice) {
-          return { name: 'view_client_invoice', query: { ids: JSON.stringify([id]) } };
+          return { name: 'view_client_invoice', query: { ids: JSON.stringify(ids) } };
         }
       }
       return { name: isSupplier ? 'list_supplier_invoice' : 'list_client_invoice' };
     },
-    navigateToInvoice(kind, invoiceId) {
-      const route = this.buildInvoiceRoute(kind, invoiceId);
+    navigateToInvoice(kind, invoiceIds) {
+      const route = this.buildInvoiceRoute(kind, invoiceIds);
       this.$router.push(route);
     },
     openSnackbarInvoiceRoute() {

@@ -55,6 +55,8 @@ export default {
       dateRange: [start, end], dateMenu: false,
       datePreset: 'this_week',
       colFilters: {}, colSorts: [], pinState: {},
+      invoiceStatusFilter: 'all',
+      recentlyInvoicedIds: {},
       expanded: {},
       showAdvanced: false, showInvoice: false,
       advFilter: {
@@ -155,6 +157,7 @@ export default {
     activeFilterCount() {
       let count = 0;
       if (this.searchQuery && this.searchQuery.trim()) count++;
+      if (this.invoiceStatusFilter && this.invoiceStatusFilter !== 'all') count++;
       if (this.colFilters) {
         Object.values(this.colFilters).forEach(v => {
           if (Array.isArray(v) && v.length) count += v.length;
@@ -249,7 +252,7 @@ export default {
         { title: this.$t('total_weight'), key: 'total_weight', align: 'center' },
         { title: this.$t('total_price'), key: 'total_price', align: 'center' },
         { title: this.$t('invoice_state'), key: '_invoice_state', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, fixed: true, width: 144 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, fixed: true, width: 184 },
       ]
     },
     headers() {
@@ -278,7 +281,7 @@ export default {
       }
       return m;
     },
-    colFilteredItems() {
+    spotlightBaseItems() {
       if (!this.workerFilteredIds) {
         return this.productions || [];
       }
@@ -291,44 +294,66 @@ export default {
       }
       return res;
     },
+    spotlightCounts() {
+      const base = this.spotlightBaseItems || [];
+      let invoiced = 0;
+      for (let i = 0; i < base.length; i++) {
+        if (base[i]?._is_invoiced) invoiced++;
+      }
+      return {
+        total: base.length,
+        invoiced,
+        notInvoiced: base.length - invoiced,
+      };
+    },
+    colFilteredItems() {
+      const base = this.spotlightBaseItems;
+      if (this.invoiceStatusFilter === 'invoiced') {
+        return base.filter(it => Boolean(it?._is_invoiced));
+      }
+      if (this.invoiceStatusFilter === 'not_invoiced') {
+        return base.filter(it => !it?._is_invoiced);
+      }
+      return base;
+    },
     totalWeight() {
-      if (this.workerTotals && typeof this.workerTotals.totalWeight === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalWeight === 'number') {
         return this.workerTotals.totalWeight;
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_weight || 0), 0);
     },
     totalPrice() {
-      if (this.workerTotals && typeof this.workerTotals.totalPrice === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalPrice === 'number') {
         return this.workerTotals.totalPrice;
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_price || 0), 0);
     },
     totalSecondaryPackagingCost() {
-      if (this.workerTotals && typeof this.workerTotals.totalSecondaryPackagingCost === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalSecondaryPackagingCost === 'number') {
         return this.workerTotals.totalSecondaryPackagingCost;
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_secondary_packaging_cost || 0), 0);
     },
     totalInvoiced() {
-      if (this.workerTotals && typeof this.workerTotals.totalInvoiced === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoiced === 'number') {
         return this.workerTotals.totalInvoiced;
       }
       return this.colFilteredItems.filter(c => c._is_invoiced).length;
     },
     totalNotInvoiced() {
-      if (this.workerTotals && typeof this.workerTotals.totalNotInvoiced === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalNotInvoiced === 'number') {
         return this.workerTotals.totalNotInvoiced;
       }
       return this.colFilteredItems.filter(c => !c._is_invoiced).length;
     },
     totalInvoiceWeight() {
-      if (this.workerTotals && typeof this.workerTotals.totalInvoiceWeight === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoiceWeight === 'number') {
         return this.workerTotals.totalInvoiceWeight;
       }
       return this.colFilteredItems.filter(c => c._is_invoiced).reduce((s, c) => s + Number(c.total_weight || 0), 0);
     },
     totalInvoicePrice() {
-      if (this.workerTotals && typeof this.workerTotals.totalInvoicePrice === 'number') {
+      if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoicePrice === 'number') {
         return this.workerTotals.totalInvoicePrice;
       }
       return this.colFilteredItems.filter(c => c._is_invoiced).reduce((s, c) => s + Number(c.total_price || 0), 0);
@@ -346,7 +371,7 @@ export default {
       return (this.analyticsData?.equilibrium || []).reduce((s, p) => s + (p.y || 0), 0);
     },
     secondaryPackagingStats() {
-      if (this.workerSecondaryPackagingStats) {
+      if (this.invoiceStatusFilter === 'all' && this.workerSecondaryPackagingStats) {
         const rawComps = this.workerSecondaryPackagingStats;
         const items = Object.values(rawComps).map(c => ({
           ...c,
@@ -424,7 +449,7 @@ export default {
       };
     },
     categoryStats() {
-      if (this.workerCategoryStats && this.workerCategoryStats.length) {
+      if (this.invoiceStatusFilter === 'all' && this.workerCategoryStats && this.workerCategoryStats.length) {
         return this.workerCategoryStats;
       }
       const lang = this.currentLang; const map = {};
@@ -612,12 +637,19 @@ export default {
       clearInterval(this.snackbarTimer);
       this.snackbarTimer = null;
     }
+    if (this._justInvoicedTimers) {
+      Object.values(this._justInvoicedTimers).forEach(t => clearTimeout(t));
+      this._justInvoicedTimers = {};
+    }
     mitt.off('model-changed', this.onMC);
     if (this._listWorker) {
       this._listWorker.terminate();
     }
   },
   watch: {
+    invoiceStatusFilter() {
+      if (this.resetTableScroll) this.resetTableScroll();
+    },
     secPackDisplayMode(val) {
       try {
         localStorage.setItem('jupiter_sec_pack_display_mode', val);
@@ -879,7 +911,13 @@ export default {
           isInvoicedKey: '_is_invoiced',
         });
         if (patched > 0) {
-          this.productions.forEach(p => { if (p.supplier_invoice_id) p._invoice_type = 'supplier'; });
+          this._refreshProductionInvoiceMeta();
+          if (action === 'created') {
+            const wsProdIds = Array.isArray(recordData?.production_ids)
+              ? recordData.production_ids
+              : (Array.isArray(recordData?.productions) ? recordData.productions.map(p => p?.id) : []);
+            this.markRecentlyInvoiced(wsProdIds);
+          }
           this._syncWorkerAfterPatch();
           if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
         }
@@ -892,7 +930,13 @@ export default {
           isInvoicedKey: '_is_invoiced',
         });
         if (patched > 0) {
-          this.productions.forEach(p => { if (p.client_invoice_id) p._invoice_type = 'client'; });
+          this._refreshProductionInvoiceMeta();
+          if (action === 'created') {
+            const wsProdIds = Array.isArray(recordData?.production_ids)
+              ? recordData.production_ids
+              : (Array.isArray(recordData?.productions) ? recordData.productions.map(p => p?.id) : []);
+            this.markRecentlyInvoiced(wsProdIds);
+          }
           this._syncWorkerAfterPatch();
           if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
         }
@@ -925,6 +969,86 @@ export default {
       }
       if (model === 'FiscalYearClosing') this.fetchClosedYears();
     },
+    _formatInvoiceTracking(inv, id) {
+      const raw = inv?.tracking_numbers;
+      if (Array.isArray(raw) && raw.length) return raw.filter(Boolean).join(', ');
+      if (typeof raw === 'string' && raw.trim()) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length) return parsed.filter(Boolean).join(', ');
+        } catch (e) { /* use raw */ }
+        return raw.trim();
+      }
+      return id ? `#${id}` : null;
+    },
+    _computeProductionInvoiceFields(c) {
+      const hasSup = Boolean(c?.supplier_invoice_id || c?.supplier_invoice?.id);
+      const hasCli = Boolean(c?.client_invoice_id || c?.client_invoice?.id);
+      const supState = hasSup ? this._formatInvoiceTracking(c.supplier_invoice, c.supplier_invoice_id) : null;
+      const cliState = hasCli ? this._formatInvoiceTracking(c.client_invoice, c.client_invoice_id) : null;
+      return {
+        _supplier_invoice_state: supState,
+        _client_invoice_state: cliState,
+        _invoice_state: [supState, cliState].filter(Boolean).join(' • ') || null,
+        _invoice_type: (hasSup && hasCli) ? 'both' : (hasSup ? 'supplier' : (hasCli ? 'client' : null)),
+        _is_invoiced: hasSup || hasCli,
+      };
+    },
+    _refreshProductionInvoiceMeta() {
+      for (let i = 0; i < this.productions.length; i++) {
+        const p = this.productions[i];
+        if (!p) continue;
+        Object.assign(p, this._computeProductionInvoiceFields(p));
+      }
+    },
+    markRecentlyInvoiced(ids = []) {
+      const cleanIds = (Array.isArray(ids) ? ids : [ids])
+        .map(Number)
+        .filter(n => Number.isFinite(n) && n > 0);
+      if (!cleanIds.length) return;
+      if (!this._justInvoicedTimers) this._justInvoicedTimers = {};
+      const next = { ...(this.recentlyInvoicedIds || {}) };
+      cleanIds.forEach((id) => {
+        next[id] = true;
+        if (this._justInvoicedTimers[id]) {
+          clearTimeout(this._justInvoicedTimers[id]);
+        }
+        this._justInvoicedTimers[id] = setTimeout(() => {
+          if (this.recentlyInvoicedIds && this.recentlyInvoicedIds[id]) {
+            const updated = { ...this.recentlyInvoicedIds };
+            delete updated[id];
+            this.recentlyInvoicedIds = updated;
+          }
+          delete this._justInvoicedTimers[id];
+        }, 2600);
+      });
+      this.recentlyInvoicedIds = next;
+    },
+    getActionsColWidth() {
+      return 184;
+    },
+    getProductionInvoiceIds(item, kind) {
+      if (!item) return [];
+      const raw = kind === 'supplier'
+        ? [
+            item.supplier_invoice_id,
+            item.supplier_invoice?.id,
+            ...(Array.isArray(item.supplier_invoice_ids) ? item.supplier_invoice_ids : []),
+          ]
+        : [
+            item.client_invoice_id,
+            item.client_invoice?.id,
+            ...(Array.isArray(item.client_invoice_ids) ? item.client_invoice_ids : []),
+          ];
+      return [...new Set(raw.map(Number).filter(n => Number.isFinite(n) && n > 0))];
+    },
+    openProductionInvoice(kind, invoiceIdOrIds) {
+      const raw = Array.isArray(invoiceIdOrIds) ? invoiceIdOrIds : [invoiceIdOrIds];
+      const ids = [...new Set(raw.map(Number).filter(n => Number.isFinite(n) && n > 0))];
+      if (!ids.length) return;
+      const name = kind === 'supplier' ? 'view_supplier_invoice' : 'view_client_invoice';
+      this.$router.push({ name, query: { ids } });
+    },
     mapProduction(c) {
       const totWeight = Number(c.total_weight ?? 0) > 0
         ? Number(c.total_weight)
@@ -941,11 +1065,7 @@ export default {
         _suppliers: c.supplier?.name || c.client?.name || '-',
         _tracking: (c.production_tracking_number || []).join(', ') || '-',
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',
-        _invoice_state: c.supplier_invoice
-          ? (c.supplier_invoice.tracking_numbers || []).join(', ')
-          : (c.client_invoice ? (c.client_invoice.tracking_numbers || []).join(', ') : null),
-        _invoice_type: c.supplier_invoice_id ? 'supplier' : (c.client_invoice_id ? 'client' : null),
-        _is_invoiced: !!c.supplier_invoice_id || !!c.client_invoice_id,
+        ...this._computeProductionInvoiceFields(c),
       };
     },
     onDateRangeChange(val) {
@@ -1167,6 +1287,7 @@ export default {
     },
     clearAllFilters() {
       this.searchQuery = '';
+      this.invoiceStatusFilter = 'all';
       this.colFilters = {};
       this.clearAdvFilters();
       this.resetTableScroll?.();
@@ -1366,7 +1487,8 @@ export default {
               mappedRelKey: '_invoice_state',
               isInvoicedKey: '_is_invoiced',
             });
-            this.productions.forEach(p => { if (p.supplier_invoice_id) p._invoice_type = 'supplier'; });
+            this._refreshProductionInvoiceMeta();
+            this.markRecentlyInvoiced(uninvoicedIds);
             this._syncWorkerAfterPatch();
             mitt.emit('model-changed', invoicePayload);
           }
@@ -1426,7 +1548,8 @@ export default {
               mappedRelKey: '_invoice_state',
               isInvoicedKey: '_is_invoiced',
             });
-            this.productions.forEach(p => { if (p.client_invoice_id) p._invoice_type = 'client'; });
+            this._refreshProductionInvoiceMeta();
+            this.markRecentlyInvoiced(uninvoicedIds);
             this._syncWorkerAfterPatch();
             mitt.emit('model-changed', invoicePayload);
           }

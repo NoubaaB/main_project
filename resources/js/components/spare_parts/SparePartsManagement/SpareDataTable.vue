@@ -1228,15 +1228,15 @@ export default {
           position: 'sticky',
           left: '0px',
           zIndex: 4,
-          background: cellBg,
+          backgroundColor: cellBg,
           width: '50px',
           minWidth: '50px',
           maxWidth: '50px',
-          boxShadow: cbShadow,
+          ...(cbShadow !== 'none' ? { boxShadow: cbShadow } : {}),
         };
         tfoot.__checkbox = {
           ...cell.__checkbox,
-          background: thBg,
+          backgroundColor: thBg,
         };
         leftOffset += 50;
       }
@@ -1248,7 +1248,7 @@ export default {
           top: '0px',
           left: `${leftOffset}px`,
           zIndex: 7,
-          background: thBg,
+          backgroundColor: thBg,
           width: '40px',
           minWidth: '40px',
           maxWidth: '40px',
@@ -1258,7 +1258,7 @@ export default {
           position: 'sticky',
           left: `${leftOffset}px`,
           zIndex: 3,
-          background: cellBg,
+          backgroundColor: cellBg,
           width: '40px',
           minWidth: '40px',
           maxWidth: '40px',
@@ -1266,7 +1266,7 @@ export default {
         };
         tfoot.expand = {
           ...cell.expand,
-          background: thBg,
+          backgroundColor: thBg,
         };
         leftOffset += 40;
       }
@@ -1298,7 +1298,7 @@ export default {
             position: 'sticky',
             left: `${leftOffset}px`,
             zIndex: 2,
-            background: cellBg,
+            backgroundColor: cellBg,
             width: `${w}px`,
             minWidth: `${w}px`,
             maxWidth: `${w}px`,
@@ -1306,7 +1306,7 @@ export default {
           };
           tfoot[key] = {
             ...cell[key],
-            background: thBg,
+            backgroundColor: thBg,
           };
           leftOffset += w;
         } else if (!side) {
@@ -1343,7 +1343,7 @@ export default {
           position: 'sticky',
           right: '0px',
           zIndex: 3,
-          background: cellBg,
+          backgroundColor: cellBg,
           width: `${actionsW}px`,
           minWidth: `${actionsW}px`,
           maxWidth: `${actionsW}px`,
@@ -1351,7 +1351,7 @@ export default {
         };
         tfoot.actions = {
           ...cell.actions,
-          background: thBg,
+          backgroundColor: thBg,
         };
         rightOffset += actionsW;
       }
@@ -1378,7 +1378,7 @@ export default {
             position: 'sticky',
             right: `${rightOffset}px`,
             zIndex: 2,
-            background: cellBg,
+            backgroundColor: cellBg,
             width: `${w}px`,
             minWidth: `${w}px`,
             maxWidth: `${w}px`,
@@ -1386,7 +1386,7 @@ export default {
           };
           tfoot[key] = {
             ...cell[key],
-            background: thBg,
+            backgroundColor: thBg,
           };
           rightOffset += w;
         }
@@ -2373,21 +2373,21 @@ export default {
 .sp-dt-col-pin {
   position: sticky !important;
   z-index: 2 !important;
-  background: var(--table-pin-bg, #ffffff) !important;
+  background-color: var(--table-pin-bg, #ffffff) !important;
 }
 
 .sp-dt-th-pin {
   position: sticky !important;
   top: 0 !important;
   z-index: 6 !important;
-  background: var(--table-pin-th-bg, #f8fafc) !important;
+  background-color: var(--table-pin-th-bg, #f8fafc) !important;
 }
 
 :deep(.v-theme--dark) .sp-dt-col-pin,
 :deep(.v-theme--dark) .sp-dt-th-pin,
 .v-theme--dark .sp-dt-col-pin,
 .v-theme--dark .sp-dt-th-pin {
-  background: var(--table-pin-bg, #1e293b) !important;
+  background-color: var(--table-pin-bg, #1e293b) !important;
   color: #f1f5f9 !important;
 }
 

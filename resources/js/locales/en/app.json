@@ -5460,5 +5460,8 @@
   "home_sync_snackbar_title_ws": "Real-Time Update Synced",
   "home_sync_snackbar_summary": "Today: {charges} charges, {productions} productions, {shippings} shipments",
   "home_sync_snackbar_actor": "Updated by {actor} ({model})",
-  "home_loading_workspace": "Loading home workspace"
+  "home_loading_workspace": "Loading home workspace",
+  "inv_distinction_sealed_tooltip": "Invoiced and locked ({ref})",
+  "inv_distinction_part_invoiced_tooltip": "Linked invoices: {supplier} supplier, {client} client",
+  "view_client_invoice": "View Client Invoice"
 }

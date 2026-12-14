@@ -5460,5 +5460,8 @@
   "home_sync_snackbar_title_ws": "Actualización en tiempo real sincronizada",
   "home_sync_snackbar_summary": "Hoy: {charges} recepciones, {productions} producciones, {shippings} envíos",
   "home_sync_snackbar_actor": "Actualizado por {actor} ({model})",
-  "home_loading_workspace": "Cargando espacio de inicio"
+  "home_loading_workspace": "Cargando espacio de inicio",
+  "inv_distinction_sealed_tooltip": "Facturado y bloqueado ({ref})",
+  "inv_distinction_part_invoiced_tooltip": "Facturas vinculadas: {supplier} proveedor, {client} cliente",
+  "view_client_invoice": "Ver factura de cliente"
 }

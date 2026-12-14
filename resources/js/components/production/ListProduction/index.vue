@@ -328,6 +328,42 @@
             ></v-badge>
           </v-btn>
 
+          <!-- Invoice Spotlight Filter -->
+          <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
+            <button
+              type="button"
+              class="erp-invoice-spotlight-btn"
+              :class="{ 'erp-invoice-spotlight-btn--active': invoiceStatusFilter === 'all' }"
+              :aria-pressed="invoiceStatusFilter === 'all'"
+              @click="invoiceStatusFilter = 'all'"
+            >
+              <span>{{ $t('all') }}</span>
+              <span class="opacity-75 fnm-currency-num">{{ spotlightCounts.total }}</span>
+            </button>
+            <button
+              type="button"
+              class="erp-invoice-spotlight-btn erp-invoice-spotlight-btn--invoiced"
+              :class="{ 'erp-invoice-spotlight-btn--active': invoiceStatusFilter === 'invoiced' }"
+              :aria-pressed="invoiceStatusFilter === 'invoiced'"
+              @click="invoiceStatusFilter = invoiceStatusFilter === 'invoiced' ? 'all' : 'invoiced'"
+            >
+              <v-icon size="13" :color="invoiceStatusFilter === 'invoiced' ? '#059669' : '#00897B'">mdi-check-decagram</v-icon>
+              <span>{{ $t('invoiced') }}</span>
+              <span class="opacity-75 fnm-currency-num">{{ spotlightCounts.invoiced }}</span>
+            </button>
+            <button
+              type="button"
+              class="erp-invoice-spotlight-btn"
+              :class="{ 'erp-invoice-spotlight-btn--active': invoiceStatusFilter === 'not_invoiced' }"
+              :aria-pressed="invoiceStatusFilter === 'not_invoiced'"
+              @click="invoiceStatusFilter = invoiceStatusFilter === 'not_invoiced' ? 'all' : 'not_invoiced'"
+            >
+              <v-icon size="13">mdi-clock-outline</v-icon>
+              <span>{{ $t('not_invoiced') }}</span>
+              <span class="opacity-75 fnm-currency-num">{{ spotlightCounts.notInvoiced }}</span>
+            </button>
+          </div>
+
           <v-btn
             v-if="selected.length && auth.hasPermission('production.edit')"
             variant="flat"
@@ -1136,6 +1172,42 @@
               style="min-width: 170px; max-width: 220px;"
             ></v-text-field>
 
+            <!-- Invoice Spotlight Filter (Fullscreen) -->
+            <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
+              <button
+                type="button"
+                class="erp-invoice-spotlight-btn"
+                :class="{ 'erp-invoice-spotlight-btn--active': invoiceStatusFilter === 'all' }"
+                :aria-pressed="invoiceStatusFilter === 'all'"
+                @click="invoiceStatusFilter = 'all'"
+              >
+                <span>{{ $t('all') }}</span>
+                <span class="opacity-75 fnm-currency-num">{{ spotlightCounts.total }}</span>
+              </button>
+              <button
+                type="button"
+                class="erp-invoice-spotlight-btn erp-invoice-spotlight-btn--invoiced"
+                :class="{ 'erp-invoice-spotlight-btn--active': invoiceStatusFilter === 'invoiced' }"
+                :aria-pressed="invoiceStatusFilter === 'invoiced'"
+                @click="invoiceStatusFilter = invoiceStatusFilter === 'invoiced' ? 'all' : 'invoiced'"
+              >
+                <v-icon size="13" :color="invoiceStatusFilter === 'invoiced' ? '#059669' : '#00897B'">mdi-check-decagram</v-icon>
+                <span>{{ $t('invoiced') }}</span>
+                <span class="opacity-75 fnm-currency-num">{{ spotlightCounts.invoiced }}</span>
+              </button>
+              <button
+                type="button"
+                class="erp-invoice-spotlight-btn"
+                :class="{ 'erp-invoice-spotlight-btn--active': invoiceStatusFilter === 'not_invoiced' }"
+                :aria-pressed="invoiceStatusFilter === 'not_invoiced'"
+                @click="invoiceStatusFilter = invoiceStatusFilter === 'not_invoiced' ? 'all' : 'not_invoiced'"
+              >
+                <v-icon size="13">mdi-clock-outline</v-icon>
+                <span>{{ $t('not_invoiced') }}</span>
+                <span class="opacity-75 fnm-currency-num">{{ spotlightCounts.notInvoiced }}</span>
+              </button>
+            </div>
+
             <!-- Table Density Selector -->
             <div class="d-flex align-center border rounded-lg pa-0-5 bg-surface">
               <v-btn
@@ -1465,8 +1537,44 @@
               <td :colspan="headers.length + 1" :style="{ height: virtualTopHeight + 'px', padding: 0, border: 'none' }"></td>
             </tr>
             <template v-for="item in visibleItems" :key="item.id">
-            <tr class="lp-row" :class="{'lp-row-expanded':expanded[item.id],'lp-row-invoiced':item._is_invoiced}">
-              <td class="lp-td lp-col-pin" :style="headerPinStyles['__checkbox']"><v-checkbox-btn :model-value="selectedSet.has(item.id)" @update:model-value="toggleItemSelect(item.id)" color="#00897B" density="compact" hide-details></v-checkbox-btn></td>
+            <tr
+              class="lp-row"
+              :class="{
+                'lp-row-expanded': expanded[item.id],
+                'erp-row-invoiced': item._is_invoiced,
+                'erp-row-invoiced--supplier': item._invoice_type === 'supplier',
+                'erp-row-invoiced--client': item._invoice_type === 'client',
+                'erp-row-invoiced--both': item._invoice_type === 'both',
+                'erp-row-invoiced--just-invoiced': !!recentlyInvoicedIds[item.id],
+              }"
+            >
+              <td class="lp-td lp-col-pin lp-td-checkbox" :style="headerPinStyles['__checkbox']">
+                <div class="d-inline-flex align-center justify-center">
+                  <v-checkbox-btn :model-value="selectedSet.has(item.id)" @update:model-value="toggleItemSelect(item.id)" color="#00897B" density="compact" hide-details></v-checkbox-btn>
+                  <v-tooltip
+                    v-if="item._is_invoiced"
+                    :text="$t('inv_distinction_sealed_tooltip', { ref: item._invoice_state || $t('invoiced') })"
+                    location="top"
+                  >
+                    <template #activator="{ props: sealProps }">
+                      <span
+                        v-bind="sealProps"
+                        class="erp-invoiced-lock-badge"
+                        :class="{
+                          'erp-invoiced-lock-badge--supplier': item._invoice_type === 'supplier',
+                          'erp-invoiced-lock-badge--client': item._invoice_type === 'client',
+                          'erp-invoiced-lock-badge--both': item._invoice_type === 'both',
+                        }"
+                      >
+                        <v-icon
+                          size="12"
+                          :color="item._invoice_type === 'both' ? '#059669' : (item._invoice_type === 'client' ? '#00838F' : '#E65100')"
+                        >mdi-check-decagram</v-icon>
+                      </span>
+                    </template>
+                  </v-tooltip>
+                </div>
+              </td>
               <td v-for="h in headers" :key="h.key" class="lp-td" :class="{'lp-col-pin': isPinned(h.key) || h.fixed, 'lp-td-actions': h.key === 'actions'}" :style="headerPinStyles[h.key]">
                 <template v-if="h.key==='expand'"><v-btn icon variant="text" size="24" @click="toggleExpand(item.id)"><v-icon size="16">{{ expanded[item.id]?'mdi-chevron-up':'mdi-chevron-down' }}</v-icon></v-btn></template>
                 <template v-else-if="h.key==='date'">{{ main.formateDate(item.date) }}</template>
@@ -1503,6 +1611,32 @@
                       <v-icon size="14">mdi-pencil</v-icon>
                     </v-btn>
 
+                    <v-btn
+                      v-if="auth.hasPermission('supplier_invoices.view') && getProductionInvoiceIds(item, 'supplier').length > 0"
+                      icon
+                      size="x-small"
+                      variant="tonal"
+                      color="#E65100"
+                      class="lp-act-btn"
+                      :title="$t('view_supplier_invoice')"
+                      @click.stop="openProductionInvoice('supplier', getProductionInvoiceIds(item, 'supplier'))"
+                    >
+                      <v-icon size="14">mdi-file-document-check-outline</v-icon>
+                    </v-btn>
+
+                    <v-btn
+                      v-if="auth.hasPermission('client_invoices.view') && getProductionInvoiceIds(item, 'client').length > 0"
+                      icon
+                      size="x-small"
+                      variant="tonal"
+                      color="#00838F"
+                      class="lp-act-btn"
+                      :title="$t('view_client_invoice')"
+                      @click.stop="openProductionInvoice('client', getProductionInvoiceIds(item, 'client'))"
+                    >
+                      <v-icon size="14">mdi-receipt-text-check-outline</v-icon>
+                    </v-btn>
+
                     <FileContextMenu
                       :sections="getProductionMenuSections(item)"
                       :badge-count="item._open_issues || 0"
@@ -1511,8 +1645,52 @@
                   </div>
                 </template>
                 <template v-else-if="h.key==='_invoice_state'">
-                  <v-chip v-if="item._is_invoiced && item._invoice_type === 'supplier'" size="x-small" color="orange-darken-4" variant="tonal" prepend-icon="mdi-truck-delivery">{{ item._invoice_state }}</v-chip>
-                  <v-chip v-else-if="item._is_invoiced && item._invoice_type === 'client'" size="x-small" color="cyan-darken-3" variant="tonal" prepend-icon="mdi-account-group">{{ item._invoice_state }}</v-chip>
+                  <div v-if="item._is_invoiced" class="d-flex flex-wrap align-center justify-center ga-1">
+                    <v-tooltip
+                      v-if="item.supplier_invoice_id || item.supplier_invoice"
+                      :text="$t('sp_invoice_click_to_view')"
+                      location="top"
+                    >
+                      <template #activator="{ props: invTipProps }">
+                        <v-chip
+                          v-bind="invTipProps"
+                          size="x-small"
+                          color="#E65100"
+                          variant="tonal"
+                          class="erp-invoiced-chip erp-invoiced-chip--supplier font-weight-bold fnm-currency-num"
+                          @click.stop="openProductionInvoice('supplier', item.supplier_invoice_id || item.supplier_invoice?.id)"
+                        >
+                          <template #prepend>
+                            <span class="erp-invoiced-dot mr-1"></span>
+                            <v-icon size="12" class="mr-1">mdi-truck-delivery</v-icon>
+                          </template>
+                          {{ item._supplier_invoice_state || item._invoice_state }}
+                        </v-chip>
+                      </template>
+                    </v-tooltip>
+                    <v-tooltip
+                      v-if="item.client_invoice_id || item.client_invoice"
+                      :text="$t('sp_invoice_click_to_view')"
+                      location="top"
+                    >
+                      <template #activator="{ props: invTipProps }">
+                        <v-chip
+                          v-bind="invTipProps"
+                          size="x-small"
+                          color="#00838F"
+                          variant="tonal"
+                          class="erp-invoiced-chip erp-invoiced-chip--client font-weight-bold fnm-currency-num"
+                          @click.stop="openProductionInvoice('client', item.client_invoice_id || item.client_invoice?.id)"
+                        >
+                          <template #prepend>
+                            <span class="erp-invoiced-dot mr-1"></span>
+                            <v-icon size="12" class="mr-1">mdi-account-group</v-icon>
+                          </template>
+                          {{ item._client_invoice_state || item._invoice_state }}
+                        </v-chip>
+                      </template>
+                    </v-tooltip>
+                  </div>
                   <v-chip v-else size="x-small" color="grey" variant="tonal" prepend-icon="mdi-close-circle-outline">{{ $t('not_invoiced') }}</v-chip>
                 </template>
                 <template v-else>{{ item[h.key] || '-' }}</template>
@@ -1955,27 +2133,27 @@ export default {
 .lp-thead{position:sticky;top:0;z-index:4;background:rgb(var(--v-theme-surface))}
 .lp-thead th{position:sticky;top:0}
 .lp-th{position:sticky;top:0;padding:8px 8px;text-align:center;white-space:nowrap;border-bottom:2px solid rgba(var(--v-border-color),.12);background:rgb(var(--v-theme-surface));transition:background .15s;overflow:hidden;box-sizing:border-box}
-.lp-th-actions{text-align:center!important;overflow:visible!important;width:144px!important;min-width:144px!important;max-width:144px!important}
+.lp-th-actions{text-align:center!important;overflow:visible!important;width:184px!important;min-width:184px!important;max-width:184px!important}
 .lp-td{padding:8px 10px;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.06);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
-.lp-td-actions{overflow:visible!important;text-overflow:clip!important;padding:4px 6px!important;white-space:nowrap!important;width:144px!important;min-width:144px!important;max-width:144px!important}
+.lp-td-actions{overflow:visible!important;text-overflow:clip!important;padding:4px 6px!important;white-space:nowrap!important;width:184px!important;min-width:184px!important;max-width:184px!important}
 .lp-actions-wrapper{display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;flex-wrap:nowrap}
 .lp-actions-wrapper .v-btn{flex-shrink:0!important;width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important}
 .lp-col-resizer{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;user-select:none;z-index:6;background:transparent;transition:background .15s}
 .lp-col-resizer:hover,.lp-col-resizer-active{background:#00897B!important;width:3px!important}
 .lp-th-pin-btn{opacity:.65;transition:opacity .15s}.lp-th-pin-btn:hover{opacity:1}
 .lp-active-sorts-strip{font-family:'Inter',sans-serif}
-.lp-col-pin{position:sticky!important;z-index:2!important;background:#ffffff!important}
-.lp-th-pin{position:sticky!important;top:0!important;z-index:6!important;background:#f8fafc!important}
+.lp-col-pin{position:sticky!important;z-index:2!important;background-color:#ffffff!important}
+.lp-td-checkbox{padding:4px 2px!important;overflow:visible!important}
+.lp-td-checkbox .erp-invoiced-lock-badge{width:18px;height:18px;margin-left:-1px}
+.lp-th-pin{position:sticky!important;top:0!important;z-index:6!important;background-color:#f8fafc!important}
 :deep(.v-theme--dark) .lp-col-pin,
 :deep(.v-theme--dark) .lp-th-pin,
 .v-theme--dark .lp-col-pin,
 .v-theme--dark .lp-th-pin {
-  background: #1e293b !important;
+  background-color: #1e293b !important;
   color: #f1f5f9 !important;
 }
 .lp-row:hover{background:rgba(0,137,123,.04)}.lp-row-expanded{background:rgba(0,137,123,.06)}
-.lp-row-invoiced{background:rgba(76,175,80,.08)!important}
-.lp-row-invoiced:hover{background:rgba(76,175,80,.14)!important}
 .lp-tfoot td{padding:10px 12px;border-top:2px solid rgba(0,137,123,.2);color:#00897B;font-size:14px}
 :deep(.v-theme--dark) .lp-tfoot td,
 .v-theme--dark .lp-tfoot td {

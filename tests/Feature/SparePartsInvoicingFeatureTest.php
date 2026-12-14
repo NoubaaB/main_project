@@ -453,3 +453,236 @@ test('graphql supplierInvoices and clientInvoices expose spare_part_items with n
     expect($gqlCli->json('data.clientInvoices.0.spare_part_items.0.spare_part.unit'))->toBe('kg');
     expect((float) $gqlCli->json('data.clientInvoice.spare_part_items.0.total_price'))->toBe(380.0);
 });
+
+test('spare parts catalog exposes exact supplier_invoices_count and client_invoices_count across invoice lifecycle', function () {
+    // Baseline: both parts start with zero invoice counts
+    $initialRes = $this->getJson('/api/spare-parts');
+    $initialRes->assertStatus(200);
+    $initialPcs = collect($initialRes->json('spare_parts'))->firstWhere('id', $this->partPcs->id);
+    $initialKg = collect($initialRes->json('spare_parts'))->firstWhere('id', $this->partKg->id);
+    expect((int) ($initialPcs['supplier_invoices_count'] ?? -1))->toBe(0);
+    expect((int) ($initialPcs['client_invoices_count'] ?? -1))->toBe(0);
+    expect((int) ($initialKg['supplier_invoices_count'] ?? -1))->toBe(0);
+    expect((int) ($initialKg['client_invoices_count'] ?? -1))->toBe(0);
+    expect($initialPcs['supplier_invoice_ids'] ?? null)->toBe([]);
+    expect($initialPcs['client_invoice_ids'] ?? null)->toBe([]);
+    expect($initialKg['supplier_invoice_ids'] ?? null)->toBe([]);
+    expect($initialKg['client_invoice_ids'] ?? null)->toBe([]);
+
+    // Create 1st supplier invoice covering both parts
+    $sup1Id = $this->postJson('/api/supplier_invoice', [
+        'date' => '2026-12-14',
+        'supplier_id' => $this->supplier->id,
+        'tracking_numbers' => ['FAC-CNT-SUP-1'],
+        'record_stock_movement' => false,
+        'spare_part_items' => [
+            ['spare_part_id' => $this->partPcs->id, 'quantity' => 2, 'unit_price' => 150],
+            ['spare_part_id' => $this->partKg->id, 'quantity' => 5, 'unit_price' => 80],
+        ],
+    ])->assertStatus(200)->json('supplier_invoice.id');
+
+    // Create 2nd supplier invoice for partPcs and a client invoice for partKg
+    $sup2Id = $this->postJson('/api/supplier_invoice', [
+        'date' => '2026-12-14',
+        'supplier_id' => $this->supplier->id,
+        'tracking_numbers' => ['FAC-CNT-SUP-2'],
+        'record_stock_movement' => false,
+        'spare_part_items' => [
+            ['spare_part_id' => $this->partPcs->id, 'quantity' => 3, 'unit_price' => 155],
+        ],
+    ])->assertStatus(200)->json('supplier_invoice.id');
+
+    $cliId = $this->postJson('/api/client_invoice', [
+        'date' => '2026-12-14',
+        'client_id' => $this->client->id,
+        'tracking_numbers' => ['FAC-CNT-CLI-1'],
+        'record_stock_movement' => false,
+        'spare_part_items' => [
+            ['spare_part_id' => $this->partKg->id, 'quantity' => 4, 'unit_price' => 95],
+        ],
+    ])->assertStatus(200)->json('client_invoice.id');
+
+    $afterCreateRes = $this->getJson('/api/spare-parts');
+    $afterCreateRes->assertStatus(200);
+    $pcsRow = collect($afterCreateRes->json('spare_parts'))->firstWhere('id', $this->partPcs->id);
+    $kgRow = collect($afterCreateRes->json('spare_parts'))->firstWhere('id', $this->partKg->id);
+
+    expect((int) $pcsRow['supplier_invoices_count'])->toBe(2);
+    expect((int) $pcsRow['client_invoices_count'])->toBe(0);
+    expect((int) $kgRow['supplier_invoices_count'])->toBe(1);
+    expect((int) $kgRow['client_invoices_count'])->toBe(1);
+    expect($pcsRow['supplier_invoice_ids'])->toBe([(int) $sup1Id, (int) $sup2Id]);
+    expect($pcsRow['client_invoice_ids'])->toBe([]);
+    expect($kgRow['supplier_invoice_ids'])->toBe([(int) $sup1Id]);
+    expect($kgRow['client_invoice_ids'])->toBe([(int) $cliId]);
+
+    // Single show endpoint also exposes exact counts and IDs
+    $showKg = $this->getJson("/api/spare-parts/{$this->partKg->id}")->assertStatus(200)->json('spare_part');
+    expect((int) $showKg['supplier_invoices_count'])->toBe(1);
+    expect((int) $showKg['client_invoices_count'])->toBe(1);
+    expect($showKg['supplier_invoice_ids'])->toBe([(int) $sup1Id]);
+    expect($showKg['client_invoice_ids'])->toBe([(int) $cliId]);
+
+    // Delete client invoice -> client_invoices_count drops to 0 while supplier_invoices_count stays 1
+    $this->deleteJson('/api/client_invoice', ['ids' => [$cliId]])->assertStatus(200);
+
+    $afterCliDelRes = $this->getJson('/api/spare-parts')->assertStatus(200);
+    $kgAfterCliDel = collect($afterCliDelRes->json('spare_parts'))->firstWhere('id', $this->partKg->id);
+    expect((int) $kgAfterCliDel['supplier_invoices_count'])->toBe(1);
+    expect((int) $kgAfterCliDel['client_invoices_count'])->toBe(0);
+    expect($kgAfterCliDel['supplier_invoice_ids'])->toBe([(int) $sup1Id]);
+    expect($kgAfterCliDel['client_invoice_ids'])->toBe([]);
+
+    // Delete both supplier invoices -> all counts and IDs return to empty
+    $this->deleteJson("/api/supplier_invoice?ids[]={$sup1Id}&ids[]={$sup2Id}")->assertStatus(200);
+
+    $afterSupDelRes = $this->getJson('/api/spare-parts')->assertStatus(200);
+    $pcsFinal = collect($afterSupDelRes->json('spare_parts'))->firstWhere('id', $this->partPcs->id);
+    $kgFinal = collect($afterSupDelRes->json('spare_parts'))->firstWhere('id', $this->partKg->id);
+    expect((int) $pcsFinal['supplier_invoices_count'])->toBe(0);
+    expect((int) $pcsFinal['client_invoices_count'])->toBe(0);
+    expect((int) $kgFinal['supplier_invoices_count'])->toBe(0);
+    expect((int) $kgFinal['client_invoices_count'])->toBe(0);
+    expect($pcsFinal['supplier_invoice_ids'])->toBe([]);
+    expect($pcsFinal['client_invoice_ids'])->toBe([]);
+    expect($kgFinal['supplier_invoice_ids'])->toBe([]);
+    expect($kgFinal['client_invoice_ids'])->toBe([]);
+});
+
+test('spare parts store, update, show, index, and summary expose deduplicated integer supplier_invoice_ids and client_invoice_ids', function () {
+    // Store returns empty arrays when uninvoiced
+    $storeRes = $this->postJson('/api/spare-parts', [
+        'name' => 'Joint Spy Low Stock',
+        'spare_part_category_id' => $this->category->id,
+        'supplier_id' => $this->supplier->id,
+        'warehouse_id' => $this->warehouse->id,
+        'unit' => 'pcs',
+        'current_stock' => 2,
+        'min_stock' => 5,
+        'unit_price' => 45,
+    ])->assertStatus(201);
+
+    $lowStockPartId = (int) $storeRes->json('spare_part.id');
+    expect($storeRes->json('spare_part.supplier_invoice_ids'))->toBe([]);
+    expect($storeRes->json('spare_part.client_invoice_ids'))->toBe([]);
+
+    // Update uninvoiced part preserves []
+    $uninvoicedUpdateRes = $this->putJson("/api/spare-parts/{$this->partKg->id}", [
+        'name' => 'Graisse Marine Updated',
+    ])->assertStatus(200);
+    expect($uninvoicedUpdateRes->json('spare_part.supplier_invoice_ids'))->toBe([]);
+    expect($uninvoicedUpdateRes->json('spare_part.client_invoice_ids'))->toBe([]);
+
+    // Create a supplier invoice with TWO line items referencing the same part + record_stock_movement=true
+    $supInv1 = (int) $this->postJson('/api/supplier_invoice', [
+        'date' => '2026-12-14',
+        'supplier_id' => $this->supplier->id,
+        'tracking_numbers' => ['FAC-DEDUP-SUP-1'],
+        'record_stock_movement' => true,
+        'spare_part_items' => [
+            ['spare_part_id' => $lowStockPartId, 'quantity' => 1, 'unit_price' => 45],
+            ['spare_part_id' => $lowStockPartId, 'quantity' => 1, 'unit_price' => 50],
+        ],
+    ])->assertStatus(200)->json('supplier_invoice.id');
+
+    // Create a direct movement-linked supplier invoice and client invoice for partPcs
+    $movIn = SparePartMovement::create([
+        'spare_part_id' => $this->partPcs->id,
+        'type' => 'stock_in',
+        'quantity' => 2,
+        'quantity_delta' => 2,
+        'stock_before' => 20,
+        'stock_after' => 22,
+        'unit_cost' => 150,
+        'total_cost' => 300,
+        'date' => '2026-12-14',
+        'supplier_id' => $this->supplier->id,
+    ]);
+
+    $supInv2 = (int) $this->postJson('/api/supplier_invoice', [
+        'date' => '2026-12-14',
+        'supplier_id' => $this->supplier->id,
+        'tracking_numbers' => ['FAC-DEDUP-SUP-2'],
+        'spare_part_movement_ids' => [$movIn->id],
+    ])->assertStatus(200)->json('supplier_invoice.id');
+
+    $cliInv = (int) $this->postJson('/api/client_invoice', [
+        'date' => '2026-12-14',
+        'client_id' => $this->client->id,
+        'tracking_numbers' => ['FAC-DEDUP-CLI-1'],
+        'record_stock_movement' => false,
+        'spare_part_items' => [
+            ['spare_part_id' => $this->partPcs->id, 'quantity' => 1, 'unit_price' => 200],
+            ['spare_part_id' => $this->partPcs->id, 'quantity' => 2, 'unit_price' => 210],
+        ],
+    ])->assertStatus(200)->json('client_invoice.id');
+
+    // Also verify movement-only invoice link (without SparePartInvoiceItem) is captured
+    $supInvDirectMov = SupplierInvoice::create([
+        'date' => '2026-12-14',
+        'tracking_numbers' => ['FAC-MOV-ONLY'],
+        'type_invoice' => 'local',
+        'total_price' => 100,
+        'total_weight' => 0,
+        'supplier_id' => $this->supplier->id,
+    ]);
+    SparePartMovement::create([
+        'spare_part_id' => $lowStockPartId,
+        'type' => 'stock_in',
+        'quantity' => 1,
+        'quantity_delta' => 1,
+        'stock_before' => 4,
+        'stock_after' => 5,
+        'unit_cost' => 45,
+        'total_cost' => 45,
+        'date' => '2026-12-14',
+        'supplier_id' => $this->supplier->id,
+        'supplier_invoice_id' => $supInvDirectMov->id,
+    ]);
+
+    // Check index: deduplicated integer arrays on invoiced parts, [] on uninvoiced partKg
+    $indexRes = $this->getJson('/api/spare-parts')->assertStatus(200);
+    $lowRow = collect($indexRes->json('spare_parts'))->firstWhere('id', $lowStockPartId);
+    $pcsRow = collect($indexRes->json('spare_parts'))->firstWhere('id', $this->partPcs->id);
+    $kgRow = collect($indexRes->json('spare_parts'))->firstWhere('id', $this->partKg->id);
+
+    $expectedLowSupIds = [$supInv1, (int) $supInvDirectMov->id];
+    sort($expectedLowSupIds, SORT_NUMERIC);
+
+    expect($lowRow['supplier_invoice_ids'])->toBe($expectedLowSupIds);
+    expect($lowRow['client_invoice_ids'])->toBe([]);
+    expect($pcsRow['supplier_invoice_ids'])->toBe([$supInv2]);
+    expect($pcsRow['client_invoice_ids'])->toBe([$cliInv]);
+    expect($kgRow['supplier_invoice_ids'])->toBe([]);
+    expect($kgRow['client_invoice_ids'])->toBe([]);
+
+    foreach ($lowRow['supplier_invoice_ids'] as $id) {
+        expect($id)->toBeInt();
+    }
+    foreach ($pcsRow['client_invoice_ids'] as $id) {
+        expect($id)->toBeInt();
+    }
+
+    // Check show on invoiced and uninvoiced parts
+    $showPcs = $this->getJson("/api/spare-parts/{$this->partPcs->id}")->assertStatus(200)->json('spare_part');
+    expect($showPcs['supplier_invoice_ids'])->toBe([$supInv2]);
+    expect($showPcs['client_invoice_ids'])->toBe([$cliInv]);
+
+    $showKg = $this->getJson("/api/spare-parts/{$this->partKg->id}")->assertStatus(200)->json('spare_part');
+    expect($showKg['supplier_invoice_ids'])->toBe([]);
+    expect($showKg['client_invoice_ids'])->toBe([]);
+
+    // Check update on invoiced part preserves deduplicated invoice IDs
+    $updatePcs = $this->putJson("/api/spare-parts/{$this->partPcs->id}", [
+        'notes' => 'Updated notes',
+    ])->assertStatus(200)->json('spare_part');
+    expect($updatePcs['supplier_invoice_ids'])->toBe([$supInv2]);
+    expect($updatePcs['client_invoice_ids'])->toBe([$cliInv]);
+
+    // Check summary low_stock_parts (lowStockPartId has current_stock=5 <= min_stock=5)
+    $summaryRes = $this->getJson('/api/spare-parts/summary')->assertStatus(200);
+    $summaryLow = collect($summaryRes->json('summary.low_stock_parts'))->firstWhere('id', $lowStockPartId);
+    expect($summaryLow)->not->toBeNull();
+    expect($summaryLow['supplier_invoice_ids'])->toBe($expectedLowSupIds);
+    expect($summaryLow['client_invoice_ids'])->toBe([]);
+});

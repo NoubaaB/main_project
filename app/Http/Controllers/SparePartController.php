@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -238,7 +239,7 @@ class SparePartController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $query = SparePart::with(self::PART_RELATIONS);
+        $query = $this->applyInvoiceCounts(SparePart::with(self::PART_RELATIONS));
 
         $search = trim((string) $request->input('search', ''));
         if ($search !== '') {
@@ -299,6 +300,7 @@ class SparePartController extends Controller
         }
 
         $parts = $query->orderByDesc('id')->get();
+        $this->attachInvoiceIdsToParts($parts);
         $summary = $this->buildSummary(
             $request->input('date_start'),
             $request->input('date_end')
@@ -318,6 +320,7 @@ class SparePartController extends Controller
             'movements.workforce:id,full_name,matricule',
             'movements.creator:id,name',
         ]));
+        $this->loadPartInvoiceCounts($sparePart);
 
         return response()->json(['spare_part' => $sparePart]);
     }
@@ -411,6 +414,7 @@ class SparePartController extends Controller
         });
 
         $part->load(self::PART_RELATIONS);
+        $this->loadPartInvoiceCounts($part);
         $this->broadcastChange('SparePart', 'created', $part->id, $part->toArray());
 
         if ($openingMovement) {
@@ -460,6 +464,7 @@ class SparePartController extends Controller
         });
 
         $sparePart->load(self::PART_RELATIONS);
+        $this->loadPartInvoiceCounts($sparePart);
         $this->broadcastChange('SparePart', 'updated', $sparePart->id, $sparePart->toArray(), $oldData);
 
         return response()->json([
@@ -964,6 +969,7 @@ class SparePartController extends Controller
         $oldPartData = $result['old_part_data'];
 
         $part->load(self::PART_RELATIONS);
+        $this->loadPartInvoiceCounts($part);
         $movement->load(self::MOVEMENT_RELATIONS);
 
         $this->broadcastChange('SparePartMovement', 'created', $movement->id, $movement->toArray());
@@ -1017,7 +1023,7 @@ class SparePartController extends Controller
             ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(quantity), 0) as qty, COALESCE(SUM(total_cost), 0) as val')
             ->first();
 
-        $lowStockParts = SparePart::with(self::PART_RELATIONS)
+        $lowStockParts = $this->applyInvoiceCounts(SparePart::with(self::PART_RELATIONS))
             ->where(function ($q) {
                 $q->where('current_stock', '<=', 0)
                     ->orWhere(function ($q2) {
@@ -1029,6 +1035,7 @@ class SparePartController extends Controller
             ->orderBy('name')
             ->limit(25)
             ->get();
+        $this->attachInvoiceIdsToParts($lowStockParts);
 
         return [
             'total_skus' => (int) $totalSkus,
@@ -1045,6 +1052,142 @@ class SparePartController extends Controller
             'period_stock_out_value' => round((float) ($stockOutStats->val ?? 0), 2),
             'low_stock_parts' => $lowStockParts,
         ];
+    }
+
+    private function invoiceCountDefinitions(): array
+    {
+        return [
+            'invoiceItems as supplier_invoices_count' => fn ($q) => $q->whereNotNull('supplier_invoice_id'),
+            'invoiceItems as client_invoices_count' => fn ($q) => $q->whereNotNull('client_invoice_id'),
+        ];
+    }
+
+    private function applyInvoiceCounts($query)
+    {
+        if (Schema::hasTable('spare_part_invoice_items')) {
+            $query->withCount($this->invoiceCountDefinitions());
+        }
+
+        return $query;
+    }
+
+    private function loadPartInvoiceCounts(SparePart $part): SparePart
+    {
+        if (Schema::hasTable('spare_part_invoice_items')) {
+            $part->loadCount($this->invoiceCountDefinitions());
+        } else {
+            $part->setAttribute('supplier_invoices_count', 0);
+            $part->setAttribute('client_invoices_count', 0);
+        }
+
+        $this->attachInvoiceIdsToParts([$part]);
+
+        return $part;
+    }
+
+    /**
+     * Batch-attach deduplicated integer `supplier_invoice_ids` and `client_invoice_ids`
+     * across direct invoice items and linked stock movements without N+1 queries.
+     */
+    private function attachInvoiceIdsToParts(iterable $parts): void
+    {
+        $partCollection = collect($parts)->filter(fn ($part) => $part instanceof SparePart);
+        if ($partCollection->isEmpty()) {
+            return;
+        }
+
+        $partIds = $partCollection
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $supplierIdsByPart = [];
+        $clientIdsByPart = [];
+        foreach ($partIds as $partId) {
+            $supplierIdsByPart[$partId] = [];
+            $clientIdsByPart[$partId] = [];
+        }
+
+        if (!empty($partIds)) {
+            $hasInvoiceItemsTable = Schema::hasTable('spare_part_invoice_items');
+            $hasMovementsTable = Schema::hasTable('spare_part_movements');
+
+            $collectRow = function (mixed $rawPartId, mixed $rawSupId, mixed $rawCliId) use (&$supplierIdsByPart, &$clientIdsByPart): void {
+                $partId = (int) ($rawPartId ?? 0);
+                if ($partId <= 0 || !array_key_exists($partId, $supplierIdsByPart)) {
+                    return;
+                }
+
+                $supId = (int) ($rawSupId ?? 0);
+                if ($supId > 0) {
+                    $supplierIdsByPart[$partId][$supId] = true;
+                }
+
+                $cliId = (int) ($rawCliId ?? 0);
+                if ($cliId > 0) {
+                    $clientIdsByPart[$partId][$cliId] = true;
+                }
+            };
+
+            if ($hasInvoiceItemsTable) {
+                $itemQuery = DB::table('spare_part_invoice_items as spii')
+                    ->where(function ($q) {
+                        $q->whereNotNull('spii.supplier_invoice_id')
+                            ->orWhereNotNull('spii.client_invoice_id');
+                    });
+
+                if ($hasMovementsTable) {
+                    $itemQuery->leftJoin('spare_part_movements as spm', function ($join) {
+                        $join->on('spm.id', '=', 'spii.spare_part_movement_id')
+                            ->whereNull('spm.deleted_at');
+                    })
+                        ->where(function ($q) use ($partIds) {
+                            $q->whereIn('spii.spare_part_id', $partIds)
+                                ->orWhereIn('spm.spare_part_id', $partIds);
+                        })
+                        ->selectRaw('COALESCE(spii.spare_part_id, spm.spare_part_id) as resolved_part_id, spii.supplier_invoice_id, spii.client_invoice_id');
+                } else {
+                    $itemQuery->whereIn('spii.spare_part_id', $partIds)
+                        ->selectRaw('spii.spare_part_id as resolved_part_id, spii.supplier_invoice_id, spii.client_invoice_id');
+                }
+
+                foreach ($itemQuery->get() as $row) {
+                    $collectRow($row->resolved_part_id ?? 0, $row->supplier_invoice_id ?? 0, $row->client_invoice_id ?? 0);
+                }
+            }
+
+            if ($hasMovementsTable && Schema::hasColumns('spare_part_movements', ['supplier_invoice_id', 'client_invoice_id'])) {
+                $movementRows = DB::table('spare_part_movements')
+                    ->whereNull('deleted_at')
+                    ->whereIn('spare_part_id', $partIds)
+                    ->where(function ($q) {
+                        $q->whereNotNull('supplier_invoice_id')
+                            ->orWhereNotNull('client_invoice_id');
+                    })
+                    ->select(['spare_part_id', 'supplier_invoice_id', 'client_invoice_id'])
+                    ->get();
+
+                foreach ($movementRows as $row) {
+                    $collectRow($row->spare_part_id ?? 0, $row->supplier_invoice_id ?? 0, $row->client_invoice_id ?? 0);
+                }
+            }
+        }
+
+        foreach ($partCollection as $part) {
+            $partId = (int) $part->id;
+
+            $supIds = array_map('intval', array_keys($supplierIdsByPart[$partId] ?? []));
+            sort($supIds, SORT_NUMERIC);
+
+            $cliIds = array_map('intval', array_keys($clientIdsByPart[$partId] ?? []));
+            sort($cliIds, SORT_NUMERIC);
+
+            $part->setAttribute('supplier_invoice_ids', array_values($supIds));
+            $part->setAttribute('client_invoice_ids', array_values($cliIds));
+        }
     }
 
     private function resolveRecipientName(?string $explicitName, mixed $workforceId): ?string
