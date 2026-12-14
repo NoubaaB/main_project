@@ -162,6 +162,29 @@
 </script>
 
 <style>
+:root {
+  --nav-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --nav-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --nav-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --nav-drawer-open-ms: 300ms;
+  --nav-drawer-close-ms: 260ms;
+}
+
+.v-application .v-main {
+  transition: padding-left var(--nav-drawer-open-ms) var(--nav-ease-drawer) !important;
+}
+
+.v-application:has(.pro-nav-drawer.drawer-is-rail) .v-main {
+  transition-duration: var(--nav-drawer-close-ms) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v-application .v-main,
+  .v-application:has(.pro-nav-drawer.drawer-is-rail) .v-main {
+    transition: padding-left 140ms ease !important;
+  }
+}
+
 /* Table Expanded Workspace Mode Rules */
 html.table-expanded-active,
 body.table-expanded-active {

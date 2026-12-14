@@ -59,7 +59,6 @@
 
         <!-- In-Drawer Toggle Button (Visible when expanded) -->
         <button
-          v-show="!main.sidebar_mini"
           type="button"
           class="pro-collapse-btn ml-auto"
           @click.stop="toggleSidebar"
@@ -111,67 +110,69 @@
          2. NAVIGATION SEARCH FILTER
          ============================================================ -->
     <div class="pro-search-area">
-      <!-- Expanded Search Input -->
-      <div v-show="!main.sidebar_mini" class="pro-search-input-wrap">
-        <v-text-field
-          ref="searchInput"
-          v-model="filterQuery"
-          :placeholder="t('filter_menu')"
-          prepend-inner-icon="mdi-magnify"
-          density="compact"
-          variant="outlined"
-          rounded="lg"
-          hide-details
-          clearable
-          color="#42A5F5"
-          class="pro-search-text-field"
-        ></v-text-field>
-      </div>
+      <div class="pro-search-stage">
+        <!-- Expanded Search Input -->
+        <div class="pro-search-input-wrap">
+          <v-text-field
+            ref="searchInput"
+            v-model="filterQuery"
+            :placeholder="t('filter_menu')"
+            prepend-inner-icon="mdi-magnify"
+            density="compact"
+            variant="outlined"
+            rounded="lg"
+            hide-details
+            clearable
+            color="#42A5F5"
+            class="pro-search-text-field"
+          ></v-text-field>
+        </div>
 
-      <!-- Rail Search Icon Button -->
-      <div v-show="main.sidebar_mini" class="pro-rail-search-box">
-        <button
-          type="button"
-          class="pro-rail-search-btn"
-          @click.stop="openSearchFromRail"
-        >
-          <v-icon size="17">mdi-magnify</v-icon>
-          <v-tooltip
-            :disabled="!main.sidebar_mini"
-            activator="parent"
-            location="end"
-            offset="14"
-            :open-delay="50"
-            :close-delay="100"
-            :content-class="['pro-nav-tooltip', 'pro-nav-single-tooltip', main.is_dark ? 'pro-nav-tooltip--dark' : 'pro-nav-tooltip--light']"
+        <!-- Rail Search Icon Button -->
+        <div class="pro-rail-search-box">
+          <button
+            type="button"
+            class="pro-rail-search-btn"
+            @click.stop="openSearchFromRail"
           >
-            <div class="pro-single-tooltip-card">
-              <div
-                class="pro-single-tooltip-icon-box"
-                :style="{
-                  backgroundColor: hexToRgba('#42A5F5', main.is_dark ? 0.22 : 0.12),
-                  borderColor: hexToRgba('#42A5F5', 0.35)
-                }"
-              >
-                <v-icon size="16" color="#42A5F5">mdi-magnify</v-icon>
-              </div>
-              <div class="pro-tooltip-text-col">
-                <span
-                  class="pro-tooltip-theme-title font-weight-bold"
-                  :style="{ color: getAccessibleThemeColor('#42A5F5', main.is_dark) }"
+            <v-icon size="17">mdi-magnify</v-icon>
+            <v-tooltip
+              :disabled="!main.sidebar_mini"
+              activator="parent"
+              location="end"
+              offset="14"
+              :open-delay="50"
+              :close-delay="100"
+              :content-class="['pro-nav-tooltip', 'pro-nav-single-tooltip', main.is_dark ? 'pro-nav-tooltip--dark' : 'pro-nav-tooltip--light']"
+            >
+              <div class="pro-single-tooltip-card">
+                <div
+                  class="pro-single-tooltip-icon-box"
+                  :style="{
+                    backgroundColor: hexToRgba('#42A5F5', main.is_dark ? 0.22 : 0.12),
+                    borderColor: hexToRgba('#42A5F5', 0.35)
+                  }"
                 >
-                  {{ t('filter_menu') }}
-                </span>
-                <span
-                  class="pro-tooltip-parent-tag"
-                  :style="{ color: main.is_dark ? '#94A3B8' : '#64748B' }"
-                >
-                  {{ t('search') || 'Search' }}
-                </span>
+                  <v-icon size="16" color="#42A5F5">mdi-magnify</v-icon>
+                </div>
+                <div class="pro-tooltip-text-col">
+                  <span
+                    class="pro-tooltip-theme-title font-weight-bold"
+                    :style="{ color: getAccessibleThemeColor('#42A5F5', main.is_dark) }"
+                  >
+                    {{ t('filter_menu') }}
+                  </span>
+                  <span
+                    class="pro-tooltip-parent-tag"
+                    :style="{ color: main.is_dark ? '#94A3B8' : '#64748B' }"
+                  >
+                    {{ t('search') || 'Search' }}
+                  </span>
+                </div>
               </div>
-            </div>
-          </v-tooltip>
-        </button>
+            </v-tooltip>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -422,83 +423,85 @@
                 </v-tooltip>
               </div>
 
-              <!-- Rail Mode Mini Sub-navs Column (Visible only in rail mode with Vuetify v-scroll-y-transition) -->
-              <v-scroll-y-transition>
-                <div
-                  v-show="main.sidebar_mini && isGroupExpanded(item.id)"
-                  class="pro-rail-subnavs-col"
-                >
-                <div
-                  v-for="(child, msIdx) in item.children"
-                  :key="'rail-sub-' + msIdx"
-                  class="pro-rail-sub-item cursor-pointer"
-                  :class="{ 'is-active': isRouteActive(child[2]) }"
-                  @click.stop="handleRailSubItemClick(child[2])"
-                >
-                  <div
-                    class="pro-rail-sub-icon-box"
-                    :style="{
-                      backgroundColor: hexToRgba(getChildColor(child, item), isRouteActive(child[2]) ? 0.3 : 0.12),
-                      borderColor: isRouteActive(child[2]) ? getChildColor(child, item) : hexToRgba(getChildColor(child, item), 0.25)
-                    }"
-                  >
-                    <v-icon size="14" :color="getChildColor(child, item)">
-                      {{ child[0] || 'mdi-circle-small' }}
-                    </v-icon>
-                  </div>
-
-                  <!-- Individual Sub-Nav Tooltip in Rail Mode -->
-                  <v-tooltip
-                    :disabled="!main.sidebar_mini"
-                    activator="parent"
-                    location="end"
-                    offset="14"
-                    :open-delay="50"
-                    :close-delay="100"
-                    :content-class="['pro-nav-tooltip', 'pro-nav-single-tooltip', main.is_dark ? 'pro-nav-tooltip--dark' : 'pro-nav-tooltip--light']"
-                  >
-                    <div class="pro-subnav-tooltip-card">
+              <!-- Rail Mode Mini Sub-navs Column (Smooth CSS Grid Accordion) -->
+              <div
+                class="pro-rail-subnavs-accordion"
+                :class="{ 'rail-subnavs-expanded': main.sidebar_mini && isGroupExpanded(item.id) }"
+              >
+                <div class="pro-rail-subnavs-inner">
+                  <div class="pro-rail-subnavs-col">
+                    <div
+                      v-for="(child, msIdx) in item.children"
+                      :key="'rail-sub-' + msIdx"
+                      class="pro-rail-sub-item cursor-pointer"
+                      :class="{ 'is-active': isRouteActive(child[2]) }"
+                      @click.stop="handleRailSubItemClick(child[2])"
+                    >
                       <div
-                        class="pro-single-tooltip-icon-box"
+                        class="pro-rail-sub-icon-box"
                         :style="{
-                          backgroundColor: hexToRgba(getChildColor(child, item), main.is_dark ? 0.22 : 0.12),
-                          borderColor: hexToRgba(getChildColor(child, item), 0.35)
+                          backgroundColor: hexToRgba(getChildColor(child, item), isRouteActive(child[2]) ? 0.3 : 0.12),
+                          borderColor: isRouteActive(child[2]) ? getChildColor(child, item) : hexToRgba(getChildColor(child, item), 0.25)
                         }"
                       >
-                        <v-icon size="15" :color="getChildColor(child, item)">
+                        <v-icon size="14" :color="getChildColor(child, item)">
                           {{ child[0] || 'mdi-circle-small' }}
                         </v-icon>
                       </div>
-                      <div class="pro-tooltip-text-col">
-                        <span
-                          class="pro-tooltip-theme-title font-weight-bold"
-                          :style="{ color: getAccessibleThemeColor(getChildColor(child, item), main.is_dark) }"
-                        >
-                          {{ child[1] }}
-                        </span>
-                        <span
-                          class="pro-tooltip-parent-tag"
-                          :style="{ color: main.is_dark ? '#94A3B8' : '#64748B' }"
-                        >
-                          {{ item.title }}
-                        </span>
-                      </div>
-                      <span
-                        v-if="isRouteActive(child[2])"
-                        class="pro-subnav-tooltip-badge"
-                        :style="{
-                          color: getAccessibleThemeColor(getChildColor(child, item), main.is_dark),
-                          backgroundColor: hexToRgba(getChildColor(child, item), main.is_dark ? 0.25 : 0.12),
-                          borderColor: hexToRgba(getChildColor(child, item), 0.35)
-                        }"
+
+                      <!-- Individual Sub-Nav Tooltip in Rail Mode -->
+                      <v-tooltip
+                        :disabled="!main.sidebar_mini"
+                        activator="parent"
+                        location="end"
+                        offset="14"
+                        :open-delay="50"
+                        :close-delay="100"
+                        :content-class="['pro-nav-tooltip', 'pro-nav-single-tooltip', main.is_dark ? 'pro-nav-tooltip--dark' : 'pro-nav-tooltip--light']"
                       >
-                        {{ t('active') }}
-                      </span>
+                        <div class="pro-subnav-tooltip-card">
+                          <div
+                            class="pro-single-tooltip-icon-box"
+                            :style="{
+                              backgroundColor: hexToRgba(getChildColor(child, item), main.is_dark ? 0.22 : 0.12),
+                              borderColor: hexToRgba(getChildColor(child, item), 0.35)
+                            }"
+                          >
+                            <v-icon size="15" :color="getChildColor(child, item)">
+                              {{ child[0] || 'mdi-circle-small' }}
+                            </v-icon>
+                          </div>
+                          <div class="pro-tooltip-text-col">
+                            <span
+                              class="pro-tooltip-theme-title font-weight-bold"
+                              :style="{ color: getAccessibleThemeColor(getChildColor(child, item), main.is_dark) }"
+                            >
+                              {{ child[1] }}
+                            </span>
+                            <span
+                              class="pro-tooltip-parent-tag"
+                              :style="{ color: main.is_dark ? '#94A3B8' : '#64748B' }"
+                            >
+                              {{ item.title }}
+                            </span>
+                          </div>
+                          <span
+                            v-if="isRouteActive(child[2])"
+                            class="pro-subnav-tooltip-badge"
+                            :style="{
+                              color: getAccessibleThemeColor(getChildColor(child, item), main.is_dark),
+                              backgroundColor: hexToRgba(getChildColor(child, item), main.is_dark ? 0.25 : 0.12),
+                              borderColor: hexToRgba(getChildColor(child, item), 0.35)
+                            }"
+                          >
+                            {{ t('active') }}
+                          </span>
+                        </div>
+                      </v-tooltip>
                     </div>
-                  </v-tooltip>
+                  </div>
                 </div>
               </div>
-            </v-scroll-y-transition>
 
               <!-- Sub-items List (Smooth 60fps CSS Grid Accordion for Expanded Mode) -->
               <div
@@ -552,7 +555,7 @@
           <span class="pro-user-role">{{ userRole }} • <strong class="pro-footer-version">v{{ main.app_version }}</strong></span>
         </div>
 
-        <div v-show="!main.sidebar_mini" class="pro-footer-actions ml-auto">
+        <div class="pro-footer-actions ml-auto">
           <button
             type="button"
             class="pro-footer-action-btn"
@@ -981,6 +984,10 @@ export default {
   },
   beforeUnmount() {
     document.removeEventListener('click', this.handleOutsideClick, true);
+    if (this._searchFocusTimer) {
+      clearTimeout(this._searchFocusTimer);
+      this._searchFocusTimer = null;
+    }
   },
   methods: {
     handleOutsideClick(event) {
@@ -1049,11 +1056,19 @@ export default {
 
     openSearchFromRail() {
       this.main.sidebar_mini = false;
+      if (this._searchFocusTimer) {
+        clearTimeout(this._searchFocusTimer);
+        this._searchFocusTimer = null;
+      }
       this.$nextTick(() => {
-        const input = this.$refs.searchInput?.$el?.querySelector?.('input')
-          || this.$refs.drawerRoot?.$el?.querySelector?.('.pro-search-text-field input')
-          || (typeof this.$el?.querySelector === 'function' ? this.$el.querySelector('.pro-search-text-field input') : null);
-        if (input) input.focus();
+        this._searchFocusTimer = setTimeout(() => {
+          this._searchFocusTimer = null;
+          if (this.main.sidebar_mini) return;
+          const input = this.$refs.searchInput?.$el?.querySelector?.('input')
+            || this.$refs.drawerRoot?.$el?.querySelector?.('.pro-search-text-field input')
+            || (typeof this.$el?.querySelector === 'function' ? this.$el.querySelector('.pro-search-text-field input') : null);
+          if (input) input.focus({ preventScroll: true });
+        }, 80);
       });
     },
 
@@ -1190,6 +1205,7 @@ export default {
         '--child-bg-active': this.hexToRgba(c, 0.14),
         '--child-bg-hover': this.hexToRgba(c, 0.07),
         '--subnav-idx': index,
+        '--subnav-delay-idx': Math.min(index, 7),
       };
     },
 
@@ -1360,8 +1376,20 @@ export default {
   will-change: width;
   transform: translateZ(0);
   backface-visibility: hidden;
-  transition: width 0.28s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.2s ease, border-color 0.2s ease !important;
   overflow-x: hidden !important;
+}
+.pro-nav-drawer :deep(.v-navigation-drawer__content) {
+  overflow-x: hidden !important;
+}
+.pro-nav-drawer.drawer-is-expanded {
+  transition: width var(--nav-drawer-open-ms, 300ms) var(--nav-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+              box-shadow 240ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              border-color 200ms ease !important;
+}
+.pro-nav-drawer.drawer-is-rail {
+  transition: width var(--nav-drawer-close-ms, 260ms) var(--nav-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+              box-shadow 240ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              border-color 200ms ease !important;
 }
 
 /* ── Dark Theme Surfaces ── */
@@ -1389,10 +1417,13 @@ export default {
 .pro-brand-row {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
   gap: 10px;
   padding: 4px;
   border-radius: 12px;
-  transition: background-color 0.15s ease;
+  transition: background-color 150ms ease;
 }
 .pro-brand-row:hover {
   background-color: rgba(66, 165, 245, 0.06);
@@ -1437,9 +1468,9 @@ export default {
 .pro-brand-text-block {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
   white-space: nowrap;
-  transition: opacity 0.14s ease, transform 0.14s ease;
 }
 
 .pro-brand-name-line {
@@ -1509,19 +1540,25 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   background: transparent;
   border: none;
   cursor: pointer;
   color: inherit;
   opacity: 0.55;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
 }
-.pro-collapse-btn:hover {
-  opacity: 1;
-  background-color: rgba(255, 255, 255, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .pro-collapse-btn:hover {
+    opacity: 1 !important;
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+  .drawer-theme-light .pro-collapse-btn:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+  }
 }
-.drawer-theme-light .pro-collapse-btn:hover {
-  background-color: rgba(0, 0, 0, 0.06);
+.pro-collapse-btn:active {
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 /* =========================================================================
@@ -1530,8 +1567,32 @@ export default {
 .pro-search-area {
   padding: 0 11px 6px;
 }
+.pro-search-stage {
+  position: relative;
+  height: 40px;
+  overflow: hidden;
+}
 .pro-search-input-wrap {
-  width: 100%;
+  position: absolute;
+  inset: 0;
+  width: 250px;
+  display: flex;
+  align-items: center;
+  transform-origin: left center;
+  transition: opacity 210ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 65ms,
+              transform 230ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 65ms;
+}
+.drawer-is-rail .pro-search-input-wrap {
+  opacity: 0;
+  transform: translateX(-6px) scale(0.95);
+  pointer-events: none;
+  transition: opacity 130ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms;
+}
+.drawer-is-expanded .pro-search-input-wrap {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
 }
 .pro-search-text-field :deep(.v-field) {
   border-radius: 10px !important;
@@ -1539,8 +1600,28 @@ export default {
 }
 
 .pro-rail-search-box {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 48px;
   display: flex;
+  align-items: center;
   justify-content: center;
+  transition: opacity 140ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms,
+              transform 160ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms;
+}
+.drawer-is-expanded .pro-rail-search-box {
+  opacity: 0;
+  transform: scale(0.95);
+  pointer-events: none;
+}
+.drawer-is-rail .pro-rail-search-box {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+  transition: opacity 190ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 70ms,
+              transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 70ms;
 }
 .pro-rail-search-btn {
   width: 38px;
@@ -1554,13 +1635,23 @@ export default {
   cursor: pointer;
   color: inherit;
   opacity: 0.75;
-  transition: all 0.15s ease;
+  transition: opacity 150ms ease,
+              background-color 150ms ease,
+              border-color 150ms ease,
+              color 150ms ease,
+              transform 140ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
-.pro-rail-search-btn:hover {
-  opacity: 1;
-  background: rgba(66, 165, 245, 0.1);
-  border-color: #42A5F5;
-  color: #42A5F5;
+@media (hover: hover) and (pointer: fine) {
+  .pro-rail-search-btn:hover {
+    opacity: 1;
+    background: rgba(66, 165, 245, 0.1);
+    border-color: #42A5F5;
+    color: #42A5F5;
+  }
+}
+.pro-rail-search-btn:active {
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 /* Divider */
@@ -1573,7 +1664,7 @@ export default {
  * 3. NAVIGATION LIST (Scroll Area)
  * ========================================================================= */
 .pro-nav-scroll-area {
-  padding: 4px 11px 75px;
+  padding: 4px 11px 78px;
   overflow-y: auto;
   overflow-x: hidden;
   height: calc(100% - 150px);
@@ -1623,25 +1714,43 @@ export default {
 }
 
 .pro-section-header {
-  padding: 6px 8px 4px;
+  height: 24px;
+  position: relative;
+  padding: 0 8px;
   display: flex;
   align-items: center;
 }
 .pro-section-title {
+  position: absolute;
+  left: 8px;
+  right: 8px;
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.8px;
   opacity: 0.55;
   white-space: nowrap;
-  transition: opacity 0.12s ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pro-rail-micro-separator {
-  display: none;
+  position: absolute;
+  left: 24px;
+  top: 50%;
   width: 24px;
   height: 1px;
-  margin: 6px auto;
   background: rgba(var(--v-border-color), 0.15);
+  transform: translate(-50%, -50%) scaleX(0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms;
+}
+.drawer-is-rail .pro-rail-micro-separator {
+  opacity: 1;
+  transform: translate(-50%, -50%) scaleX(1);
+  transition: opacity 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 70ms,
+              transform 210ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 70ms;
 }
 
 .pro-section-items-col {
@@ -1655,12 +1764,19 @@ export default {
   position: relative;
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   height: 38px;
   border-radius: 10px;
-  padding: 0 2px;
+  padding: 0 8px;
   gap: 10px;
-  transition: background-color 0.15s ease, transform 0.15s ease;
+  transition: background-color 150ms ease,
+              transform 140ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   overflow: hidden;
+}
+.pro-nav-item:active {
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 .pro-item-active-bar {
@@ -1671,7 +1787,8 @@ export default {
   width: 3px;
   border-radius: 0 3px 3px 0;
   opacity: 0;
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: opacity 150ms ease,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   transform: scaleY(0.4);
 }
 .pro-nav-item.is-active .pro-item-active-bar {
@@ -1687,10 +1804,13 @@ export default {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, transform 0.15s ease;
+  transition: background-color 150ms ease,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
-.pro-nav-item:hover .pro-icon-box {
-  transform: scale(1.05);
+@media (hover: hover) and (pointer: fine) {
+  .pro-nav-item:hover .pro-icon-box {
+    transform: scale(1.05);
+  }
 }
 
 .pro-item-label-wrap {
@@ -1699,7 +1819,6 @@ export default {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
-  transition: opacity 0.12s ease, transform 0.12s ease;
 }
 
 .pro-item-title {
@@ -1721,21 +1840,19 @@ export default {
 }
 
 .pro-group-header {
-  transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-              transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-  will-change: transform;
+  transition: background-color 180ms ease,
+              transform 140ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .pro-group-header:active {
-  transform: scale(0.985);
-  transition-duration: 0.08s;
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 .pro-group-chevron {
   opacity: 0.5;
   transform-origin: center center;
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  will-change: transform;
+  transition: transform 260ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              opacity 200ms ease;
 }
 .chevron-rotated {
   transform: rotate(180deg);
@@ -1814,50 +1931,45 @@ export default {
   line-height: 1.2;
 }
 
-/* ── 3C. Sub-items Accordion (Vuetify scroll-y Smooth & Eased Transition) ── */
-/* Reference: https://vuetifyjs.com/en/styles/transitions/#scroll-y */
+/* ── 3C. Sub-items Accordion (Smooth CSS Grid Accordion: ease-out open, ease-in-out collapse) ── */
 .pro-subnav-accordion {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 0;
+  pointer-events: none;
   overflow: hidden;
   contain: paint;
+  transition: grid-template-rows 270ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              opacity 200ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
 }
 .pro-subnav-accordion.accordion-expanded {
   grid-template-rows: 1fr;
-  transition: grid-template-rows 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 1;
+  pointer-events: auto;
+  transition: grid-template-rows 290ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              opacity 220ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .pro-subnav-accordion:not(.accordion-expanded) {
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows 270ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              opacity 200ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
 }
 
 .pro-subnav-inner {
   min-height: 0;
+  overflow: hidden;
+  padding: 4px 0 4px 18px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 0 3px 18px;
-  overflow: hidden;
   opacity: 0;
-  transform: translateY(-15px);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  will-change: transform, opacity;
+  transition: opacity 210ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
 }
-/* When expanding: smooth scroll-y downwards into position */
 .pro-subnav-accordion.accordion-expanded .pro-subnav-inner {
   opacity: 1;
-  transform: translateY(0);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-/* When closing: do the opposite! Smoothly scroll back up to -15px */
-.pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-inner {
-  opacity: 0;
-  transform: translateY(-15px);
-  transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 230ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .pro-subnav-row {
@@ -1869,43 +1981,47 @@ export default {
   gap: 8px;
   position: relative;
   opacity: 0;
-  transform: translateY(-15px);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              background-color 0.15s ease,
-              box-shadow 0.15s ease;
-  will-change: transform, opacity;
+  transform: translateY(-6px);
+  transition: transform 200ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              opacity 180ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              background-color 150ms ease;
+  transition-delay: 0ms;
   user-select: none;
 }
 
-/* Staggered scroll-y cascading entrance when accordion expands */
+/* Staggered cascading entrance when accordion expands */
 .pro-subnav-accordion.accordion-expanded .pro-subnav-row {
   opacity: 1;
   transform: translateY(0);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              background-color 0.15s ease,
-              box-shadow 0.15s ease;
-  transition-delay: calc(var(--subnav-idx, 0) * 32ms + 20ms);
+  transition: transform 240ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              opacity 220ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              background-color 150ms ease;
+  transition-delay: calc(var(--subnav-delay-idx, 0) * 22ms + 18ms);
 }
 
-/* When closing: do the opposite! Smoothly scroll back up to -15px */
+/* Collapse cleanly without stagger delay */
 .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-row {
   opacity: 0;
-  transform: translateY(-15px);
-  transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  transform: translateY(-6px);
+  transition: transform 200ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              opacity 180ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              background-color 150ms ease;
   transition-delay: 0ms !important;
 }
 
 /* Interactive hover & press on subnav items */
-.pro-subnav-accordion.accordion-expanded .pro-subnav-row:hover {
-  transform: translateY(0) translateX(3px);
-  transition-delay: 0ms !important;
+@media (hover: hover) and (pointer: fine) {
+  .pro-subnav-accordion.accordion-expanded .pro-subnav-row:hover {
+    transform: translateX(3px);
+    transition-delay: 0ms !important;
+  }
+  .pro-subnav-row:hover .pro-subnav-icon-pill {
+    transform: scale(1.12);
+  }
 }
 .pro-subnav-accordion.accordion-expanded .pro-subnav-row:active {
-  transform: translateY(0) translateX(2px) scale(0.985);
-  transition-duration: 0.08s;
+  transform: translateX(2px) scale(0.98);
+  transition-duration: 90ms;
   transition-delay: 0ms !important;
 }
 
@@ -1919,18 +2035,14 @@ export default {
   transform-origin: top;
   transform: scaleY(0);
   opacity: 0;
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 240ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              opacity 200ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
 }
 .pro-subnav-accordion.accordion-expanded .pro-subnav-tree-line {
   transform: scaleY(1);
   opacity: 1;
-}
-.pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-tree-line {
-  transform: scaleY(0);
-  opacity: 0;
-  transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 280ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              opacity 220ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .pro-subnav-icon-pill {
@@ -1941,11 +2053,8 @@ export default {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1),
-              background-color 0.15s ease;
-}
-.pro-subnav-row:hover .pro-subnav-icon-pill {
-  transform: scale(1.12);
+  transition: transform 180ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              background-color 150ms ease;
 }
 
 .pro-subnav-title {
@@ -1988,33 +2097,6 @@ export default {
   opacity: 1;
 }
 
-/* Reduced Motion Support */
-@media (prefers-reduced-motion: reduce) {
-  .pro-subnav-accordion,
-  .pro-subnav-accordion:not(.accordion-expanded),
-  .pro-subnav-inner,
-  .pro-subnav-row,
-  .pro-subnav-tree-line,
-  .pro-group-chevron,
-  .pro-group-header,
-  .pro-subnav-icon-pill {
-    transition: none !important;
-    transform: none !important;
-    transition-delay: 0ms !important;
-  }
-  .pro-subnav-accordion.accordion-expanded .pro-subnav-inner,
-  .pro-subnav-accordion.accordion-expanded .pro-subnav-row {
-    opacity: 1 !important;
-  }
-  .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-inner,
-  .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-row {
-    opacity: 0 !important;
-  }
-  .chevron-rotated {
-    transform: rotate(180deg) !important;
-  }
-}
-
 /* =========================================================================
  * 4. USER PROFILE & FOOTER
  * ========================================================================= */
@@ -2025,7 +2107,9 @@ export default {
   left: 0;
   right: 0;
   z-index: 10;
-  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              border-color 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              box-shadow 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .drawer-theme-dark .pro-footer-area {
@@ -2043,10 +2127,13 @@ export default {
 .pro-user-row {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
   gap: 10px;
-  padding: 6px 8px;
+  padding: 6px 7px;
   border-radius: 12px;
-  transition: background-color 0.15s ease;
+  transition: background-color 150ms ease;
 }
 .pro-user-row:hover {
   background-color: rgba(255, 255, 255, 0.05);
@@ -2066,9 +2153,9 @@ export default {
 .pro-user-info-wrap {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
   white-space: nowrap;
-  transition: opacity 0.12s ease, transform 0.12s ease;
 }
 .pro-user-name {
   font-size: 13px;
@@ -2088,6 +2175,7 @@ export default {
 .pro-footer-actions {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
 }
 .pro-footer-action-btn {
@@ -2102,22 +2190,31 @@ export default {
   cursor: pointer;
   color: inherit;
   opacity: 0.6;
-  transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+  transition: opacity 150ms ease,
+              background-color 150ms ease,
+              color 150ms ease,
+              transform 140ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
-.pro-footer-action-btn:hover {
-  opacity: 1;
-  background-color: rgba(255, 255, 255, 0.08);
-  transform: scale(1.08);
+@media (hover: hover) and (pointer: fine) {
+  .pro-footer-action-btn:hover {
+    opacity: 1;
+    background-color: rgba(255, 255, 255, 0.08);
+    transform: scale(1.08);
+  }
+  .drawer-theme-light .pro-footer-action-btn:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+  }
+  .logout-action-btn:hover {
+    color: #EF5350 !important;
+  }
 }
-.drawer-theme-light .pro-footer-action-btn:hover {
-  background-color: rgba(0, 0, 0, 0.06);
-}
-.logout-action-btn:hover {
-  color: #EF5350 !important;
+.pro-footer-action-btn:active {
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 /* =========================================================================
- * RAIL MODE RULES (Zero-Jank GPU Transforms)
+ * RAIL MODE RULES (Zero-Jank GPU Transforms & Asymmetric Content Crossfades)
  * ========================================================================= */
 .drawer-is-rail {
   cursor: pointer;
@@ -2130,57 +2227,82 @@ export default {
 }
 
 .pro-brand-text-block,
-.pro-collapse-btn,
 .pro-item-label-wrap,
-.pro-subnav-accordion,
 .pro-user-info-wrap,
 .pro-footer-actions,
 .pro-section-title {
   white-space: nowrap;
   overflow: hidden;
   min-width: 0;
-  transition: opacity 0.22s cubic-bezier(0.25, 0.8, 0.25, 1), transform 0.22s cubic-bezier(0.25, 0.8, 0.25, 1);
+  transition: opacity 210ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 65ms,
+              transform 230ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 65ms;
+}
+.pro-collapse-btn {
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+  transition: opacity 210ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 65ms,
+              transform 230ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 65ms,
+              background-color 150ms ease;
 }
 
 .drawer-is-rail .pro-brand-text-block,
 .drawer-is-rail .pro-collapse-btn,
 .drawer-is-rail .pro-item-label-wrap,
-.drawer-is-rail .pro-subnav-accordion,
 .drawer-is-rail .pro-user-info-wrap,
 .drawer-is-rail .pro-footer-actions,
 .drawer-is-rail .pro-section-title {
-  opacity: 0 !important;
-  transform: translateX(-8px) !important;
-  pointer-events: none !important;
-  max-width: 0 !important;
-  overflow: hidden !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  visibility: hidden;
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition: opacity 130ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms;
+}
+.drawer-is-rail .pro-collapse-btn {
+  transition: opacity 130ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 0ms,
+              background-color 150ms ease;
 }
 
 .drawer-is-expanded .pro-brand-text-block,
-.drawer-is-expanded .pro-collapse-btn,
 .drawer-is-expanded .pro-item-label-wrap,
-.drawer-is-expanded .pro-subnav-accordion,
 .drawer-is-expanded .pro-user-info-wrap,
-.drawer-is-expanded .pro-footer-actions,
-.drawer-is-expanded .pro-section-title {
+.drawer-is-expanded .pro-footer-actions {
   opacity: 1;
   transform: translateX(0);
   pointer-events: auto;
-  visibility: visible;
+}
+.drawer-is-expanded .pro-section-title,
+.drawer-is-expanded .pro-collapse-btn {
+  opacity: 0.55;
+  transform: translateX(0);
+  pointer-events: auto;
 }
 
-.drawer-is-rail .pro-section-header {
-  justify-content: center;
-  padding: 4px 0;
-}
-.drawer-is-rail .pro-rail-micro-separator {
-  display: block !important;
+.drawer-is-rail .pro-subnav-accordion {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
 }
 
-/* ── Rail Subnavs Column (Mini icons under expanded group in rail mode) ── */
+/* ── Rail Subnavs Accordion & Column (Mini icons under expanded group in rail mode) ── */
+.pro-rail-subnavs-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  overflow: hidden;
+  contain: paint;
+  pointer-events: none;
+  transition: grid-template-rows 240ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
+}
+.pro-rail-subnavs-accordion.rail-subnavs-expanded {
+  grid-template-rows: 1fr;
+  pointer-events: auto;
+  transition: grid-template-rows 260ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.pro-rail-subnavs-inner {
+  min-height: 0;
+  overflow: hidden;
+}
 .pro-rail-subnavs-col {
   display: flex;
   flex-direction: column;
@@ -2191,7 +2313,20 @@ export default {
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px dashed rgba(255, 255, 255, 0.12);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 180ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              transform 200ms var(--nav-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)),
+              background-color 180ms ease,
+              border-color 180ms ease;
+}
+.pro-rail-subnavs-accordion.rail-subnavs-expanded .pro-rail-subnavs-col {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 220ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              transform 240ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              background-color 180ms ease,
+              border-color 180ms ease;
 }
 .drawer-theme-light .pro-rail-subnavs-col {
   background: rgba(0, 0, 0, 0.03);
@@ -2206,14 +2341,21 @@ export default {
   justify-content: center;
   border-radius: 8px;
   cursor: pointer;
-  transition: transform 0.15s ease, background-color 0.15s ease;
+  transition: transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              background-color 150ms ease;
 }
-.pro-rail-sub-item:hover {
-  transform: scale(1.1);
-  background-color: rgba(255, 255, 255, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .pro-rail-sub-item:hover {
+    transform: scale(1.1);
+    background-color: rgba(255, 255, 255, 0.08);
+  }
+  .drawer-theme-light .pro-rail-sub-item:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+  }
 }
-.drawer-theme-light .pro-rail-sub-item:hover {
-  background-color: rgba(0, 0, 0, 0.06);
+.pro-rail-sub-item:active {
+  transform: scale(0.975);
+  transition-duration: 90ms;
 }
 
 .pro-rail-sub-icon-box {
@@ -2224,10 +2366,94 @@ export default {
   align-items: center;
   justify-content: center;
   border: 1.5px solid transparent;
-  transition: all 0.15s ease;
+  transition: background-color 150ms ease,
+              border-color 150ms ease,
+              box-shadow 150ms ease,
+              transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .pro-rail-sub-item.is-active .pro-rail-sub-icon-box {
   box-shadow: 0 0 10px rgba(66, 165, 245, 0.45);
+}
+
+/* =========================================================================
+ * REDUCED MOTION SUPPORT (Preserve gentle 150ms opacity fades, drop spatial transforms)
+ * ========================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  .pro-nav-drawer.drawer-is-expanded,
+  .pro-nav-drawer.drawer-is-rail {
+    transition: width 140ms ease, box-shadow 150ms ease, border-color 150ms ease !important;
+  }
+  .pro-brand-text-block,
+  .pro-collapse-btn,
+  .pro-item-label-wrap,
+  .pro-user-info-wrap,
+  .pro-footer-actions,
+  .pro-section-title,
+  .pro-search-input-wrap,
+  .pro-rail-search-box,
+  .drawer-is-rail .pro-brand-text-block,
+  .drawer-is-rail .pro-collapse-btn,
+  .drawer-is-rail .pro-item-label-wrap,
+  .drawer-is-rail .pro-user-info-wrap,
+  .drawer-is-rail .pro-footer-actions,
+  .drawer-is-rail .pro-section-title,
+  .drawer-is-rail .pro-search-input-wrap,
+  .drawer-is-expanded .pro-rail-search-box,
+  .pro-subnav-inner,
+  .pro-subnav-row,
+  .pro-subnav-accordion.accordion-expanded .pro-subnav-row,
+  .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-row,
+  .pro-subnav-tree-line,
+  .pro-rail-subnavs-col,
+  .pro-rail-subnavs-accordion.rail-subnavs-expanded .pro-rail-subnavs-col {
+    transform: none !important;
+    transition: opacity 150ms ease, background-color 150ms ease !important;
+    transition-delay: 0ms !important;
+  }
+  .pro-rail-micro-separator,
+  .drawer-is-rail .pro-rail-micro-separator {
+    transform: translate(-50%, -50%) !important;
+    transition: opacity 150ms ease !important;
+    transition-delay: 0ms !important;
+  }
+  .pro-subnav-accordion,
+  .pro-subnav-accordion.accordion-expanded,
+  .pro-subnav-accordion:not(.accordion-expanded),
+  .pro-rail-subnavs-accordion,
+  .pro-rail-subnavs-accordion.rail-subnavs-expanded {
+    transition: grid-template-rows 150ms ease, opacity 150ms ease !important;
+  }
+  .pro-group-chevron {
+    transition: opacity 150ms ease !important;
+  }
+  .chevron-rotated {
+    transform: rotate(180deg) !important;
+  }
+  .pro-nav-item,
+  .pro-group-header,
+  .pro-icon-box,
+  .pro-item-active-bar,
+  .pro-subnav-icon-pill,
+  .pro-rail-search-btn,
+  .pro-footer-action-btn,
+  .pro-rail-sub-item,
+  .pro-rail-sub-icon-box {
+    transition: opacity 150ms ease, background-color 150ms ease, border-color 150ms ease !important;
+  }
+  .pro-nav-item:active,
+  .pro-group-header:active,
+  .pro-nav-item:hover .pro-icon-box,
+  .pro-subnav-accordion.accordion-expanded .pro-subnav-row:hover,
+  .pro-subnav-accordion.accordion-expanded .pro-subnav-row:active,
+  .pro-subnav-row:hover .pro-subnav-icon-pill,
+  .pro-collapse-btn:active,
+  .pro-rail-search-btn:active,
+  .pro-footer-action-btn:hover,
+  .pro-footer-action-btn:active,
+  .pro-rail-sub-item:hover,
+  .pro-rail-sub-item:active {
+    transform: none !important;
+  }
 }
 </style>
 
@@ -2285,7 +2511,7 @@ export default {
   justify-content: center !important;
   border: 1px solid !important;
   flex-shrink: 0 !important;
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  transition: transform 180ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) !important;
 }
 
 .pro-tooltip-text-col {
@@ -2400,12 +2626,16 @@ export default {
   gap: 11px !important;
   padding: 7px 10px !important;
   border-radius: 8px !important;
-  transition: background-color 0.14s ease, transform 0.14s ease !important;
+  transition: background-color 140ms ease, transform 140ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) !important;
   text-decoration: none !important;
 }
 .pro-group-tooltip-item:hover {
   background-color: var(--child-hover-bg, rgba(255, 255, 255, 0.08)) !important;
-  transform: translateX(3px) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .pro-group-tooltip-item:hover {
+    transform: translateX(3px) !important;
+  }
 }
 .pro-group-tooltip-item.is-active {
   background-color: var(--child-active-bg, rgba(255, 255, 255, 0.14)) !important;
@@ -2444,5 +2674,14 @@ export default {
 .pro-group-tooltip-arrow {
   margin-left: auto !important;
   flex-shrink: 0 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pro-single-tooltip-icon-box,
+  .pro-group-tooltip-item {
+    transition: opacity 150ms ease, background-color 150ms ease !important;
+  }
+  .pro-group-tooltip-item:hover {
+    transform: none !important;
+  }
 }
 </style>

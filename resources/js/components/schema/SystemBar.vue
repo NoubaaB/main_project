@@ -19,7 +19,7 @@
           class="systembar-nav-toggle-btn"
           @click.prevent="main.sidebar_mini = !main.sidebar_mini"
         >
-          <v-icon size="19">{{ main.sidebar_mini ? 'mdi-menu' : 'mdi-menu-open' }}</v-icon>
+          <v-icon size="19" class="systembar-nav-toggle-icon">{{ main.sidebar_mini ? 'mdi-menu' : 'mdi-menu-open' }}</v-icon>
           <v-tooltip activator="parent" location="bottom">
             {{ main.sidebar_mini ? t('expand_sidebar') : t('collapse_sidebar') }}
           </v-tooltip>
@@ -1880,11 +1880,40 @@ export default {
 
 .systembar-nav-toggle-btn {
   border-radius: 12px !important;
-  transition: all 0.2s ease !important;
+  transition: transform 120ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              background-color 180ms ease,
+              box-shadow 180ms ease !important;
 }
 
-.systembar-nav-toggle-btn:hover {
-  transform: scale(1.04);
+.systembar-nav-toggle-btn .systembar-nav-toggle-icon {
+  transition: transform 220ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+              opacity 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .systembar-nav-toggle-btn:hover {
+    transform: scale(1.04);
+  }
+  .systembar-nav-toggle-btn:hover .systembar-nav-toggle-icon {
+    transform: scale(1.06);
+  }
+}
+
+.systembar-nav-toggle-btn:active {
+  transform: scale(0.94);
+  transition-duration: 120ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .systembar-nav-toggle-btn,
+  .systembar-nav-toggle-btn .systembar-nav-toggle-icon {
+    transition: opacity 150ms ease, background-color 150ms ease !important;
+  }
+  .systembar-nav-toggle-btn:hover,
+  .systembar-nav-toggle-btn:active,
+  .systembar-nav-toggle-btn:hover .systembar-nav-toggle-icon {
+    transform: none !important;
+  }
 }
 
 .systembar-context-pill {
