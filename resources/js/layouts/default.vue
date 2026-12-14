@@ -66,6 +66,7 @@
 
   // Canonical list of singleton-keyed components preserved across navigation
   const KEEP_ALIVE_COMPONENTS = [
+    'HomeDashboard',
     'ListCharge',
     'ListShipping',
     'ListProduction',
