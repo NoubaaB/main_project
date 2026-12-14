@@ -383,6 +383,34 @@
           >
             <template #bulk-actions="{ selected, selectedItems }">
               <v-btn
+                v-if="canCreateSupplierInvoice && selected.length > 0"
+                variant="flat"
+                color="#E65100"
+                rounded="lg"
+                size="small"
+                class="text-white font-weight-bold text-none flex-shrink-0"
+                style="white-space: nowrap;"
+                prepend-icon="mdi-file-document-plus-outline"
+                @click="openInvoiceDialog('catalog', 'supplier', selectedItems)"
+              >
+                {{ $t('sp_invoice_bulk_supplier_btn') }} ({{ selected.length }})
+              </v-btn>
+
+              <v-btn
+                v-if="canCreateClientInvoice && selected.length > 0"
+                variant="flat"
+                color="#00838F"
+                rounded="lg"
+                size="small"
+                class="text-white font-weight-bold text-none flex-shrink-0"
+                style="white-space: nowrap;"
+                prepend-icon="mdi-receipt-text-plus-outline"
+                @click="openInvoiceDialog('catalog', 'client', selectedItems)"
+              >
+                {{ $t('sp_invoice_bulk_client_btn') }} ({{ selected.length }})
+              </v-btn>
+
+              <v-btn
                 v-if="canDelete && selected.length > 0"
                 variant="tonal"
                 color="error"
@@ -1020,6 +1048,50 @@
             :empty-title="$t('spare_part_no_movements')"
             @clear-filters="clearMovementFilters"
           >
+            <template #bulk-actions="{ selected, selectedItems }">
+              <v-btn
+                v-if="canCreateSupplierInvoice && selected.length > 0"
+                variant="flat"
+                color="#E65100"
+                rounded="lg"
+                size="small"
+                class="text-white font-weight-bold text-none flex-shrink-0"
+                style="white-space: nowrap;"
+                prepend-icon="mdi-file-document-plus-outline"
+                :disabled="eligibleSupplierMovementsCount(selectedItems) === 0"
+                @click="openInvoiceDialog('movements', 'supplier', selectedItems)"
+              >
+                {{ $t('sp_invoice_bulk_supplier_btn') }}
+                <v-badge
+                  :content="eligibleSupplierMovementsCount(selectedItems)"
+                  color="white"
+                  inline
+                  class="ml-1"
+                ></v-badge>
+              </v-btn>
+
+              <v-btn
+                v-if="canCreateClientInvoice && selected.length > 0"
+                variant="flat"
+                color="#00838F"
+                rounded="lg"
+                size="small"
+                class="text-white font-weight-bold text-none flex-shrink-0"
+                style="white-space: nowrap;"
+                prepend-icon="mdi-receipt-text-plus-outline"
+                :disabled="eligibleClientMovementsCount(selectedItems) === 0"
+                @click="openInvoiceDialog('movements', 'client', selectedItems)"
+              >
+                {{ $t('sp_invoice_bulk_client_btn') }}
+                <v-badge
+                  :content="eligibleClientMovementsCount(selectedItems)"
+                  color="white"
+                  inline
+                  class="ml-1"
+                ></v-badge>
+              </v-btn>
+            </template>
+
             <template #fullscreen-kpis="{ filteredItems, selected }">
               <v-chip size="small" variant="tonal" color="success" class="font-weight-bold fnm-currency-num">
                 <v-icon start size="14">mdi-package-variant-plus</v-icon>
@@ -1115,6 +1187,60 @@
               <span class="fnm-currency-num font-weight-bold text-high-emphasis">
                 {{ main.formatDisplayNumber(item.total_cost) }} {{ main.currency }}
               </span>
+            </template>
+
+            <template #[`item.invoice_status`]="{ item }">
+              <div class="d-flex flex-wrap align-center justify-center ga-1 py-1">
+                <v-tooltip
+                  v-if="item.supplier_invoice_id || item.supplier_invoice"
+                  :text="$t('sp_invoice_click_to_view')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-chip
+                      v-bind="props"
+                      size="x-small"
+                      color="#E65100"
+                      variant="tonal"
+                      class="font-weight-bold fnm-currency-num cursor-pointer"
+                      @click.stop="navigateToInvoice('supplier', item.supplier_invoice_id || item.supplier_invoice?.id)"
+                    >
+                      <v-icon start size="12">mdi-truck-delivery-outline</v-icon>
+                      {{ formatInvoiceBadge(item.supplier_invoice, item.supplier_invoice_id) }}
+                    </v-chip>
+                  </template>
+                </v-tooltip>
+
+                <v-tooltip
+                  v-if="item.client_invoice_id || item.client_invoice"
+                  :text="$t('sp_invoice_click_to_view')"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <v-chip
+                      v-bind="props"
+                      size="x-small"
+                      color="#00838F"
+                      variant="tonal"
+                      class="font-weight-bold fnm-currency-num cursor-pointer"
+                      @click.stop="navigateToInvoice('client', item.client_invoice_id || item.client_invoice?.id)"
+                    >
+                      <v-icon start size="12">mdi-account-group-outline</v-icon>
+                      {{ formatInvoiceBadge(item.client_invoice, item.client_invoice_id) }}
+                    </v-chip>
+                  </template>
+                </v-tooltip>
+
+                <v-chip
+                  v-if="!item.supplier_invoice_id && !item.supplier_invoice && !item.client_invoice_id && !item.client_invoice"
+                  size="x-small"
+                  color="on-surface-variant"
+                  variant="tonal"
+                  class="font-weight-medium"
+                >
+                  {{ $t('not_invoiced') }}
+                </v-chip>
+              </div>
             </template>
 
             <template #[`item.actions`]="{ item }">
@@ -1557,6 +1683,15 @@
       @open-stock-dialog="onOpenStockFromHistory"
     />
 
+    <!-- Supplier / Client Invoice Creation Dialog -->
+    <SparePartInvoiceDialog
+      v-model="invoiceDialog"
+      :source-mode="invoiceSourceMode"
+      :selected-records="invoiceSelectedRecords"
+      :initial-kind="invoiceInitialKind"
+      @created="onInvoiceCreated"
+    />
+
     <!-- Category Add/Edit Dialog -->
     <v-dialog v-model="categoryDialog" max-width="560" persistent scrollable>
       <v-card class="rounded-xl overflow-hidden bg-surface" elevation="12">
@@ -1780,7 +1915,7 @@
     >
       <v-progress-linear
         :model-value="snackbarProgress"
-        color="#2563EB"
+        :color="summarySnackbar.barColor || '#2563EB'"
         height="3"
         class="mb-2"
         rounded
@@ -1795,11 +1930,11 @@
 
       <div class="d-flex flex-column ga-1 text-caption ms-7 text-medium-emphasis">
         <div v-if="summarySnackbar.partLabel">
-          <v-icon size="13" color="#2563EB" class="mr-1">mdi-tools</v-icon>
+          <v-icon size="13" :color="summarySnackbar.barColor || '#2563EB'" class="mr-1">mdi-tools</v-icon>
           <strong class="text-high-emphasis">{{ summarySnackbar.partLabel }}</strong>
         </div>
         <div v-if="summarySnackbar.detail">
-          <v-icon size="13" color="#2563EB" class="mr-1">mdi-information-outline</v-icon>
+          <v-icon size="13" :color="summarySnackbar.barColor || '#2563EB'" class="mr-1">mdi-information-outline</v-icon>
           <span>{{ summarySnackbar.detail }}</span>
         </div>
         <div v-if="summarySnackbar.stockChange" class="fnm-currency-num">
@@ -1807,8 +1942,21 @@
           <strong class="text-high-emphasis">{{ summarySnackbar.stockChange }}</strong>
         </div>
         <div v-if="summarySnackbar.actor">
-          <v-icon size="13" color="#2563EB" class="mr-1">mdi-account-outline</v-icon>
+          <v-icon size="13" :color="summarySnackbar.barColor || '#2563EB'" class="mr-1">mdi-account-outline</v-icon>
           {{ $t('performed_by') }}: <strong class="text-high-emphasis">{{ summarySnackbar.actor }}</strong>
+        </div>
+        <div v-if="summarySnackbar.invoiceRoute" class="mt-1">
+          <v-btn
+            size="x-small"
+            variant="tonal"
+            :color="summarySnackbar.barColor || '#E65100'"
+            rounded="lg"
+            class="font-weight-bold"
+            prepend-icon="mdi-open-in-new"
+            @click="openSnackbarInvoiceRoute"
+          >
+            {{ $t('view_invoice') }}
+          </v-btn>
         </div>
       </div>
 
@@ -1827,6 +1975,7 @@ import SpareDataTable from './SpareDataTable.vue';
 import SparePartFormDialog from './SparePartFormDialog.vue';
 import SparePartStockDialog from './SparePartStockDialog.vue';
 import SparePartHistoryDialog from './SparePartHistoryDialog.vue';
+import SparePartInvoiceDialog from './SparePartInvoiceDialog.vue';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useSparePart } from '@/stores/SparePart';
@@ -1853,6 +2002,7 @@ export default {
     SparePartFormDialog,
     SparePartStockDialog,
     SparePartHistoryDialog,
+    SparePartInvoiceDialog,
   },
   data() {
     return {
@@ -1888,6 +2038,10 @@ export default {
       historyDialog: false,
       historyDialogPart: null,
       historyInitialMovement: null,
+      invoiceDialog: false,
+      invoiceSourceMode: 'catalog',
+      invoiceInitialKind: 'supplier',
+      invoiceSelectedRecords: [],
 
       // Category Dialog
       categoryDialog: false,
@@ -1924,6 +2078,8 @@ export default {
         stockChange: '',
         actor: '',
         color: 'success',
+        barColor: '#2563EB',
+        invoiceRoute: null,
       },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -1946,6 +2102,10 @@ export default {
     canStockIn() { return this.auth.hasPermission('spare_parts.stock_in'); },
     canStockOut() { return this.auth.hasPermission('spare_parts.stock_out'); },
     canIssueOrRestock() { return this.canStockIn || this.canStockOut || this.canEdit; },
+    canCreateSupplierInvoice() { return this.auth.hasPermission('supplier_invoices.create'); },
+    canCreateClientInvoice() { return this.auth.hasPermission('client_invoices.create'); },
+    canViewSupplierInvoice() { return this.auth.hasPermission('supplier_invoices.view'); },
+    canViewClientInvoice() { return this.auth.hasPermission('client_invoices.view'); },
 
     tabItems() {
       return [
@@ -2214,6 +2374,7 @@ export default {
         { title: this.$t('quantity'), key: 'quantity_delta', align: 'end', width: 155, skeletonType: 'text', skeletonWidth: '68%' },
         { title: this.$t('spare_part_assignment_reason'), key: 'context', align: 'start', width: 230, skeletonType: 'text' },
         { title: this.$t('total'), key: 'total_cost', align: 'end', width: 135, skeletonType: 'text', skeletonWidth: '70%' },
+        { title: this.$t('invoice_state'), key: 'invoice_status', align: 'center', width: 170, skeletonType: 'chip', skeletonWidth: 112 },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, fixed: true, width: 96, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
@@ -2254,6 +2415,7 @@ export default {
   },
   mounted() {
     this._isActive = true;
+    this.spareStore.initSync?.();
     this.warehouseStore.initSync?.();
     this.bootstrapData(false);
     mitt.on('model-changed', this.onModelChanged);
@@ -2312,6 +2474,49 @@ export default {
     onModelChanged(d) {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+
+      if (model === 'SupplierInvoice' || model === 'ClientInvoice') {
+        this._lastWsSeq = getWsReconnectSeq();
+        const isSupplier = model === 'SupplierInvoice';
+        const movementIds = Array.isArray(recordData?.spare_part_movement_ids)
+          ? recordData.spare_part_movement_ids
+          : [];
+        const spareItems = Array.isArray(recordData?.spare_part_items)
+          ? recordData.spare_part_items
+          : [];
+        const touchesSpareParts = movementIds.length > 0 || spareItems.length > 0;
+
+        if (!isLocal && this._isActive && touchesSpareParts && Number(d.actor_id || d.user_id || 0) !== Number(this.auth.user?.id || 0)) {
+          const actor = d.user_name || '';
+          const trackingText = this.formatInvoiceBadge(recordData, recordId);
+          const totalTtc = Number(recordData?.total_ttc ?? recordData?.total_price ?? 0);
+          const accent = isSupplier ? '#E65100' : '#00838F';
+
+          if (action === 'deleted') {
+            this.showSummarySnackbar({
+              title: this.$t('sp_invoice_deleted_ws'),
+              partLabel: trackingText,
+              detail: `${isSupplier ? this.$t('supplier_invoice') : this.$t('client_invoice')} • ${movementIds.length} ${this.$t('records')}`,
+              actor,
+              color: 'warning',
+              barColor: accent,
+            });
+          } else if (action === 'created') {
+            this.showSummarySnackbar({
+              title: this.$t('sp_invoice_created_ws'),
+              partLabel: trackingText,
+              detail: `${isSupplier ? this.$t('supplier_invoice') : this.$t('client_invoice')}${recordData?.supplier?.name || recordData?.client?.name ? ' • ' + (recordData?.supplier?.name || recordData?.client?.name) : ''}`,
+              stockChange: totalTtc > 0 ? `${this.main.formatDisplayNumber(totalTtc)} ${this.main.currency}` : '',
+              actor,
+              color: 'success',
+              barColor: accent,
+              invoiceRoute: this.buildInvoiceRoute(isSupplier ? 'supplier' : 'client', recordId || recordData?.id),
+            });
+          }
+        }
+        return;
+      }
+
       if (model !== 'SparePart' && model !== 'SparePartCategory' && model !== 'SparePartMovement') {
         return;
       }
@@ -2383,7 +2588,7 @@ export default {
         window.clearInterval(this.snackbarTimer);
       }
     },
-    showSummarySnackbar({ title, partLabel = '', detail = '', stockChange = '', actor = '', color = 'success' }) {
+    showSummarySnackbar({ title, partLabel = '', detail = '', stockChange = '', actor = '', color = 'success', barColor = '#2563EB', invoiceRoute = null }) {
       window.clearInterval(this.snackbarTimer);
       this.summarySnackbar = {
         show: true,
@@ -2393,6 +2598,8 @@ export default {
         stockChange,
         actor,
         color,
+        barColor,
+        invoiceRoute,
       };
       this.snackbarProgress = 100;
       this.snackbarTimer = window.setInterval(() => {
@@ -2514,6 +2721,84 @@ export default {
     onOpenStockFromHistory({ part, mode }) {
       this.historyDialog = false;
       this.openStockDialog(part, mode);
+    },
+    eligibleSupplierMovementsCount(items) {
+      return (items || []).filter((m) => m && !m.supplier_invoice_id).length;
+    },
+    eligibleClientMovementsCount(items) {
+      return (items || []).filter((m) => m && !m.client_invoice_id).length;
+    },
+    openInvoiceDialog(sourceMode, initialKind, records) {
+      this.invoiceSourceMode = sourceMode;
+      this.invoiceInitialKind = initialKind;
+      this.invoiceSelectedRecords = Array.isArray(records) ? [...records] : [];
+      this.invoiceDialog = true;
+    },
+    async onInvoiceCreated({ kind, invoice }) {
+      this.selectedPartIds = [];
+      this.selectedMovementIds = [];
+
+      const refreshTasks = [
+        this.spareStore.fetchParts(this.spareStore.lastPartsParams || {}, { force: true }),
+        this.spareStore.fetchSummary({}, { force: true }),
+      ];
+      if (this.spareStore.hasLoadedMovements || this.activeTab === 'movements') {
+        refreshTasks.push(this.spareStore.fetchMovements(this.spareStore.lastMovementsParams || {}, { force: true }));
+      }
+      await Promise.allSettled(refreshTasks);
+
+      const isSupplier = kind === 'supplier';
+      const accent = isSupplier ? '#E65100' : '#00838F';
+      const tracking = this.formatInvoiceBadge(invoice, invoice?.id);
+      const partnerName = isSupplier ? (invoice?.supplier?.name || '') : (invoice?.client?.name || '');
+      const totalTtc = Number(invoice?.total_ttc ?? invoice?.total_price ?? 0);
+
+      this.showSummarySnackbar({
+        title: this.$t('sp_invoice_created_success'),
+        partLabel: `${isSupplier ? this.$t('supplier_invoice') : this.$t('client_invoice')} • ${tracking}`,
+        detail: partnerName,
+        stockChange: `${this.main.formatDisplayNumber(totalTtc)} ${this.main.currency}`,
+        actor: this.auth.user?.name || '',
+        color: 'success',
+        barColor: accent,
+        invoiceRoute: this.buildInvoiceRoute(kind, invoice?.id),
+      });
+    },
+    buildInvoiceRoute(kind, invoiceId) {
+      const isSupplier = kind === 'supplier';
+      const id = Number(invoiceId || 0);
+      if (id > 0) {
+        if (isSupplier && this.canViewSupplierInvoice) {
+          return { name: 'view_supplier_invoice', query: { ids: JSON.stringify([id]) } };
+        }
+        if (!isSupplier && this.canViewClientInvoice) {
+          return { name: 'view_client_invoice', query: { ids: JSON.stringify([id]) } };
+        }
+      }
+      return { name: isSupplier ? 'list_supplier_invoice' : 'list_client_invoice' };
+    },
+    navigateToInvoice(kind, invoiceId) {
+      const route = this.buildInvoiceRoute(kind, invoiceId);
+      this.$router.push(route);
+    },
+    openSnackbarInvoiceRoute() {
+      const route = this.summarySnackbar.invoiceRoute;
+      this.summarySnackbar.show = false;
+      if (route) {
+        this.$router.push(route);
+      }
+    },
+    formatInvoiceBadge(inv, id) {
+      const raw = inv?.tracking_numbers;
+      if (Array.isArray(raw) && raw.length) return raw.join(', ');
+      if (typeof raw === 'string' && raw.trim()) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length) return parsed.join(', ');
+        } catch (e) { /* use raw */ }
+        return raw.trim();
+      }
+      return id ? `#${id}` : this.$t('invoiced');
     },
 
     // Category CRUD
@@ -2855,6 +3140,16 @@ export default {
             .join(' • ') || '—';
         case 'total_cost':
           return `${this.main.formatDisplayNumber(item.total_cost)} ${this.main.currency}`;
+        case 'invoice_status': {
+          const parts = [];
+          if (item.supplier_invoice_id || item.supplier_invoice) {
+            parts.push(`${this.$t('supplier_invoice')}: ${this.formatInvoiceBadge(item.supplier_invoice, item.supplier_invoice_id)}`);
+          }
+          if (item.client_invoice_id || item.client_invoice) {
+            parts.push(`${this.$t('client_invoice')}: ${this.formatInvoiceBadge(item.client_invoice, item.client_invoice_id)}`);
+          }
+          return parts.length ? parts.join(' | ') : this.$t('not_invoiced');
+        }
         default:
           return item[key] ?? '—';
       }
@@ -2865,6 +3160,7 @@ export default {
       if (key === 'type') return this.$t(`spare_part_movement_${item.type || 'stock_out'}`);
       if (key === 'quantity_delta') return Number(item.quantity_delta || 0);
       if (key === 'total_cost') return Number(item.total_cost || 0);
+      if (key === 'invoice_status') return this.getMovementColumnValue(item, 'invoice_status');
       return undefined;
     },
     getMovementExportValue(item, key) {
@@ -2896,6 +3192,13 @@ export default {
         item.reason,
         item.notes,
         item.creator?.name,
+        item.supplier_invoice_id || item.supplier_invoice
+          ? `${this.$t('supplier_invoice')} ${this.formatInvoiceBadge(item.supplier_invoice, item.supplier_invoice_id)}`
+          : '',
+        item.client_invoice_id || item.client_invoice
+          ? `${this.$t('client_invoice')} ${this.formatInvoiceBadge(item.client_invoice, item.client_invoice_id)}`
+          : '',
+        !item.supplier_invoice_id && !item.client_invoice_id ? this.$t('not_invoiced') : '',
       ]
         .filter(Boolean)
         .join(' ');

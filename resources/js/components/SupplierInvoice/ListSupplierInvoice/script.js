@@ -212,11 +212,17 @@ export default {
       if (this.searchQuery && this.searchQuery.trim()) {
         const q = this.searchQuery.trim().toLowerCase();
         items = items.filter(it => {
+          const spareMatch = (it.spare_part_items || []).some(sp =>
+            (sp.part_reference || '').toLowerCase().includes(q)
+            || (sp.reference || '').toLowerCase().includes(q)
+            || (sp.designation || '').toLowerCase().includes(q)
+          );
           return (it._tracking_numbers || '').toLowerCase().includes(q)
             || (it._suppliers || '').toLowerCase().includes(q)
             || (it.invoice_number || '').toLowerCase().includes(q)
             || String(it.total_weight || '').includes(q)
-            || String(it.total_price || '').includes(q);
+            || String(it.total_price || '').includes(q)
+            || spareMatch;
         });
       }
       Object.entries(this.colFilters).forEach(([k, vals]) => {
@@ -229,6 +235,7 @@ export default {
     totalPrice() { return this.colFilteredItems.reduce((s, c) => s + Number(c.total_price || 0), 0); },
     totalChargesCount() { return this.colFilteredItems.reduce((s, inv) => s + (inv.charges || []).length, 0); },
     totalProductionsCount() { return this.colFilteredItems.reduce((s, inv) => s + (inv.productions || []).length, 0); },
+    totalSparePartItemsCount() { return this.colFilteredItems.reduce((s, inv) => s + (inv.spare_part_items || []).length, 0); },
     supplierStats() {
       const map = {};
       this.colFilteredItems.forEach(inv => {
@@ -775,10 +782,10 @@ export default {
         navigator.clipboard.writeText(String(text)).then(() => {
           this.main.add_snackbar({ show: true, message: this.$t('copy_success'), color: 'success' });
         }).catch(() => {
-          this.main.add_snackbar({ show: true, message: String(text), color: 'info' });
+          this.main.add_snackbar({ show: true, message: String(text), color: '#E65100' });
         });
       } else {
-        this.main.add_snackbar({ show: true, message: String(text), color: 'info' });
+        this.main.add_snackbar({ show: true, message: String(text), color: '#E65100' });
       }
     },
     getSupplierInvoiceMenuSections(item) {

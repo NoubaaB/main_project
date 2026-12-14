@@ -225,6 +225,18 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                     }));
                 });
 
+                const detailSparePartItems = (supplier_invoice.spare_part_items || []).map(sp => ({
+                    date: sp.date || supplier_invoice.date,
+                    article_type: sp.part_reference ? `[${sp.part_reference}] ${sp.designation}` : (sp.designation || '-'),
+                    license_plate: '-',
+                    reception_tracking_number: sp.reference || sp.part_reference || '-',
+                    total_weight: sp.quantity,
+                    unit: sp.unit || 'pcs',
+                    is_spare_part: true,
+                    unit_price: sp.unit_price,
+                    total_price: sp.total_price,
+                }));
+
                 // =======================================================
                 //  CHARGE ITEMS (one row per charge / production parent)
                 // =======================================================
@@ -260,6 +272,18 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                         total_price: production.total_price,
                     };
                 });
+
+                const chargeSparePartItems = (supplier_invoice.spare_part_items || []).map(sp => ({
+                    date: sp.date || supplier_invoice.date,
+                    source: i18n.global.t('spare_parts_management'),
+                    reception_tracking_number: sp.reference || sp.part_reference || '-',
+                    category_name: sp.designation || '-',
+                    total_weight: sp.quantity,
+                    unit: sp.unit || 'pcs',
+                    is_spare_part: true,
+                    unit_price: sp.unit_price,
+                    total_price: sp.total_price,
+                }));
 
                 // =======================================================
                 //  Supplier names, addresses & banking / settlement metadata
@@ -324,8 +348,9 @@ export const useSupplierInvoice = defineStore("supplierInvoice", {
                         : null,
                     payment_orders_count: Number(supplier_invoice.payment_orders_count ?? 0),
                     // Both item arrays stored; SupplierInvoice.vue picks the right one
-                    detail_items: [...detailChargeItems, ...detailProductionItems],
-                    charge_items: [...chargeParentItems, ...productionParentItems],
+                    detail_items: [...detailChargeItems, ...detailProductionItems, ...detailSparePartItems],
+                    charge_items: [...chargeParentItems, ...productionParentItems, ...chargeSparePartItems],
+                    spare_part_items: supplier_invoice.spare_part_items || [],
                     total_price: supplier_invoice.total_price,
                     total_weight: supplier_invoice.total_weight,
                     type_invoice: supplier_invoice.type_invoice || 'local',

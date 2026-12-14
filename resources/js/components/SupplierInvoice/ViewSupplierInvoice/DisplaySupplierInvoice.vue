@@ -1,7 +1,7 @@
 <template>
     <div 
     class="invoice-wrap pa-0 _invoice_page"
-    :class="{'border-dashed border-md border-info':is_show}"
+    :class="{'border-dashed border-md border-orange-darken-4':is_show}"
     :style="invoiceWrapCustomStyle"
     >
         <div class="header-wrap">
@@ -174,7 +174,7 @@
                                 >
                                     <div class="col-header-inner" :class="{ 'justify-end': isNumericKey(h.key), 'justify-center': h.align === 'center' || h.key === 'date' }">
                                         <span class="header-sort-trigger" @click="toggleSort(h.key)">
-                                            <strong class="header-text">{{ h.title }}</strong>
+                                            <strong class="header-text">{{ getHeaderDisplayTitle(h) }}</strong>
 
                                         </span>
                                     </div>
@@ -251,8 +251,8 @@
                 </div>
                 <div class="totals-pill-wrap">
                     <div class="totals-pill-weight" :style="{ backgroundColor: invoiceSecondaryColor }">
-                        <span class="pill-label">{{ $t('total_weight') }}:</span>
-                        <strong class="pill-value">{{ total.weight }} Kg</strong>
+                        <span class="pill-label">{{ isSparePartsOnly ? $t('quantity') : $t('total_weight') }}:</span>
+                        <strong class="pill-value">{{ total.weight }}{{ sparePartsSummaryUnit ? ' ' + sparePartsSummaryUnit : '' }}</strong>
                     </div>
                     <template v-if="effectiveTvaRate > 0">
                         <div class="totals-pill-ht" :style="{ borderColor: invoicePrimaryColor, color: invoicePrimaryColor }">
@@ -588,6 +588,24 @@
                 visible.forEach(h => { if (!this.columnOrder.includes(h.key)) mapped.push(h); });
                 return mapped;
             },
+            invoiceRowScope() {
+                const invObj = (this.supplierInvoice.items || []).find(i => i.id === this.supplier_invoice_detail?.id);
+                if (invObj) {
+                    return (this.supplierInvoice.display_mode === 'charge' ? invObj.charge_items : invObj.detail_items) || this.items || [];
+                }
+                return this.items || [];
+            },
+            hasSparePartRows() {
+                return this.invoiceRowScope.some(r => r?.is_spare_part);
+            },
+            isSparePartsOnly() {
+                return this.invoiceRowScope.length > 0 && this.invoiceRowScope.every(r => r?.is_spare_part);
+            },
+            sparePartsSummaryUnit() {
+                if (!this.isSparePartsOnly) return 'Kg';
+                const units = [...new Set(this.invoiceRowScope.map(r => r.unit || 'pcs'))];
+                return units.length === 1 ? units[0] : '';
+            },
 
             // sortedItems: sort by sortKey / sortDesc (uses this.items)
             sortedItems() {
@@ -652,7 +670,17 @@
                 return numericCandidates.includes(key) || /price|qty|amount|weight|montant|pu/i.test(key);
             },
 
+            getHeaderDisplayTitle(h) {
+                if (h?.key !== 'total_weight') return h?.title || '';
+                if (this.isSparePartsOnly) return this.$t('quantity');
+                if (this.hasSparePartRows) return `${this.$t('weight_kg')} / ${this.$t('quantity')}`;
+                return h.title;
+            },
+
             formatCell(row, key) {
+                if (row?.is_spare_part && key === 'total_weight') {
+                    return `${this.main.formatDisplayNumber(row.total_weight)} ${row.unit || 'pcs'}`;
+                }
                 const v = this.getCellValue(row, key);
                 // Format date columns using main date format
                 if (key === 'date' && v) return this.main.formateDate(v);

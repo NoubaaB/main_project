@@ -6,6 +6,7 @@
     <div
       v-if="!store.isOpen"
       class="ai-fab-anchor"
+      :class="{ 'ai-fab-anchor--dragging': isDraggingFab }"
       :style="fabStyle"
       @pointerdown="onFabPointerDown"
     >
@@ -1079,6 +1080,7 @@ const drawerWidth = computed(() => {
 });
 
 function clampRect(rect) {
+  const safeRect = rect && typeof rect === 'object' ? rect : {};
   const vw = viewportWidth.value;
   const vh = viewportHeight.value;
   const minW = Math.min(420, vw - 16);
@@ -1086,27 +1088,44 @@ function clampRect(rect) {
   const maxW = Math.max(minW, vw - 16);
   const maxH = Math.max(minH, vh - 16);
 
-  const w = Math.max(minW, Math.min(maxW, Number(rect.width || 980)));
-  const h = Math.max(minH, Math.min(maxH, Number(rect.height || 680)));
+  const rawW = Number(safeRect.width);
+  const rawH = Number(safeRect.height);
+  const w = Math.max(minW, Math.min(maxW, Number.isFinite(rawW) && rawW > 0 ? rawW : 980));
+  const h = Math.max(minH, Math.min(maxH, Number.isFinite(rawH) && rawH > 0 ? rawH : 680));
 
-  let x = rect.x === null || rect.x === undefined ? Math.max(8, vw - w - 24) : Number(rect.x);
-  let y = rect.y === null || rect.y === undefined ? Math.max(8, vh - h - 24) : Number(rect.y);
+  const rawX = safeRect.x === null || safeRect.x === undefined || safeRect.x === '' ? NaN : Number(safeRect.x);
+  const rawY = safeRect.y === null || safeRect.y === undefined || safeRect.y === '' ? NaN : Number(safeRect.y);
+
+  let x = Number.isFinite(rawX) ? rawX : Math.max(8, vw - w - 24);
+  let y = Number.isFinite(rawY) ? rawY : Math.max(8, vh - h - 24);
 
   x = Math.max(8, Math.min(vw - w - 8, x));
   y = Math.max(8, Math.min(vh - h - 8, y));
 
-  return { x, y, width: w, height: h };
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(w), height: Math.round(h) };
 }
 
 const currentRect = computed(() => clampRect(store.windowRect));
 const isNarrowShell = computed(() => !store.isExpanded && currentRect.value.width < 760);
 const isCompactShell = computed(() => !store.isExpanded && currentRect.value.width < 640);
 
-/* ── GPU Dragging & 8-Direction Resizing ─────────────── */
+/* ── Draggable Positioning & 8-Direction Resizing ──────── */
 const isDragging = ref(false);
 const isResizing = ref(false);
+const isDraggingFab = ref(false);
 let dragStart = null;
 let resizeState = null;
+
+function releasePointerCaptureSafe(captureEl, pointerId) {
+  if (!captureEl || pointerId === undefined || pointerId === null) return;
+  try {
+    if (captureEl.hasPointerCapture?.(pointerId)) {
+      captureEl.releasePointerCapture(pointerId);
+    }
+  } catch {
+    // ignore pointer capture cleanup failures
+  }
+}
 
 const windowStyle = computed(() => {
   if (store.isExpanded) {
@@ -1118,7 +1137,6 @@ const windowStyle = computed(() => {
       bottom: '0px',
       width: 'auto',
       height: 'auto',
-      transform: 'translate3d(0px, 0px, 0px)',
     };
   }
   if (isMobile.value) {
@@ -1129,24 +1147,22 @@ const windowStyle = computed(() => {
       bottom: '8px',
       width: 'auto',
       height: 'auto',
-      transform: 'translate3d(0px, 0px, 0px)',
     };
   }
   const r = currentRect.value;
-  const scale = isDragging.value ? ' scale(1.008)' : '';
   return {
-    left: '0px',
-    top: '0px',
+    left: `${r.x}px`,
+    top: `${r.y}px`,
     right: 'auto',
     bottom: 'auto',
     width: `${r.width}px`,
     height: `${r.height}px`,
-    transform: `translate3d(${r.x}px, ${r.y}px, 0px)${scale}`,
   };
 });
 
 function startWindowDrag(e) {
-  if (store.isExpanded || isMobile.value || e.button !== 0) return;
+  if (store.isExpanded || isMobile.value) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.target.closest('button, input, textarea, .v-select, .v-field, .v-chip, .v-menu, [role="button"], [role="listbox"]')) {
     return;
   }
@@ -1154,6 +1170,8 @@ function startWindowDrag(e) {
   const r = currentRect.value;
   isDragging.value = true;
   dragStart = {
+    pointerId: e.pointerId,
+    captureEl: e.currentTarget,
     pointerX: e.clientX,
     pointerY: e.clientY,
     startX: r.x,
@@ -1161,45 +1179,65 @@ function startWindowDrag(e) {
     width: r.width,
     height: r.height,
   };
+  try {
+    e.currentTarget?.setPointerCapture?.(e.pointerId);
+  } catch {
+    // fallback safely to window listeners
+  }
   window.addEventListener('pointermove', onWindowDragMove);
   window.addEventListener('pointerup', stopWindowDrag);
+  window.addEventListener('pointercancel', stopWindowDrag);
+  window.addEventListener('blur', stopWindowDrag);
 }
 
 function onWindowDragMove(e) {
   if (!isDragging.value || !dragStart) return;
   const dx = e.clientX - dragStart.pointerX;
   const dy = e.clientY - dragStart.pointerY;
-  const clamped = clampRect({
+  store.windowRect = clampRect({
     x: dragStart.startX + dx,
     y: dragStart.startY + dy,
     width: dragStart.width,
     height: dragStart.height,
   });
-  store.windowRect = clamped;
 }
 
 function stopWindowDrag() {
   if (!isDragging.value) return;
+  const active = dragStart;
   isDragging.value = false;
   dragStart = null;
+  releasePointerCaptureSafe(active?.captureEl, active?.pointerId);
   store.saveWindowRect(currentRect.value);
   window.removeEventListener('pointermove', onWindowDragMove);
   window.removeEventListener('pointerup', stopWindowDrag);
+  window.removeEventListener('pointercancel', stopWindowDrag);
+  window.removeEventListener('blur', stopWindowDrag);
 }
 
 function startResize(dir, e) {
-  if (store.isExpanded || isMobile.value || e.button !== 0) return;
+  if (store.isExpanded || isMobile.value) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   e.preventDefault();
   const r = currentRect.value;
   isResizing.value = true;
   resizeState = {
     dir,
+    pointerId: e.pointerId,
+    captureEl: e.currentTarget,
     pointerX: e.clientX,
     pointerY: e.clientY,
     startRect: { ...r },
   };
+  try {
+    e.currentTarget?.setPointerCapture?.(e.pointerId);
+  } catch {
+    // fallback safely to window listeners
+  }
   window.addEventListener('pointermove', onResizeMove);
   window.addEventListener('pointerup', stopResize);
+  window.addEventListener('pointercancel', stopResize);
+  window.addEventListener('blur', stopResize);
 }
 
 function onResizeMove(e) {
@@ -1209,8 +1247,8 @@ function onResizeMove(e) {
   const dy = e.clientY - pointerY;
   const vw = viewportWidth.value;
   const vh = viewportHeight.value;
-  const minW = 420;
-  const minH = 420;
+  const minW = Math.min(420, vw - 16);
+  const minH = Math.min(420, vh - 16);
 
   let { x, y, width, height } = startRect;
 
@@ -1233,16 +1271,26 @@ function onResizeMove(e) {
     height = bottomEdge - nextY;
   }
 
-  store.windowRect = { x, y, width, height };
+  store.windowRect = {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
 }
 
 function stopResize() {
   if (!isResizing.value) return;
+  const active = resizeState;
   isResizing.value = false;
   resizeState = null;
+  releasePointerCaptureSafe(active?.captureEl, active?.pointerId);
   store.saveWindowRect(currentRect.value);
   window.removeEventListener('pointermove', onResizeMove);
   window.removeEventListener('pointerup', stopResize);
+  window.removeEventListener('pointercancel', stopResize);
+  window.removeEventListener('blur', stopResize);
+  dispatchChartReflow(180);
 }
 
 function dispatchChartReflow(delay = 240) {
@@ -1280,15 +1328,19 @@ let fabDraggedDistance = 0;
 
 const fabStyle = computed(() => {
   const pos = store.fabPosition || { right: 26, bottom: 26 };
-  if (pos.x !== undefined && pos.y !== undefined) {
-    const x = Math.max(12, Math.min(viewportWidth.value - 72, Number(pos.x)));
-    const y = Math.max(12, Math.min(viewportHeight.value - 72, Number(pos.y)));
+  const rawX = pos.x === undefined || pos.x === null ? NaN : Number(pos.x);
+  const rawY = pos.y === undefined || pos.y === null ? NaN : Number(pos.y);
+  if (Number.isFinite(rawX) && Number.isFinite(rawY)) {
+    const x = Math.round(Math.max(12, Math.min(viewportWidth.value - 72, rawX)));
+    const y = Math.round(Math.max(12, Math.min(viewportHeight.value - 72, rawY)));
     return {
       position: 'fixed',
-      left: '0px',
-      top: '0px',
+      left: `${x}px`,
+      top: `${y}px`,
+      right: 'auto',
+      bottom: 'auto',
       zIndex: 1800,
-      transform: `translate3d(${x}px, ${y}px, 0px)`,
+      touchAction: 'none',
     };
   }
   return {
@@ -1296,13 +1348,15 @@ const fabStyle = computed(() => {
     right: `${pos.right ?? 26}px`,
     bottom: `${pos.bottom ?? 26}px`,
     zIndex: 1800,
+    touchAction: 'none',
   };
 });
 
 function onFabPointerDown(e) {
-  if (e.button !== 0) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   const rect = e.currentTarget.getBoundingClientRect();
   fabDraggedDistance = 0;
+  isDraggingFab.value = false;
   fabDragState = {
     startClientX: e.clientX,
     startClientY: e.clientY,
@@ -1311,6 +1365,8 @@ function onFabPointerDown(e) {
   };
   window.addEventListener('pointermove', onFabPointerMove);
   window.addEventListener('pointerup', onFabPointerUp);
+  window.addEventListener('pointercancel', onFabPointerUp);
+  window.addEventListener('blur', onFabPointerUp);
 }
 
 function onFabPointerMove(e) {
@@ -1319,9 +1375,10 @@ function onFabPointerMove(e) {
   const dy = e.clientY - fabDragState.startClientY;
   fabDraggedDistance = Math.hypot(dx, dy);
   if (fabDraggedDistance > 5) {
+    isDraggingFab.value = true;
     store.fabPosition = {
-      x: Math.max(12, Math.min(viewportWidth.value - 72, fabDragState.startLeft + dx)),
-      y: Math.max(12, Math.min(viewportHeight.value - 72, fabDragState.startTop + dy)),
+      x: Math.round(Math.max(12, Math.min(viewportWidth.value - 72, fabDragState.startLeft + dx))),
+      y: Math.round(Math.max(12, Math.min(viewportHeight.value - 72, fabDragState.startTop + dy))),
     };
   }
 }
@@ -1329,9 +1386,12 @@ function onFabPointerMove(e) {
 function onFabPointerUp() {
   window.removeEventListener('pointermove', onFabPointerMove);
   window.removeEventListener('pointerup', onFabPointerUp);
+  window.removeEventListener('pointercancel', onFabPointerUp);
+  window.removeEventListener('blur', onFabPointerUp);
   if (fabDragState && fabDraggedDistance > 5) {
     store.saveFabPosition(store.fabPosition);
   }
+  isDraggingFab.value = false;
   fabDragState = null;
 }
 
@@ -1639,10 +1699,16 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown);
   window.removeEventListener('pointermove', onWindowDragMove);
   window.removeEventListener('pointerup', stopWindowDrag);
+  window.removeEventListener('pointercancel', stopWindowDrag);
+  window.removeEventListener('blur', stopWindowDrag);
   window.removeEventListener('pointermove', onResizeMove);
   window.removeEventListener('pointerup', stopResize);
+  window.removeEventListener('pointercancel', stopResize);
+  window.removeEventListener('blur', stopResize);
   window.removeEventListener('pointermove', onFabPointerMove);
   window.removeEventListener('pointerup', onFabPointerUp);
+  window.removeEventListener('pointercancel', onFabPointerUp);
+  window.removeEventListener('blur', onFabPointerUp);
   mitt.off('model-changed', onModelChanged);
 });
 </script>

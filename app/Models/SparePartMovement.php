@@ -34,6 +34,8 @@ class SparePartMovement extends Model
         'total_cost',
         'date',
         'supplier_id',
+        'supplier_invoice_id',
+        'client_invoice_id',
         'section_id',
         'workforce_id',
         'recipient_name',
@@ -54,6 +56,8 @@ class SparePartMovement extends Model
         'total_cost' => 'float',
         'date' => 'date:Y-m-d',
         'supplier_id' => 'integer',
+        'supplier_invoice_id' => 'integer',
+        'client_invoice_id' => 'integer',
         'section_id' => 'integer',
         'workforce_id' => 'integer',
         'created_by' => 'integer',
@@ -135,6 +139,16 @@ class SparePartMovement extends Model
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class, 'supplier_id');
+    }
+
+    public function supplierInvoice(): BelongsTo
+    {
+        return $this->belongsTo(SupplierInvoice::class, 'supplier_invoice_id');
+    }
+
+    public function clientInvoice(): BelongsTo
+    {
+        return $this->belongsTo(ClientInvoice::class, 'client_invoice_id');
     }
 
     public function section(): BelongsTo

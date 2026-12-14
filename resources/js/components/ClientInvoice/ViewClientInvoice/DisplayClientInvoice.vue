@@ -175,7 +175,7 @@
                                     >
                                         <div class="col-header-inner" :class="{ 'justify-end': isNumericKey(h.key), 'justify-center': h.align === 'center' || h.key === 'date' }">
                                             <span class="header-sort-trigger" @click="toggleSort(h.key)">
-                                                <strong class="header-text">{{ h.title }}</strong>
+                                                <strong class="header-text">{{ getHeaderDisplayTitle(h) }}</strong>
                                             </span>
                                         </div>
                                     </th>
@@ -251,8 +251,8 @@
                     </div>
                     <div class="totals-pill-wrap">
                         <div class="totals-pill-weight" :style="{ backgroundColor: invoiceSecondaryColor }">
-                            <span class="pill-label">{{ $t('total_weight') }}:</span>
-                            <strong class="pill-value">{{ total.weight }} Kg</strong>
+                            <span class="pill-label">{{ isSparePartsOnly ? $t('quantity') : $t('total_weight') }}:</span>
+                            <strong class="pill-value">{{ total.weight }}{{ sparePartsSummaryUnit ? ' ' + sparePartsSummaryUnit : '' }}</strong>
                         </div>
                         <template v-if="effectiveTvaRate > 0">
                             <div class="totals-pill-ht" :style="{ borderColor: invoicePrimaryColor, color: invoicePrimaryColor }">
@@ -472,7 +472,7 @@
                                 </v-row>
                                 <v-row>
                                     <v-col class="px-0 py-1">
-                                        <v-divider color="info" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
+                                        <v-divider :color="invoiceSecondaryColor" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
                                     </v-col>
                                 </v-row>
                                 <v-row class="text-center">
@@ -508,7 +508,7 @@
                                     </v-row>
                                     <v-row>
                                         <v-col class="px-0 py-1">
-                                            <v-divider color="info" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
+                                            <v-divider :color="invoiceSecondaryColor" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
                                         </v-col>
                                     </v-row>
                                     <v-row class="text-center">
@@ -531,7 +531,7 @@
                                     </v-row>
                                     <v-row>
                                         <v-col class="px-0 py-1">
-                                            <v-divider color="info" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
+                                            <v-divider :color="invoiceSecondaryColor" opacity="0.5" class="mx-2" variant="dotted" thickness="2" :style="{ borderColor: invoiceSecondaryColor + '80 !important' }"></v-divider>
                                         </v-col>
                                     </v-row>
                                     <v-row class="text-center">
@@ -957,6 +957,24 @@
                 visible.forEach(h => { if (!this.columnOrder.includes(h.key)) mapped.push(h); });
                 return mapped;
             },
+            invoiceRowScope() {
+                const invObj = (this.clientInvoice.items || []).find(i => i.id === this.client_invoice_detail?.id);
+                if (invObj) {
+                    return (this.clientInvoice.display_mode === 'shipping' ? invObj.shipping_items : invObj.detail_items) || this.items || [];
+                }
+                return this.items || [];
+            },
+            hasSparePartRows() {
+                return this.invoiceRowScope.some(r => r?.is_spare_part);
+            },
+            isSparePartsOnly() {
+                return this.invoiceRowScope.length > 0 && this.invoiceRowScope.every(r => r?.is_spare_part);
+            },
+            sparePartsSummaryUnit() {
+                if (!this.isSparePartsOnly) return 'Kg';
+                const units = [...new Set(this.invoiceRowScope.map(r => r.unit || 'pcs'))];
+                return units.length === 1 ? units[0] : '';
+            },
             getHeaderExportKeys:function(){
                 const details = this.client_invoice_detail?.invoice?.export_details || this.client_invoice_detail?.export_details;
                 if(!details || details.length === 0){
@@ -1031,7 +1049,17 @@
                 return numericCandidates.includes(key) || /price|qty|amount|weight|montant|pu/i.test(key);
             },
 
+            getHeaderDisplayTitle(h) {
+                if (h?.key !== 'total_weight') return h?.title || '';
+                if (this.isSparePartsOnly) return this.$t('quantity');
+                if (this.hasSparePartRows) return `${this.$t('weight_kg')} / ${this.$t('quantity')}`;
+                return h.title;
+            },
+
             formatCell(row, key) {
+                if (row?.is_spare_part && key === 'total_weight') {
+                    return `${this.main.formatDisplayNumber(row.total_weight)} ${row.unit || 'pcs'}`;
+                }
                 const v = this.getCellValue(row, key);
                 // Format date columns using main date format
                 if (key === 'date' && v) return this.main.formateDate(v);

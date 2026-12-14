@@ -352,6 +352,22 @@ export async function gqlGetSupplierInvoices({ date_start = null, date_end = nul
             total_price
           }
         }
+        spare_part_items {
+          id
+          supplier_invoice_id
+          client_invoice_id
+          spare_part_id
+          spare_part_movement_id
+          date
+          reference
+          part_reference
+          designation
+          unit
+          quantity
+          unit_price
+          total_price
+          notes
+        }
         created_at
         updated_at
       }
@@ -576,6 +592,22 @@ export async function gqlGetClientInvoices({ date_start = null, date_end = null 
             unit_price
             total_price
           }
+        }
+        spare_part_items {
+          id
+          supplier_invoice_id
+          client_invoice_id
+          spare_part_id
+          spare_part_movement_id
+          date
+          reference
+          part_reference
+          designation
+          unit
+          quantity
+          unit_price
+          total_price
+          notes
         }
         created_at
         updated_at

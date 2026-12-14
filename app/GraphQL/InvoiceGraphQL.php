@@ -18,6 +18,37 @@ extend type Query {
     clientInvoice(id: ID!): ClientInvoice
 }
 
+type SparePartSummary {
+    id: ID!
+    reference: String
+    oem_reference: String
+    name: String
+    unit: String
+    brand: String
+    unit_price: Float
+    current_stock: Float
+}
+
+type SparePartInvoiceItem {
+    id: ID!
+    supplier_invoice_id: Int
+    client_invoice_id: Int
+    spare_part_id: Int
+    spare_part_movement_id: Int
+    date: String
+    reference: String
+    part_reference: String
+    designation: String
+    unit: String
+    quantity: Float
+    unit_price: Float
+    total_price: Float
+    notes: String
+    spare_part: SparePartSummary
+    created_at: String
+    updated_at: String
+}
+
 type SupplierInvoice {
     id: ID!
     date: String
@@ -45,6 +76,7 @@ type SupplierInvoice {
     print_counter: Int
     charges: [Charge]
     productions: [Production]
+    spare_part_items: [SparePartInvoiceItem]
     created_at: String
     updated_at: String
 }
@@ -78,6 +110,7 @@ type ClientInvoice {
     currency: String
     shippings: [Shipping]
     productions: [Production]
+    spare_part_items: [SparePartInvoiceItem]
     created_at: String
     updated_at: String
 }
@@ -99,6 +132,7 @@ GQL;
                     'productions.productionCategory',
                     'productions.supplier',
                     'productions.detailProductions.stockable',
+                    'sparePartItems.sparePart',
                     'supplier',
                 ])->orderBy('date', 'desc');
 
@@ -123,6 +157,7 @@ GQL;
                     'productions.productionCategory',
                     'productions.supplier',
                     'productions.detailProductions.stockable',
+                    'sparePartItems.sparePart',
                     'supplier',
                 ])->find($args['id'] ?? null);
 
@@ -144,6 +179,7 @@ GQL;
                     'productions.client',
                     'productions.productionCategory',
                     'productions.detailProductions.stockable',
+                    'sparePartItems.sparePart',
                 ])->orderBy('date', 'desc');
 
                 if (!empty($args['date_start']) && !empty($args['date_end'])) {
@@ -165,6 +201,7 @@ GQL;
                     'productions.client',
                     'productions.productionCategory',
                     'productions.detailProductions.stockable',
+                    'sparePartItems.sparePart',
                 ])->find($args['id'] ?? null);
 
                 if (!$inv) {

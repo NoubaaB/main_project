@@ -199,6 +199,7 @@
               <div class="d-flex align-center ga-2"><v-icon size="14" color="#00838F">mdi-file-document-multiple</v-icon><span class="text-caption text-medium-emphasis">{{ $t('client_invoices') }}:</span><v-chip size="x-small" color="#00838F" variant="tonal"><b class="fnm-currency-num">{{ colFilteredItems.length }}</b></v-chip></div>
               <div class="d-flex align-center ga-2"><v-icon size="14" color="#4643a0">mdi-package-variant-closed</v-icon><span class="text-caption text-medium-emphasis">{{ $t('shippings') }}:</span><v-chip size="x-small" color="#4643a0" variant="tonal"><b class="fnm-currency-num">{{ totalShippingsCount }}</b></v-chip></div>
               <div class="d-flex align-center ga-2"><v-icon size="14" color="#00897B">mdi-factory</v-icon><span class="text-caption text-medium-emphasis">{{ $t('productions') }}:</span><v-chip size="x-small" color="#00897B" variant="tonal"><b class="fnm-currency-num">{{ totalProductionsCount }}</b></v-chip></div>
+              <div class="d-flex align-center ga-2"><v-icon size="14" color="#2563EB">mdi-cog-outline</v-icon><span class="text-caption text-medium-emphasis">{{ $t('spare_parts') }}:</span><v-chip size="x-small" color="#2563EB" variant="tonal"><b class="fnm-currency-num">{{ totalSparePartItemsCount }}</b></v-chip></div>
             </div>
             <v-divider class="my-2"></v-divider>
             <div class="d-flex flex-column ga-1">
@@ -716,7 +717,23 @@
                         {{ settlementStatusLabel(item) }}
                       </v-chip>
                     </template>
-                    <template v-else-if="h.key==='_tracking_numbers'"><div class="d-flex flex-wrap ga-1 justify-center"><v-chip v-for="tn in (item.tracking_numbers||[])" :key="tn" size="x-small" color="#00838F" variant="tonal" class="fnm-currency-num">{{ tn }}</v-chip><span v-if="!(item.tracking_numbers||[]).length" class="text-grey">-</span></div></template>
+                    <template v-else-if="h.key==='_tracking_numbers'">
+                      <div class="d-flex flex-wrap ga-1 justify-center align-center">
+                        <v-chip v-for="tn in (item.tracking_numbers||[])" :key="tn" size="x-small" color="#00838F" variant="tonal" class="fnm-currency-num">{{ tn }}</v-chip>
+                        <v-chip
+                          v-if="(item.spare_part_items||[]).length > 0"
+                          size="x-small"
+                          color="#2563EB"
+                          variant="tonal"
+                          class="font-weight-bold"
+                          :title="$t('spare_parts_management')"
+                        >
+                          <v-icon start size="11">mdi-cog-outline</v-icon>
+                          {{ $t('spare_parts') }} ({{ item.spare_part_items.length }})
+                        </v-chip>
+                        <span v-if="!(item.tracking_numbers||[]).length && !(item.spare_part_items||[]).length" class="text-grey">-</span>
+                      </div>
+                    </template>
                     <template v-else-if="h.key==='_type_invoice'"><v-chip size="x-small" :color="item._type_invoice==='export'?'purple':'#00838F'" variant="tonal" class="font-weight-medium text-capitalize">{{ item._type_invoice }}</v-chip></template>
                     <template v-else-if="h.key==='_clients'">{{ item._clients }}</template>
                     <template v-else-if="h.key==='total_weight'"><span class="fnm-currency-num">{{ main.formatDisplayNumber(item.total_weight) }} Kg</span></template>
@@ -768,6 +785,32 @@
                         <td class="fnm-currency-num">{{ main.formatDisplayNumber(pr.total_price) }} {{ main.currency }}</td>
                       </tr></tbody>
                       <tfoot><tr class="lc-detail-foot"><td colspan="4" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold fnm-currency-num">{{ main.formatDisplayNumber(item.productions.reduce((s,p)=>s+Number(p.total_weight||0),0)) }}</td><td class="font-weight-bold fnm-currency-num">{{ main.formatDisplayNumber(item.productions.reduce((s,p)=>s+Number(p.total_price||0),0)) }} {{ main.currency }}</td></tr></tfoot>
+                      </table>
+                    </div>
+                    <!-- Spare Parts sub-table -->
+                    <div v-if="(item.spare_part_items||[]).length" class="lc-detail-group mb-2">
+                      <div class="lc-detail-group-header"><v-icon size="16" color="#2563EB" class="mr-1">mdi-cog-outline</v-icon><b>{{ $t('spare_parts') }} ({{ item.spare_part_items.length }})</b></div>
+                      <table class="lc-detail-table"><thead><tr>
+                        <th>{{ $t('date') }}</th><th>{{ $t('spare_part_reference') }}</th><th>{{ $t('spare_part_name') }}</th><th>{{ $t('quantity') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th>
+                      </tr></thead>
+                      <tbody><tr v-for="sp in item.spare_part_items" :key="sp.id">
+                        <td>{{ sp.date ? main.formateDate(sp.date) : main.formateDate(item.date) }}</td>
+                        <td>
+                          <div class="d-flex flex-wrap ga-1 justify-center">
+                            <v-chip v-if="sp.part_reference" size="x-small" color="#2563EB" variant="tonal" class="fnm-currency-num">{{ sp.part_reference }}</v-chip>
+                            <v-chip v-if="sp.reference && sp.reference !== sp.part_reference" size="x-small" color="grey" variant="tonal" class="fnm-currency-num">{{ sp.reference }}</v-chip>
+                            <span v-if="!sp.part_reference && !sp.reference" class="text-grey">-</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span>{{ sp.designation || '-' }}</span>
+                          <div v-if="sp.notes" class="text-caption text-medium-emphasis">{{ sp.notes }}</div>
+                        </td>
+                        <td class="fnm-currency-num">{{ main.formatDisplayNumber(sp.quantity) }} {{ sp.unit || 'pcs' }}</td>
+                        <td class="fnm-currency-num">{{ main.formatDisplayNumber(sp.unit_price) }} {{ main.currency }}</td>
+                        <td class="fnm-currency-num font-weight-bold">{{ main.formatDisplayNumber(sp.total_price) }} {{ main.currency }}</td>
+                      </tr></tbody>
+                      <tfoot><tr class="lc-detail-foot"><td colspan="3" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold fnm-currency-num">Σ {{ main.formatDisplayNumber(item.spare_part_items.reduce((s,sp)=>s+Number(sp.quantity||0),0)) }}</td><td></td><td class="font-weight-bold fnm-currency-num">Σ {{ main.formatDisplayNumber(item.spare_part_items.reduce((s,sp)=>s+Number(sp.total_price||0),0)) }} {{ main.currency }}</td></tr></tfoot>
                       </table>
                     </div>
                   </div>

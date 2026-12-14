@@ -52,6 +52,16 @@ class SupplierInvoice extends Model
         return $this->hasMany(Production::class, 'supplier_invoice_id');
     }
 
+    public function sparePartItems()
+    {
+        return $this->hasMany(SparePartInvoiceItem::class, 'supplier_invoice_id');
+    }
+
+    public function sparePartMovements()
+    {
+        return $this->hasMany(SparePartMovement::class, 'supplier_invoice_id');
+    }
+
     public function supplier()
     {
         return $this->belongsTo(Supplier::class);

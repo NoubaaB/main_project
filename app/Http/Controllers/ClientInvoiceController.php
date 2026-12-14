@@ -8,32 +8,41 @@ use App\Models\Client;
 use App\Models\Notification;
 use App\Models\Shipping;
 use App\Models\Production;
+use App\Models\SparePart;
+use App\Models\SparePartInvoiceItem;
+use App\Models\SparePartMovement;
 use App\Models\ClientInvoice;
 use App\Models\ClientFiscalYearClosing;
 use App\Services\InvoiceSettlementService;
 use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class ClientInvoiceController extends Controller
 {
     use BroadcastsModelChanges;
+
+    private const INVOICE_RELATIONS = [
+        'client',
+        'shippings.client',
+        'shippings.trucks',
+        'shippings.shippingCategory',
+        'shippings.detailShippings.stockable',
+        'productions.client',
+        'productions.productionCategory',
+        'productions.detailProductions.stockable',
+        'sparePartItems.sparePart',
+        'sparePartMovements.sparePart',
+    ];
 
     public function index(Request $request)
     {
         $date_start = $request->query('date_start');
         $date_end = $request->query('date_end');
 
-        $query = ClientInvoice::with([
-                'client',
-                'shippings.client',
-                'shippings.trucks',
-                'shippings.shippingCategory',
-                'shippings.detailShippings.stockable',
-                'productions.client',
-                'productions.productionCategory',
-                'productions.detailProductions.stockable',
-            ])
+        $query = ClientInvoice::with(self::INVOICE_RELATIONS)
             ->orderBy('date', 'desc');
 
         if ($date_start && $date_end) {
@@ -57,6 +66,20 @@ class ClientInvoiceController extends Controller
             'shipping_ids.*' => 'exists:shippings,id',
             'production_ids' => 'nullable|array',
             'production_ids.*' => 'exists:productions,id',
+            'spare_part_movement_ids' => 'nullable|array',
+            'spare_part_movement_ids.*' => 'exists:spare_part_movements,id',
+            'spare_part_items' => 'nullable|array',
+            'spare_part_items.*.spare_part_id' => 'nullable|exists:spare_parts,id',
+            'spare_part_items.*.spare_part_movement_id' => 'nullable|exists:spare_part_movements,id',
+            'spare_part_items.*.quantity' => 'nullable|numeric|min:0.01',
+            'spare_part_items.*.unit_price' => 'nullable|numeric|min:0',
+            'spare_part_items.*.date' => 'nullable|date',
+            'spare_part_items.*.reference' => 'nullable|string|max:80',
+            'spare_part_items.*.part_reference' => 'nullable|string|max:80',
+            'spare_part_items.*.designation' => 'nullable|string|max:255',
+            'spare_part_items.*.unit' => 'nullable|string|max:24',
+            'spare_part_items.*.notes' => 'nullable|string|max:2000',
+            'record_stock_movement' => 'nullable|boolean',
             // Export-specific fields
             'incoterm' => 'nullable|string|max:10',
             'currency' => 'nullable|string|max:10',
@@ -82,6 +105,9 @@ class ClientInvoiceController extends Controller
 
         $shipping_ids = $data['shipping_ids'] ?? [];
         $production_ids = $data['production_ids'] ?? [];
+        $movementIdsFromList = array_values(array_unique(array_map('intval', $data['spare_part_movement_ids'] ?? [])));
+        $rawSpareItems = $data['spare_part_items'] ?? [];
+        $recordStockMovement = (bool) ($data['record_stock_movement'] ?? false);
 
         // Check fiscal year is not closed
         $invoiceYear = date('Y', strtotime($data['date']));
@@ -90,109 +116,396 @@ class ClientInvoiceController extends Controller
             return response()->json(['message' => "Fiscal year {$invoiceYear} is closed. Cannot create invoices."], 403);
         }
 
-        // Compute totals from shippings
-        $shipTotals = DB::table('shippings')
-            ->whereIn('id', $shipping_ids)
-            ->where('allow_invoice', true)
-            ->whereNull('invoice_id')
-            ->selectRaw('COALESCE(SUM(total_price),0) as total_price, COALESCE(SUM(total_weight),0) as total_weight')
-            ->first();
+        $movementOverrides = [];
+        $catalogOrCustomItems = [];
+        $itemMovementIds = [];
 
-        // Compute totals from productions
-        $prodTotals = DB::table('productions')
-            ->whereIn('id', $production_ids)
-            ->where('allow_invoice', true)
-            ->whereNull('client_invoice_id')
-            ->selectRaw('COALESCE(SUM(total_price),0) as total_price, COALESCE(SUM(total_weight),0) as total_weight')
-            ->first();
+        foreach ($rawSpareItems as $index => $item) {
+            if (!empty($item['spare_part_movement_id'])) {
+                $movId = (int) $item['spare_part_movement_id'];
+                $movementOverrides[$movId] = $item;
+                $itemMovementIds[] = $movId;
+                continue;
+            }
 
-        $total_price = ($shipTotals->total_price ?? 0) + ($prodTotals->total_price ?? 0);
-        $total_weight = ($shipTotals->total_weight ?? 0) + ($prodTotals->total_weight ?? 0);
-        $typeInvoice = $data['type_invoice'] ?? 'local';
-        $explicitRate = $data['tax_percentage'] ?? ($data['tva_rate'] ?? null);
+            if (empty($item['spare_part_id']) && trim((string) ($item['designation'] ?? '')) === '') {
+                throw ValidationException::withMessages([
+                    "spare_part_items.{$index}" => ['Each spare part item must reference a spare part, a movement, or a designation.'],
+                ]);
+            }
 
-        $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
-            (float) $total_price,
-            'client_invoice',
-            $typeInvoice,
-            $explicitRate !== null ? (float) $explicitRate : null
-        );
+            $catalogOrCustomItems[] = $item;
+        }
 
-        $client = Client::find($data['client_id']);
-        $delayDays = array_key_exists('payment_delay_days', $data) && $data['payment_delay_days'] !== null
-            ? (int) $data['payment_delay_days']
-            : ($client && $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null);
-        $dueDate = !empty($data['due_date'])
-            ? Carbon::parse($data['due_date'])->toDateString()
-            : ($delayDays !== null ? Carbon::parse($data['date'])->addDays($delayDays)->toDateString() : null);
+        $allMovementIds = array_values(array_unique(array_merge($movementIdsFromList, $itemMovementIds)));
 
-        $invoiceData = [
-            'date' => $data['date'],
-            'due_date' => $dueDate,
-            'payment_delay_days' => $delayDays,
-            'type_invoice' => $typeInvoice,
-            'total_price' => $total_price,
-            'total_weight' => $total_weight,
-            'tracking_numbers' => $data['tracking_numbers'],
-            'client_id' => $data['client_id'],
-            'print_counter' => 0,
-            'tax_percentage' => $tax['tva_rate'],
-            'tva_amount' => $tax['tva_amount'],
-            'subtotal_ht' => $tax['subtotal_ht'],
-            'total_ttc' => $tax['total_ttc'],
-        ];
+        $txResult = $this->withoutObserverBroadcast(['SparePart', 'SparePartMovement'], function () use (
+            $data,
+            $shipping_ids,
+            $production_ids,
+            $allMovementIds,
+            $movementOverrides,
+            $catalogOrCustomItems,
+            $recordStockMovement
+        ) {
+            return DB::transaction(function () use (
+                $data,
+                $shipping_ids,
+                $production_ids,
+                $allMovementIds,
+                $movementOverrides,
+                $catalogOrCustomItems,
+                $recordStockMovement
+            ) {
+                // Compute totals from shippings
+                $shipTotals = DB::table('shippings')
+                    ->whereIn('id', $shipping_ids)
+                    ->where('allow_invoice', true)
+                    ->whereNull('invoice_id')
+                    ->selectRaw('COALESCE(SUM(total_price),0) as total_price, COALESCE(SUM(total_weight),0) as total_weight')
+                    ->first();
 
-        // Persist export-specific fields
-        if ($typeInvoice === 'export') {
-            $invoiceData = array_merge($invoiceData, [
-                'incoterm' => $data['incoterm'] ?? null,
-                'currency' => $data['currency'] ?? null,
-                'total_gross_weight' => $data['total_gross_weight'] ?? null,
-                'intermediary_company' => $data['intermediary_company'] ?? null,
-                'intermediary_address' => $data['intermediary_address'] ?? null,
-                'intermediary_country' => $data['intermediary_country'] ?? null,
-                'destination_company' => $data['destination_company'] ?? null,
-                'destination_address' => $data['destination_address'] ?? null,
-                'destination_country' => $data['destination_country'] ?? null,
-                'shipment_country' => $data['shipment_country'] ?? null,
-                'tax_percentage' => $tax['tva_rate'],
-                'export_details' => $data['export_details'] ?? null,
+                // Compute totals from productions
+                $prodTotals = DB::table('productions')
+                    ->whereIn('id', $production_ids)
+                    ->where('allow_invoice', true)
+                    ->whereNull('client_invoice_id')
+                    ->selectRaw('COALESCE(SUM(total_price),0) as total_price, COALESCE(SUM(total_weight),0) as total_weight')
+                    ->first();
+
+                $lockedMovements = collect();
+                if (!empty($allMovementIds)) {
+                    $lockedMovements = SparePartMovement::with('sparePart')
+                        ->whereIn('id', $allMovementIds)
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
+
+                    if ($lockedMovements->count() !== count($allMovementIds)) {
+                        throw ValidationException::withMessages([
+                            'spare_part_movement_ids' => ['One or more selected spare part movements could not be found.'],
+                        ]);
+                    }
+
+                    $alreadyInvoiced = $lockedMovements->filter(fn ($m) => $m->client_invoice_id !== null);
+                    if ($alreadyInvoiced->isNotEmpty()) {
+                        $refs = $alreadyInvoiced->pluck('reference')->implode(', ');
+                        throw ValidationException::withMessages([
+                            'spare_part_movement_ids' => ["One or more spare part movements are already linked to a client invoice ({$refs})."],
+                        ]);
+                    }
+                }
+
+                $catalogPartIds = collect($catalogOrCustomItems)
+                    ->pluck('spare_part_id')
+                    ->filter()
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $lockedParts = !empty($catalogPartIds)
+                    ? SparePart::whereIn('id', $catalogPartIds)->lockForUpdate()->get()->keyBy('id')
+                    : collect();
+
+                if ($lockedParts->count() !== count($catalogPartIds)) {
+                    throw ValidationException::withMessages([
+                        'spare_part_items' => ['One or more selected spare parts could not be found.'],
+                    ]);
+                }
+
+                $spareTotalPrice = 0.0;
+                $spareTotalWeight = 0.0;
+                $preparedMovementItems = [];
+                $preparedCatalogItems = [];
+
+                foreach ($allMovementIds as $movId) {
+                    /** @var SparePartMovement $movement */
+                    $movement = $lockedMovements->get($movId);
+                    $part = $movement->sparePart;
+                    $override = $movementOverrides[$movId] ?? [];
+
+                    $qty = array_key_exists('quantity', $override) && $override['quantity'] !== null
+                        ? round((float) $override['quantity'], 2)
+                        : round((float) $movement->quantity, 2);
+
+                    $defaultUnitPrice = ((float) $movement->unit_cost > 0)
+                        ? (float) $movement->unit_cost
+                        : (float) ($part?->unit_price ?? 0);
+
+                    $unitPrice = array_key_exists('unit_price', $override) && $override['unit_price'] !== null
+                        ? round((float) $override['unit_price'], 2)
+                        : round($defaultUnitPrice, 2);
+
+                    $lineTotal = round($qty * $unitPrice, 2);
+                    $unit = !empty($override['unit']) ? trim((string) $override['unit']) : ($part?->unit ?: 'pcs');
+                    $designation = !empty($override['designation'])
+                        ? trim((string) $override['designation'])
+                        : ($part?->name ?: ($movement->reference ?? 'Spare part'));
+                    $itemDate = !empty($override['date'])
+                        ? Carbon::parse($override['date'])->toDateString()
+                        : ($movement->date instanceof Carbon ? $movement->date->toDateString() : (string) $movement->date);
+                    $reference = !empty($override['reference']) ? trim((string) $override['reference']) : $movement->reference;
+                    $partReference = !empty($override['part_reference']) ? trim((string) $override['part_reference']) : $part?->reference;
+                    $notes = array_key_exists('notes', $override) ? $override['notes'] : $movement->notes;
+
+                    $spareTotalPrice = round($spareTotalPrice + $lineTotal, 2);
+                    if (strtolower($unit) === 'kg') {
+                        $spareTotalWeight = round($spareTotalWeight + $qty, 2);
+                    }
+
+                    $preparedMovementItems[] = [
+                        'spare_part_id' => $movement->spare_part_id,
+                        'spare_part_movement_id' => $movement->id,
+                        'date' => $itemDate,
+                        'reference' => $reference,
+                        'part_reference' => $partReference,
+                        'designation' => $designation,
+                        'unit' => $unit,
+                        'quantity' => $qty,
+                        'unit_price' => $unitPrice,
+                        'total_price' => $lineTotal,
+                        'notes' => $notes,
+                    ];
+                }
+
+                // Pre-check cumulative stock availability per part when stock-out movement is requested
+                $requestedQtyByPart = [];
+                foreach ($catalogOrCustomItems as $item) {
+                    $partId = !empty($item['spare_part_id']) ? (int) $item['spare_part_id'] : null;
+                    $part = $partId ? $lockedParts->get($partId) : null;
+
+                    $qty = array_key_exists('quantity', $item) && $item['quantity'] !== null
+                        ? round((float) $item['quantity'], 2)
+                        : 1.0;
+
+                    if ($part && $recordStockMovement) {
+                        $requestedQtyByPart[$part->id] = round(($requestedQtyByPart[$part->id] ?? 0.0) + $qty, 2);
+                        $available = round((float) $part->current_stock, 2);
+                        if ($available < $requestedQtyByPart[$part->id]) {
+                            throw ValidationException::withMessages([
+                                'spare_part_items' => [
+                                    "Insufficient stock for {$part->reference} ({$part->name}): available {$available} {$part->unit}, requested {$requestedQtyByPart[$part->id]} {$part->unit}.",
+                                ],
+                            ]);
+                        }
+                    }
+
+                    $unitPrice = array_key_exists('unit_price', $item) && $item['unit_price'] !== null
+                        ? round((float) $item['unit_price'], 2)
+                        : round((float) ($part?->unit_price ?? 0), 2);
+
+                    $lineTotal = round($qty * $unitPrice, 2);
+                    $unit = !empty($item['unit']) ? trim((string) $item['unit']) : ($part?->unit ?: 'pcs');
+                    $designation = !empty($item['designation'])
+                        ? trim((string) $item['designation'])
+                        : ($part?->name ?: 'Spare part');
+                    $itemDate = !empty($item['date'])
+                        ? Carbon::parse($item['date'])->toDateString()
+                        : Carbon::parse($data['date'])->toDateString();
+                    $reference = !empty($item['reference']) ? trim((string) $item['reference']) : null;
+                    $partReference = !empty($item['part_reference']) ? trim((string) $item['part_reference']) : $part?->reference;
+                    $notes = $item['notes'] ?? null;
+
+                    $spareTotalPrice = round($spareTotalPrice + $lineTotal, 2);
+                    if (strtolower($unit) === 'kg') {
+                        $spareTotalWeight = round($spareTotalWeight + $qty, 2);
+                    }
+
+                    $preparedCatalogItems[] = [
+                        'spare_part_id' => $partId,
+                        'date' => $itemDate,
+                        'reference' => $reference,
+                        'part_reference' => $partReference,
+                        'designation' => $designation,
+                        'unit' => $unit,
+                        'quantity' => $qty,
+                        'unit_price' => $unitPrice,
+                        'total_price' => $lineTotal,
+                        'notes' => $notes,
+                    ];
+                }
+
+                $total_price = round((float) ($shipTotals->total_price ?? 0) + (float) ($prodTotals->total_price ?? 0) + $spareTotalPrice, 2);
+                $total_weight = round((float) ($shipTotals->total_weight ?? 0) + (float) ($prodTotals->total_weight ?? 0) + $spareTotalWeight, 2);
+                $typeInvoice = $data['type_invoice'] ?? 'local';
+                $explicitRate = $data['tax_percentage'] ?? ($data['tva_rate'] ?? null);
+
+                $tax = app(MoroccanTaxService::class)->calculateTaxForAmount(
+                    (float) $total_price,
+                    'client_invoice',
+                    $typeInvoice,
+                    $explicitRate !== null ? (float) $explicitRate : null
+                );
+
+                $client = Client::find($data['client_id']);
+                $delayDays = array_key_exists('payment_delay_days', $data) && $data['payment_delay_days'] !== null
+                    ? (int) $data['payment_delay_days']
+                    : ($client && $client->payment_delay_days !== null ? (int) $client->payment_delay_days : null);
+                $dueDate = !empty($data['due_date'])
+                    ? Carbon::parse($data['due_date'])->toDateString()
+                    : ($delayDays !== null ? Carbon::parse($data['date'])->addDays($delayDays)->toDateString() : null);
+
+                $invoiceData = [
+                    'date' => $data['date'],
+                    'due_date' => $dueDate,
+                    'payment_delay_days' => $delayDays,
+                    'type_invoice' => $typeInvoice,
+                    'total_price' => $total_price,
+                    'total_weight' => $total_weight,
+                    'tracking_numbers' => $data['tracking_numbers'],
+                    'client_id' => $data['client_id'],
+                    'print_counter' => 0,
+                    'tax_percentage' => $tax['tva_rate'],
+                    'tva_amount' => $tax['tva_amount'],
+                    'subtotal_ht' => $tax['subtotal_ht'],
+                    'total_ttc' => $tax['total_ttc'],
+                ];
+
+                // Persist export-specific fields
+                if ($typeInvoice === 'export') {
+                    $invoiceData = array_merge($invoiceData, [
+                        'incoterm' => $data['incoterm'] ?? null,
+                        'currency' => $data['currency'] ?? null,
+                        'total_gross_weight' => $data['total_gross_weight'] ?? null,
+                        'intermediary_company' => $data['intermediary_company'] ?? null,
+                        'intermediary_address' => $data['intermediary_address'] ?? null,
+                        'intermediary_country' => $data['intermediary_country'] ?? null,
+                        'destination_company' => $data['destination_company'] ?? null,
+                        'destination_address' => $data['destination_address'] ?? null,
+                        'destination_country' => $data['destination_country'] ?? null,
+                        'shipment_country' => $data['shipment_country'] ?? null,
+                        'tax_percentage' => $tax['tva_rate'],
+                        'export_details' => $data['export_details'] ?? null,
+                    ]);
+                }
+
+                $client_invoice = ClientInvoice::create($invoiceData);
+
+                // Link shippings
+                if (count($shipping_ids)) {
+                    Shipping::whereIn('id', $shipping_ids)
+                        ->where('allow_invoice', true)
+                        ->whereNull('invoice_id')
+                        ->update(['invoice_id' => $client_invoice->id]);
+                }
+
+                // Link productions
+                if (count($production_ids)) {
+                    Production::whereIn('id', $production_ids)
+                        ->where('allow_invoice', true)
+                        ->whereNull('client_invoice_id')
+                        ->update(['client_invoice_id' => $client_invoice->id]);
+                }
+
+                // Link existing spare part movements & create invoice item snapshots
+                if (!empty($allMovementIds)) {
+                    SparePartMovement::whereIn('id', $allMovementIds)
+                        ->whereNull('client_invoice_id')
+                        ->update(['client_invoice_id' => $client_invoice->id]);
+
+                    foreach ($preparedMovementItems as $itemData) {
+                        SparePartInvoiceItem::create(array_merge($itemData, [
+                            'client_invoice_id' => $client_invoice->id,
+                        ]));
+                    }
+                }
+
+                // Create invoice items (and optional atomic stock-out movements) for catalog/manual items
+                $createdMovements = [];
+                $touchedParts = [];
+                $oldPartDataById = [];
+
+                foreach ($preparedCatalogItems as $itemData) {
+                    $createdMovementId = null;
+
+                    if (!empty($itemData['spare_part_id']) && $recordStockMovement) {
+                        /** @var SparePart $part */
+                        $part = $lockedParts->get($itemData['spare_part_id']);
+                        $oldPartDataById[$part->id] ??= $part->toArray();
+
+                        $stockBefore = round((float) $part->current_stock, 2);
+                        $qty = $itemData['quantity'];
+                        if ($stockBefore < $qty) {
+                            throw ValidationException::withMessages([
+                                'spare_part_items' => [
+                                    "Insufficient stock for {$part->reference} ({$part->name}): available {$stockBefore} {$part->unit}, requested {$qty} {$part->unit}.",
+                                ],
+                            ]);
+                        }
+                        $stockAfter = round($stockBefore - $qty, 2);
+
+                        $part->current_stock = $stockAfter;
+                        $part->save();
+
+                        $movement = SparePartMovement::create([
+                            'spare_part_id' => $part->id,
+                            'type' => 'stock_out',
+                            'quantity' => $qty,
+                            'quantity_delta' => -$qty,
+                            'stock_before' => $stockBefore,
+                            'stock_after' => $stockAfter,
+                            'unit_cost' => $itemData['unit_price'],
+                            'total_cost' => $itemData['total_price'],
+                            'date' => $itemData['date'],
+                            'client_invoice_id' => $client_invoice->id,
+                            'recipient_name' => $client?->name,
+                            'notes' => $itemData['notes'],
+                            'created_by' => Auth::id(),
+                        ]);
+
+                        $createdMovementId = $movement->id;
+                        $createdMovements[] = $movement;
+                        $touchedParts[$part->id] = $part;
+
+                        if (empty($itemData['reference'])) {
+                            $itemData['reference'] = $movement->reference;
+                        }
+                    }
+
+                    SparePartInvoiceItem::create(array_merge($itemData, [
+                        'client_invoice_id' => $client_invoice->id,
+                        'spare_part_movement_id' => $createdMovementId,
+                    ]));
+                }
+
+                return [
+                    'invoice' => $client_invoice,
+                    'created_movements' => $createdMovements,
+                    'touched_parts' => $touchedParts,
+                    'old_part_data' => $oldPartDataById,
+                ];
+            });
+        });
+
+        /** @var ClientInvoice $client_invoice */
+        $client_invoice = $txResult['invoice'];
+
+        foreach ($txResult['created_movements'] as $movement) {
+            $movement->load([
+                'sparePart:id,reference,name,unit,bin_location,spare_part_category_id',
+                'sparePart.category:id,name,name_fr,name_en,name_es,color,icon',
+                'clientInvoice:id,date,tracking_numbers,total_price,total_ttc',
+                'creator:id,name',
             ]);
+            $this->broadcastChange('SparePartMovement', 'created', $movement->id, $movement->toArray());
         }
 
-        $client_invoice = ClientInvoice::create($invoiceData);
-
-        // Link shippings
-        if (count($shipping_ids)) {
-            Shipping::whereIn('id', $shipping_ids)
-                ->where('allow_invoice', true)
-                ->whereNull('invoice_id')
-                ->update(['invoice_id' => $client_invoice->id]);
+        foreach ($txResult['touched_parts'] as $partId => $part) {
+            $part->load(['category', 'supplier:id,name', 'warehouse:id,name', 'creator:id,name']);
+            $this->broadcastChange('SparePart', 'updated', $part->id, $part->toArray(), $txResult['old_part_data'][$partId] ?? []);
         }
 
-        // Link productions
-        if (count($production_ids)) {
-            Production::whereIn('id', $production_ids)
-                ->where('allow_invoice', true)
-                ->whereNull('client_invoice_id')
-                ->update(['client_invoice_id' => $client_invoice->id]);
-        }
-
-        $client_invoice->load([
-            'client',
-            'shippings.client',
-            'shippings.trucks',
-            'shippings.shippingCategory',
-            'shippings.detailShippings.stockable',
-            'productions.client',
-            'productions.productionCategory',
-            'productions.detailProductions.stockable',
-        ]);
+        $client_invoice->load(self::INVOICE_RELATIONS);
         app(InvoiceSettlementService::class)->enrichClientInvoice($client_invoice);
+
+        $linkedSparePartMovementIds = $client_invoice->sparePartMovements->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $client_invoice->setAttribute('spare_part_movement_ids', $linkedSparePartMovementIds);
 
         $broadcastData = $client_invoice->toArray();
         $broadcastData['shipping_ids'] = $client_invoice->shippings->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         $broadcastData['production_ids'] = $client_invoice->productions->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $broadcastData['spare_part_movement_ids'] = $linkedSparePartMovementIds;
 
         $this->broadcastChange('ClientInvoice', 'created', $client_invoice->id, $broadcastData);
 
@@ -210,11 +523,15 @@ class ClientInvoiceController extends Controller
             // Capture linked IDs BEFORE unlinking so clients can clear invoice refs surgically
             $shippingIds = Shipping::where('invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
             $productionIds = Production::where('client_invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $sparePartMovementIds = SparePartMovement::where('client_invoice_id', $invoice->id)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
 
             // Unlink shippings
             Shipping::where('invoice_id', $invoice->id)->update(['invoice_id' => null]);
             // Unlink productions
             Production::where('client_invoice_id', $invoice->id)->update(['client_invoice_id' => null]);
+            // Unlink spare part movements & delete invoice item snapshots
+            SparePartMovement::where('client_invoice_id', $invoice->id)->update(['client_invoice_id' => null]);
+            SparePartInvoiceItem::where('client_invoice_id', $invoice->id)->delete();
 
             $deleted_tracking_numbers = array_merge($deleted_tracking_numbers, $invoice->tracking_numbers ?? []);
             $invoiceId = $invoice->id;
@@ -223,6 +540,7 @@ class ClientInvoiceController extends Controller
             $this->broadcastChange('ClientInvoice', 'deleted', $invoiceId, [
                 'shipping_ids' => $shippingIds,
                 'production_ids' => $productionIds,
+                'spare_part_movement_ids' => $sparePartMovementIds,
             ]);
         }
 
@@ -353,16 +671,7 @@ class ClientInvoiceController extends Controller
         }
 
         $client_invoices = ClientInvoice::whereIn('id', $ids)
-            ->with([
-                'client',
-                'shippings.client',
-                'shippings.trucks',
-                'shippings.shippingCategory',
-                'shippings.detailShippings.stockable',
-                'productions.client',
-                'productions.productionCategory',
-                'productions.detailProductions.stockable',
-            ])
+            ->with(self::INVOICE_RELATIONS)
             ->get();
 
         app(InvoiceSettlementService::class)->enrichClientInvoices($client_invoices);

@@ -33,6 +33,8 @@ class SparePartController extends Controller
         'supplier:id,name',
         'section:id,name',
         'workforce:id,full_name,matricule',
+        'supplierInvoice:id,date,tracking_numbers,total_price,total_ttc',
+        'clientInvoice:id,date,tracking_numbers,total_price,total_ttc',
         'creator:id,name',
     ];
 

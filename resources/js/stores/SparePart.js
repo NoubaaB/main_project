@@ -1,13 +1,17 @@
 import axios from 'axios';
 import { defineStore } from 'pinia';
+import mitt from '@/plugins/mitt';
 import {
   normalizeYmd,
   extractWsPayload,
   patchUnscopedList,
+  patchLinkedInvoiceRefs,
   fetchSingleRecordCoalesced,
   getWsReconnectSeq,
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
+
+let _sparePartSyncBound = false;
 
 const API_PARTS = '/api/spare-parts';
 const API_CATEGORIES = '/api/spare-part-categories';
@@ -88,6 +92,80 @@ export const useSparePart = defineStore('spare_part', {
   },
 
   actions: {
+    initSync() {
+      if (_sparePartSyncBound) return;
+      _sparePartSyncBound = true;
+      mitt.on('model-changed', (data) => {
+        if (!data || !data.model) return;
+        if (data.model === 'SupplierInvoice' || data.model === 'ClientInvoice') {
+          this.handleInvoiceWsEvent(data);
+        }
+      });
+    },
+
+    handleInvoiceWsEvent(data) {
+      if (!data || typeof data !== 'object') return;
+      const isSupplier = data.model === 'SupplierInvoice';
+      const isClient = data.model === 'ClientInvoice';
+      if (!isSupplier && !isClient) return;
+
+      const { action, recordId, recordData, isBulk } = extractWsPayload(data);
+      const idKey = isSupplier ? 'supplier_invoice_id' : 'client_invoice_id';
+      const relKey = isSupplier ? 'supplier_invoice' : 'client_invoice';
+
+      this._lastWsSeq += 1;
+
+      if (isBulk) {
+        if (this.hasLoadedMovements) {
+          this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+        }
+        return;
+      }
+
+      let normalizedData = recordData;
+      if (
+        normalizedData &&
+        typeof normalizedData === 'object' &&
+        !Array.isArray(normalizedData.spare_part_movement_ids) &&
+        Array.isArray(normalizedData.spare_part_items)
+      ) {
+        const derivedIds = normalizedData.spare_part_items
+          .map((it) => Number(it?.spare_part_movement_id))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (derivedIds.length > 0) {
+          normalizedData = { ...normalizedData, spare_part_movement_ids: derivedIds };
+        }
+      }
+
+      const patchPayload = {
+        ...data,
+        record_id: recordId,
+        record_data: normalizedData,
+      };
+
+      const patchedCount = patchLinkedInvoiceRefs(this.movements, patchPayload, {
+        targetIdsField: 'spare_part_movement_ids',
+        idKey,
+        relKey,
+      });
+
+      if (this.currentPart && Array.isArray(this.currentPart.movements)) {
+        patchLinkedInvoiceRefs(this.currentPart.movements, patchPayload, {
+          targetIdsField: 'spare_part_movement_ids',
+          idKey,
+          relKey,
+        });
+      }
+
+      const hasSpareItems =
+        (Array.isArray(normalizedData?.spare_part_movement_ids) && normalizedData.spare_part_movement_ids.length > 0) ||
+        (Array.isArray(normalizedData?.spare_part_items) && normalizedData.spare_part_items.length > 0);
+
+      if ((action === 'created' || action === 'updated') && patchedCount === 0 && hasSpareItems && this.hasLoadedMovements) {
+        this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+      }
+    },
+
     _buildQueryKey(params = {}) {
       const normalized = {};
       if (params && typeof params === 'object') {
@@ -272,6 +350,7 @@ export const useSparePart = defineStore('spare_part', {
     },
 
     async fetchParts(params = {}, forceOrOptions = false) {
+      this.initSync();
       const force = typeof forceOrOptions === 'boolean' ? forceOrOptions : Boolean(forceOrOptions?.force);
       const queryKey = this._buildQueryKey(params);
 
@@ -311,6 +390,7 @@ export const useSparePart = defineStore('spare_part', {
     },
 
     async fetchCategories(forceOrOptions = false) {
+      this.initSync();
       const force = typeof forceOrOptions === 'boolean' ? forceOrOptions : Boolean(forceOrOptions?.force);
 
       if (
@@ -338,6 +418,7 @@ export const useSparePart = defineStore('spare_part', {
     },
 
     async fetchMovements(params = {}, forceOrOptions = false) {
+      this.initSync();
       const force = typeof forceOrOptions === 'boolean' ? forceOrOptions : Boolean(forceOrOptions?.force);
       const queryKey = this._buildQueryKey(params);
 
@@ -369,6 +450,7 @@ export const useSparePart = defineStore('spare_part', {
     },
 
     async fetchSummary(params = {}, forceOrOptions = false) {
+      this.initSync();
       const force = typeof forceOrOptions === 'boolean' ? forceOrOptions : Boolean(forceOrOptions?.force);
       const queryKey = this._buildQueryKey(params);
 

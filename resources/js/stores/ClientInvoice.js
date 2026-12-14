@@ -205,6 +205,18 @@ export const useClientInvoice = defineStore("clientInvoice", {
                     }));
                 });
 
+                const detailSparePartItems = (client_invoice.spare_part_items || []).map(sp => ({
+                    date: sp.date || client_invoice.date,
+                    article_type: sp.part_reference ? `[${sp.part_reference}] ${sp.designation}` : (sp.designation || '-'),
+                    license_plate: '-',
+                    shipping_tracking_number: sp.reference || sp.part_reference || '-',
+                    total_weight: sp.quantity,
+                    unit: sp.unit || 'pcs',
+                    is_spare_part: true,
+                    unit_price: sp.unit_price,
+                    total_price: sp.total_price,
+                }));
+
                 // =======================================================
                 //  SHIPPING/PRODUCTION ITEMS (one row per parent)
                 // =======================================================
@@ -243,6 +255,18 @@ export const useClientInvoice = defineStore("clientInvoice", {
                         total_price: production.total_price,
                     };
                 });
+
+                const shippingSparePartItems = (client_invoice.spare_part_items || []).map(sp => ({
+                    date: sp.date || client_invoice.date,
+                    source: i18n.global.t('spare_parts_management'),
+                    shipping_tracking_number: sp.reference || sp.part_reference || '-',
+                    category_name: sp.designation || '-',
+                    total_weight: sp.quantity,
+                    unit: sp.unit || 'pcs',
+                    is_spare_part: true,
+                    unit_price: sp.unit_price,
+                    total_price: sp.total_price,
+                }));
 
                 // =======================================================
                 //  Client names, addresses & banking / settlement metadata
@@ -285,8 +309,9 @@ export const useClientInvoice = defineStore("clientInvoice", {
                         : null,
                     payment_orders_count: Number(client_invoice.payment_orders_count ?? 0),
                     // Both item arrays stored; ClientInvoice.vue picks the right one
-                    detail_items: [...detailShippingItems, ...detailProductionItems],
-                    shipping_items: [...shippingParentItems, ...productionParentItems],
+                    detail_items: [...detailShippingItems, ...detailProductionItems, ...detailSparePartItems],
+                    shipping_items: [...shippingParentItems, ...productionParentItems, ...shippingSparePartItems],
+                    spare_part_items: client_invoice.spare_part_items || [],
                     total_price: client_invoice.total_price,
                     total_weight: client_invoice.total_weight,
                     type_invoice: client_invoice.type_invoice || 'local',

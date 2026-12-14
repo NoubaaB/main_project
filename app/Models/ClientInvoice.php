@@ -48,6 +48,16 @@ class ClientInvoice extends Model
         return $this->hasMany(Production::class, 'client_invoice_id');
     }
 
+    public function sparePartItems(): HasMany
+    {
+        return $this->hasMany(SparePartInvoiceItem::class, 'client_invoice_id');
+    }
+
+    public function sparePartMovements(): HasMany
+    {
+        return $this->hasMany(SparePartMovement::class, 'client_invoice_id');
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(ClientPayment::class);
