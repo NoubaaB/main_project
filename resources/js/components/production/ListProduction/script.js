@@ -1027,6 +1027,9 @@ export default {
     getActionsColWidth() {
       return 184;
     },
+    getCheckboxColWidth() {
+      return 72;
+    },
     getProductionInvoiceIds(item, kind) {
       if (!item) return [];
       const raw = kind === 'supplier'

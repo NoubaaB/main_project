@@ -1411,7 +1411,7 @@
       <v-progress-linear v-if="isWorkerFiltering" indeterminate color="#4643a0" height="2" class="ls-table-loader"></v-progress-linear>
       <table class="ls-table">
         <thead class="ls-thead"><tr>
-          <th class="ls-th ls-th-pin" :style="thPinStyles['__checkbox']"><v-checkbox-btn v-model="selectAll" color="#4643a0" density="compact" hide-details></v-checkbox-btn></th>
+          <th class="ls-th ls-th-pin ls-th-checkbox" :style="thPinStyles['__checkbox']"><div class="erp-check-seal-wrap"><v-checkbox-btn v-model="selectAll" color="#4643a0" density="compact" hide-details></v-checkbox-btn></div></th>
           <th
             v-for="h in headers"
             :key="h.key"
@@ -1559,7 +1559,7 @@
               }"
             >
               <td class="ls-td ls-col-pin ls-td-checkbox" :style="headerPinStyles['__checkbox']">
-                <div class="d-inline-flex align-center justify-center" style="gap: 2px;">
+                <div class="erp-check-seal-wrap">
                   <v-checkbox-btn :model-value="selectedSet.has(item.id)" @update:model-value="toggleItemSelect(item.id)" color="#4643a0" density="compact" hide-details></v-checkbox-btn>
                   <v-tooltip v-if="item._is_invoiced" location="top">
                     <template #activator="{ props: sealTipProps }">
@@ -1992,8 +1992,6 @@ export default {
   background-color: #1e293b !important;
   color: #f1f5f9 !important;
 }
-.ls-td-checkbox{padding-left:2px!important;padding-right:2px!important}
-.ls-td-checkbox .erp-invoiced-lock-badge{width:17px;height:17px}
 .erp-spotlight-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:16px;padding:0 5px;border-radius:9999px;font-size:10px;font-weight:700;background-color:rgba(15,23,42,.08);color:inherit}
 .erp-spotlight-count--client{background-color:rgba(0,131,143,.14);color:#006064}
 :deep(.v-theme--dark) .erp-spotlight-count,.v-theme--dark .erp-spotlight-count{background-color:rgba(255,255,255,.1)}
@@ -2093,6 +2091,18 @@ export default {
   height: 22px !important;
   min-width: 22px !important;
   min-height: 22px !important;
+}
+.ls-th-checkbox,
+.ls-td-checkbox,
+.density-comfortable .ls-th-checkbox,
+.density-comfortable .ls-td-checkbox,
+.density-compact .ls-th-checkbox,
+.density-compact .ls-td-checkbox,
+.density-dense .ls-th-checkbox,
+.density-dense .ls-td-checkbox {
+  padding: 0 !important;
+  text-align: left !important;
+  overflow: visible !important;
 }
 </style>
 

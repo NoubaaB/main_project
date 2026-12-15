@@ -1081,6 +1081,9 @@ export default {
       }
       this.dispatchWorkerFilter(0);
     },
+    getCheckboxColWidth() {
+      return 72;
+    },
     getActionsColWidth() {
       return 172;
     },

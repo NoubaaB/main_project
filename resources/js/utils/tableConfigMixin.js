@@ -38,7 +38,7 @@ export default {
     },
     defaultColWidths() {
       return {
-        __checkbox: 50,
+        __checkbox: this.getCheckboxColWidth(),
         expand: 40,
         date: 125,
         charge_category_id: 160,
@@ -151,6 +151,7 @@ export default {
     },
     headerPinStyles() {
       const bg = 'var(--table-pin-bg, #ffffff)';
+      const checkboxW = this.getCheckboxColWidth ? this.getCheckboxColWidth() : 50;
       const actionsW = this.getActionsColWidth ? this.getActionsColWidth() : 144;
       const headers = this.headers || [];
       const pinState = this.pinState || {};
@@ -168,14 +169,14 @@ export default {
           left: '0px',
           zIndex: 4,
           background: bg,
-          width: '50px',
-          minWidth: '50px',
-          maxWidth: '50px',
+          width: checkboxW + 'px',
+          minWidth: checkboxW + 'px',
+          maxWidth: checkboxW + 'px',
           boxShadow: !hasExpand && !lastLeftKey ? 'var(--table-pin-shadow-left, 3px 0 6px -2px rgba(0, 0, 0, 0.12))' : 'none',
         },
         expand: {
           position: 'sticky',
-          left: '50px',
+          left: checkboxW + 'px',
           zIndex: 3,
           background: bg,
           width: '40px',
@@ -194,7 +195,7 @@ export default {
         },
       };
 
-      let leftOffset = hasExpand ? 90 : 50;
+      let leftOffset = hasExpand ? (checkboxW + 40) : checkboxW;
       for (let i = 0; i < headers.length; i++) {
         const h = headers[i];
         const key = h.key;
@@ -248,6 +249,7 @@ export default {
     },
     thPinStyles() {
       const thBg = 'var(--table-pin-th-bg, #f8fafc)';
+      const checkboxW = this.getCheckboxColWidth ? this.getCheckboxColWidth() : 50;
       const actionsW = this.getActionsColWidth ? this.getActionsColWidth() : 144;
       const headers = this.headers || [];
       const pinState = this.pinState || {};
@@ -266,15 +268,15 @@ export default {
           left: '0px',
           zIndex: 8,
           background: thBg,
-          width: '50px',
-          minWidth: '50px',
-          maxWidth: '50px',
+          width: checkboxW + 'px',
+          minWidth: checkboxW + 'px',
+          maxWidth: checkboxW + 'px',
           boxShadow: !hasExpand && !lastLeftKey ? 'var(--table-pin-shadow-left, 3px 0 6px -2px rgba(0, 0, 0, 0.12))' : 'none',
         },
         expand: {
           position: 'sticky',
           top: '0px',
-          left: '50px',
+          left: checkboxW + 'px',
           zIndex: 7,
           background: thBg,
           width: '40px',
@@ -294,7 +296,7 @@ export default {
         },
       };
 
-      let leftOffset = hasExpand ? 90 : 50;
+      let leftOffset = hasExpand ? (checkboxW + 40) : checkboxW;
       for (let i = 0; i < headers.length; i++) {
         const h = headers[i];
         const key = h.key;
@@ -604,15 +606,19 @@ export default {
       const items = this.getSelectedItems();
       this.exportTableToCsv(null, items);
     },
+    getCheckboxColWidth() {
+      return 50;
+    },
     getActionsColWidth() {
       return 144;
     },
     getDefaultColWidth(key) {
+      if (key === '__checkbox') return this.getCheckboxColWidth();
       if (key === 'actions') return this.getActionsColWidth();
       return this.defaultColWidths[key] || 135;
     },
     getColWidth(key) {
-      if (key === '__checkbox') return 50;
+      if (key === '__checkbox') return this.getCheckboxColWidth();
       if (key === 'expand') return 40;
       if (key === 'actions') return this.getActionsColWidth();
       return (this.colWidths && this.colWidths[key]) || this.getDefaultColWidth(key);
@@ -630,7 +636,8 @@ export default {
       return rightCols.length > 0 && rightCols[0].key === key;
     },
     getPinLeft(key) {
-      let offset = 50 + 40; // checkbox (50) + expand (40)
+      const hasExpand = (this.headers || []).some(h => h.key === 'expand');
+      let offset = this.getCheckboxColWidth() + (hasExpand ? 40 : 0);
       for (const h of (this.headers || [])) {
         if (h.key === key) break;
         if (!h.fixed && this.pinState && this.pinState[h.key] === 'left') {
@@ -849,6 +856,7 @@ export default {
           columnOrder: this.columnOrder,
           colWidths: {
             ...this.colWidths,
+            __checkbox: this.getCheckboxColWidth(),
             actions: this.getActionsColWidth(),
           },
           pinState: this.pinState,
@@ -869,8 +877,13 @@ export default {
             this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
           }
           if (!this.colWidths || !Object.keys(this.colWidths).length) {
-            this.colWidths = { ...this.defaultColWidths, actions: this.getActionsColWidth() };
+            this.colWidths = {
+              ...this.defaultColWidths,
+              __checkbox: this.getCheckboxColWidth(),
+              actions: this.getActionsColWidth(),
+            };
           } else {
+            this.colWidths.__checkbox = this.getCheckboxColWidth();
             this.colWidths.actions = this.getActionsColWidth();
           }
           this.hiddenColumns = [];
@@ -895,11 +908,13 @@ export default {
           this.colWidths = {
             ...this.defaultColWidths,
             ...config.colWidths,
+            __checkbox: this.getCheckboxColWidth(),
             actions: this.getActionsColWidth(),
           };
         } else {
           this.colWidths = {
             ...this.defaultColWidths,
+            __checkbox: this.getCheckboxColWidth(),
             actions: this.getActionsColWidth(),
           };
         }
@@ -935,7 +950,11 @@ export default {
       try {
         localStorage.removeItem(this.storageConfigKey);
         this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-        this.colWidths = { ...this.defaultColWidths, actions: this.getActionsColWidth() };
+        this.colWidths = {
+          ...this.defaultColWidths,
+          __checkbox: this.getCheckboxColWidth(),
+          actions: this.getActionsColWidth(),
+        };
         this.pinState = {};
         this.colSorts = [];
         this.hiddenColumns = [];

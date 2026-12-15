@@ -1399,7 +1399,7 @@
       <v-progress-linear v-if="isWorkerFiltering" indeterminate color="#00897B" height="2" class="lp-table-loader"></v-progress-linear>
       <table class="lp-table">
         <thead class="lp-thead"><tr>
-          <th class="lp-th lp-th-pin" :style="thPinStyles['__checkbox']"><v-checkbox-btn v-model="selectAll" color="#00897B" density="compact" hide-details></v-checkbox-btn></th>
+          <th class="lp-th lp-th-pin lp-th-checkbox" :style="thPinStyles['__checkbox']"><div class="erp-check-seal-wrap"><v-checkbox-btn v-model="selectAll" color="#00897B" density="compact" hide-details></v-checkbox-btn></div></th>
           <th
             v-for="h in headers"
             :key="h.key"
@@ -1549,7 +1549,7 @@
               }"
             >
               <td class="lp-td lp-col-pin lp-td-checkbox" :style="headerPinStyles['__checkbox']">
-                <div class="d-inline-flex align-center justify-center">
+                <div class="erp-check-seal-wrap">
                   <v-checkbox-btn :model-value="selectedSet.has(item.id)" @update:model-value="toggleItemSelect(item.id)" color="#00897B" density="compact" hide-details></v-checkbox-btn>
                   <v-tooltip
                     v-if="item._is_invoiced"
@@ -1567,7 +1567,7 @@
                         }"
                       >
                         <v-icon
-                          size="12"
+                          size="13"
                           :color="item._invoice_type === 'both' ? '#059669' : (item._invoice_type === 'client' ? '#00838F' : '#E65100')"
                         >mdi-check-decagram</v-icon>
                       </span>
@@ -2143,8 +2143,6 @@ export default {
 .lp-th-pin-btn{opacity:.65;transition:opacity .15s}.lp-th-pin-btn:hover{opacity:1}
 .lp-active-sorts-strip{font-family:'Inter',sans-serif}
 .lp-col-pin{position:sticky!important;z-index:2!important;background-color:#ffffff!important}
-.lp-td-checkbox{padding:4px 2px!important;overflow:visible!important}
-.lp-td-checkbox .erp-invoiced-lock-badge{width:18px;height:18px;margin-left:-1px}
 .lp-th-pin{position:sticky!important;top:0!important;z-index:6!important;background-color:#f8fafc!important}
 :deep(.v-theme--dark) .lp-col-pin,
 :deep(.v-theme--dark) .lp-th-pin,
@@ -2308,6 +2306,18 @@ export default {
   height: 22px !important;
   min-width: 22px !important;
   min-height: 22px !important;
+}
+.lp-th-checkbox,
+.lp-td-checkbox,
+.density-comfortable .lp-th-checkbox,
+.density-comfortable .lp-td-checkbox,
+.density-compact .lp-th-checkbox,
+.density-compact .lp-td-checkbox,
+.density-dense .lp-th-checkbox,
+.density-dense .lp-td-checkbox {
+  padding: 0 !important;
+  text-align: left !important;
+  overflow: visible !important;
 }
 </style>
 

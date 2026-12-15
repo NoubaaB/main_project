@@ -1883,6 +1883,43 @@ tr.sp-dt-row.erp-row-invoiced--just-invoiced {
   }
 }
 
+/* Checkbox + Sealed Lock Badge Cell Wrapper */
+.erp-check-seal-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 0 6px 0 10px;
+  box-sizing: border-box;
+  white-space: nowrap;
+
+  .v-checkbox-btn,
+  .v-selection-control {
+    flex: 0 0 auto;
+    width: 28px;
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    --v-selection-control-size: 28px;
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+.density-dense .erp-check-seal-wrap {
+  padding: 0 6px 0 10px;
+  gap: 4px;
+
+  .erp-invoiced-lock-badge {
+    width: 18px;
+    height: 18px;
+    min-width: 18px;
+    min-height: 18px;
+  }
+}
+
 /* Left-Edge Sealed Badge Next to Checkbox */
 .erp-invoiced-lock-badge {
   display: inline-flex;
@@ -1890,6 +1927,12 @@ tr.sp-dt-row.erp-row-invoiced--just-invoiced {
   justify-content: center;
   width: 20px;
   height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
+  box-sizing: border-box;
   border-radius: 6px;
   flex-shrink: 0;
   color: var(--erp-inv-chip-text, var(--erp-inv-accent));
@@ -1899,6 +1942,11 @@ tr.sp-dt-row.erp-row-invoiced--just-invoiced {
     transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
     background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
     border-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  .v-icon {
+    margin: 0;
+    line-height: 1;
+  }
 }
 
 .theme-dark,

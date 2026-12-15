@@ -1215,6 +1215,9 @@ export default {
         this.main.add_snackbar({ show: true, message: String(text), color: 'info' });
       }
     },
+    getCheckboxColWidth() {
+      return 72;
+    },
     getActionsColWidth() {
       return 172;
     },
