@@ -167,238 +167,351 @@
         </div>
       </v-col>
     </v-row>
-    <!-- Unified Command & Filter Toolbar -->
-    <div class="ls-toolbar pa-2 px-3 mb-3 rounded-xl">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <!-- Left Side: Quick Search & Primary Filter Controls -->
-        <div class="d-flex align-center flex-wrap ga-2 flex-grow-1" style="min-width: 260px;">
-          <v-text-field
-            v-model="searchQuery"
-            prepend-inner-icon="mdi-magnify"
-            :placeholder="$t('search_records_placeholder')"
-            density="compact"
-            variant="outlined"
-            rounded="lg"
-            hide-details
-            clearable
-            color="#4643a0"
-            class="ls-search-field"
-            style="min-width: 200px; max-width: 280px;"
-          ></v-text-field>
+    <!-- Table Container (Supports Normal Mode and Expanded Fullscreen Mode) -->
+    <div
+      class="ls-table-container"
+      :class="{
+        'ls-fullscreen-mode': isExpandedView,
+        ['density-' + tableDensity]: true,
+      }"
+    >
+      <!-- Unified Command & Filter Toolbar (Normal + Expanded View) -->
+      <div class="ls-toolbar erp-dt-toolbar pa-3 mb-3 rounded-xl">
+        <!-- Expanded View Context Header Strip -->
+        <div v-if="isExpandedView" class="erp-dt-fs-strip">
+          <div class="d-flex align-center ga-2 flex-wrap">
+            <div class="d-flex align-center ga-2 mr-1">
+              <v-avatar size="32" color="#4643a0" variant="flat" rounded="lg">
+                <v-icon size="18" color="white">mdi-truck-fast</v-icon>
+              </v-avatar>
+              <div>
+                <div class="text-caption font-weight-bold text-shipping" style="line-height: 1.2;">{{ $t('shippings') }}</div>
+                <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">{{ $t('expand_view') }}</div>
+              </div>
+            </div>
 
-          <!-- Invoice Spotlight Filter -->
-          <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
-            <button
-              type="button"
-              class="erp-invoice-spotlight__btn"
-              :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'all' }"
-              :aria-pressed="invoiceStatusFilter === 'all'"
-              @click="invoiceStatusFilter = 'all'"
-            >
-              <span>{{ $t('all') }}</span>
-              <span class="erp-spotlight-count">{{ spotlightCounts.all }}</span>
-            </button>
-            <button
-              type="button"
-              class="erp-invoice-spotlight__btn erp-invoice-spotlight__btn--client"
-              :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'invoiced' }"
-              :aria-pressed="invoiceStatusFilter === 'invoiced'"
-              @click="invoiceStatusFilter = 'invoiced'"
-            >
-              <v-icon size="13" color="#00838F">mdi-check-decagram</v-icon>
-              <span>{{ $t('invoiced') }}</span>
-              <span class="erp-spotlight-count erp-spotlight-count--client">{{ spotlightCounts.invoiced }}</span>
-            </button>
-            <button
-              type="button"
-              class="erp-invoice-spotlight__btn"
-              :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'not_invoiced' }"
-              :aria-pressed="invoiceStatusFilter === 'not_invoiced'"
-              @click="invoiceStatusFilter = 'not_invoiced'"
-            >
-              <v-icon size="13">mdi-clock-outline</v-icon>
-              <span>{{ $t('not_invoiced') }}</span>
-              <span class="erp-spotlight-count">{{ spotlightCounts.not_invoiced }}</span>
-            </button>
+            <v-chip size="small" rounded="pill" variant="tonal" color="#4643a0" class="font-weight-bold">
+              <v-icon start size="14">mdi-counter</v-icon>
+              {{ colFilteredItems.length }} / {{ shippings.length }} {{ $t('records') }}
+            </v-chip>
+            <v-chip size="small" rounded="pill" variant="tonal" color="#4643a0" class="font-weight-bold">
+              <v-icon start size="14">mdi-weight-kilogram</v-icon>
+              {{ main.formatDisplayNumber(totalWeight) }} Kg
+            </v-chip>
+            <v-chip size="small" rounded="pill" variant="tonal" color="#4643a0" class="font-weight-bold">
+              <v-icon start size="14">mdi-cash</v-icon>
+              {{ main.formatDisplayNumber(totalPrice) }} {{ main.currency }}
+            </v-chip>
+            <v-chip v-if="totalInvoiced > 0" size="small" rounded="pill" variant="tonal" color="#00838F" class="font-weight-bold">
+              <v-icon start size="14">mdi-check-decagram</v-icon>
+              {{ totalInvoiced }} {{ $t('invoiced') }}
+            </v-chip>
           </div>
 
           <v-btn
-            :variant="showAdvanced ? 'flat' : 'tonal'"
-            :color="showAdvanced ? '#4643a0' : undefined"
-            rounded="lg"
-            size="small"
-            class="ls-filter-btn font-weight-medium"
-            @click="showAdvanced = !showAdvanced"
-            :prepend-icon="showAdvanced ? 'mdi-filter-check' : 'mdi-filter-variant'"
-          >
-            {{ $t('advanced_filters') }}
-            <v-badge
-              v-if="activeFilterCount > 0"
-              :content="activeFilterCount"
-              color="#4643a0"
-              inline
-              class="ml-1"
-            ></v-badge>
-          </v-btn>
-
-          <v-btn
-            :variant="showInvoice ? 'flat' : 'tonal'"
-            :color="showInvoice ? '#4643a0' : (uninvoicedSelectedShippings.length ? '#4643a0' : undefined)"
-            rounded="lg"
-            size="small"
-            class="ls-filter-btn font-weight-medium"
-            :disabled="!canSetupInvoice"
-            @click="showInvoice = !showInvoice"
-            prepend-icon="mdi-receipt-text-outline"
-          >
-            {{ $t('client_invoices') }}
-            <v-badge
-              v-if="uninvoicedSelectedShippings.length"
-              :content="uninvoicedSelectedShippings.length"
-              color="#4643a0"
-              inline
-              class="ml-1"
-            ></v-badge>
-          </v-btn>
-
-          <v-btn
-            v-if="selected.length && auth.hasPermission('shippings.edit')"
             variant="flat"
-            color="#4643a0"
-            rounded="lg"
+            color="error"
+            rounded="pill"
             size="small"
-            class="ls-filter-btn text-white font-weight-bold text-none flex-shrink-0"
-            style="white-space: nowrap;"
-            prepend-icon="mdi-pencil-box-multiple-outline"
-            :disabled="loading"
-            @click="showBulkEdit = true"
+            prepend-icon="mdi-fullscreen-exit"
+            class="erp-dt-btn font-weight-bold text-white shadow-sm"
+            @click="exitExpandedView"
           >
-            {{ $t('bulk_edit') }} ({{ selected.length }})
-          </v-btn>
-
-          <v-btn
-            v-if="activeFilterCount > 0"
-            variant="text"
-            color="warning"
-            rounded="lg"
-            size="small"
-            prepend-icon="mdi-filter-off"
-            @click="clearAllFilters"
-          >
-            {{ $t('clear_filters') }}
+            {{ $t('exit_expand_view') }}
+            <v-chip size="x-small" color="white" variant="outlined" class="ml-1 font-weight-bold px-1" style="height: 18px; font-size: 10px;">ESC</v-chip>
           </v-btn>
         </div>
 
-        <!-- Right Side: Records Counter, Row Expander, Columns Manager, Export & Expand View -->
-        <div class="d-flex align-center flex-wrap ga-2">
-          <v-chip size="small" variant="tonal" color="#4643a0" class="font-weight-medium">
-            {{ colFilteredItems.length }} / {{ shippings.length }} {{ $t('records') }}
-          </v-chip>
+        <!-- Main Command Row -->
+        <div class="erp-dt-row-main">
+          <!-- Left Side: Quick Search, Spotlight, Filters, Invoices & Bulk Actions -->
+          <div class="erp-dt-left">
+            <v-text-field
+              v-model="searchQuery"
+              prepend-inner-icon="mdi-magnify"
+              :placeholder="$t('search_records_placeholder')"
+              density="compact"
+              variant="outlined"
+              rounded="pill"
+              hide-details
+              clearable
+              color="#4643a0"
+              class="erp-dt-search text-shipping"
+            ></v-text-field>
 
-          <v-divider vertical class="mx-1 my-1" style="height: 22px;"></v-divider>
-
-          <!-- Expand / Collapse All Details Button -->
-          <v-btn
-            :variant="isAllExpanded ? 'flat' : 'tonal'"
-            :color="isAllExpanded ? 'warning' : '#4643a0'"
-            rounded="lg"
-            size="small"
-            class="ls-filter-btn font-weight-medium"
-            :title="isAllExpanded ? $t('collapse_all') : $t('expand_all')"
-            @click="toggleExpandAll"
-          >
-            <v-icon size="16" class="mr-1">{{ isAllExpanded ? 'mdi-arrow-collapse-vertical' : 'mdi-arrow-expand-vertical' }}</v-icon>
-            {{ isAllExpanded ? $t('collapse_all') : $t('expand_all') }}
-            <v-badge
-              v-if="expandedCount > 0"
-              :content="expandedCount"
-              :color="isAllExpanded ? 'warning' : '#4643a0'"
-              inline
-              class="ml-1"
-            ></v-badge>
-          </v-btn>
-
-          <!-- Columns Manager -->
-          <TableColumnManager
-            :columns="configColumns"
-            :color="moduleColor"
-            :hidden-columns="hiddenColumns"
-            :pin-state="pinState"
-            @toggle-visibility="toggleColumnVisibility"
-            @show-all="showAllColumns"
-            @hide-all="hideAllColumns"
-            @move-up="moveColumnUp"
-            @move-down="moveColumnDown"
-            @set-pin="setPin($event.key, $event.side)"
-            @reset="resetTableConfig"
-            @reorder="onColumnManagerReorder"
-          />
-
-          <!-- Export Menu (Excel & CSV) -->
-          <v-menu location="bottom end" :close-on-content-click="true">
-            <template #activator="{ props: expProps }">
-              <v-btn
-                v-bind="expProps"
-                variant="tonal"
-                color="#4CAF50"
-                size="small"
-                rounded="lg"
-                prepend-icon="mdi-file-export-outline"
-                class="font-weight-medium"
+            <!-- Invoice Spotlight Filter -->
+            <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
+              <button
+                type="button"
+                class="erp-invoice-spotlight__btn"
+                :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'all' }"
+                :aria-pressed="invoiceStatusFilter === 'all'"
+                @click="invoiceStatusFilter = 'all'"
               >
-                {{ $t('export') || 'Export' }}
-                <v-icon end size="14">mdi-chevron-down</v-icon>
+                <span>{{ $t('all') }}</span>
+                <span class="erp-spotlight-count">{{ spotlightCounts.all }}</span>
+              </button>
+              <button
+                type="button"
+                class="erp-invoice-spotlight__btn erp-invoice-spotlight__btn--client"
+                :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'invoiced' }"
+                :aria-pressed="invoiceStatusFilter === 'invoiced'"
+                @click="invoiceStatusFilter = 'invoiced'"
+              >
+                <v-icon size="13" color="#00838F">mdi-check-decagram</v-icon>
+                <span>{{ $t('invoiced') }}</span>
+                <span class="erp-spotlight-count erp-spotlight-count--client">{{ spotlightCounts.invoiced }}</span>
+              </button>
+              <button
+                type="button"
+                class="erp-invoice-spotlight__btn"
+                :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'not_invoiced' }"
+                :aria-pressed="invoiceStatusFilter === 'not_invoiced'"
+                @click="invoiceStatusFilter = 'not_invoiced'"
+              >
+                <v-icon size="13">mdi-clock-outline</v-icon>
+                <span>{{ $t('not_invoiced') }}</span>
+                <span class="erp-spotlight-count">{{ spotlightCounts.not_invoiced }}</span>
+              </button>
+            </div>
+
+            <v-btn
+              :variant="showAdvanced ? 'flat' : 'tonal'"
+              :color="showAdvanced ? '#4643a0' : undefined"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              :class="{ 'text-white': showAdvanced }"
+              @click="showAdvanced = !showAdvanced"
+              :prepend-icon="showAdvanced ? 'mdi-filter-check' : 'mdi-filter-variant'"
+            >
+              {{ $t('advanced_filters') }}
+              <v-badge
+                v-if="activeFilterCount > 0"
+                :content="activeFilterCount"
+                color="#4643a0"
+                inline
+                class="ml-1"
+              ></v-badge>
+            </v-btn>
+
+            <v-tooltip location="top" :disabled="canSetupInvoice">
+              <template #activator="{ props: invTipProps }">
+                <span v-bind="invTipProps" class="d-inline-flex">
+                  <v-btn
+                    :variant="showInvoice ? 'flat' : 'tonal'"
+                    color="#00838F"
+                    rounded="pill"
+                    size="small"
+                    class="erp-dt-btn"
+                    :class="{ 'text-white': showInvoice }"
+                    :disabled="!canSetupInvoice"
+                    @click="showInvoice = !showInvoice"
+                    prepend-icon="mdi-receipt-text-outline"
+                  >
+                    {{ $t('client_invoices') }}
+                    <v-badge
+                      v-if="uninvoicedSelectedShippings.length"
+                      :content="uninvoicedSelectedShippings.length"
+                      color="#00838F"
+                      inline
+                      class="ml-1"
+                    ></v-badge>
+                  </v-btn>
+                </span>
+              </template>
+              <span>{{ $t('select_uninvoiced_to_invoice') }}</span>
+            </v-tooltip>
+
+            <v-btn
+              v-if="selected.length && auth.hasPermission('shippings.edit')"
+              variant="flat"
+              color="#4643a0"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn text-white font-weight-bold"
+              prepend-icon="mdi-pencil-box-multiple-outline"
+              :disabled="loading"
+              @click="showBulkEdit = true"
+            >
+              {{ $t('bulk_edit') }} ({{ selected.length }})
+            </v-btn>
+
+            <v-btn
+              v-if="selected.length && auth.hasPermission('shippings.delete')"
+              variant="tonal"
+              color="error"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              prepend-icon="mdi-delete"
+              :disabled="loading"
+              @click="confirmBulkDelete"
+            >
+              {{ $t('delete_selected') }} ({{ selected.length }})
+            </v-btn>
+
+            <v-btn
+              v-if="activeFilterCount > 0"
+              variant="tonal"
+              color="warning"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              prepend-icon="mdi-filter-off"
+              @click="clearAllFilters"
+            >
+              {{ $t('clear_filters') }}
+            </v-btn>
+          </div>
+
+          <!-- Right Side: Records Counter, Density, Row Expander, Columns Manager, Export & Expand View -->
+          <div class="erp-dt-right">
+            <v-chip v-if="!isExpandedView" size="small" rounded="pill" variant="tonal" color="#4643a0" class="font-weight-medium">
+              {{ colFilteredItems.length }} / {{ shippings.length }} {{ $t('records') }}
+            </v-chip>
+
+            <div class="erp-dt-divider"></div>
+
+            <!-- Table Density Selector -->
+            <div class="erp-dt-density-group" role="group" :aria-label="$t('density_toggle')">
+              <v-btn
+                size="x-small"
+                icon
+                :variant="tableDensity === 'comfortable' ? 'flat' : 'text'"
+                :color="tableDensity === 'comfortable' ? '#4643a0' : 'grey'"
+                :class="{ 'text-white': tableDensity === 'comfortable' }"
+                :title="$t('density_comfortable')"
+                @click="setTableDensity('comfortable')"
+              >
+                <v-icon size="15">mdi-view-headline</v-icon>
               </v-btn>
-            </template>
-            <v-list density="compact" class="py-1 rounded-lg" elevation="6">
-              <v-list-item prepend-icon="mdi-file-excel-outline" @click="exportTableToExcel()">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.xlsx)
-                </v-list-item-title>
-              </v-list-item>
-              <v-list-item prepend-icon="mdi-file-delimited-outline" @click="exportTableToCsv()">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.csv)
-                </v-list-item-title>
-              </v-list-item>
-              <v-divider v-if="selected.length" class="my-1"></v-divider>
-              <v-list-item v-if="selected.length" prepend-icon="mdi-file-excel-outline" @click="exportSelectedToExcel">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_selected_only', { count: selected.length }) }} (.xlsx)
-                </v-list-item-title>
-              </v-list-item>
-              <v-list-item v-if="selected.length" prepend-icon="mdi-file-delimited-outline" @click="exportSelectedToCsv">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_selected_only', { count: selected.length }) }} (.csv)
-                </v-list-item-title>
-              </v-list-item>
-            </v-list>
-          </v-menu>
+              <v-btn
+                size="x-small"
+                icon
+                :variant="tableDensity === 'compact' ? 'flat' : 'text'"
+                :color="tableDensity === 'compact' ? '#4643a0' : 'grey'"
+                :class="{ 'text-white': tableDensity === 'compact' }"
+                :title="$t('density_compact')"
+                @click="setTableDensity('compact')"
+              >
+                <v-icon size="15">mdi-view-agenda-outline</v-icon>
+              </v-btn>
+              <v-btn
+                size="x-small"
+                icon
+                :variant="tableDensity === 'dense' ? 'flat' : 'text'"
+                :color="tableDensity === 'dense' ? '#4643a0' : 'grey'"
+                :class="{ 'text-white': tableDensity === 'dense' }"
+                :title="$t('density_dense')"
+                @click="setTableDensity('dense')"
+              >
+                <v-icon size="15">mdi-view-sequential-outline</v-icon>
+              </v-btn>
+            </div>
 
-          <!-- Expand View Button -->
-          <v-btn
-            :variant="isExpandedView ? 'flat' : 'elevated'"
-            :color="isExpandedView ? 'warning' : '#4643a0'"
-            rounded="lg"
-            size="small"
-            class="ls-filter-btn font-weight-bold"
-            :class="{ 'text-white': !isExpandedView }"
-            :prepend-icon="isExpandedView ? 'mdi-arrow-collapse-all' : 'mdi-arrow-expand-all'"
-            :title="isExpandedView ? $t('collapse_view') : $t('expand_view')"
-            @click="toggleExpandedView"
-          >
-            {{ isExpandedView ? $t('collapse_view') : $t('expand_view') }}
-          </v-btn>
+            <!-- Expand / Collapse All Details Button -->
+            <v-btn
+              :variant="isAllExpanded ? 'flat' : 'tonal'"
+              :color="isAllExpanded ? 'warning' : '#4643a0'"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              :title="isAllExpanded ? $t('collapse_all') : $t('expand_all')"
+              @click="toggleExpandAll"
+            >
+              <v-icon size="16" class="mr-1">{{ isAllExpanded ? 'mdi-arrow-collapse-vertical' : 'mdi-arrow-expand-vertical' }}</v-icon>
+              {{ isAllExpanded ? $t('collapse_all') : $t('expand_all') }}
+              <v-badge
+                v-if="expandedCount > 0"
+                :content="expandedCount"
+                :color="isAllExpanded ? 'warning' : '#4643a0'"
+                inline
+                class="ml-1"
+              ></v-badge>
+            </v-btn>
+
+            <!-- Columns Manager -->
+            <TableColumnManager
+              :columns="configColumns"
+              :color="moduleColor"
+              :hidden-columns="hiddenColumns"
+              :pin-state="pinState"
+              @toggle-visibility="toggleColumnVisibility"
+              @show-all="showAllColumns"
+              @hide-all="hideAllColumns"
+              @move-up="moveColumnUp"
+              @move-down="moveColumnDown"
+              @set-pin="setPin($event.key, $event.side)"
+              @reset="resetTableConfig"
+              @reorder="onColumnManagerReorder"
+            />
+
+            <!-- Export Menu (Excel & CSV) -->
+            <v-menu location="bottom end" :close-on-content-click="true">
+              <template #activator="{ props: expProps }">
+                <v-btn
+                  v-bind="expProps"
+                  variant="tonal"
+                  color="#4CAF50"
+                  size="small"
+                  rounded="pill"
+                  prepend-icon="mdi-file-export-outline"
+                  class="erp-dt-btn"
+                >
+                  {{ $t('export') || 'Export' }}
+                  <v-icon end size="14">mdi-chevron-down</v-icon>
+                </v-btn>
+              </template>
+              <v-list density="compact" class="py-1 rounded-lg" elevation="6">
+                <v-list-item prepend-icon="mdi-file-excel-outline" @click="exportTableToExcel()">
+                  <v-list-item-title class="text-caption font-weight-medium">
+                    {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.xlsx)
+                  </v-list-item-title>
+                </v-list-item>
+                <v-list-item prepend-icon="mdi-file-delimited-outline" @click="exportTableToCsv()">
+                  <v-list-item-title class="text-caption font-weight-medium">
+                    {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.csv)
+                  </v-list-item-title>
+                </v-list-item>
+                <v-divider v-if="selected.length" class="my-1"></v-divider>
+                <v-list-item v-if="selected.length" prepend-icon="mdi-file-excel-outline" @click="exportSelectedToExcel">
+                  <v-list-item-title class="text-caption font-weight-medium">
+                    {{ $t('export_selected_only', { count: selected.length }) }} (.xlsx)
+                  </v-list-item-title>
+                </v-list-item>
+                <v-list-item v-if="selected.length" prepend-icon="mdi-file-delimited-outline" @click="exportSelectedToCsv">
+                  <v-list-item-title class="text-caption font-weight-medium">
+                    {{ $t('export_selected_only', { count: selected.length }) }} (.csv)
+                  </v-list-item-title>
+                </v-list-item>
+              </v-list>
+            </v-menu>
+
+            <!-- Expand View Button -->
+            <v-btn
+              v-if="!isExpandedView"
+              variant="elevated"
+              color="#4643a0"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn text-white font-weight-bold"
+              prepend-icon="mdi-arrow-expand-all"
+              :title="$t('expand_view')"
+              @click="toggleExpandedView"
+            >
+              {{ $t('expand_view') }}
+            </v-btn>
+          </div>
         </div>
-      </div>
 
-      <v-alert v-if="uninvoicedSelectedShippings.length && !canSetupInvoice" type="warning" density="compact" variant="tonal" class="mt-2 text-caption" closable>
-        {{ $t('selected_shippings_different_clients') }}
-      </v-alert>
+        <v-alert v-if="uninvoicedSelectedShippings.length && !canSetupInvoice" type="warning" density="compact" variant="tonal" class="mt-2 text-caption" closable>
+          {{ $t('selected_shippings_different_clients') }}
+        </v-alert>
 
-      <!-- Advanced Filters Expandable Panel -->
-      <v-expand-transition>
-        <div v-if="showAdvanced" class="adv-panel pa-4 mt-2 rounded-xl">
+        <!-- Advanced Filters Expandable Panel -->
+        <v-expand-transition>
+          <div v-if="showAdvanced" class="adv-panel erp-dt-adv-drawer pa-4 mt-2 rounded-xl">
           <!-- Advanced Filter Header -->
           <div class="d-flex align-center justify-space-between mb-3 pb-2 border-b">
             <div class="d-flex align-center ga-2">
@@ -951,17 +1064,76 @@
 
       <!-- Invoice Setup Expandable Panel -->
       <v-expand-transition>
-        <div v-if="showInvoice&&uninvoicedSelectedShippings.length" class="inv-panel pa-3 mt-2 rounded-xl">
-          <v-row dense>
-            <v-col cols="12" sm="6" md="3">
-              <DatePicker v-model="invForm.date" :is-dark="main.is_dark" :locale="main.lang?.short||'en'" mode="date" color="#4643a0" :disabled-dates="invDisabledDates" :min-date="invMinDate" :max-date="invMaxDate">
+        <div v-if="showInvoice && uninvoicedSelectedShippings.length" class="inv-panel erp-inv-panel erp-inv-panel--client">
+          <div class="erp-inv-panel__header">
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-avatar size="30" color="#00838F" variant="flat" rounded="lg">
+                <v-icon size="17" color="white">mdi-receipt-text-plus-outline</v-icon>
+              </v-avatar>
+              <span class="text-subtitle-2 font-weight-bold" style="color: #00838F;">{{ $t('create_client_invoice') }}</span>
+              <v-chip size="x-small" color="#00838F" variant="tonal" rounded="pill" class="font-weight-bold">
+                {{ uninvoicedSelectedShippings.length }} {{ $t('records_selected') }}
+              </v-chip>
+              <v-chip v-if="invoiceClients.length" size="x-small" color="#00838F" variant="outlined" rounded="pill" class="font-weight-medium" prepend-icon="mdi-account-outline">
+                {{ invoiceClients.join(', ') }}
+              </v-chip>
+            </div>
+            <v-btn
+              icon="mdi-close"
+              size="x-small"
+              variant="text"
+              color="#00838F"
+              :title="$t('cancel')"
+              @click="cancelInvoice"
+            ></v-btn>
+          </div>
+
+          <v-row dense align="center">
+            <v-col cols="12" sm="6" md="2">
+              <DatePicker v-model="invForm.date" :is-dark="main.is_dark" :locale="main.lang?.short || 'en'" mode="date" color="teal" :disabled-dates="invDisabledDates" :min-date="invMinDate" :max-date="invMaxDate">
                 <template #default="{ togglePopover, inputValue }">
-                  <v-text-field :model-value="inputValue" :label="$t('invoice_date')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details readonly prepend-inner-icon="mdi-calendar" @click="togglePopover"></v-text-field>
+                  <v-text-field
+                    :model-value="inputValue"
+                    :label="$t('invoice_date')"
+                    variant="outlined"
+                    density="compact"
+                    rounded="pill"
+                    color="#00838F"
+                    hide-details
+                    readonly
+                    prepend-inner-icon="mdi-calendar"
+                    @click="togglePopover"
+                  ></v-text-field>
                 </template>
               </DatePicker>
             </v-col>
-            <v-col cols="12" sm="6" md="3"><v-text-field :model-value="invoiceClients.join(', ')" :label="$t('clients')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details readonly></v-text-field></v-col>
-            <v-col cols="12" sm="6" md="2"><v-autocomplete v-model="invForm.type_invoice" :items="[{title:$t('local'),value:'local'},{title:$t('export_type'),value:'export'}]" :label="$t('invoice_type')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details @update:model-value="onTypeInvoiceChange"></v-autocomplete></v-col>
+            <v-col cols="12" sm="6" md="3">
+              <v-text-field
+                :model-value="invoiceClients.join(', ')"
+                :label="$t('clients')"
+                variant="outlined"
+                density="compact"
+                rounded="pill"
+                color="#00838F"
+                hide-details
+                readonly
+                prepend-inner-icon="mdi-account-outline"
+              ></v-text-field>
+            </v-col>
+            <v-col cols="12" sm="6" md="2">
+              <v-autocomplete
+                v-model="invForm.type_invoice"
+                :items="[{ title: $t('local'), value: 'local' }, { title: $t('export_type'), value: 'export' }]"
+                :label="$t('invoice_type')"
+                variant="outlined"
+                density="compact"
+                rounded="pill"
+                color="#00838F"
+                hide-details
+                prepend-inner-icon="mdi-file-document-outline"
+                @update:model-value="onTypeInvoiceChange"
+              ></v-autocomplete>
+            </v-col>
             <v-col cols="12" sm="6" md="2">
               <v-text-field
                 :model-value="invForm.tax_percentage"
@@ -969,9 +1141,8 @@
                 :label="$t('tva_rate')"
                 variant="outlined"
                 density="compact"
-                rounded
-                color="#4643a0"
-                class="text-shipping"
+                rounded="pill"
+                color="#00838F"
                 hide-details
                 type="number"
                 min="0"
@@ -983,16 +1154,32 @@
                 @click:clear="resetInvTvaOverride"
               ></v-text-field>
             </v-col>
-            <v-col cols="12" sm="6" md="2"><v-combobox v-model="invForm.trackingNumbers" :label="$t('invoice_tracking_number')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details multiple chips closable-chips :loading="invChecking" prepend-inner-icon="mdi-barcode" @update:model-value="onTrackingUpdate"></v-combobox></v-col>
+            <v-col cols="12" sm="6" md="3">
+              <v-combobox
+                v-model="invForm.trackingNumbers"
+                :label="$t('invoice_tracking_number')"
+                variant="outlined"
+                density="compact"
+                rounded="pill"
+                color="#00838F"
+                hide-details
+                multiple
+                chips
+                closable-chips
+                :loading="invChecking"
+                prepend-inner-icon="mdi-barcode"
+                @update:model-value="onTrackingUpdate"
+              ></v-combobox>
+            </v-col>
           </v-row>
 
           <!-- ═══ EXPORT INFORMATION PANEL ═══ -->
           <v-expand-transition>
-            <div v-if="invForm.type_invoice==='export'" class="mt-3">
-              <v-divider class="mb-3" color="#4643a0" thickness="2" opacity="0.4"></v-divider>
+            <div v-if="invForm.type_invoice === 'export'" class="mt-3">
+              <v-divider class="mb-3" color="#00838F" thickness="2" opacity="0.4"></v-divider>
               <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
-                <div class="text-subtitle-2 font-weight-bold" style="color:#4643a0"><v-icon size="18" class="mr-1">mdi-file-export-outline</v-icon>{{ $t('export_invoice_info') }}</div>
-                <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">
+                <div class="text-subtitle-2 font-weight-bold" style="color: #00838F;"><v-icon size="18" class="mr-1" color="#00838F">mdi-file-export-outline</v-icon>{{ $t('export_invoice_info') }}</div>
+                <v-chip size="x-small" color="success" variant="tonal" rounded="pill" class="font-weight-bold">
                   {{ $t('export_zero_tva_note') }}
                 </v-chip>
               </div>
@@ -1000,42 +1187,42 @@
               <v-row dense>
                 <!-- Incoterm -->
                 <v-col cols="12" sm="4">
-                  <v-autocomplete v-model="invForm.incoterm" :items="['FOB','C&F','CIF']" :label="$t('select_incoterm')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details prepend-inner-icon="mdi-checkbox-marked-circle-outline"></v-autocomplete>
+                  <v-autocomplete v-model="invForm.incoterm" :items="['FOB','C&F','CIF']" :label="$t('select_incoterm')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details prepend-inner-icon="mdi-checkbox-marked-circle-outline"></v-autocomplete>
                 </v-col>
                 <!-- Currency -->
                 <v-col cols="12" sm="4">
-                  <v-autocomplete v-model="invForm.currency" :items="['USD','EUR','GBP','MAD','XOF','GHS','NGN','ZAR','CNY','JPY']" :label="$t('select_currency')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details prepend-inner-icon="mdi-currency-usd"></v-autocomplete>
+                  <v-autocomplete v-model="invForm.currency" :items="['USD','EUR','GBP','MAD','XOF','GHS','NGN','ZAR','CNY','JPY']" :label="$t('select_currency')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details prepend-inner-icon="mdi-currency-usd"></v-autocomplete>
                 </v-col>
                 <!-- Total Gross Weight -->
                 <v-col cols="12" sm="4">
-                  <v-text-field v-model.number="invForm.total_gross_weight" :label="$t('total_gross_weight')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details type="number" prepend-inner-icon="mdi-weight-kilogram"></v-text-field>
+                  <v-text-field v-model.number="invForm.total_gross_weight" :label="$t('total_gross_weight')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details type="number" prepend-inner-icon="mdi-weight-kilogram"></v-text-field>
                 </v-col>
               </v-row>
 
               <v-row dense class="mt-1">
                 <v-col cols="12">
-                  <v-text-field v-model="invForm.shipment_country" :label="$t('shipment_country')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details prepend-inner-icon="mdi-flag"></v-text-field>
+                  <v-text-field v-model="invForm.shipment_country" :label="$t('shipment_country')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details prepend-inner-icon="mdi-flag"></v-text-field>
                 </v-col>
               </v-row>
 
               <!-- Intermediary Info -->
-              <div class="text-caption font-weight-bold mt-3 mb-1" style="color:#4643a0"><v-icon size="14" class="mr-1">mdi-domain</v-icon>{{ $t('intermediary_information') }}</div>
+              <div class="text-caption font-weight-bold mt-3 mb-1" style="color: #00838F;"><v-icon size="14" class="mr-1" color="#00838F">mdi-domain</v-icon>{{ $t('intermediary_information') }}</div>
               <v-row dense>
-                <v-col cols="12" sm="4"><v-text-field v-model="invForm.intermediary_company" :label="$t('intermediary_company')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details></v-text-field></v-col>
-                <v-col cols="12" sm="4"><v-text-field v-model="invForm.intermediary_address" :label="$t('intermediary_address')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details></v-text-field></v-col>
-                <v-col cols="12" sm="4"><v-text-field v-model="invForm.intermediary_country" :label="$t('intermediary_country')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details></v-text-field></v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="invForm.intermediary_company" :label="$t('intermediary_company')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details></v-text-field></v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="invForm.intermediary_address" :label="$t('intermediary_address')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details></v-text-field></v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="invForm.intermediary_country" :label="$t('intermediary_country')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details></v-text-field></v-col>
               </v-row>
 
               <!-- Destination Info -->
-              <div class="text-caption font-weight-bold mt-3 mb-1" style="color:#4643a0"><v-icon size="14" class="mr-1">mdi-map-marker</v-icon>{{ $t('destination_information') }}</div>
+              <div class="text-caption font-weight-bold mt-3 mb-1" style="color: #00838F;"><v-icon size="14" class="mr-1" color="#00838F">mdi-map-marker</v-icon>{{ $t('destination_information') }}</div>
               <v-row dense>
-                <v-col cols="12" sm="4"><v-text-field v-model="invForm.destination_company" :label="$t('destination_company')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details></v-text-field></v-col>
-                <v-col cols="12" sm="4"><v-text-field v-model="invForm.destination_address" :label="$t('destination_address')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details></v-text-field></v-col>
-                <v-col cols="12" sm="4"><v-text-field v-model="invForm.destination_country" :label="$t('destination_country')" variant="outlined" density="compact" rounded color="#4643a0" class="text-shipping" hide-details></v-text-field></v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="invForm.destination_company" :label="$t('destination_company')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details></v-text-field></v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="invForm.destination_address" :label="$t('destination_address')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details></v-text-field></v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="invForm.destination_country" :label="$t('destination_country')" variant="outlined" density="compact" rounded="pill" color="#00838F" hide-details></v-text-field></v-col>
               </v-row>
 
               <!-- Export Detail Lines -->
-              <div class="text-caption font-weight-bold mt-3 mb-1" style="color:#4643a0"><v-icon size="14" class="mr-1">mdi-format-list-numbered</v-icon>{{ $t('export_details') }}</div>
+              <div class="text-caption font-weight-bold mt-3 mb-1" style="color: #00838F;"><v-icon size="14" class="mr-1" color="#00838F">mdi-format-list-numbered</v-icon>{{ $t('export_details') }}</div>
               <div class="export-detail-table-wrap">
                 <table class="export-detail-table">
                   <thead>
@@ -1062,7 +1249,7 @@
                   </tbody>
                 </table>
               </div>
-              <v-btn variant="tonal" color="#4643a0" size="small" rounded class="mt-2" prepend-icon="mdi-plus" @click="addExportDetail">{{ $t('add_detail_line') }}</v-btn>
+              <v-btn variant="tonal" color="#00838F" size="small" rounded="pill" class="mt-2 erp-dt-btn" prepend-icon="mdi-plus" @click="addExportDetail">{{ $t('add_detail_line') }}</v-btn>
 
               <!-- Summary -->
               <v-row dense class="mt-2" v-if="invForm.export_details.length">
@@ -1070,32 +1257,48 @@
                 <v-col cols="12" md="5">
                   <template v-if="effectiveInvTvaRate > 0">
                     <div class="d-flex justify-space-between text-body-2"><span>{{ $t('subtotal_ht') }}:</span><b>{{ main.formatDisplayNumber(exportSubTotal()) }} {{ invForm.currency || '' }}</b></div>
-                    <div class="d-flex justify-space-between text-body-2"><span>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</span><b class="text-shipping">+ {{ main.formatDisplayNumber(exportTvaAmount()) }} {{ invForm.currency || '' }}</b></div>
+                    <div class="d-flex justify-space-between text-body-2"><span>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</span><b style="color: #00838F;">+ {{ main.formatDisplayNumber(exportTvaAmount()) }} {{ invForm.currency || '' }}</b></div>
                     <v-divider class="my-1"></v-divider>
-                    <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color:#4643a0"><span>{{ $t('total_ttc') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
+                    <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color: #00838F;"><span>{{ $t('total_ttc') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
                   </template>
                   <template v-else>
                     <div class="d-flex justify-space-between text-body-2"><span>{{ $t('sub_total') }}:</span><b>{{ main.formatDisplayNumber(exportSubTotal()) }} {{ invForm.currency || '' }}</b></div>
                     <div class="d-flex justify-space-between text-body-2"><span>{{ $t('tva_rate') }}:</span><b>0% ({{ $t('ht_equals_net') }})</b></div>
                     <v-divider class="my-1"></v-divider>
-                    <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color:#4643a0"><span>{{ $t('grand_total') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
+                    <div class="d-flex justify-space-between text-subtitle-2 font-weight-bold" style="color: #00838F;"><span>{{ $t('grand_total') }}:</span><span>{{ main.formatDisplayNumber(exportGrandTotal()) }} {{ invForm.currency || '' }}</span></div>
                   </template>
                 </v-col>
               </v-row>
             </div>
           </v-expand-transition>
 
-          <div class="d-flex align-center justify-space-between mt-3 flex-wrap ga-2">
-            <div class="d-flex align-center ga-4 text-body-2 flex-wrap">
-              <span><b>{{ $t('invoice_weight') }}:</b> {{ main.formatDisplayNumber(invSelectedWeight) }} Kg</span>
+          <div class="erp-inv-panel__footer">
+            <div class="d-flex align-center flex-wrap ga-2">
+              <div class="erp-inv-metric">
+                <v-icon size="14" color="#00838F">mdi-weight-kilogram</v-icon>
+                <span>{{ $t('invoice_weight') }}:</span>
+                <b>{{ main.formatDisplayNumber(invSelectedWeight) }} Kg</b>
+              </div>
               <template v-if="effectiveInvTvaRate > 0">
-                <span><b>{{ $t('subtotal_ht') }}:</b> {{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</span>
-                <span class="text-shipping"><b>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</b> {{ main.formatDisplayNumber(invSelectedTvaAmount) }} {{ main.currency }}</span>
-                <span class="text-success font-weight-bold"><b>{{ $t('total_ttc') }}:</b> {{ main.formatDisplayNumber(invSelectedTotalTtc) }} {{ main.currency }}</span>
+                <div class="erp-inv-metric">
+                  <span>{{ $t('subtotal_ht') }}:</span>
+                  <b>{{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</b>
+                </div>
+                <div class="erp-inv-metric">
+                  <span>{{ $t('tva_amount') }} ({{ effectiveInvTvaRate }}%):</span>
+                  <b style="color: #00838F;">{{ main.formatDisplayNumber(invSelectedTvaAmount) }} {{ main.currency }}</b>
+                </div>
+                <div class="erp-inv-metric">
+                  <span>{{ $t('total_ttc') }}:</span>
+                  <b class="text-success">{{ main.formatDisplayNumber(invSelectedTotalTtc) }} {{ main.currency }}</b>
+                </div>
               </template>
               <template v-else>
-                <span><b>{{ $t('total_price') }}:</b> {{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</span>
-                <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold">
+                <div class="erp-inv-metric">
+                  <span>{{ $t('total_price') }}:</span>
+                  <b>{{ main.formatDisplayNumber(invSelectedSubtotalHt) }} {{ main.currency }}</b>
+                </div>
+                <v-chip size="x-small" color="success" variant="tonal" rounded="pill" class="font-weight-bold">
                   {{ invForm.type_invoice === 'export' ? $t('export_zero_tva_note') : $t('ht_equals_net') }}
                 </v-chip>
               </template>
@@ -1104,6 +1307,7 @@
                 size="x-small"
                 color="#00838F"
                 variant="tonal"
+                rounded="pill"
                 class="font-weight-bold"
               >
                 <v-icon start size="12">mdi-calendar-clock</v-icon>
@@ -1114,265 +1318,21 @@
                 size="x-small"
                 color="grey"
                 variant="tonal"
+                rounded="pill"
                 class="font-weight-medium"
               >
                 <v-icon start size="12">mdi-calendar-blank-outline</v-icon>
                 {{ $t('payment_terms') }}: {{ $t('no_delay') }}
               </v-chip>
             </div>
-            <div class="d-flex ga-2">
-              <v-btn color="error" variant="outlined" rounded size="small" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
-              <v-btn color="#4643a0" variant="flat" rounded size="small" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save') }}</v-btn>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-btn color="error" variant="outlined" rounded="pill" size="small" class="erp-dt-btn" @click="cancelInvoice" prepend-icon="mdi-close-circle-outline">{{ $t('cancel') }}</v-btn>
+              <v-btn color="#00838F" variant="flat" rounded="pill" size="small" class="erp-dt-btn text-white" :disabled="!invForm.trackingNumbers.length" @click="submitInvoice" prepend-icon="mdi-content-save">{{ $t('save_invoice') }}</v-btn>
             </div>
           </div>
         </div>
       </v-expand-transition>
     </div>
-    <!-- Table Container (Supports Normal Mode and Expanded Fullscreen Mode) -->
-    <div
-      class="ls-table-container"
-      :class="{
-        'ls-fullscreen-mode': isExpandedView,
-        ['density-' + tableDensity]: true,
-      }"
-    >
-      <!-- Dedicated Command Bar when Expanded View is Active -->
-      <div v-if="isExpandedView" class="ls-fullscreen-header mb-3 pa-2 px-3 rounded-xl">
-        <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-          <!-- Left: Module Brand & Live KPI Chips -->
-          <div class="d-flex align-center ga-2 flex-wrap">
-            <div class="d-flex align-center ga-2 mr-1">
-              <v-avatar size="32" color="#4643a0" variant="flat" rounded="lg">
-                <v-icon size="18" color="white">mdi-truck-fast</v-icon>
-              </v-avatar>
-              <div>
-                <div class="text-caption font-weight-bold text-shipping" style="line-height: 1.2;">{{ $t('shippings') }}</div>
-                <div class="text-caption text-medium-emphasis" style="font-size: 10px !important;">{{ $t('expand_view') }}</div>
-              </div>
-            </div>
-
-            <v-chip size="small" variant="tonal" color="#4643a0" class="font-weight-bold">
-              <v-icon start size="14">mdi-counter</v-icon>
-              {{ colFilteredItems.length }} / {{ shippings.length }} {{ $t('records') }}
-            </v-chip>
-            <v-chip size="small" variant="tonal" color="#4643a0" class="font-weight-bold">
-              <v-icon start size="14">mdi-weight-kilogram</v-icon>
-              {{ main.formatDisplayNumber(totalWeight) }} Kg
-            </v-chip>
-            <v-chip size="small" variant="tonal" color="#4643a0" class="font-weight-bold">
-              <v-icon start size="14">mdi-cash</v-icon>
-              {{ main.formatDisplayNumber(totalPrice) }} {{ main.currency }}
-            </v-chip>
-            <v-chip v-if="totalInvoiced > 0" size="small" variant="tonal" color="#00838F" class="font-weight-bold">
-              <v-icon start size="14">mdi-check-decagram</v-icon>
-              {{ totalInvoiced }} {{ $t('invoiced') }}
-            </v-chip>
-          </div>
-
-          <!-- Right: Invoice Spotlight, Search, Density, Expand All, Columns Manager, Export, Bulk Actions & Exit -->
-          <div class="d-flex align-center ga-2 flex-wrap">
-            <!-- Invoice Spotlight Filter (Fullscreen) -->
-            <div class="erp-invoice-spotlight" role="group" :aria-label="$t('invoice_state')">
-              <button
-                type="button"
-                class="erp-invoice-spotlight__btn"
-                :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'all' }"
-                :aria-pressed="invoiceStatusFilter === 'all'"
-                @click="invoiceStatusFilter = 'all'"
-              >
-                <span>{{ $t('all') }}</span>
-                <span class="erp-spotlight-count">{{ spotlightCounts.all }}</span>
-              </button>
-              <button
-                type="button"
-                class="erp-invoice-spotlight__btn erp-invoice-spotlight__btn--client"
-                :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'invoiced' }"
-                :aria-pressed="invoiceStatusFilter === 'invoiced'"
-                @click="invoiceStatusFilter = 'invoiced'"
-              >
-                <v-icon size="13" color="#00838F">mdi-check-decagram</v-icon>
-                <span>{{ $t('invoiced') }}</span>
-                <span class="erp-spotlight-count erp-spotlight-count--client">{{ spotlightCounts.invoiced }}</span>
-              </button>
-              <button
-                type="button"
-                class="erp-invoice-spotlight__btn"
-                :class="{ 'erp-invoice-spotlight__btn--active': invoiceStatusFilter === 'not_invoiced' }"
-                :aria-pressed="invoiceStatusFilter === 'not_invoiced'"
-                @click="invoiceStatusFilter = 'not_invoiced'"
-              >
-                <v-icon size="13">mdi-clock-outline</v-icon>
-                <span>{{ $t('not_invoiced') }}</span>
-                <span class="erp-spotlight-count">{{ spotlightCounts.not_invoiced }}</span>
-              </button>
-            </div>
-            <v-text-field
-              v-model="searchQuery"
-              density="compact"
-              variant="outlined"
-              rounded="lg"
-              hide-details
-              clearable
-              color="#4643a0"
-              class="text-shipping"
-              prepend-inner-icon="mdi-magnify"
-              :placeholder="$t('search_records_placeholder') || 'Search records...'"
-              style="min-width: 170px; max-width: 220px;"
-            ></v-text-field>
-
-            <!-- Table Density Selector -->
-            <div class="d-flex align-center border rounded-lg pa-0-5 bg-surface">
-              <v-btn
-                size="x-small"
-                icon
-                :variant="tableDensity === 'comfortable' ? 'flat' : 'text'"
-                :color="tableDensity === 'comfortable' ? '#4643a0' : 'grey'"
-                :title="$t('density_comfortable')"
-                @click="setTableDensity('comfortable')"
-              >
-                <v-icon size="15">mdi-view-headline</v-icon>
-              </v-btn>
-              <v-btn
-                size="x-small"
-                icon
-                :variant="tableDensity === 'compact' ? 'flat' : 'text'"
-                :color="tableDensity === 'compact' ? '#4643a0' : 'grey'"
-                :title="$t('density_compact')"
-                @click="setTableDensity('compact')"
-              >
-                <v-icon size="15">mdi-view-agenda-outline</v-icon>
-              </v-btn>
-              <v-btn
-                size="x-small"
-                icon
-                :variant="tableDensity === 'dense' ? 'flat' : 'text'"
-                :color="tableDensity === 'dense' ? '#4643a0' : 'grey'"
-                :title="$t('density_dense')"
-                @click="setTableDensity('dense')"
-              >
-                <v-icon size="15">mdi-view-sequential-outline</v-icon>
-              </v-btn>
-            </div>
-
-            <!-- Expand / Collapse All Details -->
-            <v-btn
-              size="small"
-              variant="tonal"
-              :color="isAllExpanded ? 'warning' : '#4643a0'"
-              rounded="lg"
-              :title="isAllExpanded ? $t('collapse_all') : $t('expand_all')"
-              @click="toggleExpandAll"
-            >
-              <v-icon size="16">{{ isAllExpanded ? 'mdi-arrow-collapse-vertical' : 'mdi-arrow-expand-vertical' }}</v-icon>
-            </v-btn>
-
-            <!-- Column Visibility & Order Manager -->
-            <TableColumnManager
-              :columns="configColumns"
-              :color="moduleColor"
-              :hidden-columns="hiddenColumns"
-              :pin-state="pinState"
-              @toggle-visibility="toggleColumnVisibility"
-              @show-all="showAllColumns"
-              @hide-all="hideAllColumns"
-              @move-up="moveColumnUp"
-              @move-down="moveColumnDown"
-              @set-pin="setPin($event.key, $event.side)"
-              @reset="resetTableConfig"
-              @reorder="onColumnManagerReorder"
-            />
-
-            <!-- Export Menu -->
-            <v-menu location="bottom end" :close-on-content-click="true">
-              <template #activator="{ props: expProps }">
-                <v-btn
-                  v-bind="expProps"
-                  variant="tonal"
-                  color="#4CAF50"
-                  size="small"
-                  rounded="lg"
-                  prepend-icon="mdi-file-export-outline"
-                  class="font-weight-medium"
-                >
-                  {{ $t('export') || 'Export' }}
-                  <v-icon end size="14">mdi-chevron-down</v-icon>
-                </v-btn>
-              </template>
-              <v-list density="compact" class="py-1 rounded-lg" elevation="6">
-                <v-list-item prepend-icon="mdi-file-excel-outline" @click="exportTableToExcel()">
-                  <v-list-item-title class="text-caption font-weight-medium">
-                    {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.xlsx)
-                  </v-list-item-title>
-                </v-list-item>
-                <v-list-item prepend-icon="mdi-file-delimited-outline" @click="exportTableToCsv()">
-                  <v-list-item-title class="text-caption font-weight-medium">
-                    {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.csv)
-                  </v-list-item-title>
-                </v-list-item>
-                <v-divider v-if="selected.length" class="my-1"></v-divider>
-                <v-list-item v-if="selected.length" prepend-icon="mdi-file-excel-outline" @click="exportSelectedToExcel">
-                  <v-list-item-title class="text-caption font-weight-medium">
-                    {{ $t('export_selected_only', { count: selected.length }) }} (.xlsx)
-                  </v-list-item-title>
-                </v-list-item>
-                <v-list-item v-if="selected.length" prepend-icon="mdi-file-delimited-outline" @click="exportSelectedToCsv">
-                  <v-list-item-title class="text-caption font-weight-medium">
-                    {{ $t('export_selected_only', { count: selected.length }) }} (.csv)
-                  </v-list-item-title>
-                </v-list-item>
-              </v-list>
-            </v-menu>
-
-            <!-- Bulk Edit -->
-            <v-btn
-              v-if="selected.length && auth.hasPermission('shippings.edit')"
-              variant="tonal"
-              color="#4643a0"
-              rounded="lg"
-              size="small"
-              class="text-none flex-shrink-0"
-              style="white-space: nowrap;"
-              prepend-icon="mdi-pencil-box-multiple-outline"
-              :disabled="loading"
-              @click="showBulkEdit = true"
-            >
-              {{ $t('bulk_edit') }} ({{ selected.length }})
-            </v-btn>
-
-            <!-- Bulk Delete -->
-            <v-btn
-              v-if="selected.length && auth.hasPermission('shippings.delete')"
-              variant="tonal"
-              color="error"
-              rounded="lg"
-              size="small"
-              class="text-none flex-shrink-0"
-              style="white-space: nowrap;"
-              prepend-icon="mdi-delete"
-              :disabled="loading"
-              @click="confirmBulkDelete"
-            >
-              {{ $t('delete_selected') }} ({{ selected.length }})
-            </v-btn>
-
-            <v-divider vertical class="mx-1 my-1" style="height: 22px;"></v-divider>
-
-            <!-- Exit Fullscreen Button -->
-            <v-btn
-              variant="flat"
-              color="error"
-              rounded="lg"
-              size="small"
-              prepend-icon="mdi-fullscreen-exit"
-              @click="exitExpandedView"
-              class="font-weight-bold text-white shadow-sm"
-            >
-              {{ $t('exit_expand_view') }}
-              <v-chip size="x-small" color="white" variant="outlined" class="ml-1 font-weight-bold px-1" style="height: 18px; font-size: 10px;">ESC</v-chip>
-            </v-btn>
-          </div>
-        </div>
-      </div>
 
       <!-- Active Multi-Sorts Strip -->
       <div v-if="colSorts && colSorts.length > 0" class="ls-active-sorts-strip d-flex align-center flex-wrap ga-1 px-3 py-1 mb-2 rounded-lg" style="background: rgba(70, 67, 160, 0.06); border: 1px dashed rgba(70, 67, 160, 0.3);">
@@ -1936,11 +1896,7 @@ export default {
 .ls-hero-kpi{display:flex;flex-direction:column;align-items:flex-start;padding:6px 14px;background:rgba(255,255,255,.14);backdrop-filter:blur(8px);border-radius:12px;border:1px solid rgba(255,255,255,.2);min-width:90px}
 .ls-kpi-val{font-size:14px;font-weight:800;line-height:1.2;color:#ffffff}
 .ls-kpi-lbl{font-size:10px;text-transform:uppercase;letter-spacing:.5px;opacity:.85;color:#ede7f6}
-.ls-toolbar{background:rgba(var(--v-theme-surface),.95);border:1px solid rgba(70,67,160,.15);box-shadow:0 2px 12px rgba(55,46,125,.04)}
-.ls-search-field{max-width:320px}
-.ls-filter-btn{font-weight:600;letter-spacing:.3px}
 .adv-panel{border:1.5px solid rgba(70,67,160,.15);background:rgba(70,67,160,.03)}
-.inv-panel{border:1.5px solid rgba(0,150,136,.15);background:rgba(0,150,136,.03)}
 .ls-table-wrap{
   overflow:auto;
   max-height:calc(100vh - 300px);
@@ -2046,17 +2002,14 @@ export default {
   border-radius: 0 !important;
   box-shadow: none !important;
 }
+.ls-fullscreen-mode .ls-toolbar {
+  flex-shrink: 0;
+}
 .ls-fullscreen-mode .ls-table-wrap {
   flex: 1 1 0% !important;
-  height: 100% !important;
+  min-height: 0 !important;
   max-height: none !important;
   overflow: auto !important;
-}
-.ls-fullscreen-header {
-  background: rgba(var(--v-theme-surface), 0.98);
-  border: 1px solid rgba(70, 67, 160, 0.25);
-  box-shadow: 0 2px 12px rgba(55, 46, 125, 0.08);
-  flex-shrink: 0;
 }
 
 /* Density Controls */

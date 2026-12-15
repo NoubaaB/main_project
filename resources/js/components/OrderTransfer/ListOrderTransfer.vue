@@ -125,125 +125,6 @@
       </v-col>
     </v-row>
 
-    <!-- Unified Command & Filter Toolbar -->
-    <div class="ot-toolbar mb-3 pa-2 px-3 rounded-xl">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <!-- Left Side: Quick Search & Filter Controls -->
-        <div class="d-flex align-center flex-wrap ga-2 flex-grow-1" style="min-width: 260px;">
-          <v-text-field
-            v-model="searchQuery"
-            density="compact"
-            variant="outlined"
-            rounded="lg"
-            hide-details
-            clearable
-            color="#00897B"
-            prepend-inner-icon="mdi-magnify"
-            :placeholder="$t('search_records_placeholder') || 'Search order transfers...'"
-            style="min-width: 200px; max-width: 280px;"
-          ></v-text-field>
-
-          <v-btn variant="tonal" color="#00897B" rounded size="small" prepend-icon="mdi-refresh" @click="fetchTransfers(true)" :loading="loading">{{ $t('refresh') }}</v-btn>
-
-          <v-btn
-            v-if="Object.values(colFilters).some(f=>f&&f.length)"
-            variant="text"
-            color="warning"
-            rounded="lg"
-            size="small"
-            prepend-icon="mdi-filter-off"
-            @click="colFilters={}"
-          >
-            {{ $t('clear_filters') }}
-          </v-btn>
-        </div>
-
-        <!-- Right Side: Records Counter, Print, Delete, Columns Manager, Export & Expand View -->
-        <div class="d-flex align-center flex-wrap ga-2">
-          <v-btn v-if="selectedIds.length" color="#00897B" variant="flat" rounded size="small" prepend-icon="mdi-printer" :loading="loadingBatchPrint" @click="loadPrintMultiple">{{ $t('print') }} ({{ selectedIds.length }})</v-btn>
-          <v-btn v-if="selectedIds.length && auth.hasPermission('order_transfers.delete')" color="error" variant="tonal" rounded size="small" prepend-icon="mdi-delete" @click="confirmBulkDelete">{{ $t('delete') }} ({{ selectedIds.length }})</v-btn>
-
-          <v-chip size="small" variant="tonal" color="#00897B" class="font-weight-medium">
-            {{ colFilteredItems.length }} / {{ transfers.length }} {{ $t('records') }}
-          </v-chip>
-
-          <v-divider vertical class="mx-1 my-1" style="height: 22px;"></v-divider>
-
-          <!-- Columns Manager -->
-          <TableColumnManager
-            :columns="configColumns"
-            :color="moduleColor"
-            :hidden-columns="hiddenColumns"
-            :pin-state="pinState"
-            @toggle-visibility="toggleColumnVisibility"
-            @show-all="showAllColumns"
-            @hide-all="hideAllColumns"
-            @move-up="moveColumnUp"
-            @move-down="moveColumnDown"
-            @set-pin="setPin($event.key, $event.side)"
-            @reset="resetTableConfig"
-            @reorder="onColumnManagerReorder"
-          />
-
-          <!-- Export Menu (Excel & CSV) -->
-          <v-menu location="bottom end" :close-on-content-click="true">
-            <template #activator="{ props: expProps }">
-              <v-btn
-                v-bind="expProps"
-                variant="tonal"
-                color="#4CAF50"
-                size="small"
-                rounded="lg"
-                prepend-icon="mdi-file-export-outline"
-                class="font-weight-medium"
-              >
-                {{ $t('export') || 'Export' }}
-                <v-icon end size="14">mdi-chevron-down</v-icon>
-              </v-btn>
-            </template>
-            <v-list density="compact" class="py-1 rounded-lg" elevation="6">
-              <v-list-item prepend-icon="mdi-file-excel-outline" @click="exportTableToExcel()">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.xlsx)
-                </v-list-item-title>
-              </v-list-item>
-              <v-list-item prepend-icon="mdi-file-delimited-outline" @click="exportTableToCsv()">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_all_filtered', { count: colFilteredItems.length }) }} (.csv)
-                </v-list-item-title>
-              </v-list-item>
-              <v-divider v-if="selectedIds.length" class="my-1"></v-divider>
-              <v-list-item v-if="selectedIds.length" prepend-icon="mdi-file-excel-outline" @click="exportSelectedToExcel">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_selected_only', { count: selectedIds.length }) }} (.xlsx)
-                </v-list-item-title>
-              </v-list-item>
-              <v-list-item v-if="selectedIds.length" prepend-icon="mdi-file-delimited-outline" @click="exportSelectedToCsv">
-                <v-list-item-title class="text-caption font-weight-medium">
-                  {{ $t('export_selected_only', { count: selectedIds.length }) }} (.csv)
-                </v-list-item-title>
-              </v-list-item>
-            </v-list>
-          </v-menu>
-
-          <!-- Expand View Button -->
-          <v-btn
-            :variant="isExpandedView ? 'flat' : 'elevated'"
-            :color="isExpandedView ? 'warning' : '#00897B'"
-            rounded="lg"
-            size="small"
-            class="ot-filter-btn font-weight-bold"
-            :class="{ 'text-white': !isExpandedView }"
-            :prepend-icon="isExpandedView ? 'mdi-arrow-collapse-all' : 'mdi-arrow-expand-all'"
-            :title="isExpandedView ? $t('collapse_view') : $t('expand_view')"
-            @click="toggleExpandedView"
-          >
-            {{ isExpandedView ? $t('collapse_view') : $t('expand_view') }}
-          </v-btn>
-        </div>
-      </div>
-    </div>
-
     <!-- Table Container (Supports Normal Mode and Expanded Fullscreen Mode) -->
     <div
       class="ot-table-container"
@@ -252,10 +133,10 @@
         ['density-' + tableDensity]: true,
       }"
     >
-      <!-- Dedicated Command Bar when Expanded View is Active -->
-      <div v-if="isExpandedView" class="ot-fullscreen-header mb-3 pa-2 px-3 rounded-xl">
-        <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-          <!-- Left: Module Brand & Live KPI Chips -->
+      <!-- Unified Command & Filter Toolbar -->
+      <div class="ot-toolbar erp-dt-toolbar mb-3 pa-3 rounded-xl">
+        <!-- Fullscreen Context Header Strip -->
+        <div v-if="isExpandedView" class="erp-dt-fs-strip">
           <div class="d-flex align-center ga-2 flex-wrap">
             <div class="d-flex align-center ga-2 mr-1">
               <v-avatar size="32" color="#00897B" variant="flat" rounded="lg">
@@ -267,33 +148,111 @@
               </div>
             </div>
 
-            <v-chip size="small" variant="tonal" color="#00897B" class="font-weight-bold">
+            <v-chip size="small" variant="tonal" color="#00897B" class="font-weight-bold fnm-currency-num">
               <v-icon start size="14">mdi-counter</v-icon>
               {{ colFilteredItems.length }} / {{ transfers.length }} {{ $t('records') }}
             </v-chip>
-            <v-chip size="small" variant="tonal" color="#00897B" class="font-weight-bold">
+            <v-chip size="small" variant="tonal" color="#00897B" class="font-weight-bold fnm-currency-num">
               <v-icon start size="14">mdi-cash</v-icon>
               {{ formatNum(totalAmount) }}
             </v-chip>
           </div>
 
-          <!-- Right: Search, Density, Print Selected, Columns Manager, Export, Bulk Actions & Exit -->
-          <div class="d-flex align-center ga-2 flex-wrap">
+          <v-btn
+            variant="flat"
+            color="error"
+            rounded="pill"
+            size="small"
+            prepend-icon="mdi-fullscreen-exit"
+            class="erp-dt-btn font-weight-bold text-white shadow-sm"
+            @click="exitExpandedView"
+          >
+            {{ $t('exit_expand_view') }}
+            <v-chip size="x-small" color="white" variant="outlined" class="ml-1 font-weight-bold px-1" style="height: 18px; font-size: 10px;">ESC</v-chip>
+          </v-btn>
+        </div>
+
+        <!-- Main Command Row -->
+        <div class="erp-dt-row-main">
+          <!-- Left Side: Quick Search & Module Actions -->
+          <div class="erp-dt-left">
             <v-text-field
               v-model="searchQuery"
               density="compact"
               variant="outlined"
-              rounded="lg"
+              rounded="pill"
               hide-details
               clearable
               color="#00897B"
               prepend-inner-icon="mdi-magnify"
-              :placeholder="$t('search_records_placeholder') || 'Search records...'"
-              style="min-width: 170px; max-width: 220px;"
+              class="erp-dt-search"
+              :placeholder="$t('search_records_placeholder')"
             ></v-text-field>
 
+            <v-btn
+              variant="tonal"
+              color="#00897B"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              prepend-icon="mdi-refresh"
+              @click="fetchTransfers(true)"
+              :loading="loading"
+            >
+              {{ $t('refresh') }}
+            </v-btn>
+
+            <v-btn
+              v-if="selectedIds.length"
+              color="#00897B"
+              variant="flat"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn text-white font-weight-bold"
+              prepend-icon="mdi-printer"
+              :loading="loadingBatchPrint"
+              @click="loadPrintMultiple"
+            >
+              {{ $t('print') }} ({{ selectedIds.length }})
+            </v-btn>
+
+            <v-btn
+              v-if="selectedIds.length && auth.hasPermission('order_transfers.delete')"
+              color="error"
+              variant="tonal"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              prepend-icon="mdi-delete"
+              @click="confirmBulkDelete"
+            >
+              {{ $t('delete_selected') }} ({{ selectedIds.length }})
+            </v-btn>
+
+            <v-btn
+              v-if="Object.values(colFilters).some(f=>f&&f.length)"
+              variant="text"
+              color="warning"
+              rounded="pill"
+              size="small"
+              class="erp-dt-btn"
+              prepend-icon="mdi-filter-off"
+              @click="colFilters={}"
+            >
+              {{ $t('clear_filters') }}
+            </v-btn>
+          </div>
+
+          <!-- Right Side: Records Counter, Density, Columns Manager, Export & Expand View -->
+          <div class="erp-dt-right">
+            <v-chip v-if="!isExpandedView" size="small" variant="tonal" color="#00897B" class="font-weight-medium fnm-currency-num">
+              {{ colFilteredItems.length }} / {{ transfers.length }} {{ $t('records') }}
+            </v-chip>
+
+            <div class="erp-dt-divider"></div>
+
             <!-- Table Density Selector -->
-            <div class="d-flex align-center border rounded-lg pa-0-5 bg-surface">
+            <div class="erp-dt-density-group">
               <v-btn
                 size="x-small"
                 icon
@@ -326,10 +285,7 @@
               </v-btn>
             </div>
 
-            <!-- Print Batch Button -->
-            <v-btn v-if="selectedIds.length" color="#00897B" variant="flat" rounded size="small" prepend-icon="mdi-printer" :loading="loadingBatchPrint" @click="loadPrintMultiple">{{ $t('print') }} ({{ selectedIds.length }})</v-btn>
-
-            <!-- Column Visibility & Order Manager -->
+            <!-- Columns Manager -->
             <TableColumnManager
               :columns="configColumns"
               :color="moduleColor"
@@ -345,7 +301,7 @@
               @reorder="onColumnManagerReorder"
             />
 
-            <!-- Export Menu -->
+            <!-- Export Menu (Excel & CSV) -->
             <v-menu location="bottom end" :close-on-content-click="true">
               <template #activator="{ props: expProps }">
                 <v-btn
@@ -353,11 +309,11 @@
                   variant="tonal"
                   color="#4CAF50"
                   size="small"
-                  rounded="lg"
+                  rounded="pill"
                   prepend-icon="mdi-file-export-outline"
-                  class="font-weight-medium"
+                  class="erp-dt-btn font-weight-medium"
                 >
-                  {{ $t('export') || 'Export' }}
+                  {{ $t('export') }}
                   <v-icon end size="14">mdi-chevron-down</v-icon>
                 </v-btn>
               </template>
@@ -386,33 +342,19 @@
               </v-list>
             </v-menu>
 
-            <!-- Bulk Delete -->
+            <!-- Expand View Button -->
             <v-btn
-              v-if="selectedIds.length && auth.hasPermission('order_transfers.delete')"
-              variant="tonal"
-              color="error"
-              rounded="lg"
+              v-if="!isExpandedView"
+              variant="elevated"
+              color="#00897B"
+              rounded="pill"
               size="small"
-              prepend-icon="mdi-delete"
-              @click="confirmBulkDelete"
+              class="erp-dt-btn text-white font-weight-bold"
+              prepend-icon="mdi-arrow-expand-all"
+              :title="$t('expand_view')"
+              @click="toggleExpandedView"
             >
-              {{ $t('delete_selected') }} ({{ selectedIds.length }})
-            </v-btn>
-
-            <v-divider vertical class="mx-1 my-1" style="height: 22px;"></v-divider>
-
-            <!-- Exit Fullscreen Button -->
-            <v-btn
-              variant="flat"
-              color="error"
-              rounded="lg"
-              size="small"
-              prepend-icon="mdi-fullscreen-exit"
-              @click="exitExpandedView"
-              class="font-weight-bold text-white shadow-sm"
-            >
-              {{ $t('exit_expand_view') }}
-              <v-chip size="x-small" color="white" variant="outlined" class="ml-1 font-weight-bold px-1" style="height: 18px; font-size: 10px;">ESC</v-chip>
+              {{ $t('expand_view') }}
             </v-btn>
           </div>
         </div>
@@ -718,7 +660,6 @@ export default {
 .ot-date-presets-wrapper { width: 100%; overflow-x: auto; scrollbar-width: none; }
 .ot-selected-range { font-family: 'Inter', sans-serif; }
 
-.ot-toolbar { background: rgba(var(--v-theme-surface), .8); border: 1px solid rgba(var(--v-border-color), .12); }
 .ot-table-wrap {
   overflow: auto;
   max-height: calc(100vh - 300px);
@@ -802,17 +743,18 @@ export default {
   border-radius: 0 !important;
   box-shadow: none !important;
 }
+.ot-fullscreen-mode .ot-toolbar {
+  flex-shrink: 0;
+}
+.ot-fullscreen-mode .ot-active-sorts-strip {
+  flex-shrink: 0;
+}
 .ot-fullscreen-mode .ot-table-wrap {
   flex: 1 1 0% !important;
+  min-height: 0 !important;
   height: 100% !important;
   max-height: none !important;
   overflow: auto !important;
-}
-.ot-fullscreen-header {
-  background: rgba(var(--v-theme-surface), 0.98);
-  border: 1px solid rgba(0, 137, 123, 0.25);
-  box-shadow: 0 2px 12px rgba(0, 137, 123, 0.08);
-  flex-shrink: 0;
 }
 
 /* Density Controls */

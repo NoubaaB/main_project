@@ -2138,10 +2138,272 @@ tr.sp-dt-row.erp-row-invoiced--just-invoiced {
   .erp-invoiced-lock-badge,
   .erp-invoice-spotlight,
   .erp-invoice-spotlight__btn,
-  .erp-invoice-spotlight-btn {
+  .erp-invoice-spotlight-btn,
+  .erp-dt-toolbar,
+  .erp-dt-density-group,
+  .erp-inv-panel {
     transition: none !important;
     transform: none !important;
   }
+}
+
+/* ==========================================================================
+   Unified Enterprise Data Table Toolbar & Invoice Creation Studio
+   ========================================================================== */
+.erp-dt-toolbar {
+  border-radius: 16px;
+  padding: 10px 14px;
+  background: rgba(var(--v-theme-surface), 0.96);
+  border: 1px solid rgba(var(--v-border-color), 0.14);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+  flex-shrink: 0;
+  overflow: visible;
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.erp-dt-fs-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(var(--v-border-color), 0.1);
+}
+
+.erp-dt-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.erp-dt-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 240px;
+}
+
+.erp-dt-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.erp-dt-divider {
+  width: 1px;
+  height: 22px;
+  background: rgba(var(--v-border-color), 0.16);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.erp-dt-search {
+  min-width: 220px;
+  width: 250px;
+  max-width: 300px;
+  flex: 0 1 250px;
+
+  .v-field {
+    min-height: 34px;
+    height: 34px;
+    font-size: 13px;
+  }
+
+  .v-field__input {
+    min-height: 34px;
+    padding-top: 0;
+    padding-bottom: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .v-field__prepend-inner,
+  .v-field__append-inner,
+  .v-field__clearable {
+    padding-top: 0;
+    align-items: center;
+  }
+}
+
+.erp-dt-btn {
+  height: 34px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.2px;
+  text-transform: none !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.erp-dt-density-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  height: 34px;
+  border-radius: 9999px;
+  background: #F1F5F9;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+
+  .v-btn {
+    width: 26px !important;
+    height: 26px !important;
+    min-width: 26px !important;
+    border-radius: 9999px !important;
+    padding: 0 !important;
+  }
+}
+
+/* Enterprise Invoice Creation Studio Card */
+.erp-inv-panel {
+  --erp-inv-panel-accent: #E65100;
+  --erp-inv-panel-rgb: 230, 81, 0;
+
+  margin-top: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(var(--erp-inv-panel-rgb), 0.28);
+  background:
+    linear-gradient(
+      135deg,
+      rgba(var(--erp-inv-panel-rgb), 0.055) 0%,
+      rgba(var(--erp-inv-panel-rgb), 0.015) 100%
+    ),
+    rgb(var(--v-theme-surface));
+  transition:
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.erp-inv-panel--supplier {
+  --erp-inv-panel-accent: #E65100;
+  --erp-inv-panel-rgb: 230, 81, 0;
+}
+
+.erp-inv-panel--client {
+  --erp-inv-panel-accent: #00838F;
+  --erp-inv-panel-rgb: 0, 131, 143;
+}
+
+.erp-inv-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(var(--erp-inv-panel-rgb), 0.16);
+}
+
+.erp-inv-panel__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid rgba(var(--erp-inv-panel-rgb), 0.16);
+}
+
+.erp-inv-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgba(var(--v-border-color), 0.05);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.erp-inv-po-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 12px 2px 6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(var(--erp-inv-panel-rgb), 0.28);
+  background: rgba(var(--erp-inv-panel-rgb), 0.06);
+}
+
+/* Dark Theme Support for Unified Toolbar & Invoice Studio */
+.theme-dark,
+.v-theme--dark,
+[data-theme="dark"] {
+  .erp-dt-toolbar {
+    background: rgba(30, 41, 59, 0.92);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.34);
+  }
+
+  .erp-dt-fs-strip {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .erp-dt-density-group {
+    background: #0F172A;
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .erp-inv-panel {
+    border-color: rgba(var(--erp-inv-panel-rgb), 0.42);
+    background:
+      linear-gradient(
+        135deg,
+        rgba(var(--erp-inv-panel-rgb), 0.12) 0%,
+        rgba(var(--erp-inv-panel-rgb), 0.04) 100%
+      ),
+      #1E293B;
+  }
+
+  .erp-inv-metric {
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .erp-inv-po-toggle {
+    border-color: rgba(var(--erp-inv-panel-rgb), 0.42);
+    background: rgba(var(--erp-inv-panel-rgb), 0.12);
+  }
+}
+
+/* Fullscreen Safety Rules for Expandable Drawers & Invoice Studio */
+.lc-fullscreen-mode,
+.ls-fullscreen-mode,
+.lp-fullscreen-mode,
+.sp-dt-fullscreen-mode,
+.li-fullscreen-mode,
+.ot-fullscreen-mode,
+.lwt-fullscreen-mode {
+  .adv-panel,
+  .erp-dt-adv-drawer {
+    max-height: 36vh;
+    overflow-y: auto;
+  }
+
+  .erp-inv-panel {
+    max-height: 44vh;
+    overflow-y: auto;
+  }
+}
+
+/* VCalendar DatePicker Popover Always Layers Above Expanded Fullscreen Mode */
+.vc-popover-content-wrapper {
+  z-index: 2500 !important;
 }
 
 

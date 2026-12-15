@@ -5463,5 +5463,12 @@
   "home_loading_workspace": "Loading home workspace",
   "inv_distinction_sealed_tooltip": "Invoiced and locked ({ref})",
   "inv_distinction_part_invoiced_tooltip": "Linked invoices: {supplier} supplier, {client} client",
-  "view_client_invoice": "View Client Invoice"
+  "view_client_invoice": "View Client Invoice",
+  "create_supplier_invoice": "Create Supplier Invoice",
+  "create_client_invoice": "Create Client Invoice",
+  "create_invoice": "Create Invoice",
+  "invoice_setup": "Invoice Setup",
+  "select_uninvoiced_to_invoice": "Select uninvoiced records from the same partner to create an invoice",
+  "records_selected": "records selected",
+  "save_invoice": "Save Invoice"
 }

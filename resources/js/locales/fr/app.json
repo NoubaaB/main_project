@@ -5463,5 +5463,12 @@
   "home_loading_workspace": "Chargement de l'espace d'accueil",
   "inv_distinction_sealed_tooltip": "Facturé et verrouillé ({ref})",
   "inv_distinction_part_invoiced_tooltip": "Factures liées : {supplier} fournisseur, {client} client",
-  "view_client_invoice": "Voir facture client"
+  "view_client_invoice": "Voir facture client",
+  "create_supplier_invoice": "Créer facture fournisseur",
+  "create_client_invoice": "Créer facture client",
+  "create_invoice": "Créer une facture",
+  "invoice_setup": "Configuration facture",
+  "select_uninvoiced_to_invoice": "Sélectionnez des enregistrements non facturés du même partenaire pour créer une facture",
+  "records_selected": "enregistrements sélectionnés",
+  "save_invoice": "Enregistrer facture"
 }

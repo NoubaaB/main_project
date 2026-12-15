@@ -5463,5 +5463,12 @@
   "home_loading_workspace": "Cargando espacio de inicio",
   "inv_distinction_sealed_tooltip": "Facturado y bloqueado ({ref})",
   "inv_distinction_part_invoiced_tooltip": "Facturas vinculadas: {supplier} proveedor, {client} cliente",
-  "view_client_invoice": "Ver factura de cliente"
+  "view_client_invoice": "Ver factura de cliente",
+  "create_supplier_invoice": "Crear factura de proveedor",
+  "create_client_invoice": "Crear factura de cliente",
+  "create_invoice": "Crear factura",
+  "invoice_setup": "Configuración de factura",
+  "select_uninvoiced_to_invoice": "Seleccione registros no facturados del mismo socio para crear una factura",
+  "records_selected": "registros seleccionados",
+  "save_invoice": "Guardar factura"
 }
