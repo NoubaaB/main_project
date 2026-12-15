@@ -298,7 +298,7 @@ class AiTriggerController extends Controller
     }
 
     /**
-     * Extract structured trigger specification from a natural-language request via LM Studio.
+     * Extract structured trigger specification from a natural-language request via Unsloth Studio.
      *
      * @return array<string, mixed>|null
      */
@@ -306,7 +306,7 @@ class AiTriggerController extends Controller
     {
         try {
             $prompts = $this->promptBuilder->buildTriggerExtractionPrompt($user, $naturalPrompt);
-            $jsonResult = $this->lm->chatJson([
+            $jsonResult = app(LmStudioClient::class)->chatJson([
                 ['role' => 'system', 'content' => $prompts['system']],
                 ['role' => 'user', 'content' => $prompts['user']],
             ], $user->getDefaultAIModel(), ['thinking_mode' => 'off', 'temperature' => 0.1]);

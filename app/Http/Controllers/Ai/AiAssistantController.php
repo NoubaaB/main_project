@@ -35,7 +35,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Discover all non-embedding LLMs/VLMs from LM Studio filtered by user RBAC authorization.
+     * Discover all non-embedding LLMs/VLMs from Unsloth Studio filtered by user RBAC authorization.
      */
     public function models(Request $request): JsonResponse
     {
@@ -114,7 +114,7 @@ class AiAssistantController extends Controller
                 'thinking_modes' => ['off', 'low', 'medium', 'high'],
                 'supports_vision' => false,
                 'supports_tools' => true,
-                'tag' => $online ? 'LM Studio' : 'Fallback',
+                'tag' => $online ? 'Unsloth Studio' : 'Fallback',
             ];
             $resolvedDefault = $userDefaultRaw;
         }
@@ -132,7 +132,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Load the selected LLM model into LM Studio memory on demand.
+     * Load the selected LLM model into Unsloth Studio memory on demand.
      */
     public function loadModel(Request $request): JsonResponse
     {
@@ -141,7 +141,7 @@ class AiAssistantController extends Controller
 
         $validated = $request->validate([
             'model' => 'required|string|max:200',
-            'context_length' => 'nullable|integer|min:512|max:262144',
+            'context_length' => 'nullable|integer|min:512|max:1048576',
         ]);
 
         $requested = trim((string) $validated['model']);
@@ -187,6 +187,66 @@ class AiAssistantController extends Controller
             return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
         } catch (Throwable $e) {
             Log::warning('[AiAssistantController] loadModel failed: ' . $e->getMessage());
+
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 502);
+        }
+    }
+
+    /**
+     * Unload an active LLM model from Unsloth Studio memory.
+     */
+    public function unloadModel(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'model' => 'required|string|max:200',
+        ]);
+
+        if (!$user->canSelectAIModel()) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'You do not have permission to switch or unload AI models.',
+                'required_permission' => 'ai.select_model',
+            ], 403);
+        }
+
+        $requested = trim((string) $validated['model']);
+        if ($this->lm->isEmbeddingModel($requested)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Embedding models cannot be unloaded via AI chat.',
+            ], 422);
+        }
+
+        $resolved = $this->lm->resolveModelIdAlias($requested);
+        if ($this->lm->isEmbeddingModel($resolved)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Embedding models cannot be unloaded via AI chat.',
+            ], 422);
+        }
+
+        if (!$user->isModelAllowed($resolved) && !$user->isModelAllowed($requested)) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Selected AI model is not authorized for your role.',
+                'required_permission' => 'ai.select_model',
+            ], 403);
+        }
+
+        try {
+            $result = $this->lm->unloadModel($resolved);
+
+            return response()->json(array_merge(['ok' => true], $result));
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            Log::warning('[AiAssistantController] unloadModel failed: ' . $e->getMessage());
 
             return response()->json([
                 'ok' => false,
@@ -242,7 +302,7 @@ class AiAssistantController extends Controller
             $canViewSql = $user->canViewAISql();
 
             try {
-                // Step 1: Ensure selected model is loaded in LM Studio (emitting loading_model stage if needed)
+                // Step 1: Ensure selected model is loaded in Unsloth Studio (emitting loading_model stage if needed)
                 $this->ensureModelLoadedIfNeeded($targetModel, function (array $stagePayload): void {
                     $this->emitSse('stage', $stagePayload);
                 });
@@ -1321,7 +1381,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Check whether the target LLM is already loaded in LM Studio and auto-load it on demand.
+     * Check whether the target LLM is already loaded in Unsloth Studio and auto-load it on demand.
      */
     private function ensureModelLoadedIfNeeded(string $targetModel, ?callable $onStage = null): void
     {
@@ -1656,7 +1716,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Request a read-only SQL query from LM Studio, automatically retrying once with a 3,500-char
+     * Request a read-only SQL query from Unsloth Studio, automatically retrying once with a 3,500-char
      * priority-table schema if the model rejects the prompt for context overflow.
      *
      * @param array<int, string> $priorityTables

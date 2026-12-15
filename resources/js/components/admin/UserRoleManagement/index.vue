@@ -743,15 +743,38 @@
                 hide-details
               >
                 <template #item="{ item, props: p }">
-                  <v-list-item v-bind="p">
+                  <v-list-item v-bind="p" title="">
+                    <v-list-item-title class="text-body-2 font-weight-medium">
+                      {{ item.raw?.name || item.title }}
+                    </v-list-item-title>
+                    <v-list-item-subtitle
+                      v-if="item.raw?.quantization || item.raw?.max_context_length"
+                      class="text-caption d-flex align-center ga-1 flex-wrap"
+                    >
+                      <span v-if="item.raw?.quantization">{{ item.raw.quantization }}</span>
+                      <span v-if="item.raw?.max_context_length">
+                        <template v-if="item.raw?.quantization">· </template>{{ $t('ai_model_ctx', { ctx: formatAiContextLength(item.raw.max_context_length) }) }}
+                      </span>
+                    </v-list-item-subtitle>
                     <template #append>
-                      <v-chip
-                        size="x-small"
-                        :color="item.raw?.is_loaded ? 'success' : '#AD1457'"
-                        variant="tonal"
-                      >
-                        {{ item.raw?.tag || 'LLM' }}
-                      </v-chip>
+                      <div class="d-flex align-center ga-1">
+                        <v-chip
+                          v-if="item.raw?.is_loaded"
+                          size="x-small"
+                          color="success"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ $t('ai_model_loaded') }}
+                        </v-chip>
+                        <v-chip
+                          size="x-small"
+                          color="#AD1457"
+                          variant="tonal"
+                        >
+                          {{ item.raw?.tag || 'Unsloth Studio' }}
+                        </v-chip>
+                      </div>
                     </template>
                   </v-list-item>
                 </template>
@@ -781,6 +804,42 @@
                     <v-chip v-bind="p" size="small" color="#AD1457" variant="tonal" class="font-weight-medium">
                       {{ item.raw.name }}
                     </v-chip>
+                  </template>
+                  <template #item="{ item, props: p }">
+                    <v-list-item v-bind="p" title="">
+                      <v-list-item-title class="text-body-2 font-weight-medium">
+                        {{ item.raw?.name || item.title }}
+                      </v-list-item-title>
+                      <v-list-item-subtitle
+                        v-if="item.raw?.quantization || item.raw?.max_context_length"
+                        class="text-caption d-flex align-center ga-1 flex-wrap"
+                      >
+                        <span v-if="item.raw?.quantization">{{ item.raw.quantization }}</span>
+                        <span v-if="item.raw?.max_context_length">
+                          <template v-if="item.raw?.quantization">· </template>{{ $t('ai_model_ctx', { ctx: formatAiContextLength(item.raw.max_context_length) }) }}
+                        </span>
+                      </v-list-item-subtitle>
+                      <template #append>
+                        <div class="d-flex align-center ga-1">
+                          <v-chip
+                            v-if="item.raw?.is_loaded"
+                            size="x-small"
+                            color="success"
+                            variant="tonal"
+                            class="font-weight-bold"
+                          >
+                            {{ $t('ai_model_loaded') }}
+                          </v-chip>
+                          <v-chip
+                            size="x-small"
+                            color="#AD1457"
+                            variant="tonal"
+                          >
+                            {{ item.raw?.tag || 'Unsloth Studio' }}
+                          </v-chip>
+                        </div>
+                      </template>
+                    </v-list-item>
                   </template>
                 </v-select>
               </div>
@@ -1231,11 +1290,11 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
-const DEFAULT_AI_MODEL_ID = 'qwen/qwen4-35b-a3b';
+const DEFAULT_AI_MODEL_ID = 'lmstudio-community/Qwen4-35B-A3B-GGUF';
 const EMBEDDING_AI_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
 const FALLBACK_AI_MODELS = [
-  { id: 'qwen/qwen4-35b-a3b', slug: 'qwen4-35b-a3b', name: 'Qwen4 35B A3B', tag: 'LLM', type: 'llm', is_embedding: false },
-  { id: 'qwen/qwen3.8-27b', slug: 'qwen3.8-27b', name: 'Qwen 3.8 27B', tag: 'LLM', type: 'llm', is_embedding: false },
+  { id: 'lmstudio-community/Qwen4-35B-A3B-GGUF', slug: 'Qwen4-35B-A3B-GGUF', name: 'Qwen4 35B A3B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 1048576, tag: 'Unsloth Studio • Default', type: 'llm', is_embedding: false },
+  { id: 'lmstudio-community/Qwen3.8-27B-GGUF', slug: 'Qwen3.8-27B-GGUF', name: 'Qwen 3.8 27B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 262144, tag: 'Unsloth Studio', type: 'llm', is_embedding: false },
   { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', tag: 'Carbon Core', type: 'llm', is_embedding: false },
   { id: 'gemini-4-argon', name: 'Gemini 4 Argon', tag: 'Ultra Fast', type: 'llm', is_embedding: false },
   { id: 'gemini-4-neon', name: 'Gemini 4 Neon', tag: 'Visual Analytics', type: 'llm', is_embedding: false },
@@ -1275,15 +1334,26 @@ function filterNonEmbeddingAiModels(list) {
     seen.add(id);
     if (typeof raw === 'string') {
       const slug = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
-      clean.push({ id, slug, name: slug, tag: 'LLM', type: 'llm', is_embedding: false });
+      clean.push({ id, slug, name: slug, tag: 'Unsloth Studio', type: 'llm', is_embedding: false });
     } else {
       const slug = String(raw.slug || (id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id));
+      const isLoaded = Boolean(
+        raw.is_loaded
+        || raw.loaded === true
+        || raw.status?.value === 'loaded'
+        || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0)
+        || raw.state === 'loaded'
+      );
+      const fallbackTag = isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
       clean.push({
         ...raw,
         id,
         slug,
-        name: String(raw.name || raw.display_name || slug || id),
-        tag: String(raw.tag || (raw.is_loaded ? 'LLM • Loaded' : 'LLM')),
+        name: String(raw.name || raw.display_name || raw.display_label || slug || id),
+        is_loaded: isLoaded,
+        quantization: String(raw.quantization || raw.quant || ''),
+        max_context_length: raw.max_context_length ?? raw.native_context_length ?? raw.context_length ?? null,
+        tag: String(raw.tag || fallbackTag),
         is_embedding: false,
       });
     }
@@ -1713,9 +1783,25 @@ export default {
       const widths = ['60%', '75%', '85%', '55%'];
       return widths[(row + colIdx) % widths.length];
     },
+    formatAiContextLength(ctx) {
+      const n = Number(ctx || 0);
+      if (!n) return '';
+      return n >= 1000 ? `${Math.round(n / 1024)}K` : String(n);
+    },
     getModelName(modelId) {
       if (!modelId) return '-';
-      const m = this.allAiModels.find(item => item.id === modelId || item.key === modelId || item.slug === modelId);
+      const normalize = (v) => String(v || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^.*\//, '')
+        .replace(/[-_]gguf$/i, '');
+      const targetNorm = normalize(modelId);
+      const m = this.allAiModels.find((item) => (
+        item.id === modelId
+        || item.key === modelId
+        || item.slug === modelId
+        || (targetNorm && (normalize(item.id) === targetNorm || normalize(item.slug) === targetNorm))
+      ));
       return m ? m.name : modelId;
     },
 

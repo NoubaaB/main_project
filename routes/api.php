@@ -581,6 +581,7 @@ Route::middleware(["auth:sanctum"])->group(
             // Models Discovery & On-Demand Loading
             Route::get('models', [AiAssistantController::class, 'models']);
             Route::post('models/load', [AiAssistantController::class, 'loadModel']);
+            Route::post('models/unload', [AiAssistantController::class, 'unloadModel']);
 
             // Authorized Routes Inspection
             Route::get('routes', [AiAssistantController::class, 'routes']);

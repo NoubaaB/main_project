@@ -17,21 +17,23 @@ class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
-    public const DEFAULT_AI_MODEL = 'qwen/qwen4-35b-a3b';
+    public const DEFAULT_AI_MODEL = 'lmstudio-community/Qwen4-35B-A3B-GGUF';
 
     public const ALL_AI_MODELS = [
-        'qwen/qwen4-35b-a3b',
-        'qwen/qwen3.8-27b',
+        'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
     ];
 
     public const ALL_AI_MODELS_DETAILS = [
         [
-            'id' => 'qwen/qwen4-35b-a3b',
-            'key' => 'qwen/qwen4-35b-a3b',
-            'slug' => 'qwen4-35b-a3b',
+            'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'key' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'slug' => 'Qwen4-35B-A3B-GGUF',
             'name' => 'Qwen4 35B A3B',
             'display_name' => 'Qwen4 35B A3B',
-            'tag' => 'LM Studio • Default',
+            'quantization' => 'Q4_K_M',
+            'max_context_length' => 1048576,
+            'tag' => 'Unsloth Studio • Default',
             'type' => 'llm',
             'is_embedding' => false,
             'supports_reasoning' => true,
@@ -40,12 +42,14 @@ class User extends Authenticatable
             'supports_tools' => false,
         ],
         [
-            'id' => 'qwen/qwen3.8-27b',
-            'key' => 'qwen/qwen3.8-27b',
-            'slug' => 'qwen3.8-27b',
+            'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'key' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'slug' => 'Qwen3.8-27B-GGUF',
             'name' => 'Qwen3.8 27B',
             'display_name' => 'Qwen3.8 27B',
-            'tag' => 'LM Studio',
+            'quantization' => 'Q4_K_M',
+            'max_context_length' => 262144,
+            'tag' => 'Unsloth Studio',
             'type' => 'llm',
             'is_embedding' => false,
             'supports_reasoning' => true,
@@ -55,7 +59,7 @@ class User extends Authenticatable
         ],
     ];
 
-    /** Legacy non-LM-Studio defaults cleaned up gracefully when resolving fallback defaults. */
+    /** Legacy non-Unsloth-Studio defaults cleaned up gracefully when resolving fallback defaults. */
     private const LEGACY_CLOUD_AI_MODELS = [
         'gemini-4-carbon',
         'gemini-4-argon',
@@ -172,13 +176,13 @@ class User extends Authenticatable
 
     public static function defaultConfiguredAiModel(): string
     {
-        $configured = trim((string) config('services.lmstudio.model', self::DEFAULT_AI_MODEL));
+        $configured = trim((string) (config('services.unsloth.model') ?: config('services.lmstudio.model') ?: self::DEFAULT_AI_MODEL));
 
         return $configured !== '' ? $configured : self::DEFAULT_AI_MODEL;
     }
 
     /**
-     * Get all supported non-embedding model IDs (merging cached live LM Studio models without network I/O).
+     * Get all supported non-embedding model IDs (merging cached live Unsloth Studio models without network I/O).
      */
     public static function allModelIds(): array
     {
@@ -219,7 +223,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Resolve a bare model slug or alias (e.g., "qwen4-35b-a3b") to its canonical ID.
+     * Resolve a bare model slug or legacy alias (e.g., "qwen4-35b-a3b", "qwen/qwen4-35b-a3b") to its canonical ID.
      */
     public static function resolveAiModelAlias(?string $requestedModel, array $availableIds = []): string
     {
@@ -233,47 +237,72 @@ class User extends Authenticatable
             return (string) $instanceAliases[strtolower($clean)];
         }
 
-        $candidates = array_values(array_unique(array_filter(array_merge(
+        $cleanAvailable = array_values(array_unique(array_filter(
             array_map(fn ($v) => trim((string) $v), $availableIds),
-            self::allModelIds()
-        ), fn ($v) => $v !== '')));
+            fn ($v) => $v !== ''
+        )));
 
-        if (in_array($clean, $candidates, true)) {
-            return $clean;
-        }
+        $fallbackIds = array_values(array_unique(array_filter(
+            self::allModelIds(),
+            fn ($v) => trim((string) $v) !== ''
+        )));
+
+        $candidateGroups = !empty($cleanAvailable)
+            ? [$cleanAvailable, $fallbackIds]
+            : [$fallbackIds];
 
         $lowerClean = strtolower($clean);
-        foreach ($candidates as $candidate) {
-            if (strtolower($candidate) === $lowerClean) {
-                return $candidate;
-            }
-        }
-
         $slugClean = str_contains($lowerClean, '/')
             ? substr($lowerClean, strrpos($lowerClean, '/') + 1)
             : $lowerClean;
-
-        foreach ($candidates as $candidate) {
-            $lowerCandidate = strtolower($candidate);
-            $candidateSlug = str_contains($lowerCandidate, '/')
-                ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
-                : $lowerCandidate;
-
-            if ($candidateSlug === $slugClean) {
-                return $candidate;
-            }
-        }
-
         $normalizedClean = (string) preg_replace('/[\s_]+/', '-', $slugClean);
-        foreach ($candidates as $candidate) {
-            $lowerCandidate = strtolower($candidate);
-            $candidateSlug = str_contains($lowerCandidate, '/')
-                ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
-                : $lowerCandidate;
-            $normalizedCandidate = (string) preg_replace('/[\s_]+/', '-', $candidateSlug);
+        $strippedClean = (string) preg_replace('/[-_]+gguf$/', '', $normalizedClean);
 
-            if ($normalizedClean !== '' && $normalizedCandidate === $normalizedClean) {
-                return $candidate;
+        foreach ($candidateGroups as $candidates) {
+            if (in_array($clean, $candidates, true)) {
+                return $clean;
+            }
+
+            foreach ($candidates as $candidate) {
+                if (strtolower($candidate) === $lowerClean) {
+                    return $candidate;
+                }
+            }
+
+            foreach ($candidates as $candidate) {
+                $lowerCandidate = strtolower($candidate);
+                $candidateSlug = str_contains($lowerCandidate, '/')
+                    ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
+                    : $lowerCandidate;
+
+                if ($candidateSlug === $slugClean) {
+                    return $candidate;
+                }
+            }
+
+            foreach ($candidates as $candidate) {
+                $lowerCandidate = strtolower($candidate);
+                $candidateSlug = str_contains($lowerCandidate, '/')
+                    ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
+                    : $lowerCandidate;
+                $normalizedCandidate = (string) preg_replace('/[\s_]+/', '-', $candidateSlug);
+
+                if ($normalizedClean !== '' && $normalizedCandidate === $normalizedClean) {
+                    return $candidate;
+                }
+            }
+
+            foreach ($candidates as $candidate) {
+                $lowerCandidate = strtolower($candidate);
+                $candidateSlug = str_contains($lowerCandidate, '/')
+                    ? substr($lowerCandidate, strrpos($lowerCandidate, '/') + 1)
+                    : $lowerCandidate;
+                $normalizedCandidate = (string) preg_replace('/[\s_]+/', '-', $candidateSlug);
+                $strippedCandidate = (string) preg_replace('/[-_]+gguf$/', '', $normalizedCandidate);
+
+                if ($strippedClean !== '' && $strippedCandidate === $strippedClean) {
+                    return $candidate;
+                }
             }
         }
 
@@ -364,7 +393,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Sync live non-embedding LM Studio models for User & Role Management, falling back cleanly when offline.
+     * Sync live non-embedding Unsloth Studio models for User & Role Management, falling back cleanly when offline.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -400,7 +429,7 @@ class User extends Authenticatable
                 'display_name' => $displayName,
                 'is_loaded' => $isLoaded,
                 'state' => $isLoaded ? 'loaded' : 'not-loaded',
-                'tag' => (string) ($item['tag'] ?? ($isLoaded ? 'LM Studio • Loaded' : 'LM Studio')),
+                'tag' => (string) ($item['tag'] ?? ($isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio')),
                 'is_embedding' => false,
             ]);
         }
@@ -588,8 +617,12 @@ class User extends Authenticatable
         $slug = str_contains($resolved, '/') ? substr($resolved, strrpos($resolved, '/') + 1) : $resolved;
         foreach ($allowed as $entry) {
             $entryStr = trim((string) $entry);
+            if ($entryStr === '') {
+                continue;
+            }
+            $entryResolved = self::resolveAiModelAlias($entryStr);
             $entrySlug = str_contains($entryStr, '/') ? substr($entryStr, strrpos($entryStr, '/') + 1) : $entryStr;
-            if ($entryStr !== '' && strcasecmp($entrySlug, $slug) === 0) {
+            if (strcasecmp($entryResolved, $resolved) === 0 || strcasecmp($entrySlug, $slug) === 0) {
                 return true;
             }
         }

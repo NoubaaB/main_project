@@ -30,6 +30,8 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Cache::flush();
+    config()->set('services.unsloth.probe_local_models', false);
+    config()->set('services.unsloth.preflight_status_check', false);
 });
 
 /**
@@ -1225,3 +1227,629 @@ test('AiUiBlueprintService extracts and strips bare unfenced ui-json, action-jso
     $truncatedBare = "Here is the preview.\naction-json\n{\"operation\":\"delete\",\"table\":\"charges\"";
     expect($blueprint->stripResidualFences($truncatedBare))->toBe('Here is the preview.');
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. UNSLOTH STUDIO DISCOVERY, ALIASES, ASYNC LOAD, UNLOAD RBAC & BEARER AUTH
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Create a mocked Unsloth Studio LmStudioClient on port 8888 with Bearer sk-unsloth-* auth.
+ *
+ * @param array<int, Response> $responses
+ * @param array<int, array<string, mixed>> $history
+ */
+function makeMockedUnslothClient(
+    array $responses,
+    array &$history = [],
+    string $apiKey = 'sk-unsloth-test-key-4a84d230'
+): LmStudioClient {
+    config()->set('services.unsloth.url', 'http://192.168.1.160:8888');
+    config()->set('services.unsloth.api_url', 'http://192.168.1.160:8888/v1');
+    config()->set('services.unsloth.port', 8888);
+    config()->set('services.unsloth.api_key', $apiKey);
+    config()->set('services.unsloth.model', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
+
+    $mock = new MockHandler($responses);
+    $stack = HandlerStack::create($mock);
+    $stack->push(Middleware::history($history));
+    $guzzle = new Client([
+        'handler' => $stack,
+        'http_errors' => false,
+    ]);
+
+    return new LmStudioClient(
+        $guzzle,
+        'http://192.168.1.160:8888',
+        'http://192.168.1.160:8888/v1',
+        'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        120
+    );
+}
+
+test('Unsloth Studio /v1/models + /api/inference/status discovery enriches metadata and resolves legacy aliases', function () {
+    $history = [];
+    $lm = makeMockedUnslothClient([
+        // 1. GET /v1/models
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'object' => 'model',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 1048576,
+                    'max_context_length' => 1048576,
+                    'display_name' => 'Qwen4-35B-A3B-GGUF',
+                    'status' => ['value' => 'unloaded'],
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'object' => 'model',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 262144,
+                    'display_name' => 'Qwen3.8-27B-GGUF',
+                    'status' => ['value' => 'unloaded'],
+                ],
+                [
+                    'id' => 'nomic-ai/nomic-embed-text-v1.5',
+                    'object' => 'model',
+                    'owned_by' => 'unsloth-studio',
+                    'type' => 'embedding',
+                ],
+            ],
+        ])),
+        // 2. GET /api/inference/status
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'loading' => [],
+            'serving' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 131072,
+            'max_context_length' => 1048576,
+            'supports_reasoning' => true,
+            'supports_tools' => true,
+            'is_vision' => true,
+            'gguf_variant' => 'Q4_K_M',
+        ])),
+    ], $history);
+
+    expect($lm->isUnslothBackend())->toBeTrue();
+
+    $models = $lm->listLlmModels(true);
+    expect($models)->toHaveCount(2);
+    expect(array_column($models, 'id'))->toBe([
+        'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
+    ]);
+
+    expect($models[0]['is_loaded'])->toBeTrue()
+        ->and($models[0]['quantization'])->toBe('Q4_K_M')
+        ->and($models[0]['max_context_length'])->toBe(1048576)
+        ->and($models[0]['loaded_context_length'])->toBe(131072)
+        ->and($models[0]['params_string'])->toBe('35B-A3B')
+        ->and($models[0]['tag'])->toBe('Unsloth Studio • Loaded')
+        ->and($models[0]['supports_reasoning'])->toBeTrue()
+        ->and($models[0]['supports_tools'])->toBeTrue()
+        ->and($models[0]['supports_vision'])->toBeTrue();
+
+    expect($models[1]['is_loaded'])->toBeFalse()
+        ->and($models[1]['quantization'])->toBe('Q4_K_M')
+        ->and($models[1]['max_context_length'])->toBe(262144)
+        ->and($models[1]['params_string'])->toBe('27B')
+        ->and($models[1]['tag'])->toBe('Unsloth Studio');
+
+    expect((string) $history[0]['request']->getUri())->toContain('/v1/models')
+        ->and((string) $history[1]['request']->getUri())->toContain('/api/inference/status')
+        ->and($history[0]['request']->getHeaderLine('Authorization'))->toBe('Bearer sk-unsloth-test-key-4a84d230')
+        ->and($history[1]['request']->getHeaderLine('Authorization'))->toBe('Bearer sk-unsloth-test-key-4a84d230');
+
+    // Legacy slug & repo alias mapping across both LmStudioClient & User::resolveAiModelAlias
+    expect($lm->resolveModelIdAlias('qwen/qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($lm->resolveModelIdAlias('qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($lm->resolveModelIdAlias('qwen/qwen3.8-27b'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($lm->resolveModelIdAlias('qwen3.8-27b'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF');
+
+    expect(User::resolveAiModelAlias('qwen/qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(User::resolveAiModelAlias('qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(User::resolveAiModelAlias('qwen/qwen3.8-27b'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF');
+});
+
+test('Unsloth Studio POST /api/inference/load handles model_path, gguf_variant, async load_in_flight polling, and VRAM unload-and-retry', function () {
+    // 1. Async load_in_flight polling via /api/inference/status
+    $pollHistory = [];
+    $pollLm = makeMockedUnslothClient([
+        // listLlmModels -> GET /v1/models
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 1048576,
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 262144,
+                ],
+            ],
+        ])),
+        // listLlmModels -> GET /api/inference/status (idle)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'loaded' => [],
+            'loading' => [],
+        ])),
+        // POST /api/inference/load -> async 202 load_in_flight
+        new Response(202, ['Content-Type' => 'application/json'], json_encode([
+            'status' => 'loading',
+            'load_in_flight' => true,
+        ])),
+        // Poll 1: GET /api/inference/status (still loading)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => true,
+            'loading' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'loaded' => [],
+        ])),
+        // Poll 2: GET /api/inference/status (ready)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'loading' => [],
+            'loaded' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'serving' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'active_model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'model_identifier' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'context_length' => 131072,
+        ])),
+    ], $pollHistory);
+
+    $pollResult = $pollLm->loadModel('qwen/qwen3.8-27b', 131072);
+
+    expect($pollResult['loaded'])->toBeTrue()
+        ->and($pollResult['already_loaded'])->toBeFalse()
+        ->and($pollResult['model'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($pollResult['context_length'])->toBe(131072);
+
+    expect((string) $pollHistory[2]['request']->getUri())->toContain('/api/inference/load')
+        ->and($pollHistory[2]['request']->getHeaderLine('Authorization'))->toBe('Bearer sk-unsloth-test-key-4a84d230');
+    $loadBody = json_decode((string) $pollHistory[2]['request']->getBody(), true);
+    expect($loadBody['model_path'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($loadBody['gguf_variant'])->toBe('Q4_K_M')
+        ->and($loadBody['context_length'])->toBe(131072)
+        ->and($loadBody['max_seq_length'])->toBe(131072);
+    expect((string) $pollHistory[3]['request']->getUri())->toContain('/api/inference/status')
+        ->and((string) $pollHistory[4]['request']->getUri())->toContain('/api/inference/status');
+
+    // 2. VRAM deferred error triggers POST /api/inference/unload on loaded model + retry load
+    $vramHistory = [];
+    $vramLm = makeMockedUnslothClient([
+        // GET /v1/models
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 1048576,
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 262144,
+                ],
+            ],
+        ])),
+        // GET /api/inference/status (Qwen4 currently occupies VRAM)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 65536,
+        ])),
+        // Initial POST /api/inference/load fails with FastAPI _deferred_error VRAM issue
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            '_deferred_error' => [
+                'status_code' => 400,
+                'detail' => 'Insufficient VRAM memory guardrail exceeded',
+            ],
+        ])),
+        // Automatic POST /api/inference/unload for Qwen4
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'status' => 'unloaded',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        ])),
+        // Retry POST /api/inference/load succeeds
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'status' => 'loaded',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'context_length' => 65536,
+            'load_time_seconds' => 1.25,
+        ])),
+    ], $vramHistory);
+
+    $vramResult = $vramLm->loadModel('lmstudio-community/Qwen3.8-27B-GGUF', 65536);
+
+    expect($vramResult['loaded'])->toBeTrue()
+        ->and($vramResult['already_loaded'])->toBeFalse()
+        ->and($vramResult['model'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($vramResult['context_length'])->toBe(65536);
+
+    expect((string) $vramHistory[3]['request']->getUri())->toContain('/api/inference/unload');
+    $unloadPayload = json_decode((string) $vramHistory[3]['request']->getBody(), true);
+    expect($unloadPayload['model_path'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($unloadPayload['force_cancel_active'])->toBeTrue();
+    expect((string) $vramHistory[4]['request']->getUri())->toContain('/api/inference/load');
+});
+
+test('POST /api/ai/models/unload calls Unsloth /api/inference/unload and enforces RBAC permissions', function () {
+    $history = [];
+    $lm = makeMockedUnslothClient([
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'status' => 'unloaded',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        ])),
+    ], $history);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    // 1. Admin unloads via legacy alias -> resolves to Qwen4-35B-A3B-GGUF & calls Unsloth /api/inference/unload
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $res = $this->postJson('/api/ai/models/unload', [
+        'model' => 'qwen/qwen4-35b-a3b',
+    ])->assertOk();
+
+    expect($res->json('ok'))->toBeTrue()
+        ->and($res->json('unloaded'))->toBeTrue()
+        ->and($res->json('instance_id'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF');
+
+    expect($history)->toHaveCount(1)
+        ->and((string) $history[0]['request']->getUri())->toContain('/api/inference/unload')
+        ->and($history[0]['request']->getHeaderLine('Authorization'))->toBe('Bearer sk-unsloth-test-key-4a84d230');
+    $unloadBody = json_decode((string) $history[0]['request']->getBody(), true);
+    expect($unloadBody)->toBe([
+        'model_path' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        'force_cancel_active' => true,
+    ]);
+
+    // 2. Embedding model is strictly rejected (422)
+    $this->postJson('/api/ai/models/unload', [
+        'model' => 'text-embedding-nomic-embed-text-v1.5',
+    ])->assertStatus(422);
+
+    // 3. User without ai.select_model gets 403
+    $noSelectUser = createRoleUser(['ai_prompt.view']);
+    Sanctum::actingAs($noSelectUser);
+    $this->postJson('/api/ai/models/unload', [
+        'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+    ])->assertStatus(403)
+        ->assertJsonPath('required_permission', 'ai.select_model');
+
+    // 4. User with ai.select_model restricted to Qwen4 cannot unload Qwen3.8
+    $restrictedModelUser = createRoleUser(
+        ['ai_prompt.view', 'ai.select_model'],
+        ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+        'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        true
+    );
+    Sanctum::actingAs($restrictedModelUser);
+    $this->postJson('/api/ai/models/unload', [
+        'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+    ])->assertStatus(403)
+        ->assertJsonPath('required_permission', 'ai.select_model');
+
+    // 5. User without ai_prompt.view gets 403
+    $noAiUser = createRoleUser(['charges.view']);
+    Sanctum::actingAs($noAiUser);
+    $this->postJson('/api/ai/models/unload', [
+        'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+    ])->assertStatus(403);
+});
+
+test('Unsloth Studio OpenAI chat and SSE streaming pass Authorization Bearer sk-unsloth-* headers', function () {
+    $sseStreamBody = implode('', [
+        buildSseChunkPayload(['reasoning_content' => 'Checking Unsloth status '], null, 'lmstudio-community/Qwen4-35B-A3B-GGUF'),
+        buildSseChunkPayload(['content' => 'Unsloth Studio streaming works cleanly.'], 'stop', 'lmstudio-community/Qwen4-35B-A3B-GGUF', ['total_tokens' => 64]),
+        "data: [DONE]\n\n",
+    ]);
+
+    $history = [];
+    $lm = makeMockedUnslothClient([
+        // 1. ensureModelLoadedIfNeeded -> GET /v1/models
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [[
+                'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                'owned_by' => 'unsloth-studio',
+                'loaded' => true,
+                'quant' => 'Q4_K_M',
+                'native_context_length' => 1048576,
+            ]],
+        ])),
+        // 2. ensureModelLoadedIfNeeded -> GET /api/inference/status
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 131072,
+        ])),
+        // 3. Sync POST /v1/chat/completions
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'choices' => [[
+                'message' => [
+                    'content' => 'Unsloth sync response ready.',
+                    'reasoning_content' => 'Sync reasoning trace.',
+                ],
+            ]],
+        ])),
+        // 4. Stream POST /v1/chat/completions
+        new Response(200, ['Content-Type' => 'text/event-stream'], $sseStreamBody),
+    ], $history);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    // Sync chat using legacy alias -> resolves to Unsloth canonical model
+    $syncRes = $this->postJson('/api/ai/chat', [
+        'message' => 'Hello Jupiter AI',
+        'model' => 'qwen/qwen4-35b-a3b',
+        'thinking_mode' => 'medium',
+        'incognito' => true,
+    ])->assertOk();
+
+    expect($syncRes->json('answer'))->toBe('Unsloth sync response ready.')
+        ->and($syncRes->json('model'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF');
+
+    // SSE stream
+    $streamRes = $this->post('/api/ai/chat/stream', [
+        'message' => 'Stream from Jupiter AI',
+        'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        'thinking_mode' => 'high',
+        'incognito' => true,
+    ])->assertOk();
+
+    $frames = parseSseFrames($streamRes->streamedContent());
+    $events = array_column($frames, 'event');
+    expect($events)->toContain('meta')
+        ->and($events)->toContain('thinking_delta')
+        ->and($events)->toContain('thinking_done')
+        ->and($events)->toContain('answer_delta')
+        ->and($events)->toContain('done');
+    expect(collect($frames)->where('event', 'answer_delta')->pluck('data.delta')->implode(''))
+        ->toBe('Unsloth Studio streaming works cleanly.');
+
+    // Verify all 4 requests carried Authorization: Bearer sk-unsloth-*
+    expect($history)->toHaveCount(4);
+    foreach ($history as $entry) {
+        expect($entry['request']->getHeaderLine('Authorization'))
+            ->toBe('Bearer sk-unsloth-test-key-4a84d230');
+    }
+
+    $syncPayload = json_decode((string) $history[2]['request']->getBody(), true);
+    $streamPayload = json_decode((string) $history[3]['request']->getBody(), true);
+    expect($syncPayload['model'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($syncPayload['stream'])->toBeFalse()
+        ->and($streamPayload['model'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($streamPayload['stream'])->toBeTrue();
+});
+
+test('Unsloth Studio loadModel resolves complete local ref from /api/models/local and omits gguf_variant', function () {
+    config()->set('services.unsloth.probe_local_models', true);
+
+    try {
+        $history = [];
+        $lm = makeMockedUnslothClient([
+            // 1. GET /v1/models
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'object' => 'list',
+                'data' => [
+                    [
+                        'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                        'owned_by' => 'unsloth-studio',
+                        'quant' => 'Q4_K_M',
+                        'native_context_length' => 1048576,
+                        'display_name' => 'Qwen4-35B-A3B-GGUF',
+                    ],
+                    [
+                        'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                        'owned_by' => 'unsloth-studio',
+                        'quant' => 'Q4_K_M',
+                        'native_context_length' => 262144,
+                        'display_name' => 'Qwen3.8-27B-GGUF',
+                    ],
+                ],
+            ])),
+            // 2. GET /api/inference/status (idle)
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'load_in_flight' => false,
+                'loaded' => [],
+                'loading' => [],
+            ])),
+            // 3. GET /api/models/local (skip partial: true, select partial: false ref:...)
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'models' => [
+                    [
+                        'id' => 'ref:partial-ignored-111',
+                        'model_id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                        'display_name' => 'Qwen3.8-27B-GGUF',
+                        'partial' => true,
+                    ],
+                    [
+                        'id' => 'ref:39703b0a1994dff9ecb070b01d3d4e09',
+                        'model_id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                        'display_name' => 'Qwen3.8-27B-GGUF',
+                        'partial' => false,
+                    ],
+                    [
+                        'id' => 'ref:517edc23e966b22797e7d20d9d995f7b',
+                        'model_id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                        'display_name' => 'Qwen4-35B-A3B-GGUF',
+                        'partial' => false,
+                    ],
+                ],
+            ])),
+            // 4. POST /api/inference/load
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'status' => 'loaded',
+                'model' => 'ref:39703b0a1994dff9ecb070b01d3d4e09',
+                'context_length' => 131072,
+            ])),
+        ], $history);
+
+        $result = $lm->loadModel('lmstudio-community/Qwen3.8-27B-GGUF', 131072);
+
+        expect($result['loaded'])->toBeTrue()
+            ->and($result['already_loaded'])->toBeFalse()
+            ->and($result['model'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+            ->and($result['context_length'])->toBe(131072);
+
+        expect($history)->toHaveCount(4)
+            ->and((string) $history[2]['request']->getUri())->toContain('/api/models/local')
+            ->and((string) $history[3]['request']->getUri())->toContain('/api/inference/load');
+
+        $loadBody = json_decode((string) $history[3]['request']->getBody(), true);
+        expect($loadBody['model_path'])->toBe('ref:39703b0a1994dff9ecb070b01d3d4e09')
+            ->and(array_key_exists('gguf_variant', $loadBody))->toBeFalse()
+            ->and($loadBody['context_length'])->toBe(131072)
+            ->and($loadBody['max_seq_length'])->toBe(131072);
+    } finally {
+        config()->set('services.unsloth.probe_local_models', false);
+    }
+});
+
+test('Unsloth Studio loadModel pre-flight status guard fails fast when another model is load_in_flight without posting /api/inference/load', function () {
+    config()->set('services.unsloth.preflight_status_check', true);
+
+    try {
+        $history = [];
+        $lm = makeMockedUnslothClient([
+            // 1. listLlmModels -> GET /v1/models
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'object' => 'list',
+                'data' => [
+                    [
+                        'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                        'owned_by' => 'unsloth-studio',
+                        'quant' => 'Q4_K_M',
+                    ],
+                    [
+                        'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                        'owned_by' => 'unsloth-studio',
+                        'quant' => 'Q4_K_M',
+                    ],
+                ],
+            ])),
+            // 2. listLlmModels -> GET /api/inference/status
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'load_in_flight' => false,
+                'loaded' => [],
+                'loading' => [],
+            ])),
+            // 3. preflightUnslothLoadStatus -> GET /api/inference/status (another model is busy loading)
+            new Response(200, ['Content-Type' => 'application/json'], json_encode([
+                'load_in_flight' => true,
+                'loading' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+                'loaded' => [],
+                'active_model' => null,
+            ])),
+        ], $history);
+
+        expect(fn () => $lm->loadModel('lmstudio-community/Qwen3.8-27B-GGUF'))
+            ->toThrow(\RuntimeException::class, "Unsloth Studio is currently busy loading 'lmstudio-community/Qwen4-35B-A3B-GGUF'");
+
+        expect($history)->toHaveCount(3);
+        foreach ($history as $entry) {
+            expect((string) $entry['request']->getUri())->not->toContain('/api/inference/load');
+        }
+    } finally {
+        config()->set('services.unsloth.preflight_status_check', false);
+    }
+});
+
+test('Unsloth Studio GET /api/ai/models deduplicates bare-slug loaded runtime aliases into canonical entries', function () {
+    $history = [];
+    $lm = makeMockedUnslothClient([
+        // 1. GET /v1/models (emits BOTH bare loaded alias and canonical publisher/slug entries)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'Qwen3.8-27B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => true,
+                    'status' => ['value' => 'loaded'],
+                    'quant' => 'Q4_K_M',
+                    'context_length' => 124672,
+                    'native_context_length' => 262144,
+                    'display_name' => 'Qwen3.8-27B-GGUF',
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 262144,
+                    'display_name' => 'Qwen3.8-27B-GGUF',
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 1048576,
+                    'display_name' => 'Qwen4-35B-A3B-GGUF',
+                ],
+            ],
+        ])),
+        // 2. GET /api/inference/status
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'loaded' => ['ref:105059df75fd904b6f8d17b1980f1d93'],
+            'serving' => ['Qwen3.8-27B-GGUF'],
+            'active_model' => 'Qwen3.8-27B-GGUF',
+            'model_identifier' => 'Qwen3.8-27B-GGUF',
+            'context_length' => 124672,
+        ])),
+    ], $history);
+    $this->app->instance(LmStudioClient::class, $lm);
+
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $res = $this->getJson('/api/ai/models?refresh=1')->assertOk();
+    $models = collect($res->json('models'));
+
+    expect($models)->toHaveCount(2);
+    expect($models->pluck('id')->all())->not->toContain('Qwen3.8-27B-GGUF');
+
+    $qwen38 = $models->firstWhere('id', 'lmstudio-community/Qwen3.8-27B-GGUF');
+    $qwen4 = $models->firstWhere('id', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
+
+    expect($qwen38)->not->toBeNull()
+        ->and($qwen38['is_loaded'])->toBeTrue()
+        ->and($qwen38['state'])->toBe('loaded')
+        ->and($qwen38['tag'])->toBe('Unsloth Studio • Loaded')
+        ->and($qwen38['loaded_context_length'])->toBe(124672)
+        ->and(collect($qwen38['loaded_instances'])->pluck('id')->all())->toContain('Qwen3.8-27B-GGUF');
+
+    expect($qwen4)->not->toBeNull()
+        ->and($qwen4['is_loaded'])->toBeFalse()
+        ->and($qwen4['tag'])->toBe('Unsloth Studio');
+});
+

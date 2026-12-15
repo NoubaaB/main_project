@@ -88,16 +88,22 @@ function sanitizeModelEntry(raw, index = 0) {
     name: String(raw.name || displayLabel),
     label: String(raw.label || displayLabel),
     display_label: displayLabel,
-    is_loaded: Boolean(raw.is_loaded || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0) || raw.state === 'loaded'),
+    is_loaded: Boolean(
+      raw.is_loaded
+      || raw.loaded === true
+      || raw.status?.value === 'loaded'
+      || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0)
+      || raw.state === 'loaded'
+    ),
     supports_reasoning: raw.supports_reasoning !== false,
     thinking_modes: thinkingModes,
     supports_vision: Boolean(raw.supports_vision),
     supports_tools: raw.supports_tools !== false,
-    max_context_length: raw.max_context_length ?? raw.context_length ?? null,
-    quantization: raw.quantization || '',
+    max_context_length: raw.max_context_length ?? raw.native_context_length ?? raw.context_length ?? null,
+    quantization: raw.quantization || raw.quant || '',
     params_string: raw.params_string || raw.params || '',
     architecture: raw.architecture || raw.arch || '',
-    tag: raw.tag || (raw.supports_vision ? 'VLM' : 'LLM'),
+    tag: raw.tag || (raw.owned_by === 'unsloth-studio' ? 'Unsloth Studio' : (raw.supports_vision ? 'VLM' : 'LLM')),
     is_embedding: false,
   };
 }
@@ -184,10 +190,11 @@ export const useAiChat = defineStore('aiChat', () => {
   const loadingModels = ref(false);
   const switchingModel = ref(false);
   const loadingModelTarget = ref('');
-  const defaultModel = ref('qwen/qwen4-35b-a3b');
+  const unloadingModel = ref('');
+  const defaultModel = ref('lmstudio-community/Qwen4-35B-A3B-GGUF');
   const selectedModel = ref(localStorage.getItem(STORAGE_MODEL_KEY) || '');
   const thinkingMode = ref(localStorage.getItem(STORAGE_THINKING_KEY) || 'medium');
-  const modelFeedback = ref({ show: false, message: '', color: 'info' });
+  const modelFeedback = ref({ show: false, message: '', color: '#42A5F5' });
   const lmOnline = ref(true);
   const serverPermissions = ref({
     select_model: null,
@@ -460,7 +467,7 @@ export const useAiChat = defineStore('aiChat', () => {
       if (refresh) {
         modelFeedback.value = {
           show: true,
-          message: err?.response?.data?.message || tSafe('ai_models_offline_fallback', {}, 'LM Studio unreachable'),
+          message: err?.response?.data?.message || tSafe('ai_models_offline_fallback', {}, 'Unsloth Studio unreachable'),
           color: 'warning',
         };
       }
@@ -513,7 +520,7 @@ export const useAiChat = defineStore('aiChat', () => {
     loadingModelTarget.value = targetObj?.display_label || targetObj?.label || resolvedId;
 
     try {
-      const { data } = await axios.post('/api/ai/models/load', { model: resolvedId });
+      const { data } = await axios.post('/api/ai/models/load', { model: resolvedId }, { timeout: 300000 });
       if (data?.loaded === false || data?.ok === false) {
         revertSelection();
         modelFeedback.value = {
@@ -523,11 +530,13 @@ export const useAiChat = defineStore('aiChat', () => {
         };
         return;
       }
-      // Mark selected model as loaded in local cache
+      const resolvedLoadedId = data?.model || resolvedId;
+      // Update local catalog immediately, then sync live loaded/available state from backend
       models.value = models.value.map((m) => ({
         ...m,
-        is_loaded: m.id === resolvedId ? true : m.is_loaded,
+        is_loaded: m.id === resolvedLoadedId || m.id === resolvedId,
       }));
+      await fetchModels(false);
       modelFeedback.value = {
         show: true,
         message: tSafe(
@@ -547,6 +556,48 @@ export const useAiChat = defineStore('aiChat', () => {
     } finally {
       switchingModel.value = false;
       loadingModelTarget.value = '';
+    }
+  }
+
+  async function unloadModel(modelId) {
+    if (!modelId || !canSelectModel.value || unloadingModel.value || switchingModel.value) return;
+
+    const targetObj = models.value.find((m) => m.id === modelId || m.slug === modelId || m.key === modelId);
+    const resolvedId = targetObj?.id || modelId;
+    const displayLabel = targetObj?.display_label || targetObj?.label || resolvedId;
+
+    unloadingModel.value = resolvedId;
+    try {
+      const { data } = await axios.post('/api/ai/models/unload', { model: resolvedId }, { timeout: 60000 });
+      if (data?.ok === false) {
+        modelFeedback.value = {
+          show: true,
+          message: data?.message || data?.error || tSafe('ai_model_unload_failed', {}, 'Failed to unload model'),
+          color: 'error',
+        };
+        return;
+      }
+      models.value = models.value.map((m) => (
+        m.id === resolvedId ? { ...m, is_loaded: false } : m
+      ));
+      await fetchModels(false);
+      modelFeedback.value = {
+        show: true,
+        message: tSafe(
+          'ai_model_unloaded',
+          { model: displayLabel },
+          `${displayLabel} unloaded`
+        ),
+        color: '#42A5F5',
+      };
+    } catch (err) {
+      modelFeedback.value = {
+        show: true,
+        message: err?.response?.data?.message || tSafe('ai_model_unload_failed', {}, 'Failed to unload model'),
+        color: 'error',
+      };
+    } finally {
+      unloadingModel.value = '';
     }
   }
 
@@ -1554,6 +1605,7 @@ export const useAiChat = defineStore('aiChat', () => {
     loadingModels,
     switchingModel,
     loadingModelTarget,
+    unloadingModel,
     defaultModel,
     selectedModel,
     thinkingMode,
@@ -1608,6 +1660,7 @@ export const useAiChat = defineStore('aiChat', () => {
     closeSummarySnackbar,
     fetchModels,
     selectAndLoadModel,
+    unloadModel,
     fetchConversations,
     startNewChat,
     selectConversation,

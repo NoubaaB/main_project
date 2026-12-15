@@ -194,6 +194,19 @@
                         <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
                           {{ item.raw.tag || 'LLM' }}
                         </v-chip>
+                        <v-btn
+                          v-if="item.raw.is_loaded && store.canSelectModel"
+                          icon
+                          size="24"
+                          variant="text"
+                          color="#42A5F5"
+                          :loading="store.unloadingModel === item.raw.id"
+                          :disabled="Boolean(store.unloadingModel) || store.switchingModel"
+                          :title="$t('ai_unload_model')"
+                          @click.stop.prevent="store.unloadModel(item.raw.id)"
+                        >
+                          <v-icon size="15">mdi-eject-outline</v-icon>
+                        </v-btn>
                       </div>
                     </template>
                   </v-list-item>
@@ -390,15 +403,18 @@
           </div>
         </div>
 
-        <!-- Model Loading Skeleton Strip -->
+        <!-- Model Loading / Unloading Skeleton Strip -->
         <div
-          v-if="store.switchingModel"
+          v-if="store.switchingModel || store.unloadingModel"
           class="px-4 py-2 border-b d-flex align-center justify-space-between ga-2 flex-shrink-0"
           style="background: rgba(66, 165, 245, 0.06); flex: 0 0 auto;"
         >
-          <AiSkeletonLoaders variant="model-loading" :label="store.loadingModelTarget" />
+          <AiSkeletonLoaders
+            variant="model-loading"
+            :label="store.switchingModel ? store.loadingModelTarget : (store.models.find(m => m.id === store.unloadingModel)?.display_label || store.unloadingModel)"
+          />
           <span class="text-caption font-weight-medium text-medium-emphasis">
-            {{ $t('ai_loading_model_in_engine') }}
+            {{ store.switchingModel ? $t('ai_loading_model_in_engine') : $t('ai_unloading_model') }}
           </span>
         </div>
 
