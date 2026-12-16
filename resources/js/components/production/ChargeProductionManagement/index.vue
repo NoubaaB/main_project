@@ -116,7 +116,7 @@
                 <template v-else-if="h.key==='total_price'">{{ main.formatDisplayNumber(item.total_price) }} {{ main.currency }}</template>
                 <!-- actions -->
                 <template v-else-if="h.key==='actions'">
-                  <v-btn icon size="x-small" variant="tonal" color="info" @click="$router.push({name:'view_charge',params:{id:item.id}})" class="mr-1"><v-icon size="14">mdi-eye</v-icon><v-tooltip activator="parent" location="top">{{ $t('view') }}</v-tooltip></v-btn>
+                  <v-btn icon size="x-small" variant="tonal" color="#00897B" @click="$router.push({name:'view_charge',params:{id:item.id}})" class="mr-1"><v-icon size="14">mdi-eye</v-icon><v-tooltip activator="parent" location="top">{{ $t('view') }}</v-tooltip></v-btn>
                   <v-btn size="small" variant="flat" color="#00897B" rounded prepend-icon="mdi-factory" @click="createProduction(item.id)">{{ $t('create_production') }}</v-btn>
                 </template>
                 <!-- fishery -->
@@ -153,7 +153,33 @@
             </td></tr>
           </template>
         </tbody>
-        <tfoot class="cpm-tfoot"><tr><td v-for="h in headers" :key="'foot-'+h.key" class="cpm-td text-center font-weight-bold"><template v-if="h.key==='total_weight'">Σ {{ main.formatDisplayNumber(totalWeight) }} Kg</template><template v-else-if="h.key==='total_price'">Σ {{ main.formatDisplayNumber(totalPrice) }} {{ main.currency }}</template></td></tr></tfoot>
+        <tfoot v-if="!loading && colFilteredItems.length > 0" class="cpm-tfoot erp-tfoot erp-tfoot--production">
+          <tr>
+            <td
+              v-for="h in headers"
+              :key="'foot-' + h.key"
+              class="cpm-td text-center font-weight-bold"
+              :class="{ 'cpm-col-pin erp-tfoot-pin': isPinned(h.key), 'erp-tfoot-pin--checkbox': h.key === 'expand' }"
+              :style="tfootPinStyle(h.key)"
+            >
+              <span v-if="h.key === 'expand'" class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+              <div v-else-if="h.key === 'total_weight'" class="erp-tfoot-metric erp-tfoot-metric--primary">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalWeight) }}</span>
+                <span class="erp-tfoot-metric__unit">Kg</span>
+              </div>
+              <div v-else-if="h.key === 'total_price'" class="erp-tfoot-metric erp-tfoot-metric--money">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalPrice) }}</span>
+                <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+              </div>
+              <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
+                <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+              </div>
+            </td>
+          </tr>
+        </tfoot>
       </table>
     </div>
   </v-card-text>
@@ -165,7 +191,29 @@ import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 export default {
   ...script,
   components: { ...script.components, TableColumnFilter },
-  methods:{...script.methods,colPinStyle(key,z){const side=this.pinSide(key);if(!side)return{};const bg='var(--table-pin-bg, #ffffff)';if(side==='left')return{position:'sticky',left:this.getPinLeft(key)+'px',zIndex:z,background:bg};return{position:'sticky',right:this.getPinRight(key)+'px',zIndex:z,background:bg};},measureColWidths(){this.$nextTick(()=>{const ths=this.$refs.tableWrap?.querySelectorAll('thead th');if(!ths)return;const w={};ths.forEach((th,i)=>{const key=this.headers[i]?.key;if(key)w[key]=th.offsetWidth});this.colWidths=w})}},
+  computed: {
+    ...script.computed,
+    tfootSummaryColKey() {
+      const match = (this.headers || []).find(
+        h => h && h.key && h.key !== 'expand' && h.key !== 'total_weight' && h.key !== 'total_price' && h.key !== 'actions'
+      );
+      return match ? match.key : null;
+    },
+  },
+  methods:{
+    ...script.methods,
+    colPinStyle(key,z){const side=this.pinSide(key);if(!side)return{};const bg='var(--table-pin-bg, #ffffff)';if(side==='left')return{position:'sticky',left:this.getPinLeft(key)+'px',zIndex:z,background:bg};return{position:'sticky',right:this.getPinRight(key)+'px',zIndex:z,background:bg};},
+    tfootPinStyle(key) {
+      const { background, backgroundColor, ...rest } = this.colPinStyle(key, 7) || {};
+      return {
+        ...rest,
+        position: 'sticky',
+        bottom: '0px',
+        zIndex: this.isPinned(key) ? 7 : 5,
+      };
+    },
+    measureColWidths(){this.$nextTick(()=>{const ths=this.$refs.tableWrap?.querySelectorAll('thead th');if(!ths)return;const w={};ths.forEach((th,i)=>{const key=this.headers[i]?.key;if(key)w[key]=th.offsetWidth});this.colWidths=w})},
+  },
   watch:{...script.watch,headers(){this.measureColWidths()},pinState:{handler(){this.measureColWidths()},deep:true}},
   mounted(){script.mounted.call(this);this.$nextTick(()=>this.measureColWidths())},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},
@@ -180,15 +228,15 @@ export default {
 .cpm-hero-title{font-size:19px;font-weight:800;letter-spacing:.3px}
 .cpm-hero-actions{display:flex;gap:8px;flex-wrap:wrap}
 .cpm-table-wrap{overflow:auto;max-height:calc(100vh - 300px);border-radius:12px;border:1px solid rgba(var(--v-border-color),.12)}
-.cpm-table{width:100%;border-collapse:collapse;font-size:13px}
+.cpm-table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 .cpm-thead{position:sticky;top:0;z-index:4;background:rgb(var(--v-theme-surface))}
 .cpm-th{padding:10px 12px;text-align:center;white-space:nowrap;border-bottom:2px solid rgba(var(--v-border-color),.12);background:rgb(var(--v-theme-surface));transition:background .15s}
 .cpm-td{padding:8px 12px;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.06);white-space:nowrap}
-.cpm-col-pin{position:sticky!important;z-index:2!important;background:#F5F5F5!important;box-shadow:2px 0 4px -2px rgba(0,0,0,.1)}
+tbody .cpm-col-pin{position:sticky!important;z-index:2!important;background:#F5F5F5!important;box-shadow:2px 0 4px -2px rgba(0,0,0,.1)}
 .cpm-th-pin{position:sticky!important;z-index:5!important;background:#F5F5F5!important;box-shadow:2px 0 4px -2px rgba(0,0,0,.1)}
-:deep(.v-theme--dark) .cpm-col-pin,
+:deep(.v-theme--dark) tbody .cpm-col-pin,
 :deep(.v-theme--dark) .cpm-th-pin,
-.v-theme--dark .cpm-col-pin,
+.v-theme--dark tbody .cpm-col-pin,
 .v-theme--dark .cpm-th-pin {
   background: #1c1f28 !important;
   color: #f1f5f9 !important;
@@ -201,11 +249,6 @@ export default {
 .sort-badge{font-size:9px;background:#00897B;color:#fff;border-radius:50%;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center}
 .cpm-row:hover{background:rgba(0,137,123,.04)}
 .cpm-row-expanded{background:rgba(0,137,123,.06)}
-.cpm-tfoot td{padding:10px 12px;border-top:2px solid rgba(0,137,123,.2);color:#00695C;font-size:14px}
-:deep(.v-theme--dark) .cpm-tfoot td,
-.v-theme--dark .cpm-tfoot td {
-  color: #26A69A !important;
-}
 .cpm-expand-content{padding:12px 24px;background:rgba(var(--v-border-color),.03)}
 .cpm-detail-group{border:1px solid rgba(var(--v-border-color),.12);border-radius:10px;overflow:hidden}
 .cpm-detail-group-header{padding:8px 14px;background:rgba(0,137,123,.06);font-size:13px}

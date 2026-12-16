@@ -2406,6 +2406,301 @@ tr.sp-dt-row.erp-row-invoiced--just-invoiced {
   z-index: 2500 !important;
 }
 
+/* =========================================================================
+ * SHARED STICKY SUMMARY FOOTER DESIGN SYSTEM (.erp-tfoot)
+ * ========================================================================= */
+.erp-tfoot {
+  --erp-tfoot-accent: #1565C0;
+  --erp-tfoot-rgb: 21, 101, 192;
+  --erp-tfoot-dark-text: #64B5F6;
+  --erp-tfoot-bg: #f4f7fb;
+  --erp-tfoot-bg: color-mix(in srgb, rgb(var(--erp-tfoot-rgb)) 6%, #f8fafc);
+  --erp-tfoot-bg-pinned: #eef3fa;
+  --erp-tfoot-bg-pinned: color-mix(in srgb, rgb(var(--erp-tfoot-rgb)) 9%, #f8fafc);
+
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+
+  td {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: 8px 6px !important;
+    border-top: 2px solid rgba(var(--erp-tfoot-rgb), 0.34) !important;
+    border-bottom: none !important;
+    background-color: var(--erp-tfoot-bg) !important;
+    background-image: none !important;
+    color: #1e293b;
+    box-shadow: 0 -6px 18px -6px rgba(15, 23, 42, 0.14);
+    vertical-align: middle;
+    white-space: nowrap;
+    transition: background-color 160ms ease;
+  }
+
+  td.erp-tfoot-pin,
+  td.lc-col-pin,
+  td.lp-col-pin,
+  td.ls-col-pin,
+  td.li-col-pin,
+  td.lwt-col-pin,
+  td.ot-col-pin,
+  td.si-col-pin,
+  td.cpm-col-pin,
+  td.sp-dt-col-pin {
+    z-index: 7 !important;
+    background-color: var(--erp-tfoot-bg-pinned) !important;
+  }
+
+  td:first-child.lc-col-pin,
+  td:first-child.lp-col-pin,
+  td:first-child.ls-col-pin,
+  td:first-child.li-col-pin,
+  td:first-child.lwt-col-pin,
+  td:first-child.ot-col-pin,
+  td:first-child.si-col-pin,
+  td:first-child.sp-dt-col-pin,
+  td.erp-tfoot-pin--checkbox {
+    z-index: 8 !important;
+  }
+}
+
+.erp-tfoot--charge {
+  --erp-tfoot-accent: #1565C0;
+  --erp-tfoot-rgb: 21, 101, 192;
+  --erp-tfoot-dark-text: #64B5F6;
+}
+
+.erp-tfoot--production {
+  --erp-tfoot-accent: #00897B;
+  --erp-tfoot-rgb: 0, 137, 123;
+  --erp-tfoot-dark-text: #4DB6AC;
+}
+
+.erp-tfoot--shipping {
+  --erp-tfoot-accent: #4643a0;
+  --erp-tfoot-rgb: 70, 67, 160;
+  --erp-tfoot-dark-text: #B39DDB;
+}
+
+.erp-tfoot--inventory {
+  --erp-tfoot-accent: #6D4C41;
+  --erp-tfoot-rgb: 109, 76, 65;
+  --erp-tfoot-dark-text: #BCAAA4;
+}
+
+.erp-tfoot--transfer {
+  --erp-tfoot-accent: #F57F17;
+  --erp-tfoot-rgb: 249, 168, 37;
+  --erp-tfoot-dark-text: #FFD54F;
+}
+
+.erp-tfoot--spare-parts {
+  --erp-tfoot-accent: #2563EB;
+  --erp-tfoot-rgb: 37, 99, 235;
+  --erp-tfoot-dark-text: #93C5FD;
+}
+
+.erp-tfoot--supplier-invoice {
+  --erp-tfoot-accent: #E65100;
+  --erp-tfoot-rgb: 230, 81, 0;
+  --erp-tfoot-dark-text: #FFB74D;
+}
+
+.erp-tfoot--client-invoice {
+  --erp-tfoot-accent: #00838F;
+  --erp-tfoot-rgb: 0, 131, 143;
+  --erp-tfoot-dark-text: #4DD0E1;
+}
+
+.erp-tfoot--storage-invoice {
+  --erp-tfoot-accent: #a21ee5;
+  --erp-tfoot-rgb: 162, 30, 229;
+  --erp-tfoot-dark-text: #CE93D8;
+}
+
+.erp-tfoot--order-transfer {
+  --erp-tfoot-accent: #00897B;
+  --erp-tfoot-rgb: 0, 137, 123;
+  --erp-tfoot-dark-text: #4DB6AC;
+}
+
+.erp-tfoot-sigma-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1;
+  background: rgba(var(--erp-tfoot-rgb), 0.14);
+  color: var(--erp-tfoot-accent);
+  border: 1px solid rgba(var(--erp-tfoot-rgb), 0.28);
+  user-select: none;
+}
+
+.erp-tfoot-summary-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  background: rgba(var(--erp-tfoot-rgb), 0.10);
+  border: 1px solid rgba(var(--erp-tfoot-rgb), 0.22);
+  color: var(--erp-tfoot-accent);
+  line-height: 1.2;
+}
+
+.erp-tfoot-summary-tag__label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.erp-tfoot-summary-tag__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--erp-tfoot-rgb), 0.16);
+  border-radius: 9999px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.erp-tfoot-metric {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.erp-tfoot-metric__row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.erp-tfoot-metric__sig {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.82;
+  flex-shrink: 0;
+}
+
+.erp-tfoot-metric__val {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.erp-tfoot-metric__unit {
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+.erp-tfoot-metric__sub {
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.78;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.erp-tfoot-metric--primary {
+  background: rgba(var(--erp-tfoot-rgb), 0.12);
+  border: 1px solid rgba(var(--erp-tfoot-rgb), 0.26);
+  color: var(--erp-tfoot-accent);
+}
+
+.erp-tfoot-metric--money {
+  background: rgba(5, 150, 105, 0.11);
+  border: 1px solid rgba(5, 150, 105, 0.28);
+  color: #047857;
+}
+
+.erp-tfoot-metric--subtle {
+  background: rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  color: #334155;
+}
+
+.erp-tfoot-metric--stacked {
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 10px;
+}
+
+/* Dark Theme Overrides for .erp-tfoot */
+.v-theme--dark,
+.theme-dark,
+[data-theme="dark"],
+.po-dark {
+  .erp-tfoot {
+    --erp-tfoot-bg: #182336;
+    --erp-tfoot-bg: color-mix(in srgb, rgb(var(--erp-tfoot-rgb)) 14%, #151f32);
+    --erp-tfoot-bg-pinned: #1c2940;
+    --erp-tfoot-bg-pinned: color-mix(in srgb, rgb(var(--erp-tfoot-rgb)) 19%, #151f32);
+
+    td {
+      color: #E2E8F0;
+      border-top-color: rgba(var(--erp-tfoot-rgb), 0.44) !important;
+      box-shadow: 0 -8px 22px -6px rgba(0, 0, 0, 0.55);
+    }
+  }
+
+  .erp-tfoot-sigma-badge {
+    background: rgba(var(--erp-tfoot-rgb), 0.22);
+    border-color: rgba(var(--erp-tfoot-rgb), 0.40);
+    color: var(--erp-tfoot-dark-text);
+  }
+
+  .erp-tfoot-summary-tag {
+    background: rgba(var(--erp-tfoot-rgb), 0.18);
+    border-color: rgba(var(--erp-tfoot-rgb), 0.36);
+    color: var(--erp-tfoot-dark-text);
+  }
+
+  .erp-tfoot-summary-tag__count {
+    background: rgba(var(--erp-tfoot-rgb), 0.28);
+  }
+
+  .erp-tfoot-metric--primary {
+    background: rgba(var(--erp-tfoot-rgb), 0.20);
+    border-color: rgba(var(--erp-tfoot-rgb), 0.38);
+    color: var(--erp-tfoot-dark-text);
+  }
+
+  .erp-tfoot-metric--money {
+    background: rgba(52, 211, 153, 0.14);
+    border-color: rgba(52, 211, 153, 0.34);
+    color: #34D399;
+  }
+
+  .erp-tfoot-metric--subtle {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #CBD5E1;
+  }
+}
+
 
 
 

@@ -183,6 +183,14 @@ Route::middleware(["auth:sanctum"])->group(
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  WAREHOUSE ROUTES
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+        Route::get("warehouses/hub/inventory-markers", [WarehouseController::class, "warehouseHubInventoryMarkers"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/overview", [WarehouseController::class, "warehouseHubOverview"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/article-balances", [WarehouseController::class, "warehouseHubArticleBalances"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/balance-timeline/{balance}", [WarehouseController::class, "warehouseHubBalanceTimeline"])->whereNumber('balance')->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/statistics", [WarehouseController::class, "warehouseHubStatistics"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/article-wap-history", [WarehouseController::class, "warehouseHubArticleWapHistory"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/wap-analytics/filters", [WarehouseController::class, "warehouseHubWapAnalyticsFilters"])->middleware('check.permission:warehouses.view');
+        Route::get("warehouses/hub/wap-analytics", [WarehouseController::class, "warehouseHubWapAnalytics"])->middleware('check.permission:warehouses.view');
         Route::get("warehouses/recalculate/inventory-days", [WarehouseController::class, "inventoryDays"])->middleware('check.permission:warehouses.view');
         Route::post("warehouses/recalculate/preview", [WarehouseController::class, "previewRecalculation"])->middleware('check.permission:warehouses.view');
         Route::post("warehouses/recalculate", [WarehouseController::class, "executeRecalculation"])->middleware('check.permission:warehouses.edit');

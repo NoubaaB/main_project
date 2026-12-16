@@ -16,6 +16,7 @@ use App\Models\PackageType;
 use App\Models\FishTypeWap;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\WarehouseCacheService;
+use App\Services\WarehouseHubService;
 use App\Services\WarehouseValuationService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -28,14 +29,21 @@ class WarehouseController extends Controller
     use BroadcastsModelChanges;
 
     public function __construct(
-        protected ?WarehouseValuationService $valuationService = null
+        protected ?WarehouseValuationService $valuationService = null,
+        protected ?WarehouseHubService $hubService = null
     ) {
         $this->valuationService ??= app(WarehouseValuationService::class);
+        $this->hubService ??= app(WarehouseHubService::class);
     }
 
     protected function valuation(): WarehouseValuationService
     {
         return $this->valuationService ??= app(WarehouseValuationService::class);
+    }
+
+    protected function hub(): WarehouseHubService
+    {
+        return $this->hubService ??= app(WarehouseHubService::class);
     }
 
     /**
@@ -4844,5 +4852,163 @@ class WarehouseController extends Controller
         });
 
         return response()->json($payload);
+    }
+
+    /**
+     * Hub Endpoint 1: Inventory checkpoint markers for VCalendar dots & range presets.
+     * GET /api/warehouses/hub/inventory-markers
+     */
+    public function warehouseHubInventoryMarkers(Request $request)
+    {
+        $scope = (string) $request->input('scope', 'company');
+        $warehouseIds = $this->hub()->parseWarehouseIds($request->input('warehouse_ids', []));
+
+        return response()->json(
+            $this->hub()->getInventoryMarkers($scope, $warehouseIds)
+        );
+    }
+
+    /**
+     * Hub Endpoint 2: Hierarchical Overview (Tier 1 Family/Category -> Tier 2 Species/Article + KPIs).
+     * GET /api/warehouses/hub/overview
+     */
+    public function warehouseHubOverview(Request $request)
+    {
+        return response()->json(
+            $this->hub()->getOverview($request->only([
+                'scope',
+                'warehouse_ids',
+                'article_category',
+                'client_id',
+                'status',
+                'valuation_mode',
+                'date_start',
+                'date_end',
+                'search',
+            ]))
+        );
+    }
+
+    /**
+     * Hub Endpoint 3: Tier 3 Balance Lots for one Article.
+     * GET /api/warehouses/hub/article-balances
+     */
+    public function warehouseHubArticleBalances(Request $request)
+    {
+        $validated = $request->validate([
+            'stockable_type' => 'required|string|in:FishType,GuanoType,PackageType',
+            'stockable_id' => 'required|integer|min:1',
+        ]);
+
+        $params = array_merge($request->only([
+            'scope',
+            'warehouse_ids',
+            'client_id',
+            'status',
+            'valuation_mode',
+            'date_start',
+            'date_end',
+            'search',
+        ]), $validated);
+
+        return response()->json(
+            $this->hub()->getArticleBalances($params)
+        );
+    }
+
+    /**
+     * Hub Endpoint 4: Tier 4 Chronological Balance Timeline & Running Balance Ledger.
+     * GET /api/warehouses/hub/balance-timeline/{balance}
+     */
+    public function warehouseHubBalanceTimeline(Request $request, $balance)
+    {
+        $balanceId = $balance instanceof WarehouseBalance ? (int) $balance->id : (int) $balance;
+        $payload = $this->hub()->getBalanceTimeline($balanceId, $request->only([
+            'date_start',
+            'date_end',
+            'valuation_mode',
+        ]));
+
+        if ($payload === null) {
+            abort(404, 'Warehouse balance not found');
+        }
+
+        return response()->json($payload);
+    }
+
+    /**
+     * Hub Endpoint 5: Period Statistics Over Time (Stock In/Out, Live WAP Valuation Series, & Ledger).
+     * GET /api/warehouses/hub/statistics
+     */
+    public function warehouseHubStatistics(Request $request)
+    {
+        return response()->json(
+            $this->hub()->getStatistics($request->only([
+                'scope',
+                'warehouse_ids',
+                'article_category',
+                'client_id',
+                'valuation_mode',
+                'date_start',
+                'date_end',
+                'granularity',
+                'direction',
+                'search',
+            ]))
+        );
+    }
+
+    /**
+     * Hub Endpoint 6: Article WAP Evolution History & Configured Rules Overlay.
+     * GET /api/warehouses/hub/article-wap-history
+     */
+    public function warehouseHubArticleWapHistory(Request $request)
+    {
+        $validated = $request->validate([
+            'stockable_type' => 'required|string|in:FishType,GuanoType,PackageType,App\\Models\\FishType,App\\Models\\GuanoType,App\\Models\\PackageType',
+            'stockable_id' => 'required|integer|min:1',
+        ]);
+
+        $params = array_merge($request->only([
+            'scope',
+            'warehouse_ids',
+            'client_id',
+            'date_start',
+            'date_end',
+            'granularity',
+        ]), $validated);
+
+        return response()->json(
+            $this->hub()->getArticleWapHistory($params)
+        );
+    }
+
+    /**
+     * Hub Endpoint 7: Multi-Article & Multi-Client WAP Analytics Filter Options & Smart Defaults.
+     * GET /api/warehouses/hub/wap-analytics/filters
+     */
+    public function warehouseHubWapAnalyticsFilters()
+    {
+        return response()->json(
+            $this->hub()->getWapAnalyticsFilters()
+        );
+    }
+
+    /**
+     * Hub Endpoint 8: Multi-Article x Multi-Client WAP Analytics Over Time.
+     * GET /api/warehouses/hub/wap-analytics
+     */
+    public function warehouseHubWapAnalytics(Request $request)
+    {
+        return response()->json(
+            $this->hub()->getWapAnalytics($request->only([
+                'articles',
+                'client_ids',
+                'data_source',
+                'date_start',
+                'date_end',
+                'granularity',
+            ]))
+        );
     }
 }

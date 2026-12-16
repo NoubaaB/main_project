@@ -1,5 +1,5 @@
 <template>
-  <v-card class="si-card" elevation="0">
+  <v-card :class="['si-card', { 'wh-dark-root': main?.is_dark }]" elevation="0">
     <div class="si-hero"><div class="si-hero-inner"><div class="d-flex align-center ga-4"><div class="si-hero-icon"><v-icon size="28" color="white">mdi-receipt-text-outline</v-icon></div><div><div class="si-hero-title">{{ $t('storage_invoices') }}</div><div class="text-white text-caption" style="opacity:.7">{{ $t('storage_invoice_desc') }}</div></div></div></div></div>
     <v-card-text class="pa-4">
       <div class="d-flex flex-wrap align-center ga-2 mb-4" style="min-width: 0; max-width: 100%;">
@@ -60,7 +60,7 @@
           <v-divider></v-divider>
           <v-card-text class="pa-4">
             <div class="d-flex flex-wrap ga-3 mb-4">
-              <v-chip color="info" variant="tonal" size="large" prepend-icon="mdi-arrow-down-bold">{{ $t('stock_in') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_stock_in_kg) }} KG</span></v-chip>
+              <v-chip color="#0288D1" variant="tonal" size="large" prepend-icon="mdi-arrow-down-bold">{{ $t('stock_in') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_stock_in_kg) }} KG</span></v-chip>
               <v-chip color="warning" variant="tonal" size="large" prepend-icon="mdi-arrow-up-bold">{{ $t('stock_out') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.total_stock_out_kg) }} KG</span></v-chip>
               <v-chip color="deep-purple" variant="tonal" size="large" prepend-icon="mdi-package-variant">{{ $t('remaining_stock') }}: <span class="fnm-currency-num ml-1">{{ formatNum(previewData.remaining_stock_kg) }} KG</span></v-chip>
               <template v-if="Number(previewData.tva_rate || 0) > 0">
@@ -146,18 +146,18 @@
             </div>
             <div v-if="loading" class="d-flex flex-column ga-3 py-2">
               <div v-for="s in 3" :key="'si-stat-skel-' + s" class="si-stat-item mb-2">
-                <div class="d-flex align-center justify-space-between mb-1.5">
+                <div class="d-flex align-center justify-space-between mb-2">
                   <div class="skel-bone" style="width: 90px; height: 18px; border-radius: 999px;"></div>
                   <div class="skel-bone" style="width: 40px; height: 18px; border-radius: 999px;"></div>
                 </div>
                 <div class="skel-bone mb-2" style="width: 100%; height: 5px; border-radius: 999px;"></div>
-                <div class="d-flex flex-column ga-1.5">
-                  <div class="d-flex align-center ga-1.5">
+                <div class="d-flex flex-column ga-2">
+                  <div class="d-flex align-center ga-2">
                     <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
                     <div class="skel-bone" style="width: 50px; height: 11px;"></div>
                     <div class="skel-bone ml-auto" style="width: 65px; height: 11px;"></div>
                   </div>
-                  <div class="d-flex align-center ga-1.5">
+                  <div class="d-flex align-center ga-2">
                     <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
                     <div class="skel-bone" style="width: 60px; height: 11px;"></div>
                     <div class="skel-bone ml-auto" style="width: 75px; height: 11px;"></div>
@@ -186,7 +186,7 @@
                 </div>
                 <v-progress-linear :model-value="totalAmount>0?(stat.total/totalAmount*100):0" color="#a21ee5" bg-color="purple-lighten-4" height="5" rounded class="mb-1"></v-progress-linear>
                 <div class="d-flex flex-column ga-1 text-caption">
-                  <div class="d-flex align-center ga-1"><v-icon size="12" color="info">mdi-arrow-down-bold</v-icon><span class="text-medium-emphasis">{{ $t('manipulation_in') }}:</span><b class="text-info fnm-currency-num">{{ formatNum(stat.manipIn) }} MAD</b></div>
+                  <div class="d-flex align-center ga-1"><v-icon size="12" color="#0288D1">mdi-arrow-down-bold</v-icon><span class="text-medium-emphasis">{{ $t('manipulation_in') }}:</span><b class="fnm-currency-num" style="color: #0288D1;">{{ formatNum(stat.manipIn) }} MAD</b></div>
                   <div class="d-flex align-center ga-1"><v-icon size="12" color="warning">mdi-arrow-up-bold</v-icon><span class="text-medium-emphasis">{{ $t('manipulation_out') }}:</span><b class="text-warning fnm-currency-num">{{ formatNum(stat.manipOut) }} MAD</b></div>
                   <div class="d-flex align-center ga-1"><v-icon size="12" color="deep-purple">mdi-clock-outline</v-icon><span class="text-medium-emphasis">{{ $t('sejour_stockage') }}:</span><b class="text-deep-purple fnm-currency-num">{{ formatNum(stat.sejour) }} MAD</b></div>
                   <div class="d-flex align-center ga-1"><v-icon size="12" color="success">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total') }}:</span><b class="text-success fnm-currency-num">{{ formatNum(stat.total) }} MAD</b></div>
@@ -194,7 +194,7 @@
               </div>
               <v-divider class="my-2"></v-divider>
               <div class="d-flex flex-column ga-1">
-                <div class="d-flex align-center ga-1"><v-icon size="14" color="info">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('stock_in') }}:</span><b class="text-info text-caption fnm-currency-num">{{ formatNum(totalStockIn) }} KG</b></div>
+                <div class="d-flex align-center ga-1"><v-icon size="14" color="#0288D1">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('stock_in') }}:</span><b class="text-caption fnm-currency-num" style="color: #0288D1;">{{ formatNum(totalStockIn) }} KG</b></div>
                 <div class="d-flex align-center ga-1"><v-icon size="14" color="warning">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('stock_out') }}:</span><b class="text-warning text-caption fnm-currency-num">{{ formatNum(totalStockOut) }} KG</b></div>
                 <template v-if="totalTvaAmount > 0">
                   <div class="d-flex align-center ga-1"><v-icon size="14" color="#a21ee5">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('subtotal_ht') }}:</span><b class="text-caption fnm-currency-num" style="color:#a21ee5">{{ formatNum(totalHtAmount) }} MAD</b></div>
@@ -208,9 +208,102 @@
         </v-col>
       </v-row>
       <!-- Action btns -->
-      <div class="d-flex ga-2 mb-3 justify-end"><v-btn v-if="selectedIds.length" color="#a21ee5" rounded size="small" prepend-icon="mdi-printer" :loading="loadingBatchPrint" @click="loadPrintMultiple">{{ $t('print') }} ({{ selectedIds.length }})</v-btn><v-btn v-if="Object.values(colFilters).some(f=>f&&f.length)" variant="tonal" color="warning" rounded size="small" prepend-icon="mdi-filter-off" @click="colFilters={}">{{ $t('clear_filters') }}</v-btn><v-btn icon variant="tonal" color="success" size="small" @click="exportExcel"><v-icon size="18">mdi-file-excel-outline</v-icon></v-btn></div>
+      <div class="d-flex ga-2 mb-3 justify-end">
+        <v-btn v-if="selectedIds.length" color="#a21ee5" rounded size="small" prepend-icon="mdi-printer" :loading="loadingBatchPrint" @click="loadPrintMultiple">{{ $t('print') }} ({{ selectedIds.length }})</v-btn>
+        <v-btn v-if="activeFilterCount > 0" variant="tonal" color="warning" rounded size="small" prepend-icon="mdi-filter-off" @click="clearAllColFilters">{{ $t('clear_filters') }}</v-btn>
+        <v-btn icon variant="tonal" color="success" size="small" @click="exportExcel"><v-icon size="18">mdi-file-excel-outline</v-icon></v-btn>
+      </div>
+      <!-- Active Filter Chips Strip (#a21ee5) -->
+      <div
+        v-if="activeFilterCount > 0 || colSorts.length > 0 || isWorkerBusy"
+        class="si-active-filters-strip d-flex align-center flex-wrap ga-2 px-3 py-2 mb-3 rounded-lg"
+      >
+        <v-chip
+          size="x-small"
+          color="#a21ee5"
+          variant="tonal"
+          class="font-weight-bold fnm-currency-num"
+        >
+          {{ colFilteredItems.length }} / {{ invoices.length }} {{ $t('records') }}
+        </v-chip>
+
+        <v-chip
+          v-if="isWorkerBusy"
+          size="x-small"
+          color="#a21ee5"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-progress-circular indeterminate size="10" width="2" color="#a21ee5" class="mr-1" />
+          {{ $t('wh_worker_processing') }}
+        </v-chip>
+
+        <template v-if="activeFilterCount > 0">
+          <span class="text-caption font-weight-bold d-flex align-center ga-1" style="color: #a21ee5;">
+            <v-icon size="14" color="#a21ee5">mdi-filter-variant</v-icon>
+            {{ $t('active_filters') }}:
+          </span>
+          <v-chip
+            v-for="chip in activeFilterChips"
+            :key="'si-filter-' + chip.key"
+            size="x-small"
+            rounded="lg"
+            color="#a21ee5"
+            variant="tonal"
+            closable
+            class="font-weight-medium"
+            @click:close="clearColFilter(chip.key)"
+          >
+            <strong class="mr-1">{{ chip.title }}:</strong>
+            <span>{{ chip.values.slice(0, 2).join(', ') }}{{ chip.count > 2 ? ' +' + (chip.count - 2) : '' }}</span>
+          </v-chip>
+          <v-btn
+            size="x-small"
+            variant="tonal"
+            color="warning"
+            rounded="pill"
+            prepend-icon="mdi-filter-off"
+            class="text-none font-weight-bold"
+            @click="clearAllColFilters"
+          >
+            {{ $t('clear_filters') }}
+          </v-btn>
+        </template>
+
+        <template v-if="colSorts.length > 0">
+          <span class="text-caption font-weight-bold d-flex align-center ga-1 ml-1" style="color: #a21ee5;">
+            <v-icon size="14" color="#a21ee5">mdi-sort</v-icon>
+            {{ $t('sorted_by') }}:
+          </span>
+          <v-chip
+            v-for="(s, sIdx) in colSorts"
+            :key="'si-sort-' + s.key"
+            size="x-small"
+            rounded="lg"
+            color="#a21ee5"
+            variant="flat"
+            closable
+            class="text-white font-weight-medium cursor-pointer"
+            @click="toggleSort(s.key, { shiftKey: true })"
+            @click:close="removeColSort(s.key)"
+          >
+            <span class="font-weight-bold mr-1">{{ sIdx + 1 }}.</span>
+            <span>{{ getHeaderTitle(s.key) }}</span>
+            <v-icon end size="12">{{ s.dir === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down' }}</v-icon>
+          </v-chip>
+          <v-btn
+            size="x-small"
+            variant="text"
+            color="error"
+            class="text-none font-weight-medium"
+            @click="clearColSorts"
+          >
+            {{ $t('clear_sorts') }}
+          </v-btn>
+        </template>
+      </div>
       <!-- Invoices List -->
-      <div class="si-table-wrap" ref="tableWrap"><table class="si-table"><thead class="si-thead"><tr><th class="si-th" style="width:40px"><v-checkbox-btn :model-value="allSelected" :indeterminate="someSelected && !allSelected" color="#a21ee5" density="compact" hide-details @update:model-value="toggleSelectAll"></v-checkbox-btn></th><th v-for="h in headers" :key="h.key" class="si-th" :class="{'si-th-pin':isPinned(h.key),'si-th-dragover':dragOverCol===h.key,'si-th-actions':h.key==='actions'}" :style="colPinStyle(h.key,3)" :draggable="!h.fixed" @dragstart="onDragStart(h.key)" @dragover="onDragOver(h.key,$event)" @dragend="onDragEnd" @drop="onDragEnd"><div class="si-th-inner"><v-icon v-if="!h.fixed" size="12" class="drag-handle" color="grey-lighten-1">mdi-drag-vertical</v-icon><span class="si-th-title" @click="h.sortable!==false&&toggleSort(h.key)">{{ h.title }}</span><template v-if="h.key!=='actions'"><v-btn v-if="sortDir(h.key)" icon variant="text" size="14" @click.stop="toggleSort(h.key)"><v-icon size="12" color="#a21ee5">mdi-arrow-{{ sortDir(h.key)==='asc'?'up':'down' }}</v-icon></v-btn><span v-if="sortIdx(h.key)" class="sort-badge">{{ sortIdx(h.key) }}</span><TableColumnFilter v-model="colFilters[h.key]" :options="filterOpts(h.key)" :counts="filterCounts(h.key)" :title="h.title" color="#a21ee5" /><v-btn icon variant="text" size="14" @click.stop="togglePin(h.key)"><v-icon size="10" :color="pinSide(h.key)==='left'?'warning':pinSide(h.key)==='right'?'blue':'grey'">{{ pinSide(h.key)==='left'?'mdi-pin':pinSide(h.key)==='right'?'mdi-pin-outline':'mdi-pin-off-outline' }}</v-icon></v-btn></template></div></th></tr></thead>
+      <div class="si-table-wrap" ref="tableWrap"><v-progress-linear v-if="isWorkerBusy" indeterminate color="#a21ee5" height="2" /><table class="si-table"><thead class="si-thead"><tr><th class="si-th" style="width:40px"><v-checkbox-btn :model-value="allSelected" :indeterminate="someSelected && !allSelected" color="#a21ee5" density="compact" hide-details @update:model-value="toggleSelectAll"></v-checkbox-btn></th><th v-for="h in headers" :key="h.key" class="si-th" :class="{'si-th-pin':isPinned(h.key),'si-th-dragover':dragOverCol===h.key,'si-th-actions':h.key==='actions'}" :style="colPinStyle(h.key,3)" :draggable="!h.fixed" @dragstart="onDragStart(h.key)" @dragover="onDragOver(h.key,$event)" @dragend="onDragEnd" @drop="onDragEnd"><div class="si-th-inner"><v-icon v-if="!h.fixed" size="12" class="drag-handle" color="grey-lighten-1">mdi-drag-vertical</v-icon><span class="si-th-title" :title="$t('multi_sort_hint')" @click="h.sortable!==false&&toggleSort(h.key,$event)">{{ h.title }}</span><template v-if="h.key!=='actions'"><v-btn v-if="sortDir(h.key)" icon variant="text" size="14" @click.stop="toggleSort(h.key,{shiftKey:true})"><v-icon size="12" color="#a21ee5">mdi-arrow-{{ sortDir(h.key)==='asc'?'up':'down' }}</v-icon></v-btn><span v-if="sortIdx(h.key)&&colSorts.length>1" class="sort-badge">{{ sortIdx(h.key) }}</span><TableColumnFilter v-model="colFilters[h.key]" :options="filterOpts(h.key)" :counts="filterCounts(h.key)" :title="h.title" color="#a21ee5" /><v-btn icon variant="text" size="14" @click.stop="togglePin(h.key)"><v-icon size="10" :color="pinSide(h.key)==='left'?'warning':pinSide(h.key)==='right'?'blue':'grey'">{{ pinSide(h.key)==='left'?'mdi-pin':pinSide(h.key)==='right'?'mdi-pin-outline':'mdi-pin-off-outline' }}</v-icon></v-btn></template></div></th></tr></thead>
       <tbody>
         <template v-if="loading">
           <tr v-for="r in 6" :key="'si-skel-' + r" class="si-row app-skeleton-table-row">
@@ -226,7 +319,55 @@
             </td>
           </tr>
         </template><template v-else v-for="item in colFilteredItems" :key="item.id"><tr class="si-row"><td class="si-td"><v-checkbox-btn :model-value="selectedIds.includes(item.id)" color="#a21ee5" density="compact" hide-details @update:model-value="toggleSelect(item.id)"></v-checkbox-btn></td><td v-for="h in headers" :key="h.key" class="si-td" :class="{'si-col-pin':isPinned(h.key), 'si-td-actions': h.key==='actions'}" :style="colPinStyle(h.key,2)"><template v-if="h.key==='invoice_number'"><v-chip color="#a21ee5" variant="tonal" size="small" class="font-weight-bold fnm-currency-num">{{ item.invoice_number }}</v-chip></template><template v-else-if="h.key==='_period'">{{ item._period }}</template><template v-else-if="h.key==='_warehouse'">{{ item._warehouse }}</template><template v-else-if="h.key==='total_stock_in_kg'||h.key==='total_stock_out_kg'||h.key==='manipulation_in_amount'||h.key==='manipulation_out_amount'||h.key==='sejour_amount'"><span class="fnm-currency-num">{{ formatNum(item[h.key]) }}</span></template><template v-else-if="h.key==='total_amount'"><div class="d-flex flex-column align-center"><span class="font-weight-bold text-success fnm-currency-num">{{ formatNum(item.total_amount) }} MAD</span><span v-if="Number(item.tva_rate || 0) > 0" class="text-caption text-medium-emphasis fnm-currency-num" style="font-size:10px!important;">HT {{ formatNum(invTotalHt(item)) }} + TVA {{ Number(item.tva_rate) }}% ({{ formatNum(item.tva_amount) }})</span><span v-else class="text-caption text-medium-emphasis" style="font-size:10px!important;">{{ $t('ht_equals_net') }}</span></div></template><template v-else-if="h.key==='status'"><v-chip :color="item.status==='finalized'?'success':'warning'" size="small" variant="tonal">{{ $t(item.status) }}</v-chip></template><template v-else-if="h.key==='actions'"><div class="d-flex align-center justify-center ga-1"><v-btn icon size="x-small" variant="tonal" color="#a21ee5" @click="loadPrintInvoice(item)" :title="$t('print_document')"><v-icon size="14">mdi-printer</v-icon></v-btn><FileContextMenu :sections="getStorageInvoiceMenuSections(item)" btn-color="#a21ee5" /></div></template><template v-else>{{ item[h.key]||'-' }}</template></td></tr></template></tbody>
-      <tfoot class="si-tfoot"><tr><td class="si-td"></td><td v-for="h in headers" :key="'f-'+h.key" class="si-td text-center font-weight-bold"><template v-if="h.key==='total_stock_in_kg'"><span class="fnm-currency-num">Σ {{ formatNum(totalStockIn) }} KG</span></template><template v-else-if="h.key==='total_stock_out_kg'"><span class="fnm-currency-num">Σ {{ formatNum(totalStockOut) }} KG</span></template><template v-else-if="h.key==='manipulation_in_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalManipIn) }}</span></template><template v-else-if="h.key==='manipulation_out_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalManipOut) }}</span></template><template v-else-if="h.key==='sejour_amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalSejour) }}</span></template><template v-else-if="h.key==='total_amount'"><div class="d-flex flex-column align-center"><span class="fnm-currency-num">Σ {{ formatNum(totalAmount) }} MAD</span><span v-if="totalTvaAmount > 0" class="text-caption fnm-currency-num" style="font-size:10px!important;">HT {{ formatNum(totalHtAmount) }} + TVA {{ formatNum(totalTvaAmount) }}</span></div></template></td></tr></tfoot></table></div>
+      <tfoot v-if="!loading && colFilteredItems.length > 0" class="si-tfoot erp-tfoot erp-tfoot--storage-invoice">
+        <tr>
+          <td class="si-td erp-tfoot-pin erp-tfoot-pin--checkbox text-center" :style="tfootPinStyle('__checkbox')">
+            <span class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+          </td>
+          <td
+            v-for="h in headers"
+            :key="'f-' + h.key"
+            class="si-td text-center font-weight-bold"
+            :class="{ 'si-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed, 'si-td-actions': h.key === 'actions' }"
+            :style="tfootPinStyle(h.key)"
+          >
+            <div v-if="h.key === 'total_stock_in_kg'" class="erp-tfoot-metric erp-tfoot-metric--primary">
+              <span class="erp-tfoot-metric__sig">Σ</span>
+              <span class="erp-tfoot-metric__val">{{ formatNum(totalStockIn) }}</span>
+              <span class="erp-tfoot-metric__unit">KG</span>
+            </div>
+            <div v-else-if="h.key === 'total_stock_out_kg'" class="erp-tfoot-metric erp-tfoot-metric--primary">
+              <span class="erp-tfoot-metric__sig">Σ</span>
+              <span class="erp-tfoot-metric__val">{{ formatNum(totalStockOut) }}</span>
+              <span class="erp-tfoot-metric__unit">KG</span>
+            </div>
+            <div v-else-if="h.key === 'manipulation_in_amount'" class="erp-tfoot-metric erp-tfoot-metric--subtle">
+              <span class="erp-tfoot-metric__sig">Σ</span>
+              <span class="erp-tfoot-metric__val">{{ formatNum(totalManipIn) }}</span>
+            </div>
+            <div v-else-if="h.key === 'manipulation_out_amount'" class="erp-tfoot-metric erp-tfoot-metric--subtle">
+              <span class="erp-tfoot-metric__sig">Σ</span>
+              <span class="erp-tfoot-metric__val">{{ formatNum(totalManipOut) }}</span>
+            </div>
+            <div v-else-if="h.key === 'sejour_amount'" class="erp-tfoot-metric erp-tfoot-metric--subtle">
+              <span class="erp-tfoot-metric__sig">Σ</span>
+              <span class="erp-tfoot-metric__val">{{ formatNum(totalSejour) }}</span>
+            </div>
+            <div v-else-if="h.key === 'total_amount'" class="erp-tfoot-metric erp-tfoot-metric--money erp-tfoot-metric--stacked">
+              <div class="d-flex align-center justify-center ga-1">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ formatNum(totalAmount) }}</span>
+                <span class="erp-tfoot-metric__unit">MAD</span>
+              </div>
+              <span v-if="totalTvaAmount > 0" class="erp-tfoot-metric__sub">HT {{ formatNum(totalHtAmount) }} + TVA {{ formatNum(totalTvaAmount) }}</span>
+            </div>
+            <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
+              <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+              <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+            </div>
+          </td>
+        </tr>
+      </tfoot></table></div>
     </v-card-text>
 
     <!-- Delete Confirm Dialog -->
@@ -337,6 +478,37 @@ export default {
   components: { ...script.components, TableColumnFilter },
   directives: { print },
   data(){ return { ...script.data.call(this), printCfg: { id: 'si-print-area', popTitle: 'Storage Invoice' } }; },
+  computed: {
+    ...script.computed,
+    tfootSummaryColKey() {
+      const excluded = new Set([
+        'expand',
+        'actions',
+        'total_stock_in_kg',
+        'total_stock_out_kg',
+        'manipulation_in_amount',
+        'manipulation_out_amount',
+        'sejour_amount',
+        'total_amount',
+      ]);
+      const found = (this.headers || []).find(h => !excluded.has(h.key));
+      return found ? found.key : null;
+    },
+  },
+  methods: {
+    ...script.methods,
+    tfootPinStyle(key) {
+      const base = key === '__checkbox' ? {} : { ...this.colPinStyle(key, 7) };
+      delete base.background;
+      delete base.backgroundColor;
+      return {
+        ...base,
+        position: 'sticky',
+        bottom: '0px',
+        zIndex: key === '__checkbox' ? 8 : (this.isPinned(key) || key === 'actions' ? 7 : 5),
+      };
+    },
+  },
 };
 </script>
 
@@ -350,21 +522,27 @@ export default {
 .si-panel-hdr{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;opacity:.7;margin-bottom:8px;display:flex;align-items:center}
 .si-stat-item{padding:8px 10px;border-radius:10px;background:rgba(162,30,229,.03);border:1px solid rgba(162,30,229,.06)}
 .si-table-wrap{overflow:auto;max-height:calc(100vh - 300px);border-radius:12px;border:1px solid rgba(var(--v-border-color),.12)}
-.si-table{width:100%;border-collapse:collapse;font-size:13px}
+.si-table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 .si-thead{position:sticky;top:0;z-index:4;background:rgb(var(--v-theme-surface))}
 .si-th{padding:10px 12px;text-align:center;white-space:nowrap;border-bottom:2px solid rgba(var(--v-border-color),.12);background:rgb(var(--v-theme-surface));transition:background .15s}
 .si-th-actions{text-align:center!important;overflow:visible!important;width:144px!important;min-width:144px!important;max-width:144px!important}
 .si-td{padding:8px 12px;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.06);white-space:nowrap}
 .si-td-actions{overflow:visible!important;text-overflow:clip!important;padding:4px 6px!important;white-space:nowrap!important;width:144px!important;min-width:144px!important;max-width:144px!important}
-.si-col-pin{position:sticky!important;z-index:2!important;background:#F5F5F5!important;box-shadow:2px 0 4px -2px rgba(0,0,0,.1)}
+.si-col-pin:not(.erp-tfoot-pin){position:sticky!important;z-index:2!important;background:#F5F5F5!important;box-shadow:2px 0 4px -2px rgba(0,0,0,.1)}
 .si-th-pin{position:sticky!important;z-index:5!important;background:#F5F5F5!important;box-shadow:2px 0 4px -2px rgba(0,0,0,.1)}
-:deep(.v-theme--dark) .si-col-pin,
-:deep(.v-theme--dark) .si-th-pin,
-.v-theme--dark .si-col-pin,
-.v-theme--dark .si-th-pin {
+.wh-dark-root .si-col-pin:not(.erp-tfoot-pin),
+.wh-dark-root .si-th-pin {
   background: #1c1f28 !important;
   color: #f1f5f9 !important;
   box-shadow: 2px 0 4px -2px rgba(0,0,0,.4) !important;
+}
+.si-active-filters-strip {
+  background: rgba(162, 30, 229, 0.06);
+  border: 1px dashed rgba(162, 30, 229, 0.32);
+}
+.wh-dark-root .si-active-filters-strip {
+  background: rgba(162, 30, 229, 0.12);
+  border-color: rgba(162, 30, 229, 0.42);
 }
 .si-th-dragover{background:rgba(162,30,229,.08)!important}
 .si-th-inner{display:flex;align-items:center;justify-content:center;gap:2px}
@@ -372,11 +550,6 @@ export default {
 .drag-handle{cursor:grab;opacity:.5;transition:opacity .15s}.drag-handle:hover{opacity:1}
 .sort-badge{font-size:9px;background:#a21ee5;color:#fff;border-radius:50%;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center}
 .si-row:hover{background:rgba(162,30,229,.04)}
-.si-tfoot td{padding:10px 12px;border-top:2px solid rgba(162,30,229,.2);color:#a21ee5;font-size:14px}
-:deep(.v-theme--dark) .si-tfoot td,
-.v-theme--dark .si-tfoot td {
-  color: #ba68c8 !important;
-}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

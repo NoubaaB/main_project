@@ -405,19 +405,26 @@
             </template>
 
             <template #[`footer.reference`]="{ items }">
-              <span class="fnm-currency-num">Σ {{ items.length }} {{ $t('records') }}</span>
+              <div class="erp-tfoot-summary-tag">
+                <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                <span class="erp-tfoot-summary-tag__count">{{ items.length }}</span>
+              </div>
             </template>
 
             <template #[`footer.quantity_delta`]="{ items }">
-              <span class="fnm-currency-num">
-                Σ {{ formatSignedDelta(sumLedgerDelta(items)) }} {{ activePart?.unit || 'pcs' }}
-              </span>
+              <div class="erp-tfoot-metric erp-tfoot-metric--primary">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ formatSignedDelta(sumLedgerDelta(items)) }}</span>
+                <span class="erp-tfoot-metric__unit">{{ activePart?.unit || 'pcs' }}</span>
+              </div>
             </template>
 
             <template #[`footer.total_cost`]="{ items }">
-              <span class="fnm-currency-num">
-                Σ {{ main.formatDisplayNumber(sumLedgerCost(items)) }} {{ main.currency }}
-              </span>
+              <div class="erp-tfoot-metric erp-tfoot-metric--money">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(sumLedgerCost(items)) }}</span>
+                <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+              </div>
             </template>
 
             <template #no-data="{ hasFilters, clearFilters }">

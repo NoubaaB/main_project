@@ -608,7 +608,7 @@
           </tbody>
 
           <!-- Footer Totals Row -->
-          <tfoot v-if="showFooter && !isLoading && sortedItems.length > 0" class="sp-dt-tfoot">
+          <tfoot v-if="showFooter && !isLoading && sortedItems.length > 0" :class="['sp-dt-tfoot', 'erp-tfoot', accentFooterClass]">
             <slot
               name="footer"
               :headers="visibleHeaders"
@@ -618,16 +618,18 @@
               <tr>
                 <td
                   v-if="selectable"
-                  class="sp-dt-td sp-dt-col-pin"
+                  class="sp-dt-td sp-dt-col-pin erp-tfoot-pin erp-tfoot-pin--checkbox text-center"
                   :style="tfootPinStyles['__checkbox']"
-                ></td>
+                >
+                  <span class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+                </td>
                 <td
                   v-for="h in visibleHeaders"
                   :key="'foot-' + h.key"
                   class="sp-dt-td font-weight-bold"
                   :class="[
                     cellAlignClass(h),
-                    { 'sp-dt-col-pin': isPinned(h.key) || h.fixed, 'sp-dt-td-actions': h.key === 'actions' },
+                    { 'sp-dt-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed, 'sp-dt-td-actions': h.key === 'actions' },
                   ]"
                   :style="tfootPinStyles[h.key]"
                 >
@@ -866,6 +868,22 @@ export default {
         '--sp-dt-accent-hover': hexToRgba(this.color, 0.05),
         '--sp-dt-accent-border': hexToRgba(this.color, 0.25),
       };
+    },
+    accentFooterClass() {
+      const c = (this.color || '#2563EB').trim().toUpperCase();
+      const map = {
+        '#2563EB': 'erp-tfoot--spare-parts',
+        '#00897B': 'erp-tfoot--production',
+        '#E65100': 'erp-tfoot--supplier-invoice',
+        '#00838F': 'erp-tfoot--client-invoice',
+        '#1565C0': 'erp-tfoot--charge',
+        '#4643A0': 'erp-tfoot--shipping',
+        '#6D4C41': 'erp-tfoot--inventory',
+        '#F57F17': 'erp-tfoot--transfer',
+        '#F9A825': 'erp-tfoot--transfer',
+        '#A21EE5': 'erp-tfoot--storage-invoice',
+      };
+      return map[c] || 'erp-tfoot--spare-parts';
     },
     effectiveActionsWidth() {
       const propW = parseWidthPx(this.actionsWidth);
@@ -1129,8 +1147,14 @@ export default {
           ...(cbShadow !== 'none' ? { boxShadow: cbShadow } : {}),
         };
         tfoot.__checkbox = {
-          ...cell.__checkbox,
-          backgroundColor: thBg,
+          position: 'sticky',
+          bottom: '0px',
+          left: '0px',
+          zIndex: 8,
+          width: '50px',
+          minWidth: '50px',
+          maxWidth: '50px',
+          ...(cbShadow !== 'none' ? { boxShadow: cbShadow } : {}),
         };
         leftOffset += 50;
       }
@@ -1159,8 +1183,14 @@ export default {
           boxShadow: expShadow,
         };
         tfoot.expand = {
-          ...cell.expand,
-          backgroundColor: thBg,
+          position: 'sticky',
+          bottom: '0px',
+          left: `${leftOffset}px`,
+          zIndex: 7,
+          width: '40px',
+          minWidth: '40px',
+          maxWidth: '40px',
+          boxShadow: expShadow,
         };
         leftOffset += 40;
       }
@@ -1199,8 +1229,14 @@ export default {
             boxShadow: shadow,
           };
           tfoot[key] = {
-            ...cell[key],
-            backgroundColor: thBg,
+            position: 'sticky',
+            bottom: '0px',
+            left: `${leftOffset}px`,
+            zIndex: 7,
+            width: `${w}px`,
+            minWidth: `${w}px`,
+            maxWidth: `${w}px`,
+            boxShadow: shadow,
           };
           leftOffset += w;
         } else if (!side) {
@@ -1215,7 +1251,12 @@ export default {
             ...styleObj,
           };
           cell[key] = { ...styleObj };
-          tfoot[key] = { ...styleObj };
+          tfoot[key] = {
+            position: 'sticky',
+            bottom: '0px',
+            zIndex: 5,
+            ...styleObj,
+          };
         }
       }
 
@@ -1244,8 +1285,14 @@ export default {
           boxShadow: actShadow,
         };
         tfoot.actions = {
-          ...cell.actions,
-          backgroundColor: thBg,
+          position: 'sticky',
+          bottom: '0px',
+          right: '0px',
+          zIndex: 7,
+          width: `${actionsW}px`,
+          minWidth: `${actionsW}px`,
+          maxWidth: `${actionsW}px`,
+          boxShadow: actShadow,
         };
         rightOffset += actionsW;
       }
@@ -1279,8 +1326,14 @@ export default {
             boxShadow: shadow,
           };
           tfoot[key] = {
-            ...cell[key],
-            backgroundColor: thBg,
+            position: 'sticky',
+            bottom: '0px',
+            right: `${rightOffset}px`,
+            zIndex: 7,
+            width: `${w}px`,
+            minWidth: `${w}px`,
+            maxWidth: `${w}px`,
+            boxShadow: shadow,
           };
           rightOffset += w;
         }
@@ -2254,7 +2307,7 @@ export default {
   opacity: 1;
 }
 
-.sp-dt-col-pin {
+tbody .sp-dt-col-pin {
   position: sticky !important;
   z-index: 2 !important;
   background-color: var(--table-pin-bg, #ffffff) !important;
@@ -2267,9 +2320,9 @@ export default {
   background-color: var(--table-pin-th-bg, #f8fafc) !important;
 }
 
-:deep(.v-theme--dark) .sp-dt-col-pin,
+:deep(.v-theme--dark) tbody .sp-dt-col-pin,
 :deep(.v-theme--dark) .sp-dt-th-pin,
-.v-theme--dark .sp-dt-col-pin,
+.v-theme--dark tbody .sp-dt-col-pin,
 .v-theme--dark .sp-dt-th-pin {
   background-color: var(--table-pin-bg, #1e293b) !important;
   color: #f1f5f9 !important;
@@ -2336,20 +2389,6 @@ export default {
   border-bottom: 1px solid rgba(var(--v-border-color), 0.08);
 }
 
-.sp-dt-tfoot td {
-  padding: 10px 10px;
-  border-top: 2px solid var(--sp-dt-accent-border, rgba(37, 99, 235, 0.25));
-  background: var(--table-pin-th-bg, #f8fafc);
-  color: var(--sp-dt-accent, #2563EB);
-  font-size: 13px;
-}
-
-:deep(.v-theme--dark) .sp-dt-tfoot td,
-.v-theme--dark .sp-dt-tfoot td {
-  background: var(--table-pin-th-bg, #1e293b);
-  color: #93c5fd !important;
-}
-
 .sp-dt-pagination {
   background: rgba(var(--v-theme-surface), 0.95);
   border: 1px solid rgba(var(--v-border-color), 0.1);
@@ -2395,21 +2434,21 @@ export default {
 }
 
 /* Density Controls */
-.density-comfortable .sp-dt-td {
+.density-comfortable tbody .sp-dt-td {
   padding: 11px 10px !important;
   font-size: 13px !important;
 }
 .density-comfortable .sp-dt-th {
   padding: 10px 8px !important;
 }
-.density-compact .sp-dt-td {
+.density-compact tbody .sp-dt-td {
   padding: 7px 8px !important;
   font-size: 12px !important;
 }
 .density-compact .sp-dt-th {
   padding: 8px 8px !important;
 }
-.density-dense .sp-dt-td {
+.density-dense tbody .sp-dt-td {
   padding: 4px 6px !important;
   font-size: 11.5px !important;
 }

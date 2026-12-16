@@ -728,8 +728,11 @@ export default {
               title: this.$t('warehouses'),
               color: '#a21ee5',
               children: [
-                ['mdi-view-dashboard-outline', this.$t('dashboard'), 'warehouses', 'warehouses.view', '#a21ee5'],
-                ['mdi-receipt-text-outline', this.$t('storage_invoices'), 'storage_invoices', 'warehouses.storage_invoices', '#9742f5'],
+                ['mdi-factory', this.$t('warehouses_company'), 'warehouses_company', 'warehouses.view', '#a21ee5'],
+                ['mdi-account-tie-outline', this.$t('warehouses_client'), 'warehouses_client', 'warehouses.view', '#9742f5'],
+                ['mdi-package-variant-closed', this.$t('warehouses_packaging'), 'warehouses_packaging', 'warehouses.view', '#7C3AED'],
+                ['mdi-chart-timeline-variant-shimmer', this.$t('warehouses_wap_analytics'), 'warehouses_wap_analytics', 'warehouses.view', '#c015b4'],
+                ['mdi-receipt-text-outline', this.$t('storage_invoices'), 'storage_invoices', 'warehouses.storage_invoices', '#c015b4'],
               ]
             },
             {
@@ -1224,6 +1227,7 @@ export default {
         '#26a69a': '#2DD4BF',
         '#a21ee5': '#C084FC', // Warehouse -> Luminous purple
         '#9742f5': '#C084FC',
+        '#7c3aed': '#A78BFA',
         '#c015b4': '#E879F9',
         '#e65100': '#FB923C', // Invoices -> Vibrant orange
         '#f57c00': '#FB923C',
@@ -1252,6 +1256,7 @@ export default {
         '#26a69a': '#00695C',
         '#a21ee5': '#7E22CE',
         '#9742f5': '#7E22CE',
+        '#7c3aed': '#6D28D9',
         '#c015b4': '#9333EA',
         '#e65100': '#C2410C',
         '#f57c00': '#C2410C',

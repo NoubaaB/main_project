@@ -7,12 +7,31 @@ import { normalizeStockType } from "@/utils/warehouseSelectHelper";
 
 let _warehouseSyncBound = false;
 
+const HUB_SYNC_MODELS = new Set([
+    "Warehouse",
+    "WarehouseBalance",
+    "WarehouseBalanceOperation",
+    "FishTypeWap",
+    "Inventory",
+    "WarehouseTransfer",
+    "Charge",
+    "Production",
+    "Shipping",
+    "Client",
+    "SejourRate",
+]);
+
+export function isPackagingWarehouse(w) {
+    return Boolean(w?.is_carton_source) || String(w?.warehouse_type || "").toLowerCase() === "packagetype";
+}
+
 export const useWarehouse = defineStore("warehouse", {
     state: () => ({
         list: [],
         categories: [],
         loading: false,
         categoriesLoading: false,
+        hubVersion: 0,
     }),
     actions: {
         /**
@@ -23,6 +42,9 @@ export const useWarehouse = defineStore("warehouse", {
             _warehouseSyncBound = true;
             mitt.on("model-changed", (data) => {
                 if (!data || !data.model) return;
+                if (HUB_SYNC_MODELS.has(data.model)) {
+                    this.hubVersion += 1;
+                }
                 if (data.model === "Warehouse") {
                     if (data.action === "deleted" && data.record_id) {
                         this.removeWarehouse(data.record_id);
@@ -158,6 +180,12 @@ export const useWarehouse = defineStore("warehouse", {
         thirdPartyWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) === "third_party"),
         merchandiseWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) !== "spare_parts"),
         sparePartsWarehouses: (state) => state.list.filter((w) => normalizeStockType(w?.stock_type) === "spare_parts"),
+        companyStockWarehouses: (state) =>
+            state.list.filter((w) => normalizeStockType(w?.stock_type) === "company" && !isPackagingWarehouse(w)),
+        clientStockWarehouses: (state) =>
+            state.list.filter((w) => normalizeStockType(w?.stock_type) === "third_party" && !isPackagingWarehouse(w)),
+        packagingWarehouses: (state) =>
+            state.list.filter((w) => normalizeStockType(w?.stock_type) !== "spare_parts" && isPackagingWarehouse(w)),
         getByClientId: (state) => (clientId) => {
             if (!clientId) return [];
             return state.list.filter(

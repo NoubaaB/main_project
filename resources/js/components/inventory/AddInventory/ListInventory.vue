@@ -605,7 +605,38 @@
               </tr>
             </template>
           </tbody>
-          <tfoot class="li-tfoot"><tr><td class="li-td"></td><td v-for="h in headers" :key="'foot-'+h.key" class="li-td text-center font-weight-bold"><template v-if="h.key==='total_weight'">Σ <span class="fnm-currency-num">{{ main.formatDisplayNumber(totalWeight) }}</span> Kg</template><template v-else-if="h.key==='total_price'">Σ <span class="fnm-currency-num">{{ main.formatDisplayNumber(totalPrice) }}</span> {{ main.currency }}</template></td></tr></tfoot>
+          <tfoot v-if="!loading && colFilteredItems.length > 0" class="li-tfoot erp-tfoot erp-tfoot--inventory">
+            <tr>
+              <td
+                class="li-td li-col-pin erp-tfoot-pin erp-tfoot-pin--checkbox text-center"
+                :style="tfootPinStyles['__checkbox']"
+              >
+                <span class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+              </td>
+              <td
+                v-for="h in headers"
+                :key="'foot-' + h.key"
+                class="li-td text-center font-weight-bold"
+                :class="{ 'li-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed, 'li-td-actions': h.key === 'actions' }"
+                :style="tfootPinStyles[h.key]"
+              >
+                <div v-if="h.key === 'total_weight'" class="erp-tfoot-metric erp-tfoot-metric--primary">
+                  <span class="erp-tfoot-metric__sig">Σ</span>
+                  <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalWeight) }}</span>
+                  <span class="erp-tfoot-metric__unit">Kg</span>
+                </div>
+                <div v-else-if="h.key === 'total_price'" class="erp-tfoot-metric erp-tfoot-metric--money">
+                  <span class="erp-tfoot-metric__sig">Σ</span>
+                  <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalPrice) }}</span>
+                  <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+                </div>
+                <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
+                  <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                  <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+                </div>
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -711,11 +742,11 @@ export default {
 .li-col-resizer:hover,.li-col-resizer-active{background:#6D4C41!important;width:3px!important}
 .li-th-pin-btn{opacity:.65;transition:opacity .15s}.li-th-pin-btn:hover{opacity:1}
 .li-active-sorts-strip{font-family:'Inter',sans-serif}
-.li-col-pin{position:sticky!important;z-index:2!important;background:#ffffff!important}
+tbody .li-col-pin{position:sticky!important;z-index:2!important;background:#ffffff!important}
 .li-th-pin{position:sticky!important;top:0!important;z-index:8!important;background:#f8fafc!important}
-:deep(.v-theme--dark) .li-col-pin,
+:deep(.v-theme--dark) tbody .li-col-pin,
 :deep(.v-theme--dark) .li-th-pin,
-.v-theme--dark .li-col-pin,
+.v-theme--dark tbody .li-col-pin,
 .v-theme--dark .li-th-pin {
   background: #1e293b !important;
   color: #f1f5f9 !important;
@@ -727,11 +758,6 @@ export default {
 .sort-badge{font-size:9px;background:#6D4C41;color:#fff;border-radius:50%;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center}
 .li-row:hover{background:rgba(109,76,65,.04)}
 .li-row-expanded{background:rgba(109,76,65,.06)}
-.li-tfoot td{padding:10px 12px;border-top:2px solid rgba(109,76,65,.2);color:#6D4C41;font-size:14px}
-:deep(.v-theme--dark) .li-tfoot td,
-.v-theme--dark .li-tfoot td {
-  color: #BCAAA4 !important;
-}
 .li-expand-content{padding:12px 24px;background:rgba(var(--v-border-color),.03)}
 .li-detail-group{border:1px solid rgba(var(--v-border-color),.12);border-radius:10px;overflow-x:auto}
 .li-detail-group-header{padding:8px 14px;background:rgba(109,76,65,.06);font-size:13px}
@@ -774,21 +800,21 @@ export default {
 }
 
 /* Density Controls */
-.density-comfortable .li-td {
+.density-comfortable tbody .li-td {
   padding: 12px 10px !important;
   font-size: 13px !important;
 }
 .density-comfortable .li-th {
   padding: 10px 8px !important;
 }
-.density-compact .li-td {
+.density-compact tbody .li-td {
   padding: 6px 8px !important;
   font-size: 12px !important;
 }
 .density-compact .li-th {
   padding: 8px 8px !important;
 }
-.density-dense .li-td {
+.density-dense tbody .li-td {
   padding: 3px 5px !important;
   font-size: 11px !important;
 }

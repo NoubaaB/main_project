@@ -54,9 +54,10 @@ export default {
         _fishery: 130,
         _ship: 130,
         _trucks: 140,
-        total_weight: 130,
-        _total_weight_invoice: 140,
-        total_price: 140,
+        total_weight: 175,
+        _total_weight_invoice: 175,
+        total_weight_invoice: 175,
+        total_price: 185,
         _invoice_state: 130,
         _qc_status: 120,
         direction: 110,
@@ -75,7 +76,8 @@ export default {
         from_warehouse: 160,
         to_warehouse: 160,
         // Order Transfers
-        amount: 140,
+        amount: 175,
+        total_amount: 185,
         currency: 100,
         _beneficiaries: 200,
         motif: 220,
@@ -353,6 +355,126 @@ export default {
       }
 
       return styles;
+    },
+    tfootPinStyles() {
+      const checkboxW = this.getCheckboxColWidth ? this.getCheckboxColWidth() : 50;
+      const actionsW = this.getActionsColWidth ? this.getActionsColWidth() : 144;
+      const headers = this.headers || [];
+      const pinState = this.pinState || {};
+      const colWidths = this.colWidths || {};
+
+      const leftCols = headers.filter(h => !h.fixed && pinState[h.key] === 'left');
+      const rightCols = headers.filter(h => !h.fixed && pinState[h.key] === 'right');
+      const lastLeftKey = leftCols.length > 0 ? leftCols[leftCols.length - 1].key : null;
+      const firstRightKey = rightCols.length > 0 ? rightCols[0].key : null;
+      const hasExpand = headers.some(h => h.key === 'expand');
+
+      const styles = {
+        __checkbox: {
+          position: 'sticky',
+          bottom: '0px',
+          left: '0px',
+          zIndex: 8,
+          width: checkboxW + 'px',
+          minWidth: checkboxW + 'px',
+          maxWidth: checkboxW + 'px',
+          boxShadow: !hasExpand && !lastLeftKey ? 'var(--table-pin-shadow-left, 3px 0 6px -2px rgba(0, 0, 0, 0.12))' : 'none',
+        },
+        expand: {
+          position: 'sticky',
+          bottom: '0px',
+          left: checkboxW + 'px',
+          zIndex: 7,
+          width: '40px',
+          minWidth: '40px',
+          maxWidth: '40px',
+          boxShadow: !lastLeftKey ? 'var(--table-pin-shadow-left, 3px 0 6px -2px rgba(0, 0, 0, 0.12))' : 'none',
+        },
+        actions: {
+          position: 'sticky',
+          bottom: '0px',
+          right: '0px',
+          zIndex: 7,
+          width: actionsW + 'px',
+          minWidth: actionsW + 'px',
+          boxShadow: !firstRightKey ? 'var(--table-pin-shadow-right, -3px 0 8px -2px rgba(0, 0, 0, 0.12))' : 'none',
+        },
+      };
+
+      let leftOffset = hasExpand ? (checkboxW + 40) : checkboxW;
+      for (let i = 0; i < headers.length; i++) {
+        const h = headers[i];
+        const key = h.key;
+        if (key === '__checkbox' || key === 'expand' || key === 'actions') continue;
+        const side = pinState[key];
+        const w = colWidths[key] || this.getDefaultColWidth(key);
+        if (side === 'left') {
+          styles[key] = {
+            position: 'sticky',
+            bottom: '0px',
+            left: leftOffset + 'px',
+            zIndex: 7,
+            width: w + 'px',
+            minWidth: w + 'px',
+            maxWidth: w + 'px',
+            boxShadow: key === lastLeftKey ? 'var(--table-pin-shadow-left, 3px 0 6px -2px rgba(0, 0, 0, 0.12))' : 'none',
+          };
+          leftOffset += w;
+        } else if (!side) {
+          styles[key] = {
+            position: 'sticky',
+            bottom: '0px',
+            zIndex: 5,
+            width: w + 'px',
+            minWidth: w + 'px',
+            maxWidth: w + 'px',
+          };
+        }
+      }
+
+      let rightOffset = actionsW;
+      for (let i = headers.length - 1; i >= 0; i--) {
+        const h = headers[i];
+        const key = h.key;
+        if (key === '__checkbox' || key === 'expand' || key === 'actions') continue;
+        const side = pinState[key];
+        if (side === 'right') {
+          const w = colWidths[key] || this.getDefaultColWidth(key);
+          styles[key] = {
+            position: 'sticky',
+            bottom: '0px',
+            right: rightOffset + 'px',
+            zIndex: 7,
+            width: w + 'px',
+            minWidth: w + 'px',
+            maxWidth: w + 'px',
+            boxShadow: key === firstRightKey ? 'var(--table-pin-shadow-right, -3px 0 8px -2px rgba(0, 0, 0, 0.12))' : 'none',
+          };
+          rightOffset += w;
+        }
+      }
+
+      return styles;
+    },
+    tfootSummaryColKey() {
+      const excluded = new Set([
+        'expand',
+        'actions',
+        'total_weight',
+        'total_weight_invoice',
+        '_total_weight_invoice',
+        'total_price',
+        'amount',
+        'total_amount',
+        '_invoices_count',
+        'total_stock_in_kg',
+        'total_stock_out_kg',
+        'manipulation_in_amount',
+        'manipulation_out_amount',
+        'sejour_amount',
+      ]);
+      const match = (this.headers || []).find(h => h && h.key && !excluded.has(h.key));
+      return match ? match.key : null;
     },
   },
   mounted() {
@@ -905,12 +1027,26 @@ export default {
         }
 
         if (config.colWidths && typeof config.colWidths === 'object') {
-          this.colWidths = {
+          const mergedWidths = {
             ...this.defaultColWidths,
             ...config.colWidths,
             __checkbox: this.getCheckboxColWidth(),
             actions: this.getActionsColWidth(),
           };
+          const legacyDefaults = {
+            total_weight: 130,
+            _total_weight_invoice: 140,
+            total_weight_invoice: 140,
+            total_price: 140,
+            amount: 140,
+            total_amount: 140,
+          };
+          for (const [k, oldDefault] of Object.entries(legacyDefaults)) {
+            if (mergedWidths[k] === oldDefault && this.defaultColWidths[k]) {
+              mergedWidths[k] = this.defaultColWidths[k];
+            }
+          }
+          this.colWidths = mergedWidths;
         } else {
           this.colWidths = {
             ...this.defaultColWidths,

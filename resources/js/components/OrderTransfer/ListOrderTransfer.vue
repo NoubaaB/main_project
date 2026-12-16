@@ -548,7 +548,29 @@
               </tr>
             </template>
           </tbody>
-          <tfoot class="ot-tfoot"><tr><td class="ot-td"></td><td v-for="h in headers" :key="'f-'+h.key" class="ot-td text-center font-weight-bold"><template v-if="h.key==='amount'"><span class="fnm-currency-num">Σ {{ formatNum(totalAmount) }}</span></template></td></tr></tfoot>
+          <tfoot v-if="!loading && colFilteredItems.length > 0" class="ot-tfoot erp-tfoot erp-tfoot--order-transfer">
+            <tr>
+              <td class="ot-td ot-col-pin erp-tfoot-pin erp-tfoot-pin--checkbox text-center" :style="tfootPinStyles['__checkbox']">
+                <span class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+              </td>
+              <td
+                v-for="h in headers"
+                :key="'f-' + h.key"
+                class="ot-td text-center font-weight-bold"
+                :class="{ 'ot-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed, 'ot-td-actions': h.key === 'actions' }"
+                :style="tfootPinStyles[h.key]"
+              >
+                <div v-if="h.key === 'amount'" class="erp-tfoot-metric erp-tfoot-metric--money">
+                  <span class="erp-tfoot-metric__sig">Σ</span>
+                  <span class="erp-tfoot-metric__val">{{ formatNum(totalAmount) }}</span>
+                </div>
+                <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
+                  <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                  <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+                </div>
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -703,11 +725,11 @@ export default {
 .ot-col-resizer:hover, .ot-col-resizer-active { background: #00897B !important; width: 3px !important; }
 .ot-th-pin-btn { opacity: .65; transition: opacity .15s; } .ot-th-pin-btn:hover { opacity: 1; }
 .ot-active-sorts-strip { font-family: 'Inter', sans-serif; }
-.ot-col-pin { position: sticky !important; z-index: 2 !important; background: #ffffff !important; }
+.ot-col-pin:not(.erp-tfoot-pin) { position: sticky !important; z-index: 2 !important; background: #ffffff !important; }
 .ot-th-pin { position: sticky !important; top: 0 !important; z-index: 8 !important; background: #f8fafc !important; }
-:deep(.v-theme--dark) .ot-col-pin,
+:deep(.v-theme--dark) .ot-col-pin:not(.erp-tfoot-pin),
 :deep(.v-theme--dark) .ot-th-pin,
-.v-theme--dark .ot-col-pin,
+.v-theme--dark .ot-col-pin:not(.erp-tfoot-pin),
 .v-theme--dark .ot-th-pin {
   background: #1e293b !important;
   color: #f1f5f9 !important;
@@ -718,11 +740,6 @@ export default {
 .drag-handle { cursor: grab; opacity: .5; transition: opacity .15s; } .drag-handle:hover { opacity: 1; }
 .sort-badge { font-size: 9px; background: #00897B; color: #fff; border-radius: 50%; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .ot-row:hover { background: rgba(0, 137, 123, .04); }
-.ot-tfoot td { border-top: 2px solid rgba(0, 137, 123, .2); padding: 10px 12px; color: #00897B; font-size: 14px; }
-:deep(.v-theme--dark) .ot-tfoot td,
-.v-theme--dark .ot-tfoot td {
-  color: #80CBC4 !important;
-}
 
 /* Fullscreen Expanded Workspace Mode */
 .ot-fullscreen-mode {
@@ -758,21 +775,21 @@ export default {
 }
 
 /* Density Controls */
-.density-comfortable .ot-td {
+.density-comfortable tbody .ot-td {
   padding: 12px 10px !important;
   font-size: 13px !important;
 }
 .density-comfortable .ot-th {
   padding: 10px 8px !important;
 }
-.density-compact .ot-td {
+.density-compact tbody .ot-td {
   padding: 6px 8px !important;
   font-size: 12px !important;
 }
 .density-compact .ot-th {
   padding: 8px 8px !important;
 }
-.density-dense .ot-td {
+.density-dense tbody .ot-td {
   padding: 3px 5px !important;
   font-size: 11px !important;
 }

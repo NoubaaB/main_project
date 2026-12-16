@@ -390,8 +390,46 @@ const routes = [
                     {
                         path: "/warehouses",
                         name: "warehouses",
+                        redirect: { name: "warehouses_company" }
+                    },
+                    {
+                        path: "/warehouses/company",
+                        name: "warehouses_company",
                         keeplive: true,
-                        component: () => import("@/components/warehouses/index.vue")
+                        meta: { warehouseScope: "company" },
+                        component: () => import("@/components/warehouses/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission("warehouses.view") ? next() : next({ name: "index" });
+                        }
+                    },
+                    {
+                        path: "/warehouses/clients",
+                        name: "warehouses_client",
+                        keeplive: true,
+                        meta: { warehouseScope: "client" },
+                        component: () => import("@/components/warehouses/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission("warehouses.view") ? next() : next({ name: "index" });
+                        }
+                    },
+                    {
+                        path: "/warehouses/packaging",
+                        name: "warehouses_packaging",
+                        keeplive: true,
+                        meta: { warehouseScope: "packaging" },
+                        component: () => import("@/components/warehouses/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission("warehouses.view") ? next() : next({ name: "index" });
+                        }
+                    },
+                    {
+                        path: "/warehouses/wap-analytics",
+                        name: "warehouses_wap_analytics",
+                        keeplive: true,
+                        component: () => import("@/components/warehouses/wap/WarehouseWapAnalytics.vue"),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission("warehouses.view") ? next() : next({ name: "index" });
+                        }
                     },
                     {
                         path: "/storage-invoices",

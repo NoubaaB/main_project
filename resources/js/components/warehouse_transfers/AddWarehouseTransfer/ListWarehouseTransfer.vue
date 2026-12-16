@@ -586,7 +586,7 @@
                               <td><v-chip size="x-small" color="success" variant="tonal">{{ warehouseName(d.destination_warehouse_id) }}</v-chip></td>
                             </tr>
                           </tbody>
-                          <tfoot><tr class="lwt-tfoot"><td></td><td class="text-center font-weight-bold fnm-currency-num" style="color:#F9A825">Σ {{ main.formatDisplayNumber(grp.totalW) }}</td><td colspan="3"></td></tr></tfoot>
+                          <tfoot><tr class="lwt-detail-foot"><td></td><td class="text-center font-weight-bold fnm-currency-num" style="color:#F9A825">Σ {{ main.formatDisplayNumber(grp.totalW) }}</td><td colspan="3"></td></tr></tfoot>
                         </table>
                       </div>
                     </div>
@@ -598,7 +598,33 @@
               </tr>
             </template>
           </tbody>
-          <tfoot class="lwt-tfoot"><tr><td class="lwt-td"></td><td v-for="h in headers" :key="'foot-'+h.key" class="lwt-td text-center font-weight-bold"><template v-if="h.key==='total_weight'"><span style="color:#F9A825">Σ {{ main.formatDisplayNumber(totalWeight) }} Kg</span></template></td></tr></tfoot>
+          <tfoot v-if="!loading && colFilteredItems.length > 0" class="lwt-tfoot erp-tfoot erp-tfoot--transfer">
+            <tr>
+              <td
+                class="lwt-td lwt-col-pin erp-tfoot-pin erp-tfoot-pin--checkbox text-center"
+                :style="tfootPinStyles['__checkbox']"
+              >
+                <span class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+              </td>
+              <td
+                v-for="h in headers"
+                :key="'foot-' + h.key"
+                class="lwt-td text-center font-weight-bold"
+                :class="{ 'lwt-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed, 'lwt-td-actions': h.key === 'actions' }"
+                :style="tfootPinStyles[h.key]"
+              >
+                <div v-if="h.key === 'total_weight'" class="erp-tfoot-metric erp-tfoot-metric--primary">
+                  <span class="erp-tfoot-metric__sig">Σ</span>
+                  <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalWeight) }}</span>
+                  <span class="erp-tfoot-metric__unit">Kg</span>
+                </div>
+                <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
+                  <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                  <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+                </div>
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -798,11 +824,11 @@ export default {
 .lwt-col-resizer:hover, .lwt-col-resizer-active { background: #F9A825 !important; width: 3px !important; }
 .lwt-th-pin-btn { opacity: .65; transition: opacity .15s; } .lwt-th-pin-btn:hover { opacity: 1; }
 .lwt-active-sorts-strip { font-family: 'Inter', sans-serif; }
-.lwt-col-pin { position: sticky !important; z-index: 2 !important; background: #ffffff !important; }
+tbody .lwt-col-pin { position: sticky !important; z-index: 2 !important; background: #ffffff !important; }
 .lwt-th-pin { position: sticky !important; top: 0 !important; z-index: 8 !important; background: #f8fafc !important; }
-:deep(.v-theme--dark) .lwt-col-pin,
+:deep(.v-theme--dark) tbody .lwt-col-pin,
 :deep(.v-theme--dark) .lwt-th-pin,
-.v-theme--dark .lwt-col-pin,
+.v-theme--dark tbody .lwt-col-pin,
 .v-theme--dark .lwt-th-pin {
   background: #1e293b !important;
   color: #f1f5f9 !important;
@@ -814,11 +840,7 @@ export default {
 .sort-badge { font-size: 9px; background: #F9A825; color: #fff; border-radius: 50%; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .lwt-row:hover { background: rgba(249, 168, 37, .04); }
 .lwt-row-expanded { background: rgba(249, 168, 37, .06); }
-.lwt-tfoot td { border-top: 2px solid rgba(249, 168, 37, .2); padding: 10px 12px; color: #F9A825; font-size: 14px; }
-:deep(.v-theme--dark) .lwt-tfoot td,
-.v-theme--dark .lwt-tfoot td {
-  color: #FDD835 !important;
-}
+.lwt-detail-foot td { border-top: 2px solid rgba(249, 168, 37, .2); padding: 8px 10px; }
 .lwt-expand-panel { background: rgba(249, 168, 37, .03); border-top: 1px dashed rgba(249, 168, 37, .2); }
 .lwt-detail-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .lwt-detail-table th { padding: 6px 10px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; opacity: .6; text-align: center; border-bottom: 1px solid rgba(var(--v-border-color), .1); }
@@ -859,21 +881,21 @@ export default {
 }
 
 /* Density Controls */
-.density-comfortable .lwt-td {
+.density-comfortable tbody .lwt-td {
   padding: 12px 10px !important;
   font-size: 13px !important;
 }
 .density-comfortable .lwt-th {
   padding: 10px 8px !important;
 }
-.density-compact .lwt-td {
+.density-compact tbody .lwt-td {
   padding: 6px 8px !important;
   font-size: 12px !important;
 }
 .density-compact .lwt-th {
   padding: 8px 8px !important;
 }
-.density-dense .lwt-td {
+.density-dense tbody .lwt-td {
   padding: 3px 5px !important;
   font-size: 11px !important;
 }

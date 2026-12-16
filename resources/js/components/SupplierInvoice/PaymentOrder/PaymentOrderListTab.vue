@@ -1125,25 +1125,34 @@
           </tbody>
 
           <!-- Sticky Totals Footer -->
-          <tfoot class="lc-tfoot">
+          <tfoot v-if="!orderStore.loading && colFilteredItems.length > 0" class="lc-tfoot erp-tfoot erp-tfoot--supplier-invoice">
             <tr>
-              <td class="lc-td lc-tfoot-cell lc-col-pin" :style="tfootPinStyle('__checkbox')"></td>
+              <td class="lc-td lc-col-pin erp-tfoot-pin erp-tfoot-pin--checkbox text-center" :style="tfootPinStyles['__checkbox']">
+                <span class="erp-tfoot-sigma-badge" :title="$t('table_totals_summary')">Σ</span>
+              </td>
               <td
                 v-for="h in headers"
                 :key="'foot-' + h.key"
-                class="lc-td lc-tfoot-cell font-weight-bold"
+                class="lc-td text-center font-weight-bold"
                 :class="{
-                  'lc-col-pin': isPinned(h.key) || h.fixed,
-                  'text-right': h.align === 'right',
+                  'lc-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed,
+                  'lc-td-actions': h.key === 'actions',
                 }"
-                :style="tfootPinStyle(h.key)"
+                :style="tfootPinStyles[h.key]"
               >
-                <template v-if="h.key === '_invoices_count'">
-                  <span class="fnm-currency-num">Σ {{ totalInvoicesCount }}</span>
-                </template>
-                <template v-else-if="h.key === 'total_amount'">
-                  <span class="fnm-currency-num">Σ {{ main.formatDisplayNumber(totalFilteredAmount) }} {{ main.currency }}</span>
-                </template>
+                <div v-if="h.key === '_invoices_count'" class="erp-tfoot-metric erp-tfoot-metric--subtle">
+                  <span class="erp-tfoot-metric__sig">Σ</span>
+                  <span class="erp-tfoot-metric__val">{{ totalInvoicesCount }}</span>
+                </div>
+                <div v-else-if="h.key === 'total_amount'" class="erp-tfoot-metric erp-tfoot-metric--money">
+                  <span class="erp-tfoot-metric__sig">Σ</span>
+                  <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalFilteredAmount) }}</span>
+                  <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+                </div>
+                <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
+                  <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                  <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+                </div>
               </td>
             </tr>
           </tfoot>
@@ -1722,17 +1731,6 @@ export default {
       const list = this.mappedOrders || [];
       const sel = new Set(this.selectedIds || []);
       return list.filter(item => sel.has(item.id));
-    },
-    tfootPinStyle(key) {
-      const base = (this.headerPinStyles && this.headerPinStyles[key]) ? { ...this.headerPinStyles[key] } : {};
-      const isStickyCol = key === '__checkbox' || this.isPinned(key) || key === 'expand' || key === 'actions';
-      return {
-        ...base,
-        position: 'sticky',
-        bottom: '0px',
-        zIndex: isStickyCol ? 6 : 4,
-        background: 'var(--table-pin-th-bg, #f8fafc)',
-      };
     },
     fmtDate(d) {
       return normalizeYmd(d);
@@ -2457,7 +2455,7 @@ export default {
 .lc-active-sorts-strip {
   font-family: 'Inter', sans-serif;
 }
-.lc-col-pin {
+.lc-col-pin:not(.erp-tfoot-pin) {
   position: sticky !important;
   z-index: 2 !important;
   background: var(--table-pin-bg, #ffffff) !important;
@@ -2468,11 +2466,11 @@ export default {
   z-index: 8 !important;
   background: var(--table-pin-th-bg, #f8fafc) !important;
 }
-.po-dark .lc-col-pin,
+.po-dark .lc-col-pin:not(.erp-tfoot-pin),
 .po-dark .lc-th-pin,
-:deep(.v-theme--dark) .lc-col-pin,
+:deep(.v-theme--dark) .lc-col-pin:not(.erp-tfoot-pin),
 :deep(.v-theme--dark) .lc-th-pin,
-.v-theme--dark .lc-col-pin,
+.v-theme--dark .lc-col-pin:not(.erp-tfoot-pin),
 .v-theme--dark .lc-th-pin {
   background: #1e293b !important;
   color: #f1f5f9 !important;
@@ -2518,24 +2516,6 @@ export default {
 }
 .lc-row-expanded {
   background: rgba(230, 81, 0, 0.06);
-}
-.lc-tfoot {
-  position: sticky;
-  bottom: 0;
-  z-index: 4;
-}
-.lc-tfoot td {
-  padding: 10px 12px;
-  border-top: 2px solid rgba(230, 81, 0, 0.2);
-  color: #E65100;
-  font-size: 13px;
-  background: var(--table-pin-th-bg, #f8fafc) !important;
-}
-.po-dark .lc-tfoot td,
-:deep(.v-theme--dark) .lc-tfoot td,
-.v-theme--dark .lc-tfoot td {
-  color: #FFB74D !important;
-  background: #1e293b !important;
 }
 
 .lc-expand-content {
@@ -2613,21 +2593,21 @@ export default {
 }
 
 /* Density Controls */
-.density-comfortable .lc-td {
+.density-comfortable tbody .lc-td {
   padding: 12px 10px !important;
   font-size: 13px !important;
 }
 .density-comfortable .lc-th {
   padding: 10px 8px !important;
 }
-.density-compact .lc-td {
+.density-compact tbody .lc-td {
   padding: 6px 8px !important;
   font-size: 12px !important;
 }
 .density-compact .lc-th {
   padding: 8px 8px !important;
 }
-.density-dense .lc-td {
+.density-dense tbody .lc-td {
   padding: 3px 5px !important;
   font-size: 11px !important;
 }

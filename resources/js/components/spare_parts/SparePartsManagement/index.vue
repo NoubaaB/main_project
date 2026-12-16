@@ -926,17 +926,25 @@
             </template>
 
             <template #[`footer.reference`]="{ items }">
-              <span class="fnm-currency-num">Σ {{ items.length }} {{ $t('records') }}</span>
+              <div class="erp-tfoot-summary-tag">
+                <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                <span class="erp-tfoot-summary-tag__count">{{ items.length }}</span>
+              </div>
             </template>
 
             <template #[`footer.current_stock`]="{ items }">
-              <span class="fnm-currency-num">Σ {{ main.formatDisplayNumber(sumCatalogUnits(items)) }}</span>
+              <div class="erp-tfoot-metric erp-tfoot-metric--primary">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(sumCatalogUnits(items)) }}</span>
+              </div>
             </template>
 
             <template #[`footer.stock_value`]="{ items }">
-              <span class="fnm-currency-num text-success">
-                Σ {{ main.formatDisplayNumber(sumCatalogValue(items)) }} {{ main.currency }}
-              </span>
+              <div class="erp-tfoot-metric erp-tfoot-metric--money">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(sumCatalogValue(items)) }}</span>
+                <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+              </div>
             </template>
 
             <template #no-data="{ hasFilters, clearFilters }">
@@ -1586,17 +1594,25 @@
             </template>
 
             <template #[`footer.reference`]="{ items }">
-              <span class="fnm-currency-num">Σ {{ items.length }} {{ $t('records') }}</span>
+              <div class="erp-tfoot-summary-tag">
+                <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                <span class="erp-tfoot-summary-tag__count">{{ items.length }}</span>
+              </div>
             </template>
 
             <template #[`footer.quantity_delta`]="{ items }">
-              <span class="fnm-currency-num">Σ {{ formatSignedDelta(sumMovementDelta(items)) }}</span>
+              <div class="erp-tfoot-metric erp-tfoot-metric--primary">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ formatSignedDelta(sumMovementDelta(items)) }}</span>
+              </div>
             </template>
 
             <template #[`footer.total_cost`]="{ items }">
-              <span class="fnm-currency-num">
-                Σ {{ main.formatDisplayNumber(sumMovementCost(items)) }} {{ main.currency }}
-              </span>
+              <div class="erp-tfoot-metric erp-tfoot-metric--money">
+                <span class="erp-tfoot-metric__sig">Σ</span>
+                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(sumMovementCost(items)) }}</span>
+                <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+              </div>
             </template>
           </SpareDataTable>
         </div>
@@ -1747,11 +1763,18 @@
                     </template>
 
                     <template #[`footer.name`]="{ items }">
-                      <span class="fnm-currency-num">Σ {{ items.length }} {{ $t('records') }}</span>
+                      <div class="erp-tfoot-summary-tag">
+                        <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                        <span class="erp-tfoot-summary-tag__count">{{ items.length }}</span>
+                      </div>
                     </template>
 
                     <template #[`footer.parts_count`]="{ items }">
-                      <span class="fnm-currency-num">Σ {{ sumCategoryPartsCount(items) }} SKUs</span>
+                      <div class="erp-tfoot-metric erp-tfoot-metric--primary">
+                        <span class="erp-tfoot-metric__sig">Σ</span>
+                        <span class="erp-tfoot-metric__val">{{ sumCategoryPartsCount(items) }}</span>
+                        <span class="erp-tfoot-metric__unit">SKUs</span>
+                      </div>
                     </template>
                   </SpareDataTable>
                 </div>

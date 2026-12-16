@@ -715,16 +715,45 @@
                   {{ $t('no_data_available') }}
                 </td>
               </tr>
-              <tr class="cs-foot">
-                <td class="font-weight-bold text-left">{{ $t('total') }}</td>
-                <td class="font-weight-bold text-right font-monospace tabular-nums">{{ main.formatDisplayNumber(totalCarryForward) }}</td>
-                <td class="font-weight-bold text-cyan-darken-3 text-right font-monospace tabular-nums">{{ main.formatDisplayNumber(totalInvoices) }}</td>
-                <td class="font-weight-bold text-teal text-right font-monospace tabular-nums">{{ main.formatDisplayNumber(totalPayments) }}</td>
-                <td class="font-weight-bold text-right font-monospace tabular-nums" :class="{'text-success': totalBalance <= 0, 'text-cyan-darken-3': totalBalance > 0}">
-                  {{ main.formatDisplayNumber(totalBalance) }} {{ main.currency }}
+            </tbody>
+            <tfoot v-if="filteredYearSummary.length" class="cs-tfoot erp-tfoot erp-tfoot--client-invoice">
+              <tr>
+                <td class="text-left">
+                  <div class="erp-tfoot-summary-tag">
+                    <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                    <span class="erp-tfoot-summary-tag__count">{{ filteredYearSummary.length }}</span>
+                  </div>
+                </td>
+                <td class="text-right">
+                  <div class="erp-tfoot-metric erp-tfoot-metric--subtle">
+                    <span class="erp-tfoot-metric__sig">Σ</span>
+                    <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalCarryForward) }}</span>
+                  </div>
+                </td>
+                <td class="text-right">
+                  <div class="erp-tfoot-metric erp-tfoot-metric--primary">
+                    <span class="erp-tfoot-metric__sig">Σ</span>
+                    <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalInvoices) }}</span>
+                  </div>
+                </td>
+                <td class="text-right">
+                  <div class="erp-tfoot-metric erp-tfoot-metric--subtle">
+                    <span class="erp-tfoot-metric__sig">Σ</span>
+                    <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalPayments) }}</span>
+                  </div>
+                </td>
+                <td class="text-right">
+                  <div
+                    class="erp-tfoot-metric"
+                    :class="totalBalance <= 0 ? 'erp-tfoot-metric--money' : 'erp-tfoot-metric--primary'"
+                  >
+                    <span class="erp-tfoot-metric__sig">Σ</span>
+                    <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalBalance) }}</span>
+                    <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+                  </div>
                 </td>
               </tr>
-            </tbody>
+            </tfoot>
           </table>
         </div>
 
@@ -2297,7 +2326,8 @@ export default {
 }
 .cs-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 12px;
 }
 .cs-th {

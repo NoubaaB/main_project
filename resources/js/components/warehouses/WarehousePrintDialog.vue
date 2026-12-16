@@ -6,12 +6,17 @@
     scrollable
     transition="dialog-bottom-transition"
   >
-    <v-card class="wh-print-modal-card rounded-2xl overflow-hidden d-flex flex-column" elevation="24">
+    <v-card
+      class="wh-print-modal-card rounded-xl border bg-surface overflow-hidden d-flex flex-column"
+      :class="{ 'wh-dark-root': Boolean(main.is_dark) }"
+      style="border-radius: 20px !important;"
+      elevation="20"
+    >
       <!-- HERO HEADER (claude.md Warehouse Gradient) -->
-      <div class="wh-print-hero px-4 px-sm-5 py-3 text-white d-flex align-center justify-space-between flex-wrap ga-2 flex-shrink-0">
+      <div class="wh-print-hero px-5 px-sm-6 py-4 text-white d-flex align-center justify-space-between flex-wrap ga-3 flex-shrink-0">
         <div class="d-flex align-center ga-3 min-w-0">
           <div class="wh-print-hero-icon flex-shrink-0">
-            <v-icon size="24" color="white">mdi-printer</v-icon>
+            <v-icon size="22" color="white">mdi-printer</v-icon>
           </div>
           <div class="min-w-0">
             <div class="text-subtitle-1 font-weight-bold d-flex align-center ga-2 flex-wrap">
@@ -20,7 +25,7 @@
                 {{ currentViewLabel }}
               </v-chip>
             </div>
-            <div class="text-caption text-white text-truncate" style="opacity: 0.88; font-size: 11.5px !important;">
+            <div class="text-caption text-white text-truncate" style="opacity: 0.9;">
               {{ tLabel('warehouse_print_modal_sub', 'Choose columns, orientation and customize your print layout') }}
             </div>
           </div>
@@ -33,8 +38,8 @@
             variant="flat"
             color="white"
             size="small"
-            rounded="lg"
-            class="font-weight-bold text-uppercase"
+            rounded="pill"
+            class="font-weight-bold text-uppercase px-4"
             prepend-icon="mdi-printer"
             style="color: #a21ee5 !important;"
             @click="onPrintTriggered"
@@ -42,8 +47,8 @@
             {{ tLabel('print_now', 'Print') }}
           </v-btn>
 
-          <v-btn icon variant="text" color="white" size="small" @click="close">
-            <v-icon>mdi-close</v-icon>
+          <v-btn icon variant="text" color="white" size="small" rounded="pill" @click="close">
+            <v-icon size="18">mdi-close</v-icon>
           </v-btn>
         </div>
       </div>
@@ -55,8 +60,8 @@
         <!-- ===================================================================== -->
         <div class="wh-print-controls-pane d-flex flex-column">
           <!-- Pinned Top: Target View Switcher -->
-          <div class="pa-3 border-b bg-surface flex-shrink-0">
-            <div class="d-flex align-center justify-space-between mb-1.5 ga-2">
+          <div class="pa-4 border-b bg-surface flex-shrink-0">
+            <div class="d-flex align-center justify-space-between mb-2 ga-2">
               <span class="text-caption font-weight-bold text-uppercase" style="color: #a21ee5; letter-spacing: 0.04em;">
                 <v-icon size="14" color="#a21ee5" class="mr-1">mdi-view-headline</v-icon>
                 {{ tLabel('target_view_to_print', 'View to Print') }}
@@ -80,7 +85,7 @@
           </div>
 
           <!-- Controls Scrollable Form Area -->
-          <div class="wh-print-controls-scroll pa-4 overflow-y-auto flex-grow-1">
+          <div class="wh-print-controls-scroll pa-4 pa-md-5 overflow-y-auto flex-grow-1">
             <!-- 1. COLUMN PICKER (Client Invoice Style) -->
             <div class="wh-control-section mb-4">
               <div class="d-flex align-center justify-space-between mb-2">
@@ -110,9 +115,9 @@
                 closable-chips
                 density="compact"
                 variant="outlined"
-                rounded
+                rounded="pill"
                 color="#a21ee5"
-                hide-details
+                hide-details="auto"
                 clearable
                 :placeholder="tLabel('choose_columns_to_print', 'Choose columns to print...')"
                 prepend-inner-icon="mdi-view-column-outline"
@@ -124,7 +129,7 @@
                     size="x-small"
                     color="#a21ee5"
                     variant="tonal"
-                    class="font-weight-medium my-0.5"
+                    class="font-weight-medium my-1"
                     closable
                   >
                     {{ item.raw.label }}
@@ -288,12 +293,12 @@
                 :placeholder="defaultDocumentTitle"
                 density="compact"
                 variant="outlined"
-                rounded
+                rounded="pill"
                 color="#a21ee5"
-                hide-details
+                hide-details="auto"
                 clearable
                 prepend-inner-icon="mdi-format-title"
-                class="mb-2"
+                class="mb-3"
               />
 
               <v-textarea
@@ -301,55 +306,13 @@
                 :label="tLabel('document_notes', 'Footer Notes / Observations')"
                 density="compact"
                 variant="outlined"
-                rounded
+                rounded="xl"
                 color="#a21ee5"
                 rows="2"
-                hide-details
+                hide-details="auto"
                 clearable
                 prepend-inner-icon="mdi-note-text-outline"
               />
-            </div>
-          </div>
-
-          <!-- Bottom Pinned Action Strip -->
-          <div class="pa-3 border-t bg-surface flex-shrink-0 d-flex align-center justify-space-between flex-wrap ga-2">
-            <v-btn
-              variant="outlined"
-              color="red-lighten-1"
-              rounded="lg"
-              size="small"
-              class="font-weight-bold"
-              @click="close"
-            >
-              {{ tLabel('close', 'Close') }}
-            </v-btn>
-
-            <div class="d-flex align-center ga-2">
-              <v-btn
-                variant="tonal"
-                color="#a21ee5"
-                rounded="lg"
-                size="small"
-                prepend-icon="mdi-file-excel"
-                class="font-weight-bold"
-                :loading="exportingExcel"
-                @click="exportExcelPreview"
-              >
-                Excel
-              </v-btn>
-
-              <v-btn
-                v-print="printConfig"
-                variant="flat"
-                color="#a21ee5"
-                rounded="lg"
-                size="small"
-                prepend-icon="mdi-printer"
-                class="font-weight-bold text-white text-uppercase"
-                @click="onPrintTriggered"
-              >
-                {{ tLabel('print_now', 'Print') }}
-              </v-btn>
             </div>
           </div>
         </div>
@@ -357,7 +320,7 @@
         <!-- ===================================================================== -->
         <!-- RIGHT PANE: LIVE INTERACTIVE PRINT PREVIEW                             -->
         <!-- ===================================================================== -->
-        <div class="wh-print-preview-pane flex-grow-1 pa-3 pa-sm-4 pa-md-6 overflow-y-auto">
+        <div class="wh-print-preview-pane flex-grow-1 pa-4 pa-md-5 overflow-y-auto">
           <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
             <div class="d-flex align-center ga-2 flex-wrap">
               <v-icon size="18" color="#a21ee5">mdi-eye-check-outline</v-icon>
@@ -411,7 +374,7 @@
             </div>
 
             <!-- 2. Document Title Banner -->
-            <div class="wh-sheet-title-banner pa-2.5 px-3 mb-3 rounded-lg text-white d-flex align-center justify-space-between">
+            <div class="wh-sheet-title-banner pa-3 px-4 mb-3 rounded-lg text-white d-flex align-center justify-space-between">
               <div>
                 <h1 class="wh-sheet-h1 mb-0">{{ customTitle || defaultDocumentTitle }}</h1>
                 <div class="wh-sheet-desc" style="opacity: 0.9;">
@@ -462,7 +425,7 @@
               <div class="wh-analytics-kpi-grid mb-3">
                 <!-- Inflows Card -->
                 <div class="wh-analytics-kpi-card in-card">
-                  <div class="d-flex align-center justify-space-between mb-0.5">
+                  <div class="d-flex align-center justify-space-between mb-1">
                     <span class="wh-akpi-lbl">{{ tLabel('total_inflows', 'Total Entrées (IN)') }}</span>
                     <span class="wh-akpi-tag in-tag">IN</span>
                   </div>
@@ -478,7 +441,7 @@
 
                 <!-- Outflows Card -->
                 <div class="wh-analytics-kpi-card out-card">
-                  <div class="d-flex align-center justify-space-between mb-0.5">
+                  <div class="d-flex align-center justify-space-between mb-1">
                     <span class="wh-akpi-lbl">{{ tLabel('total_outflows', 'Total Sorties (OUT)') }}</span>
                     <span class="wh-akpi-tag out-tag">OUT</span>
                   </div>
@@ -494,7 +457,7 @@
 
                 <!-- Net Period Balance Card -->
                 <div class="wh-analytics-kpi-card net-card">
-                  <div class="d-flex align-center justify-space-between mb-0.5">
+                  <div class="d-flex align-center justify-space-between mb-1">
                     <span class="wh-akpi-lbl">{{ tLabel('net_period_balance', 'Solde Net Période') }}</span>
                     <span class="wh-akpi-tag net-tag">&Delta;</span>
                   </div>
@@ -510,7 +473,7 @@
 
                 <!-- Activity Card -->
                 <div class="wh-analytics-kpi-card act-card">
-                  <div class="d-flex align-center justify-space-between mb-0.5">
+                  <div class="d-flex align-center justify-space-between mb-1">
                     <span class="wh-akpi-lbl">{{ tLabel('activity', 'Activité Période') }}</span>
                     <span class="wh-akpi-tag act-tag">#</span>
                   </div>
@@ -600,7 +563,7 @@
 
             <!-- 4. THE PRINTABLE DATA TABLE (Respects Selected Columns) -->
             <div v-if="selectedView !== 'analytics' || showAnalyticsTable" class="wh-sheet-table-wrap">
-              <div v-if="selectedView === 'analytics'" class="d-flex align-center ga-2 font-weight-bold mb-1.5 text-warehouse" style="font-size: 11px;">
+              <div v-if="selectedView === 'analytics'" class="d-flex align-center ga-2 font-weight-bold mb-2 text-warehouse" style="font-size: 11px;">
                 <v-icon size="14" color="#a21ee5">mdi-table</v-icon>
                 <span>{{ tLabel('detailed_flows_table', 'Détail Journalier des Flux de Stock') }}</span>
               </div>
@@ -731,6 +694,47 @@
           </div>
         </div>
       </div>
+
+      <v-divider />
+
+      <!-- Unified Dialog Footer Bar -->
+      <v-card-actions class="px-5 px-sm-6 py-4 d-flex align-center justify-space-between flex-wrap ga-3 bg-surface flex-shrink-0">
+        <v-btn
+          variant="tonal"
+          color="red-lighten-1"
+          rounded="pill"
+          class="font-weight-bold px-4"
+          @click="close"
+        >
+          {{ tLabel('close', 'Close') }}
+        </v-btn>
+
+        <div class="d-flex align-center ga-3 flex-wrap">
+          <v-btn
+            variant="tonal"
+            color="#a21ee5"
+            rounded="pill"
+            prepend-icon="mdi-file-excel"
+            class="font-weight-bold px-4"
+            :loading="exportingExcel"
+            @click="exportExcelPreview"
+          >
+            Excel
+          </v-btn>
+
+          <v-btn
+            v-print="printConfig"
+            variant="flat"
+            color="#a21ee5"
+            rounded="pill"
+            prepend-icon="mdi-printer"
+            class="font-weight-bold text-white text-uppercase px-5"
+            @click="onPrintTriggered"
+          >
+            {{ tLabel('print_now', 'Print') }}
+          </v-btn>
+        </div>
+      </v-card-actions>
     </v-card>
   </v-dialog>
 </template>
@@ -1697,12 +1701,18 @@ export default {
   background: rgb(var(--v-theme-surface));
 }
 
+.text-warehouse {
+  color: #a21ee5;
+}
+
 /* Hero Header */
 .wh-print-hero {
   background: linear-gradient(135deg, #c015b4 0%, #a21ee5 40%, #9742f5 100%);
 }
 .wh-print-hero-icon {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   width: 42px;
   height: 42px;
   border-radius: 12px;
@@ -1903,44 +1913,32 @@ export default {
   background: rgba(0, 0, 0, 0.55);
 }
 
-:deep(.v-theme--dark) .wh-print-controls-scroll,
-.v-theme--dark .wh-print-controls-scroll,
-:deep(.v-theme--dark) .wh-print-preview-pane,
-.v-theme--dark .wh-print-preview-pane,
-:deep(.v-theme--dark) .wh-sheet-table-wrap,
-.v-theme--dark .wh-sheet-table-wrap {
+.wh-dark-root .wh-print-controls-scroll,
+.wh-dark-root .wh-print-preview-pane,
+.wh-dark-root .wh-sheet-table-wrap {
   scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
 }
-:deep(.v-theme--dark) .wh-print-controls-scroll:hover,
-.v-theme--dark .wh-print-controls-scroll:hover,
-:deep(.v-theme--dark) .wh-print-preview-pane:hover,
-.v-theme--dark .wh-print-preview-pane:hover,
-:deep(.v-theme--dark) .wh-sheet-table-wrap:hover,
-.v-theme--dark .wh-sheet-table-wrap:hover {
+.wh-dark-root .wh-print-controls-scroll:hover,
+.wh-dark-root .wh-print-preview-pane:hover,
+.wh-dark-root .wh-sheet-table-wrap:hover {
   scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
 }
-:deep(.v-theme--dark) .wh-print-controls-scroll::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-print-controls-scroll::-webkit-scrollbar-thumb,
-:deep(.v-theme--dark) .wh-print-preview-pane::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-print-preview-pane::-webkit-scrollbar-thumb,
-:deep(.v-theme--dark) .wh-sheet-table-wrap::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-sheet-table-wrap::-webkit-scrollbar-thumb {
+.wh-dark-root .wh-print-controls-scroll::-webkit-scrollbar-thumb,
+.wh-dark-root .wh-print-preview-pane::-webkit-scrollbar-thumb,
+.wh-dark-root .wh-sheet-table-wrap::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.12);
 }
-:deep(.v-theme--dark) .wh-print-controls-scroll:hover::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-print-controls-scroll:hover::-webkit-scrollbar-thumb,
-:deep(.v-theme--dark) .wh-print-preview-pane:hover::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-print-preview-pane:hover::-webkit-scrollbar-thumb,
-:deep(.v-theme--dark) .wh-sheet-table-wrap:hover::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-sheet-table-wrap:hover::-webkit-scrollbar-thumb {
+.wh-dark-root .wh-print-controls-scroll:hover::-webkit-scrollbar-thumb,
+.wh-dark-root .wh-print-controls-scroll::-webkit-scrollbar-thumb:hover,
+.wh-dark-root .wh-print-preview-pane:hover::-webkit-scrollbar-thumb,
+.wh-dark-root .wh-print-preview-pane::-webkit-scrollbar-thumb:hover,
+.wh-dark-root .wh-sheet-table-wrap:hover::-webkit-scrollbar-thumb,
+.wh-dark-root .wh-sheet-table-wrap::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.32);
 }
-:deep(.v-theme--dark) .wh-print-controls-scroll::-webkit-scrollbar-thumb:active,
-.v-theme--dark .wh-print-controls-scroll::-webkit-scrollbar-thumb:active,
-:deep(.v-theme--dark) .wh-print-preview-pane::-webkit-scrollbar-thumb:active,
-.v-theme--dark .wh-print-preview-pane::-webkit-scrollbar-thumb:active,
-:deep(.v-theme--dark) .wh-sheet-table-wrap::-webkit-scrollbar-thumb:active,
-.v-theme--dark .wh-sheet-table-wrap::-webkit-scrollbar-thumb:active {
+.wh-dark-root .wh-print-controls-scroll::-webkit-scrollbar-thumb:active,
+.wh-dark-root .wh-print-preview-pane::-webkit-scrollbar-thumb:active,
+.wh-dark-root .wh-sheet-table-wrap::-webkit-scrollbar-thumb:active {
   background: rgba(255, 255, 255, 0.55);
 }
 .wh-sheet-table {

@@ -11,6 +11,10 @@ import {
   getWsReconnectSeq,
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
+import {
+  runOneShotTableWorker,
+  workerTablePipeline,
+} from '@/components/warehouses/composables/useWarehouseWorkerTable.js';
 
 export default {
   name: 'StorageInvoiceList',
@@ -32,6 +36,23 @@ export default {
       // Filter/sort/pin state (like ListCharge)
       colFilters: {}, colSorts: [], pinState: {}, filterMenus: {},
       columnOrder: null, dragCol: null, dragOverCol: null, colWidths: {},
+      // Off-thread worker state
+      workerFilteredInvoices: [],
+      workerFilterOptions: {},
+      workerFilterCounts: {},
+      workerTotals: {
+        total_stock_in_kg: 0,
+        total_stock_out_kg: 0,
+        manipulation_in_amount: 0,
+        manipulation_out_amount: 0,
+        sejour_amount: 0,
+        total_amount: 0,
+        total_ht: 0,
+        tva_amount: 0,
+      },
+      isWorkerBusy: false,
+      _workerRunSeq: 0,
+      _workerApplied: false,
       // Selection & batch print
       selectedIds: [], printInvoices: [], loadingBatchPrint: false,
       // Analytics
@@ -83,22 +104,39 @@ export default {
       return [...ordered.filter(h => this.pinState[h.key] === 'left'), ...ordered.filter(h => !this.pinState[h.key]), ...ordered.filter(h => this.pinState[h.key] === 'right'), ...fixed];
     },
     colFilteredItems() {
-      let items = this.invoices;
-      Object.entries(this.colFilters).forEach(([k, vals]) => {
+      if (this._workerApplied) {
+        return this.workerFilteredInvoices;
+      }
+      let items = this.invoices || [];
+      Object.entries(this.colFilters || {}).forEach(([k, vals]) => {
         if (!vals || !vals.length) return;
         items = items.filter(it => vals.includes(this.cellText(k, it)));
       });
       return this.sortItems(items);
     },
-    // Statistics
-    totalManipIn() { return this.colFilteredItems.reduce((s, i) => s + Number(i.manipulation_in_amount || 0), 0); },
-    totalManipOut() { return this.colFilteredItems.reduce((s, i) => s + Number(i.manipulation_out_amount || 0), 0); },
-    totalSejour() { return this.colFilteredItems.reduce((s, i) => s + Number(i.sejour_amount || 0), 0); },
-    totalAmount() { return this.colFilteredItems.reduce((s, i) => s + Number(i.total_amount || 0), 0); },
-    totalHtAmount() { return this.colFilteredItems.reduce((s, i) => s + this.invTotalHt(i), 0); },
-    totalTvaAmount() { return this.colFilteredItems.reduce((s, i) => s + Number(i.tva_amount || 0), 0); },
-    totalStockIn() { return this.colFilteredItems.reduce((s, i) => s + Number(i.total_stock_in_kg || 0), 0); },
-    totalStockOut() { return this.colFilteredItems.reduce((s, i) => s + Number(i.total_stock_out_kg || 0), 0); },
+    activeFilterChips() {
+      const map = Object.fromEntries((this.allHeaders || []).map(h => [h.key, h.title]));
+      return Object.entries(this.colFilters || {})
+        .filter(([, vals]) => Array.isArray(vals) && vals.length > 0)
+        .map(([key, vals]) => ({
+          key,
+          title: map[key] || key,
+          count: vals.length,
+          values: [...vals],
+        }));
+    },
+    activeFilterCount() {
+      return this.activeFilterChips.reduce((sum, c) => sum + c.count, 0);
+    },
+    // Statistics (sourced from off-thread workerTotals when ready)
+    totalManipIn() { return this._workerApplied ? Number(this.workerTotals.manipulation_in_amount || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.manipulation_in_amount || 0), 0); },
+    totalManipOut() { return this._workerApplied ? Number(this.workerTotals.manipulation_out_amount || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.manipulation_out_amount || 0), 0); },
+    totalSejour() { return this._workerApplied ? Number(this.workerTotals.sejour_amount || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.sejour_amount || 0), 0); },
+    totalAmount() { return this._workerApplied ? Number(this.workerTotals.total_amount || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.total_amount || 0), 0); },
+    totalHtAmount() { return this._workerApplied ? Number(this.workerTotals.total_ht || 0) : this.colFilteredItems.reduce((s, i) => s + this.invTotalHt(i), 0); },
+    totalTvaAmount() { return this._workerApplied ? Number(this.workerTotals.tva_amount || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.tva_amount || 0), 0); },
+    totalStockIn() { return this._workerApplied ? Number(this.workerTotals.total_stock_in_kg || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.total_stock_in_kg || 0), 0); },
+    totalStockOut() { return this._workerApplied ? Number(this.workerTotals.total_stock_out_kg || 0) : this.colFilteredItems.reduce((s, i) => s + Number(i.total_stock_out_kg || 0), 0); },
     warehouseStats() {
       const map = {};
       this.colFilteredItems.forEach(inv => {
@@ -159,6 +197,7 @@ export default {
     this._isActive = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
     this.tvaRateInput = this.defaultCompanyTvaRate;
+    this.recomputeTableWorker();
     this.fetchWarehouses();
     mitt.on('model-changed', this._onModelChanged);
   },
@@ -416,7 +455,106 @@ export default {
       if (val) { const ids = this.colFilteredItems.map(i => i.id); this.selectedIds = [...new Set([...this.selectedIds, ...ids])]; }
       else { const ids = new Set(this.colFilteredItems.map(i => i.id)); this.selectedIds = this.selectedIds.filter(id => !ids.has(id)); }
     },
-    // Filter/Sort/Pin (same as ListCharge)
+    // Filter/Sort/Pin (same as ListCharge + off-thread Web Worker)
+    _buildInvoiceWorkerPayload() {
+      const filterCols = (this.allHeaders || []).filter(h => h.key !== 'actions');
+      const filterKeys = filterCols.map(h => h.key);
+      const numKeys = [
+        'total_stock_in_kg',
+        'total_stock_out_kg',
+        'manipulation_in_amount',
+        'manipulation_out_amount',
+        'sejour_amount',
+        'total_amount',
+        'total_ht',
+        'tva_amount',
+      ];
+      const numericColSet = new Set([
+        'total_stock_in_kg',
+        'total_stock_out_kg',
+        'manipulation_in_amount',
+        'manipulation_out_amount',
+        'sejour_amount',
+        'total_amount',
+      ]);
+      const raw = Array.isArray(this.invoices) ? this.invoices : [];
+      const rows = raw.map((inv, idx) => {
+        const f = {};
+        for (let i = 0; i < filterKeys.length; i++) {
+          const k = filterKeys[i];
+          f[k] = this.cellText(k, inv);
+        }
+        const n = {
+          total_stock_in_kg: Number(inv.total_stock_in_kg || 0) || 0,
+          total_stock_out_kg: Number(inv.total_stock_out_kg || 0) || 0,
+          manipulation_in_amount: Number(inv.manipulation_in_amount || 0) || 0,
+          manipulation_out_amount: Number(inv.manipulation_out_amount || 0) || 0,
+          sejour_amount: Number(inv.sejour_amount || 0) || 0,
+          total_amount: Number(inv.total_amount || 0) || 0,
+          total_ht: this.invTotalHt(inv),
+          tva_amount: Number(inv.tva_amount || 0) || 0,
+        };
+        return { __idx: idx, f, n };
+      });
+
+      const plainFilters = {};
+      Object.entries(this.colFilters || {}).forEach(([k, vals]) => {
+        if (Array.isArray(vals) && vals.length > 0) {
+          plainFilters[k] = vals.map(v => String(v));
+        }
+      });
+
+      const plainSorts = (this.colSorts || []).map(s => ({
+        key: String(s.key),
+        dir: s.dir === 'desc' ? 'desc' : 'asc',
+        numeric: numericColSet.has(s.key),
+      }));
+
+      return {
+        rows,
+        filterKeys,
+        searchKeys: filterKeys,
+        numKeys,
+        searchQuery: '',
+        colFilters: plainFilters,
+        colSorts: plainSorts,
+      };
+    },
+    _applyWorkerResult(res, rawInvoices) {
+      if (!res) return;
+      const indices = Array.isArray(res.indices) ? res.indices : [];
+      const next = new Array(indices.length);
+      for (let i = 0; i < indices.length; i++) {
+        next[i] = rawInvoices[indices[i]];
+      }
+      this.workerFilteredInvoices = next.filter(Boolean);
+      this.workerFilterOptions = res.optionsByCol || {};
+      this.workerFilterCounts = res.countsByCol || {};
+      this.workerTotals = res.totals || {};
+      this._workerApplied = true;
+    },
+    async recomputeTableWorker() {
+      const seq = ++this._workerRunSeq;
+      const rawInvoices = Array.isArray(this.invoices) ? [...this.invoices] : [];
+      const payload = this._buildInvoiceWorkerPayload();
+      if (!this._workerApplied) {
+        // Synchronous initial fallback for zero flash before worker completes
+        this._applyWorkerResult(workerTablePipeline(payload), rawInvoices);
+      }
+      this.isWorkerBusy = true;
+      try {
+        const res = await runOneShotTableWorker(payload);
+        if (seq !== this._workerRunSeq) return;
+        this._applyWorkerResult(res, rawInvoices);
+      } catch (e) {
+        if (seq !== this._workerRunSeq) return;
+        this._applyWorkerResult(workerTablePipeline(payload), rawInvoices);
+      } finally {
+        if (seq === this._workerRunSeq) {
+          this.isWorkerBusy = false;
+        }
+      }
+    },
     cellText(key, item) {
       if (key === '_period') return item._period;
       if (key === '_warehouse') return item._warehouse;
@@ -424,6 +562,9 @@ export default {
       const v = item[key]; return v == null ? '-' : String(v);
     },
     filterOpts(key) {
+      if (this._workerApplied) {
+        return this.workerFilterOptions[key] || [];
+      }
       const s = new Set();
       (this.invoices || []).forEach(i => {
         const v = this.cellText(key, i);
@@ -432,6 +573,9 @@ export default {
       return [...s].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     },
     filterCounts(key) {
+      if (this._workerApplied) {
+        return this.workerFilterCounts[key] || {};
+      }
       const counts = {};
       (this.invoices || []).forEach(i => {
         const v = this.cellText(key, i);
@@ -439,7 +583,37 @@ export default {
       });
       return counts;
     },
-    toggleSort(key) { const i = this.colSorts.findIndex(s => s.key === key); if (i === -1) this.colSorts.push({ key, dir: 'asc' }); else if (this.colSorts[i].dir === 'asc') this.colSorts[i].dir = 'desc'; else this.colSorts.splice(i, 1); },
+    toggleSort(key, event) {
+      const isMulti = Boolean(event && (event.shiftKey || event.ctrlKey || event.metaKey));
+      const current = Array.isArray(this.colSorts) ? this.colSorts : [];
+      const i = current.findIndex(s => s.key === key);
+      if (i === -1) {
+        if (isMulti) this.colSorts = [...current, { key, dir: 'asc' }];
+        else this.colSorts = [{ key, dir: 'asc' }];
+      } else if (current[i].dir === 'asc') {
+        this.colSorts = current.map((s, idx) => (idx === i ? { ...s, dir: 'desc' } : s));
+      } else {
+        this.colSorts = current.filter((_, idx) => idx !== i);
+      }
+    },
+    clearColFilter(key) {
+      const next = { ...(this.colFilters || {}) };
+      delete next[key];
+      this.colFilters = next;
+    },
+    clearAllColFilters() {
+      this.colFilters = {};
+    },
+    removeColSort(key) {
+      this.colSorts = (this.colSorts || []).filter(s => s.key !== key);
+    },
+    clearColSorts() {
+      this.colSorts = [];
+    },
+    getHeaderTitle(key) {
+      const found = (this.allHeaders || []).find(h => h.key === key);
+      return found ? found.title : key;
+    },
     sortDir(key) { const s = this.colSorts.find(x => x.key === key); return s ? s.dir : null; },
     sortIdx(key) { return this.colSorts.findIndex(x => x.key === key) + 1; },
     sortItems(items) {
@@ -556,6 +730,28 @@ export default {
   watch: {
     headers() { this.measureColWidths(); },
     pinState: { handler() { this.measureColWidths(); }, deep: true },
+    invoices: {
+      handler() {
+        this._workerApplied = false;
+        this.recomputeTableWorker();
+      },
+      deep: true,
+    },
+    colFilters: {
+      handler() {
+        this.recomputeTableWorker();
+      },
+      deep: true,
+    },
+    colSorts: {
+      handler() {
+        this.recomputeTableWorker();
+      },
+      deep: true,
+    },
+    '$i18n.locale'() {
+      this.invoices = (this.invoices || []).map(i => this.mapInvoice(i));
+    },
     'csStore.defaultTvaRate'(newRate) {
       if (!this.tvaOverridden) {
         this.tvaRateInput = Number(newRate || 0);

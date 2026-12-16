@@ -1,7 +1,7 @@
 <template>
-<div class="wh-recalculation-view">
+<div class="wh-recalculation-view" :class="{ 'wh-dark-root': Boolean(main.is_dark) }">
   <!-- Top Navigation & Control Toolbar -->
-  <v-card class="wh-toolbar-card mb-4 rounded-2xl border pa-3 pa-md-4" elevation="0">
+  <v-card class="wh-toolbar-card mb-4 rounded-xl border pa-4" elevation="0">
     <div class="d-flex align-center justify-space-between flex-wrap ga-3">
       <!-- Title & Context -->
       <div class="d-flex align-center ga-3 min-w-0">
@@ -18,21 +18,21 @@
               {{ $t('stock_integrity_engine') }}
             </v-chip>
           </div>
-          <span class="text-caption text-medium-emphasis d-block mt-0.5">
+          <span class="text-caption text-medium-emphasis d-block mt-1">
             {{ $t('warehouse_recalculation_subtitle') }}
           </span>
         </div>
       </div>
 
       <!-- Quick KPI Chips & Action Buttons -->
-      <div class="d-flex align-center ga-2 flex-wrap">
-        <div class="wh-pill-badge d-flex align-center ga-1.5 px-3 py-1.5 rounded-pill border">
+      <div class="d-flex align-center ga-3 flex-wrap">
+        <div class="wh-pill-badge d-flex align-center ga-2 px-3 py-1 rounded-pill border">
           <v-icon size="13" color="#00897B">mdi-calendar-today</v-icon>
           <span class="text-caption font-weight-medium text-medium-emphasis">{{ $t('actual_date') }}:</span>
           <span class="text-caption font-weight-bold font-mono text-high-emphasis">{{ todayFormatted }}</span>
         </div>
 
-        <div class="wh-pill-badge d-flex align-center ga-1.5 px-3 py-1.5 rounded-pill border">
+        <div class="wh-pill-badge d-flex align-center ga-2 px-3 py-1 rounded-pill border">
           <v-icon size="13" color="#a21ee5">mdi-clipboard-list-outline</v-icon>
           <span class="text-caption font-weight-bold font-mono text-high-emphasis">{{ inventoryDays.length }}</span>
           <span class="text-caption text-medium-emphasis">{{ $t('sessions_unit') }}</span>
@@ -70,11 +70,11 @@
   </v-card>
 
   <!-- STEP 1: INVENTORY BASELINE SELECTION -->
-  <v-card class="wh-section-card mb-4 rounded-2xl border pa-4 pa-md-5" elevation="0">
-    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3 pb-3 border-b">
-      <div class="d-flex align-center ga-2">
-        <v-avatar size="30" color="rgba(162, 30, 229, 0.12)">
-          <v-icon size="16" color="#a21ee5">mdi-clipboard-text-clock-outline</v-icon>
+  <v-card class="wh-section-card mb-4 rounded-xl border pa-4" elevation="0">
+    <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4 pb-3 border-b">
+      <div class="d-flex align-center ga-3">
+        <v-avatar size="32" color="rgba(162, 30, 229, 0.12)">
+          <v-icon size="17" color="#a21ee5">mdi-clipboard-text-clock-outline</v-icon>
         </v-avatar>
         <div>
           <span class="text-subtitle-2 font-weight-bold text-high-emphasis d-block">
@@ -133,7 +133,7 @@
             }"
             @click="selectInventoryDay(inv)"
           >
-            <div class="d-flex align-center justify-space-between ga-2 mb-1.5">
+            <div class="d-flex align-center justify-space-between ga-2 mb-2">
               <span class="text-subtitle-2 font-weight-bold font-mono text-high-emphasis">
                 {{ inv.date_formatted }}
               </span>
@@ -142,7 +142,7 @@
                 size="x-small"
                 color="#00897B"
                 variant="flat"
-                class="font-weight-bold text-white px-1.5"
+                class="font-weight-bold text-white px-2"
               >
                 {{ $t('latest_inventory') }}
               </v-chip>
@@ -164,9 +164,9 @@
         </div>
 
         <!-- Featured Active Baseline Summary Banner -->
-        <div v-if="selectedInventoryObject" class="wh-baseline-summary mt-3 pa-3 rounded-xl border d-flex align-center justify-space-between flex-wrap ga-2">
+        <div v-if="selectedInventoryObject" class="wh-baseline-summary mt-3 pa-4 rounded-xl border d-flex align-center justify-space-between flex-wrap ga-3">
           <div class="d-flex align-center ga-3 flex-wrap">
-            <v-chip size="small" color="#a21ee5" variant="flat" class="font-weight-bold text-white px-2.5">
+            <v-chip size="small" color="#a21ee5" variant="flat" class="font-weight-bold text-white px-3">
               <v-icon start size="13">mdi-check-circle-outline</v-icon>
               {{ selectedInventoryObject.date_formatted }}
             </v-chip>
@@ -222,7 +222,7 @@
             readonly
             density="compact"
             variant="outlined"
-            rounded
+            rounded="pill"
             color="#a21ee5"
             hide-details
             prepend-inner-icon="mdi-calendar-range"
@@ -232,7 +232,7 @@
             @click="calendarExpanded = !calendarExpanded"
           />
 
-          <div v-if="calendarExpanded" class="wh-vcalendar-inner rounded-2xl overflow-hidden pa-3 mt-2 border">
+          <div v-if="calendarExpanded" class="wh-vcalendar-inner rounded-xl overflow-hidden pa-3 mt-2 border">
             <DatePicker
               v-model.range="dateRangeVC"
               mode="date"
@@ -282,11 +282,11 @@
   </v-card>
 
   <!-- STEP 2: RECALCULATION MODE & THE CASCADE SWITCH -->
-  <v-card class="wh-section-card mb-4 rounded-2xl border pa-4 pa-md-5" elevation="0">
-    <div class="d-flex align-center justify-space-between mb-3 pb-3 border-b flex-wrap ga-2">
-      <div class="d-flex align-center ga-2">
-        <v-avatar size="30" color="rgba(162, 30, 229, 0.12)">
-          <v-icon size="16" color="#a21ee5">mdi-source-branch-sync</v-icon>
+  <v-card class="wh-section-card mb-4 rounded-xl border pa-4" elevation="0">
+    <div class="d-flex align-center justify-space-between mb-4 pb-3 border-b flex-wrap ga-3">
+      <div class="d-flex align-center ga-3">
+        <v-avatar size="32" color="rgba(162, 30, 229, 0.12)">
+          <v-icon size="17" color="#a21ee5">mdi-source-branch-sync</v-icon>
         </v-avatar>
         <div>
           <span class="text-subtitle-2 font-weight-bold text-high-emphasis d-block">
@@ -300,11 +300,11 @@
     </div>
 
     <!-- Dual Interactive Selection Cards -->
-    <v-row dense class="mb-3">
+    <v-row dense class="mb-4">
       <!-- OPTION 1: SINGLE PERIOD -->
       <v-col cols="12" md="6">
         <div
-          class="wh-mode-card pa-3.5 rounded-2xl border cursor-pointer transition-all"
+          class="wh-mode-card pa-4 rounded-xl border cursor-pointer transition-all"
           :class="{ 'is-selected': !cascadeAllInventories }"
           @click="cascadeAllInventories = false"
         >
@@ -344,7 +344,7 @@
       <!-- OPTION 2: FULL CASCADE -->
       <v-col cols="12" md="6">
         <div
-          class="wh-mode-card pa-3.5 rounded-2xl border cursor-pointer transition-all"
+          class="wh-mode-card pa-4 rounded-xl border cursor-pointer transition-all"
           :class="{ 'is-selected': cascadeAllInventories }"
           @click="cascadeAllInventories = true"
         >
@@ -385,7 +385,7 @@
     </v-row>
 
     <!-- Chronological Stepper Preview of the Stages -->
-    <div v-if="computedPeriods.length > 0" class="wh-stages-timeline pa-3 rounded-xl border mb-3">
+    <div v-if="computedPeriods.length > 0" class="wh-stages-timeline pa-4 rounded-xl border mb-4">
       <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center justify-space-between">
         <span class="d-flex align-center ga-1">
           <v-icon size="13" color="#a21ee5">mdi-timeline-outline</v-icon>
@@ -446,7 +446,7 @@
           clearable
           density="compact"
           variant="outlined"
-          rounded
+          rounded="pill"
           color="#a21ee5"
           hide-details
           prepend-inner-icon="mdi-home-analytics"
@@ -533,7 +533,7 @@
         </div>
       </v-col>
     </v-row>
-    <v-card class="wh-table-card rounded-2xl border pa-3 pa-md-4" elevation="0">
+    <v-card class="wh-table-card rounded-xl border pa-4" elevation="0">
       <v-table density="compact">
         <tbody>
           <tr v-for="r in 5" :key="'rc-tbl-sk-' + r" class="app-skeleton-table-row">
@@ -550,9 +550,11 @@
   <div v-else-if="results" class="wh-results-section mb-4">
     <!-- Status Feedback Alert -->
     <v-alert
-      :type="results.mode === 'execute' ? 'success' : 'info'"
+      :color="results.mode === 'execute' ? 'success' : '#a21ee5'"
+      :icon="results.mode === 'execute' ? 'mdi-check-decagram-outline' : 'mdi-eye-check-outline'"
       variant="tonal"
-      class="mb-3 rounded-2xl border"
+      rounded="xl"
+      class="mb-4 border"
     >
       <template #title>
         <div class="d-flex align-center justify-space-between flex-wrap ga-2 font-weight-bold">
@@ -570,7 +572,7 @@
     </v-alert>
 
     <!-- Spacious Results KPI Cards Strip -->
-    <v-row dense class="mb-3">
+    <v-row dense class="mb-4">
       <!-- 1. Chambers & Balances Scanned -->
       <v-col cols="12" sm="6" md="3">
         <div class="wh-spacious-kpi border">
@@ -582,7 +584,7 @@
             <div class="wh-spacious-kpi-val font-mono" style="color: #a21ee5;">
               {{ results.warehouses.length }} <span class="wh-unit">{{ $t('chambers') }}</span>
             </div>
-            <div class="wh-spacious-kpi-sub mt-0.5">
+            <div class="wh-spacious-kpi-sub mt-1">
               <span>{{ results.summary.balances_scanned }} {{ $t('lots_analyzed') }}</span>
             </div>
           </div>
@@ -605,7 +607,7 @@
             <div class="wh-spacious-kpi-val font-mono" :class="results.summary.balances_updated > 0 ? 'text-warning' : 'text-success'">
               {{ results.summary.balances_updated }} <span class="wh-unit">{{ $t('lines_unit') }}</span>
             </div>
-            <div class="wh-spacious-kpi-sub mt-0.5">
+            <div class="wh-spacious-kpi-sub mt-1">
               <span>{{ results.summary.operations_scanned }} {{ $t('operations_verified') }}</span>
             </div>
           </div>
@@ -623,7 +625,7 @@
             <div class="wh-spacious-kpi-val font-mono" style="color: #00897B;">
               {{ main.formatDisplayNumber(results.summary.weight_after) }} <span class="wh-unit">Kg</span>
             </div>
-            <div class="wh-spacious-kpi-sub mt-0.5">
+            <div class="wh-spacious-kpi-sub mt-1">
               <span>{{ main.formatDisplayNumber(results.summary.weight_before) }} ➔ </span>
               <v-chip
                 v-if="results.summary.weight_diff !== 0"
@@ -650,7 +652,7 @@
             <div class="wh-spacious-kpi-val font-mono" style="color: #E65100;">
               {{ main.formatDisplayNumber(results.summary.valuation_after) }} <span class="wh-unit">{{ main.currency }}</span>
             </div>
-            <div class="wh-spacious-kpi-sub mt-0.5">
+            <div class="wh-spacious-kpi-sub mt-1">
               <span>{{ main.formatDisplayNumber(results.summary.valuation_before) }} ➔ </span>
               <v-chip
                 v-if="results.summary.valuation_diff !== 0"
@@ -668,8 +670,8 @@
     </v-row>
 
     <!-- Warehouses Breakdown Table Card -->
-    <v-card class="wh-table-card mb-4 rounded-2xl border pa-3 pa-md-4" elevation="0">
-      <div class="d-flex align-center justify-space-between mb-3 flex-wrap ga-2 border-b pb-2">
+    <v-card class="wh-table-card mb-4 rounded-xl border pa-4" elevation="0">
+      <div class="d-flex align-center justify-space-between mb-3 flex-wrap ga-3 border-b pb-3">
         <div class="d-flex align-center ga-2">
           <v-icon color="#a21ee5" size="18">mdi-table-pivot</v-icon>
           <span class="text-subtitle-2 font-weight-bold text-high-emphasis">
@@ -682,22 +684,22 @@
         <table class="wh-styled-table w-100">
           <thead>
             <tr>
-              <th class="text-left pa-2.5">{{ $t('warehouse') }}</th>
-              <th class="text-center pa-2.5">{{ $t('current_weight_label') }}</th>
-              <th class="text-center pa-2.5">{{ $t('recalculated_weight_label') }}</th>
-              <th class="text-center pa-2.5">{{ $t('difference_label') }}</th>
-              <th class="text-center pa-2.5">{{ $t('current_valuation_label') }}</th>
-              <th class="text-center pa-2.5">{{ $t('recalculated_valuation') }}</th>
-              <th class="text-center pa-2.5">{{ $t('difference_label') }}</th>
-              <th class="text-center pa-2.5">{{ $t('balances_adjusted') }}</th>
+              <th class="text-left">{{ $t('warehouse') }}</th>
+              <th class="text-center">{{ $t('current_weight_label') }}</th>
+              <th class="text-center">{{ $t('recalculated_weight_label') }}</th>
+              <th class="text-center">{{ $t('difference_label') }}</th>
+              <th class="text-center">{{ $t('current_valuation_label') }}</th>
+              <th class="text-center">{{ $t('recalculated_valuation') }}</th>
+              <th class="text-center">{{ $t('difference_label') }}</th>
+              <th class="text-center">{{ $t('balances_adjusted') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="w in results.warehouses" :key="w.warehouse_id">
-              <td class="pa-2.5 font-weight-bold">{{ w.warehouse_name }}</td>
-              <td class="text-center pa-2.5 font-mono">{{ main.formatDisplayNumber(w.current_weight) }} Kg</td>
-              <td class="text-center pa-2.5 font-mono font-weight-bold" style="color: #00897B;">{{ main.formatDisplayNumber(w.recalculated_weight) }} Kg</td>
-              <td class="text-center pa-2.5">
+              <td class="font-weight-bold">{{ w.warehouse_name }}</td>
+              <td class="text-center font-mono">{{ main.formatDisplayNumber(w.current_weight) }} Kg</td>
+              <td class="text-center font-mono font-weight-bold" style="color: #00897B;">{{ main.formatDisplayNumber(w.recalculated_weight) }} Kg</td>
+              <td class="text-center">
                 <v-chip
                   v-if="w.weight_diff !== 0"
                   size="x-small"
@@ -709,9 +711,9 @@
                 </v-chip>
                 <span v-else class="text-medium-emphasis">-</span>
               </td>
-              <td class="text-center pa-2.5 font-mono">{{ main.formatDisplayNumber(w.current_valuation) }} {{ main.currency }}</td>
-              <td class="text-center pa-2.5 font-mono font-weight-bold" style="color: #E65100;">{{ main.formatDisplayNumber(w.recalculated_valuation) }} {{ main.currency }}</td>
-              <td class="text-center pa-2.5">
+              <td class="text-center font-mono">{{ main.formatDisplayNumber(w.current_valuation) }} {{ main.currency }}</td>
+              <td class="text-center font-mono font-weight-bold" style="color: #E65100;">{{ main.formatDisplayNumber(w.recalculated_valuation) }} {{ main.currency }}</td>
+              <td class="text-center">
                 <v-chip
                   v-if="w.valuation_diff !== 0"
                   size="x-small"
@@ -723,7 +725,7 @@
                 </v-chip>
                 <span v-else class="text-medium-emphasis">-</span>
               </td>
-              <td class="text-center pa-2.5">
+              <td class="text-center">
                 <v-chip
                   size="x-small"
                   :color="w.balances_affected > 0 ? '#a21ee5' : 'on-surface-variant'"
@@ -740,8 +742,8 @@
     </v-card>
 
     <!-- Discrepancies Detailed Data Table -->
-    <v-card class="wh-table-card rounded-2xl border pa-3 pa-md-4" elevation="0">
-      <div class="d-flex align-center justify-space-between mb-3 flex-wrap ga-2 border-b pb-2">
+    <v-card class="wh-table-card rounded-xl border pa-4" elevation="0">
+      <div class="d-flex align-center justify-space-between mb-3 flex-wrap ga-3 border-b pb-3">
         <div class="d-flex align-center ga-2">
           <v-icon color="#a21ee5" size="18">mdi-clipboard-list-outline</v-icon>
           <span class="text-subtitle-2 font-weight-bold text-high-emphasis">
@@ -758,7 +760,7 @@
             v-model="discrepancySearch"
             density="compact"
             variant="outlined"
-            rounded
+            rounded="pill"
             color="#a21ee5"
             hide-details
             clearable
@@ -778,45 +780,45 @@
         <table class="wh-styled-table w-100">
           <thead>
             <tr>
-              <th class="text-left pa-2.5">{{ $t('lot_number') }}</th>
-              <th class="text-center pa-2.5">{{ $t('date') }}</th>
-              <th class="text-left pa-2.5">{{ $t('warehouse') }}</th>
-              <th class="text-left pa-2.5">{{ $t('article') }}</th>
-              <th class="text-center pa-2.5">{{ $t('remaining_weight') }}</th>
-              <th class="text-center pa-2.5">{{ $t('unit_price') }}</th>
-              <th class="text-center pa-2.5">{{ $t('valuation') }}</th>
-              <th class="text-left pa-2.5">{{ $t('reasons') }}</th>
+              <th class="text-left">{{ $t('lot_number') }}</th>
+              <th class="text-center">{{ $t('date') }}</th>
+              <th class="text-left">{{ $t('warehouse') }}</th>
+              <th class="text-left">{{ $t('article') }}</th>
+              <th class="text-center">{{ $t('remaining_weight') }}</th>
+              <th class="text-center">{{ $t('unit_price') }}</th>
+              <th class="text-center">{{ $t('valuation') }}</th>
+              <th class="text-left">{{ $t('reasons') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="d in paginatedDiscrepancies" :key="d.balance_id">
-              <td class="pa-2.5 font-weight-bold">
+              <td class="font-weight-bold">
                 <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold font-mono">
                   {{ d.lot_number }}
                 </v-chip>
               </td>
-              <td class="text-center pa-2.5 font-mono text-caption text-medium-emphasis">{{ main.formateDate(d.date) }}</td>
-              <td class="pa-2.5 text-caption font-weight-medium">{{ d.warehouse_name }}</td>
-              <td class="pa-2.5 font-weight-bold text-high-emphasis">
+              <td class="text-center font-mono text-caption text-medium-emphasis">{{ main.formateDate(d.date) }}</td>
+              <td class="text-caption font-weight-medium">{{ d.warehouse_name }}</td>
+              <td class="font-weight-bold text-high-emphasis">
                 <div class="text-caption font-weight-bold">{{ d.article_name }}</div>
                 <span class="text-caption text-medium-emphasis" style="font-size: 10px !important;">{{ d.stockable_type }}</span>
               </td>
-              <td class="text-center pa-2.5 font-mono">
+              <td class="text-center font-mono">
                 <div class="d-flex align-center justify-center ga-1 text-caption">
                   <span class="text-medium-emphasis">{{ main.formatDisplayNumber(d.weight_before) }}</span>
                   <v-icon size="11" color="on-surface-variant">mdi-arrow-right</v-icon>
                   <span class="font-weight-bold" style="color: #00897B;">{{ main.formatDisplayNumber(d.weight_after) }} Kg</span>
                 </div>
               </td>
-              <td class="text-center pa-2.5 font-mono font-weight-bold">{{ main.formatDisplayNumber(d.unit_price) }}</td>
-              <td class="text-center pa-2.5 font-mono">
+              <td class="text-center font-mono font-weight-bold">{{ main.formatDisplayNumber(d.unit_price) }}</td>
+              <td class="text-center font-mono">
                 <div class="d-flex align-center justify-center ga-1 text-caption">
                   <span class="text-medium-emphasis">{{ main.formatDisplayNumber(d.valuation_before) }}</span>
                   <v-icon size="11" color="on-surface-variant">mdi-arrow-right</v-icon>
                   <span class="font-weight-bold" style="color: #E65100;">{{ main.formatDisplayNumber(d.valuation_after) }}</span>
                 </div>
               </td>
-              <td class="pa-2.5 text-caption">
+              <td class="text-caption">
                 <div class="d-flex flex-column ga-1">
                   <v-chip
                     v-for="(r, ri) in d.reasons"
@@ -854,30 +856,38 @@
 
   <!-- Execution Confirmation Dialog -->
   <v-dialog v-model="confirmExecuteDialog" max-width="520" width="95vw">
-    <v-card class="rounded-2xl overflow-hidden elevation-8 border bg-surface">
-      <div class="pa-4" style="background: linear-gradient(135deg, #c015b4 0%, #a21ee5 40%, #9742f5 100%); color: white;">
-        <div class="d-flex align-center ga-3">
-          <v-avatar size="36" color="rgba(255, 255, 255, 0.2)">
+    <v-card
+      class="wh-qd-card rounded-xl overflow-hidden border bg-surface"
+      :class="{ 'wh-dark-root': Boolean(main.is_dark) }"
+      style="border-radius: 20px !important;"
+      elevation="20"
+    >
+      <div class="wh-qd-hero px-5 px-sm-6 py-4 text-white d-flex align-center justify-space-between ga-3">
+        <div class="d-flex align-center ga-3 min-w-0">
+          <div class="wh-qd-hero-icon d-flex align-center justify-center flex-shrink-0">
             <v-icon color="white" size="22">mdi-alert-decagram-outline</v-icon>
-          </v-avatar>
-          <div>
-            <h3 class="text-subtitle-1 font-weight-bold text-white mb-0">{{ $t('confirm_recalculation_title') }}</h3>
-            <span class="text-caption text-white" style="opacity: 0.9;">{{ $t('database_update_confirmation') }}</span>
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-subtitle-1 font-weight-bold text-white mb-0 text-truncate">{{ $t('confirm_recalculation_title') }}</h3>
+            <span class="text-caption text-white d-block text-truncate" style="opacity: 0.9;">{{ $t('database_update_confirmation') }}</span>
           </div>
         </div>
+        <v-btn icon size="small" variant="text" color="white" rounded="pill" @click="confirmExecuteDialog = false">
+          <v-icon size="18">mdi-close</v-icon>
+        </v-btn>
       </div>
 
-      <v-card-text class="pa-4 pa-md-5">
-        <p class="text-body-2 text-medium-emphasis mb-3">
+      <v-card-text class="pa-5 pa-sm-6">
+        <p class="text-body-2 text-medium-emphasis mb-4">
           {{ $t('recalculation_confirm_message') }}
         </p>
 
-        <div class="pa-3 rounded-xl border mb-3 bg-surface">
-          <div class="d-flex align-center justify-space-between text-caption mb-1 flex-wrap ga-1">
+        <div class="pa-4 rounded-xl border mb-4 bg-surface">
+          <div class="d-flex align-center justify-space-between text-caption mb-2 flex-wrap ga-1">
             <span class="text-medium-emphasis">{{ $t('period') }}:</span>
             <span class="font-weight-bold font-mono">{{ main.formateDate(effectiveDateFrom) }} ➔ {{ main.formateDate(effectiveDateTo) }}</span>
           </div>
-          <div class="d-flex align-center justify-space-between text-caption mb-1 flex-wrap ga-1">
+          <div class="d-flex align-center justify-space-between text-caption mb-2 flex-wrap ga-1">
             <span class="text-medium-emphasis">{{ $t('cascade_mode') }}:</span>
             <span class="font-weight-bold" :style="{ color: cascadeAllInventories ? '#00897B' : '#a21ee5' }">
               {{ cascadeAllInventories ? $t('cascade_yes_all_inventories') : $t('cascade_no_stop_before_next') }}
@@ -891,16 +901,19 @@
           </div>
         </div>
 
-        <v-alert type="warning" variant="tonal" density="compact" class="text-caption rounded-lg">
+        <v-alert type="warning" variant="tonal" density="compact" rounded="xl" class="text-caption">
           {{ $t('recalc_broadcast_notice') }}
         </v-alert>
       </v-card-text>
 
-      <v-card-actions class="pa-4 pt-0 d-flex align-center justify-end ga-2">
+      <v-divider />
+
+      <v-card-actions class="px-5 px-sm-6 py-4 d-flex align-center justify-end ga-3 bg-surface">
         <v-btn
           variant="tonal"
           color="red-lighten-1"
-          rounded="lg"
+          rounded="pill"
+          class="font-weight-bold px-4"
           @click="confirmExecuteDialog = false"
         >
           {{ $t('cancel') }}
@@ -908,8 +921,9 @@
         <v-btn
           variant="flat"
           color="#a21ee5"
-          rounded="lg"
-          class="font-weight-bold text-white px-4"
+          rounded="pill"
+          class="font-weight-bold text-white px-5"
+          prepend-icon="mdi-check"
           :loading="executeLoading"
           @click="runExecute"
         >
@@ -936,7 +950,7 @@
       </v-avatar>
       <div class="flex-grow-1 min-w-0">
         <div class="font-weight-bold text-body-2 text-white">{{ localSnackbar.title }}</div>
-        <div class="text-caption text-white mt-0.5" style="opacity: 0.92;">{{ localSnackbar.message }}</div>
+        <div class="text-caption text-white mt-1" style="opacity: 0.92;">{{ localSnackbar.message }}</div>
       </div>
       <v-btn variant="text" color="white" icon size="x-small" @click="closeLocalSnackbar">
         <v-icon size="16">mdi-close</v-icon>
@@ -1366,6 +1380,25 @@ export default {
 .wh-pill-badge {
   background: rgba(var(--v-theme-surface-variant), 0.35);
   border-color: rgba(var(--v-border-color), 0.1) !important;
+  gap: 6px;
+  padding: 6px 12px;
+}
+
+.wh-qd-hero {
+  background: linear-gradient(135deg, #c015b4 0%, #a21ee5 40%, #9742f5 100%);
+}
+
+.wh-qd-hero-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.wh-qd-card.wh-dark-root {
+  border-color: rgba(162, 30, 229, 0.24) !important;
 }
 
 /* Sections */
@@ -1394,12 +1427,10 @@ export default {
   background: rgba(0, 0, 0, 0.12);
   border-radius: 999px;
 }
-:deep(.v-theme--dark) .wh-inv-scroll-strip,
-.v-theme--dark .wh-inv-scroll-strip {
+.wh-dark-root .wh-inv-scroll-strip {
   scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
 }
-:deep(.v-theme--dark) .wh-inv-scroll-strip::-webkit-scrollbar-thumb,
-.v-theme--dark .wh-inv-scroll-strip::-webkit-scrollbar-thumb {
+.wh-dark-root .wh-inv-scroll-strip::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.12);
 }
 
@@ -1419,7 +1450,7 @@ export default {
   background: rgba(162, 30, 229, 0.05) !important;
   box-shadow: 0 4px 14px rgba(162, 30, 229, 0.12) !important;
 }
-:deep(.v-theme--dark) .wh-inv-pill-card.is-active {
+.wh-dark-root .wh-inv-pill-card.is-active {
   background: rgba(162, 30, 229, 0.15) !important;
 }
 
@@ -1427,7 +1458,7 @@ export default {
   background: rgba(162, 30, 229, 0.03);
   border-color: rgba(162, 30, 229, 0.18) !important;
 }
-:deep(.v-theme--dark) .wh-baseline-summary {
+.wh-dark-root .wh-baseline-summary {
   background: rgba(162, 30, 229, 0.1) !important;
 }
 
@@ -1447,7 +1478,7 @@ export default {
   background: rgba(162, 30, 229, 0.04) !important;
   box-shadow: 0 4px 16px rgba(162, 30, 229, 0.1) !important;
 }
-:deep(.v-theme--dark) .wh-mode-card.is-selected {
+.wh-dark-root .wh-mode-card.is-selected {
   background: rgba(162, 30, 229, 0.14) !important;
 }
 
@@ -1530,6 +1561,10 @@ export default {
   border-spacing: 0;
   font-size: 13px;
 }
+.wh-styled-table th,
+.wh-styled-table td {
+  padding: 10px 12px;
+}
 .wh-styled-table thead th {
   background: rgba(162, 30, 229, 0.05);
   font-size: 11px;
@@ -1540,7 +1575,7 @@ export default {
   border-bottom: 2px solid rgba(162, 30, 229, 0.16);
   white-space: nowrap;
 }
-:deep(.v-theme--dark) .wh-styled-table thead th {
+.wh-dark-root .wh-styled-table thead th {
   background: rgba(162, 30, 229, 0.18);
   color: #d884f8;
 }
@@ -1551,7 +1586,7 @@ export default {
 .wh-styled-table tbody tr:hover {
   background: rgba(162, 30, 229, 0.04);
 }
-:deep(.v-theme--dark) .wh-styled-table tbody tr:hover {
+.wh-dark-root .wh-styled-table tbody tr:hover {
   background: rgba(162, 30, 229, 0.1);
 }
 .wh-table-responsive {
@@ -1561,7 +1596,6 @@ export default {
 
 /* AddCharge Form Input Styling */
 .wh-recalc-input :deep(.v-field) {
-  border-radius: 12px !important;
   transition: all 0.2s ease;
 }
 .wh-recalc-input :deep(.v-field:hover) {
@@ -1573,7 +1607,7 @@ export default {
   border-color: rgba(162, 30, 229, 0.18) !important;
   background: rgba(162, 30, 229, 0.02);
 }
-:deep(.v-theme--dark) .wh-vcalendar-inner {
+.wh-dark-root .wh-vcalendar-inner {
   background: rgba(162, 30, 229, 0.08) !important;
 }
 :deep(.wh-vcalendar.vc-container) {
@@ -1592,7 +1626,7 @@ export default {
 :deep(.wh-vcalendar .vc-highlight) {
   background-color: #a21ee5 !important;
 }
-:deep(.v-theme--dark) .wh-vcalendar .vc-title {
+.wh-dark-root :deep(.wh-vcalendar .vc-title) {
   color: #d884f8;
 }
 </style>
