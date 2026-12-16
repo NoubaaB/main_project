@@ -280,7 +280,8 @@ test('charge bulk update edits multiple parent fields and matching detail lines 
             return false;
         }
         $names = array_map(fn ($ch) => $ch->name, $ev->broadcastOn());
-        return in_array('model-changes', $names, true)
+        return !in_array('model-changes', $names, true)
+            && !in_array('private-model-changes', $names, true)
             && in_array('private-charges', $names, true)
             && in_array('private-warehouses', $names, true)
             && in_array('private-App.Models.User.' . $this->subscriber->id, $names, true);

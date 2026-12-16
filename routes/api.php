@@ -63,9 +63,9 @@ Route::middleware(["auth:sanctum"])->group(
         Route::match(['get', 'post'], 'broadcasting/user-auth', [App\Http\Controllers\BroadcastAuthController::class, 'authenticateUser']);
         #region auth routes
         Route::get("me", [AuthController::class, "me"]); //get auth user with
-        Route::post("truck", [TruckController::class, "store"]);
-        Route::post("supplier", [SupplierController::class, "store"]);
-        Route::post("ship", [App\Http\Controllers\ShipController::class, "store"]);
+        Route::post("truck", [TruckController::class, "store"])->middleware('check.permission:charges.create|shippings.create|warehouse_transfers.create|settings.manage');
+        Route::post("supplier", [SupplierController::class, "store"])->middleware('check.permission:charges.create|settings.manage|spare_parts.create');
+        Route::post("ship", [App\Http\Controllers\ShipController::class, "store"])->middleware('check.permission:charges.create|production.create|shippings.create|settings.manage');
         Route::post("logout", [AuthController::class, "logout"]);
         Route::post("update", [AuthController::class, "update"]);
 
@@ -112,23 +112,23 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get("charges/production-charges", [ChargeController::class, "get_production_charges"]);
 
         // Quality Control
-        Route::get("quality-control/{production}", [App\Http\Controllers\QualityControlController::class, "show"]);
-        Route::post("quality-control", [App\Http\Controllers\QualityControlController::class, "store"]);
-        Route::put("quality-control/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "update"]);
-        Route::delete("quality-control/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "destroy"]);
-        Route::post("quality-control/{qualityControl}/approve", [App\Http\Controllers\QualityControlController::class, "approve"]);
+        Route::get("quality-control/{production}", [App\Http\Controllers\QualityControlController::class, "show"])->middleware('check.permission:quality_control.view|production.view');
+        Route::post("quality-control", [App\Http\Controllers\QualityControlController::class, "store"])->middleware('check.permission:quality_control.create');
+        Route::put("quality-control/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "update"])->middleware('check.permission:quality_control.edit');
+        Route::delete("quality-control/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "destroy"])->middleware('check.permission:quality_control.delete');
+        Route::post("quality-control/{qualityControl}/approve", [App\Http\Controllers\QualityControlController::class, "approve"])->middleware('check.permission:quality_control.edit|quality_control.manage');
 
         // Charge Categories
-        Route::get("charge-categories", [App\Http\Controllers\ChargeCategoryController::class, "index"]);
-        Route::post("charge-categories", [App\Http\Controllers\ChargeCategoryController::class, "store"]);
-        Route::put("charge-categories/{chargeCategory}", [App\Http\Controllers\ChargeCategoryController::class, "update"]);
-        Route::delete("charge-categories/{chargeCategory}", [App\Http\Controllers\ChargeCategoryController::class, "destroy"]);
+        Route::get("charge-categories", [App\Http\Controllers\ChargeCategoryController::class, "index"])->middleware('check.permission:charges.view|settings.charges|settings.manage|dashboard.view');
+        Route::post("charge-categories", [App\Http\Controllers\ChargeCategoryController::class, "store"])->middleware('check.permission:settings.charges|settings.manage');
+        Route::put("charge-categories/{chargeCategory}", [App\Http\Controllers\ChargeCategoryController::class, "update"])->middleware('check.permission:settings.charges|settings.manage');
+        Route::delete("charge-categories/{chargeCategory}", [App\Http\Controllers\ChargeCategoryController::class, "destroy"])->middleware('check.permission:settings.charges|settings.manage');
 
         // Detail Charge Categories
-        Route::get("detail-charge-categories", [App\Http\Controllers\DetailChargeCategoryController::class, "index"]);
-        Route::post("detail-charge-categories", [App\Http\Controllers\DetailChargeCategoryController::class, "store"]);
-        Route::put("detail-charge-categories/{id}", [App\Http\Controllers\DetailChargeCategoryController::class, "update"]);
-        Route::delete("detail-charge-categories/{id}", [App\Http\Controllers\DetailChargeCategoryController::class, "destroy"]);
+        Route::get("detail-charge-categories", [App\Http\Controllers\DetailChargeCategoryController::class, "index"])->middleware('check.permission:charges.view|settings.charges|settings.manage|dashboard.view|settings.cost_configuration');
+        Route::post("detail-charge-categories", [App\Http\Controllers\DetailChargeCategoryController::class, "store"])->middleware('check.permission:settings.charges|settings.manage');
+        Route::put("detail-charge-categories/{id}", [App\Http\Controllers\DetailChargeCategoryController::class, "update"])->middleware('check.permission:settings.charges|settings.manage');
+        Route::delete("detail-charge-categories/{id}", [App\Http\Controllers\DetailChargeCategoryController::class, "destroy"])->middleware('check.permission:settings.charges|settings.manage');
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  SHIPPING ROUTES
@@ -142,16 +142,16 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("shipping/check-tracking-number", [ShippingController::class, "checkShippingTrackingNumberUniqueness"]);
 
         // Shipping Categories
-        Route::get("shipping-categories", [App\Http\Controllers\ShippingCategoryController::class, "index"]);
-        Route::post("shipping-categories", [App\Http\Controllers\ShippingCategoryController::class, "store"]);
-        Route::put("shipping-categories/{shippingCategory}", [App\Http\Controllers\ShippingCategoryController::class, "update"]);
-        Route::delete("shipping-categories/{shippingCategory}", [App\Http\Controllers\ShippingCategoryController::class, "destroy"]);
+        Route::get("shipping-categories", [App\Http\Controllers\ShippingCategoryController::class, "index"])->middleware('check.permission:shippings.view|settings.shippings|settings.manage|dashboard.view');
+        Route::post("shipping-categories", [App\Http\Controllers\ShippingCategoryController::class, "store"])->middleware('check.permission:settings.shippings|settings.manage');
+        Route::put("shipping-categories/{shippingCategory}", [App\Http\Controllers\ShippingCategoryController::class, "update"])->middleware('check.permission:settings.shippings|settings.manage');
+        Route::delete("shipping-categories/{shippingCategory}", [App\Http\Controllers\ShippingCategoryController::class, "destroy"])->middleware('check.permission:settings.shippings|settings.manage');
 
         // Detail Shipping Categories
-        Route::get("detail-shipping-categories", [App\Http\Controllers\DetailShippingCategoryController::class, "index"]);
-        Route::post("detail-shipping-categories", [App\Http\Controllers\DetailShippingCategoryController::class, "store"]);
-        Route::put("detail-shipping-categories/{id}", [App\Http\Controllers\DetailShippingCategoryController::class, "update"]);
-        Route::delete("detail-shipping-categories/{id}", [App\Http\Controllers\DetailShippingCategoryController::class, "destroy"]);
+        Route::get("detail-shipping-categories", [App\Http\Controllers\DetailShippingCategoryController::class, "index"])->middleware('check.permission:shippings.view|settings.shippings|settings.manage|dashboard.view');
+        Route::post("detail-shipping-categories", [App\Http\Controllers\DetailShippingCategoryController::class, "store"])->middleware('check.permission:settings.shippings|settings.manage');
+        Route::put("detail-shipping-categories/{id}", [App\Http\Controllers\DetailShippingCategoryController::class, "update"])->middleware('check.permission:settings.shippings|settings.manage');
+        Route::delete("detail-shipping-categories/{id}", [App\Http\Controllers\DetailShippingCategoryController::class, "destroy"])->middleware('check.permission:settings.shippings|settings.manage');
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  PRODUCTION ROUTES
@@ -169,16 +169,16 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("productions/check-onp-tracking-number", [App\Http\Controllers\ProductionController::class, "checkOnpTrackingNumberUniqueness"]);
 
         // Production Categories
-        Route::get("production-categories", [App\Http\Controllers\ProductionCategoryController::class, "index"]);
-        Route::post("production-categories", [App\Http\Controllers\ProductionCategoryController::class, "store"]);
-        Route::put("production-categories/{productionCategory}", [App\Http\Controllers\ProductionCategoryController::class, "update"]);
-        Route::delete("production-categories/{productionCategory}", [App\Http\Controllers\ProductionCategoryController::class, "destroy"]);
+        Route::get("production-categories", [App\Http\Controllers\ProductionCategoryController::class, "index"])->middleware('check.permission:production.view|settings.production|settings.manage|dashboard.view');
+        Route::post("production-categories", [App\Http\Controllers\ProductionCategoryController::class, "store"])->middleware('check.permission:settings.production|settings.manage');
+        Route::put("production-categories/{productionCategory}", [App\Http\Controllers\ProductionCategoryController::class, "update"])->middleware('check.permission:settings.production|settings.manage');
+        Route::delete("production-categories/{productionCategory}", [App\Http\Controllers\ProductionCategoryController::class, "destroy"])->middleware('check.permission:settings.production|settings.manage');
 
         // Detail Production Categories
-        Route::get("detail-production-categories", [App\Http\Controllers\DetailProductionCategoryController::class, "index"]);
-        Route::post("detail-production-categories", [App\Http\Controllers\DetailProductionCategoryController::class, "store"]);
-        Route::put("detail-production-categories/{id}", [App\Http\Controllers\DetailProductionCategoryController::class, "update"]);
-        Route::delete("detail-production-categories/{id}", [App\Http\Controllers\DetailProductionCategoryController::class, "destroy"]);
+        Route::get("detail-production-categories", [App\Http\Controllers\DetailProductionCategoryController::class, "index"])->middleware('check.permission:production.view|settings.production|settings.manage|dashboard.view|settings.cost_configuration');
+        Route::post("detail-production-categories", [App\Http\Controllers\DetailProductionCategoryController::class, "store"])->middleware('check.permission:settings.production|settings.manage');
+        Route::put("detail-production-categories/{id}", [App\Http\Controllers\DetailProductionCategoryController::class, "update"])->middleware('check.permission:settings.production|settings.manage');
+        Route::delete("detail-production-categories/{id}", [App\Http\Controllers\DetailProductionCategoryController::class, "destroy"])->middleware('check.permission:settings.production|settings.manage');
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  WAREHOUSE ROUTES
@@ -219,10 +219,10 @@ Route::middleware(["auth:sanctum"])->group(
         Route::delete("warehouses/{warehouse}", [WarehouseController::class, "destroy"])->middleware('check.permission:warehouses.delete');
 
         // Warehouse Categories
-        Route::get("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "index"]);
-        Route::post("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "store"]);
-        Route::put("warehouse-categories/{id}", [App\Http\Controllers\WarehouseCategoryController::class, "update"]);
-        Route::delete("warehouse-categories/{id}", [App\Http\Controllers\WarehouseCategoryController::class, "destroy"]);
+        Route::get("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "index"])->middleware('check.permission:warehouses.view|settings.warehouses|settings.manage');
+        Route::post("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "store"])->middleware('check.permission:settings.warehouses|settings.manage');
+        Route::put("warehouse-categories/{id}", [App\Http\Controllers\WarehouseCategoryController::class, "update"])->middleware('check.permission:settings.warehouses|settings.manage');
+        Route::delete("warehouse-categories/{id}", [App\Http\Controllers\WarehouseCategoryController::class, "destroy"])->middleware('check.permission:settings.warehouses|settings.manage');
 
         // GraphQL Endpoint (Warehouse & Unified Graph)
         Route::match(['get', 'post'], "graphql", [App\Http\Controllers\GraphQLController::class, "handle"]);
@@ -242,27 +242,29 @@ Route::middleware(["auth:sanctum"])->group(
         Route::delete("inventory", [InventoryController::class, "destroy"])->middleware('check.permission:inventory.delete');
 
         // Detail Inventory Categories
-        Route::get("detail-inventory-categories", [App\Http\Controllers\DetailInventoryCategoryController::class, "index"]);
-        Route::post("detail-inventory-categories", [App\Http\Controllers\DetailInventoryCategoryController::class, "store"]);
-        Route::put("detail-inventory-categories/{id}", [App\Http\Controllers\DetailInventoryCategoryController::class, "update"]);
-        Route::delete("detail-inventory-categories/{id}", [App\Http\Controllers\DetailInventoryCategoryController::class, "destroy"]);
+        Route::get("detail-inventory-categories", [App\Http\Controllers\DetailInventoryCategoryController::class, "index"])->middleware('check.permission:inventory.view|settings.inventory_categories|settings.manage');
+        Route::post("detail-inventory-categories", [App\Http\Controllers\DetailInventoryCategoryController::class, "store"])->middleware('check.permission:settings.inventory_categories|settings.manage');
+        Route::put("detail-inventory-categories/{id}", [App\Http\Controllers\DetailInventoryCategoryController::class, "update"])->middleware('check.permission:settings.inventory_categories|settings.manage');
+        Route::delete("detail-inventory-categories/{id}", [App\Http\Controllers\DetailInventoryCategoryController::class, "destroy"])->middleware('check.permission:settings.inventory_categories|settings.manage');
+
+        // Workforce Fortnight Activities & Payments
+        Route::get('/workforces/{workforce}/fortnight-activities', [App\Http\Controllers\FortnightActivityController::class, 'index'])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::post('/workforce-payments/toggle', [\App\Http\Controllers\WorkforcePaymentController::class, 'toggle'])->middleware('check.permission:workforce.edit|workforce.fortnight');
+        Route::post('/workforce-payments/bulk-toggle', [\App\Http\Controllers\WorkforcePaymentController::class, 'bulkToggle'])->middleware('check.permission:workforce.edit|workforce.fortnight');
 
         // Sejour Rates
-        Route::get('/workforces/{workforce}/fortnight-activities', [App\Http\Controllers\FortnightActivityController::class, 'index']);
-        Route::post('/workforce-payments/toggle', [\App\Http\Controllers\WorkforcePaymentController::class, 'toggle']);
-        Route::post('/workforce-payments/bulk-toggle', [\App\Http\Controllers\WorkforcePaymentController::class, 'bulkToggle']);
-        Route::get("warehouses/{warehouse}/sejour-rates", [SejourRateController::class, "index"]);
-        Route::post("warehouses/{warehouse}/sejour-rates", [SejourRateController::class, "store"]);
-        Route::put("warehouses/sejour-rates/{id}", [SejourRateController::class, "update"]);
-        Route::delete("warehouses/sejour-rates/{id}", [SejourRateController::class, "destroy"]);
+        Route::get("warehouses/{warehouse}/sejour-rates", [SejourRateController::class, "index"])->middleware('check.permission:warehouses.view|warehouses.sejour_rates|warehouses.storage_invoices');
+        Route::post("warehouses/{warehouse}/sejour-rates", [SejourRateController::class, "store"])->middleware('check.permission:warehouses.sejour_rates');
+        Route::put("warehouses/sejour-rates/{id}", [SejourRateController::class, "update"])->middleware('check.permission:warehouses.sejour_rates');
+        Route::delete("warehouses/sejour-rates/{id}", [SejourRateController::class, "destroy"])->middleware('check.permission:warehouses.sejour_rates');
 
         // Storage Invoices (Facture de Stockage)
-        Route::get("storage-invoices", [App\Http\Controllers\StorageInvoiceController::class, "index"]);
-        Route::get("storage-invoices/preview", [App\Http\Controllers\StorageInvoiceController::class, "preview"]);
-        Route::post("storage-invoices/generate", [App\Http\Controllers\StorageInvoiceController::class, "generate"]);
-        Route::get("storage-invoices/{id}", [App\Http\Controllers\StorageInvoiceController::class, "show"]);
-        Route::delete("storage-invoices/{id}", [App\Http\Controllers\StorageInvoiceController::class, "destroy"]);
-        Route::post("storage-invoices/{id}/increment-print-counter", [App\Http\Controllers\StorageInvoiceController::class, "incrementPrintCounter"]);
+        Route::get("storage-invoices", [App\Http\Controllers\StorageInvoiceController::class, "index"])->middleware('check.permission:warehouses.storage_invoices|warehouses.view');
+        Route::get("storage-invoices/preview", [App\Http\Controllers\StorageInvoiceController::class, "preview"])->middleware('check.permission:warehouses.storage_invoices|warehouses.view');
+        Route::post("storage-invoices/generate", [App\Http\Controllers\StorageInvoiceController::class, "generate"])->middleware('check.permission:warehouses.storage_invoices');
+        Route::get("storage-invoices/{id}", [App\Http\Controllers\StorageInvoiceController::class, "show"])->middleware('check.permission:warehouses.storage_invoices|warehouses.view');
+        Route::delete("storage-invoices/{id}", [App\Http\Controllers\StorageInvoiceController::class, "destroy"])->middleware('check.permission:warehouses.storage_invoices');
+        Route::post("storage-invoices/{id}/increment-print-counter", [App\Http\Controllers\StorageInvoiceController::class, "incrementPrintCounter"])->middleware('check.permission:warehouses.storage_invoices');
 
         // â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• â• 
         //  SUPPLIER INVOICE ROUTES
@@ -343,71 +345,87 @@ Route::middleware(["auth:sanctum"])->group(
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  FISH MANAGEMENT ROUTES
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-        Route::get("fish-families", [App\Http\Controllers\FishFamilyController::class, "index"]);
-        Route::post("fish-families", [App\Http\Controllers\FishFamilyController::class, "store"]);
-        Route::put("fish-families/{id}", [App\Http\Controllers\FishFamilyController::class, "update"]);
-        Route::delete("fish-families/{id}", [App\Http\Controllers\FishFamilyController::class, "destroy"]);
+        Route::get("fish-families", [App\Http\Controllers\FishFamilyController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::post("fish-families", [App\Http\Controllers\FishFamilyController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::put("fish-families/{id}", [App\Http\Controllers\FishFamilyController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::delete("fish-families/{id}", [App\Http\Controllers\FishFamilyController::class, "destroy"])->middleware('check.permission:settings.fish|settings.manage');
 
-        Route::get("fish-types", [App\Http\Controllers\FishTypeController::class, "index"]);
-        Route::post("fish-types", [App\Http\Controllers\FishTypeController::class, "store"]);
-        Route::put("fish-types/{id}", [App\Http\Controllers\FishTypeController::class, "update"]);
-        Route::delete("fish-types/{id}", [App\Http\Controllers\FishTypeController::class, "destroy"]);
+        Route::get("fish-types", [App\Http\Controllers\FishTypeController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::post("fish-types", [App\Http\Controllers\FishTypeController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::put("fish-types/{id}", [App\Http\Controllers\FishTypeController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::delete("fish-types/{id}", [App\Http\Controllers\FishTypeController::class, "destroy"])->middleware('check.permission:settings.fish|settings.manage');
 
-        Route::get("fish-types/{fishType}/waps", [App\Http\Controllers\FishTypeWapController::class, "index"]);
-        Route::post("fish-types/{fishType}/waps", [App\Http\Controllers\FishTypeWapController::class, "store"]);
-        Route::put("fish-type-waps/{id}", [App\Http\Controllers\FishTypeWapController::class, "update"]);
-        Route::delete("fish-type-waps/{id}", [App\Http\Controllers\FishTypeWapController::class, "destroy"]);
+        Route::get("fish-types/{fishType}/waps", [App\Http\Controllers\FishTypeWapController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::post("fish-types/{fishType}/waps", [App\Http\Controllers\FishTypeWapController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::put("fish-type-waps/{id}", [App\Http\Controllers\FishTypeWapController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::delete("fish-type-waps/{id}", [App\Http\Controllers\FishTypeWapController::class, "destroy"])->middleware('check.permission:settings.fish|settings.manage');
 
-        Route::get("fish-process-types", [App\Http\Controllers\FishProcessTypeController::class, "index"]);
-        Route::post("fish-process-types", [App\Http\Controllers\FishProcessTypeController::class, "store"]);
-        Route::put("fish-process-types/{id}", [App\Http\Controllers\FishProcessTypeController::class, "update"]);
-        Route::delete("fish-process-types/{id}", [App\Http\Controllers\FishProcessTypeController::class, "destroy"]);
+        Route::get("fish-process-types", [App\Http\Controllers\FishProcessTypeController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|warehouse_transfers.view|dashboard.view|settings.fish|settings.manage');
+        Route::post("fish-process-types", [App\Http\Controllers\FishProcessTypeController::class, "store"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::put("fish-process-types/{id}", [App\Http\Controllers\FishProcessTypeController::class, "update"])->middleware('check.permission:settings.fish|settings.manage');
+        Route::delete("fish-process-types/{id}", [App\Http\Controllers\FishProcessTypeController::class, "destroy"])->middleware('check.permission:settings.fish|settings.manage');
 
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
         //  WORKFORCE ROUTES
         // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-        Route::apiResource("corporals", App\Http\Controllers\CorporalController::class);
-        Route::apiResource("sections", App\Http\Controllers\SectionController::class);
-        Route::post("sections/{section}/corporals", [App\Http\Controllers\SectionController::class, "attachCorporals"]);
-        Route::delete("sections/{section}/corporals/{corporal}", [App\Http\Controllers\SectionController::class, "detachCorporal"]);
-        Route::apiResource("workforces", App\Http\Controllers\WorkforceController::class);
-        Route::apiResource("teams", App\Http\Controllers\TeamController::class);
+        Route::get("corporals", [App\Http\Controllers\CorporalController::class, "index"])->middleware('check.permission:workforce.view|workforce.corporals');
+        Route::post("corporals", [App\Http\Controllers\CorporalController::class, "store"])->middleware('check.permission:workforce.create|workforce.corporals');
+        Route::match(["put", "patch"], "corporals/{corporal}", [App\Http\Controllers\CorporalController::class, "update"])->middleware('check.permission:workforce.edit|workforce.corporals');
+        Route::delete("corporals/{corporal}", [App\Http\Controllers\CorporalController::class, "destroy"])->middleware('check.permission:workforce.delete|workforce.corporals');
+
+        Route::get("sections", [App\Http\Controllers\SectionController::class, "index"])->middleware('check.permission:workforce.view|workforce.sections|spare_parts.view');
+        Route::post("sections", [App\Http\Controllers\SectionController::class, "store"])->middleware('check.permission:workforce.create|workforce.sections');
+        Route::match(["put", "patch"], "sections/{section}", [App\Http\Controllers\SectionController::class, "update"])->middleware('check.permission:workforce.edit|workforce.sections');
+        Route::delete("sections/{section}", [App\Http\Controllers\SectionController::class, "destroy"])->middleware('check.permission:workforce.delete|workforce.sections');
+        Route::post("sections/{section}/corporals", [App\Http\Controllers\SectionController::class, "attachCorporals"])->middleware('check.permission:workforce.edit|workforce.sections');
+        Route::delete("sections/{section}/corporals/{corporal}", [App\Http\Controllers\SectionController::class, "detachCorporal"])->middleware('check.permission:workforce.edit|workforce.sections');
+
+        Route::get("workforces", [App\Http\Controllers\WorkforceController::class, "index"])->middleware('check.permission:workforce.view|spare_parts.view');
+        Route::post("workforces", [App\Http\Controllers\WorkforceController::class, "store"])->middleware('check.permission:workforce.create');
+        Route::match(["put", "patch"], "workforces/{workforce}", [App\Http\Controllers\WorkforceController::class, "update"])->middleware('check.permission:workforce.edit');
+        Route::delete("workforces/{workforce}", [App\Http\Controllers\WorkforceController::class, "destroy"])->middleware('check.permission:workforce.delete');
+
+        Route::get("teams", [App\Http\Controllers\TeamController::class, "index"])->middleware('check.permission:workforce.view|workforce.teams');
+        Route::get("teams/{team}", [App\Http\Controllers\TeamController::class, "show"])->middleware('check.permission:workforce.view|workforce.teams');
+        Route::post("teams", [App\Http\Controllers\TeamController::class, "store"])->middleware('check.permission:workforce.create|workforce.teams');
+        Route::match(["put", "patch"], "teams/{team}", [App\Http\Controllers\TeamController::class, "update"])->middleware('check.permission:workforce.edit|workforce.teams');
+        Route::delete("teams/{team}", [App\Http\Controllers\TeamController::class, "destroy"])->middleware('check.permission:workforce.delete|workforce.teams');
 
         // Workforce Absence & Movement Tracking Routes
-        Route::get("workforce-movements/absences", [App\Http\Controllers\WorkforceMovementController::class, "getAbsences"]);
-        Route::get("workforce-absence-settings", [App\Http\Controllers\WorkforceMovementController::class, "getSetting"]);
-        Route::post("workforce-absence-settings", [App\Http\Controllers\WorkforceMovementController::class, "saveSetting"]);
-        Route::post("workforce-movements/{workforce}/motif", [App\Http\Controllers\WorkforceMovementController::class, "recordMotif"]);
-        Route::post("workforce-movements/{workforce}/leave-company", [App\Http\Controllers\WorkforceMovementController::class, "leaveCompany"]);
-        Route::post("workforce-movements/{workforce}/return-to-work", [App\Http\Controllers\WorkforceMovementController::class, "returnToWork"]);
-        Route::get("workforce-movements/{workforce}/history", [App\Http\Controllers\WorkforceMovementController::class, "getHistory"]);
-        Route::get("workforce-statistics/movements", [App\Http\Controllers\WorkforceMovementController::class, "getStatisticsMovements"]);
-        Route::get("fortnight-activities/activities-by-date", [App\Http\Controllers\FortnightActivityController::class, "activitiesByDate"]);
-        Route::get("fortnight-activities/daily-totals", [App\Http\Controllers\FortnightActivityController::class, "dailyTotals"]);
-        Route::get("fortnight-activities/summary", [App\Http\Controllers\FortnightActivityController::class, "summary"]);
-        Route::get("fortnight-activities/breakdown", [App\Http\Controllers\FortnightActivityController::class, "breakdown"]);
-        Route::get("fortnight-activities/export", [App\Http\Controllers\FortnightActivityController::class, "export"]);
-        Route::get("fortnight-activities/statistics", [App\Http\Controllers\FortnightActivityController::class, "statistics"]);
-        Route::post("fortnight-activities/bulk-delete", [App\Http\Controllers\FortnightActivityController::class, "bulkDeleteByDate"]);
-        Route::get("fortnight-activities", [App\Http\Controllers\FortnightActivityController::class, "index"]);
-        Route::post("fortnight-activities", [App\Http\Controllers\FortnightActivityController::class, "store"]);
-        Route::put("fortnight-activities/{fortnightActivity}", [App\Http\Controllers\FortnightActivityController::class, "update"]);
-        Route::delete("fortnight-activities/{fortnightActivity}", [App\Http\Controllers\FortnightActivityController::class, "destroy"]);
+        Route::get("workforce-movements/absences", [App\Http\Controllers\WorkforceMovementController::class, "getAbsences"])->middleware('check.permission:workforce.view|workforce.absence');
+        Route::get("workforce-absence-settings", [App\Http\Controllers\WorkforceMovementController::class, "getSetting"])->middleware('check.permission:workforce.view|workforce.absence');
+        Route::post("workforce-absence-settings", [App\Http\Controllers\WorkforceMovementController::class, "saveSetting"])->middleware('check.permission:workforce.absence|workforce.edit');
+        Route::post("workforce-movements/{workforce}/motif", [App\Http\Controllers\WorkforceMovementController::class, "recordMotif"])->middleware('check.permission:workforce.absence|workforce.edit');
+        Route::post("workforce-movements/{workforce}/leave-company", [App\Http\Controllers\WorkforceMovementController::class, "leaveCompany"])->middleware('check.permission:workforce.absence|workforce.edit');
+        Route::post("workforce-movements/{workforce}/return-to-work", [App\Http\Controllers\WorkforceMovementController::class, "returnToWork"])->middleware('check.permission:workforce.absence|workforce.edit');
+        Route::get("workforce-movements/{workforce}/history", [App\Http\Controllers\WorkforceMovementController::class, "getHistory"])->middleware('check.permission:workforce.view|workforce.absence');
+        Route::get("workforce-statistics/movements", [App\Http\Controllers\WorkforceMovementController::class, "getStatisticsMovements"])->middleware('check.permission:workforce.view|workforce.statistics');
+        Route::get("fortnight-activities/activities-by-date", [App\Http\Controllers\FortnightActivityController::class, "activitiesByDate"])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::get("fortnight-activities/daily-totals", [App\Http\Controllers\FortnightActivityController::class, "dailyTotals"])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::get("fortnight-activities/summary", [App\Http\Controllers\FortnightActivityController::class, "summary"])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::get("fortnight-activities/breakdown", [App\Http\Controllers\FortnightActivityController::class, "breakdown"])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::get("fortnight-activities/export", [App\Http\Controllers\FortnightActivityController::class, "export"])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::get("fortnight-activities/statistics", [App\Http\Controllers\FortnightActivityController::class, "statistics"])->middleware('check.permission:workforce.view|workforce.fortnight|workforce.statistics');
+        Route::post("fortnight-activities/bulk-delete", [App\Http\Controllers\FortnightActivityController::class, "bulkDeleteByDate"])->middleware('check.permission:workforce.delete|workforce.fortnight');
+        Route::get("fortnight-activities", [App\Http\Controllers\FortnightActivityController::class, "index"])->middleware('check.permission:workforce.view|workforce.fortnight');
+        Route::post("fortnight-activities", [App\Http\Controllers\FortnightActivityController::class, "store"])->middleware('check.permission:workforce.create|workforce.fortnight');
+        Route::put("fortnight-activities/{fortnightActivity}", [App\Http\Controllers\FortnightActivityController::class, "update"])->middleware('check.permission:workforce.edit|workforce.fortnight');
+        Route::delete("fortnight-activities/{fortnightActivity}", [App\Http\Controllers\FortnightActivityController::class, "destroy"])->middleware('check.permission:workforce.delete|workforce.fortnight');
 
         // Fortnight Settings
-        Route::get("fortnight-settings", [App\Http\Controllers\FortnightSettingController::class, "index"]);
-        Route::post("fortnight-settings", [App\Http\Controllers\FortnightSettingController::class, "store"]);
-        Route::put("fortnight-settings/{id}", [App\Http\Controllers\FortnightSettingController::class, "update"]);
-        Route::delete("fortnight-settings/{id}", [App\Http\Controllers\FortnightSettingController::class, "destroy"]);
+        Route::get("fortnight-settings", [App\Http\Controllers\FortnightSettingController::class, "index"])->middleware('check.permission:workforce.view|workforce.fortnight|settings.fortnight|settings.manage');
+        Route::post("fortnight-settings", [App\Http\Controllers\FortnightSettingController::class, "store"])->middleware('check.permission:settings.fortnight|settings.manage');
+        Route::put("fortnight-settings/{id}", [App\Http\Controllers\FortnightSettingController::class, "update"])->middleware('check.permission:settings.fortnight|settings.manage');
+        Route::delete("fortnight-settings/{id}", [App\Http\Controllers\FortnightSettingController::class, "destroy"])->middleware('check.permission:settings.fortnight|settings.manage');
 
         // Static Charges
-        Route::get("static-charges", [App\Http\Controllers\StaticChargeController::class, "index"]);
-        Route::post("static-charges", [App\Http\Controllers\StaticChargeController::class, "store"]);
-        Route::put("static-charges/{id}", [App\Http\Controllers\StaticChargeController::class, "update"]);
-        Route::delete("static-charges/{id}", [App\Http\Controllers\StaticChargeController::class, "destroy"]);
+        Route::get("static-charges", [App\Http\Controllers\StaticChargeController::class, "index"])->middleware('check.permission:charges.view|dashboard.view|settings.static_charges|settings.manage');
+        Route::post("static-charges", [App\Http\Controllers\StaticChargeController::class, "store"])->middleware('check.permission:settings.static_charges|settings.manage');
+        Route::put("static-charges/{id}", [App\Http\Controllers\StaticChargeController::class, "update"])->middleware('check.permission:settings.static_charges|settings.manage');
+        Route::delete("static-charges/{id}", [App\Http\Controllers\StaticChargeController::class, "destroy"])->middleware('check.permission:settings.static_charges|settings.manage');
 
         // Ships
-        Route::post("ships", [App\Http\Controllers\ShipController::class, "store"]);
+        Route::post("ships", [App\Http\Controllers\ShipController::class, "store"])->middleware('check.permission:charges.create|production.create|shippings.create|settings.manage');
 
         // Clients & Plafond
         Route::get("clients/{client}/check-plafond", [App\Http\Controllers\ClientController::class, "checkPlafond"]);
@@ -420,10 +438,10 @@ Route::middleware(["auth:sanctum"])->group(
         // ═══════════════════════════════════════════
         //  WAREHOUSE TRANSFER ROUTES
         // ═══════════════════════════════════════════
-        Route::get("warehouse-transfer-categories", [App\Http\Controllers\WarehouseTransferCategoryController::class, "index"]);
-        Route::post("warehouse-transfer-categories", [App\Http\Controllers\WarehouseTransferCategoryController::class, "store"]);
-        Route::put("warehouse-transfer-categories/{id}", [App\Http\Controllers\WarehouseTransferCategoryController::class, "update"]);
-        Route::delete("warehouse-transfer-categories/{id}", [App\Http\Controllers\WarehouseTransferCategoryController::class, "destroy"]);
+        Route::get("warehouse-transfer-categories", [App\Http\Controllers\WarehouseTransferCategoryController::class, "index"])->middleware('check.permission:warehouse_transfers.view|settings.transfer_categories|settings.manage');
+        Route::post("warehouse-transfer-categories", [App\Http\Controllers\WarehouseTransferCategoryController::class, "store"])->middleware('check.permission:settings.transfer_categories|settings.manage');
+        Route::put("warehouse-transfer-categories/{id}", [App\Http\Controllers\WarehouseTransferCategoryController::class, "update"])->middleware('check.permission:settings.transfer_categories|settings.manage');
+        Route::delete("warehouse-transfer-categories/{id}", [App\Http\Controllers\WarehouseTransferCategoryController::class, "destroy"])->middleware('check.permission:settings.transfer_categories|settings.manage');
 
         Route::get("warehouse-transfers/get_transfers", [App\Http\Controllers\WarehouseTransferController::class, "get_transfers"])->middleware('check.permission:warehouse_transfers.view');
         Route::get("warehouse-transfer/{warehouseTransfer}", [App\Http\Controllers\WarehouseTransferController::class, "show"])->middleware('check.permission:warehouse_transfers.view');
@@ -434,30 +452,30 @@ Route::middleware(["auth:sanctum"])->group(
         #endregion
     
         #region Guano Types
-        Route::get("guano-types", [App\Http\Controllers\GuanoTypeController::class, "index"]);
-        Route::post("guano-types", [App\Http\Controllers\GuanoTypeController::class, "store"]);
-        Route::put("guano-types/{guanoType}", [App\Http\Controllers\GuanoTypeController::class, "update"]);
-        Route::delete("guano-types/{guanoType}", [App\Http\Controllers\GuanoTypeController::class, "destroy"]);
+        Route::get("guano-types", [App\Http\Controllers\GuanoTypeController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.guano|settings.manage');
+        Route::post("guano-types", [App\Http\Controllers\GuanoTypeController::class, "store"])->middleware('check.permission:settings.guano|settings.manage');
+        Route::put("guano-types/{guanoType}", [App\Http\Controllers\GuanoTypeController::class, "update"])->middleware('check.permission:settings.guano|settings.manage');
+        Route::delete("guano-types/{guanoType}", [App\Http\Controllers\GuanoTypeController::class, "destroy"])->middleware('check.permission:settings.guano|settings.manage');
         #endregion
     
         #region Package Types
-        Route::get("package-types", [App\Http\Controllers\PackageTypeController::class, "index"]);
-        Route::post("package-types", [App\Http\Controllers\PackageTypeController::class, "store"]);
-        Route::put("package-types/{packageType}", [App\Http\Controllers\PackageTypeController::class, "update"]);
-        Route::delete("package-types/{packageType}", [App\Http\Controllers\PackageTypeController::class, "destroy"]);
+        Route::get("package-types", [App\Http\Controllers\PackageTypeController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
+        Route::post("package-types", [App\Http\Controllers\PackageTypeController::class, "store"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::put("package-types/{packageType}", [App\Http\Controllers\PackageTypeController::class, "update"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::delete("package-types/{packageType}", [App\Http\Controllers\PackageTypeController::class, "destroy"])->middleware('check.permission:settings.packages|settings.manage');
 
-        Route::get("package-secondary-configs", [App\Http\Controllers\PackageSecondaryConfigController::class, "index"]);
-        Route::post("package-secondary-configs", [App\Http\Controllers\PackageSecondaryConfigController::class, "store"]);
-        Route::put("package-secondary-configs/{id}", [App\Http\Controllers\PackageSecondaryConfigController::class, "update"]);
-        Route::delete("package-secondary-configs/{id}", [App\Http\Controllers\PackageSecondaryConfigController::class, "destroy"]);
-        Route::get("package-secondary-configs/active", [App\Http\Controllers\PackageSecondaryConfigController::class, "getActiveConfig"]);
+        Route::get("package-secondary-configs", [App\Http\Controllers\PackageSecondaryConfigController::class, "index"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
+        Route::post("package-secondary-configs", [App\Http\Controllers\PackageSecondaryConfigController::class, "store"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::put("package-secondary-configs/{id}", [App\Http\Controllers\PackageSecondaryConfigController::class, "update"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::delete("package-secondary-configs/{id}", [App\Http\Controllers\PackageSecondaryConfigController::class, "destroy"])->middleware('check.permission:settings.packages|settings.manage');
+        Route::get("package-secondary-configs/active", [App\Http\Controllers\PackageSecondaryConfigController::class, "getActiveConfig"])->middleware('check.permission:charges.view|production.view|shippings.view|warehouses.view|inventory.view|dashboard.view|settings.packages|settings.manage');
         #endregion
     
         #region Bank Names
-        Route::get("bank-names", [App\Http\Controllers\BankNameController::class, "index"]);
-        Route::post("bank-names", [App\Http\Controllers\BankNameController::class, "store"]);
-        Route::put("bank-names/{bankName}", [App\Http\Controllers\BankNameController::class, "update"]);
-        Route::delete("bank-names/{bankName}", [App\Http\Controllers\BankNameController::class, "destroy"]);
+        Route::get("bank-names", [App\Http\Controllers\BankNameController::class, "index"])->middleware('check.permission:supplier_invoices.view|client_invoices.view|order_transfers.view|settings.banks|settings.manage');
+        Route::post("bank-names", [App\Http\Controllers\BankNameController::class, "store"])->middleware('check.permission:settings.banks|settings.manage');
+        Route::put("bank-names/{bankName}", [App\Http\Controllers\BankNameController::class, "update"])->middleware('check.permission:settings.banks|settings.manage');
+        Route::delete("bank-names/{bankName}", [App\Http\Controllers\BankNameController::class, "destroy"])->middleware('check.permission:settings.banks|settings.manage');
         #endregion
     
         // ═══════════════════════════════════════════
@@ -474,31 +492,31 @@ Route::middleware(["auth:sanctum"])->group(
         //  COMPANY SETTINGS ROUTES
         // ═══════════════════════════════════════════
         Route::get("company-settings", [App\Http\Controllers\CompanySettingController::class, "index"]);
-        Route::put("company-settings", [App\Http\Controllers\CompanySettingController::class, "update"]);
-        Route::post("company-settings/upload-logo", [App\Http\Controllers\CompanySettingController::class, "uploadLogo"]);
-        Route::delete("company-settings/logo/{type}", [App\Http\Controllers\CompanySettingController::class, "deleteLogo"]);
+        Route::put("company-settings", [App\Http\Controllers\CompanySettingController::class, "update"])->middleware('check.permission:settings.company|settings.manage');
+        Route::post("company-settings/upload-logo", [App\Http\Controllers\CompanySettingController::class, "uploadLogo"])->middleware('check.permission:settings.company|settings.manage');
+        Route::delete("company-settings/logo/{type}", [App\Http\Controllers\CompanySettingController::class, "deleteLogo"])->middleware('check.permission:settings.company|settings.manage');
 
         // ═══════════════════════════════════════════
         //  INVOICE LAYOUT SETTINGS ROUTES
         // ═══════════════════════════════════════════
-        Route::get("invoice-layout-settings", [App\Http\Controllers\InvoiceLayoutSettingController::class, "index"]);
-        Route::get("invoice-layout-settings/{type}", [App\Http\Controllers\InvoiceLayoutSettingController::class, "show"]);
-        Route::put("invoice-layout-settings/{type}", [App\Http\Controllers\InvoiceLayoutSettingController::class, "update"]);
-        Route::post("invoice-layout-settings/{type}/reset", [App\Http\Controllers\InvoiceLayoutSettingController::class, "reset"]);
+        Route::get("invoice-layout-settings", [App\Http\Controllers\InvoiceLayoutSettingController::class, "index"])->middleware('check.permission:supplier_invoices.view|client_invoices.view|warehouses.storage_invoices|settings.company|settings.manage');
+        Route::get("invoice-layout-settings/{type}", [App\Http\Controllers\InvoiceLayoutSettingController::class, "show"])->middleware('check.permission:supplier_invoices.view|client_invoices.view|warehouses.storage_invoices|settings.company|settings.manage');
+        Route::put("invoice-layout-settings/{type}", [App\Http\Controllers\InvoiceLayoutSettingController::class, "update"])->middleware('check.permission:settings.company|settings.manage');
+        Route::post("invoice-layout-settings/{type}/reset", [App\Http\Controllers\InvoiceLayoutSettingController::class, "reset"])->middleware('check.permission:settings.company|settings.manage');
 
         // ═══════════════════════════════════════════
         //  CUSTOM CHART ROUTES
         // ═══════════════════════════════════════════
-        Route::get("custom-charts", [App\Http\Controllers\CustomChartController::class, "index"]);
-        Route::post("custom-charts", [App\Http\Controllers\CustomChartController::class, "store"]);
-        Route::post("custom-charts/preview", [App\Http\Controllers\CustomChartController::class, "preview"]);
-        Route::post("custom-charts/reorder", [App\Http\Controllers\CustomChartController::class, "reorder"]);
-        Route::get("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "show"]);
-        Route::put("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "update"]);
-        Route::delete("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "destroy"]);
-        Route::get("custom-charts/{customChart}/data", [App\Http\Controllers\CustomChartController::class, "chartData"]);
-        Route::post("custom-charts/{customChart}/duplicate", [App\Http\Controllers\CustomChartController::class, "duplicate"]);
-        Route::post("custom-charts/{customChart}/toggle-active", [App\Http\Controllers\CustomChartController::class, "toggleActive"]);
+        Route::get("custom-charts", [App\Http\Controllers\CustomChartController::class, "index"])->middleware('check.permission:dashboard.view|settings.charts|settings.manage');
+        Route::post("custom-charts", [App\Http\Controllers\CustomChartController::class, "store"])->middleware('check.permission:settings.charts|settings.manage');
+        Route::post("custom-charts/preview", [App\Http\Controllers\CustomChartController::class, "preview"])->middleware('check.permission:settings.charts|settings.manage');
+        Route::post("custom-charts/reorder", [App\Http\Controllers\CustomChartController::class, "reorder"])->middleware('check.permission:settings.charts|settings.manage');
+        Route::get("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "show"])->middleware('check.permission:dashboard.view|settings.charts|settings.manage');
+        Route::put("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "update"])->middleware('check.permission:settings.charts|settings.manage');
+        Route::delete("custom-charts/{customChart}", [App\Http\Controllers\CustomChartController::class, "destroy"])->middleware('check.permission:settings.charts|settings.manage');
+        Route::get("custom-charts/{customChart}/data", [App\Http\Controllers\CustomChartController::class, "chartData"])->middleware('check.permission:dashboard.view|settings.charts|settings.manage');
+        Route::post("custom-charts/{customChart}/duplicate", [App\Http\Controllers\CustomChartController::class, "duplicate"])->middleware('check.permission:settings.charts|settings.manage');
+        Route::post("custom-charts/{customChart}/toggle-active", [App\Http\Controllers\CustomChartController::class, "toggleActive"])->middleware('check.permission:settings.charts|settings.manage');
 
         // ═══════════════════════════════════════════
         //  NOTIFICATION ROUTES
@@ -520,12 +538,12 @@ Route::middleware(["auth:sanctum"])->group(
         // ═══════════════════════════════════════════
         //  AUDIT LOG ROUTES
         // ═══════════════════════════════════════════
-        Route::get("audit-logs", [App\Http\Controllers\AuditLogController::class, "index"]);
+        Route::get("audit-logs", [App\Http\Controllers\AuditLogController::class, "index"])->middleware('check.permission:users.manage');
 
         // ═══════════════════════════════════════════
         //  USER STATISTICS ROUTES
         // ═══════════════════════════════════════════
-        Route::get("user-statistics", [App\Http\Controllers\UserStatisticsController::class, "index"]);
+        Route::get("user-statistics", [App\Http\Controllers\UserStatisticsController::class, "index"])->middleware('check.permission:user_statistics.view|users.manage');
         // ═══════════════════════════════════════════
         //  JUPITER DASHBOARD ROUTES
         // ═══════════════════════════════════════════
@@ -549,9 +567,13 @@ Route::middleware(["auth:sanctum"])->group(
         // ═══════════════════════════════════════════
         //  COST CONFIGURATION ROUTES
         // ═══════════════════════════════════════════
-        Route::get("cost-configurations/categories-and-sources", [App\Http\Controllers\CostConfigurationController::class, "categoriesAndSources"]);
-        Route::post("cost-configurations/evaluate", [App\Http\Controllers\CostConfigurationController::class, "evaluate"]);
-        Route::apiResource("cost-configurations", App\Http\Controllers\CostConfigurationController::class);
+        Route::get("cost-configurations/categories-and-sources", [App\Http\Controllers\CostConfigurationController::class, "categoriesAndSources"])->middleware('check.permission:charges.view|production.view|dashboard.view|settings.cost_configuration|settings.manage');
+        Route::post("cost-configurations/evaluate", [App\Http\Controllers\CostConfigurationController::class, "evaluate"])->middleware('check.permission:charges.view|production.view|dashboard.view|settings.cost_configuration|settings.manage');
+        Route::get("cost-configurations", [App\Http\Controllers\CostConfigurationController::class, "index"])->middleware('check.permission:charges.view|production.view|dashboard.view|settings.cost_configuration|settings.manage');
+        Route::get("cost-configurations/{costConfiguration}", [App\Http\Controllers\CostConfigurationController::class, "show"])->middleware('check.permission:charges.view|production.view|dashboard.view|settings.cost_configuration|settings.manage');
+        Route::post("cost-configurations", [App\Http\Controllers\CostConfigurationController::class, "store"])->middleware('check.permission:settings.cost_configuration|settings.manage');
+        Route::match(["put", "patch"], "cost-configurations/{costConfiguration}", [App\Http\Controllers\CostConfigurationController::class, "update"])->middleware('check.permission:settings.cost_configuration|settings.manage');
+        Route::delete("cost-configurations/{costConfiguration}", [App\Http\Controllers\CostConfigurationController::class, "destroy"])->middleware('check.permission:settings.cost_configuration|settings.manage');
 
         // ═══════════════════════════════════════════
         //  SPARE PARTS STOREKEEPER ROUTES
@@ -593,6 +615,10 @@ Route::middleware(["auth:sanctum"])->group(
 
             // Authorized Routes Inspection
             Route::get('routes', [AiAssistantController::class, 'routes']);
+
+            // Native Agent Tools & Execution Audit Trail
+            Route::get('tools', [AiAssistantController::class, 'tools']);
+            Route::get('tool-calls', [AiAssistantController::class, 'toolCalls']);
 
             // CoT SSE Streaming & Synchronous Chat
             Route::post('chat/stream', [AiAssistantController::class, 'chatStream']);

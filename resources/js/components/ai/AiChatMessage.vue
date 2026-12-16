@@ -99,7 +99,11 @@
             </v-chip>
           </div>
 
-          <div class="text-body-2 ai-user-text">
+          <div
+            class="text-body-2 ai-user-text"
+            :class="{ 'ai-msg-rtl': isArabicRtl }"
+            :dir="isArabicRtl ? 'rtl' : 'auto'"
+          >
             {{ message.content }}
           </div>
         </template>
@@ -125,9 +129,43 @@
                 size="x-small"
                 color="#42A5F5"
                 variant="outlined"
-                class="font-weight-medium"
+                class="font-weight-medium ai-topbar-chip"
               >
                 {{ formatModelShort(message.model_id) }}
+              </v-chip>
+
+              <v-chip
+                v-if="message.stage === 'aborted' && !message.isStreaming"
+                size="x-small"
+                color="warning"
+                variant="tonal"
+                class="font-weight-bold"
+                prepend-icon="mdi-stop-circle-outline"
+              >
+                {{ $t('ai_generation_stopped') }}
+              </v-chip>
+
+              <v-chip
+                v-else-if="message.stage === 'error' && !message.isStreaming"
+                size="x-small"
+                color="error"
+                variant="tonal"
+                class="font-weight-bold"
+                prepend-icon="mdi-alert-circle-outline"
+              >
+                {{ $t('ai_generation_failed') }}
+              </v-chip>
+
+              <v-chip
+                v-if="toolCallsList.length > 0"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-bold cursor-pointer ai-topbar-pill"
+                prepend-icon="mdi-toolbox-outline"
+                @click.stop="revealToolTraceAccordion"
+              >
+                {{ $t('ai_tools_badge', { count: toolCallsList.length }) }}
               </v-chip>
 
               <v-chip
@@ -269,7 +307,7 @@
                     :class="{ 'ai-cot-panel--streaming': message.isThinking }"
                   >
                     <div
-                      class="d-flex align-center justify-space-between cursor-pointer ga-2"
+                      class="ai-cot-header d-flex align-center justify-space-between cursor-pointer ga-2"
                       role="button"
                       tabindex="0"
                       :aria-expanded="String(!isThinkingCollapsed)"
@@ -328,6 +366,192 @@
                   </span>
                 </div>
 
+                <!-- 1.5) Native Tool Execution Trace Accordion -->
+                <div
+                  v-if="toolCallsList.length > 0"
+                  class="ai-tool-trace-panel rounded-xl border pa-3 mb-4"
+                  :class="{ 'ai-tool-trace-panel--running': runningToolsCount > 0 }"
+                >
+                  <div
+                    class="ai-tool-trace-header d-flex align-center justify-space-between ga-2 cursor-pointer"
+                    role="button"
+                    tabindex="0"
+                    :aria-expanded="String(!toolTraceCollapsed)"
+                    @click.stop="toggleToolTraceCollapsed"
+                    @keydown.enter.space.prevent.stop="toggleToolTraceCollapsed"
+                  >
+                    <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                      <v-progress-circular
+                        v-if="runningToolsCount > 0"
+                        indeterminate
+                        size="15"
+                        width="2"
+                        color="#42A5F5"
+                        class="flex-shrink-0"
+                      />
+                      <v-avatar
+                        v-else
+                        size="24"
+                        rounded="lg"
+                        color="#42A5F5"
+                        variant="tonal"
+                        class="flex-shrink-0"
+                      >
+                        <v-icon size="14" color="#42A5F5">mdi-toolbox-outline</v-icon>
+                      </v-avatar>
+                      <span class="text-caption font-weight-bold text-truncate" style="color: #42A5F5;">
+                        {{ $t('ai_tools_trace_title') }} ({{ toolCallsList.length }})
+                      </span>
+                      <v-chip
+                        v-if="runningToolsCount > 0"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('ai_tools_running', { count: runningToolsCount }) }}
+                      </v-chip>
+                    </div>
+                    <v-btn
+                      type="button"
+                      icon
+                      size="x-small"
+                      variant="tonal"
+                      color="#42A5F5"
+                      rounded="lg"
+                      class="ai-pressable flex-shrink-0"
+                      :title="toolTraceCollapsed ? $t('expand') : $t('collapse')"
+                      :aria-label="toolTraceCollapsed ? $t('expand') : $t('collapse')"
+                      :aria-expanded="String(!toolTraceCollapsed)"
+                      @click.stop="toggleToolTraceCollapsed"
+                    >
+                      <v-icon size="16">{{ toolTraceCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
+                    </v-btn>
+                  </div>
+
+                  <!-- CRITICAL: No .d-flex or display:!important on v-show element -->
+                  <v-expand-transition>
+                    <div v-show="!toolTraceCollapsed" class="ai-tool-trace-collapse-body">
+                      <div class="mt-3 pt-3 border-t ai-tool-trace-divider ai-tool-trace-list d-flex flex-column ga-2">
+                        <div
+                          v-for="(tc, idx) in toolCallsList"
+                          :key="tc.tool_call_id || tc.id || ('tc-' + idx)"
+                          class="ai-tool-trace-item rounded-xl border pa-3"
+                        >
+                          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                            <div class="d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1">
+                              <v-progress-circular
+                                v-if="tc.status === 'running'"
+                                indeterminate
+                                size="13"
+                                width="2"
+                                color="#42A5F5"
+                                class="flex-shrink-0"
+                              />
+                              <v-icon
+                                v-else
+                                size="15"
+                                :color="toolStatusColor(tc.status)"
+                                class="flex-shrink-0"
+                              >
+                                {{ toolStatusIcon(tc.status) }}
+                              </v-icon>
+                              <span class="text-caption font-weight-bold ai-tool-name">
+                                {{ formatToolName(tc.tool_name) }}
+                              </span>
+                              <v-chip
+                                size="x-small"
+                                color="#42A5F5"
+                                variant="outlined"
+                                class="font-weight-medium flex-shrink-0"
+                              >
+                                {{ $t('ai_tool_round', { round: tc.round_number || 1 }) }}
+                              </v-chip>
+                            </div>
+
+                            <div class="d-flex align-center flex-wrap ga-2 flex-shrink-0">
+                              <span
+                                v-if="tc.row_count !== null && tc.row_count !== undefined"
+                                class="text-caption text-medium-emphasis"
+                              >
+                                {{ $t('ai_tool_rows_count', { count: tc.row_count }) }}
+                              </span>
+                              <span
+                                v-if="tc.duration_ms !== null && tc.duration_ms !== undefined"
+                                class="text-caption text-medium-emphasis"
+                              >
+                                {{ $t('ai_tool_duration_ms', { ms: tc.duration_ms }) }}
+                              </span>
+                              <v-chip
+                                size="x-small"
+                                :color="toolStatusColor(tc.status)"
+                                variant="tonal"
+                                class="font-weight-bold"
+                              >
+                                {{ formatToolStatus(tc.status) }}
+                              </v-chip>
+                            </div>
+                          </div>
+
+                          <div
+                            v-if="extractSafeToolMeta(tc).hasMeta"
+                            class="d-flex align-center flex-wrap ga-2 mt-2"
+                          >
+                            <v-chip
+                              v-for="tbl in extractSafeToolMeta(tc).tables"
+                              :key="'tbl-' + tbl"
+                              size="x-small"
+                              color="#42A5F5"
+                              variant="tonal"
+                              class="ai-tool-meta-chip"
+                              prepend-icon="mdi-table"
+                            >
+                              {{ tbl }}
+                            </v-chip>
+                            <v-chip
+                              v-if="extractSafeToolMeta(tc).scope"
+                              size="x-small"
+                              color="#42A5F5"
+                              variant="outlined"
+                              class="ai-tool-meta-chip"
+                            >
+                              {{ $t('scope') }}: {{ extractSafeToolMeta(tc).scope }}
+                            </v-chip>
+                            <v-chip
+                              v-if="canViewSql && extractSafeToolMeta(tc).columnsPreview"
+                              size="x-small"
+                              color="grey"
+                              variant="tonal"
+                              class="ai-tool-meta-chip"
+                              prepend-icon="mdi-view-column-outline"
+                            >
+                              {{ $t('columns') }}: {{ extractSafeToolMeta(tc).columnsPreview }}
+                            </v-chip>
+                            <v-chip
+                              v-for="uiType in extractSafeToolMeta(tc).uiTypes"
+                              :key="'ui-' + uiType"
+                              size="x-small"
+                              color="#42A5F5"
+                              variant="tonal"
+                              class="ai-tool-meta-chip"
+                              prepend-icon="mdi-widgets-outline"
+                            >
+                              {{ uiType }}
+                            </v-chip>
+                          </div>
+
+                          <div
+                            v-if="tc.error_message && shouldDisplayToolError(tc.error_message)"
+                            class="ai-tool-error-box text-caption mt-2 pa-2 rounded-lg"
+                          >
+                            {{ sanitizeErrorText(tc.error_message) }}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </v-expand-transition>
+                </div>
+
                 <!-- 2) Live Markdown Answer Streaming & Synthesis Skeleton (mutually exclusive with active CoT placeholder) -->
                 <AiSkeletonLoaders
                   v-if="message.isStreaming && !message.isThinking && !visibleContent && !hasUiComponents"
@@ -335,10 +559,31 @@
                   :chart-height="220"
                 />
 
-                <div v-else-if="visibleContent" class="ai-markdown-wrap">
+                <div
+                  v-else-if="visibleContent"
+                  class="ai-markdown-wrap"
+                  :class="{ 'ai-msg-rtl': isArabicRtl }"
+                  :dir="isArabicRtl ? 'rtl' : 'auto'"
+                >
                   <div class="ai-markdown" v-html="sanitizedHtml"></div>
                   <span v-if="message.isStreaming && !message.isThinking" class="ai-stream-caret"></span>
                 </div>
+
+                <!-- Streaming Error Banner (Light & Dark accessible, overflow-safe) -->
+                <v-alert
+                  v-if="!message.isStreaming && message.stage === 'error' && errorDisplayText"
+                  type="error"
+                  variant="tonal"
+                  density="compact"
+                  rounded="xl"
+                  border="start"
+                  icon="mdi-alert-circle-outline"
+                  class="ai-msg-alert text-caption"
+                  :class="{ 'mt-3': Boolean(visibleContent) }"
+                >
+                  <div class="font-weight-bold mb-1">{{ $t('ai_generation_failed') }}</div>
+                  <div>{{ errorDisplayText }}</div>
+                </v-alert>
 
                 <!-- Streaming Synthesis Chart/Table Skeleton (shown only after prose started streaming) -->
                 <AiSkeletonLoaders
@@ -419,7 +664,7 @@
                     variant="tonal"
                     density="compact"
                     rounded="lg"
-                    class="mb-3 text-caption"
+                    class="mb-3 text-caption ai-msg-alert"
                   >
                     <strong>{{ $t('ai_crud_unauthorized_title') }}:</strong>
                     {{ message.action_payload.error_message || $t('ai_crud_unauthorized_desc') }}
@@ -435,7 +680,7 @@
                     variant="tonal"
                     density="compact"
                     rounded="lg"
-                    class="mb-3 text-caption"
+                    class="mb-3 text-caption ai-msg-alert"
                   >
                     {{ message.action_payload.error_message || $t('ai_crud_failed_title') }}
                   </v-alert>
@@ -487,7 +732,7 @@
                           {{ message.trigger_payload.title || $t('ai_trigger_created_title') }}
                         </div>
                         <div class="text-caption text-medium-emphasis">
-                          <code>
+                          <code dir="ltr">
                             {{ String(message.trigger_payload.metric_type || 'SUM').toUpperCase() }}({{ message.trigger_payload.metric_column || '*' }})
                             {{ message.trigger_payload.operator || '>=' }} {{ message.trigger_payload.threshold }}
                           </code>
@@ -581,7 +826,7 @@
                                 <v-icon size="14">{{ copiedSqlIdx === idx ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
                               </v-btn>
                             </div>
-                            <pre class="ma-0 text-caption ai-sql-pre">{{ typeof q === 'string' ? q : (q.sql || q.query || '') }}</pre>
+                            <pre class="ma-0 text-caption ai-sql-pre" dir="ltr">{{ typeof q === 'string' ? q : (q.sql || q.query || '') }}</pre>
                           </div>
                         </div>
                       </div>
@@ -644,7 +889,7 @@
           :color="copiedBody ? 'success' : 'grey'"
           :title="$t('copy')"
           :aria-label="$t('copy')"
-          @click.stop="copyText(isUser ? message.content : (visibleContent || message.content), 'body')"
+          @click.stop="copyText(isUser ? message.content : (visibleContent || message.content || errorDisplayText), 'body')"
         >
           <v-icon size="15">{{ copiedBody ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
         </v-btn>
@@ -729,6 +974,8 @@ try {
 const isDark = computed(() => Boolean(theme?.global?.current?.value?.dark));
 
 const sqlExpanded = ref(false);
+const toolTraceCollapsed = ref(true);
+const manualToolTraceToggle = ref(false);
 const localBoxExpanded = ref(false);
 const isBodyCollapsed = ref(false);
 const copiedBody = ref(false);
@@ -751,6 +998,162 @@ const hasUiComponents = computed(
 const sqlQueriesList = computed(() =>
   Array.isArray(props.message.sql_queries) ? props.message.sql_queries.filter(Boolean) : []
 );
+
+const toolCallsList = computed(() =>
+  Array.isArray(props.message?.tool_calls) ? props.message.tool_calls.filter(Boolean) : []
+);
+
+const runningToolsCount = computed(() =>
+  toolCallsList.value.filter((tc) => tc.status === 'running' || tc.status === 'pending').length
+);
+
+watch(
+  runningToolsCount,
+  (count, prev = 0) => {
+    if (manualToolTraceToggle.value) return;
+    if (count > 0) {
+      toolTraceCollapsed.value = false;
+    } else if (prev > 0 && count === 0) {
+      toolTraceCollapsed.value = true;
+    }
+  },
+  { immediate: true }
+);
+
+function toggleToolTraceCollapsed() {
+  manualToolTraceToggle.value = true;
+  toolTraceCollapsed.value = !toolTraceCollapsed.value;
+}
+
+function revealToolTraceAccordion() {
+  if (isBodyCollapsed.value) {
+    isBodyCollapsed.value = false;
+  }
+  manualToolTraceToggle.value = true;
+  toolTraceCollapsed.value = false;
+}
+
+function humanizeSnakeCase(str) {
+  return String(str || '')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatToolName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  const key = `ai_tool_name_${raw}`;
+  const translated = t(key);
+  if (translated && translated !== key) {
+    return translated;
+  }
+  return humanizeSnakeCase(raw);
+}
+
+function toolStatusColor(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'running':
+      return '#42A5F5';
+    case 'success':
+      return 'success';
+    case 'denied':
+    case 'duplicate_blocked':
+      return 'warning';
+    case 'validation_error':
+    case 'timeout':
+    case 'error':
+      return 'error';
+    case 'aborted':
+    case 'pending':
+    default:
+      return 'grey';
+  }
+}
+
+function toolStatusIcon(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'success':
+      return 'mdi-check-circle-outline';
+    case 'denied':
+      return 'mdi-shield-lock-outline';
+    case 'duplicate_blocked':
+      return 'mdi-content-duplicate';
+    case 'validation_error':
+      return 'mdi-alert-circle-outline';
+    case 'timeout':
+      return 'mdi-timer-alert-outline';
+    case 'error':
+      return 'mdi-close-circle-outline';
+    case 'aborted':
+      return 'mdi-stop-circle-outline';
+    case 'pending':
+    default:
+      return 'mdi-clock-outline';
+  }
+}
+
+function formatToolStatus(status) {
+  const raw = String(status || 'pending').trim().toLowerCase();
+  const key = `ai_tool_status_${raw}`;
+  const translated = t(key);
+  if (translated && translated !== key) {
+    return translated;
+  }
+  return humanizeSnakeCase(raw);
+}
+
+function extractSafeToolMeta(tc) {
+  const summary = tc?.result_summary && typeof tc.result_summary === 'object' ? tc.result_summary : {};
+  const args = tc?.arguments_preview && typeof tc.arguments_preview === 'object' ? tc.arguments_preview : {};
+
+  const rawTables = Array.isArray(summary.tables_referenced)
+    ? summary.tables_referenced
+    : (typeof args.table === 'string' && args.table ? [args.table] : []);
+  const tables = [...new Set(rawTables.map((v) => String(v || '').trim()).filter(Boolean))].slice(0, 6);
+
+  const scopeVal = summary.scope ?? args.scope ?? '';
+  const scope = typeof scopeVal === 'string' ? scopeVal.trim() : '';
+
+  const rawCols = props.canViewSql && Array.isArray(summary.columns)
+    ? summary.columns.map((c) => String(c || '').trim()).filter(Boolean)
+    : [];
+  const columnsPreview = props.canViewSql && rawCols.length > 0
+    ? `${rawCols.slice(0, 5).join(', ')}${rawCols.length > 5 ? ` +${rawCols.length - 5}` : ''}`
+    : '';
+
+  const uiTypes = Array.isArray(summary.ui_component_types)
+    ? [...new Set(summary.ui_component_types.map((v) => String(v || '').trim()).filter(Boolean))].slice(0, 5)
+    : [];
+
+  return {
+    tables,
+    scope,
+    columnsPreview,
+    uiTypes,
+    hasMeta: tables.length > 0 || Boolean(scope) || Boolean(columnsPreview) || uiTypes.length > 0,
+  };
+}
+
+function shouldDisplayToolError(msg) {
+  return Boolean(String(msg || '').trim());
+}
+
+function sanitizeErrorText(msg) {
+  let text = String(msg || '').trim();
+  if (!text) return '';
+  if (!props.canViewSql) {
+    text = text
+      .replace(/\s*\(\s*Connection:\s*[^)]*?\bSQL:\s*[\s\S]*$/i, '')
+      .replace(/\s*\(\s*SQL:\s*[\s\S]*$/i, '')
+      .replace(/\b(?:SELECT|WITH)\b[\s\S]*?\bFROM\b[\s\S]*/gi, '[SQL redacted]')
+      .replace(/\b(?:INSERT\s+INTO|UPDATE\s+[`"\w.]+\s+SET|DELETE\s+FROM)\b[\s\S]*/gi, '[SQL redacted]')
+      .trim();
+    if (!text || /\b(SELECT|FROM|JOIN|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|UNION)\b/i.test(text)) {
+      return t('ai_tool_status_error');
+    }
+  }
+  return text;
+}
 
 function scheduleChartReflow() {
   if (typeof window === 'undefined') return;
@@ -869,6 +1272,8 @@ const stageText = computed(() => {
   switch (props.message.stage) {
     case 'loading_model':
       return t('ai_stage_loading_model');
+    case 'running_tools':
+      return t('ai_stage_running_tools');
     case 'querying_db':
       return t('ai_stage_querying');
     case 'analyzing_excel':
@@ -898,7 +1303,7 @@ function escapeHtml(str) {
 
 function renderInlineMarkdown(text) {
   let out = escapeHtml(text);
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = out.replace(/`([^`]+)`/g, '<code dir="ltr">$1</code>');
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   out = out.replace(
@@ -927,7 +1332,7 @@ function markdownToHtml(md) {
   const codeBlocks = [];
   const withPlaceholders = raw.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
     const idx = codeBlocks.length;
-    codeBlocks.push(`<pre><code class="language-${escapeHtml(lang || 'text')}">${escapeHtml(code.trimEnd())}</code></pre>`);
+    codeBlocks.push(`<pre dir="ltr"><code dir="ltr" class="language-${escapeHtml(lang || 'text')}">${escapeHtml(code.trimEnd())}</code></pre>`);
     return `\n@@CODE_BLOCK_${idx}@@\n`;
   });
 
@@ -1029,14 +1434,27 @@ function markdownToHtml(md) {
   flushLists();
   flushTable();
 
-  return DOMPurify.sanitize(htmlParts.join(''));
+  return DOMPurify.sanitize(htmlParts.join(''), { ADD_ATTR: ['dir'] });
 }
 
 const visibleContent = computed(() => stripSpecialAiFences(props.message.content));
 const sanitizedHtml = computed(() => markdownToHtml(props.message.content));
+const errorDisplayText = computed(() => sanitizeErrorText(props.message.error_message || ''));
+
+const isArabicRtl = computed(() => {
+  const raw = isUser.value ? String(props.message.content || '') : String(visibleContent.value || '');
+  if (!raw.trim()) return false;
+  const prose = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ');
+  const arabicMatches = prose.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/g) || [];
+  if (arabicMatches.length === 0) return false;
+  const latinMatches = prose.match(/[A-Za-z\u00C0-\u024F]/g) || [];
+  return arabicMatches.length >= latinMatches.length;
+});
 
 const foldedPreviewText = computed(() => {
-  const txt = visibleContent.value;
+  const txt = visibleContent.value || errorDisplayText.value;
   if (!txt) return '';
   return txt
     .replace(/```[\s\S]*?```/g, ' ')
@@ -1166,11 +1584,30 @@ function handleRowClick() {
 }
 
 .ai-msg-card {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   transition:
     border-color 200ms cubic-bezier(0.23, 1, 0.32, 1),
     box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1),
     outline-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
     background-color 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-body-inner {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ai-topbar-chip {
+  max-width: 100%;
+}
+
+.ai-topbar-chip :deep(.v-chip__content) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-msg-card--user {
@@ -1228,7 +1665,8 @@ function handleRowClick() {
 }
 
 .ai-msg-folded-bar:focus-visible,
-.ai-sql-header:focus-visible {
+.ai-sql-header:focus-visible,
+.ai-cot-header:focus-visible {
   outline: 2px solid #42A5F5;
   outline-offset: 2px;
   border-radius: 10px;
@@ -1236,8 +1674,14 @@ function handleRowClick() {
 
 .ai-user-text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
   line-height: 1.55;
+}
+
+.ai-user-text.ai-msg-rtl {
+  text-align: right;
+  direction: rtl;
 }
 
 .ai-reply-quote {
@@ -1273,11 +1717,103 @@ function handleRowClick() {
 .ai-action-card {
   border-color: rgba(66, 165, 245, 0.28) !important;
   background: rgba(66, 165, 245, 0.04);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ai-msg-row--dark .ai-action-card {
+  background: rgba(66, 165, 245, 0.08);
+  border-color: rgba(66, 165, 245, 0.32) !important;
+}
+
+.ai-msg-alert {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ai-sql-box {
   border-color: rgba(66, 165, 245, 0.24) !important;
   background: rgba(66, 165, 245, 0.03);
+}
+
+.ai-tool-trace-panel {
+  border-color: rgba(66, 165, 245, 0.24) !important;
+  background: rgba(66, 165, 245, 0.03);
+  transition: border-color 180ms cubic-bezier(0.23, 1, 0.32, 1), background-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-tool-trace-panel--running {
+  border-color: rgba(66, 165, 245, 0.55) !important;
+  background: rgba(66, 165, 245, 0.06);
+}
+
+.ai-msg-row--dark .ai-tool-trace-panel {
+  background: rgba(66, 165, 245, 0.06);
+  border-color: rgba(66, 165, 245, 0.28) !important;
+}
+
+.ai-tool-trace-header:focus-visible {
+  outline: 2px solid #42A5F5;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+.ai-tool-trace-divider {
+  border-color: rgba(66, 165, 245, 0.16) !important;
+}
+
+.ai-tool-trace-item {
+  background: rgb(var(--v-theme-surface));
+  border-color: rgba(66, 165, 245, 0.18) !important;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ai-msg-row--dark .ai-tool-trace-item {
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(66, 165, 245, 0.22) !important;
+}
+
+.ai-tool-trace-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ai-msg-card--box-expanded .ai-tool-trace-list {
+  max-height: none;
+  overflow-y: visible;
+}
+
+.ai-tool-name {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.ai-tool-meta-chip {
+  max-width: 100%;
+}
+
+.ai-tool-meta-chip :deep(.v-chip__content) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-tool-error-box {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: rgba(var(--v-theme-error), 0.08);
+  border: 1px solid rgba(var(--v-theme-error), 0.24);
+  color: rgb(var(--v-theme-error));
 }
 
 .ai-sql-divider {
@@ -1312,9 +1848,67 @@ function handleRowClick() {
   min-width: 0;
 }
 
-/* Markdown Typography, HR, and Table Breathing Room */
+/* Markdown Typography, HR, RTL, and Table Breathing Room */
 .ai-markdown-wrap {
   min-width: 0;
+  max-width: 100%;
+}
+
+.ai-markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-markdown :deep(a),
+.ai-markdown :deep(p),
+.ai-markdown :deep(li),
+.ai-markdown :deep(blockquote) {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-markdown :deep(pre),
+.ai-markdown :deep(code),
+.ai-sql-pre {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
+
+.ai-markdown-wrap.ai-msg-rtl {
+  text-align: right;
+  direction: rtl;
+}
+
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(ul),
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(ol) {
+  padding-left: 0;
+  padding-right: 1.4rem;
+}
+
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(blockquote) {
+  border-left: none;
+  border-right: 3px solid #42A5F5;
+  border-radius: 8px 0 0 8px;
+}
+
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(th),
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(td) {
+  text-align: right;
+  border-right: none;
+  border-left: 1px solid rgba(var(--v-border-color), 0.06);
+}
+
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(th:last-child),
+.ai-markdown-wrap.ai-msg-rtl .ai-markdown :deep(td:last-child) {
+  border-left: none;
+}
+
+.ai-markdown-wrap.ai-msg-rtl .ai-stream-caret {
+  margin-left: 0;
+  margin-right: 2px;
 }
 
 .ai-markdown :deep(p) {
@@ -1460,9 +2054,25 @@ function handleRowClick() {
   transform: scale(0.97);
 }
 
+@media (max-width: 600px) {
+  .ai-msg-row {
+    gap: 8px !important;
+  }
+
+  .ai-msg-avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .ai-msg-col--user {
+    max-width: 90%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ai-msg-card,
   .ai-msg-folded-bar,
+  .ai-tool-trace-panel,
   .ai-pressable,
   .ai-footer-btn,
   .ai-markdown :deep(tbody tr) {

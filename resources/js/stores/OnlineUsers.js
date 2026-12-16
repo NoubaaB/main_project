@@ -10,6 +10,8 @@ const MODULE_PRIVATE_CHANNELS = [
     { channel: 'productions', permission: 'production.view' },
     { channel: 'shippings', permission: 'shippings.view' },
     { channel: 'warehouses', permission: 'warehouses.view' },
+    { channel: 'spare-parts', permission: 'spare_parts.view' },
+    { channel: 'workforce', permission: 'workforce.view' },
 ];
 
 const WS_DEDUP_TTL_MS = 10000;
@@ -176,10 +178,15 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     console.error('[WebSocket] Presence channel error:', error);
                 });
 
-            this._modelChannel = window.Echo.channel('model-changes')
+            this._modelChannel = window.Echo.private('model-changes')
                 .listen('.model.changed', (data) => {
                     this.handleModelChange(data);
                 });
+            if (typeof this._modelChannel?.error === 'function') {
+                this._modelChannel.error((err) => {
+                    console.warn('[WebSocket] Private channel "model-changes" error:', err);
+                });
+            }
 
             this._subscribeAuthorizedChannels();
             this._connected = true;
@@ -206,6 +213,9 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             }
             if (isChefAccountingUser(auth) || auth.hasPermission?.('client_invoices.view') || auth.hasPermission?.('client_invoices.settlement')) {
                 targets.push('client-invoices');
+            }
+            if (auth.hasPermission?.('quality_control.view') || auth.hasPermission?.('production.view')) {
+                targets.push('quality-control');
             }
 
             for (const channelName of targets) {

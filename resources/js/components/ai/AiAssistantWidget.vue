@@ -418,6 +418,35 @@
           </span>
         </div>
 
+        <!-- Offline Unsloth Studio Banner -->
+        <v-alert
+          v-if="!store.lmOnline"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          rounded="0"
+          icon="mdi-lan-disconnect"
+          class="ai-offline-banner border-b text-caption flex-shrink-0"
+          style="flex: 0 0 auto !important;"
+        >
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+            <span class="font-weight-medium">{{ $t('ai_engine_offline_banner') }}</span>
+            <v-btn
+              type="button"
+              size="x-small"
+              variant="tonal"
+              color="warning"
+              rounded="pill"
+              class="text-none font-weight-bold flex-shrink-0"
+              :loading="store.loadingModels"
+              prepend-icon="mdi-refresh"
+              @click.stop="store.fetchModels(true)"
+            >
+              {{ $t('ai_retry_connection') }}
+            </v-btn>
+          </div>
+        </v-alert>
+
         <!-- Model Load / Engine Error Banner -->
         <v-alert
           v-if="store.modelFeedback.show && store.modelFeedback.color === 'error'"
@@ -436,11 +465,11 @@
         <!-- Incognito Warning Banner -->
         <div
           v-if="store.incognito && store.activeTab === 'chat'"
-          class="px-4 py-2 d-flex align-center justify-space-between ga-2 border-b flex-shrink-0"
+          class="px-4 py-2 d-flex align-center justify-space-between flex-wrap ga-2 border-b flex-shrink-0"
           style="background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35) !important; flex: 0 0 auto;"
         >
-          <div class="d-flex align-center ga-2 text-caption font-weight-bold">
-            <v-icon size="17" color="amber-darken-3">mdi-incognito</v-icon>
+          <div class="d-flex align-center ga-2 text-caption font-weight-bold min-w-0">
+            <v-icon size="17" color="amber-darken-3" class="flex-shrink-0">mdi-incognito</v-icon>
             <span>{{ $t('ai_temporary_chat_banner') }}</span>
           </div>
           <v-btn
@@ -448,6 +477,7 @@
             variant="tonal"
             color="amber-darken-3"
             rounded
+            class="flex-shrink-0"
             @click="store.toggleIncognito()"
           >
             {{ $t('ai_exit_temporary_chat') }}
@@ -456,6 +486,12 @@
 
         <!-- ── MAIN BODY SHELL ───────────────────────────────────── -->
         <div class="ai-shell-body d-flex flex-grow-1 min-h-0 overflow-hidden position-relative">
+          <!-- Narrow/Mobile Sidebar Scrim -->
+          <div
+            v-if="store.sidebarOpen && isNarrowShell && store.activeTab === 'chat' && !store.incognito"
+            class="ai-sidebar-scrim"
+            @click="store.sidebarOpen = false"
+          />
           <!-- Collapsible Previous Conversations Sidebar -->
           <transition name="ai-sidebar-slide">
             <aside
@@ -584,7 +620,7 @@
             <!-- Excel Dropzone Overlay -->
             <div v-if="isDragOverFile" class="ai-dropzone-overlay d-flex flex-column align-center justify-center">
               <v-icon size="46" color="#42A5F5" class="mb-2">mdi-file-excel-outline</v-icon>
-              <div class="text-subtitle-1 font-weight-bold" style="color: #1565C0;">
+              <div class="text-subtitle-1 font-weight-bold text-center px-3" style="color: #42A5F5;">
                 {{ $t('excel_drop_hint') }}
               </div>
               <div class="text-caption text-medium-emphasis">.xlsx, .xls, .csv, .ods</div>
@@ -683,17 +719,17 @@
                     sm="6"
                   >
                     <v-card
-                      class="ai-quick-prompt-card rounded-xl border pa-4 text-left cursor-pointer h-100"
+                      class="ai-quick-prompt-card rounded-xl border pa-4 text-start cursor-pointer h-100"
                       elevation="0"
                       @click="sendQuickPrompt(qp.prompt)"
                     >
-                      <div class="d-flex align-center ga-3 mb-2">
-                        <v-avatar size="28" rounded="lg" color="#42A5F5" variant="tonal">
+                      <div class="d-flex align-center ga-3 mb-2 min-w-0">
+                        <v-avatar size="28" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
                           <v-icon size="16" color="#42A5F5">{{ qp.icon }}</v-icon>
                         </v-avatar>
-                        <span class="text-caption font-weight-bold">{{ qp.title }}</span>
+                        <span class="text-caption font-weight-bold ai-quick-prompt-title">{{ qp.title }}</span>
                       </div>
-                      <div class="text-caption text-medium-emphasis">{{ qp.desc }}</div>
+                      <div class="text-caption text-medium-emphasis ai-quick-prompt-desc">{{ qp.desc }}</div>
                     </v-card>
                   </v-col>
                 </v-row>
@@ -848,17 +884,19 @@
               />
 
               <!-- Input Row (AddCharge outlined/compact/rounded style) -->
-              <div class="d-flex align-end ga-3">
+              <div class="d-flex align-end ga-2 ga-sm-3">
                 <v-tooltip location="top">
                   <template #activator="{ props: clipTip }">
                     <v-btn
                       v-bind="clipTip"
+                      type="button"
                       icon
                       size="42"
                       variant="tonal"
                       color="#42A5F5"
                       rounded="lg"
                       class="ai-composer-btn flex-shrink-0"
+                      :aria-label="$t('ai_attach_excel')"
                       :loading="excelImporter.parsing.value"
                       @click="triggerFilePicker"
                     >
@@ -871,6 +909,7 @@
                 <v-textarea
                   ref="composerInputRef"
                   v-model="draftInput"
+                  dir="auto"
                   :placeholder="$t('ai_input_placeholder')"
                   variant="outlined"
                   rounded
@@ -888,12 +927,15 @@
                   <template #activator="{ props: autoTip }">
                     <v-btn
                       v-bind="autoTip"
+                      type="button"
                       icon
                       size="42"
                       :variant="store.autoExecuteCrud ? 'flat' : 'tonal'"
                       :color="store.autoExecuteCrud ? 'warning' : 'grey'"
                       rounded="lg"
                       class="ai-composer-btn flex-shrink-0"
+                      :aria-label="$t('ai_auto_apply_toggle')"
+                      :aria-pressed="String(store.autoExecuteCrud)"
                       @click="store.autoExecuteCrud = !store.autoExecuteCrud"
                     >
                       <v-icon size="20" :color="store.autoExecuteCrud ? 'white' : undefined">
@@ -906,6 +948,7 @@
 
                 <v-btn
                   v-if="store.streaming"
+                  type="button"
                   icon
                   size="42"
                   variant="flat"
@@ -913,6 +956,7 @@
                   rounded="lg"
                   class="ai-composer-btn flex-shrink-0"
                   :title="$t('stop_generation')"
+                  :aria-label="$t('stop_generation')"
                   @click="store.stopStreaming()"
                 >
                   <v-icon size="20" color="white">mdi-stop</v-icon>
@@ -920,6 +964,7 @@
 
                 <v-btn
                   v-else
+                  type="button"
                   icon
                   size="42"
                   variant="flat"
@@ -928,6 +973,7 @@
                   class="ai-composer-btn flex-shrink-0"
                   :disabled="!canSend"
                   :title="$t('send')"
+                  :aria-label="$t('send')"
                   @click="handleSend()"
                 >
                   <v-icon size="20" color="white">mdi-send</v-icon>
@@ -996,8 +1042,8 @@
       color="surface"
       rounded="lg"
       elevation="12"
-      min-width="360"
-      max-width="420"
+      :min-width="isMobile ? 280 : 360"
+      max-width="min(420px, calc(100vw - 24px))"
       :z-index="2700"
       @update:model-value="val => { if (!val) store.closeSummarySnackbar(); }"
     >
@@ -1122,8 +1168,13 @@ function clampRect(rect) {
 }
 
 const currentRect = computed(() => clampRect(store.windowRect));
-const isNarrowShell = computed(() => !store.isExpanded && currentRect.value.width < 760);
-const isCompactShell = computed(() => !store.isExpanded && currentRect.value.width < 640);
+const effectiveShellWidth = computed(() => {
+  if (store.isExpanded) return Math.max(0, viewportWidth.value - drawerWidth.value);
+  if (isMobile.value) return Math.max(0, viewportWidth.value - 16);
+  return currentRect.value.width;
+});
+const isNarrowShell = computed(() => effectiveShellWidth.value < 760);
+const isCompactShell = computed(() => effectiveShellWidth.value < 640);
 
 /* ── Draggable Positioning & 8-Direction Resizing ──────── */
 const isDragging = ref(false);
@@ -1820,9 +1871,29 @@ onBeforeUnmount(() => {
   left: 0;
   top: 0;
   bottom: 0;
+  width: min(264px, 85vw);
+  max-width: min(264px, 85vw);
   z-index: 30;
   box-shadow: 8px 0 28px rgba(15, 23, 42, 0.18);
   background: rgb(var(--v-theme-surface));
+}
+
+.ai-sidebar-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+}
+
+.ai-offline-banner {
+  border-color: rgba(245, 158, 11, 0.32) !important;
+}
+
+.ai-quick-prompt-title,
+.ai-quick-prompt-desc {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ai-conv-item {

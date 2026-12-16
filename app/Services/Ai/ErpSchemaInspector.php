@@ -31,16 +31,20 @@ class ErpSchemaInspector
         'sessions',
         'password_reset_tokens',
         'password_resets',
+        'password_reset_logs',
         'personal_access_tokens',
         'push_subscriptions',
         'notifications',
+        'mail_settings',
         'ai_conversations',
         'ai_messages',
         'ai_triggers',
         'ai_trigger_logs',
         'ai_query_messages',
+        'ai_tool_calls',
         'chat_messages',
         'chat_conversations',
+        'websockets_statistics_entries',
     ];
 
     /**
@@ -56,6 +60,7 @@ class ErpSchemaInspector
         'productions' => ['production.view'],
         'detail_productions' => ['production.view'],
         'quality_controls' => ['quality_control.view'],
+        'quality_control_items' => ['quality_control.view'],
         'shippings' => ['shippings.view'],
         'detail_shippings' => ['shippings.view'],
         'shipping_truck' => ['shippings.view'],
@@ -78,6 +83,7 @@ class ErpSchemaInspector
         'spare_parts' => ['spare_parts.view'],
         'spare_part_categories' => ['spare_parts.view'],
         'spare_part_movements' => ['spare_parts.view'],
+        'spare_part_invoice_items' => ['spare_parts.view', 'supplier_invoices.view', 'client_invoices.view'],
 
         // Workforce & Fortnight
         'workforces' => ['workforce.view'],
@@ -91,25 +97,25 @@ class ErpSchemaInspector
         'fortnight_activities' => ['workforce.view', 'workforce.fortnight'],
 
         // Invoices, Payments & Accounting
-        'supplier_invoices' => ['supplier_invoices.view', 'supplier_invoices.settlement'],
-        'supplier_payments' => ['supplier_invoices.view', 'supplier_invoices.settlement'],
-        'supplier_payment_orders' => ['supplier_invoices.view', 'supplier_invoices.settlement'],
-        'supplier_payment_order_invoices' => ['supplier_invoices.view', 'supplier_invoices.settlement'],
-        'fiscal_year_closings' => ['supplier_invoices.view', 'supplier_invoices.settlement'],
-        'fiscal_year_closing_lines' => ['supplier_invoices.view', 'supplier_invoices.settlement'],
-        'client_invoices' => ['client_invoices.view', 'client_invoices.settlement'],
-        'client_payments' => ['client_invoices.view', 'client_invoices.settlement'],
-        'client_fiscal_year_closings' => ['client_invoices.view', 'client_invoices.settlement'],
-        'client_fiscal_year_closing_lines' => ['client_invoices.view', 'client_invoices.settlement'],
-        'rapport_a_nouveaus' => ['accounting.chef', 'supplier_invoices.view', 'client_invoices.view'],
-        'profit_and_loss_accounts' => ['accounting.chef', 'supplier_invoices.view', 'client_invoices.view'],
+        'supplier_invoices' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+        'supplier_payments' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+        'supplier_payment_orders' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+        'supplier_payment_order_invoices' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+        'fiscal_year_closings' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+        'fiscal_year_closing_lines' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+        'client_invoices' => ['client_invoices.view', 'client_invoices.settlement', 'accounting.chef'],
+        'client_payments' => ['client_invoices.view', 'client_invoices.settlement', 'accounting.chef'],
+        'client_fiscal_year_closings' => ['client_invoices.view', 'client_invoices.settlement', 'accounting.chef'],
+        'client_fiscal_year_closing_lines' => ['client_invoices.view', 'client_invoices.settlement', 'accounting.chef'],
+        'rapport_a_nouveaus' => ['accounting.chef', 'supplier_invoices.view', 'supplier_invoices.settlement', 'client_invoices.view', 'client_invoices.settlement'],
+        'profit_and_loss_accounts' => ['accounting.chef', 'supplier_invoices.view', 'supplier_invoices.settlement', 'client_invoices.view', 'client_invoices.settlement'],
         'order_transfers' => ['order_transfers.view'],
         'order_transfer_beneficiaries' => ['order_transfers.view'],
 
         // Partners & Reference Data
-        'suppliers' => ['charges.view', 'production.view', 'warehouses.view', 'supplier_invoices.view', 'settings.manage'],
-        'merged_providers' => ['charges.view', 'supplier_invoices.view', 'settings.manage'],
-        'clients' => ['shippings.view', 'production.view', 'warehouses.view', 'client_invoices.view', 'settings.manage'],
+        'suppliers' => ['charges.view', 'production.view', 'warehouses.view', 'supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef', 'settings.manage'],
+        'merged_providers' => ['charges.view', 'supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef', 'settings.manage'],
+        'clients' => ['shippings.view', 'production.view', 'warehouses.view', 'client_invoices.view', 'client_invoices.settlement', 'accounting.chef', 'settings.manage'],
         'charge_categories' => ['charges.view', 'settings.charges', 'settings.manage'],
         'detail_charge_categories' => ['charges.view', 'settings.charges', 'settings.manage'],
         'production_categories' => ['production.view', 'settings.production', 'settings.manage'],
@@ -137,6 +143,7 @@ class ErpSchemaInspector
         'cost_configurations' => ['charges.view', 'production.view', 'dashboard.view', 'settings.cost_configuration', 'settings.manage'],
         'bank_names' => ['supplier_invoices.view', 'client_invoices.view', 'order_transfers.view', 'settings.banks', 'settings.manage'],
         'company_settings' => ['ai_prompt.view', 'dashboard.view', 'settings.company', 'settings.manage'],
+        'invoice_layout_settings' => ['settings.company', 'settings.manage', 'supplier_invoices.view', 'client_invoices.view'],
         'fortnight_settings' => ['workforce.view', 'workforce.fortnight', 'settings.fortnight', 'settings.manage'],
         'custom_charts' => ['dashboard.view', 'settings.charts', 'settings.manage'],
         'custom_chart_series' => ['dashboard.view', 'settings.charts', 'settings.manage'],
@@ -153,11 +160,23 @@ class ErpSchemaInspector
      *
      * @var array<int, string>
      */
-    private const REDACTED_COLUMNS = [
+    public const REDACTED_COLUMNS = [
         'password',
+        'password_hash',
         'remember_token',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'token',
+        'secret',
+        'api_token',
+        'smtp_password',
+        'mail_password',
+        'app_secret',
+        'access_token',
+        'refresh_token',
+        'private_key',
+        'encryption_key',
+        'session_id',
     ];
 
     /**
@@ -251,11 +270,22 @@ class ErpSchemaInspector
         foreach ($rawTables as $rawTable) {
             $tableArr = is_array($rawTable) ? $rawTable : (array) $rawTable;
             $tableName = (string) ($tableArr['name'] ?? '');
-            if ($tableName === '' || str_starts_with($tableName, 'sqlite_')) {
+            $tableSchema = isset($tableArr['schema']) ? (string) $tableArr['schema'] : null;
+
+            if ($tableName === '' || str_starts_with($tableName, 'sqlite_') || str_starts_with($tableName, 'pma__')) {
                 continue;
             }
 
-            $isBlocked = in_array($tableName, self::SYSTEM_BLOCKED_TABLES, true);
+            if (in_array($driver, ['mysql', 'mariadb'], true) && $dbName !== '' && $tableSchema !== null && $tableSchema !== '' && strcasecmp($tableSchema, $dbName) !== 0) {
+                continue;
+            }
+
+            if ($hasBulkSchema && $driver !== 'sqlite' && !isset($bulkColumnsByTable[$tableName])) {
+                continue;
+            }
+
+            $isBlocked = $this->isBlockedTable($tableName);
+            $isMapped = isset(self::TABLE_PERMISSION_MAP[$tableName]);
             $columns = [];
             $columnNames = [];
 
@@ -319,6 +349,7 @@ class ErpSchemaInspector
                 'relationships' => $modelInfo['relationships'] ?? [],
                 'scopes' => $modelInfo['scopes'] ?? [],
                 'is_blocked' => $isBlocked,
+                'is_mapped' => $isMapped,
                 'required_permissions' => $this->getRequiredPermissionsForTable($tableName),
             ];
         }
@@ -419,25 +450,94 @@ class ErpSchemaInspector
     }
 
     /**
+     * Determine whether a table name is system-blocked, internal SQLite/phpMyAdmin, or metadata schema.
+     */
+    public function isBlockedTable(string $table): bool
+    {
+        $clean = strtolower(trim($table, " \t\n\r\0\x0B`\"[]"));
+        if ($clean === '') {
+            return true;
+        }
+
+        $base = $clean;
+        $schemaPrefix = '';
+        if (str_contains($clean, '.')) {
+            $parts = explode('.', $clean, 2);
+            $schemaPrefix = trim($parts[0], " \t\n\r\0\x0B`\"[]");
+            $base = trim($parts[1] ?? '', " \t\n\r\0\x0B`\"[]");
+        }
+
+        $metadataSchemas = [
+            'information_schema',
+            'mysql',
+            'performance_schema',
+            'sys',
+            'sqlite_master',
+            'sqlite_schema',
+        ];
+
+        if (
+            in_array($clean, $metadataSchemas, true)
+            || in_array($base, $metadataSchemas, true)
+            || ($schemaPrefix !== '' && in_array($schemaPrefix, $metadataSchemas, true))
+        ) {
+            return true;
+        }
+
+        if (
+            str_starts_with($clean, 'sqlite_')
+            || str_starts_with($base, 'sqlite_')
+            || str_starts_with($clean, 'pma__')
+            || str_starts_with($base, 'pma__')
+        ) {
+            return true;
+        }
+
+        return in_array($clean, self::SYSTEM_BLOCKED_TABLES, true)
+            || in_array($base, self::SYSTEM_BLOCKED_TABLES, true);
+    }
+
+    /**
+     * Determine whether a table is explicitly mapped in TABLE_PERMISSION_MAP.
+     */
+    public function isMappedTable(string $table): bool
+    {
+        $clean = strtolower(trim($table));
+
+        return $clean !== '' && isset(self::TABLE_PERMISSION_MAP[$clean]);
+    }
+
+    /**
+     * Return the full table -> permission map.
+     *
+     * @return array<string, array<int, string>>
+     */
+    public function getTablePermissionMap(): array
+    {
+        return self::TABLE_PERMISSION_MAP;
+    }
+
+    /**
      * Determine whether the user has RBAC permission to query/view a given table.
      */
     public function canUserViewTable(User $user, string $table): bool
     {
+        $user->loadMissing('role');
+
         $cleanTable = strtolower(trim($table));
-        if ($cleanTable === '' || in_array($cleanTable, self::SYSTEM_BLOCKED_TABLES, true)) {
+        if ($cleanTable === '' || $this->isBlockedTable($cleanTable)) {
             return false;
         }
 
-        if ($user->isSuperAdmin() || $user->hasPermission('users.manage')) {
+        if (!isset(self::TABLE_PERMISSION_MAP[$cleanTable])) {
+            return false;
+        }
+
+        if ($user->isSuperAdmin()) {
             return true;
         }
 
-        $required = $this->getRequiredPermissionsForTable($cleanTable);
-        if (empty($required)) {
-            return false;
-        }
-
-        foreach ($required as $perm) {
+        foreach (self::TABLE_PERMISSION_MAP[$cleanTable] as $perm) {
             if ($user->hasPermission($perm)) {
                 return true;
             }
@@ -447,18 +547,18 @@ class ErpSchemaInspector
     }
 
     /**
-     * Return the list of OR-permissions required to view a table.
+     * Return the list of OR-permissions required to view a table (strict default-deny: empty if blocked or unmapped).
      *
      * @return array<int, string>
      */
     public function getRequiredPermissionsForTable(string $table): array
     {
         $clean = strtolower(trim($table));
-        if (isset(self::TABLE_PERMISSION_MAP[$clean])) {
-            return self::TABLE_PERMISSION_MAP[$clean];
+        if ($clean === '' || $this->isBlockedTable($clean)) {
+            return [];
         }
 
-        return ['users.manage'];
+        return self::TABLE_PERMISSION_MAP[$clean] ?? [];
     }
 
     /**
@@ -489,7 +589,7 @@ class ErpSchemaInspector
             '- Dakhla / Southern Provinces & Free Zones (ZAI): 0% TVA / Hors Champ (tva_rate = 0, tva_amount = 0, total_ttc = total_price / HT = Net).',
             '- Standard Moroccan cities (Casablanca, Agadir, Tanger, etc.): 20% normal TVA (Art. 99-A CGI) or 10% reduced, and 0% TVA on Export (Art. 92-I-1° CGI, shippings.direction = "export" or client_invoices.type_invoice = "export").',
             '- Soft deletes: ALWAYS include `deleted_at IS NULL` on tables that have a `deleted_at` column.',
-            '- `charges` holds header totals (`total_price`, `total_weight`, `total_weight_invoice`, `tva_rate`, `tva_amount`, `total_ttc`, `supplier_id`, `charge_category_id`, `date`, `invoice_id`). Line items with `weight`, `unit_price`, `total_price`, `stockable_type`, `stockable_id`, `warehouse_id` live in `detail_charges` (`charge_id`).',
+            '- `charges` holds header totals (`total_price`, `total_weight` which equals `SUM(COALESCE(detail_charges.weight_invoice, detail_charges.weight))`, `tva_rate`, `tva_amount`, `total_ttc`, `supplier_id`, `charge_category_id`, `date`, `invoice_id`). Line items with `weight`, `weight_invoice`, `unit_price`, `total_price`, `stockable_type`, `stockable_id`, `warehouse_id` live in `detail_charges` (`charge_id`).',
             '- Same parent/detail split applies to `productions`->`detail_productions`, `shippings`->`detail_shippings`, `inventories`->`detail_inventories`, `warehouse_transfers`->`detail_warehouse_transfers`.',
             '- FIFO stock lives in `warehouse_balances` (`remaining_weight`, `is_finished`, `unit_price`, `stockable_type`, `stockable_id`, `warehouse_id`) and consumptions in `warehouse_balance_operations`.',
         ];
@@ -658,7 +758,7 @@ class ErpSchemaInspector
         $colParts = [];
         foreach ($meta['columns'] as $col) {
             $colName = $col['name'];
-            if (in_array($colName, self::REDACTED_COLUMNS, true)) {
+            if (in_array(strtolower((string) $colName), self::REDACTED_COLUMNS, true)) {
                 continue;
             }
             $colParts[] = "{$colName}:{$col['type']}";
@@ -712,7 +812,7 @@ class ErpSchemaInspector
     {
         $cols = [];
         foreach ($meta['column_names'] ?? [] as $colName) {
-            if (in_array($colName, self::REDACTED_COLUMNS, true) || in_array($colName, ['created_at', 'updated_at'], true)) {
+            if (in_array(strtolower((string) $colName), self::REDACTED_COLUMNS, true) || in_array($colName, ['created_at', 'updated_at'], true)) {
                 continue;
             }
             $cols[] = $colName;
@@ -806,6 +906,10 @@ class ErpSchemaInspector
         }
 
         $tables = $this->extractReferencedTables($noTrailingSemi);
+        if (preg_match('/\b(?:information_schema|performance_schema|mysql|sys)\s*\.\s*[a-zA-Z0-9_`"\[\]]+|\b(?:sqlite_master|sqlite_schema)\b/i', $strippedForChecks)) {
+            return $this->validationFailure($noTrailingSemi, $tables, true, ['system_catalog'], 'Access to internal metadata schemas is blocked.');
+        }
+
         if (empty($tables)) {
             // Allow scalar expressions like SELECT 1+1 or CURRENT_DATE if no table referenced,
             // UNLESS it looks like an obfuscated access attempt
@@ -819,7 +923,7 @@ class ErpSchemaInspector
         $unknownTables = [];
 
         foreach ($tables as $tbl) {
-            if (in_array($tbl, self::SYSTEM_BLOCKED_TABLES, true) || preg_match('/^(?:information_schema|sqlite_master|sqlite_schema|performance_schema|mysql|sys)\b/i', $tbl)) {
+            if ($this->isBlockedTable($tbl)) {
                 $deniedTables[] = $tbl;
                 continue;
             }
@@ -904,9 +1008,9 @@ class ErpSchemaInspector
             $rows = [];
             foreach ($rawRows as $row) {
                 $assoc = is_array($row) ? $row : (array) $row;
-                foreach (self::REDACTED_COLUMNS as $secretCol) {
-                    if (array_key_exists($secretCol, $assoc)) {
-                        unset($assoc[$secretCol]);
+                foreach (array_keys($assoc) as $colKey) {
+                    if (in_array(strtolower((string) $colKey), self::REDACTED_COLUMNS, true)) {
+                        unset($assoc[$colKey]);
                     }
                 }
                 $rows[] = $assoc;
@@ -997,7 +1101,11 @@ class ErpSchemaInspector
                 $softDeletes = in_array(SoftDeletes::class, class_uses_recursive($className), true);
 
                 foreach ($ref->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
-                    if ($method->class !== $className || $method->isStatic()) {
+                    if (
+                        $method->class !== $className
+                        || $method->isStatic()
+                        || $method->getFileName() !== $ref->getFileName()
+                    ) {
                         continue;
                     }
                     $mName = $method->getName();
@@ -1053,7 +1161,7 @@ class ErpSchemaInspector
         if (str_starts_with($name, '__')) {
             return true;
         }
-        if (preg_match('/^(?:get|set|is|can|has|recalculate|compute|mark|sync|boot|normalize|resolve|check|all|permission|route)/', $name)) {
+        if (preg_match('/^(?:get|set|is|can|has|recalculate|compute|mark|sync|boot|normalize|resolve|check|all|permission|route|restore|delete|forceDelete|save|update|create|insert|upsert|touch|push|increment|decrement|fill|forceFill|prune|toArray|toJson|jsonSerialize|casts|newFactory|initialize)/', $name)) {
             return true;
         }
 

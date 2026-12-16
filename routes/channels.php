@@ -10,6 +10,8 @@ Broadcast::channel('online-users', function ($user) {
     return ['id' => $user->id, 'name' => $user->name];
 });
 
+Broadcast::channel('model-changes', fn ($user) => (bool) ($user->is_active ?? true));
+
 Broadcast::channel('charges', function ($user) {
     return (bool) ($user->is_active ?? true) && $user->hasPermission('charges.view');
 });
@@ -18,6 +20,8 @@ Broadcast::channel('productions', function ($user) {
     return (bool) ($user->is_active ?? true) && $user->hasPermission('production.view');
 });
 
+Broadcast::channel('quality-control', fn ($user) => (bool) ($user->is_active ?? true) && ($user->hasPermission('quality_control.view') || $user->hasPermission('production.view')));
+
 Broadcast::channel('shippings', function ($user) {
     return (bool) ($user->is_active ?? true) && $user->hasPermission('shippings.view');
 });
@@ -25,6 +29,10 @@ Broadcast::channel('shippings', function ($user) {
 Broadcast::channel('warehouses', function ($user) {
     return (bool) ($user->is_active ?? true) && $user->hasPermission('warehouses.view');
 });
+
+Broadcast::channel('spare-parts', fn ($user) => (bool) ($user->is_active ?? true) && $user->hasPermission('spare_parts.view'));
+
+Broadcast::channel('workforce', fn ($user) => (bool) ($user->is_active ?? true) && $user->hasPermission('workforce.view'));
 
 Broadcast::channel('accounting', function ($user) {
     if (!($user->is_active ?? true)) {

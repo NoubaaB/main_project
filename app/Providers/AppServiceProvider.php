@@ -13,7 +13,33 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(\App\Services\Ai\Agent\AiPermissionGuard::class);
+        $this->app->singleton(\App\Services\Ai\Agent\AiToolExecutionLogger::class);
+        $this->app->singleton(\App\Services\Ai\Agent\AiToolRegistry::class, function ($app) {
+            $registry = new \App\Services\Ai\Agent\AiToolRegistry(
+                $app->make(\App\Services\Ai\Agent\AiPermissionGuard::class)
+            );
+
+            $readOnlyToolClasses = [
+                \App\Services\Ai\Tools\QueryErpDatabaseTool::class,
+                \App\Services\Ai\Tools\WarehouseStockOverviewTool::class,
+                \App\Services\Ai\Tools\ArticleWapHistoryTool::class,
+                \App\Services\Ai\Tools\ClientWapAnalyticsTool::class,
+                \App\Services\Ai\Tools\InvoiceSettlementSummaryTool::class,
+                \App\Services\Ai\Tools\SparePartsInventoryTool::class,
+                \App\Services\Ai\Tools\AppNavigationTool::class,
+                \App\Services\Ai\Tools\RenderUiBlueprintTool::class,
+            ];
+
+            foreach ($readOnlyToolClasses as $toolClass) {
+                if (class_exists($toolClass)) {
+                    $registry->register($app->make($toolClass));
+                }
+            }
+
+            return $registry;
+        });
+        $this->app->singleton(\App\Services\Ai\Agent\AiAgentOrchestrator::class);
     }
 
     /**

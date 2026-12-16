@@ -880,6 +880,39 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
         ],
     ];
 
+    // 3. AI CRUD enforces merchandise scope on non-transactional sejour_rates (insert & update)
+    // while strictly blocking transactional detail_* tables with 403 domain_service_required
+    $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'insert',
+        'table' => 'sejour_rates',
+        'data' => [
+            'warehouse_id' => $this->spareWh->id,
+            'start_date' => now()->format('Y-m-d'),
+            'daily_rate_per_kg' => 0.15,
+            'weight_unit' => 1000,
+        ],
+    ])->assertStatus(422)->assertJsonPath('ok', false);
+
+    $sejourInsert = $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'insert',
+        'table' => 'sejour_rates',
+        'data' => [
+            'warehouse_id' => $this->companyWh->id,
+            'start_date' => now()->format('Y-m-d'),
+            'daily_rate_per_kg' => 0.15,
+            'weight_unit' => 1000,
+        ],
+    ])->assertOk();
+
+    $sejourId = $sejourInsert->json('affected_ids.0');
+
+    $this->postJson('/api/ai/actions/execute', [
+        'operation' => 'update',
+        'table' => 'sejour_rates',
+        'where' => ['id' => $sejourId],
+        'set' => ['warehouse_id' => $this->spareWh->id],
+    ])->assertStatus(422)->assertJsonPath('ok', false);
+
     foreach ($detailCases as $tbl => $cfg) {
         $this->postJson('/api/ai/actions/execute', [
             'operation' => 'insert',
@@ -889,52 +922,12 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
                 $cfg['cat_fk'] => $cfg['cat_id'],
                 $cfg['col'] => $this->spareWh->id,
             ],
-        ])->assertStatus(422)->assertJsonPath('ok', false);
-
-        $okInsert = $this->postJson('/api/ai/actions/execute', [
-            'operation' => 'insert',
-            'table' => $tbl,
-            'data' => [
-                $cfg['fk'] => $cfg['parent_id'],
-                $cfg['cat_fk'] => $cfg['cat_id'],
-                $cfg['col'] => $this->companyWh->id,
-            ],
-        ])->assertOk();
-
-        $rowId = $okInsert->json('affected_ids.0');
-
-        $this->postJson('/api/ai/actions/execute', [
-            'operation' => 'update',
-            'table' => $tbl,
-            'where' => ['id' => $rowId],
-            'set' => [$cfg['col'] => $this->spareWh->id],
-        ])->assertStatus(422)->assertJsonPath('ok', false);
+        ])->assertStatus(403)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('domain_service_required', true);
     }
 
-    // detail_warehouse_transfers: both source_warehouse_id and destination_warehouse_id guarded on insert & update
     $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'detail_warehouse_transfers',
-        'data' => [
-            'warehouse_transfer_id' => $tr->id,
-            'warehouse_transfer_category_id' => $this->transferCat->id,
-            'source_warehouse_id' => $this->spareWh->id,
-            'destination_warehouse_id' => $this->thirdPartyWh->id,
-        ],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
-
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'detail_warehouse_transfers',
-        'data' => [
-            'warehouse_transfer_id' => $tr->id,
-            'warehouse_transfer_category_id' => $this->transferCat->id,
-            'source_warehouse_id' => $this->companyWh->id,
-            'destination_warehouse_id' => $this->spareWh->id,
-        ],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
-
-    $okTrRes = $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'detail_warehouse_transfers',
         'data' => [
@@ -943,16 +936,18 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
             'source_warehouse_id' => $this->companyWh->id,
             'destination_warehouse_id' => $this->thirdPartyWh->id,
         ],
-    ])->assertOk();
+    ])->assertStatus(403)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('domain_service_required', true);
 
-    $dwtId = $okTrRes->json('affected_ids.0');
-
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'update',
-        'table' => 'detail_warehouse_transfers',
-        'where' => ['id' => $dwtId],
-        'set' => ['destination_warehouse_id' => $this->spareWh->id],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
+    DetailCharge::create([
+        'charge_id' => $charge->id,
+        'detail_charge_category_id' => $this->detailChargeCat->id,
+        'warehouse_id' => $this->companyWh->id,
+        'weight' => 100,
+        'unit_price' => 10,
+        'total_price' => 1000,
+    ]);
 
     // Converting companyWh (which now has operational details) to spare_parts via AI CRUD update is blocked with 422
     $this->postJson('/api/ai/actions/execute', [

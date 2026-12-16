@@ -17,30 +17,14 @@ class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
-    public const DEFAULT_AI_MODEL = 'lmstudio-community/Qwen4-35B-A3B-GGUF';
+    public const DEFAULT_AI_MODEL = 'lmstudio-community/Qwen3.8-27B-GGUF';
 
     public const ALL_AI_MODELS = [
-        'lmstudio-community/Qwen4-35B-A3B-GGUF',
         'lmstudio-community/Qwen3.8-27B-GGUF',
+        'lmstudio-community/Qwen4-35B-A3B-GGUF',
     ];
 
     public const ALL_AI_MODELS_DETAILS = [
-        [
-            'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
-            'key' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
-            'slug' => 'Qwen4-35B-A3B-GGUF',
-            'name' => 'Qwen4 35B A3B',
-            'display_name' => 'Qwen4 35B A3B',
-            'quantization' => 'Q4_K_M',
-            'max_context_length' => 1048576,
-            'tag' => 'Unsloth Studio • Default',
-            'type' => 'llm',
-            'is_embedding' => false,
-            'supports_reasoning' => true,
-            'thinking_modes' => ['off', 'low', 'medium', 'high'],
-            'supports_vision' => true,
-            'supports_tools' => false,
-        ],
         [
             'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'key' => 'lmstudio-community/Qwen3.8-27B-GGUF',
@@ -49,13 +33,31 @@ class User extends Authenticatable
             'display_name' => 'Qwen3.8 27B',
             'quantization' => 'Q4_K_M',
             'max_context_length' => 262144,
+            'tag' => 'Unsloth Studio • Default',
+            'type' => 'llm',
+            'is_embedding' => false,
+            'capabilities_detected' => false,
+            'supports_reasoning' => null,
+            'thinking_modes' => ['off', 'low', 'medium', 'high'],
+            'supports_vision' => null,
+            'supports_tools' => null,
+        ],
+        [
+            'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'key' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'slug' => 'Qwen4-35B-A3B-GGUF',
+            'name' => 'Qwen4 35B A3B',
+            'display_name' => 'Qwen4 35B A3B',
+            'quantization' => 'Q4_K_M',
+            'max_context_length' => 1048576,
             'tag' => 'Unsloth Studio',
             'type' => 'llm',
             'is_embedding' => false,
-            'supports_reasoning' => true,
+            'capabilities_detected' => false,
+            'supports_reasoning' => null,
             'thinking_modes' => ['off', 'low', 'medium', 'high'],
-            'supports_vision' => true,
-            'supports_tools' => true,
+            'supports_vision' => null,
+            'supports_tools' => null,
         ],
     ];
 

@@ -449,6 +449,7 @@ test('POST /api/ai/chat/stream streams thinking_delta -> thinking_done -> answer
 
     $response = $this->post('/api/ai/chat/stream', [
         'message' => 'Hello Jupiter AI, give me an overview of Dakhla operations',
+        'model' => 'qwen/qwen4-35b-a3b',
         'thinking_mode' => 'high',
         'incognito' => false,
     ]);
@@ -489,9 +490,9 @@ test('POST /api/ai/chat/stream streams thinking_delta -> thinking_done -> answer
         ->and($doneFrame['data']['thinking_mode'])->toBe('high')
         ->and($doneFrame['data']['conversation_id'])->not->toBeNull();
 
-    // Outgoing LM Studio payload used reasoning_effort=high & instance alias qwen35b
+    // Outgoing LM Studio payload used reasoning_effort=xhigh & instance alias qwen35b
     $chatReqBody = json_decode((string) $history[1]['request']->getBody(), true);
-    expect($chatReqBody['reasoning_effort'])->toBe('high')
+    expect($chatReqBody['reasoning_effort'])->toBe('xhigh')
         ->and($chatReqBody['model'])->toBe('qwen35b');
 
     // DB persisted both user & assistant messages with reasoning
@@ -538,8 +539,12 @@ test('thinking_mode off/low/medium/high and reasoning_effort retry fallback with
 
     $firstPayload = json_decode((string) $history[0]['request']->getBody(), true);
     $retryPayload = json_decode((string) $history[1]['request']->getBody(), true);
-    expect($firstPayload['reasoning_effort'])->toBe('none')
+    expect(array_key_exists('reasoning_effort', $firstPayload))->toBeFalse()
+        ->and($firstPayload['enable_thinking'])->toBeFalse()
+        ->and($firstPayload['chat_template_kwargs'])->toBe(['enable_thinking' => false])
         ->and(array_key_exists('reasoning_effort', $retryPayload))->toBeFalse()
+        ->and(array_key_exists('enable_thinking', $retryPayload))->toBeFalse()
+        ->and(array_key_exists('chat_template_kwargs', $retryPayload))->toBeFalse()
         ->and($retryPayload['messages'][0]['content'])->toContain('/no_think');
 
     $resLow = $lm->chat([['role' => 'user', 'content' => 'Q']], null, ['thinking_mode' => 'low']);
@@ -553,7 +558,7 @@ test('thinking_mode off/low/medium/high and reasoning_effort retry fallback with
 
     $resHigh = $lm->chat([['role' => 'user', 'content' => 'Q']], null, ['thinking_mode' => 'high']);
     expect($resHigh['reasoning'])->toBe('Deep CoT');
-    expect(json_decode((string) $history[4]['request']->getBody(), true)['reasoning_effort'])->toBe('high');
+    expect(json_decode((string) $history[4]['request']->getBody(), true)['reasoning_effort'])->toBe('xhigh');
 });
 
 test('incognito mode persists zero DB rows while feedback, reply linking, single delete, and bulk delete work cleanly', function () {
@@ -712,7 +717,7 @@ test('role permission gating hides thinking & SQL from unauthorized roles and ex
     // Cannot select non-default model
     $this->postJson('/api/ai/chat', [
         'message' => 'Hi',
-        'model' => 'qwen/qwen3.8-27b',
+        'model' => 'qwen/qwen4-35b-a3b',
     ])->assertStatus(403)->assertJsonPath('required_permission', 'ai.select_model');
 
     // Stream hides thinking_delta & sql events
@@ -1851,5 +1856,304 @@ test('Unsloth Studio GET /api/ai/models deduplicates bare-slug loaded runtime al
     expect($qwen4)->not->toBeNull()
         ->and($qwen4['is_loaded'])->toBeFalse()
         ->and($qwen4['tag'])->toBe('Unsloth Studio');
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. PHASE 1 UPGRADES: QWEN3.8 DEFAULT, DYNAMIC CAPABILITIES, TOOL CALLING & MULTIMODAL
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('Default AI model is Qwen3.8-27B-GGUF and offline fallback reports capabilities_detected=false', function () {
+    expect(User::DEFAULT_AI_MODEL)->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(User::ALL_AI_MODELS[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(User::ALL_AI_MODELS[1])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['id'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['tag'])->toBe('Unsloth Studio • Default')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['capabilities_detected'])->toBeFalse()
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_tools'])->toBeNull()
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_vision'])->toBeNull()
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_reasoning'])->toBeNull()
+        ->and(User::ALL_AI_MODELS_DETAILS[1]['id'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(User::ALL_AI_MODELS_DETAILS[1]['tag'])->toBe('Unsloth Studio')
+        ->and(config('services.unsloth.known_models')[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(config('services.lmstudio.known_models')[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF');
+
+    // Offline /api/ai/models fallback sets capabilities_detected=false, supports_tools=false, supports_vision=false
+    $offlineLm = makeMockedLmClient([
+        new Response(503, [], 'Unavailable'),
+        new Response(503, [], 'Unavailable'),
+        new Response(503, [], 'Unavailable'),
+    ]);
+    $this->app->instance(LmStudioClient::class, $offlineLm);
+
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $res = $this->getJson('/api/ai/models?refresh=1')->assertOk();
+    expect($res->json('online'))->toBeFalse()
+        ->and($res->json('default_model'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($res->json('models.0.id'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($res->json('models.0.supports_tools'))->toBeFalse()
+        ->and($res->json('models.0.supports_vision'))->toBeFalse()
+        ->and($res->json('models.0.capabilities_detected'))->toBeFalse();
+});
+
+test('LmStudioClient detectModelCapabilities parses Unsloth status & Jinja chat_template dynamically without hardcoding', function () {
+    $history = [];
+    $jinjaTemplate = "{%- if reasoning_effort in ['low', 'medium', 'xhigh'] %}<think>{% endif %}";
+    $lm = makeMockedUnslothClient([
+        // 1. GET /v1/models (no hardcoded capabilities on either entry)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => true,
+                    'native_context_length' => 262144,
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'native_context_length' => 1048576,
+                ],
+            ],
+        ])),
+        // 2. GET /api/inference/status
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'model_identifier' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'serving' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'supports_tools' => true,
+            'is_vision' => true,
+            'supports_reasoning' => true,
+            'chat_template' => $jinjaTemplate,
+            'context_length' => 131072,
+            'max_context_length' => 262144,
+            'parallel_slots' => 2,
+        ])),
+    ], $history);
+
+    // listLlmModels(true) populates catalog AND caches lastUnslothStatus (2 HTTP calls total)
+    $models = $lm->listLlmModels(true);
+    expect($history)->toHaveCount(2);
+
+    $loadedEntry = collect($models)->firstWhere('id', 'lmstudio-community/Qwen3.8-27B-GGUF');
+    $unloadedEntry = collect($models)->firstWhere('id', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
+
+    expect($loadedEntry['capabilities_detected'])->toBeTrue()
+        ->and($loadedEntry['capabilities_source'])->toBe('unsloth_inference_status')
+        ->and($loadedEntry['parallel_slots'])->toBe(2)
+        ->and($loadedEntry['reasoning_effort_options'])->toBe(['low', 'medium', 'xhigh'])
+        ->and($loadedEntry['supports_tools'])->toBeTrue()
+        ->and($loadedEntry['supports_vision'])->toBeTrue()
+        ->and($loadedEntry['supports_reasoning'])->toBeTrue();
+
+    // Unloaded entry without payload capabilities must NOT default to true
+    expect($unloadedEntry['capabilities_detected'])->toBeFalse()
+        ->and($unloadedEntry['supports_tools'])->toBeFalse()
+        ->and($unloadedEntry['supports_vision'])->toBeFalse()
+        ->and($unloadedEntry['supports_reasoning'])->toBeFalse();
+
+    // detectModelCapabilities() reuses cached inMemoryModels + lastUnslothStatus with 0 extra HTTP round trips
+    $capsLoaded = $lm->detectModelCapabilities('lmstudio-community/Qwen3.8-27B-GGUF');
+    $capsUnloaded = $lm->detectModelCapabilities('lmstudio-community/Qwen4-35B-A3B-GGUF');
+    expect($history)->toHaveCount(2);
+
+    expect($capsLoaded)->toMatchArray([
+        'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+        'detected' => true,
+        'source' => 'unsloth_inference_status',
+        'is_loaded' => true,
+        'supports_tools' => true,
+        'supports_vision' => true,
+        'supports_reasoning' => true,
+        'reasoning_effort_options' => ['low', 'medium', 'xhigh'],
+        'context_length' => 131072,
+        'max_context_length' => 262144,
+        'parallel_slots' => 2,
+        'backend' => 'unsloth',
+    ]);
+
+    expect($capsUnloaded['detected'])->toBeFalse()
+        ->and($capsUnloaded['source'])->toBe('none')
+        ->and($capsUnloaded['is_loaded'])->toBeFalse()
+        ->and($capsUnloaded['supports_tools'])->toBeFalse()
+        ->and($capsUnloaded['supports_vision'])->toBeFalse()
+        ->and($capsUnloaded['supports_reasoning'])->toBeFalse();
+});
+
+test('LmStudioClient supports sync/stream tool_calls, cancellation, multimodal payloads, /no_think array fallback, and static helpers', function () {
+    $history = [];
+    $toolsDef = [[
+        'type' => 'function',
+        'function' => [
+            'name' => 'query_charges',
+            'description' => 'Query Dakhla charges',
+            'parameters' => [
+                'type' => 'object',
+                'properties' => ['limit' => ['type' => 'integer']],
+            ],
+        ],
+    ]];
+
+    $sseToolBody = implode('', [
+        buildSseChunkPayload(['content' => '<think>Need to check charges']),
+        buildSseChunkPayload(['content' => '</think>']),
+        buildSseChunkPayload([
+            'tool_calls' => [[
+                'index' => 0,
+                'id' => 'call_stream_1',
+                'type' => 'function',
+                'function' => ['name' => 'query_charges', 'arguments' => '{"limit":'],
+            ]],
+        ]),
+        buildSseChunkPayload([
+            'tool_calls' => [[
+                'index' => 0,
+                'function' => ['arguments' => '5}'],
+            ]],
+        ], 'tool_calls'),
+        "data: [DONE]\n\n",
+    ]);
+
+    $sseAbortBody = implode('', [
+        buildSseChunkPayload(['content' => 'First chunk ']),
+        buildSseChunkPayload(['content' => 'Second chunk']),
+        "data: [DONE]\n\n",
+    ]);
+
+    $lm = makeMockedLmClient([
+        // 1. Sync chat rejects enable_thinking -> retries with /no_think on multimodal user message
+        new Response(400, ['Content-Type' => 'application/json'], json_encode([
+            'error' => ['message' => 'Unknown field: enable_thinking'],
+        ])),
+        // 2. Retry succeeds returning tool_calls (including invalid JSON edge case & duplicate/missing ID)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'choices' => [[
+                'finish_reason' => 'tool_calls',
+                'message' => [
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [
+                        [
+                            'id' => 'call_1',
+                            'type' => 'function',
+                            'function' => ['name' => 'query_charges', 'arguments' => '{"limit":10}'],
+                        ],
+                        [
+                            'id' => 'call_1',
+                            'type' => 'function',
+                            'function' => ['name' => 'broken_tool', 'arguments' => '{invalid-json'],
+                        ],
+                    ],
+                ],
+            ]],
+        ])),
+        // 3. Stream chat with <think> + chunked tool_calls
+        new Response(200, ['Content-Type' => 'text/event-stream'], $sseToolBody),
+        // 4. Stream chat aborted cooperatively via shouldAbort
+        new Response(200, ['Content-Type' => 'text/event-stream'], $sseAbortBody),
+    ], $history);
+
+    $messages = [
+        [
+            'role' => 'system',
+            'content' => [
+                ['type' => 'text', 'text' => 'You are Jupiter ERP AI.'],
+                ['type' => 'image_url', 'image_url' => ['url' => 'https://example.com/ignored-in-system.png']],
+            ],
+        ],
+        LmStudioClient::buildMultimodalUserMessage('Inspect this invoice', ['data:image/png;base64,AAAA']),
+    ];
+
+    $syncRes = $lm->chat($messages, null, [
+        'thinking_mode' => 'off',
+        'tools' => $toolsDef,
+        'tool_choice' => 'auto',
+        'parallel_tool_calls' => false,
+    ]);
+
+    expect($syncRes['has_tool_calls'])->toBeTrue()
+        ->and($syncRes['tool_calls'])->toHaveCount(2)
+        ->and($syncRes['tool_calls'][0]['id'])->toBe('call_1')
+        ->and($syncRes['tool_calls'][0]['arguments_valid'])->toBeTrue()
+        ->and($syncRes['tool_calls'][0]['arguments_decoded'])->toBe(['limit' => 10])
+        ->and($syncRes['tool_calls'][1]['id'])->not->toBe('call_1')
+        ->and($syncRes['tool_calls'][1]['arguments_valid'])->toBeFalse()
+        ->and($syncRes['tool_calls'][1]['arguments_error'])->not->toBeNull();
+
+    $initialPayload = json_decode((string) $history[0]['request']->getBody(), true);
+    $retriedPayload = json_decode((string) $history[1]['request']->getBody(), true);
+
+    // System message flattened to text (no images); user keeps multimodal content; tools attached
+    expect($initialPayload['messages'][0]['content'])->toBe('You are Jupiter ERP AI.')
+        ->and($initialPayload['messages'][1]['content'])->toBeArray()
+        ->and($initialPayload['messages'][1]['content'][1]['type'])->toBe('image_url')
+        ->and($initialPayload['tools'])->toHaveCount(1)
+        ->and($initialPayload['tool_choice'])->toBe('auto')
+        ->and($initialPayload['parallel_tool_calls'])->toBeFalse()
+        ->and($initialPayload['enable_thinking'])->toBeFalse()
+        ->and($initialPayload['chat_template_kwargs'])->toBe(['enable_thinking' => false]);
+
+    // Retry stripped thinking kwargs and appended /no_think into multimodal user text part
+    expect(array_key_exists('enable_thinking', $retriedPayload))->toBeFalse()
+        ->and(array_key_exists('chat_template_kwargs', $retriedPayload))->toBeFalse()
+        ->and($retriedPayload['messages'][1]['content'][0]['text'])->toContain('/no_think');
+
+    // Static multi-turn tool loop helpers
+    $nextTurnMessages = LmStudioClient::appendToolRoundMessages(
+        $messages,
+        [$syncRes['tool_calls'][0]],
+        ['call_1' => ['rows' => [['total_price' => 12000]]]]
+    );
+    expect($nextTurnMessages)->toHaveCount(4)
+        ->and($nextTurnMessages[2]['role'])->toBe('assistant')
+        ->and($nextTurnMessages[2]['content'])->toBeNull()
+        ->and($nextTurnMessages[2]['tool_calls'][0]['id'])->toBe('call_1')
+        ->and($nextTurnMessages[3]['role'])->toBe('tool')
+        ->and($nextTurnMessages[3]['tool_call_id'])->toBe('call_1')
+        ->and($nextTurnMessages[3]['name'])->toBe('query_charges')
+        ->and($nextTurnMessages[3]['content'])->toContain('12000');
+
+    // Streaming tool_calls + callbacks
+    $toolDeltas = [];
+    $completedCalls = [];
+    $thinkingDoneCount = 0;
+    $streamRes = $lm->streamChat($nextTurnMessages, null, ['thinking_mode' => 'medium', 'tools' => $toolsDef], [
+        'onThinkingDone' => function () use (&$thinkingDoneCount): void {
+            $thinkingDoneCount++;
+        },
+        'onToolCallDelta' => function (array $chunk) use (&$toolDeltas): void {
+            $toolDeltas[] = $chunk;
+        },
+        'onToolCallsComplete' => function (array $calls) use (&$completedCalls): void {
+            $completedCalls = $calls;
+        },
+    ]);
+
+    expect($streamRes['reasoning'])->toBe('Need to check charges')
+        ->and($thinkingDoneCount)->toBe(1)
+        ->and($streamRes['has_tool_calls'])->toBeTrue()
+        ->and($streamRes['aborted'])->toBeFalse()
+        ->and($streamRes['tool_calls'])->toHaveCount(1)
+        ->and($streamRes['tool_calls'][0]['id'])->toBe('call_stream_1')
+        ->and($streamRes['tool_calls'][0]['function']['name'])->toBe('query_charges')
+        ->and($streamRes['tool_calls'][0]['arguments_decoded'])->toBe(['limit' => 5])
+        ->and($toolDeltas)->toHaveCount(2)
+        ->and($completedCalls)->toHaveCount(1);
+
+    // Cooperative stream cancellation via shouldAbort
+    $abortCheckCount = 0;
+    $abortRes = $lm->streamChat([['role' => 'user', 'content' => 'Abort test']], null, [], [
+        'shouldAbort' => function () use (&$abortCheckCount): bool {
+            $abortCheckCount++;
+            return $abortCheckCount >= 2;
+        },
+    ]);
+    expect($abortRes['aborted'])->toBeTrue();
 });
 

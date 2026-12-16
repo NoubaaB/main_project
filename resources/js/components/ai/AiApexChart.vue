@@ -6,15 +6,15 @@
   >
     <!-- Optional Header -->
     <div v-if="title || subtitle || allowTypeSwitch" class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
-      <div class="d-flex align-center ga-2 min-w-0">
-        <v-avatar size="28" rounded="lg" color="#42A5F5" variant="tonal">
+      <div class="ai-apex-title-group d-flex align-center ga-2 min-w-0">
+        <v-avatar size="28" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
           <v-icon size="16" color="#42A5F5">{{ headerIcon }}</v-icon>
         </v-avatar>
-        <div class="min-w-0">
-          <div v-if="title" class="text-subtitle-2 font-weight-bold text-high-emphasis text-truncate">
+        <div class="min-w-0 flex-grow-1">
+          <div v-if="title" class="text-subtitle-2 font-weight-bold text-high-emphasis text-truncate" :title="title">
             {{ title }}
           </div>
-          <div v-if="subtitle" class="text-caption text-medium-emphasis text-truncate">
+          <div v-if="subtitle" class="text-caption text-medium-emphasis text-truncate" :title="subtitle">
             {{ subtitle }}
           </div>
         </div>
@@ -27,6 +27,7 @@
           color="#42A5F5"
           variant="tonal"
           class="font-weight-bold"
+          :title="effectiveUnit === 'currency' ? $t('ai_currency_mad_hint') : unitBadgeText"
         >
           {{ unitBadgeText }}
         </v-chip>
@@ -40,14 +41,15 @@
           rounded="pill"
           mandatory
           class="ai-chart-type-toggle"
+          :aria-label="$t('ai_chart_type_switch')"
         >
-          <v-btn value="bar" size="x-small" :title="$t('chart_bar')">
+          <v-btn value="bar" size="x-small" :title="$t('chart_bar')" :aria-label="$t('chart_bar')">
             <v-icon size="14">mdi-chart-bar</v-icon>
           </v-btn>
-          <v-btn value="line" size="x-small" :title="$t('chart_line')">
+          <v-btn value="line" size="x-small" :title="$t('chart_line')" :aria-label="$t('chart_line')">
             <v-icon size="14">mdi-chart-line</v-icon>
           </v-btn>
-          <v-btn value="area" size="x-small" :title="$t('chart_area')">
+          <v-btn value="area" size="x-small" :title="$t('chart_area')" :aria-label="$t('chart_area')">
             <v-icon size="14">mdi-chart-areaspline</v-icon>
           </v-btn>
         </v-btn-toggle>
@@ -103,6 +105,9 @@
       <div class="text-subtitle-2 font-weight-medium text-high-emphasis">
         {{ $t('no_chart_data') }}
       </div>
+      <div class="text-caption text-medium-emphasis mt-1" style="max-width: 280px;">
+        {{ $t('ai_no_chart_data_hint') }}
+      </div>
     </div>
 
     <!-- Live Theme-Adaptive ApexCharts Canvas -->
@@ -128,6 +133,7 @@ import {
   CIRCULAR_CHART_TYPES,
   detectUnitFromHint,
   extractCircularLabels,
+  formatAiMetricValue,
   normalizeApexChartType,
   normalizeCartesianSeries,
   normalizeCircularSeries,
@@ -217,8 +223,16 @@ const effectiveUnit = computed(() => {
   return detectUnitFromHint(String(props.unit || props.title || ''), 'number');
 });
 
+const resolvedCurrencyLabel = computed(() => {
+  const hint = `${props.unit || ''} ${props.title || ''} ${props.subtitle || ''}`;
+  if (/\bdh\b|\bdirham/i.test(hint) && !/\bmad\b/i.test(hint)) {
+    return 'DH';
+  }
+  return 'MAD';
+});
+
 const unitBadgeText = computed(() => {
-  if (effectiveUnit.value === 'currency') return 'DH';
+  if (effectiveUnit.value === 'currency') return resolvedCurrencyLabel.value;
   if (effectiveUnit.value === 'kg') return 'kg';
   if (effectiveUnit.value === 'ton') return 't';
   if (effectiveUnit.value === 'percent') return '%';
@@ -249,9 +263,11 @@ const safeSeries = computed(() => {
 const hasChartData = computed(() => {
   if (!Array.isArray(safeSeries.value) || safeSeries.value.length === 0) return false;
   if (isCircularType.value) {
-    return safeSeries.value.some(v => Number.isFinite(v));
+    return safeSeries.value.some(v => Number.isFinite(v) && v > 0);
   }
-  return safeSeries.value.some(s => Array.isArray(s?.data) && s.data.length > 0);
+  return safeSeries.value.some(
+    s => Array.isArray(s?.data) && s.data.some(pt => pt !== null && pt !== undefined)
+  );
 });
 
 const safeLabels = computed(() => {
@@ -288,14 +304,61 @@ const safeOptions = computed(() => {
         }),
   };
 
-  return sanitizeApexChartOptions(merged, effectiveUnit.value, isDark.value);
+  const sanitized = sanitizeApexChartOptions(merged, effectiveUnit.value, isDark.value);
+
+  if (effectiveUnit.value === 'currency') {
+    const currencyOpts = { currencyLabel: resolvedCurrencyLabel.value };
+    const formatCurrency = (val) => formatAiMetricValue(val, 'currency', currencyOpts);
+    const isHorizontal = Boolean(sanitized.plotOptions?.bar?.horizontal);
+
+    if (typeof raw.tooltip?.y?.formatter !== 'function' && sanitized.tooltip?.y) {
+      sanitized.tooltip.y.formatter = formatCurrency;
+    }
+    if (!isCircularType.value) {
+      if (isHorizontal) {
+        if (typeof raw.xaxis?.labels?.formatter !== 'function' && sanitized.xaxis?.labels) {
+          sanitized.xaxis.labels.formatter = formatCurrency;
+        }
+      } else if (Array.isArray(sanitized.yaxis)) {
+        sanitized.yaxis = sanitized.yaxis.map((y, idx) => {
+          const rawY = Array.isArray(raw.yaxis) ? raw.yaxis[idx] : null;
+          if (typeof rawY?.labels?.formatter !== 'function' && y?.labels) {
+            return { ...y, labels: { ...y.labels, formatter: formatCurrency } };
+          }
+          return y;
+        });
+      } else if (typeof raw.yaxis?.labels?.formatter !== 'function' && sanitized.yaxis?.labels) {
+        sanitized.yaxis.labels.formatter = formatCurrency;
+      }
+
+      if (sanitized.dataLabels?.enabled && typeof raw.dataLabels?.formatter !== 'function') {
+        sanitized.dataLabels.formatter = formatCurrency;
+      }
+    } else if (resolvedType.value === 'donut' && sanitized.plotOptions?.pie?.donut?.labels) {
+      const donutLabels = sanitized.plotOptions.pie.donut.labels;
+      const rawDonutLabels = raw.plotOptions?.pie?.donut?.labels;
+      if (typeof rawDonutLabels?.value?.formatter !== 'function' && donutLabels.value) {
+        donutLabels.value.formatter = formatCurrency;
+      }
+      if (typeof rawDonutLabels?.total?.formatter !== 'function' && donutLabels.total) {
+        donutLabels.total.formatter = (w) => {
+          const totals = w?.globals?.seriesTotals;
+          if (!Array.isArray(totals) || totals.length === 0) return formatCurrency(0);
+          const sum = totals.reduce((acc, n) => acc + toFiniteNumber(n, 0), 0);
+          return formatCurrency(sum);
+        };
+      }
+    }
+  }
+
+  return sanitized;
 });
 
 const renderKey = computed(() => {
   const themeKey = isDark.value ? 'dark' : 'light';
   const len = safeSeries.value.length;
   const catLen = safeLabels.value.length;
-  return `${resolvedType.value}-${themeKey}-${effectiveUnit.value}-${len}-${catLen}`;
+  return `${resolvedType.value}-${themeKey}-${effectiveUnit.value}-${resolvedCurrencyLabel.value}-${len}-${catLen}`;
 });
 
 watch(
@@ -368,15 +431,29 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
+.ai-apex-title-group {
+  flex: 1 1 160px;
+}
+
 .ai-apex-skeleton {
   background: rgba(var(--v-theme-surface), 0.72);
   border-color: rgba(var(--v-theme-on-surface), 0.08) !important;
+}
+
+.ai-apex-chart-wrap--dark .ai-apex-skeleton {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(66, 165, 245, 0.2) !important;
 }
 
 .ai-apex-empty {
   background: rgba(var(--v-theme-surface), 0.45);
   border-style: dashed !important;
   border-color: rgba(var(--v-theme-on-surface), 0.14) !important;
+}
+
+.ai-apex-chart-wrap--dark .ai-apex-empty {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(66, 165, 245, 0.24) !important;
 }
 
 .ai-apex-canvas {

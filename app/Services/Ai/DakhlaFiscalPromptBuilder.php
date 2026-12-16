@@ -3,6 +3,7 @@
 namespace App\Services\Ai;
 
 use App\Models\User;
+use App\Services\Ai\Agent\AiToolInterface;
 use App\Services\MoroccanTaxService;
 use Throwable;
 
@@ -16,6 +17,78 @@ class DakhlaFiscalPromptBuilder
         $this->schemaInspector ??= app(ErpSchemaInspector::class);
         $this->routeCatalog ??= app(AppRouteCatalogService::class);
         $this->taxService ??= app(MoroccanTaxService::class);
+    }
+
+    /**
+     * Build the Phase 2 native tool-calling agent system prompt scoped strictly to authorized tools.
+     *
+     * @param array<int|string, AiToolInterface|array<string, mixed>|string> $authorizedTools
+     */
+    public function buildNativeAgentSystemPrompt(
+        User $user,
+        array $authorizedTools,
+        int|array|null $contextLength = null
+    ): string {
+        $resolvedContextLength = is_array($contextLength)
+            ? (isset($contextLength['context_length']) && is_numeric($contextLength['context_length']) ? (int) $contextLength['context_length'] : null)
+            : (is_int($contextLength) ? $contextLength : null);
+        $isTightCtx = $resolvedContextLength !== null && $resolvedContextLength <= 9000;
+
+        $toolGuidanceMap = [
+            'query_erp_database' => 'Call with `mode: "describe_schema"` first when you need exact authorized table, column, or foreign-key names, then execute a structured read-only `mode: "query"` (`table`, `select`, `aggregates`, `joins`, `filters`, `date_range`, `group_by` with optional `granularity`, `order_by`, `limit`). Never pass raw SQL strings.',
+            'warehouse_stock_overview' => 'Retrieve cold-storage stock KPIs, active chambers, and bounded top families/articles using exact FIFO & valuation logic across `company` (company merchandise), `client` (third-party custody), or `packaging` (emballage) scopes.',
+            'article_wap_history' => 'Retrieve historical Weighted Average Price (WAP) series, configured WAP rules overlay, min/max/trend stats, and volume metrics for a specific fish, guano, or packaging article (by `stockable_id` or `article_name`).',
+            'client_wap_analytics' => 'Compare Weighted Average Price (WAP), tonnage, and revenue across multiple clients and articles over time (`shippings` and/or `client_warehouses`).',
+            'invoice_settlement_summary' => 'Retrieve supplier and/or client invoice settlement summaries, due/overdue alerts, carry-forward balances (Rapport à Nouveau), and partner credit plafond checks.',
+            'spare_parts_inventory' => 'Inspect MRO spare parts storekeeper inventory (strictly separated from fish/merchandise stocks): `summary`, `low_stock`, `out_of_stock`, `catalog`, `movements` (BE/BS/BR/BA), and `consumption_by_machine`.',
+            'app_navigation' => 'Discover exact RBAC-permitted Vue application routes before emitting navigation links or `route_buttons`.',
+            'render_ui_blueprint' => 'Render interactive KPI cards (`kpi_cards`), ApexCharts (`apex_chart`), Data tables (`data_table`), Comparison grids (`comparison_grid`), Alert banners (`alert_banner`), and RBAC-verified Route buttons (`route_buttons`) with MDI icons (`mdi-*`). Always prefer calling `render_ui_blueprint` instead of writing raw ```ui-json fences in prose.',
+        ];
+
+        $toolLines = [];
+        $seenTools = [];
+        foreach ($authorizedTools as $entry) {
+            if ($entry instanceof AiToolInterface) {
+                $name = trim($entry->name());
+                $desc = trim($entry->description());
+            } elseif (is_array($entry)) {
+                $name = trim((string) ($entry['name'] ?? ''));
+                $desc = trim((string) ($entry['description'] ?? ''));
+            } else {
+                $name = trim((string) $entry);
+                $desc = '';
+            }
+
+            if ($name === '' || isset($seenTools[$name])) {
+                continue;
+            }
+            $seenTools[$name] = true;
+
+            $guide = $toolGuidanceMap[$name] ?? ($desc !== '' ? $desc : 'Authorized read-only ERP tool.');
+            $toolLines[] = "- `{$name}`: {$guide}";
+        }
+
+        $toolsSection = !empty($toolLines)
+            ? implode("\n", $toolLines)
+            : '- No specialized ERP data tools are authorized for your current role; answer conceptual/fiscal questions only without inventing ERP records.';
+
+        $today = date('Y-m-d');
+        $year = date('Y');
+
+        return implode("\n\n", [
+            $this->buildSystemContextHeader($user, $isTightCtx),
+            "=== AUTHORIZED NATIVE TOOLS (CALL ONLY THESE) ===\n{$toolsSection}",
+            implode("\n", [
+                '=== PHASE 2 NATIVE AGENT RULES ===',
+                '- STRICT READ-ONLY MODE: You operate strictly in READ-ONLY mode for business data. Never execute, simulate, or claim to have performed database inserts, updates, deletes, or trigger creations.',
+                '- ZERO FABRICATION: Never invent numbers, weights, MAD amounts, dates, table names, or route paths. Always inspect real ERP data with your authorized tools before answering ERP metric or operational questions.',
+                "- TEMPORAL ANCHORING: Anchor relative periods ('today', 'this month', 'this year', 'last month') to {$today} / year {$year}.",
+                "- LANGUAGE, UNITS & FORMATTING: Answer in the user's language (English, French, Spanish, or Arabic). ALWAYS state the exact analyzed period, currency (`MAD`), and units (`kg`/`pcs`) in analytical answers.",
+                '- AUTHORITATIVE CALCULATIONS: Always use authoritative ERP service/tool calculations and Moroccan CGI fiscal definitions (never invent or improvise formulas).',
+                '- RICH UI OUTPUT: When presenting KPIs, charts, tables, comparisons, alerts, or navigation shortcuts, call `render_ui_blueprint` (using verified `route_path` values from `app_navigation` when needed) rather than dumping raw ```ui-json blocks in your prose.',
+                '- PERMISSION HONESTY: If a tool returns a permission denial or an empty authorized scope, explain the restriction clearly without guessing hidden data.',
+            ]),
+        ]);
     }
 
     /**
@@ -39,12 +112,55 @@ class DakhlaFiscalPromptBuilder
             ]);
         }
 
+        $canViewCharges = $this->schemaInspector->canUserViewTable($user, 'charges');
+        $canViewProductions = $this->schemaInspector->canUserViewTable($user, 'productions');
+        $canViewShippings = $this->schemaInspector->canUserViewTable($user, 'shippings');
         $canViewWarehouses = $this->schemaInspector->canUserViewTable($user, 'warehouses');
+        $canViewSupplierInvoices = $this->schemaInspector->canUserViewTable($user, 'supplier_invoices');
+        $canViewClientInvoices = $this->schemaInspector->canUserViewTable($user, 'client_invoices');
+        $canViewRapportANouveau = $this->schemaInspector->canUserViewTable($user, 'rapport_a_nouveaus');
+        $canViewOrderTransfers = $this->schemaInspector->canUserViewTable($user, 'order_transfers');
+        $canViewWorkforce = $this->schemaInspector->canUserViewTable($user, 'workforces');
         $canViewSpareParts = $this->schemaInspector->canUserViewTable($user, 'spare_parts');
 
-        $warehouseGuide = ($canViewWarehouses || $canViewSpareParts)
-            ? '   - Warehouses & FIFO Valuation: `warehouses` (`stock_type`: `company` = company merchandise stock, `third_party` = client/partner storage chambers with `sejour_rates`, `spare_parts` = MRO spare parts storekeeper warehouse excluded from `warehouse_balances` and Charge/Production/Shipping/Inventory/Transfer), `warehouse_balances` (FIFO lots with `remaining_weight`, `is_finished`, `unit_price`), `warehouse_balance_operations` (consumptions), `fish_type_waps` (Weighted Average Price), `inventories`, `warehouse_transfers`, `storage_invoices`.'
-            : '   - Warehouses & FIFO Valuation: `warehouses` (company vs third_party storage chambers, `sejour_rates`), `warehouse_balances` (FIFO lots with `remaining_weight`, `is_finished`, `unit_price`), `warehouse_balance_operations` (consumptions), `fish_type_waps` (Weighted Average Price), `inventories`, `warehouse_transfers`, `storage_invoices`.';
+        $moduleBullets = [];
+        if ($canViewCharges) {
+            $moduleBullets[] = '   - Charges (Purchases/Receptions): `charges` (header) + `detail_charges` (line items, fish/package/guano weights, unit prices, warehouse stock_in).';
+        }
+        if ($canViewProductions) {
+            $moduleBullets[] = '   - Productions (Transformation/Freezing/Guano): `productions` (fresh_reception_weight, frozen_production_weight, guano_production_weight, equilibrium) + `detail_productions` + `quality_controls`.';
+        }
+        if ($canViewShippings) {
+            $moduleBullets[] = '   - Shippings (Sales/Exports): `shippings` (direction: local|export, client_id) + `detail_shippings`.';
+        }
+        if ($canViewWarehouses) {
+            $sparePartsNote = $canViewSpareParts
+                ? ', `spare_parts` = MRO spare parts storekeeper warehouse excluded from `warehouse_balances` and Charge/Production/Shipping/Inventory/Transfer'
+                : '';
+            $moduleBullets[] = "   - Warehouses & FIFO Valuation: `warehouses` (`stock_type`: `company` = company merchandise stock, `third_party` = client/partner storage chambers with `sejour_rates`{$sparePartsNote}), `warehouse_balances` (FIFO lots with `remaining_weight`, `is_finished`, `unit_price`), `warehouse_balance_operations` (consumptions), `fish_type_waps` (Weighted Average Price), `inventories`, `warehouse_transfers`, `storage_invoices`.";
+        }
+        if ($canViewSupplierInvoices || $canViewClientInvoices || $canViewRapportANouveau || $canViewOrderTransfers) {
+            $acctTables = [];
+            if ($canViewSupplierInvoices) {
+                array_push($acctTables, '`supplier_invoices`', '`supplier_payments`', '`supplier_payment_orders`', '`fiscal_year_closings`');
+            }
+            if ($canViewClientInvoices) {
+                array_push($acctTables, '`client_invoices`', '`client_payments`', '`client_fiscal_year_closings`');
+            }
+            if ($canViewRapportANouveau) {
+                $acctTables[] = '`rapport_a_nouveaus` (carry-forward)';
+            }
+            if ($canViewOrderTransfers) {
+                $acctTables[] = '`order_transfers`';
+            }
+            $moduleBullets[] = '   - Settlements & Accounting: ' . implode(', ', array_values(array_unique($acctTables))) . '.';
+        }
+        if ($canViewWorkforce) {
+            $moduleBullets[] = '   - Workforce & Fortnight (Quinzaine): `workforces` (daily_price, fixed_daily_pay, status), `fortnight_activities`, `corporals`, `sections`, `teams`, `workforce_movements`' . ($canViewCharges ? ', `static_charges`' : '') . '.';
+        }
+        if ($canViewSpareParts) {
+            $moduleBullets[] = '   - Spare Parts & MRO Storekeeper (Magasin Pièces de Rechange): `spare_part_categories` (categories), `spare_parts` (`reference` PR-XXXX, `oem_reference`, `barcode`, `warehouse_id` referencing `warehouses` with `stock_type = \'spare_parts\'`, `bin_location`, `brand`, `machine_compatibility`, `unit`, `current_stock`, `min_stock` ROP alert threshold, `max_stock`, `unit_price` MAD, `condition`, `is_active`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`), `spare_part_movements` (`reference` BE-/BS-/BR-/BA-, `type`: stock_in|stock_out|return|adjustment, `quantity`, `quantity_delta`, `stock_before`, `stock_after`, `unit_cost`, `total_cost`, `date`, `supplier_id`, `section_id`, `workforce_id`, `recipient_name`, `machine_name`, `work_order_ref`).';
+        }
 
         $lines = [
             'You are Jupiter AI, the senior Moroccan Seafood & Cold-Storage ERP Financial Analyst, SQL Architect, and Operations Assistant.',
@@ -58,18 +174,14 @@ class DakhlaFiscalPromptBuilder
             '1. Dakhla & Southern Provinces / Industrial Free Zones (ZAI, Art. 92-I-36° CGI):',
             '   - 0% TVA / Hors Champ TVA: tva_rate = 0.00, tva_amount = 0.00, total_ttc = total_price (HT = Net).',
             '2. Standard Moroccan Cities (Casablanca, Agadir, Tanger, etc., LF 2024-2026 CGI):',
-            '   - 20% Standard TVA (Art. 99-A), 10% Reduced TVA (Art. 99-B), and 0% Export Exemption (Art. 92-I-1° when shippings.direction = "export" or client_invoices.type_invoice = "export").',
-            '3. Core ERP Modules & Domain Workflows:',
-            '   - Charges (Purchases/Receptions): `charges` (header) + `detail_charges` (line items, fish/package/guano weights, unit prices, warehouse stock_in).',
-            '   - Productions (Transformation/Freezing/Guano): `productions` (fresh_reception_weight, frozen_production_weight, guano_production_weight, equilibrium) + `detail_productions` + `quality_controls`.',
-            '   - Shippings (Sales/Exports): `shippings` (direction: local|export, client_id) + `detail_shippings`.',
-            $warehouseGuide,
-            '   - Settlements & Accounting: `supplier_invoices`, `supplier_payments`, `supplier_payment_orders`, `client_invoices`, `client_payments`, `rapport_a_nouveaus` (carry-forward), `order_transfers`, `fiscal_year_closings`.',
-            '   - Workforce & Fortnight (Quinzaine): `workforces` (daily_price, fixed_daily_pay, status), `fortnight_activities`, `corporals`, `sections`, `teams`, `workforce_movements`, `static_charges`.',
+            '   - 20% Standard TVA (Art. 99-A), 10% Reduced TVA (Art. 99-B), and 0% Export Exemption (Art. 92-I-1° CGI, shippings.direction = "export" or client_invoices.type_invoice = "export").',
+            '3. Authorized ERP Modules & Domain Workflows:',
         ];
 
-        if ($canViewSpareParts) {
-            $lines[] = '   - Spare Parts & MRO Storekeeper (Magasin Pièces de Rechange): `spare_part_categories` (categories), `spare_parts` (`reference` PR-XXXX, `oem_reference`, `barcode`, `warehouse_id` referencing `warehouses` with `stock_type = \'spare_parts\'`, `bin_location`, `brand`, `machine_compatibility`, `unit`, `current_stock`, `min_stock` ROP alert threshold, `max_stock`, `unit_price` MAD, `condition`, `is_active`; low stock = `current_stock <= min_stock AND min_stock > 0`, out of stock = `current_stock <= 0`, valuation = `current_stock * unit_price`), `spare_part_movements` (`reference` BE-/BS-/BR-/BA-, `type`: stock_in|stock_out|return|adjustment, `quantity`, `quantity_delta`, `stock_before`, `stock_after`, `unit_cost`, `total_cost`, `date`, `supplier_id`, `section_id`, `workforce_id`, `recipient_name`, `machine_name`, `work_order_ref`).';
+        if (!empty($moduleBullets)) {
+            array_push($lines, ...$moduleBullets);
+        } else {
+            $lines[] = '   - Restricted Conceptual Scope: No ERP business tables are authorized for your current role; answer conceptual/fiscal questions and permitted navigation requests only.';
         }
 
         $lines[] = '';
@@ -265,7 +377,7 @@ class DakhlaFiscalPromptBuilder
                 'SQL GENERATION STRICT RULES:',
                 '- Output ONLY ONE read-only `SELECT` (or `WITH ... SELECT`) query. NO markdown fences, NO explanations, NO semicolons after multiple queries.',
                 '- Use ONLY tables and exact column names present in the AUTHORIZED TABLES schema above.',
-                '- Remember: `charges` has `total_price`, `total_weight`, `total_weight_invoice`, `tva_rate`, `tva_amount`, `total_ttc`, `date`, `supplier_id`, `charge_category_id`, `invoice_id`. Itemized `weight`, `unit_price`, `stockable_type`, `stockable_id`, `warehouse_id` are on `detail_charges`.',
+                '- Remember: `charges` has `total_price`, `total_weight` (which already equals `SUM(COALESCE(detail_charges.weight_invoice, detail_charges.weight))`), `tva_rate`, `tva_amount`, `total_ttc`, `date`, `supplier_id`, `charge_category_id`, `invoice_id`. Itemized `weight`, `weight_invoice`, `unit_price`, `stockable_type`, `stockable_id`, `warehouse_id` are on `detail_charges`.',
                 '- Always add `deleted_at IS NULL` when querying soft-deleted tables.',
                 '- Aggregate clearly with readable aliases (`total_mad`, `total_kg`, `record_count`, `month`, `label`) and sensible `ORDER BY` + `LIMIT` (<= 100 for summaries).',
             ]),

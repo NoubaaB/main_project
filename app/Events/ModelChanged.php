@@ -4,6 +4,7 @@ namespace App\Events;
 
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PresenceChannel;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Foundation\Events\Dispatchable;
@@ -46,14 +47,19 @@ class ModelChanged implements ShouldBroadcast
 
     public function broadcastOn(): array
     {
-        $channels = [new Channel('model-changes')];
+        $channels = [];
 
         $moduleChannel = match ($this->model) {
             'Charge' => 'charges',
             'Production' => 'productions',
+            'QualityControl' => 'quality-control',
             'Shipping' => 'shippings',
-            'WarehouseBalance', 'WarehouseBalanceOperation', 'Warehouse', 'StorageInvoice' => 'warehouses',
+            'WarehouseBalance', 'WarehouseBalanceOperation', 'StorageInvoice' => 'warehouses',
+            'SupplierInvoice', 'SupplierPayment', 'SupplierPaymentOrder', 'FiscalYearClosing' => 'supplier-invoices',
+            'ClientInvoice', 'ClientPayment', 'ClientFiscalYearClosing' => 'client-invoices',
             'RapportANouveau' => 'accounting',
+            'SparePart', 'SparePartMovement', 'SparePartCategory' => 'spare-parts',
+            'Workforce', 'FortnightActivity', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
             default => null,
         };
 
@@ -66,14 +72,23 @@ class ModelChanged implements ShouldBroadcast
         }
 
         foreach ($this->extraChannels as $extra) {
-            if ($extra instanceof Channel) {
+            if ($extra instanceof PrivateChannel || $extra instanceof PresenceChannel) {
                 $channels[] = $extra;
+            } elseif ($extra instanceof Channel) {
+                $clean = preg_replace('/^private-/', '', trim($extra->name));
+                if ($clean !== '') {
+                    $channels[] = new PrivateChannel($clean);
+                }
             } elseif (is_string($extra) && trim($extra) !== '') {
                 $clean = preg_replace('/^private-/', '', trim($extra));
                 if ($clean !== '') {
                     $channels[] = new PrivateChannel($clean);
                 }
             }
+        }
+
+        if ($moduleChannel === null && (empty($this->extraChannels) || empty($channels))) {
+            $channels[] = new PrivateChannel('model-changes');
         }
 
         // Deduplicate channels by their wire name

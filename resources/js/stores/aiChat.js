@@ -58,7 +58,8 @@ function sanitizeModelEntry(raw, index = 0) {
       supports_reasoning: true,
       thinking_modes: ['off', 'low', 'medium', 'high'],
       supports_vision: false,
-      supports_tools: true,
+      supports_tools: false,
+      capabilities_detected: false,
       max_context_length: null,
       quantization: '',
       params_string: '',
@@ -98,7 +99,8 @@ function sanitizeModelEntry(raw, index = 0) {
     supports_reasoning: raw.supports_reasoning !== false,
     thinking_modes: thinkingModes,
     supports_vision: Boolean(raw.supports_vision),
-    supports_tools: raw.supports_tools !== false,
+    supports_tools: Boolean(raw.supports_tools),
+    capabilities_detected: Boolean(raw.capabilities_detected),
     max_context_length: raw.max_context_length ?? raw.native_context_length ?? raw.context_length ?? null,
     quantization: raw.quantization || raw.quant || '',
     params_string: raw.params_string || raw.params || '',
@@ -117,8 +119,86 @@ function stripSpecialFences(text, trim = true) {
   return trim ? cleaned.trimEnd() : cleaned;
 }
 
-function normalizeMessageRecord(raw) {
+function isSqlMetadataKey(key) {
+  return /(^|_)(sql|executed_sql|sql_summary|sql_queries|raw_sql|sql_query|query_sql)(_|$)/i.test(String(key || ''));
+}
+
+function stripSqlFromObject(obj, stripColumns = false) {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) {
+    return obj.map((item) => stripSqlFromObject(item, stripColumns));
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (isSqlMetadataKey(k)) continue;
+    if (stripColumns && String(k).toLowerCase() === 'columns') continue;
+    clean[k] = v && typeof v === 'object' ? stripSqlFromObject(v, stripColumns) : v;
+  }
+  return clean;
+}
+
+function scrubSqlErrorText(msg) {
+  if (msg === null || msg === undefined) return '';
+  let text = String(msg).trim();
+  if (!text) return '';
+  text = text
+    .replace(/\s*\(\s*Connection:\s*[^)]*?\bSQL:\s*[\s\S]*$/i, '')
+    .replace(/\s*\(\s*SQL:\s*[\s\S]*$/i, '')
+    .trim();
+  text = text
+    .replace(/\b(?:SELECT|WITH)\b[\s\S]*?\bFROM\b[\s\S]*/gi, '[SQL redacted]')
+    .replace(/\b(?:INSERT\s+INTO|UPDATE\s+[`"\w.]+\s+SET|DELETE\s+FROM)\b[\s\S]*/gi, '[SQL redacted]')
+    .replace(/\b(?:INNER|LEFT|RIGHT|CROSS)?\s*JOIN\s+[`"\w.]+[\s\S]*/gi, '[SQL redacted]')
+    .replace(/\bWHERE\s+[`"\w.]+\s*(?:=|!=|<>|<|>|IN\b|LIKE\b|IS\b)[\s\S]*/gi, '[SQL redacted]')
+    .trim();
+  if (!text || /\b(SELECT|FROM|JOIN|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|UNION)\b/i.test(text)) {
+    return tSafe('ai_tool_status_error', {}, 'Error');
+  }
+  return text;
+}
+
+function sanitizeToolArgsForView(args, allowSql) {
+  if (args === undefined || args === null) return null;
+  if (allowSql) return args;
+  if (typeof args === 'string') return '';
+  if (typeof args === 'object') return stripSqlFromObject(args, false);
+  return args;
+}
+
+function sanitizeToolResultSummaryForView(summary, allowSql) {
+  if (summary === undefined || summary === null) return null;
+  if (allowSql) return summary;
+  if (typeof summary === 'string') return '';
+  if (typeof summary === 'object') return stripSqlFromObject(summary, true);
+  return summary;
+}
+
+function sanitizeToolCallRecord(raw, allowSql = true) {
   if (!raw || typeof raw !== 'object') return null;
+  const cleaned = { ...raw };
+  if (!allowSql) {
+    delete cleaned.sql;
+    delete cleaned.executed_sql;
+    delete cleaned.sql_summary;
+    if (cleaned.arguments_preview !== undefined) {
+      cleaned.arguments_preview = sanitizeToolArgsForView(cleaned.arguments_preview, false);
+    }
+    if (cleaned.arguments !== undefined) {
+      cleaned.arguments = sanitizeToolArgsForView(cleaned.arguments, false);
+    }
+    if (cleaned.result_summary !== undefined) {
+      cleaned.result_summary = sanitizeToolResultSummaryForView(cleaned.result_summary, false);
+    }
+    if (cleaned.error_message) {
+      cleaned.error_message = scrubSqlErrorText(cleaned.error_message);
+    }
+  }
+  return cleaned;
+}
+
+function normalizeMessageRecord(raw, allowSql = true) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawTools = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
   return {
     id: raw.id ?? null,
     localId: raw.localId || `msg_${raw.id || Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -132,7 +212,11 @@ function normalizeMessageRecord(raw) {
     feedback: raw.feedback ?? null,
     reply_to_id: raw.reply_to_id ?? raw.reply_to?.id ?? null,
     reply_to: raw.reply_to || null,
-    sql_queries: Array.isArray(raw.sql_queries) ? raw.sql_queries : (raw.sql ? [raw.sql] : []),
+    agent_run_id: raw.agent_run_id || null,
+    tool_calls: rawTools.map((tc) => sanitizeToolCallRecord(tc, allowSql)).filter(Boolean),
+    sql_queries: allowSql
+      ? (Array.isArray(raw.sql_queries) ? raw.sql_queries : (raw.sql ? [raw.sql] : []))
+      : [],
     ui_components: Array.isArray(raw.ui_components)
       ? raw.ui_components
       : (Array.isArray(raw.ui) ? raw.ui : (Array.isArray(raw.ui_blocks) ? raw.ui_blocks : [])),
@@ -144,6 +228,9 @@ function normalizeMessageRecord(raw) {
     isThinking: Boolean(raw.isThinking),
     stage: raw.stage || null,
     stageLabel: raw.stageLabel || '',
+    error_message: raw.error_message
+      ? (allowSql ? String(raw.error_message) : scrubSqlErrorText(raw.error_message))
+      : '',
     thinkingCollapsed: raw.thinkingCollapsed ?? true,
   };
 }
@@ -191,7 +278,7 @@ export const useAiChat = defineStore('aiChat', () => {
   const switchingModel = ref(false);
   const loadingModelTarget = ref('');
   const unloadingModel = ref('');
-  const defaultModel = ref('lmstudio-community/Qwen4-35B-A3B-GGUF');
+  const defaultModel = ref('lmstudio-community/Qwen3.8-27B-GGUF');
   const selectedModel = ref(localStorage.getItem(STORAGE_MODEL_KEY) || '');
   const thinkingMode = ref(localStorage.getItem(STORAGE_THINKING_KEY) || 'medium');
   const modelFeedback = ref({ show: false, message: '', color: '#42A5F5' });
@@ -201,6 +288,11 @@ export const useAiChat = defineStore('aiChat', () => {
     view_thinking: null,
     view_sql: null,
   });
+
+  /* ── Native Agent Tools & Execution History ──────── */
+  const availableTools = ref([]);
+  const toolHistory = ref([]);
+  const loadingToolHistory = ref(false);
 
   /* ── Conversation & Message State ────────────────── */
   const incognito = ref(false);
@@ -332,6 +424,7 @@ export const useAiChat = defineStore('aiChat', () => {
     isOpen.value = true;
     activeTab.value = tab;
     fetchModels(false);
+    fetchAvailableTools();
     if (!incognito.value && conversations.value.length === 0) {
       fetchConversations();
     }
@@ -643,7 +736,7 @@ export const useAiChat = defineStore('aiChat', () => {
     try {
       const { data } = await axios.get(`/api/ai/conversations/${conversationId}/messages`);
       const list = Array.isArray(data?.messages) ? data.messages : (Array.isArray(data) ? data : []);
-      messages.value = list.map((m) => normalizeMessageRecord(m)).filter(Boolean);
+      messages.value = list.map((m) => normalizeMessageRecord(m, canViewSql.value)).filter(Boolean);
     } catch (err) {
       console.warn('[aiChat] selectConversation failed:', err);
       messages.value = [];
@@ -699,6 +792,82 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  /* ── Native Tools & Execution History API ────────── */
+  async function fetchAvailableTools() {
+    try {
+      const { data } = await axios.get('/api/ai/tools');
+      const list = Array.isArray(data?.tools) ? data.tools : (Array.isArray(data) ? data : []);
+      availableTools.value = list;
+      return list;
+    } catch (err) {
+      console.warn('[aiChat] fetchAvailableTools failed:', err);
+      return [];
+    }
+  }
+
+  async function fetchToolHistory(params = {}) {
+    loadingToolHistory.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/tool-calls', { params });
+      const list = Array.isArray(data?.tool_calls)
+        ? data.tool_calls
+        : (Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []));
+      toolHistory.value = list.map((tc) => sanitizeToolCallRecord(tc, canViewSql.value)).filter(Boolean);
+      return data;
+    } catch (err) {
+      console.warn('[aiChat] fetchToolHistory failed:', err);
+      return null;
+    } finally {
+      loadingToolHistory.value = false;
+    }
+  }
+
+  function upsertToolCall(assistantMsg, incoming) {
+    if (!assistantMsg || !incoming || typeof incoming !== 'object') return;
+    const list = Array.isArray(assistantMsg.tool_calls) ? [...assistantMsg.tool_calls] : [];
+    const cleanIncoming = sanitizeToolCallRecord(
+      Object.fromEntries(Object.entries(incoming).filter(([, v]) => v !== undefined)),
+      canViewSql.value
+    );
+    if (!cleanIncoming) return;
+
+    let idx = -1;
+    if (cleanIncoming.tool_call_id) {
+      idx = list.findIndex((t) => t.tool_call_id && t.tool_call_id === cleanIncoming.tool_call_id);
+    }
+    if (idx < 0 && cleanIncoming.id) {
+      idx = list.findIndex((t) => t.id && t.id === cleanIncoming.id);
+    }
+    if (idx < 0 && cleanIncoming.index !== undefined && cleanIncoming.index !== null) {
+      idx = list.findIndex(
+        (t) =>
+          t.index !== undefined &&
+          t.index === cleanIncoming.index &&
+          (cleanIncoming.round_number === undefined || t.round_number === cleanIncoming.round_number)
+      );
+    }
+    if (idx < 0 && cleanIncoming.tool_name) {
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const item = list[i];
+        if (
+          item.tool_name === cleanIncoming.tool_name &&
+          ['running', 'pending'].includes(item.status) &&
+          (cleanIncoming.round_number === undefined || item.round_number === cleanIncoming.round_number)
+        ) {
+          idx = i;
+          break;
+        }
+      }
+    }
+
+    if (idx >= 0) {
+      list.splice(idx, 1, { ...list[idx], ...cleanIncoming });
+    } else {
+      list.push(cleanIncoming);
+    }
+    assistantMsg.tool_calls = list;
+  }
+
   /* ── SSE Streaming Chat ──────────────────────────── */
   function stopStreaming() {
     if (abortController.value) {
@@ -708,12 +877,21 @@ export const useAiChat = defineStore('aiChat', () => {
     streaming.value = false;
     const targetList = incognito.value ? incognitoMessages.value : messages.value;
     const last = targetList[targetList.length - 1];
-    if (last && last.role === 'assistant' && last.isStreaming) {
-      last.isStreaming = false;
-      last.isThinking = false;
-      last.stage = 'aborted';
-      if (!last.content) {
-        last.content = tSafe('ai_stream_aborted', {}, 'Generation stopped.');
+    if (last && last.role === 'assistant') {
+      if (Array.isArray(last.tool_calls) && last.tool_calls.length > 0) {
+        last.tool_calls = last.tool_calls.map((tc) =>
+          tc && (tc.status === 'running' || tc.status === 'pending')
+            ? { ...tc, status: 'aborted' }
+            : tc
+        );
+      }
+      if (last.isStreaming) {
+        last.isStreaming = false;
+        last.isThinking = false;
+        last.stage = 'aborted';
+        if (!last.content) {
+          last.content = tSafe('ai_stream_aborted', {}, 'Generation stopped.');
+        }
       }
     }
   }
@@ -732,8 +910,12 @@ export const useAiChat = defineStore('aiChat', () => {
         }
         if (data.user_message_id) userMsg.id = data.user_message_id;
         if (data.assistant_message_id) assistantMsg.id = data.assistant_message_id;
+        if (data.agent_run_id) assistantMsg.agent_run_id = data.agent_run_id;
         if (data.model) assistantMsg.model_id = data.model;
         if (data.thinking_mode) assistantMsg.thinking_mode = data.thinking_mode;
+        if (Array.isArray(data.available_tools)) {
+          availableTools.value = data.available_tools;
+        }
         if (data.permissions && typeof data.permissions === 'object') {
           if (data.permissions.select_model !== undefined) serverPermissions.value.select_model = Boolean(data.permissions.select_model);
           if (data.permissions.view_thinking !== undefined) serverPermissions.value.view_thinking = Boolean(data.permissions.view_thinking);
@@ -748,7 +930,7 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stageLabel = data.label || data.message || '';
         if (st === 'thinking') {
           assistantMsg.isThinking = true;
-        } else if (st === 'synthesizing' || st === 'answering') {
+        } else if (st === 'synthesizing' || st === 'answering' || st === 'running_tools') {
           assistantMsg.isThinking = false;
         }
         if (st === 'loading_model') {
@@ -758,6 +940,47 @@ export const useAiChat = defineStore('aiChat', () => {
           switchingModel.value = false;
           loadingModelTarget.value = '';
         }
+        break;
+      }
+
+      case 'tool_start': {
+        if (switchingModel.value) {
+          switchingModel.value = false;
+          loadingModelTarget.value = '';
+        }
+        assistantMsg.isThinking = false;
+        assistantMsg.stage = 'running_tools';
+        assistantMsg.stageLabel = data.label || data.stage_label || '';
+        upsertToolCall(assistantMsg, {
+          tool_call_id: data.tool_call_id ?? null,
+          id: data.id ?? null,
+          index: data.index ?? null,
+          tool_name: data.tool_name || data.name || '',
+          round_number: data.round_number !== undefined ? Number(data.round_number) : 1,
+          status: 'running',
+          arguments_preview: sanitizeToolArgsForView(
+            data.arguments_preview ?? data.arguments ?? null,
+            canViewSql.value
+          ),
+        });
+        break;
+      }
+
+      case 'tool_result': {
+        assistantMsg.isThinking = false;
+        upsertToolCall(assistantMsg, {
+          tool_call_id: data.tool_call_id ?? null,
+          id: data.id ?? null,
+          index: data.index ?? null,
+          tool_name: data.tool_name || data.name || '',
+          round_number: data.round_number !== undefined ? Number(data.round_number) : undefined,
+          status: data.status || (data.error_message ? 'error' : 'success'),
+          permission_granted: data.permission_granted !== undefined ? Boolean(data.permission_granted) : undefined,
+          row_count: data.row_count !== undefined && data.row_count !== null ? Number(data.row_count) : null,
+          duration_ms: data.duration_ms !== undefined && data.duration_ms !== null ? Number(data.duration_ms) : null,
+          result_summary: sanitizeToolResultSummaryForView(data.result_summary ?? null, canViewSql.value),
+          error_message: data.error_message ?? null,
+        });
         break;
       }
 
@@ -887,17 +1110,22 @@ export const useAiChat = defineStore('aiChat', () => {
       case 'done': {
         assistantMsg.isStreaming = false;
         assistantMsg.isThinking = false;
-        assistantMsg.stage = 'done';
+        assistantMsg.stage = data.aborted ? 'aborted' : 'done';
         switchingModel.value = false;
         loadingModelTarget.value = '';
         if (assistantMsg.content) {
           assistantMsg.content = stripSpecialFences(assistantMsg.content);
         }
+        const resolvedRunId = data.agent_run_id || data.message?.agent_run_id || null;
+        if (resolvedRunId) {
+          assistantMsg.agent_run_id = resolvedRunId;
+        }
         if (data.message && typeof data.message === 'object') {
-          const srv = normalizeMessageRecord(data.message);
+          const srv = normalizeMessageRecord(data.message, canViewSql.value);
           if (srv) {
             assistantMsg.id = srv.id ?? assistantMsg.id;
             assistantMsg.created_at = srv.created_at || assistantMsg.created_at;
+            if (srv.agent_run_id) assistantMsg.agent_run_id = srv.agent_run_id;
             if (srv.content && !assistantMsg.content) assistantMsg.content = srv.content;
             if (srv.reasoning && !assistantMsg.reasoning && canViewThinking.value) assistantMsg.reasoning = srv.reasoning;
             if (srv.thinking_ms) assistantMsg.thinking_ms = srv.thinking_ms;
@@ -906,6 +1134,22 @@ export const useAiChat = defineStore('aiChat', () => {
             if (srv.action_payload && !assistantMsg.action_payload) assistantMsg.action_payload = srv.action_payload;
             if (srv.trigger_payload && !assistantMsg.trigger_payload) assistantMsg.trigger_payload = srv.trigger_payload;
           }
+        }
+        const rawDoneTools = Array.isArray(data.tool_calls) && data.tool_calls.length > 0
+          ? data.tool_calls
+          : (Array.isArray(data.message?.tool_calls) && data.message.tool_calls.length > 0
+            ? data.message.tool_calls
+            : null);
+        if (rawDoneTools) {
+          assistantMsg.tool_calls = rawDoneTools
+            .map((tc) => sanitizeToolCallRecord(tc, canViewSql.value))
+            .filter(Boolean);
+        } else if (Array.isArray(assistantMsg.tool_calls) && assistantMsg.tool_calls.length > 0) {
+          assistantMsg.tool_calls = assistantMsg.tool_calls.map((tc) =>
+            tc && (tc.status === 'running' || tc.status === 'pending')
+              ? { ...tc, status: data.aborted ? 'aborted' : 'success' }
+              : tc
+          );
         }
         if (data.conversation && !incognito.value) {
           upsertConversation(data.conversation);
@@ -921,10 +1165,15 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stage = 'error';
         switchingModel.value = false;
         loadingModelTarget.value = '';
+        if (Array.isArray(assistantMsg.tool_calls) && assistantMsg.tool_calls.length > 0) {
+          assistantMsg.tool_calls = assistantMsg.tool_calls.map((tc) =>
+            tc && (tc.status === 'running' || tc.status === 'pending')
+              ? { ...tc, status: 'error' }
+              : tc
+          );
+        }
         const errText = data.message || data.error || tSafe('an_error_occurred', {}, 'An error occurred');
-        assistantMsg.content = assistantMsg.content
-          ? `${assistantMsg.content}\n\n> **Error:** ${errText}`
-          : `**Error:** ${errText}`;
+        assistantMsg.error_message = canViewSql.value ? String(errText) : scrubSqlErrorText(errText);
         break;
       }
 
@@ -1114,13 +1363,30 @@ export const useAiChat = defineStore('aiChat', () => {
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        applySseEvent('error', { message: err?.message || 'Streaming failed' }, reactiveUserMsg, reactiveAssistantMsg);
+        applySseEvent(
+          'error',
+          { message: err?.message || tSafe('ai_streaming_failed', {}, 'Streaming failed') },
+          reactiveUserMsg,
+          reactiveAssistantMsg
+        );
       }
     } finally {
       reactiveAssistantMsg.isStreaming = false;
       reactiveAssistantMsg.isThinking = false;
-      if (!reactiveAssistantMsg.stage || reactiveAssistantMsg.stage === 'thinking' || reactiveAssistantMsg.stage === 'answering') {
+      if (
+        !reactiveAssistantMsg.stage
+        || reactiveAssistantMsg.stage === 'thinking'
+        || reactiveAssistantMsg.stage === 'answering'
+        || reactiveAssistantMsg.stage === 'running_tools'
+      ) {
         reactiveAssistantMsg.stage = 'done';
+      }
+      if (Array.isArray(reactiveAssistantMsg.tool_calls) && reactiveAssistantMsg.tool_calls.length > 0) {
+        reactiveAssistantMsg.tool_calls = reactiveAssistantMsg.tool_calls.map((tc) =>
+          tc && (tc.status === 'running' || tc.status === 'pending')
+            ? { ...tc, status: 'aborted' }
+            : tc
+        );
       }
       switchingModel.value = false;
       loadingModelTarget.value = '';
@@ -1363,7 +1629,7 @@ export const useAiChat = defineStore('aiChat', () => {
         ...action,
         executing: false,
         status: (status === 403 || errData.permission_denied) ? 'unauthorized' : 'failed',
-        error_message: errData.message || err?.message || 'Execution failed',
+        error_message: errData.message || err?.message || tSafe('ai_crud_failed_title', {}, 'Operation Failed'),
         required_permission: errData.required_permission || action.required_permission,
       };
 
@@ -1568,7 +1834,7 @@ export const useAiChat = defineStore('aiChat', () => {
         subtitle: rd.message || '',
         icon: 'mdi-robot-excited-outline',
         color: 'warning',
-        actor: wsData.user_name || 'AI Assistant',
+        actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
         realtime: true,
         details: [
           rd.current_value !== undefined
@@ -1589,6 +1855,7 @@ export const useAiChat = defineStore('aiChat', () => {
       }
     } else if ((model === 'Role' || model === 'User') && !wsData._local) {
       fetchModels(false);
+      fetchAvailableTools();
     }
   }
 
@@ -1611,6 +1878,10 @@ export const useAiChat = defineStore('aiChat', () => {
     thinkingMode,
     modelFeedback,
     lmOnline,
+    // Native Agent Tools
+    availableTools,
+    toolHistory,
+    loadingToolHistory,
     // Conversations & messages
     incognito,
     conversations,
@@ -1659,6 +1930,8 @@ export const useAiChat = defineStore('aiChat', () => {
     showSummarySnackbar,
     closeSummarySnackbar,
     fetchModels,
+    fetchAvailableTools,
+    fetchToolHistory,
     selectAndLoadModel,
     unloadModel,
     fetchConversations,

@@ -117,16 +117,70 @@ class AiCrudExecutorService
         'ai_messages',
         'ai_triggers',
         'ai_trigger_logs',
+        'ai_query_messages',
+        'ai_tool_calls',
+        'chat_messages',
+        'chat_conversations',
         'migrations',
         'sessions',
         'personal_access_tokens',
         'password_reset_tokens',
         'password_resets',
+        'password_reset_logs',
+        'mail_settings',
         'push_subscriptions',
         'cache',
         'cache_locks',
         'jobs',
+        'job_batches',
         'failed_jobs',
+        'websockets_statistics_entries',
+    ];
+
+    /**
+     * Transactional ERP tables requiring dedicated domain services (never generic bulk AI CRUD).
+     *
+     * @var array<int, string>
+     */
+    public const TRANSACTIONAL_PROTECTED_TABLES = [
+        'charges',
+        'detail_charges',
+        'charge_truck',
+        'productions',
+        'detail_productions',
+        'quality_controls',
+        'quality_control_items',
+        'shippings',
+        'detail_shippings',
+        'shipping_truck',
+        'warehouse_balances',
+        'warehouse_balance_operations',
+        'warehouse_stock_resets',
+        'warehouse_transfers',
+        'detail_warehouse_transfers',
+        'warehouse_transfer_truck',
+        'inventories',
+        'detail_inventories',
+        'storage_invoices',
+        'storage_invoice_lines',
+        'supplier_invoices',
+        'supplier_payments',
+        'supplier_payment_orders',
+        'supplier_payment_order_invoices',
+        'fiscal_year_closings',
+        'fiscal_year_closing_lines',
+        'client_invoices',
+        'client_payments',
+        'client_fiscal_year_closings',
+        'client_fiscal_year_closing_lines',
+        'order_transfers',
+        'order_transfer_beneficiaries',
+        'rapport_a_nouveaus',
+        'profit_and_loss_accounts',
+        'spare_part_invoice_items',
+        'fortnight_activities',
+        'workforce_fortnight_payments',
+        'workforce_movements',
     ];
 
     /**
@@ -621,29 +675,66 @@ class AiCrudExecutorService
         ],
     ];
 
+    public function isTransactionalTable(string $table): bool
+    {
+        $clean = strtolower(trim($table));
+
+        return $clean !== '' && in_array($clean, self::TRANSACTIONAL_PROTECTED_TABLES, true);
+    }
+
     /**
      * Check whether the user is permitted to perform the CRUD operation on the target table.
      *
-     * @return array{allowed: bool, required_permission: string, matched_permissions: array<int, string>, table: string, operation: string}
+     * @return array{allowed: bool, required_permission: string, matched_permissions: array<int, string>, table: string, operation: string, domain_service_required?: bool}
      */
     public function checkPermission(User $user, string $table, string $operation): array
     {
         $cleanTable = strtolower(trim($table));
         $op = $this->normalizeOperation($operation);
 
-        if ($cleanTable === '' || in_array($cleanTable, self::FORBIDDEN_TABLES, true) || !Schema::hasTable($cleanTable)) {
+        if ($cleanTable === '' || in_array($cleanTable, self::FORBIDDEN_TABLES, true)) {
             return [
                 'allowed' => false,
-                'required_permission' => 'users.manage',
+                'required_permission' => 'system.protected',
                 'matched_permissions' => [],
                 'table' => $cleanTable,
                 'operation' => $op,
             ];
         }
 
-        $meta = self::TABLE_REGISTRY[$cleanTable] ?? null;
-        $candidates = $meta['perms'][$op] ?? ['settings.manage'];
-        $requiredPrimary = $candidates[0] ?? 'settings.manage';
+        if ($this->isTransactionalTable($cleanTable)) {
+            return [
+                'allowed' => false,
+                'required_permission' => 'domain.service_required',
+                'domain_service_required' => true,
+                'matched_permissions' => [],
+                'table' => $cleanTable,
+                'operation' => $op,
+            ];
+        }
+
+        if (!isset(self::TABLE_REGISTRY[$cleanTable]) || !Schema::hasTable($cleanTable)) {
+            return [
+                'allowed' => false,
+                'required_permission' => 'table.unmapped',
+                'matched_permissions' => [],
+                'table' => $cleanTable,
+                'operation' => $op,
+            ];
+        }
+
+        $meta = self::TABLE_REGISTRY[$cleanTable];
+        $candidates = $meta['perms'][$op] ?? [];
+        if (empty($candidates)) {
+            return [
+                'allowed' => false,
+                'required_permission' => 'table.unmapped',
+                'matched_permissions' => [],
+                'table' => $cleanTable,
+                'operation' => $op,
+            ];
+        }
+        $requiredPrimary = $candidates[0];
 
         if ($user->isSuperAdmin()) {
             return [
@@ -699,6 +790,7 @@ class AiCrudExecutorService
         if (in_array($table, self::FORBIDDEN_TABLES, true)) {
             return [
                 'ok' => false,
+                'executed' => false,
                 'status' => 403,
                 'permission_denied' => true,
                 'required_permission' => 'system.protected',
@@ -708,14 +800,17 @@ class AiCrudExecutorService
             ];
         }
 
-        if (!Schema::hasTable($table)) {
+        if ($this->isTransactionalTable($table)) {
             return [
                 'ok' => false,
-                'status' => 422,
-                'permission_denied' => false,
+                'executed' => false,
+                'status' => 403,
+                'permission_denied' => true,
+                'domain_service_required' => true,
+                'required_permission' => 'domain.service_required',
                 'operation' => $op,
                 'table' => $table,
-                'message' => "Unknown table '{$table}'.",
+                'message' => "Table '{$table}' is a transactional ERP table and requires its dedicated domain service instead of generic AI CRUD.",
             ];
         }
 
@@ -732,6 +827,30 @@ class AiCrudExecutorService
         }
 
         $effectiveTable = $isMovementOp ? 'spare_part_movements' : $table;
+
+        if (!isset(self::TABLE_REGISTRY[$effectiveTable])) {
+            return [
+                'ok' => false,
+                'executed' => false,
+                'status' => 403,
+                'permission_denied' => true,
+                'required_permission' => 'table.unmapped',
+                'operation' => $op,
+                'table' => $effectiveTable,
+                'message' => "Table '{$effectiveTable}' is not registered for AI CRUD mutations.",
+            ];
+        }
+
+        if (!Schema::hasTable($effectiveTable)) {
+            return [
+                'ok' => false,
+                'status' => 422,
+                'permission_denied' => false,
+                'operation' => $op,
+                'table' => $effectiveTable,
+                'message' => "Unknown table '{$effectiveTable}'.",
+            ];
+        }
 
         $permCheck = $this->checkPermission($user, $effectiveTable, $op);
         if (!$permCheck['allowed']) {

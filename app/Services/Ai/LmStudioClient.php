@@ -37,6 +37,12 @@ class LmStudioClient
     /** @var array<int, array<string, mixed>>|null */
     protected ?array $inMemoryModels = null;
 
+    /** @var array<string, mixed>|null */
+    protected ?array $lastUnslothStatus = null;
+
+    /** @var array<string, bool> */
+    protected array $capabilityCacheKeys = [];
+
     public function __construct(
         ?Client $client = null,
         ?string $baseUrl = null,
@@ -197,6 +203,7 @@ class LmStudioClient
             }
 
             // 2. Enrich with live Unsloth runtime state from GET /api/inference/status
+            $this->lastUnslothStatus = null;
             $statusResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/status', 8);
 
             // 3. Fetch local complete GGUF refs (ref:...) from GET /api/models/local
@@ -213,6 +220,7 @@ class LmStudioClient
             }
 
             if ($statusResp['ok'] && is_array($statusResp['data'])) {
+                $this->lastUnslothStatus = $statusResp['data'];
                 $discovered = $this->enrichCatalogWithUnslothStatus($discovered, $statusResp['data']);
             }
 
@@ -422,6 +430,184 @@ class LmStudioClient
         $ctx = $matched['loaded_context_length'] ?? $matched['max_context_length'] ?? null;
 
         return ($ctx !== null && (int) $ctx > 0) ? (int) $ctx : null;
+    }
+
+    /**
+     * Dynamically detect runtime capabilities for a model without hardcoding by model name.
+     *
+     * @return array{
+     *   model: string,
+     *   detected: bool,
+     *   source: string,
+     *   is_loaded: bool,
+     *   supports_tools: bool,
+     *   supports_vision: bool,
+     *   supports_reasoning: bool,
+     *   reasoning_effort_options: array<int, string>,
+     *   context_length: ?int,
+     *   max_context_length: ?int,
+     *   parallel_slots: ?int,
+     *   backend: string
+     * }
+     */
+    public function detectModelCapabilities(?string $modelId = null, bool $refresh = false): array
+    {
+        $clean = trim((string) ($modelId ?? ''));
+        if ($clean === '') {
+            $clean = $this->defaultModel;
+        }
+
+        $initialCanonical = $this->resolveModelIdAlias($clean);
+        if (!$refresh && !$this->hasCustomClient) {
+            $cached = $this->safeCacheGet($this->capabilitiesCacheKey($initialCanonical));
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+
+        $catalog = [];
+        if ($refresh) {
+            try {
+                $catalog = $this->listLlmModels(true);
+            } catch (\Throwable) {
+                $catalog = $this->inMemoryModels ?? [];
+            }
+        } elseif ($this->inMemoryModels !== null) {
+            $catalog = $this->inMemoryModels;
+        } else {
+            try {
+                $catalog = $this->listLlmModels(false);
+            } catch (\Throwable) {
+                $catalog = [];
+            }
+        }
+
+        $canonical = $this->resolveModelIdAlias($clean, array_column($catalog, 'id'));
+        $matched = $this->findModelInCatalog($canonical, $catalog)
+            ?? $this->findModelInCatalog($clean, $catalog);
+        if ($matched !== null && !empty($matched['id'])) {
+            $canonical = (string) $matched['id'];
+        }
+
+        if (!$refresh && !$this->hasCustomClient && strcasecmp($canonical, $initialCanonical) !== 0) {
+            $cachedCanonical = $this->safeCacheGet($this->capabilitiesCacheKey($canonical));
+            if (is_array($cachedCanonical)) {
+                return $cachedCanonical;
+            }
+        }
+
+        $isUnsloth = $this->isUnslothBackend();
+        $backend = $isUnsloth ? 'unsloth' : 'lmstudio';
+
+        $detected = false;
+        $source = 'none';
+        $isLoaded = (bool) ($matched['is_loaded'] ?? false);
+        $supportsTools = false;
+        $supportsVision = false;
+        $supportsReasoning = false;
+        $reasoningEffortOptions = [];
+        $contextLength = isset($matched['loaded_context_length']) && (int) $matched['loaded_context_length'] > 0
+            ? (int) $matched['loaded_context_length']
+            : null;
+        $maxContextLength = isset($matched['max_context_length']) && (int) $matched['max_context_length'] > 0
+            ? (int) $matched['max_context_length']
+            : null;
+        $parallelSlots = isset($matched['parallel_slots']) && is_numeric($matched['parallel_slots'])
+            ? (int) $matched['parallel_slots']
+            : null;
+
+        if ($isUnsloth) {
+            if ($this->lastUnslothStatus === null) {
+                $statusResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/status', 8);
+                if ($statusResp['ok'] && is_array($statusResp['data'])) {
+                    $this->lastUnslothStatus = $statusResp['data'];
+                }
+            }
+
+            if (is_array($this->lastUnslothStatus) && $this->statusMatchesModel($this->lastUnslothStatus, $canonical, $matched)) {
+                $status = $this->lastUnslothStatus;
+                $isLoaded = true;
+                $detected = true;
+                $source = 'unsloth_inference_status';
+
+                if (array_key_exists('supports_tools', $status)) {
+                    $supportsTools = (bool) $status['supports_tools'];
+                } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
+                    $supportsTools = (bool) ($matched['supports_tools'] ?? false);
+                }
+
+                if (array_key_exists('is_vision', $status)) {
+                    $supportsVision = (bool) $status['is_vision'];
+                } elseif (array_key_exists('supports_vision', $status)) {
+                    $supportsVision = (bool) $status['supports_vision'];
+                } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
+                    $supportsVision = (bool) ($matched['supports_vision'] ?? false);
+                }
+
+                $templateOpts = (!empty($status['chat_template']) && is_string($status['chat_template']))
+                    ? $this->parseReasoningEffortOptionsFromChatTemplate($status['chat_template'])
+                    : [];
+                if (!empty($status['reasoning_effort_options']) && is_array($status['reasoning_effort_options'])) {
+                    $templateOpts = array_values(array_map('strval', $status['reasoning_effort_options']));
+                }
+
+                $reasoningEffortOptions = !empty($templateOpts)
+                    ? $templateOpts
+                    : (is_array($matched['reasoning_effort_options'] ?? null) ? $matched['reasoning_effort_options'] : []);
+
+                if (array_key_exists('supports_reasoning', $status)) {
+                    $supportsReasoning = (bool) $status['supports_reasoning'];
+                } elseif (!empty($reasoningEffortOptions)) {
+                    $supportsReasoning = true;
+                } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
+                    $supportsReasoning = (bool) ($matched['supports_reasoning'] ?? false);
+                }
+
+                if (isset($status['context_length']) && (int) $status['context_length'] > 0) {
+                    $contextLength = (int) $status['context_length'];
+                }
+                if (isset($status['max_context_length']) && (int) $status['max_context_length'] > 0) {
+                    $maxContextLength = (int) $status['max_context_length'];
+                } elseif (isset($status['native_context_length']) && (int) $status['native_context_length'] > 0 && $maxContextLength === null) {
+                    $maxContextLength = (int) $status['native_context_length'];
+                }
+                if (isset($status['parallel_slots']) && is_numeric($status['parallel_slots'])) {
+                    $parallelSlots = (int) $status['parallel_slots'];
+                }
+            }
+        }
+
+        if (!$detected && $matched !== null && !empty($matched['capabilities_detected'])) {
+            $detected = true;
+            $source = (string) ($matched['capabilities_source'] ?? 'model_catalog');
+            $supportsTools = (bool) ($matched['supports_tools'] ?? false);
+            $supportsVision = (bool) ($matched['supports_vision'] ?? false);
+            $supportsReasoning = (bool) ($matched['supports_reasoning'] ?? false);
+            $reasoningEffortOptions = is_array($matched['reasoning_effort_options'] ?? null)
+                ? $matched['reasoning_effort_options']
+                : (is_array($matched['reasoning_options'] ?? null) ? $matched['reasoning_options'] : []);
+        }
+
+        $result = [
+            'model' => $canonical,
+            'detected' => $detected,
+            'source' => $source,
+            'is_loaded' => $isLoaded,
+            'supports_tools' => $supportsTools,
+            'supports_vision' => $supportsVision,
+            'supports_reasoning' => $supportsReasoning,
+            'reasoning_effort_options' => array_values($reasoningEffortOptions),
+            'context_length' => $contextLength,
+            'max_context_length' => $maxContextLength,
+            'parallel_slots' => $parallelSlots,
+            'backend' => $backend,
+        ];
+
+        if (!$this->hasCustomClient) {
+            $this->cacheModelCapabilities($canonical, $result);
+        }
+
+        return $result;
     }
 
     /**
@@ -1162,7 +1348,9 @@ class LmStudioClient
             );
         }
 
+        $this->lastUnslothStatus = null;
         $this->safeCacheForget(self::CACHE_KEY_MODELS);
+        $this->clearCapabilityCaches();
         if (is_array($this->inMemoryModels)) {
             foreach ($this->inMemoryModels as &$entry) {
                 $instances = array_values(array_filter(
@@ -1253,6 +1441,8 @@ class LmStudioClient
      *   thinking_mode: string,
      *   usage: array<string, mixed>,
      *   finish_reason: ?string,
+     *   tool_calls: array<int, array<string, mixed>>,
+     *   has_tool_calls: bool,
      *   raw: array<string, mixed>
      * }
      */
@@ -1275,6 +1465,7 @@ class LmStudioClient
 
         [$cleanAnswer, $inlineReasoning] = $this->splitThinkTags($rawContent);
         $combinedReasoning = $this->combineReasoning($nativeReasoning, $inlineReasoning);
+        $toolCalls = $this->normalizeToolCalls(is_array($msg['tool_calls'] ?? null) ? $msg['tool_calls'] : []);
 
         $thinkingMs = null;
         if ($combinedReasoning !== '') {
@@ -1291,6 +1482,8 @@ class LmStudioClient
             'thinking_mode' => $thinkingMode,
             'usage' => is_array($json['usage'] ?? null) ? $json['usage'] : [],
             'finish_reason' => isset($choice['finish_reason']) ? (string) $choice['finish_reason'] : null,
+            'tool_calls' => $toolCalls,
+            'has_tool_calls' => !empty($toolCalls),
             'raw' => $json,
         ];
     }
@@ -1343,13 +1536,17 @@ class LmStudioClient
     }
 
     /**
-     * Stream OpenAI-compatible SSE chat completions, cleanly splitting CoT reasoning from answer text.
+     * Stream OpenAI-compatible SSE chat completions, cleanly splitting CoT reasoning from answer text
+     * and accumulating chunked tool_calls with cooperative cancellation support.
      *
      * Supported $callbacks keys:
      *  - onThinkingDelta(string $delta, int $elapsedMs): void
      *  - onThinkingDone(int $elapsedMs, bool $hasReasoning): void
      *  - onAnswerDelta(string $delta): void
      *  - onMeta(array $meta): void
+     *  - onToolCallDelta(array $chunk): void
+     *  - onToolCallsComplete(array $toolCalls): void
+     *  - shouldAbort(): bool
      *
      * @param array<int, array<string, mixed>> $messages
      * @param array<string, mixed> $options
@@ -1364,7 +1561,10 @@ class LmStudioClient
      *   actual_model: string,
      *   thinking_mode: string,
      *   usage: array<string, mixed>,
-     *   finish_reason: ?string
+     *   finish_reason: ?string,
+     *   tool_calls: array<int, array<string, mixed>>,
+     *   has_tool_calls: bool,
+     *   aborted: bool
      * }
      */
     public function streamChat(array $messages, ?string $model = null, array $options = [], array $callbacks = []): array
@@ -1377,6 +1577,9 @@ class LmStudioClient
         $onThinkingDone = $callbacks['onThinkingDone'] ?? null;
         $onAnswerDelta = $callbacks['onAnswerDelta'] ?? null;
         $onMeta = $callbacks['onMeta'] ?? null;
+        $onToolCallDelta = $callbacks['onToolCallDelta'] ?? null;
+        $onToolCallsComplete = $callbacks['onToolCallsComplete'] ?? null;
+        $shouldAbort = $callbacks['shouldAbort'] ?? null;
 
         $streamStartedAt = microtime(true);
         $response = $this->openStreamWithRetry($payload, $thinkingMode);
@@ -1387,6 +1590,8 @@ class LmStudioClient
         $usage = [];
         $finishReason = null;
         $actualModel = $resolved['execution'];
+        $rawToolCallsByIndex = [];
+        $aborted = false;
 
         $thinkingStartedAt = null;
         $thinkingElapsedMs = 0;
@@ -1531,6 +1736,11 @@ class LmStudioClient
         $lineBuffer = '';
         $emptyReads = 0;
         while (!$body->eof()) {
+            if (is_callable($shouldAbort) && $shouldAbort()) {
+                $aborted = true;
+                break;
+            }
+
             $bytes = $body->read(4096);
             if ($bytes === '') {
                 if ($body->eof() || ++$emptyReads > 50) {
@@ -1542,6 +1752,11 @@ class LmStudioClient
             $lineBuffer .= $bytes;
 
             while (($nlPos = strpos($lineBuffer, "\n")) !== false) {
+                if (is_callable($shouldAbort) && $shouldAbort()) {
+                    $aborted = true;
+                    break 2;
+                }
+
                 $line = trim(substr($lineBuffer, 0, $nlPos));
                 $lineBuffer = substr($lineBuffer, $nlPos + 1);
 
@@ -1599,6 +1814,65 @@ class LmStudioClient
                 if ($contentDelta !== '') {
                     $processContentChunk($contentDelta);
                 }
+
+                if (!empty($delta['tool_calls']) && is_array($delta['tool_calls'])) {
+                    if ($inThinkTag && $closeBuffer !== '') {
+                        $emitThinking($closeBuffer);
+                        $closeBuffer = '';
+                        $inThinkTag = false;
+                    }
+                    $finishThinking();
+
+                    foreach ($delta['tool_calls'] as $tcChunk) {
+                        if (!is_array($tcChunk)) {
+                            continue;
+                        }
+                        $idx = isset($tcChunk['index']) ? (int) $tcChunk['index'] : count($rawToolCallsByIndex);
+                        if (!isset($rawToolCallsByIndex[$idx])) {
+                            $rawToolCallsByIndex[$idx] = [
+                                'id' => '',
+                                'type' => 'function',
+                                'function' => [
+                                    'name' => '',
+                                    'arguments' => '',
+                                ],
+                            ];
+                        }
+
+                        if (isset($tcChunk['id']) && is_string($tcChunk['id']) && $tcChunk['id'] !== '') {
+                            if ($rawToolCallsByIndex[$idx]['id'] === '') {
+                                $rawToolCallsByIndex[$idx]['id'] = $tcChunk['id'];
+                            }
+                        }
+                        if (isset($tcChunk['type']) && is_string($tcChunk['type']) && $tcChunk['type'] !== '') {
+                            $rawToolCallsByIndex[$idx]['type'] = $tcChunk['type'];
+                        }
+
+                        $fnChunk = is_array($tcChunk['function'] ?? null) ? $tcChunk['function'] : [];
+                        if (isset($fnChunk['name']) && is_string($fnChunk['name']) && $fnChunk['name'] !== '') {
+                            if ($rawToolCallsByIndex[$idx]['function']['name'] === '') {
+                                $rawToolCallsByIndex[$idx]['function']['name'] = $fnChunk['name'];
+                            } elseif ($fnChunk['name'] !== $rawToolCallsByIndex[$idx]['function']['name']) {
+                                $rawToolCallsByIndex[$idx]['function']['name'] .= $fnChunk['name'];
+                            }
+                        }
+                        if (isset($fnChunk['arguments']) && is_string($fnChunk['arguments'])) {
+                            $rawToolCallsByIndex[$idx]['function']['arguments'] .= $fnChunk['arguments'];
+                        }
+
+                        if (is_callable($onToolCallDelta)) {
+                            $onToolCallDelta($tcChunk);
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($aborted) {
+            try {
+                $body->close();
+            } catch (\Throwable) {
+                // ignore stream close error on abort
             }
         }
 
@@ -1621,6 +1895,12 @@ class LmStudioClient
 
         $finishThinking();
 
+        ksort($rawToolCallsByIndex);
+        $toolCalls = $this->normalizeToolCalls(array_values($rawToolCallsByIndex));
+        if (!$aborted && !empty($toolCalls) && is_callable($onToolCallsComplete)) {
+            $onToolCallsComplete($toolCalls);
+        }
+
         $cleanReasoning = trim($fullReasoning);
 
         return [
@@ -1634,6 +1914,257 @@ class LmStudioClient
             'thinking_mode' => $thinkingMode,
             'usage' => $usage,
             'finish_reason' => $finishReason,
+            'tool_calls' => $toolCalls,
+            'has_tool_calls' => !empty($toolCalls),
+            'aborted' => $aborted,
+        ];
+    }
+
+    /**
+     * Normalize raw OpenAI/Unsloth tool_calls payloads with unique IDs and decoded argument diagnostics.
+     *
+     * @param array<int, mixed> $rawToolCalls
+     * @return array<int, array{
+     *   id: string,
+     *   type: string,
+     *   function: array{name: string, arguments: string},
+     *   arguments_decoded: ?array<string, mixed>,
+     *   arguments_valid: bool,
+     *   arguments_error: ?string
+     * }>
+     */
+    public function normalizeToolCalls(array $rawToolCalls): array
+    {
+        $normalized = [];
+        $seenIds = [];
+
+        foreach (array_values($rawToolCalls) as $idx => $tc) {
+            if (!is_array($tc)) {
+                continue;
+            }
+
+            $fn = is_array($tc['function'] ?? null) ? $tc['function'] : [];
+            $name = trim((string) ($fn['name'] ?? $tc['name'] ?? ''));
+            $rawArgs = $fn['arguments'] ?? $tc['arguments'] ?? '';
+
+            $rawId = trim((string) ($tc['id'] ?? ''));
+            if ($rawId === '') {
+                $rawId = 'call_' . ($idx + 1) . '_' . substr(md5($name . '|' . json_encode($rawArgs) . '|' . $idx), 0, 8);
+            }
+            $id = $rawId;
+            $suffix = 2;
+            while (isset($seenIds[$id])) {
+                $id = $rawId . '_' . $suffix++;
+            }
+            $seenIds[$id] = true;
+
+            $decoded = null;
+            $valid = false;
+            $err = null;
+
+            if (is_array($rawArgs)) {
+                $argsString = json_encode($rawArgs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+                $decoded = $rawArgs;
+                $valid = true;
+            } else {
+                $argsString = (string) $rawArgs;
+                $trimmedArgs = trim($argsString);
+                if ($trimmedArgs === '') {
+                    $argsString = '{}';
+                    $decoded = [];
+                    $valid = true;
+                } else {
+                    $parsed = json_decode($trimmedArgs, true);
+                    if (json_last_error() === JSON_ERROR_NONE && is_array($parsed)) {
+                        $decoded = $parsed;
+                        $valid = true;
+                    } elseif (json_last_error() !== JSON_ERROR_NONE) {
+                        $err = json_last_error_msg();
+                    } else {
+                        $err = 'Tool call arguments must decode to a JSON object.';
+                    }
+                }
+            }
+
+            $normalized[] = [
+                'id' => $id,
+                'type' => 'function',
+                'function' => [
+                    'name' => $name,
+                    'arguments' => $argsString,
+                ],
+                'arguments_decoded' => $decoded,
+                'arguments_valid' => $valid,
+                'arguments_error' => $err,
+            ];
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Build an OpenAI-compatible assistant message containing tool_calls for multi-turn tool loops.
+     *
+     * @param array<int, array<string, mixed>> $toolCalls
+     * @return array<string, mixed>
+     */
+    public static function buildAssistantToolCallMessage(array $toolCalls, ?string $content = null): array
+    {
+        $formattedCalls = [];
+        foreach (array_values($toolCalls) as $idx => $tc) {
+            if (!is_array($tc)) {
+                continue;
+            }
+            $fn = is_array($tc['function'] ?? null) ? $tc['function'] : [];
+            $name = trim((string) ($fn['name'] ?? $tc['name'] ?? ''));
+            $args = $fn['arguments'] ?? $tc['arguments'] ?? '{}';
+            if (is_array($args)) {
+                $args = json_encode($args, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+            } else {
+                $args = (string) $args;
+                if (trim($args) === '') {
+                    $args = '{}';
+                }
+            }
+            $id = trim((string) ($tc['id'] ?? ''));
+            if ($id === '') {
+                $id = 'call_' . ($idx + 1);
+            }
+
+            $formattedCalls[] = [
+                'id' => $id,
+                'type' => 'function',
+                'function' => [
+                    'name' => $name,
+                    'arguments' => $args,
+                ],
+            ];
+        }
+
+        return [
+            'role' => 'assistant',
+            'content' => ($content !== null && $content !== '') ? $content : null,
+            'tool_calls' => $formattedCalls,
+        ];
+    }
+
+    /**
+     * Build an OpenAI-compatible role=tool message representing a tool execution result.
+     *
+     * @param array<string, mixed>|string $result
+     * @return array<string, mixed>
+     */
+    public static function buildToolResultMessage(string $toolCallId, string $toolName, array|string $result): array
+    {
+        $content = is_array($result)
+            ? (json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}')
+            : $result;
+
+        $msg = [
+            'role' => 'tool',
+            'tool_call_id' => $toolCallId,
+            'content' => $content,
+        ];
+
+        $cleanName = trim($toolName);
+        if ($cleanName !== '') {
+            $msg['name'] = $cleanName;
+        }
+
+        return $msg;
+    }
+
+    /**
+     * Append an assistant tool_calls turn and corresponding role=tool result messages to conversation history.
+     *
+     * @param array<int, array<string, mixed>> $messages
+     * @param array<int, array<string, mixed>> $toolCalls
+     * @param array<string, array<string, mixed>|string> $toolResultsByCallId
+     * @return array<int, array<string, mixed>>
+     */
+    public static function appendToolRoundMessages(
+        array $messages,
+        array $toolCalls,
+        array $toolResultsByCallId,
+        ?string $assistantContent = null
+    ): array {
+        $messages[] = self::buildAssistantToolCallMessage($toolCalls, $assistantContent);
+
+        foreach ($toolCalls as $tc) {
+            if (!is_array($tc)) {
+                continue;
+            }
+            $callId = trim((string) ($tc['id'] ?? ''));
+            $fn = is_array($tc['function'] ?? null) ? $tc['function'] : [];
+            $toolName = trim((string) ($fn['name'] ?? $tc['name'] ?? ''));
+            $result = $toolResultsByCallId[$callId] ?? ['error' => 'No tool result provided for call ID ' . $callId];
+            $messages[] = self::buildToolResultMessage($callId, $toolName, $result);
+        }
+
+        return $messages;
+    }
+
+    /**
+     * Build a user message supporting plain text or OpenAI multimodal text + image_url content arrays.
+     *
+     * @param array<int, string|array<string, mixed>> $images
+     * @return array<string, mixed>
+     */
+    public static function buildMultimodalUserMessage(string $text, array $images = []): array
+    {
+        if (empty($images)) {
+            return [
+                'role' => 'user',
+                'content' => $text,
+            ];
+        }
+
+        $parts = [];
+        if (trim($text) !== '') {
+            $parts[] = [
+                'type' => 'text',
+                'text' => $text,
+            ];
+        }
+
+        foreach ($images as $img) {
+            if (is_string($img)) {
+                $url = trim($img);
+                if ($url !== '') {
+                    $parts[] = [
+                        'type' => 'image_url',
+                        'image_url' => ['url' => $url],
+                    ];
+                }
+            } elseif (is_array($img)) {
+                if (($img['type'] ?? '') === 'image_url' && is_array($img['image_url'] ?? null) && !empty($img['image_url']['url'])) {
+                    $parts[] = $img;
+                } else {
+                    $url = trim((string) ($img['url'] ?? $img['data_url'] ?? $img['src'] ?? ''));
+                    if ($url !== '') {
+                        $imgObj = ['url' => $url];
+                        if (!empty($img['detail']) && is_string($img['detail'])) {
+                            $imgObj['detail'] = $img['detail'];
+                        }
+                        $parts[] = [
+                            'type' => 'image_url',
+                            'image_url' => $imgObj,
+                        ];
+                    }
+                }
+            }
+        }
+
+        if (empty($parts)) {
+            return [
+                'role' => 'user',
+                'content' => $text,
+            ];
+        }
+
+        return [
+            'role' => 'user',
+            'content' => $parts,
         ];
     }
 
@@ -1766,19 +2297,22 @@ class LmStudioClient
         array $options,
         bool $stream
     ): array {
-        $effort = match ($thinkingMode) {
-            'off' => 'none',
-            'low' => 'low',
-            'high' => 'high',
-            default => 'medium',
-        };
-
         $payload = [
             'model' => $model,
-            'messages' => array_values($messages),
+            'messages' => $this->normalizePayloadMessages($messages),
             'stream' => $stream,
-            'reasoning_effort' => $effort,
         ];
+
+        if ($thinkingMode === 'off') {
+            $payload['enable_thinking'] = false;
+            $payload['chat_template_kwargs'] = ['enable_thinking' => false];
+        } else {
+            $payload['reasoning_effort'] = match ($thinkingMode) {
+                'low' => 'low',
+                'high' => 'xhigh',
+                default => 'medium',
+            };
+        }
 
         if (isset($options['temperature'])) {
             $payload['temperature'] = (float) $options['temperature'];
@@ -1802,7 +2336,210 @@ class LmStudioClient
             $payload['response_format'] = $options['response_format'];
         }
 
+        if (!empty($options['tools']) && is_array($options['tools'])) {
+            $payload['tools'] = array_values($options['tools']);
+            if (array_key_exists('tool_choice', $options) && $options['tool_choice'] !== null) {
+                $payload['tool_choice'] = $options['tool_choice'];
+            }
+            if (array_key_exists('parallel_tool_calls', $options) && $options['parallel_tool_calls'] !== null) {
+                $payload['parallel_tool_calls'] = (bool) $options['parallel_tool_calls'];
+            }
+        }
+
         return $payload;
+    }
+
+    /**
+     * Normalize chat messages for multimodal user content, plain-text system messages,
+     * assistant tool_calls (allowing content: null), and role=tool results.
+     *
+     * @param array<int, array<string, mixed>> $messages
+     * @return array<int, array<string, mixed>>
+     */
+    protected function normalizePayloadMessages(array $messages): array
+    {
+        $normalized = [];
+
+        foreach ($messages as $msg) {
+            if (!is_array($msg)) {
+                continue;
+            }
+
+            $role = strtolower(trim((string) ($msg['role'] ?? 'user')));
+            if ($role === '') {
+                $role = 'user';
+            }
+
+            if ($role === 'system' || $role === 'developer') {
+                $rawContent = $msg['content'] ?? '';
+                if (is_array($rawContent)) {
+                    $rawContent = $this->flattenContentPartsToText($rawContent);
+                }
+                $normalized[] = [
+                    'role' => $role,
+                    'content' => (string) $rawContent,
+                ];
+                continue;
+            }
+
+            if ($role === 'user') {
+                $rawContent = $msg['content'] ?? '';
+                if (is_array($rawContent)) {
+                    $parts = [];
+                    foreach ($rawContent as $part) {
+                        if (is_string($part)) {
+                            if ($part !== '') {
+                                $parts[] = ['type' => 'text', 'text' => $part];
+                            }
+                            continue;
+                        }
+                        if (!is_array($part)) {
+                            continue;
+                        }
+                        $partType = strtolower(trim((string) ($part['type'] ?? '')));
+                        if ($partType === 'text') {
+                            $parts[] = [
+                                'type' => 'text',
+                                'text' => (string) ($part['text'] ?? ''),
+                            ];
+                        } elseif ($partType === 'image_url') {
+                            $imgVal = $part['image_url'] ?? null;
+                            if (is_string($imgVal) && trim($imgVal) !== '') {
+                                $parts[] = [
+                                    'type' => 'image_url',
+                                    'image_url' => ['url' => trim($imgVal)],
+                                ];
+                            } elseif (is_array($imgVal) && !empty($imgVal['url']) && is_string($imgVal['url'])) {
+                                $imgObj = ['url' => trim($imgVal['url'])];
+                                if (!empty($imgVal['detail']) && is_string($imgVal['detail'])) {
+                                    $imgObj['detail'] = $imgVal['detail'];
+                                }
+                                $parts[] = [
+                                    'type' => 'image_url',
+                                    'image_url' => $imgObj,
+                                ];
+                            }
+                        }
+                    }
+                    $normalized[] = [
+                        'role' => 'user',
+                        'content' => !empty($parts) ? $parts : '',
+                    ];
+                } else {
+                    $normalized[] = [
+                        'role' => 'user',
+                        'content' => (string) $rawContent,
+                    ];
+                }
+                continue;
+            }
+
+            if ($role === 'assistant') {
+                $hasToolCalls = !empty($msg['tool_calls']) && is_array($msg['tool_calls']);
+                $rawContent = $msg['content'] ?? ($hasToolCalls ? null : '');
+                if (is_array($rawContent)) {
+                    $rawContent = $this->flattenContentPartsToText($rawContent);
+                }
+
+                $entry = [
+                    'role' => 'assistant',
+                    'content' => ($rawContent === null) ? null : (string) $rawContent,
+                ];
+
+                if ($hasToolCalls) {
+                    $outgoingCalls = [];
+                    foreach (array_values($msg['tool_calls']) as $idx => $tc) {
+                        if (!is_array($tc)) {
+                            continue;
+                        }
+                        $fn = is_array($tc['function'] ?? null) ? $tc['function'] : [];
+                        $name = trim((string) ($fn['name'] ?? $tc['name'] ?? ''));
+                        $args = $fn['arguments'] ?? $tc['arguments'] ?? '{}';
+                        if (is_array($args)) {
+                            $args = json_encode($args, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+                        } else {
+                            $args = (string) $args;
+                            if (trim($args) === '') {
+                                $args = '{}';
+                            }
+                        }
+                        $id = trim((string) ($tc['id'] ?? ''));
+                        if ($id === '') {
+                            $id = 'call_' . ($idx + 1);
+                        }
+                        $outgoingCalls[] = [
+                            'id' => $id,
+                            'type' => 'function',
+                            'function' => [
+                                'name' => $name,
+                                'arguments' => $args,
+                            ],
+                        ];
+                    }
+                    if (!empty($outgoingCalls)) {
+                        $entry['tool_calls'] = $outgoingCalls;
+                        if ($entry['content'] === '') {
+                            $entry['content'] = null;
+                        }
+                    }
+                }
+
+                $normalized[] = $entry;
+                continue;
+            }
+
+            if ($role === 'tool') {
+                $rawContent = $msg['content'] ?? '';
+                if (is_array($rawContent)) {
+                    $rawContent = json_encode($rawContent, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '';
+                }
+                $entry = [
+                    'role' => 'tool',
+                    'tool_call_id' => (string) ($msg['tool_call_id'] ?? ''),
+                    'content' => (string) $rawContent,
+                ];
+                if (!empty($msg['name']) && is_string($msg['name'])) {
+                    $entry['name'] = trim($msg['name']);
+                }
+                $normalized[] = $entry;
+                continue;
+            }
+
+            $rawContent = $msg['content'] ?? '';
+            if (is_array($rawContent)) {
+                $rawContent = $this->flattenContentPartsToText($rawContent);
+            }
+            $normalized[] = [
+                'role' => $role,
+                'content' => (string) $rawContent,
+            ];
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Flatten multimodal/text content parts array into a single text string (dropping images).
+     *
+     * @param array<int, mixed> $parts
+     */
+    protected function flattenContentPartsToText(array $parts): string
+    {
+        $chunks = [];
+        foreach ($parts as $part) {
+            if (is_string($part)) {
+                if (trim($part) !== '') {
+                    $chunks[] = $part;
+                }
+            } elseif (is_array($part) && strtolower(trim((string) ($part['type'] ?? ''))) === 'text') {
+                $text = (string) ($part['text'] ?? '');
+                if (trim($text) !== '') {
+                    $chunks[] = $text;
+                }
+            }
+        }
+
+        return implode("\n", $chunks);
     }
 
     /**
@@ -1900,25 +2637,47 @@ class LmStudioClient
             return false;
         }
 
-        return (bool) preg_match('/reasoning_effort|reasoning|unsupported|unknown\s+field|unrecognized/i', $errorText);
+        return (bool) preg_match('/reasoning_effort|enable_thinking|chat_template_kwargs|xhigh|reasoning|unsupported|unknown\s+field|unrecognized/i', $errorText);
     }
 
     /**
-     * Strip `reasoning_effort` for older servers and inject `/no_think` on the last user message when mode=off.
+     * Strip `reasoning_effort`, `enable_thinking`, `chat_template_kwargs` for older servers
+     * and inject `/no_think` on the last user message (string or multimodal content array) when mode=off.
      *
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
     protected function stripReasoningEffortFallback(array $payload, string $thinkingMode): array
     {
-        unset($payload['reasoning_effort']);
+        unset($payload['reasoning_effort'], $payload['enable_thinking'], $payload['chat_template_kwargs']);
 
         if ($thinkingMode === 'off' && !empty($payload['messages']) && is_array($payload['messages'])) {
             for ($i = count($payload['messages']) - 1; $i >= 0; $i--) {
                 if (($payload['messages'][$i]['role'] ?? '') === 'user') {
                     $content = $payload['messages'][$i]['content'] ?? '';
-                    if (is_string($content) && !str_contains($content, '/no_think')) {
-                        $payload['messages'][$i]['content'] = rtrim($content) . "\n/no_think";
+                    if (is_string($content)) {
+                        if (!str_contains($content, '/no_think')) {
+                            $payload['messages'][$i]['content'] = rtrim($content) . "\n/no_think";
+                        }
+                    } elseif (is_array($content)) {
+                        $alreadyHasNoThink = false;
+                        $lastTextIdx = null;
+                        foreach ($content as $partIdx => $part) {
+                            if (is_array($part) && ($part['type'] ?? '') === 'text' && isset($part['text']) && is_string($part['text'])) {
+                                $lastTextIdx = $partIdx;
+                                if (str_contains($part['text'], '/no_think')) {
+                                    $alreadyHasNoThink = true;
+                                }
+                            }
+                        }
+                        if (!$alreadyHasNoThink) {
+                            if ($lastTextIdx !== null) {
+                                $content[$lastTextIdx]['text'] = rtrim($content[$lastTextIdx]['text']) . "\n/no_think";
+                            } else {
+                                $content[] = ['type' => 'text', 'text' => '/no_think'];
+                            }
+                            $payload['messages'][$i]['content'] = $content;
+                        }
                     }
                     break;
                 }
@@ -2047,8 +2806,10 @@ class LmStudioClient
 
         foreach ($catalog as $key => $entry) {
             $idLower = strtolower((string) ($entry['id'] ?? ''));
+            $slugLower = strtolower(trim((string) ($entry['slug'] ?? '')));
+            $instLower = strtolower(trim((string) ($entry['instance_id'] ?? '')));
             $localRefLower = strtolower(trim((string) ($entry['local_ref'] ?? '')));
-            $matchKeys = array_values(array_filter([$idLower, $localRefLower]));
+            $matchKeys = array_values(array_filter([$idLower, $localRefLower, $instLower, $slugLower]));
 
             $isActive = !empty($matchKeys) && !empty(array_intersect($matchKeys, $activeIdsLower));
             $isListedLoaded = !empty($matchKeys) && !empty(array_intersect($matchKeys, $loadedLower));
@@ -2077,18 +2838,44 @@ class LmStudioClient
             }
 
             if ($isActive || ($isListedLoaded && empty($activeIdsLower))) {
+                $entry['capabilities_detected'] = true;
+                $entry['capabilities_source'] = 'unsloth_inference_status';
+
                 if ($statusMaxCtx !== null && empty($entry['max_context_length'])) {
                     $entry['max_context_length'] = $statusMaxCtx;
                 }
+
+                $templateOpts = (!empty($status['chat_template']) && is_string($status['chat_template']))
+                    ? $this->parseReasoningEffortOptionsFromChatTemplate($status['chat_template'])
+                    : [];
+                if (!empty($status['reasoning_effort_options']) && is_array($status['reasoning_effort_options'])) {
+                    $templateOpts = array_values(array_map('strval', $status['reasoning_effort_options']));
+                }
+                if (!empty($templateOpts)) {
+                    $entry['reasoning_effort_options'] = $templateOpts;
+                    $entry['reasoning_options'] = $templateOpts;
+                } elseif (!isset($entry['reasoning_effort_options']) || !is_array($entry['reasoning_effort_options'])) {
+                    $entry['reasoning_effort_options'] = [];
+                }
+
+                if (isset($status['parallel_slots']) && is_numeric($status['parallel_slots'])) {
+                    $entry['parallel_slots'] = (int) $status['parallel_slots'];
+                }
+
                 if (array_key_exists('supports_reasoning', $status)) {
                     $entry['supports_reasoning'] = (bool) $status['supports_reasoning'];
-                    $entry['thinking_modes'] = $entry['supports_reasoning'] ? ['off', 'low', 'medium', 'high'] : ['off'];
+                } elseif (!empty($entry['reasoning_effort_options'])) {
+                    $entry['supports_reasoning'] = true;
                 }
+                $entry['thinking_modes'] = !empty($entry['supports_reasoning']) ? ['off', 'low', 'medium', 'high'] : ['off'];
+
                 if (array_key_exists('supports_tools', $status)) {
                     $entry['supports_tools'] = (bool) $status['supports_tools'];
                 }
                 if (array_key_exists('is_vision', $status)) {
                     $entry['supports_vision'] = (bool) $status['is_vision'];
+                } elseif (array_key_exists('supports_vision', $status)) {
+                    $entry['supports_vision'] = (bool) $status['supports_vision'];
                 }
                 if (!empty($status['gguf_variant']) && is_string($status['gguf_variant']) && empty($entry['quantization'])) {
                     $entry['quantization'] = trim($status['gguf_variant']);
@@ -2298,31 +3085,45 @@ class LmStudioClient
         $capabilities = $raw['capabilities'] ?? null;
         $supportsVision = $type === 'vlm';
         $supportsTools = false;
-        $supportsReasoning = null;
-        $reasoningOptions = null;
+        $supportsReasoning = false;
+        $reasoningOptions = [];
+        $capabilitiesDetected = ($type === 'vlm');
+        $capabilitiesSource = $capabilitiesDetected ? 'model_catalog' : null;
+        $parallelSlots = isset($raw['parallel_slots']) && is_numeric($raw['parallel_slots'])
+            ? (int) $raw['parallel_slots']
+            : null;
 
         if (is_array($capabilities)) {
             if (array_key_exists('vision', $capabilities)) {
                 $supportsVision = (bool) $capabilities['vision'];
+                $capabilitiesDetected = true;
             } elseif (in_array('vision', $capabilities, true)) {
                 $supportsVision = true;
+                $capabilitiesDetected = true;
             }
 
             if (array_key_exists('trained_for_tool_use', $capabilities)) {
                 $supportsTools = (bool) $capabilities['trained_for_tool_use'];
+                $capabilitiesDetected = true;
             } elseif (array_key_exists('tool_use', $capabilities)) {
                 $supportsTools = (bool) $capabilities['tool_use'];
-            } elseif (in_array('tool_use', $capabilities, true)) {
+                $capabilitiesDetected = true;
+            } elseif (array_key_exists('tools', $capabilities)) {
+                $supportsTools = (bool) $capabilities['tools'];
+                $capabilitiesDetected = true;
+            } elseif (in_array('tool_use', $capabilities, true) || in_array('trained_for_tool_use', $capabilities, true)) {
                 $supportsTools = true;
+                $capabilitiesDetected = true;
             }
 
             if (array_key_exists('reasoning', $capabilities)) {
+                $capabilitiesDetected = true;
                 $rCap = $capabilities['reasoning'];
                 if (is_bool($rCap)) {
                     $supportsReasoning = $rCap;
                 } elseif (is_array($rCap)) {
                     $allowed = $rCap['allowed_options'] ?? $rCap['options'] ?? [];
-                    if (is_array($allowed)) {
+                    if (is_array($allowed) && !empty($allowed)) {
                         $reasoningOptions = array_values(array_map('strval', $allowed));
                         $nonOff = array_filter($reasoningOptions, fn ($opt) => !in_array(strtolower($opt), ['off', 'none', 'false'], true));
                         $supportsReasoning = !empty($nonOff);
@@ -2331,21 +3132,51 @@ class LmStudioClient
                     }
                 }
             }
+
+            if ($capabilitiesDetected) {
+                $capabilitiesSource = 'model_catalog';
+            }
         }
 
-        if (isset($raw['supports_vision'])) {
+        if (array_key_exists('supports_vision', $raw)) {
             $supportsVision = (bool) $raw['supports_vision'];
-        } elseif (isset($raw['is_vision'])) {
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
+        } elseif (array_key_exists('is_vision', $raw)) {
             $supportsVision = (bool) $raw['is_vision'];
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
         }
-        if (isset($raw['supports_tools'])) {
+        if (array_key_exists('supports_tools', $raw)) {
             $supportsTools = (bool) $raw['supports_tools'];
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
         }
-        if (isset($raw['supports_reasoning'])) {
+        if (array_key_exists('supports_reasoning', $raw)) {
             $supportsReasoning = (bool) $raw['supports_reasoning'];
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
         }
-        if ($supportsReasoning === null) {
-            $supportsReasoning = $this->inferReasoningSupport($id, $architecture);
+        if (!empty($raw['reasoning_effort_options']) && is_array($raw['reasoning_effort_options'])) {
+            $reasoningOptions = array_values(array_map('strval', $raw['reasoning_effort_options']));
+            if (!array_key_exists('supports_reasoning', $raw) && !empty($reasoningOptions)) {
+                $supportsReasoning = true;
+            }
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
+        }
+        if (!empty($raw['chat_template']) && is_string($raw['chat_template'])) {
+            $parsedTemplateOpts = $this->parseReasoningEffortOptionsFromChatTemplate($raw['chat_template']);
+            if (!empty($parsedTemplateOpts)) {
+                if (empty($reasoningOptions)) {
+                    $reasoningOptions = $parsedTemplateOpts;
+                }
+                if (!array_key_exists('supports_reasoning', $raw)) {
+                    $supportsReasoning = true;
+                }
+            }
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
         }
 
         $thinkingModes = $supportsReasoning ? ['off', 'low', 'medium', 'high'] : ['off'];
@@ -2373,11 +3204,15 @@ class LmStudioClient
             'state' => $isLoaded ? 'loaded' : 'not-loaded',
             'is_default' => $isDefault,
             'is_embedding' => false,
+            'capabilities_detected' => $capabilitiesDetected,
+            'capabilities_source' => $capabilitiesSource,
             'supports_reasoning' => $supportsReasoning,
-            'reasoning_options' => $reasoningOptions,
+            'reasoning_options' => !empty($reasoningOptions) ? $reasoningOptions : null,
+            'reasoning_effort_options' => $reasoningOptions,
             'thinking_modes' => $thinkingModes,
             'supports_vision' => $supportsVision,
             'supports_tools' => $supportsTools,
+            'parallel_slots' => $parallelSlots,
             'tag' => $tag,
         ];
     }
@@ -2425,6 +3260,12 @@ class LmStudioClient
             }));
         }
         $supportsReasoning = !empty($base['supports_reasoning']) || !empty($incoming['supports_reasoning']);
+        $supportsVision = !empty($base['supports_vision']) || !empty($incoming['supports_vision']);
+        $supportsTools = !empty($base['supports_tools']) || !empty($incoming['supports_tools']);
+        $capabilitiesDetected = !empty($base['capabilities_detected']) || !empty($incoming['capabilities_detected']);
+        $reasoningEffortOptions = !empty($incoming['reasoning_effort_options'])
+            ? $incoming['reasoning_effort_options']
+            : ($base['reasoning_effort_options'] ?? []);
         $isUnsloth = str_starts_with((string) ($base['tag'] ?? ''), 'Unsloth Studio')
             || str_starts_with((string) ($incoming['tag'] ?? ''), 'Unsloth Studio')
             || $this->isUnslothBackend();
@@ -2439,10 +3280,169 @@ class LmStudioClient
             'state' => $isLoaded ? 'loaded' : 'not-loaded',
             'loaded_instances' => $instances,
             'instance_id' => $base['instance_id'] ?? $incoming['instance_id'] ?? null,
+            'capabilities_detected' => $capabilitiesDetected,
+            'capabilities_source' => $incoming['capabilities_source'] ?? $base['capabilities_source'] ?? null,
             'supports_reasoning' => $supportsReasoning,
+            'supports_vision' => $supportsVision,
+            'supports_tools' => $supportsTools,
+            'reasoning_effort_options' => $reasoningEffortOptions,
+            'parallel_slots' => $incoming['parallel_slots'] ?? $base['parallel_slots'] ?? null,
             'thinking_modes' => $supportsReasoning ? ['off', 'low', 'medium', 'high'] : ['off'],
             'tag' => $tag,
         ]);
+    }
+
+    /**
+     * Parse allowed `reasoning_effort` values dynamically from a GGUF Jinja chat_template string.
+     *
+     * @return array<int, string>
+     */
+    protected function parseReasoningEffortOptionsFromChatTemplate(?string $chatTemplate): array
+    {
+        $tpl = trim((string) ($chatTemplate ?? ''));
+        if ($tpl === '') {
+            return [];
+        }
+
+        $found = [];
+
+        if (preg_match_all('/reasoning_effort\s+(?:not\s+)?in\s*[\[\(]([^\]\)]+)[\]\)]/i', $tpl, $listMatches)) {
+            foreach ($listMatches[1] as $inner) {
+                if (preg_match_all('/[\'"]([a-z0-9_-]+)[\'"]/i', $inner, $litMatches)) {
+                    foreach ($litMatches[1] as $opt) {
+                        $found[] = strtolower(trim($opt));
+                    }
+                }
+            }
+        }
+
+        if (preg_match_all('/reasoning_effort\s+in\s*\{([^}]+)\}/i', $tpl, $dictMatches)) {
+            foreach ($dictMatches[1] as $inner) {
+                if (preg_match_all('/[\'"]([a-z0-9_-]+)[\'"]\s*:/i', $inner, $keyMatches)) {
+                    foreach ($keyMatches[1] as $opt) {
+                        $found[] = strtolower(trim($opt));
+                    }
+                }
+            }
+        }
+
+        if (preg_match_all('/reasoning_effort\s*(?:==|!=)\s*[\'"]([a-z0-9_-]+)[\'"]/i', $tpl, $eqMatches)) {
+            foreach ($eqMatches[1] as $opt) {
+                $found[] = strtolower(trim($opt));
+            }
+        }
+
+        if (preg_match_all('/[\'"]([a-z0-9_-]+)[\'"]\s*(?:==|!=)\s*reasoning_effort/i', $tpl, $revEqMatches)) {
+            foreach ($revEqMatches[1] as $opt) {
+                $found[] = strtolower(trim($opt));
+            }
+        }
+
+        $allowedValid = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+        $ordered = [];
+        foreach ($found as $opt) {
+            if (in_array($opt, $allowedValid, true) && !in_array($opt, $ordered, true)) {
+                $ordered[] = $opt;
+            }
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Check whether an Unsloth /api/inference/status payload corresponds to a given canonical model.
+     *
+     * @param array<string, mixed> $status
+     * @param array<string, mixed>|null $matched
+     */
+    protected function statusMatchesModel(array $status, string $canonical, ?array $matched): bool
+    {
+        $slug = str_contains($canonical, '/') ? substr($canonical, strrpos($canonical, '/') + 1) : $canonical;
+        $matchTargets = array_values(array_unique(array_filter(array_map(
+            static fn ($v) => is_string($v) ? strtolower(trim($v)) : '',
+            [
+                $canonical,
+                $slug,
+                $matched['local_ref'] ?? '',
+                $matched['instance_id'] ?? '',
+            ]
+        ))));
+
+        if (empty($matchTargets)) {
+            return false;
+        }
+
+        $statusIds = array_values(array_unique(array_filter(array_map(
+            static fn ($v) => is_string($v) ? strtolower(trim($v)) : '',
+            array_merge(
+                [$status['active_model'] ?? '', $status['model_identifier'] ?? ''],
+                is_array($status['loaded'] ?? null) ? $status['loaded'] : [],
+                is_array($status['serving'] ?? null) ? $status['serving'] : []
+            )
+        ))));
+
+        return !empty(array_intersect($matchTargets, $statusIds));
+    }
+
+    protected function capabilitiesCacheKey(string $canonical): string
+    {
+        return 'lmstudio.capabilities.' . md5(strtolower(trim($canonical)));
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     */
+    protected function cacheModelCapabilities(string $canonical, array $result): void
+    {
+        $key = $this->capabilitiesCacheKey($canonical);
+        $this->capabilityCacheKeys[$key] = true;
+        $this->safeCachePut($key, $result, 60);
+
+        $index = $this->safeCacheGet('lmstudio.capabilities_index');
+        $keys = is_array($index) ? $index : [];
+        if (!in_array($key, $keys, true)) {
+            $keys[] = $key;
+            $this->safeCachePut('lmstudio.capabilities_index', $keys, 300);
+        }
+    }
+
+    protected function clearCapabilityCaches(): void
+    {
+        if ($this->hasCustomClient) {
+            $this->capabilityCacheKeys = [];
+            return;
+        }
+
+        $keys = array_keys($this->capabilityCacheKeys);
+        $index = $this->safeCacheGet('lmstudio.capabilities_index');
+        if (is_array($index)) {
+            array_push($keys, ...$index);
+        }
+
+        $modelIds = [$this->defaultModel];
+        if (is_array($this->inMemoryModels)) {
+            foreach ($this->inMemoryModels as $entry) {
+                if (!empty($entry['id'])) {
+                    $modelIds[] = (string) $entry['id'];
+                }
+            }
+        }
+        foreach (User::ALL_AI_MODELS as $knownId) {
+            $modelIds[] = $knownId;
+        }
+
+        foreach (array_unique($modelIds) as $id) {
+            if (is_string($id) && trim($id) !== '') {
+                $keys[] = $this->capabilitiesCacheKey($id);
+            }
+        }
+
+        foreach (array_unique($keys) as $key) {
+            $this->safeCacheForget($key);
+        }
+
+        $this->safeCacheForget('lmstudio.capabilities_index');
+        $this->capabilityCacheKeys = [];
     }
 
     protected function inferReasoningSupport(string $id, ?string $architecture): bool
@@ -2631,8 +3631,10 @@ class LmStudioClient
     protected function clearModelCache(): void
     {
         $this->inMemoryModels = null;
+        $this->lastUnslothStatus = null;
         if (!$this->hasCustomClient) {
             $this->safeCacheForget(self::CACHE_KEY_MODELS);
+            $this->clearCapabilityCaches();
         }
     }
 
