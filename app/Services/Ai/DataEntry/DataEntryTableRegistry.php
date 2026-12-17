@@ -248,8 +248,13 @@ class DataEntryTableRegistry
             ];
         }
 
-        $user->loadMissing('role');
-        if ($user->is_active === false || !$user->role) {
+        $userKey = $user->getKey();
+        /** @var User|null $freshUser */
+        $freshUser = $userKey !== null
+            ? User::withTrashed()->with('role')->find($userKey)
+            : null;
+
+        if (!$freshUser || $freshUser->trashed() || $freshUser->is_active === false || !$freshUser->role) {
             return [
                 'allowed' => false,
                 'reason' => 'User account is inactive or has no assigned role.',
@@ -262,7 +267,7 @@ class DataEntryTableRegistry
 
         $requiredMutationPerms = $adapter->requiredMutationPermissions($cleanOp, $rowCount);
         $requiredTablePerms = $adapter->requiredPermissions($cleanOp);
-        $rolePerms = is_array($user->role->permissions) ? $user->role->permissions : [];
+        $rolePerms = is_array($freshUser->role->permissions) ? $freshUser->role->permissions : [];
 
         // 1. Explicit opt-in AI mutation permissions (NEVER bypassed by is_super_admin)
         $missing = [];
@@ -286,7 +291,7 @@ class DataEntryTableRegistry
         // 2. Domain module permissions (OR semantics within adapter list; respects Role::hasPermission)
         $hasDomainPerm = false;
         foreach ($requiredTablePerms as $perm) {
-            if ($user->hasPermission($perm)) {
+            if ($freshUser->hasPermission($perm)) {
                 $hasDomainPerm = true;
                 break;
             }

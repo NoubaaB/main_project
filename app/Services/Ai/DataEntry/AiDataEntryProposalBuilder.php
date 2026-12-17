@@ -426,6 +426,17 @@ class AiDataEntryProposalBuilder
             $chunkChecksums = array_map(static fn (array $c): string => (string) $c['checksum'], $chunkMetaList);
             $stagedDigest = hash('sha256', implode('|', $chunkChecksums));
 
+            $highImpactThreshold = max(1, (int) config('ai_mutations.high_impact_row_threshold', 10));
+            $isBulk = $validRows > 1;
+            $riskLevel = ($isBulk || $validRows >= $highImpactThreshold || $operationType === AiDataEntryBatch::OP_UPDATE)
+                ? AiMutationProposal::RISK_HIGH
+                : AiMutationProposal::RISK_MEDIUM;
+            $environment = app()->environment();
+
+            $previewDigest = AiDataEntryBatch::computeBindingHash($previewSample);
+            $validationErrorsDigest = AiDataEntryBatch::computeBindingHash($validationErrors);
+            $warningsDigest = AiDataEntryBatch::computeBindingHash(array_values($warnings));
+
             $canonicalPayload = [
                 'batch_uuid' => $batchUuid,
                 'user_id' => (int) $user->id,
@@ -438,13 +449,18 @@ class AiDataEntryProposalBuilder
                 'total_rows' => $totalRows,
                 'valid_rows' => $validRows,
                 'invalid_rows' => $invalidRows,
+                'estimated_inserts' => $potentialInserts,
+                'estimated_updates' => $potentialUpdates,
+                'estimated_skips' => $potentialSkips,
                 'total_chunks' => $totalChunks,
                 'staged_digest' => $stagedDigest,
+                'environment' => $environment,
+                'risk_level' => $riskLevel,
+                'preview_digest' => $previewDigest,
+                'validation_errors_digest' => $validationErrorsDigest,
+                'warnings_digest' => $warningsDigest,
             ];
-            $canonicalHash = hash(
-                'sha256',
-                json_encode($canonicalPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
-            );
+            $canonicalHash = AiDataEntryBatch::computeBindingHash($canonicalPayload);
 
             $manifestPath = "{$batchDir}/manifest.json";
             $manifest = array_merge($canonicalPayload, [
@@ -457,12 +473,6 @@ class AiDataEntryProposalBuilder
                 $manifestPath,
                 json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
             );
-
-            $highImpactThreshold = max(1, (int) config('ai_mutations.high_impact_row_threshold', 10));
-            $isBulk = $validRows > 1;
-            $riskLevel = ($isBulk || $validRows >= $highImpactThreshold || $operationType === AiDataEntryBatch::OP_UPDATE)
-                ? AiMutationProposal::RISK_HIGH
-                : AiMutationProposal::RISK_MEDIUM;
 
             $satisfiedTablePermissions = $this->resolveSatisfiedDomainPermissions($user, $adapter->requiredPermissions($operationType));
 
@@ -494,7 +504,7 @@ class AiDataEntryProposalBuilder
                 'warnings' => array_values($warnings),
                 'batch_uuid' => $batchUuid,
                 'canonical_hash' => $canonicalHash,
-                'environment' => app()->environment(),
+                'environment' => $environment,
                 'confirmation_requirements' => [
                     'owner_only' => true,
                     'checkbox_acknowledgment' => true,
@@ -542,8 +552,16 @@ class AiDataEntryProposalBuilder
                     'total_rows' => $totalRows,
                     'valid_rows' => $validRows,
                     'invalid_rows' => $invalidRows,
+                    'estimated_inserts' => $potentialInserts,
+                    'estimated_updates' => $potentialUpdates,
+                    'estimated_skips' => $potentialSkips,
                     'total_chunks' => $totalChunks,
                     'chunk_size' => $chunkSize,
+                    'environment' => $environment,
+                    'risk_level' => $riskLevel,
+                    'preview_digest' => $previewDigest,
+                    'validation_errors_digest' => $validationErrorsDigest,
+                    'warnings_digest' => $warningsDigest,
                 ],
                 'required_permissions' => $satisfiedTablePermissions,
                 'conversation_id' => $context['conversation_id'] ?? ($input['conversation_id'] ?? null),

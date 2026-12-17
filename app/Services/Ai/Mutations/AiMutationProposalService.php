@@ -3,6 +3,7 @@
 namespace App\Services\Ai\Mutations;
 
 use App\Models\AiConversation;
+use App\Models\AiDataEntryBatch;
 use App\Models\AiMessage;
 use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
@@ -1021,6 +1022,9 @@ class AiMutationProposalService
             AiMutationProposal::STATUS_AWAITING_CONFIRMATION,
             AiMutationProposal::STATUS_QUEUED,
         ];
+        if ((string) $p->module_key === DataEntryMutationCatalog::MODULE_KEY) {
+            $cancellable[] = AiMutationProposal::STATUS_EXECUTING;
+        }
 
         $cleanReason = $reason !== null && trim($reason) !== ''
             ? Str::limit(trim($reason), 255, '')
@@ -1033,7 +1037,16 @@ class AiMutationProposalService
                 ->lockForUpdate()
                 ->first();
 
-            if (!$locked || !in_array($locked->status, $cancellable, true)) {
+            $lockedCancellable = $cancellable;
+            if (
+                $locked
+                && (string) $locked->module_key === DataEntryMutationCatalog::MODULE_KEY
+                && !in_array(AiMutationProposal::STATUS_EXECUTING, $lockedCancellable, true)
+            ) {
+                $lockedCancellable[] = AiMutationProposal::STATUS_EXECUTING;
+            }
+
+            if (!$locked || !in_array($locked->status, $lockedCancellable, true)) {
                 return [
                     'ok' => false,
                     'status' => $locked?->status ?? $p->status,
@@ -1046,6 +1059,24 @@ class AiMutationProposalService
             $locked->cancellation_reason = $cleanReason;
             $locked->challenge_phrase = null;
             $locked->save();
+
+            /** @var AiDataEntryBatch|null $linkedBatch */
+            $linkedBatch = AiDataEntryBatch::query()
+                ->where('proposal_id', $locked->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($linkedBatch && !in_array($linkedBatch->status, [
+                AiDataEntryBatch::STATUS_COMPLETED,
+                AiDataEntryBatch::STATUS_ROLLED_BACK,
+                AiDataEntryBatch::STATUS_CANCELLED,
+            ], true)) {
+                $linkedBatch->status = AiDataEntryBatch::STATUS_CANCELLED;
+                if ($linkedBatch->finished_at === null) {
+                    $linkedBatch->finished_at = now()->utc()->setMicrosecond(0);
+                }
+                $linkedBatch->save();
+            }
 
             return [
                 'ok' => true,

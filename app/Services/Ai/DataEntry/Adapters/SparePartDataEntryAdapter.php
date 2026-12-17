@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\DataEntry\Adapters;
 
+use App\Exceptions\SparePartConflictException;
 use App\Models\AiDataEntryBatch;
 use App\Models\SparePart;
 use App\Models\SparePartCategory;
@@ -12,8 +13,12 @@ use App\Models\Warehouse;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\Ai\DataEntry\DataEntryAdapterInterface;
 use App\Services\SpareParts\SparePartsDomainService;
+use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * Domain-aware Data Entry adapter for `spare_parts`.
@@ -226,7 +231,6 @@ class SparePartDataEntryAdapter implements DataEntryAdapterInterface
             'brand' => $this->nullableTrimmed($row['brand'] ?? null, 120),
             'machine_compatibility' => $this->nullableTrimmed($row['machine_compatibility'] ?? null, 255),
             'unit' => $unit,
-            'current_stock' => round((float) $currentStock, 2),
             'min_stock' => round((float) $minStock, 2),
             'max_stock' => $maxStock !== null ? round((float) $maxStock, 2) : null,
             'unit_price' => round((float) $unitPrice, 2),
@@ -234,6 +238,10 @@ class SparePartDataEntryAdapter implements DataEntryAdapterInterface
             'is_active' => $isActive,
             'notes' => $this->nullableTrimmed($row['notes'] ?? null, 2000),
         ];
+
+        if ($operation !== AiDataEntryBatch::OP_UPDATE) {
+            $normalized['current_stock'] = round((float) $currentStock, 2);
+        }
 
         return [
             'valid' => true,
@@ -378,7 +386,7 @@ class SparePartDataEntryAdapter implements DataEntryAdapterInterface
         /** @var SparePart $existing */
         $before = [];
         foreach (SparePartsDomainService::CATALOG_UPDATE_ALLOWLIST as $field) {
-            $before[$field] = $existing->getAttribute($field);
+            $before[$field] = $this->normalizeSnapshotAttribute($field, $existing->getAttribute($field));
         }
 
         return [
@@ -387,26 +395,117 @@ class SparePartDataEntryAdapter implements DataEntryAdapterInterface
         ];
     }
 
-    public function compensateInsertedIds(array $ids): array
+    public function computeRecordFingerprint(Model $record): string
+    {
+        /** @var SparePart $record */
+        $snap = $this->captureBeforeSnapshot($record);
+        $fields = $snap['before'];
+        $fields['current_stock'] = round((float) ($record->getAttribute('current_stock') ?? 0), 2);
+
+        $payload = [
+            'table' => $this->tableName(),
+            'id' => (int) $record->getKey(),
+            'fields' => $fields,
+            'updated_at' => $this->formatTimestampIso($record->getAttribute('updated_at')),
+            'deleted_at' => $this->formatTimestampIso($record->getAttribute('deleted_at')),
+        ];
+
+        return hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    public function captureInsertedVersion(Model $created, string $batchUuid): array
+    {
+        /** @var SparePart $fresh */
+        $fresh = $created->fresh() ?? $created;
+
+        return [
+            'kind' => 'inserted',
+            'id' => (int) $fresh->getKey(),
+            'batch_uuid' => $batchUuid,
+            'initial_stock' => round((float) ($fresh->current_stock ?? 0), 2),
+            'after_updated_at' => $this->formatTimestampIso($fresh->getAttribute('updated_at')),
+            'after_fingerprint' => $this->computeRecordFingerprint($fresh),
+        ];
+    }
+
+    public function captureUpdateCompensation(array $beforeSnapshot, Model $updated, string $batchUuid): array
+    {
+        $fresh = $updated->fresh() ?? $updated;
+        $before = is_array($beforeSnapshot['before'] ?? null) ? $beforeSnapshot['before'] : [];
+        $afterState = $this->captureBeforeSnapshot($fresh)['before'];
+
+        $changedFields = [];
+        $afterValues = [];
+        foreach ($before as $field => $beforeVal) {
+            $afterVal = $afterState[$field] ?? null;
+            if (!$this->valuesEqual($beforeVal, $afterVal)) {
+                $changedFields[] = (string) $field;
+                $afterValues[(string) $field] = $afterVal;
+            }
+        }
+
+        return [
+            'kind' => 'updated',
+            'id' => (int) ($beforeSnapshot['id'] ?? $fresh->getKey()),
+            'batch_uuid' => $batchUuid,
+            'before' => $before,
+            'changed_fields' => $changedFields,
+            'after_values' => $afterValues,
+            'after_updated_at' => $this->formatTimestampIso($fresh->getAttribute('updated_at')),
+            'after_fingerprint' => $this->computeRecordFingerprint($fresh),
+        ];
+    }
+
+    public function compensateInsertedIds(array $ids, array $insertedMetaById = [], array $context = []): array
     {
         $reverted = 0;
         $skipped = [];
+        $conflicts = [];
+        $records = [];
         $errors = [];
 
         $cleanIds = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($v) => $v > 0)));
         if (empty($cleanIds)) {
-            return ['reverted_count' => 0, 'skipped_ids' => [], 'errors' => []];
+            return [
+                'reverted_count' => 0,
+                'skipped_ids' => [],
+                'conflicts' => [],
+                'records' => [],
+                'errors' => [],
+            ];
         }
 
-        $parts = SparePart::whereIn('id', $cleanIds)->get();
-        $foundIds = $parts->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $parts = SparePart::withTrashed()
+            ->whereIn('id', $cleanIds)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy(fn (SparePart $p): int => (int) $p->id);
+
+        $expectedBatchUuid = isset($context['batch_uuid']) ? (string) $context['batch_uuid'] : null;
+
         foreach ($cleanIds as $id) {
-            if (!in_array($id, $foundIds, true)) {
+            /** @var SparePart|null $part */
+            $part = $parts->get($id);
+            if (!$part || $part->trashed()) {
                 $skipped[] = $id;
+                $records[] = [
+                    'id' => $id,
+                    'kind' => 'inserted',
+                    'status' => 'skipped',
+                    'reason' => $part ? 'already_deleted' : 'not_found',
+                ];
+                continue;
             }
-        }
 
-        foreach ($parts as $part) {
+            $meta = is_array($insertedMetaById[$id] ?? null) ? $insertedMetaById[$id] : null;
+            if ($meta !== null && $expectedBatchUuid !== null && !empty($meta['batch_uuid']) && (string) $meta['batch_uuid'] !== $expectedBatchUuid) {
+                $msg = "Skipped rollback of SparePart #{$id} ({$part->reference}): record belongs to a different batch.";
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'batch_scope_mismatch', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'batch_scope_mismatch'];
+                continue;
+            }
+
             // Block rollback if non-opening movements or invoiced movements exist
             $hasExternalMovements = SparePartMovement::where('spare_part_id', $part->id)
                 ->where(function ($q) {
@@ -416,56 +515,236 @@ class SparePartDataEntryAdapter implements DataEntryAdapterInterface
                 ->exists();
 
             if ($hasExternalMovements) {
+                $msg = "Skipped rollback of SparePart #{$part->id} ({$part->reference}): subsequent stock movements exist.";
                 $skipped[] = (int) $part->id;
-                $errors[] = "Skipped rollback of SparePart #{$part->id} ({$part->reference}): subsequent stock movements exist.";
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'external_stock_movements', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'external_stock_movements'];
                 continue;
+            }
+
+            $openingMovements = SparePartMovement::where('spare_part_id', $part->id)
+                ->where('reason', 'Initial stock')
+                ->lockForUpdate()
+                ->get();
+
+            if ($openingMovements->count() > 1) {
+                $msg = "Skipped rollback of SparePart #{$part->id} ({$part->reference}): multiple stock movements detected.";
+                $skipped[] = $id;
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'external_stock_movements', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'external_stock_movements'];
+                continue;
+            }
+
+            $expectedInitialStock = $meta !== null && array_key_exists('initial_stock', $meta)
+                ? round((float) $meta['initial_stock'], 2)
+                : round((float) $openingMovements->sum('quantity_delta'), 2);
+
+            if (abs(round((float) ($part->current_stock ?? 0), 2) - $expectedInitialStock) > 0.0001) {
+                $msg = "Refused rollback of SparePart #{$part->id} ({$part->reference}): current_stock drifted after batch insertion.";
+                $skipped[] = $id;
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'current_stock_drift', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'current_stock_drift'];
+                continue;
+            }
+
+            if ($meta !== null && !empty($meta['after_fingerprint'])) {
+                $liveFingerprint = $this->computeRecordFingerprint($part);
+                if (!hash_equals((string) $meta['after_fingerprint'], $liveFingerprint)) {
+                    $msg = "Refused rollback of SparePart #{$part->id} ({$part->reference}): record was modified after batch insertion.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
             }
 
             SparePartMovement::where('spare_part_id', $part->id)->delete();
             $part->delete();
             $reverted++;
+            $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'reverted'];
         }
 
         return [
             'reverted_count' => $reverted,
             'skipped_ids' => $skipped,
+            'conflicts' => $conflicts,
+            'records' => $records,
             'errors' => $errors,
         ];
     }
 
-    public function compensateUpdatedSnapshots(array $snapshots): array
+    public function compensateUpdatedSnapshots(array $snapshots, array $context = []): array
     {
         $reverted = 0;
         $skipped = [];
+        $conflicts = [];
+        $records = [];
         $errors = [];
 
+        $actor = $this->resolveActor($context);
+        $svc = $this->domainService ?? app(SparePartsDomainService::class);
+        $expectedBatchUuid = isset($context['batch_uuid']) ? (string) $context['batch_uuid'] : null;
+
         foreach ($snapshots as $snap) {
+            if (!is_array($snap) || (($snap['kind'] ?? 'updated') !== 'updated')) {
+                continue;
+            }
+
             $id = (int) ($snap['id'] ?? 0);
             $before = is_array($snap['before'] ?? null) ? $snap['before'] : null;
             if ($id <= 0 || $before === null) {
                 continue;
             }
 
-            $part = SparePart::find($id);
-            if (!$part) {
-                $skipped[] = $id;
+            if ($expectedBatchUuid !== null && !empty($snap['batch_uuid']) && (string) $snap['batch_uuid'] !== $expectedBatchUuid) {
+                $msg = "Skipped restoring SparePart #{$id}: snapshot belongs to a different batch.";
+                $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'batch_scope_mismatch', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'batch_scope_mismatch'];
                 continue;
             }
 
-            $safeBefore = array_intersect_key(
-                $before,
-                array_flip(SparePartsDomainService::CATALOG_UPDATE_ALLOWLIST)
-            );
-            $part->fill($safeBefore);
-            $part->save();
+            /** @var SparePart|null $part */
+            $part = SparePart::withTrashed()->whereKey($id)->lockForUpdate()->first();
+            if (!$part || $part->trashed()) {
+                $skipped[] = $id;
+                $records[] = [
+                    'id' => $id,
+                    'kind' => 'updated',
+                    'status' => 'skipped',
+                    'reason' => $part ? 'already_deleted' : 'not_found',
+                ];
+                continue;
+            }
+
+            if (!empty($snap['after_fingerprint'])) {
+                $liveFingerprint = $this->computeRecordFingerprint($part);
+                if (!hash_equals((string) $snap['after_fingerprint'], $liveFingerprint)) {
+                    $msg = "Refused restoring SparePart #{$id} ({$part->reference}): record was modified by another process after batch update.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
+            if (!empty($snap['after_values']) && is_array($snap['after_values'])) {
+                $liveState = $this->captureBeforeSnapshot($part)['before'];
+                $valuesMismatch = false;
+                foreach ($snap['after_values'] as $k => $expectedAfterVal) {
+                    if (!$this->valuesEqual($liveState[$k] ?? null, $expectedAfterVal)) {
+                        $valuesMismatch = true;
+                        break;
+                    }
+                }
+                if ($valuesMismatch) {
+                    $msg = "Refused restoring SparePart #{$id} ({$part->reference}): live values no longer match batch after_values.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
+            $fieldsToRestore = (!empty($snap['changed_fields']) && is_array($snap['changed_fields']))
+                ? array_values(array_intersect(SparePartsDomainService::CATALOG_UPDATE_ALLOWLIST, array_map('strval', $snap['changed_fields'])))
+                : array_values(array_intersect(SparePartsDomainService::CATALOG_UPDATE_ALLOWLIST, array_keys($before)));
+
+            $safeBefore = [];
+            foreach ($fieldsToRestore as $field) {
+                if (array_key_exists($field, $before)) {
+                    $safeBefore[$field] = $before[$field];
+                }
+            }
+
+            if (!empty($safeBefore)) {
+                try {
+                    if ($actor !== null) {
+                        $svc->updatePart($part, $safeBefore, $actor, [
+                            'suppress_broadcast' => true,
+                            'strict_allowlist' => false,
+                            'use_transaction' => false,
+                        ]);
+                    } else {
+                        $part->fill($safeBefore);
+                        $part->save();
+                    }
+                } catch (ValidationException|SparePartConflictException $e) {
+                    $msg = "Refused restoring SparePart #{$id} ({$part->reference}): " . $e->getMessage();
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'domain_rule_violation', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'domain_rule_violation'];
+                    continue;
+                }
+            }
+
             $reverted++;
+            $records[] = [
+                'id' => $id,
+                'kind' => 'updated',
+                'status' => 'reverted',
+                'restored_fields' => array_keys($safeBefore),
+            ];
         }
 
         return [
             'reverted_count' => $reverted,
             'skipped_ids' => $skipped,
+            'conflicts' => $conflicts,
+            'records' => $records,
             'errors' => $errors,
         ];
+    }
+
+    private function normalizeSnapshotAttribute(string $field, mixed $value): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return match ($field) {
+            'spare_part_category_id', 'supplier_id', 'warehouse_id' => (int) $value,
+            'min_stock', 'max_stock', 'unit_price' => round((float) $value, 2),
+            'is_active' => (bool) $value,
+            default => (string) $value,
+        };
+    }
+
+    private function formatTimestampIso(mixed $value): ?string
+    {
+        if ($value instanceof DateTimeInterface) {
+            return Carbon::instance($value)->utc()->setMicrosecond(0)->toIso8601String();
+        }
+        if ($value !== null && trim((string) $value) !== '') {
+            try {
+                return Carbon::parse((string) $value)->utc()->setMicrosecond(0)->toIso8601String();
+            } catch (Throwable) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private function valuesEqual(mixed $a, mixed $b): bool
+    {
+        if ($a === null && $b === null) {
+            return true;
+        }
+        if ($a === null || $b === null) {
+            return false;
+        }
+        if (is_bool($a) || is_bool($b)) {
+            return (bool) $a === (bool) $b;
+        }
+        if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) {
+            return abs((float) $a - (float) $b) < 0.0001;
+        }
+
+        return $a === $b;
     }
 
     private function resolveActor(array $context): ?User

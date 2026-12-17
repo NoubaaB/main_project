@@ -53,7 +53,7 @@ class ProposeDataEntryBatchTool implements AiToolInterface
                 ],
                 'target_table' => [
                     'type' => 'string',
-                    'description' => 'Target allowlisted ERP table name (e.g. "fortnight_activities", "spare_parts", "suppliers", "clients", "sections", "corporals", "workforces", "articles"). Required when mode is "propose".',
+                    'description' => 'Target allowlisted ERP table name (e.g. "fortnight_activities", "spare_parts", "fish_types", "fish_families", "sections", "corporals", "warehouses"; call mode "list_tables" for the full authorized list). Required when mode is "propose".',
                 ],
                 'operation_type' => [
                     'type' => 'string',

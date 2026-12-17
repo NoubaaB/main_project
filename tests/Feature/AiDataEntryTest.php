@@ -528,6 +528,15 @@ it('3. enforces duplicate handling policies (reject, skip, update with before_sn
     $updBatch = $updateRun['batch']->fresh();
     $updChunk = AiDataEntryChunk::where('batch_id', $updBatch->id)->firstOrFail();
 
+    $updatedSnaps = array_values(array_filter(
+        $updChunk->before_snapshots_json ?? [],
+        static fn (array $entry): bool => ($entry['kind'] ?? null) === 'updated'
+    ));
+    $insertedSnaps = array_values(array_filter(
+        $updChunk->before_snapshots_json ?? [],
+        static fn (array $entry): bool => ($entry['kind'] ?? null) === 'inserted'
+    ));
+
     expect($updBatch->inserted_count)->toBe(1)
         ->and($updBatch->updated_count)->toBe(1)
         ->and($updBatch->skipped_count)->toBe(0)
@@ -535,10 +544,12 @@ it('3. enforces duplicate handling policies (reject, skip, update with before_sn
         ->and($existing->fresh()->corporal_id)->toBe($corporal->id)
         ->and($existing->fresh()->section_id)->toBeNull()
         ->and($existing->fresh()->is_fixed_price)->toBeTrue()
-        ->and($updChunk->before_snapshots_json)->toHaveCount(1)
-        ->and($updChunk->before_snapshots_json[0]['id'])->toBe($existing->id)
-        ->and((float) $updChunk->before_snapshots_json[0]['before']['price'])->toBe(100.0)
-        ->and($updChunk->before_snapshots_json[0]['before']['section_id'])->toBe($section->id);
+        ->and($updChunk->before_snapshots_json)->toHaveCount(2)
+        ->and($updatedSnaps)->toHaveCount(1)
+        ->and($insertedSnaps)->toHaveCount(1)
+        ->and($updatedSnaps[0]['id'])->toBe($existing->id)
+        ->and((float) $updatedSnaps[0]['before']['price'])->toBe(100.0)
+        ->and($updatedSnaps[0]['before']['section_id'])->toBe($section->id);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1052,10 +1063,12 @@ it('7b. records honest partial_completed on mid-batch failure, resumes to comple
         ->and($existingB->fresh()->corporal_id)->toBeNull()
         ->and(FortnightActivity::count())->toBe(15);
 
-    // Repeated rollback returns 409 rollback_not_available
+    // Repeated rollback returns idempotent 200 replay
     $this->postJson("/api/ai/data-entry/batches/{$rbBatch->uuid}/rollback")
-        ->assertStatus(409)
-        ->assertJsonPath('code', 'rollback_not_available');
+        ->assertStatus(200)
+        ->assertJsonPath('ok', true)
+        ->assertJsonPath('rolled_back', true)
+        ->assertJsonPath('idempotent_replay', true);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

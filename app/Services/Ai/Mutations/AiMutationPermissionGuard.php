@@ -601,18 +601,28 @@ class AiMutationPermissionGuard
         return hash('sha256', $json);
     }
 
+    /**
+     * Resolve an active, non-trashed user with a freshly loaded role from DB.
+     */
+    public function resolveActiveUser(User $user): ?User
+    {
+        return $this->refreshUser($user);
+    }
+
     private function refreshUser(User $user): ?User
     {
-        if (!$user->exists) {
+        $key = $user->getKey();
+        if (!$user->exists || $key === null) {
             return null;
         }
 
-        if (!User::query()->whereKey($user->getKey())->exists()) {
+        /** @var User|null $fresh */
+        $fresh = User::withTrashed()->with('role')->find($key);
+        if (!$fresh || $fresh->trashed() || $fresh->is_active === false) {
             return null;
         }
 
-        $user->refresh();
-        $user->load('role');
+        $user = $fresh;
 
         return $user;
     }

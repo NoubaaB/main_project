@@ -73,7 +73,7 @@ class ExecuteAiDataEntryBatchJob implements ShouldQueue
             return;
         }
 
-        $executionService->executeQueuedBatch($user, $batch, $proposal, $this->auditContext);
+        $executionService->executeQueuedBatch($user, $batch, $proposal, $this->auditContext, $this->isResume);
     }
 
     public function failed(Throwable $exception): void

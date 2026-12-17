@@ -10,6 +10,7 @@ use App\Models\Workforce;
 use App\Models\WorkforceFortnightPayment;
 use App\Services\Ai\DataEntry\DataEntryAdapterInterface;
 use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use Throwable;
 
@@ -275,90 +276,276 @@ class FortnightActivityDataEntryAdapter implements DataEntryAdapterInterface
                 'fortnight_period' => (string) $existing->fortnight_period,
                 'section_id' => $existing->section_id !== null ? (int) $existing->section_id : null,
                 'corporal_id' => $existing->corporal_id !== null ? (int) $existing->corporal_id : null,
-                'price' => (float) $existing->price,
+                'price' => round((float) $existing->price, 2),
                 'is_fixed_price' => (bool) $existing->is_fixed_price,
             ],
         ];
     }
 
-    public function compensateInsertedIds(array $ids): array
+    public function computeRecordFingerprint(Model $record): string
+    {
+        /** @var FortnightActivity $record */
+        $snap = $this->captureBeforeSnapshot($record);
+        $payload = [
+            'table' => $this->tableName(),
+            'id' => (int) $record->getKey(),
+            'fields' => $snap['before'],
+            'updated_at' => $this->formatTimestampIso($record->getAttribute('updated_at')),
+            'deleted_at' => $this->formatTimestampIso($record->getAttribute('deleted_at')),
+        ];
+
+        return hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    public function captureInsertedVersion(Model $created, string $batchUuid): array
+    {
+        $fresh = $created->fresh() ?? $created;
+
+        return [
+            'kind' => 'inserted',
+            'id' => (int) $fresh->getKey(),
+            'batch_uuid' => $batchUuid,
+            'after_updated_at' => $this->formatTimestampIso($fresh->getAttribute('updated_at')),
+            'after_fingerprint' => $this->computeRecordFingerprint($fresh),
+        ];
+    }
+
+    public function captureUpdateCompensation(array $beforeSnapshot, Model $updated, string $batchUuid): array
+    {
+        $fresh = $updated->fresh() ?? $updated;
+        $before = is_array($beforeSnapshot['before'] ?? null) ? $beforeSnapshot['before'] : [];
+        $afterState = $this->captureBeforeSnapshot($fresh)['before'];
+
+        $changedFields = [];
+        $afterValues = [];
+        foreach ($before as $field => $beforeVal) {
+            $afterVal = $afterState[$field] ?? null;
+            if (!$this->valuesEqual($beforeVal, $afterVal)) {
+                $changedFields[] = (string) $field;
+                $afterValues[(string) $field] = $afterVal;
+            }
+        }
+
+        return [
+            'kind' => 'updated',
+            'id' => (int) ($beforeSnapshot['id'] ?? $fresh->getKey()),
+            'batch_uuid' => $batchUuid,
+            'before' => $before,
+            'changed_fields' => $changedFields,
+            'after_values' => $afterValues,
+            'after_updated_at' => $this->formatTimestampIso($fresh->getAttribute('updated_at')),
+            'after_fingerprint' => $this->computeRecordFingerprint($fresh),
+        ];
+    }
+
+    public function compensateInsertedIds(array $ids, array $insertedMetaById = [], array $context = []): array
     {
         $reverted = 0;
         $skipped = [];
+        $conflicts = [];
+        $records = [];
         $errors = [];
 
         $cleanIds = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($v) => $v > 0)));
         if (empty($cleanIds)) {
-            return ['reverted_count' => 0, 'skipped_ids' => [], 'errors' => []];
+            return [
+                'reverted_count' => 0,
+                'skipped_ids' => [],
+                'conflicts' => [],
+                'records' => [],
+                'errors' => [],
+            ];
         }
 
-        $activities = FortnightActivity::whereIn('id', $cleanIds)->get();
-        $foundIds = $activities->pluck('id')->map(fn ($v) => (int) $v)->all();
+        $activities = FortnightActivity::withTrashed()
+            ->whereIn('id', $cleanIds)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy(fn (FortnightActivity $a): int => (int) $a->id);
+
+        $expectedBatchUuid = isset($context['batch_uuid']) ? (string) $context['batch_uuid'] : null;
+
         foreach ($cleanIds as $id) {
-            if (!in_array($id, $foundIds, true)) {
+            /** @var FortnightActivity|null $activity */
+            $activity = $activities->get($id);
+            if (!$activity || $activity->trashed()) {
                 $skipped[] = $id;
-            }
-        }
-
-        foreach ($activities as $activity) {
-            if ($this->isActivityPeriodPaid($activity)) {
-                $skipped[] = (int) $activity->id;
-                $errors[] = "Skipped rollback of FortnightActivity #{$activity->id}: fortnight period is marked as paid.";
+                $records[] = [
+                    'id' => $id,
+                    'kind' => 'inserted',
+                    'status' => 'skipped',
+                    'reason' => $activity ? 'already_deleted' : 'not_found',
+                ];
                 continue;
+            }
+
+            $meta = is_array($insertedMetaById[$id] ?? null) ? $insertedMetaById[$id] : null;
+            if ($meta !== null && $expectedBatchUuid !== null && !empty($meta['batch_uuid']) && (string) $meta['batch_uuid'] !== $expectedBatchUuid) {
+                $msg = "Skipped rollback of FortnightActivity #{$id}: record belongs to a different batch.";
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'batch_scope_mismatch', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'batch_scope_mismatch'];
+                continue;
+            }
+
+            if ($this->isActivityPeriodPaid($activity)) {
+                $msg = "Skipped rollback of FortnightActivity #{$id}: fortnight period is marked as paid.";
+                $skipped[] = $id;
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'domain_lock_paid_fortnight', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'domain_lock_paid_fortnight'];
+                continue;
+            }
+
+            if ($meta !== null && !empty($meta['after_fingerprint'])) {
+                $liveFingerprint = $this->computeRecordFingerprint($activity);
+                if (!hash_equals((string) $meta['after_fingerprint'], $liveFingerprint)) {
+                    $msg = "Refused rollback of FortnightActivity #{$id}: record was modified after batch insertion.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
             }
 
             $activity->delete();
             $reverted++;
+            $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'reverted'];
         }
 
         return [
             'reverted_count' => $reverted,
             'skipped_ids' => $skipped,
+            'conflicts' => $conflicts,
+            'records' => $records,
             'errors' => $errors,
         ];
     }
 
-    public function compensateUpdatedSnapshots(array $snapshots): array
+    public function compensateUpdatedSnapshots(array $snapshots, array $context = []): array
     {
         $reverted = 0;
         $skipped = [];
+        $conflicts = [];
+        $records = [];
         $errors = [];
 
+        $allowedFields = ['workforce_id', 'date', 'fortnight_period', 'section_id', 'corporal_id', 'price', 'is_fixed_price'];
+        $expectedBatchUuid = isset($context['batch_uuid']) ? (string) $context['batch_uuid'] : null;
+
         foreach ($snapshots as $snap) {
+            if (!is_array($snap) || (($snap['kind'] ?? 'updated') !== 'updated')) {
+                continue;
+            }
+
             $id = (int) ($snap['id'] ?? 0);
             $before = is_array($snap['before'] ?? null) ? $snap['before'] : null;
             if ($id <= 0 || $before === null) {
                 continue;
             }
 
-            $activity = FortnightActivity::find($id);
-            if (!$activity) {
-                $skipped[] = $id;
+            if ($expectedBatchUuid !== null && !empty($snap['batch_uuid']) && (string) $snap['batch_uuid'] !== $expectedBatchUuid) {
+                $msg = "Skipped restoring FortnightActivity #{$id}: snapshot belongs to a different batch.";
+                $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'batch_scope_mismatch', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'batch_scope_mismatch'];
                 continue;
             }
 
-            if ($this->isActivityPeriodPaid($activity)) {
+            /** @var FortnightActivity|null $activity */
+            $activity = FortnightActivity::withTrashed()->whereKey($id)->lockForUpdate()->first();
+            if (!$activity || $activity->trashed()) {
                 $skipped[] = $id;
-                $errors[] = "Skipped restoring FortnightActivity #{$id}: fortnight period is marked as paid.";
+                $records[] = [
+                    'id' => $id,
+                    'kind' => 'updated',
+                    'status' => 'skipped',
+                    'reason' => $activity ? 'already_deleted' : 'not_found',
+                ];
                 continue;
             }
 
-            $activity->fill([
-                'workforce_id' => (int) ($before['workforce_id'] ?? $activity->workforce_id),
-                'date' => (string) ($before['date'] ?? $activity->date),
-                'fortnight_period' => (string) ($before['fortnight_period'] ?? $activity->fortnight_period),
-                'section_id' => $before['section_id'] ?? null,
-                'corporal_id' => $before['corporal_id'] ?? null,
-                'price' => (float) ($before['price'] ?? $activity->price),
-                'is_fixed_price' => (bool) ($before['is_fixed_price'] ?? $activity->is_fixed_price),
-            ]);
-            $activity->save();
+            $beforePaid = $this->isPeriodPaidValues(
+                (int) ($before['workforce_id'] ?? $activity->workforce_id),
+                (string) ($before['date'] ?? $activity->date),
+                (string) ($before['fortnight_period'] ?? $activity->fortnight_period)
+            );
+            if ($this->isActivityPeriodPaid($activity) || $beforePaid) {
+                $msg = "Skipped restoring FortnightActivity #{$id}: fortnight period is marked as paid.";
+                $skipped[] = $id;
+                $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'domain_lock_paid_fortnight', 'message' => $msg];
+                $errors[] = $msg;
+                $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'domain_lock_paid_fortnight'];
+                continue;
+            }
+
+            if (!empty($snap['after_fingerprint'])) {
+                $liveFingerprint = $this->computeRecordFingerprint($activity);
+                if (!hash_equals((string) $snap['after_fingerprint'], $liveFingerprint)) {
+                    $msg = "Refused restoring FortnightActivity #{$id}: record was modified by another process after batch update.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
+            if (!empty($snap['after_values']) && is_array($snap['after_values'])) {
+                $liveState = $this->captureBeforeSnapshot($activity)['before'];
+                $valuesMismatch = false;
+                foreach ($snap['after_values'] as $k => $expectedAfterVal) {
+                    if (!$this->valuesEqual($liveState[$k] ?? null, $expectedAfterVal)) {
+                        $valuesMismatch = true;
+                        break;
+                    }
+                }
+                if ($valuesMismatch) {
+                    $msg = "Refused restoring FortnightActivity #{$id}: live values no longer match batch after_values.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $records[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
+            $fieldsToRestore = (!empty($snap['changed_fields']) && is_array($snap['changed_fields']))
+                ? array_values(array_intersect($allowedFields, array_map('strval', $snap['changed_fields'])))
+                : array_values(array_intersect($allowedFields, array_keys($before)));
+
+            $restorePayload = [];
+            foreach ($fieldsToRestore as $field) {
+                if (!array_key_exists($field, $before)) {
+                    continue;
+                }
+                $restorePayload[$field] = match ($field) {
+                    'workforce_id' => (int) $before[$field],
+                    'date', 'fortnight_period' => (string) $before[$field],
+                    'section_id', 'corporal_id' => $before[$field] !== null ? (int) $before[$field] : null,
+                    'price' => round((float) $before[$field], 2),
+                    'is_fixed_price' => (bool) $before[$field],
+                    default => $before[$field],
+                };
+            }
+
+            if (!empty($restorePayload)) {
+                $activity->fill($restorePayload);
+                $activity->save();
+            }
+
             $reverted++;
+            $records[] = [
+                'id' => $id,
+                'kind' => 'updated',
+                'status' => 'reverted',
+                'restored_fields' => array_keys($restorePayload),
+            ];
         }
 
         return [
             'reverted_count' => $reverted,
             'skipped_ids' => $skipped,
+            'conflicts' => $conflicts,
+            'records' => $records,
             'errors' => $errors,
         ];
     }
@@ -371,11 +558,53 @@ class FortnightActivityDataEntryAdapter implements DataEntryAdapterInterface
 
         $period = $activity->fortnight_period ?: (((int) $date->day <= 15) ? 'Q1' : 'Q2');
 
-        return (bool) WorkforceFortnightPayment::where('workforce_id', $activity->workforce_id)
+        return $this->isPeriodPaidValues((int) $activity->workforce_id, $date->toDateString(), (string) $period);
+    }
+
+    private function isPeriodPaidValues(int $workforceId, string $rawDate, string $rawPeriod): bool
+    {
+        $date = Carbon::parse($rawDate);
+        $period = $rawPeriod !== '' ? $rawPeriod : (((int) $date->day <= 15) ? 'Q1' : 'Q2');
+
+        return (bool) WorkforceFortnightPayment::where('workforce_id', $workforceId)
             ->where('year', (int) $date->year)
             ->where('month', (int) $date->month)
             ->where('fortnight_period', $period)
             ->value('is_paid');
+    }
+
+    private function formatTimestampIso(mixed $value): ?string
+    {
+        if ($value instanceof DateTimeInterface) {
+            return Carbon::instance($value)->utc()->setMicrosecond(0)->toIso8601String();
+        }
+        if ($value !== null && trim((string) $value) !== '') {
+            try {
+                return Carbon::parse((string) $value)->utc()->setMicrosecond(0)->toIso8601String();
+            } catch (Throwable) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private function valuesEqual(mixed $a, mixed $b): bool
+    {
+        if ($a === null && $b === null) {
+            return true;
+        }
+        if ($a === null || $b === null) {
+            return false;
+        }
+        if (is_bool($a) || is_bool($b)) {
+            return (bool) $a === (bool) $b;
+        }
+        if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) {
+            return abs((float) $a - (float) $b) < 0.0001;
+        }
+
+        return $a === $b;
     }
 
     private function resolveWorkforce(array $row, array &$errors): ?Workforce

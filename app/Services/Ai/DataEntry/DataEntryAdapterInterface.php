@@ -108,18 +108,53 @@ interface DataEntryAdapterInterface
     public function captureBeforeSnapshot(Model $existing): array;
 
     /**
+     * Compute a deterministic SHA-256 fingerprint over relevant writable fields and updated_at.
+     */
+    public function computeRecordFingerprint(Model $record): string;
+
+    /**
+     * Capture optimistic version metadata for a newly inserted record scoped to a batch.
+     *
+     * @return array<string, mixed>
+     */
+    public function captureInsertedVersion(Model $created, string $batchUuid): array;
+
+    /**
+     * Capture batch-scoped update compensation metadata (changed fields, after values, fingerprint).
+     *
+     * @param array<string, mixed> $beforeSnapshot
+     * @return array<string, mixed>
+     */
+    public function captureUpdateCompensation(array $beforeSnapshot, Model $updated, string $batchUuid): array;
+
+    /**
      * Compensate inserted rows via SoftDelete (never hard delete).
      *
      * @param array<int, int|string> $ids
-     * @return array{reverted_count: int, skipped_ids: array<int, int|string>, errors: array<int, string>}
+     * @param array<int|string, array<string, mixed>> $insertedMetaById
+     * @param array<string, mixed> $context
+     * @return array{
+     *   reverted_count: int,
+     *   skipped_ids: array<int, int|string>,
+     *   conflicts: array<int, array<string, mixed>>,
+     *   records: array<int, array<string, mixed>>,
+     *   errors: array<int, string>
+     * }
      */
-    public function compensateInsertedIds(array $ids): array;
+    public function compensateInsertedIds(array $ids, array $insertedMetaById = [], array $context = []): array;
 
     /**
      * Compensate updated rows by restoring prior values from before-snapshots.
      *
      * @param array<int, array<string, mixed>> $snapshots
-     * @return array{reverted_count: int, skipped_ids: array<int, int|string>, errors: array<int, string>}
+     * @param array<string, mixed> $context
+     * @return array{
+     *   reverted_count: int,
+     *   skipped_ids: array<int, int|string>,
+     *   conflicts: array<int, array<string, mixed>>,
+     *   records: array<int, array<string, mixed>>,
+     *   errors: array<int, string>
+     * }
      */
-    public function compensateUpdatedSnapshots(array $snapshots): array;
+    public function compensateUpdatedSnapshots(array $snapshots, array $context = []): array;
 }

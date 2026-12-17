@@ -119,7 +119,18 @@ class AiMutationExecutionService
         array $options = []
     ): array {
         if ((string) $proposal->module_key === DataEntryMutationCatalog::MODULE_KEY) {
-            return app(AiDataEntryExecutionService::class)->executeQueuedProposal($user, $proposal, $auditContext);
+            $proposal = $proposal->fresh() ?? $proposal;
+            $preCheck = $this->runPreExecutionGates($user, $proposal, $request, $options);
+            if ($preCheck !== null) {
+                return $preCheck;
+            }
+
+            return app(AiDataEntryExecutionService::class)->executeProposal(
+                $user,
+                $proposal,
+                $request,
+                array_merge($options, ['force_sync' => true])
+            );
         }
 
         return $this->runExecutionPipeline(

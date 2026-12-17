@@ -15,6 +15,7 @@ use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\DataEntryMutationCatalog;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -93,22 +94,30 @@ class AiDataEntryExecutionService
         }
 
         if ($batch->status === AiDataEntryBatch::STATUS_COMPLETED && $proposal->status === AiMutationProposal::STATUS_EXECUTED) {
+            $replayPreCheck = $this->verifyKillSwitchEnvActorAndOwnership($user, $batch, $proposal, $request, $auditContext);
+            if ($replayPreCheck !== null) {
+                return $replayPreCheck;
+            }
+
             return $this->buildIdempotentReplayResponse($user, $proposal, $batch, $request, $auditContext);
         }
 
-        $gateError = $this->verifyBatchExecutionGuards($user, $batch, $proposal, $request, $auditContext);
+        $gateError = $this->verifyBatchExecutionGuards($user, $batch, $proposal, $request, $auditContext, 'execute', false);
         if ($gateError !== null) {
             return $gateError;
         }
 
+        $freshActor = $this->guard->resolveActiveUser($user) ?? $user;
         $syncThreshold = max(1, (int) config('ai_mutations.data_entry.sync_threshold', 100));
-        $shouldQueue = ((int) $batch->valid_rows > $syncThreshold) || !empty($options['async']);
+        $forceSync = !empty($options['force_sync'])
+            && !in_array($batch->status, [AiDataEntryBatch::STATUS_QUEUED, AiDataEntryBatch::STATUS_RUNNING], true);
+        $shouldQueue = !$forceSync && (((int) $batch->valid_rows > $syncThreshold) || !empty($options['async']));
 
         if ($shouldQueue) {
-            return $this->enqueueBatch($user, $batch, $proposal, $request, $auditContext);
+            return $this->enqueueBatch($freshActor, $batch, $proposal, $request, $auditContext);
         }
 
-        return $this->processPendingChunks($user, $batch, $proposal, $auditContext, $request, false);
+        return $this->processPendingChunks($freshActor, $batch, $proposal, $auditContext, $request, false, false);
     }
 
     /**
@@ -155,49 +164,66 @@ class AiDataEntryExecutionService
         User $user,
         AiDataEntryBatch $batch,
         ?AiMutationProposal $proposal = null,
-        array $auditContext = []
+        array $auditContext = [],
+        bool $isResume = false
     ): array {
         $batch = $batch->fresh() ?? $batch;
         $proposal = $proposal ? ($proposal->fresh() ?? $proposal) : $batch->proposal;
 
-        if ($batch->status === AiDataEntryBatch::STATUS_COMPLETED) {
-            return $this->buildBatchSuccessResponse($batch, $proposal, null, true);
-        }
+        $freshActor = $this->guard->resolveActiveUser($user);
+        if (!$freshActor) {
+            $audit = $this->recordBatchAudit('execution_denied', $user, $batch, $proposal, null, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => 'Actor account is inactive, deleted, or unavailable before queued data-entry batch execution.',
+            ]);
+            $this->markBatchBlockedOrFailed($user, $batch, $proposal, 'actor_unavailable', 'Actor account is inactive, deleted, or unavailable.', $auditContext);
 
-        if ($batch->status === AiDataEntryBatch::STATUS_CANCELLED || $proposal?->status === AiMutationProposal::STATUS_CANCELLED) {
             return [
                 'ok' => false,
-                'status' => 409,
-                'code' => 'proposal_cancelled',
-                'no_broadcast' => true,
-                'executable' => true,
+                'status' => 403,
+                'code' => 'actor_unavailable',
+                'executable' => (bool) ($proposal?->executable ?? false),
                 'executed' => false,
-                'batch' => $this->buildBatchStatusPayload($batch),
-                'data_entry_batch' => $this->buildBatchStatusPayload($batch),
-                'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal, $batch) : null,
-                'message' => 'Data entry batch was cancelled before execution.',
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'Actor account is inactive, deleted, or unavailable.',
             ];
         }
 
-        $gateError = $this->verifyBatchExecutionGuards($user, $batch, $proposal, null, $auditContext);
+        if (
+            $batch->status === AiDataEntryBatch::STATUS_COMPLETED
+            && $proposal !== null
+            && ($proposal->status === AiMutationProposal::STATUS_EXECUTED || ($isResume && $proposal->status === AiMutationProposal::STATUS_FAILED))
+        ) {
+            $replayPreCheck = $this->verifyKillSwitchEnvActorAndOwnership($freshActor, $batch, $proposal, null, $auditContext);
+            if ($replayPreCheck !== null) {
+                return $replayPreCheck;
+            }
+
+            return $this->buildBatchSuccessResponse($batch, $proposal, null, true, $freshActor);
+        }
+
+        $gateError = $this->verifyBatchExecutionGuards($freshActor, $batch, $proposal, null, $auditContext, 'queued', $isResume);
         if ($gateError !== null) {
-            $this->markBatchBlockedOrFailed(
-                $user,
-                $batch,
-                $proposal,
-                (string) ($gateError['code'] ?? 'execution_denied'),
-                (string) ($gateError['message'] ?? 'Execution blocked.'),
-                $auditContext
-            );
+            if (!in_array((string) ($gateError['code'] ?? ''), ['proposal_cancelled', 'execution_expired'], true)) {
+                $this->markBatchBlockedOrFailed(
+                    $freshActor,
+                    $batch,
+                    $proposal,
+                    (string) ($gateError['code'] ?? 'execution_denied'),
+                    (string) ($gateError['message'] ?? 'Execution blocked.'),
+                    $auditContext
+                );
+            }
 
             return $gateError;
         }
 
-        return $this->processPendingChunks($user, $batch, $proposal, $auditContext, null, true);
+        return $this->processPendingChunks($freshActor, $batch, $proposal, $auditContext, null, true, $isResume);
     }
 
     /**
-     * Resume a `partial_completed`, `failed`, or paused batch from its remaining pending/failed chunks.
+     * Resume a `partial_completed` or `failed` batch from its remaining pending/failed chunks.
      *
      * @return array<string, mixed>
      */
@@ -211,42 +237,12 @@ class AiDataEntryExecutionService
         $proposal = $batch->proposal;
         $auditContext = $this->buildAuditContextSnapshot($request);
 
-        if ((int) $batch->user_id !== (int) $user->id) {
-            $this->auditService->record('execution_denied', $user, array_merge($auditContext, [
-                'proposal_id' => $proposal?->id,
-                'proposal_uuid' => $proposal?->uuid,
-                'module_key' => DataEntryMutationCatalog::MODULE_KEY,
-                'action_name' => 'data_entry.batch',
-                'domain_service' => DataEntryMutationCatalog::DOMAIN_SERVICE,
-                'permission_granted' => false,
-                'result_status' => 'denied',
-                'error_message' => 'Cross-user batch resume denied.',
-                'request' => $request,
-            ]));
-
-            return [
-                'ok' => false,
-                'status' => 403,
-                'code' => 'ownership_mismatch',
-                'message' => 'You do not own this data entry batch.',
-            ];
-        }
-
-        if (!$batch->isResumable()) {
-            return [
-                'ok' => false,
-                'status' => 409,
-                'code' => 'batch_not_resumable',
-                'batch' => $this->buildBatchStatusPayload($batch),
-                'data_entry_batch' => $this->buildBatchStatusPayload($batch),
-                'message' => "Batch cannot be resumed from status '{$batch->status}'.",
-            ];
-        }
-
-        $gateError = $this->verifyBatchExecutionGuards($user, $batch, $proposal, $request, $auditContext);
+        $gateError = $this->verifyBatchExecutionGuards($user, $batch, $proposal, $request, $auditContext, 'resume', true);
         if ($gateError !== null) {
             return $gateError;
         }
+
+        $freshActor = $this->guard->resolveActiveUser($user) ?? $user;
 
         // Reset failed chunks to pending and clear previous failure tally on retried chunks
         $retriedRows = 0;
@@ -276,7 +272,7 @@ class AiDataEntryExecutionService
 
         $batch = $batch->fresh() ?? $batch;
 
-        $this->auditService->record('data_entry_batch_resumed', $user, array_merge($auditContext, [
+        $this->auditService->record('data_entry_batch_resumed', $freshActor, array_merge($auditContext, [
             'proposal_id' => $proposal?->id,
             'proposal_uuid' => $proposal?->uuid,
             'proposal_hash' => $proposal?->proposal_hash,
@@ -305,7 +301,7 @@ class AiDataEntryExecutionService
         if ($async || $remainingRows > $syncThreshold) {
             $batchId = (int) $batch->id;
             $proposalId = $proposal ? (int) $proposal->id : null;
-            $actorId = (int) $user->id;
+            $actorId = (int) $freshActor->id;
 
             TransactionAfterCommit::run(null, static function () use ($batchId, $proposalId, $actorId, $auditContext): void {
                 ExecuteAiDataEntryBatchJob::dispatch($batchId, $proposalId, $actorId, $auditContext, true)
@@ -313,8 +309,30 @@ class AiDataEntryExecutionService
                     ->onQueue((string) config('ai_mutations.queue_name', 'ai-mutations'));
             });
 
+            $batch = $batch->fresh() ?? $batch;
+            $proposal = $proposal?->fresh();
+            if ($batch->status === AiDataEntryBatch::STATUS_COMPLETED) {
+                return $this->buildBatchSuccessResponse($batch, $proposal, null, false, $freshActor);
+            }
+            if (in_array($batch->status, [AiDataEntryBatch::STATUS_FAILED, AiDataEntryBatch::STATUS_PARTIAL_COMPLETED], true)) {
+                $batchPayload = $this->buildBatchStatusPayload($batch);
+
+                return [
+                    'ok' => false,
+                    'status' => 422,
+                    'code' => $batch->status === AiDataEntryBatch::STATUS_PARTIAL_COMPLETED ? 'partial_completed' : 'chunk_execution_failed',
+                    'executable' => true,
+                    'executed' => false,
+                    'partial_completed' => $batch->status === AiDataEntryBatch::STATUS_PARTIAL_COMPLETED,
+                    'batch' => $batchPayload,
+                    'data_entry_batch' => $batchPayload,
+                    'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal, $batch) : null,
+                    'message' => (string) ($batch->error_summary ?: "Resumed batch '{$batch->target_table}' failed during execution."),
+                ];
+            }
+
             $batchPayload = $this->buildBatchStatusPayload($batch);
-            $this->broadcastBatchChange($user, 'queued', $batch, $batchPayload);
+            $this->broadcastBatchChange($freshActor, 'queued', $batch, $batchPayload);
 
             return [
                 'ok' => true,
@@ -325,15 +343,15 @@ class AiDataEntryExecutionService
                 'data_entry_batch' => $batchPayload,
                 'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal, $batch) : null,
                 'message' => "Resumed data entry batch '{$batch->target_table}' in background queue.",
-                'snackbar' => $this->buildSnackbar($user, $batch, 'Data Entry Batch Resumed', "Resumed {$batch->target_table} ({$remainingRows} pending rows)", 'mdi-play-circle-outline'),
+                'snackbar' => $this->buildSnackbar($freshActor, $batch, 'Data Entry Batch Resumed', "Resumed {$batch->target_table} ({$remainingRows} pending rows)", 'mdi-play-circle-outline'),
             ];
         }
 
-        return $this->processPendingChunks($user, $batch, $proposal, $auditContext, $request, false);
+        return $this->processPendingChunks($freshActor, $batch, $proposal, $auditContext, $request, false, true);
     }
 
     /**
-     * Compensate a completed or partial_completed batch via SoftDeletes + before-snapshot restoration.
+     * Compensate a completed, partial_completed, or failed batch via SoftDeletes + before-snapshot restoration.
      * NEVER performs forceDelete / hard delete.
      *
      * @return array<string, mixed>
@@ -347,50 +365,160 @@ class AiDataEntryExecutionService
         $proposal = $batch->proposal;
         $auditContext = $this->buildAuditContextSnapshot($request);
 
-        if ((int) $batch->user_id !== (int) $user->id) {
+        $freshUser = $this->guard->resolveActiveUser($user);
+        if (!$freshUser) {
+            $audit = $this->recordBatchAudit('execution_denied', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => 'Actor account is inactive, deleted, or unavailable for batch rollback.',
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 403,
+                'code' => 'actor_unavailable',
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'Actor account is inactive, deleted, or unavailable.',
+            ];
+        }
+
+        if ((int) $batch->user_id !== (int) $freshUser->id) {
+            $audit = $this->recordBatchAudit('execution_denied', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => 'Cross-user batch rollback denied.',
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 403,
                 'code' => 'ownership_mismatch',
+                'audit_ref' => $audit->audit_ref,
                 'message' => 'You do not own this data entry batch.',
             ];
         }
 
-        if (!$this->guard->isKillSwitchEnabled() || !$this->guard->isExecutionGloballyAllowed()) {
+        if (!$this->guard->isKillSwitchEnabled()) {
+            $audit = $this->recordBatchAudit('kill_switch_blocked', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => 'AI mutations are disabled by the global kill switch; rollback blocked.',
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 423,
+                'code' => 'kill_switch_blocked',
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'AI mutations are disabled by the global kill switch; rollback cannot run.',
+            ];
+        }
+
+        if (!$this->guard->isExecutionGloballyAllowed()) {
+            $reason = app()->environment('production')
+                ? 'AI mutation execution is blocked in production environment; rollback cannot run.'
+                : 'AI mutation execution is disabled (config ai_mutations.execution_allowed is false); rollback cannot run.';
+
+            $audit = $this->recordBatchAudit('execution_disabled_blocked', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => $reason,
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 423,
                 'code' => 'execution_disabled',
-                'message' => 'AI mutation execution is currently disabled; rollback cannot run.',
+                'audit_ref' => $audit->audit_ref,
+                'message' => $reason,
             ];
         }
 
-        if (!$batch->canRollback()) {
+        if (!$this->guard->isExecutionAllowedInCurrentStage(DataEntryMutationCatalog::MODULE_KEY)) {
+            $audit = $this->recordBatchAudit('scope_violation_blocked', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => 'Data entry module is not allowlisted in the current stage.',
+            ]);
+
             return [
                 'ok' => false,
-                'status' => 409,
-                'code' => 'rollback_not_available',
-                'batch' => $this->buildBatchStatusPayload($batch),
-                'data_entry_batch' => $this->buildBatchStatusPayload($batch),
-                'message' => $batch->status === AiDataEntryBatch::STATUS_ROLLED_BACK
-                    ? 'Batch has already been rolled back.'
-                    : 'Batch has no committed inserts or updates to compensate.',
+                'status' => 403,
+                'code' => 'scope_violation_blocked',
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'Data entry module is not allowlisted in the current stage.',
             ];
         }
 
         $permCheck = $this->tableRegistry->canUserMutateTable(
-            $user,
+            $freshUser,
             (string) $batch->target_table,
             (string) $batch->operation_type,
             max(1, (int) $batch->inserted_count + (int) $batch->updated_count)
         );
         if (empty($permCheck['allowed'])) {
+            $audit = $this->recordBatchAudit('execution_denied', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permissions_checked' => array_values(array_unique(array_merge(
+                    $permCheck['required_mutation_permissions'] ?? [],
+                    $permCheck['required_table_permissions'] ?? []
+                ))),
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => (string) ($permCheck['reason'] ?? 'Missing permission to roll back this batch.'),
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 403,
                 'code' => 'execution_denied',
+                'audit_ref' => $audit->audit_ref,
                 'missing_permissions' => $permCheck['missing_permissions'] ?? [],
                 'message' => (string) ($permCheck['reason'] ?? 'Missing permission to roll back this batch.'),
+            ];
+        }
+
+        if ($batch->status === AiDataEntryBatch::STATUS_ROLLED_BACK) {
+            $audit = $this->recordBatchAudit('data_entry_rollback_idempotent_replay', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'target_count' => (int) $batch->rolled_back_count,
+                'permission_granted' => true,
+                'result_status' => 'replayed',
+                'result_summary' => [
+                    'idempotent_replay' => true,
+                    'batch_uuid' => $batch->uuid,
+                    'rolled_back_count' => (int) $batch->rolled_back_count,
+                ],
+            ]);
+
+            $batchPayload = $this->buildBatchStatusPayload($batch);
+
+            return [
+                'ok' => true,
+                'status' => 200,
+                'rolled_back' => true,
+                'idempotent_replay' => true,
+                'audit_ref' => $audit->audit_ref,
+                'batch' => $batchPayload,
+                'data_entry_batch' => $batchPayload,
+                'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal, $batch) : null,
+                'message' => 'Batch has already been rolled back (idempotent replay).',
+            ];
+        }
+
+        if (!$batch->canRollback()) {
+            $audit = $this->recordBatchAudit('data_entry_rollback_rejected', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => true,
+                'result_status' => 'rejected',
+                'error_message' => "Batch cannot be rolled back from status '{$batch->status}'.",
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'rollback_not_available',
+                'audit_ref' => $audit->audit_ref,
+                'batch' => $this->buildBatchStatusPayload($batch),
+                'data_entry_batch' => $this->buildBatchStatusPayload($batch),
+                'message' => 'Batch has no committed inserts or updates to compensate or is in an ineligible status.',
             ];
         }
 
@@ -399,6 +527,8 @@ class AiDataEntryExecutionService
         $revertedInserted = 0;
         $revertedUpdated = 0;
         $skippedIds = [];
+        $conflicts = [];
+        $records = [];
         $errors = [];
 
         ModelChangeObserver::beginBulkMute();
@@ -409,34 +539,72 @@ class AiDataEntryExecutionService
                 ->orderByDesc('chunk_index')
                 ->get();
 
+            $compContext = [
+                'actor' => $freshUser,
+                'user_id' => (int) $freshUser->id,
+                'batch_uuid' => (string) $batch->uuid,
+            ];
+
             foreach ($chunks as $chunk) {
                 DB::transaction(function () use (
                     $chunk,
                     $adapter,
+                    $compContext,
                     &$revertedInserted,
                     &$revertedUpdated,
                     &$skippedIds,
+                    &$conflicts,
+                    &$records,
                     &$errors
                 ): void {
-                    $snapshots = is_array($chunk->before_snapshots_json) ? $chunk->before_snapshots_json : [];
+                    /** @var AiDataEntryChunk|null $lockedChunk */
+                    $lockedChunk = AiDataEntryChunk::query()
+                        ->whereKey($chunk->id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$lockedChunk || $lockedChunk->status !== AiDataEntryChunk::STATUS_COMPLETED) {
+                        return;
+                    }
+
+                    $chunkConflicts = [];
+                    $snapshots = is_array($lockedChunk->before_snapshots_json) ? $lockedChunk->before_snapshots_json : [];
+
+                    $insertedMetaById = [];
+                    foreach ($snapshots as $entry) {
+                        if (is_array($entry) && ($entry['kind'] ?? null) === 'inserted' && !empty($entry['id'])) {
+                            $insertedMetaById[(int) $entry['id']] = $entry;
+                        }
+                    }
+
                     if (!empty($snapshots)) {
-                        $updRes = $adapter->compensateUpdatedSnapshots($snapshots);
+                        $updRes = $adapter->compensateUpdatedSnapshots($snapshots, $compContext);
                         $revertedUpdated += (int) ($updRes['reverted_count'] ?? 0);
                         $skippedIds = array_merge($skippedIds, (array) ($updRes['skipped_ids'] ?? []));
+                        $updConflicts = (array) ($updRes['conflicts'] ?? []);
+                        $chunkConflicts = array_merge($chunkConflicts, $updConflicts);
+                        $conflicts = array_merge($conflicts, $updConflicts);
+                        $records = array_merge($records, (array) ($updRes['records'] ?? []));
                         $errors = array_merge($errors, (array) ($updRes['errors'] ?? []));
                     }
 
-                    $insertedIds = is_array($chunk->inserted_ids_json) ? $chunk->inserted_ids_json : [];
+                    $insertedIds = is_array($lockedChunk->inserted_ids_json) ? $lockedChunk->inserted_ids_json : [];
                     if (!empty($insertedIds)) {
-                        $insRes = $adapter->compensateInsertedIds($insertedIds);
+                        $insRes = $adapter->compensateInsertedIds($insertedIds, $insertedMetaById, $compContext);
                         $revertedInserted += (int) ($insRes['reverted_count'] ?? 0);
                         $skippedIds = array_merge($skippedIds, (array) ($insRes['skipped_ids'] ?? []));
+                        $insConflicts = (array) ($insRes['conflicts'] ?? []);
+                        $chunkConflicts = array_merge($chunkConflicts, $insConflicts);
+                        $conflicts = array_merge($conflicts, $insConflicts);
+                        $records = array_merge($records, (array) ($insRes['records'] ?? []));
                         $errors = array_merge($errors, (array) ($insRes['errors'] ?? []));
                     }
 
-                    $chunk->status = AiDataEntryChunk::STATUS_ROLLED_BACK;
-                    $chunk->rolled_back_at = now()->utc()->setMicrosecond(0);
-                    $chunk->save();
+                    if (empty($chunkConflicts)) {
+                        $lockedChunk->status = AiDataEntryChunk::STATUS_ROLLED_BACK;
+                        $lockedChunk->rolled_back_at = now()->utc()->setMicrosecond(0);
+                        $lockedChunk->save();
+                    }
                 });
             }
         } finally {
@@ -444,47 +612,86 @@ class AiDataEntryExecutionService
         }
 
         $totalReverted = $revertedInserted + $revertedUpdated;
+        $cumulativeReverted = (int) $batch->rolled_back_count + $totalReverted;
         $compensationLog = [
+            'batch_uuid' => (string) $batch->uuid,
             'reverted_inserted' => $revertedInserted,
             'reverted_updated' => $revertedUpdated,
             'total_reverted' => $totalReverted,
+            'cumulative_reverted' => $cumulativeReverted,
             'skipped_ids' => array_values(array_unique($skippedIds)),
+            'conflicts' => array_slice($conflicts, 0, 50),
+            'conflict_count' => count($conflicts),
+            'records' => array_slice($records, 0, 100),
             'errors' => array_slice($errors, 0, 50),
-            'rolled_back_by' => (int) $user->id,
+            'rolled_back_by' => (int) $freshUser->id,
             'rolled_back_at' => now()->utc()->setMicrosecond(0)->toIso8601String(),
         ];
 
+        if (!empty($conflicts)) {
+            $batch->rolled_back_count = $cumulativeReverted;
+            $batch->compensation_log_json = $compensationLog;
+            $batch->save();
+            $batch = $batch->fresh() ?? $batch;
+
+            $audit = $this->recordBatchAudit('data_entry_rollback_conflict', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'target_count' => $totalReverted,
+                'permission_granted' => true,
+                'result_status' => 'conflict',
+                'result_summary' => $compensationLog,
+                'error_message' => $errors[0] ?? 'Rollback refused due to concurrent modification or domain conflict.',
+            ]);
+
+            $batchPayload = $this->buildBatchStatusPayload($batch);
+            $this->syncProposalPreviewWithBatch($proposal, $batchPayload, [
+                'rolled_back' => false,
+                'partial_rollback' => $totalReverted > 0,
+                'reverted_count' => $totalReverted,
+                'conflicts' => array_slice($conflicts, 0, 20),
+                'rollback_audit_ref' => $audit->audit_ref,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => $totalReverted > 0 ? 'rollback_partial_conflict' : 'rollback_conflict',
+                'rolled_back' => false,
+                'partial_rollback' => $totalReverted > 0,
+                'reverted_count' => $totalReverted,
+                'conflicts' => $conflicts,
+                'errors' => array_slice($errors, 0, 50),
+                'audit_ref' => $audit->audit_ref,
+                'batch' => $batchPayload,
+                'data_entry_batch' => $batchPayload,
+                'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal->fresh() ?? $proposal, $batch) : null,
+                'message' => $totalReverted > 0
+                    ? "Partial rollback: compensated {$totalReverted} record(s), but " . count($conflicts) . " record(s) were left untouched due to concurrent modification or domain conflicts."
+                    : 'Rollback refused: ' . count($conflicts) . ' record(s) were modified or locked after batch execution and were left untouched.',
+            ];
+        }
+
         $batch->status = AiDataEntryBatch::STATUS_ROLLED_BACK;
-        $batch->rolled_back_count = $totalReverted;
+        $batch->rolled_back_count = $cumulativeReverted;
         $batch->rolled_back_at = now()->utc()->setMicrosecond(0);
         $batch->compensation_log_json = $compensationLog;
         $batch->save();
         $batch = $batch->fresh() ?? $batch;
 
-        $audit = $this->auditService->record('data_entry_batch_rolled_back', $user, array_merge($auditContext, [
-            'proposal_id' => $proposal?->id,
-            'proposal_uuid' => $proposal?->uuid,
-            'proposal_hash' => $proposal?->proposal_hash,
-            'module_key' => DataEntryMutationCatalog::MODULE_KEY,
-            'action_name' => 'data_entry.batch',
-            'domain_service' => DataEntryMutationCatalog::DOMAIN_SERVICE,
-            'target_type' => $batch->target_table,
-            'target_id' => $batch->uuid,
+        $audit = $this->recordBatchAudit('data_entry_batch_rolled_back', $freshUser, $batch, $proposal, $request, $auditContext, [
             'target_count' => $totalReverted,
             'permission_granted' => true,
             'result_status' => 'rolled_back',
             'result_summary' => $compensationLog,
-            'request' => $request,
-        ]));
+        ]);
 
         $batchPayload = $this->buildBatchStatusPayload($batch);
         $this->syncProposalPreviewWithBatch($proposal, $batchPayload, [
             'rolled_back' => true,
-            'rolled_back_count' => $totalReverted,
+            'rolled_back_count' => $cumulativeReverted,
             'rollback_audit_ref' => $audit->audit_ref,
         ]);
 
-        $this->broadcastBatchChange($user, 'rolled_back', $batch, $batchPayload);
+        $this->broadcastBatchChange($freshUser, 'rolled_back', $batch, $batchPayload);
 
         return [
             'ok' => true,
@@ -496,7 +703,7 @@ class AiDataEntryExecutionService
             'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal->fresh() ?? $proposal, $batch) : null,
             'message' => "Rolled back {$totalReverted} record(s) in '{$batch->target_table}' via soft-delete/snapshot compensation.",
             'snackbar' => $this->buildSnackbar(
-                $user,
+                $freshUser,
                 $batch,
                 'Data Entry Batch Rolled Back',
                 "{$batch->target_table}: {$totalReverted} record(s) compensated",
@@ -604,6 +811,48 @@ class AiDataEntryExecutionService
         }
 
         $payload['chunk_errors'] = $chunkErrors;
+
+        $submittedRows = (int) $batch->total_rows;
+        $validRows = (int) $batch->valid_rows;
+        $invalidRows = (int) $batch->invalid_rows;
+        $insertedCount = (int) $batch->inserted_count;
+        $updatedCount = (int) $batch->updated_count;
+        $skippedCount = (int) $batch->skipped_count;
+        $failedCount = (int) $batch->failed_count;
+        $rolledBackCount = (int) $batch->rolled_back_count;
+        $accountedValid = $insertedCount + $updatedCount + $skippedCount + $failedCount;
+        $pendingRows = max(0, $validRows - $accountedValid);
+
+        $payload['reconciliation'] = [
+            'submitted_rows' => $submittedRows,
+            'valid_rows' => $validRows,
+            'invalid_rows' => $invalidRows,
+            'inserted_count' => $insertedCount,
+            'updated_count' => $updatedCount,
+            'skipped_count' => $skippedCount,
+            'failed_count' => $failedCount,
+            'rolled_back_count' => $rolledBackCount,
+            'pending_rows' => $pendingRows,
+            'is_reconciled' => ($submittedRows === ($validRows + $invalidRows)) && ($validRows === $accountedValid),
+        ];
+
+        $payload['chunks'] = AiDataEntryChunk::query()
+            ->where('batch_id', $batch->id)
+            ->orderBy('chunk_index')
+            ->limit(250)
+            ->get(['id', 'batch_id', 'chunk_index', 'start_row', 'end_row', 'row_count', 'status', 'checksum', 'attempts'])
+            ->map(static fn (AiDataEntryChunk $chunk): array => [
+                'chunk_index' => (int) $chunk->chunk_index,
+                'start_row' => (int) $chunk->start_row,
+                'end_row' => (int) $chunk->end_row,
+                'row_count' => (int) $chunk->row_count,
+                'status' => (string) $chunk->status,
+                'attempts' => (int) $chunk->attempts,
+                'checksum' => (string) $chunk->checksum,
+                'idempotency_key' => $chunk->idempotencyKey((string) $batch->uuid),
+            ])
+            ->values()
+            ->all();
 
         return $payload;
     }
@@ -724,7 +973,8 @@ class AiDataEntryExecutionService
         ?AiMutationProposal $proposal,
         array $auditContext,
         ?Request $request,
-        bool $isQueuedWorker
+        bool $isQueuedWorker,
+        bool $isResume = false
     ): array {
         $stagingDisk = (string) config('ai_mutations.data_entry.staging_disk', 'local');
         $maxChunksPerJob = max(1, (int) config('ai_mutations.data_entry.max_chunks_per_job', 50));
@@ -772,11 +1022,33 @@ class AiDataEntryExecutionService
                     $proposalId = $proposal ? (int) $proposal->id : null;
                     $actorId = (int) $user->id;
 
-                    TransactionAfterCommit::run(null, static function () use ($batchId, $proposalId, $actorId, $auditContext): void {
-                        ExecuteAiDataEntryBatchJob::dispatch($batchId, $proposalId, $actorId, $auditContext, true)
+                    TransactionAfterCommit::run(null, static function () use ($batchId, $proposalId, $actorId, $auditContext, $isResume): void {
+                        ExecuteAiDataEntryBatchJob::dispatch($batchId, $proposalId, $actorId, $auditContext, $isResume)
                             ->onConnection((string) config('ai_mutations.queue_connection', 'database'))
                             ->onQueue((string) config('ai_mutations.queue_name', 'ai-mutations'));
                     });
+
+                    $batch = $batch->fresh() ?? $batch;
+                    $proposal = $proposal?->fresh();
+                    if ($batch->status === AiDataEntryBatch::STATUS_COMPLETED) {
+                        return $this->buildBatchSuccessResponse($batch, $proposal, null, false, $user);
+                    }
+                    if (in_array($batch->status, [AiDataEntryBatch::STATUS_FAILED, AiDataEntryBatch::STATUS_PARTIAL_COMPLETED], true)) {
+                        $batchPayload = $this->buildBatchStatusPayload($batch);
+
+                        return [
+                            'ok' => false,
+                            'status' => 422,
+                            'code' => $batch->status === AiDataEntryBatch::STATUS_PARTIAL_COMPLETED ? 'partial_completed' : 'chunk_execution_failed',
+                            'executable' => true,
+                            'executed' => false,
+                            'partial_completed' => $batch->status === AiDataEntryBatch::STATUS_PARTIAL_COMPLETED,
+                            'batch' => $batchPayload,
+                            'data_entry_batch' => $batchPayload,
+                            'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal, $batch) : null,
+                            'message' => (string) ($batch->error_summary ?: "Batch '{$batch->target_table}' failed during continuation."),
+                        ];
+                    }
 
                     $batchPayload = $this->buildBatchStatusPayload($batch);
                     $this->broadcastBatchChange($user, 'progress', $batch, $batchPayload);
@@ -795,20 +1067,30 @@ class AiDataEntryExecutionService
                     ];
                 }
 
-                // Per-chunk security guard re-check (kill switch + execution_allowed + permissions)
-                $chunkGuard = $this->verifyBatchExecutionGuards($user, $batch, $proposal, $request, $auditContext);
+                // Refresh batch + proposal so out-of-band cancellation, expiry, actor deactivation, or kill switch take effect between chunks
+                $batch = $batch->fresh() ?? $batch;
+                $proposal = $proposal?->fresh();
+
+                // Per-chunk security guard re-check (kill switch, actor, confirmation, integrity, permissions)
+                $chunkGuard = $this->verifyBatchExecutionGuards($user, $batch, $proposal, $request, $auditContext, 'chunk', $isResume);
                 if ($chunkGuard !== null) {
-                    $this->markBatchBlockedOrFailed(
-                        $user,
-                        $batch,
-                        $proposal,
-                        (string) ($chunkGuard['code'] ?? 'execution_denied'),
-                        (string) ($chunkGuard['message'] ?? 'Execution blocked during chunk execution.'),
-                        $auditContext
-                    );
+                    if (!in_array((string) ($chunkGuard['code'] ?? ''), ['proposal_cancelled', 'execution_expired'], true)) {
+                        $this->markBatchBlockedOrFailed(
+                            $user,
+                            $batch,
+                            $proposal,
+                            (string) ($chunkGuard['code'] ?? 'execution_denied'),
+                            (string) ($chunkGuard['message'] ?? 'Execution blocked during chunk execution.'),
+                            $auditContext
+                        );
+                    }
 
                     return $chunkGuard;
                 }
+
+                $freshActor = $this->guard->resolveActiveUser($user) ?? $user;
+                $adapterContext['actor'] = $freshActor;
+                $adapterContext['user_id'] = (int) $freshActor->id;
 
                 try {
                     $chunkOutcome = $this->executeSingleChunk($batch, $chunk, $adapter, $adapterContext, $stagingDisk);
@@ -1012,7 +1294,11 @@ class AiDataEntryExecutionService
             /** @var AiDataEntryChunk $lockedChunk */
             $lockedChunk = AiDataEntryChunk::query()->whereKey($chunk->id)->lockForUpdate()->firstOrFail();
 
-            if ($lockedChunk->status === AiDataEntryChunk::STATUS_COMPLETED) {
+            if (in_array($lockedChunk->status, [
+                AiDataEntryChunk::STATUS_COMPLETED,
+                AiDataEntryChunk::STATUS_ROLLED_BACK,
+                AiDataEntryChunk::STATUS_RUNNING,
+            ], true)) {
                 return ['batch' => $lockedBatch, 'chunk' => $lockedChunk];
             }
 
@@ -1023,16 +1309,31 @@ class AiDataEntryExecutionService
 
             $insertedIds = [];
             $beforeSnapshots = [];
+            $insertedVersionEntries = [];
             $inserted = 0;
             $updated = 0;
             $skipped = 0;
 
             $operation = (string) $lockedBatch->operation_type;
             $policy = (string) $lockedBatch->duplicate_policy;
+            $batchUuid = (string) $lockedBatch->uuid;
 
             foreach ($items as $entry) {
                 $rowNumber = (int) ($entry['row_number'] ?? 0);
                 $normalized = is_array($entry['data'] ?? null) ? $entry['data'] : $entry;
+
+                // Re-enforce domain invariants (paid fortnight locks, archived FKs, warehouse stock_type) at write time
+                $revalidation = $adapter->validateAndNormalizeRow($normalized, $rowNumber, $adapterContext);
+                if (empty($revalidation['valid'])) {
+                    $errors = is_array($revalidation['errors'] ?? null) && !empty($revalidation['errors'])
+                        ? $revalidation['errors']
+                        : ['row' => ["Row {$rowNumber} failed execution-time domain validation."]];
+
+                    throw ValidationException::withMessages($errors);
+                }
+                if (is_array($revalidation['normalized'] ?? null) && !empty($revalidation['normalized'])) {
+                    $normalized = $revalidation['normalized'];
+                }
 
                 $existing = $adapter->findDuplicate($normalized, $adapterContext);
 
@@ -1049,8 +1350,9 @@ class AiDataEntryExecutionService
                     }
 
                     // policy=update, upsert, or update operation
-                    $beforeSnapshots[] = $adapter->captureBeforeSnapshot($existing);
-                    $adapter->updateRow($existing, $normalized, $adapterContext);
+                    $beforeSnap = $adapter->captureBeforeSnapshot($existing);
+                    $updatedModel = $adapter->updateRow($existing, $normalized, $adapterContext);
+                    $beforeSnapshots[] = $adapter->captureUpdateCompensation($beforeSnap, $updatedModel, $batchUuid);
                     $updated++;
                     continue;
                 }
@@ -1067,13 +1369,14 @@ class AiDataEntryExecutionService
                 }
 
                 $created = $adapter->insertRow($normalized, $adapterContext);
-                $insertedIds[] = $created->getKey();
+                $insertedIds[] = (int) $created->getKey();
+                $insertedVersionEntries[] = $adapter->captureInsertedVersion($created, $batchUuid);
                 $inserted++;
             }
 
             $lockedChunk->status = AiDataEntryChunk::STATUS_COMPLETED;
             $lockedChunk->inserted_ids_json = $insertedIds;
-            $lockedChunk->before_snapshots_json = $beforeSnapshots;
+            $lockedChunk->before_snapshots_json = array_merge($beforeSnapshots, $insertedVersionEntries);
             $lockedChunk->inserted_count = $inserted;
             $lockedChunk->updated_count = $updated;
             $lockedChunk->skipped_count = $skipped;
@@ -1093,7 +1396,8 @@ class AiDataEntryExecutionService
     }
 
     /**
-     * Verify kill switch, execution_allowed, production synthetic lock, and table/mutation permissions.
+     * Comprehensive execution-time guard verification invoked on initial execute, resume,
+     * queued job start, and immediately before EVERY chunk.
      *
      * @param array<string, mixed> $auditContext
      * @return array<string, mixed>|null
@@ -1103,15 +1407,25 @@ class AiDataEntryExecutionService
         AiDataEntryBatch $batch,
         ?AiMutationProposal $proposal,
         ?Request $request,
-        array $auditContext
+        array $auditContext,
+        string $mode = 'execute',
+        bool $isResume = false
     ): ?array {
+        // 1. Kill switch, global execution allowed / production guard, synthetic-in-production lock
         if (!$this->guard->isKillSwitchEnabled()) {
+            $audit = $this->recordBatchAudit('kill_switch_blocked', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => 'AI mutations are disabled by the global kill switch.',
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 423,
                 'code' => 'kill_switch_blocked',
                 'executable' => true,
                 'executed' => false,
+                'audit_ref' => $audit->audit_ref,
                 'message' => 'AI mutations are disabled by the global kill switch.',
             ];
         }
@@ -1121,44 +1435,365 @@ class AiDataEntryExecutionService
                 ? 'AI mutation execution is blocked in production environment (execution_allowed is disabled).'
                 : 'AI mutation execution is disabled (config ai_mutations.execution_allowed is false).';
 
+            $audit = $this->recordBatchAudit('execution_disabled_blocked', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => $reason,
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 423,
                 'code' => 'execution_disabled',
                 'executable' => true,
                 'executed' => false,
+                'audit_ref' => $audit->audit_ref,
                 'message' => $reason,
             ];
         }
 
         if ($batch->is_synthetic && app()->environment('production') && !config('ai_mutations.data_entry.allow_synthetic_in_production', false)) {
+            $reason = 'Synthetic test batches are strictly blocked in production environments.';
+            $audit = $this->recordBatchAudit('scope_violation_blocked', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => $reason,
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 403,
                 'code' => 'synthetic_blocked_in_production',
                 'executable' => false,
                 'executed' => false,
-                'message' => 'Synthetic test batches are strictly blocked in production environments.',
+                'audit_ref' => $audit->audit_ref,
+                'message' => $reason,
             ];
         }
 
+        // 2. Fresh active non-deleted DB actor check
+        $freshUser = $this->guard->resolveActiveUser($user);
+        if (!$freshUser) {
+            $reason = 'Actor account is inactive, deleted, or unavailable.';
+            $audit = $this->recordBatchAudit('execution_denied', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => $reason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 403,
+                'code' => 'actor_unavailable',
+                'executable' => (bool) ($proposal?->executable ?? false),
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => $reason,
+            ];
+        }
+
+        // 3. Linked proposal existence, ownership, and symmetric batch<->proposal link
+        if (!$proposal) {
+            $reason = 'Explicitly confirmed mutation proposal is required before data-entry batch execution.';
+            $audit = $this->recordBatchAudit('execution_rejected', $freshUser, $batch, null, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'rejected',
+                'error_message' => $reason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'confirmation_required',
+                'executable' => false,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => $reason,
+            ];
+        }
+
+        if ((int) $proposal->user_id !== (int) $freshUser->id || (int) $batch->user_id !== (int) $freshUser->id) {
+            $reason = 'You do not own this data entry proposal or batch.';
+            $audit = $this->recordBatchAudit('execution_denied', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => 'Cross-user data-entry batch execution attempt blocked.',
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 403,
+                'code' => 'ownership_mismatch',
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => $reason,
+            ];
+        }
+
+        $payloadBatchUuid = (string) (($proposal->normalized_payload ?? [])['batch_uuid'] ?? '');
+        if ((int) $batch->proposal_id !== (int) $proposal->id || $payloadBatchUuid !== (string) $batch->uuid) {
+            $reason = 'Proposal-to-batch binding mismatch detected; execution refused.';
+            $audit = $this->recordBatchAudit('hash_mismatch', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'conflict',
+                'error_message' => $reason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'hash_mismatch',
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'proposal' => $proposal->toClientPayload(true),
+                'message' => $reason,
+            ];
+        }
+
+        // 4. Explicit confirmation proof check
+        $hasProof = $proposal->confirmed_at !== null && $proposal->acknowledged_at !== null;
+        if ($proposal->requires_challenge) {
+            $hasProof = $hasProof && $proposal->challenge_phrase === null && !empty($proposal->challenge_phrase_hash);
+        }
+        if (!$hasProof) {
+            $reason = 'Proposal explicit confirmation proof is missing or incomplete.';
+            $audit = $this->recordBatchAudit('execution_rejected', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'rejected',
+                'error_message' => $reason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'confirmation_required',
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'proposal' => $proposal->toClientPayload(true),
+                'message' => $reason,
+            ];
+        }
+
+        // 5. Cancellation check BEFORE execution / chunk
+        $cacheCancelled = (bool) Cache::get("ai_mutation_cancelled:{$proposal->uuid}");
+        if (
+            $batch->status === AiDataEntryBatch::STATUS_CANCELLED
+            || $proposal->status === AiMutationProposal::STATUS_CANCELLED
+            || $cacheCancelled
+        ) {
+            if (!in_array($batch->status, [
+                AiDataEntryBatch::STATUS_COMPLETED,
+                AiDataEntryBatch::STATUS_ROLLED_BACK,
+                AiDataEntryBatch::STATUS_CANCELLED,
+            ], true)) {
+                $batch->status = AiDataEntryBatch::STATUS_CANCELLED;
+                $batch->finished_at ??= now()->utc()->setMicrosecond(0);
+                $batch->save();
+                $batch = $batch->fresh() ?? $batch;
+            }
+
+            $reason = 'Data entry batch was cancelled before execution.';
+            $audit = $this->recordBatchAudit('execution_cancelled', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'cancelled',
+                'error_message' => $reason,
+            ]);
+
+            $batchPayload = $this->buildBatchStatusPayload($batch);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'proposal_cancelled',
+                'no_broadcast' => true,
+                'executable' => true,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'batch' => $batchPayload,
+                'data_entry_batch' => $batchPayload,
+                'proposal' => $this->attachBatchToProposalPayload($proposal, $batch),
+                'message' => $reason,
+            ];
+        }
+
+        // 6. Expiry check
+        if ($proposal->status === AiMutationProposal::STATUS_EXPIRED || $proposal->isExpired()) {
+            if (in_array($proposal->status, [
+                AiMutationProposal::STATUS_CONFIRMED,
+                AiMutationProposal::STATUS_QUEUED,
+                AiMutationProposal::STATUS_EXECUTING,
+            ], true)) {
+                $proposal->status = AiMutationProposal::STATUS_EXPIRED;
+                $proposal->challenge_phrase = null;
+                $proposal->save();
+                $proposal = $proposal->fresh() ?? $proposal;
+            }
+
+            if (!in_array($batch->status, [
+                AiDataEntryBatch::STATUS_COMPLETED,
+                AiDataEntryBatch::STATUS_ROLLED_BACK,
+                AiDataEntryBatch::STATUS_CANCELLED,
+                AiDataEntryBatch::STATUS_FAILED,
+                AiDataEntryBatch::STATUS_PARTIAL_COMPLETED,
+            ], true)) {
+                $batch->status = AiDataEntryBatch::STATUS_FAILED;
+                $batch->error_summary = 'Proposal confirmation window expired before completion.';
+                $batch->finished_at ??= now()->utc()->setMicrosecond(0);
+                $batch->save();
+                $batch = $batch->fresh() ?? $batch;
+            }
+
+            $reason = 'Proposal confirmation window has expired and can no longer be executed.';
+            $audit = $this->recordBatchAudit('execution_expired', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'expired',
+                'error_message' => $reason,
+            ]);
+
+            $batchPayload = $this->buildBatchStatusPayload($batch);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'execution_expired',
+                'executable' => true,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'batch' => $batchPayload,
+                'data_entry_batch' => $batchPayload,
+                'proposal' => $this->attachBatchToProposalPayload($proposal, $batch),
+                'message' => $reason,
+            ];
+        }
+
+        // 7. Status gate
+        if ($mode === 'execute') {
+            if ($proposal->status !== AiMutationProposal::STATUS_CONFIRMED) {
+                $reason = "Proposal must be confirmed before execution (current status: '{$proposal->status}').";
+                $audit = $this->recordBatchAudit('execution_rejected', $freshUser, $batch, $proposal, $request, $auditContext, [
+                    'permission_granted' => false,
+                    'result_status' => 'rejected',
+                    'error_message' => $reason,
+                ]);
+
+                return [
+                    'ok' => false,
+                    'status' => 409,
+                    'code' => 'invalid_status',
+                    'executable' => (bool) $proposal->executable,
+                    'executed' => false,
+                    'audit_ref' => $audit->audit_ref,
+                    'proposal' => $proposal->toClientPayload(true),
+                    'message' => $reason,
+                ];
+            }
+        } elseif ($mode === 'resume') {
+            $allowedResumeStatuses = [
+                AiMutationProposal::STATUS_CONFIRMED,
+                AiMutationProposal::STATUS_QUEUED,
+                AiMutationProposal::STATUS_EXECUTING,
+                AiMutationProposal::STATUS_FAILED,
+            ];
+            if (!$batch->isResumable()) {
+                $reason = "Batch cannot be resumed from status '{$batch->status}'.";
+                $audit = $this->recordBatchAudit('execution_rejected', $freshUser, $batch, $proposal, $request, $auditContext, [
+                    'permission_granted' => false,
+                    'result_status' => 'rejected',
+                    'error_message' => $reason,
+                ]);
+
+                return [
+                    'ok' => false,
+                    'status' => 409,
+                    'code' => 'batch_not_resumable',
+                    'audit_ref' => $audit->audit_ref,
+                    'batch' => $this->buildBatchStatusPayload($batch),
+                    'data_entry_batch' => $this->buildBatchStatusPayload($batch),
+                    'message' => $reason,
+                ];
+            }
+            if (!in_array($proposal->status, $allowedResumeStatuses, true)) {
+                $reason = "Proposal status '{$proposal->status}' cannot be resumed.";
+                $audit = $this->recordBatchAudit('execution_rejected', $freshUser, $batch, $proposal, $request, $auditContext, [
+                    'permission_granted' => false,
+                    'result_status' => 'rejected',
+                    'error_message' => $reason,
+                ]);
+
+                return [
+                    'ok' => false,
+                    'status' => 409,
+                    'code' => 'invalid_status',
+                    'audit_ref' => $audit->audit_ref,
+                    'proposal' => $proposal->toClientPayload(true),
+                    'message' => $reason,
+                ];
+            }
+        } else {
+            // 'queued' or 'chunk'
+            $allowedActiveStatuses = [
+                AiMutationProposal::STATUS_CONFIRMED,
+                AiMutationProposal::STATUS_QUEUED,
+                AiMutationProposal::STATUS_EXECUTING,
+            ];
+            if ($isResume) {
+                $allowedActiveStatuses[] = AiMutationProposal::STATUS_FAILED;
+            }
+            if (!in_array($proposal->status, $allowedActiveStatuses, true)) {
+                $reason = "Proposal status '{$proposal->status}' is not eligible for batch chunk execution.";
+                $audit = $this->recordBatchAudit('execution_rejected', $freshUser, $batch, $proposal, $request, $auditContext, [
+                    'permission_granted' => false,
+                    'result_status' => 'rejected',
+                    'error_message' => $reason,
+                ]);
+
+                return [
+                    'ok' => false,
+                    'status' => 409,
+                    'code' => 'invalid_status',
+                    'executable' => (bool) $proposal->executable,
+                    'executed' => false,
+                    'audit_ref' => $audit->audit_ref,
+                    'proposal' => $proposal->toClientPayload(true),
+                    'message' => $reason,
+                ];
+            }
+        }
+
+        // 8. Immutable binding & integrity check
+        $bindingFailureReason = $this->verifyImmutableBatchBinding($batch, $proposal);
+        if ($bindingFailureReason !== null) {
+            $audit = $this->recordBatchAudit('hash_mismatch', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'conflict',
+                'error_message' => $bindingFailureReason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'hash_mismatch',
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'proposal' => $proposal->toClientPayload(true),
+                'message' => $bindingFailureReason,
+            ];
+        }
+
+        // 9. Fresh allowlist + DataEntryTableRegistry + AiMutationPermissionGuard::canExecute
         $permCheck = $this->tableRegistry->canUserMutateTable(
-            $user,
+            $freshUser,
             (string) $batch->target_table,
             (string) $batch->operation_type,
             max(1, (int) $batch->valid_rows)
         );
 
         if (empty($permCheck['allowed'])) {
-            $audit = $this->auditService->record('execution_denied', $user, array_merge($auditContext, [
-                'proposal_id' => $proposal?->id,
-                'proposal_uuid' => $proposal?->uuid,
-                'proposal_hash' => $proposal?->proposal_hash,
-                'module_key' => DataEntryMutationCatalog::MODULE_KEY,
-                'action_name' => 'data_entry.batch',
-                'domain_service' => DataEntryMutationCatalog::DOMAIN_SERVICE,
-                'target_type' => $batch->target_table,
-                'target_id' => $batch->uuid,
+            $audit = $this->recordBatchAudit('execution_denied', $freshUser, $batch, $proposal, $request, $auditContext, [
                 'permissions_checked' => array_values(array_unique(array_merge(
                     $permCheck['required_mutation_permissions'] ?? [],
                     $permCheck['required_table_permissions'] ?? []
@@ -1166,8 +1801,7 @@ class AiDataEntryExecutionService
                 'permission_granted' => false,
                 'result_status' => 'denied',
                 'error_message' => (string) ($permCheck['reason'] ?? 'Execution denied.'),
-                'request' => $request,
-            ]));
+            ]);
 
             return [
                 'ok' => false,
@@ -1181,7 +1815,285 @@ class AiDataEntryExecutionService
             ];
         }
 
+        $execCheck = $this->guard->canExecute($freshUser, $proposal);
+        if (empty($execCheck['allowed'])) {
+            $status = (int) ($execCheck['status'] ?? 403);
+            $code = (string) ($execCheck['code'] ?? 'execution_denied');
+            $reason = (string) ($execCheck['reason'] ?? 'Execution denied.');
+            $eventType = match ($code) {
+                'kill_switch_blocked' => 'kill_switch_blocked',
+                'execution_disabled' => 'execution_disabled_blocked',
+                'scope_violation_blocked' => 'scope_violation_blocked',
+                'execution_expired' => 'execution_expired',
+                'hash_mismatch' => 'hash_mismatch',
+                default => 'execution_denied',
+            };
+
+            $audit = $this->recordBatchAudit($eventType, $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permissions_checked' => $execCheck['checked_permissions'] ?? [],
+                'permission_granted' => false,
+                'result_status' => $status === 423 ? 'blocked' : ($status === 409 ? 'conflict' : 'denied'),
+                'error_message' => $reason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => $status,
+                'code' => $code,
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'missing_permissions' => $execCheck['missing_permissions'] ?? [],
+                'proposal' => $proposal->toClientPayload(true),
+                'message' => $reason,
+            ];
+        }
+
         return null;
+    }
+
+    /**
+     * Quick pre-check for idempotent replay paths (kill switch, prod/env guard, active actor, ownership).
+     *
+     * @param array<string, mixed> $auditContext
+     * @return array<string, mixed>|null
+     */
+    private function verifyKillSwitchEnvActorAndOwnership(
+        User $user,
+        AiDataEntryBatch $batch,
+        AiMutationProposal $proposal,
+        ?Request $request,
+        array $auditContext
+    ): ?array {
+        if (!$this->guard->isKillSwitchEnabled()) {
+            $audit = $this->recordBatchAudit('kill_switch_blocked', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => 'AI mutations are disabled by the global kill switch.',
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 423,
+                'code' => 'kill_switch_blocked',
+                'executable' => true,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'AI mutations are disabled by the global kill switch.',
+            ];
+        }
+
+        if (!$this->guard->isExecutionGloballyAllowed()) {
+            $reason = app()->environment('production')
+                ? 'AI mutation execution is blocked in production environment (execution_allowed is disabled).'
+                : 'AI mutation execution is disabled (config ai_mutations.execution_allowed is false).';
+
+            $audit = $this->recordBatchAudit('execution_disabled_blocked', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'blocked',
+                'error_message' => $reason,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 423,
+                'code' => 'execution_disabled',
+                'executable' => true,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => $reason,
+            ];
+        }
+
+        $freshUser = $this->guard->resolveActiveUser($user);
+        if (!$freshUser) {
+            $audit = $this->recordBatchAudit('execution_denied', $user, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => 'Actor account is inactive, deleted, or unavailable.',
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 403,
+                'code' => 'actor_unavailable',
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'Actor account is inactive, deleted, or unavailable.',
+            ];
+        }
+
+        if ((int) $proposal->user_id !== (int) $freshUser->id || (int) $batch->user_id !== (int) $freshUser->id) {
+            $audit = $this->recordBatchAudit('execution_denied', $freshUser, $batch, $proposal, $request, $auditContext, [
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => 'Cross-user execution replay denied.',
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 403,
+                'code' => 'ownership_mismatch',
+                'executable' => (bool) $proposal->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'You do not own this data entry proposal or batch.',
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Verify proposal integrity, batch<->proposal column parity, environment binding,
+     * live staged chunk digest, canonical binding hash, and manifest.json parity.
+     */
+    private function verifyImmutableBatchBinding(AiDataEntryBatch $batch, AiMutationProposal $proposal): ?string
+    {
+        if (!$proposal->verifyIntegrity()) {
+            return 'Proposal integrity verification failed (proposal_hash mismatch).';
+        }
+
+        $np = is_array($proposal->normalized_payload) ? $proposal->normalized_payload : [];
+
+        if (
+            (string) ($np['target_table'] ?? '') !== (string) $batch->target_table
+            || (string) ($np['module'] ?? '') !== (string) $batch->module
+            || (string) ($np['operation_type'] ?? '') !== (string) $batch->operation_type
+            || (string) $proposal->operation_type !== (string) $batch->operation_type
+            || (string) ($np['duplicate_policy'] ?? '') !== (string) $batch->duplicate_policy
+            || (string) $proposal->duplicate_policy !== (string) $batch->duplicate_policy
+            || (string) ($np['source_type'] ?? '') !== (string) $batch->source_type
+            || (bool) ($np['is_synthetic'] ?? false) !== (bool) $batch->is_synthetic
+            || (int) ($np['total_rows'] ?? -1) !== (int) $batch->total_rows
+            || (int) ($np['valid_rows'] ?? -1) !== (int) $batch->valid_rows
+            || (int) $proposal->target_count !== (int) $batch->valid_rows
+            || (int) ($np['invalid_rows'] ?? -1) !== (int) $batch->invalid_rows
+            || (int) ($np['total_chunks'] ?? -1) !== (int) $batch->total_chunks
+        ) {
+            return 'Batch metadata no longer matches confirmed proposal payload.';
+        }
+
+        if (
+            !is_string($batch->canonical_hash)
+            || $batch->canonical_hash === ''
+            || !is_string($np['canonical_hash'] ?? null)
+            || !hash_equals((string) $np['canonical_hash'], (string) $batch->canonical_hash)
+        ) {
+            return 'Batch canonical hash mismatch detected.';
+        }
+
+        $boundEnv = (string) ($np['environment'] ?? app()->environment());
+        if ($boundEnv !== app()->environment()) {
+            return "Proposal environment '{$boundEnv}' does not match current environment '" . app()->environment() . "'.";
+        }
+
+        if ((string) ($np['risk_level'] ?? $proposal->risk_level) !== (string) $proposal->risk_level) {
+            return 'Proposal risk_level mismatch detected.';
+        }
+
+        $chunkChecksums = AiDataEntryChunk::query()
+            ->where('batch_id', $batch->id)
+            ->orderBy('chunk_index')
+            ->pluck('checksum')
+            ->map(static fn ($c): string => (string) $c)
+            ->all();
+
+        if (count($chunkChecksums) !== (int) $batch->total_chunks) {
+            return 'Staged chunk count does not match confirmed batch total_chunks.';
+        }
+
+        $stagedDigest = hash('sha256', implode('|', $chunkChecksums));
+        if (!is_string($np['staged_digest'] ?? null) || !hash_equals((string) $np['staged_digest'], $stagedDigest)) {
+            return 'Staged chunk digest mismatch detected.';
+        }
+
+        $previewDigest = AiDataEntryBatch::computeBindingHash($batch->preview_sample_json ?? []);
+        $validationErrorsDigest = AiDataEntryBatch::computeBindingHash($batch->validation_summary_json ?? []);
+        $warningsDigest = AiDataEntryBatch::computeBindingHash(array_values($batch->warnings_json ?? []));
+
+        if (
+            (array_key_exists('preview_digest', $np) && !hash_equals((string) $np['preview_digest'], $previewDigest))
+            || (array_key_exists('validation_errors_digest', $np) && !hash_equals((string) $np['validation_errors_digest'], $validationErrorsDigest))
+            || (array_key_exists('warnings_digest', $np) && !hash_equals((string) $np['warnings_digest'], $warningsDigest))
+        ) {
+            return 'Preview or validation digest mismatch detected.';
+        }
+
+        $expectedCanonicalPayload = [
+            'batch_uuid' => (string) $batch->uuid,
+            'user_id' => (int) $batch->user_id,
+            'target_table' => (string) $batch->target_table,
+            'module' => (string) $batch->module,
+            'operation_type' => (string) $batch->operation_type,
+            'duplicate_policy' => (string) $batch->duplicate_policy,
+            'source_type' => (string) $batch->source_type,
+            'is_synthetic' => (bool) $batch->is_synthetic,
+            'total_rows' => (int) $batch->total_rows,
+            'valid_rows' => (int) $batch->valid_rows,
+            'invalid_rows' => (int) $batch->invalid_rows,
+            'estimated_inserts' => (int) ($np['estimated_inserts'] ?? 0),
+            'estimated_updates' => (int) ($np['estimated_updates'] ?? 0),
+            'estimated_skips' => (int) ($np['estimated_skips'] ?? 0),
+            'total_chunks' => (int) $batch->total_chunks,
+            'staged_digest' => $stagedDigest,
+            'environment' => $boundEnv,
+            'risk_level' => (string) ($np['risk_level'] ?? $proposal->risk_level),
+            'preview_digest' => $previewDigest,
+            'validation_errors_digest' => $validationErrorsDigest,
+            'warnings_digest' => $warningsDigest,
+        ];
+
+        $recomputedCanonicalHash = AiDataEntryBatch::computeBindingHash($expectedCanonicalPayload);
+        if (!hash_equals((string) $batch->canonical_hash, $recomputedCanonicalHash)) {
+            return 'Batch canonical binding hash verification failed.';
+        }
+
+        $stagingDisk = (string) config('ai_mutations.data_entry.staging_disk', 'local');
+        $manifestPath = (string) ($batch->storage_path ?? '');
+        if ($manifestPath !== '' && Storage::disk($stagingDisk)->exists($manifestPath)) {
+            $manifest = json_decode((string) Storage::disk($stagingDisk)->get($manifestPath), true);
+            if (
+                !is_array($manifest)
+                || !hash_equals((string) ($manifest['canonical_hash'] ?? ''), (string) $batch->canonical_hash)
+                || (string) ($manifest['batch_uuid'] ?? '') !== (string) $batch->uuid
+                || !hash_equals((string) ($manifest['staged_digest'] ?? ''), $stagedDigest)
+            ) {
+                return 'Staged manifest.json binding verification failed.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $auditContext
+     * @param array<string, mixed> $extra
+     */
+    private function recordBatchAudit(
+        string $eventType,
+        User $actor,
+        AiDataEntryBatch $batch,
+        ?AiMutationProposal $proposal,
+        ?Request $request,
+        array $auditContext,
+        array $extra = []
+    ) {
+        return $this->auditService->record($eventType, $actor, array_merge($auditContext, [
+            'proposal_id' => $proposal?->id,
+            'proposal_uuid' => $proposal?->uuid,
+            'proposal_hash' => $proposal?->proposal_hash,
+            'agent_run_id' => $proposal?->agent_run_id,
+            'idempotency_key' => $proposal?->idempotency_key,
+            'module_key' => DataEntryMutationCatalog::MODULE_KEY,
+            'action_name' => $proposal?->action_name ?? 'data_entry.batch',
+            'domain_service' => $proposal?->domain_service ?? DataEntryMutationCatalog::DOMAIN_SERVICE,
+            'target_type' => $batch->target_table,
+            'target_id' => $batch->uuid,
+            'target_count' => (int) $batch->valid_rows,
+            'request' => $request,
+        ], $extra));
     }
 
     /**

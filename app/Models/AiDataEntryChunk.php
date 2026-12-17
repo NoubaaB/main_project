@@ -100,4 +100,16 @@ class AiDataEntryChunk extends Model
 
         return !empty($this->inserted_ids_json) || !empty($this->before_snapshots_json);
     }
+
+    /**
+     * Deterministic chunk idempotency key bound to batch UUID, chunk index, and payload checksum.
+     */
+    public function idempotencyKey(?string $batchUuid = null): string
+    {
+        $uuid = ($batchUuid !== null && $batchUuid !== '')
+            ? $batchUuid
+            : (string) ($this->batch?->uuid ?? $this->batch_id);
+
+        return hash('sha256', "{$uuid}:{$this->chunk_index}:{$this->checksum}");
+    }
 }

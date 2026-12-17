@@ -205,9 +205,6 @@ class AiDataEntryBatch extends Model
     public function isResumable(): bool
     {
         return in_array($this->status, [
-            self::STATUS_READY,
-            self::STATUS_QUEUED,
-            self::STATUS_RUNNING,
             self::STATUS_PARTIAL_COMPLETED,
             self::STATUS_FAILED,
         ], true);
@@ -215,11 +212,51 @@ class AiDataEntryBatch extends Model
 
     public function canRollback(): bool
     {
-        if ($this->status === self::STATUS_ROLLED_BACK) {
+        if (!in_array($this->status, [
+            self::STATUS_COMPLETED,
+            self::STATUS_PARTIAL_COMPLETED,
+            self::STATUS_FAILED,
+        ], true)) {
             return false;
         }
 
         return ((int) $this->inserted_count > 0 || (int) $this->updated_count > 0);
+    }
+
+    /**
+     * Compute a deterministic SHA-256 binding hash over canonicalized (key-sorted) JSON.
+     *
+     * @param array<mixed> $payload
+     */
+    public static function computeBindingHash(array $payload): string
+    {
+        $canonical = self::canonicalizeValue($payload);
+
+        return hash(
+            'sha256',
+            json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
+        );
+    }
+
+    /**
+     * Recursively sort associative array keys while preserving list ordering.
+     */
+    private static function canonicalizeValue(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        if (array_is_list($value)) {
+            return array_map(static fn (mixed $item): mixed => self::canonicalizeValue($item), $value);
+        }
+
+        ksort($value, SORT_STRING);
+        foreach ($value as $k => $v) {
+            $value[$k] = self::canonicalizeValue($v);
+        }
+
+        return $value;
     }
 
     /**

@@ -21,10 +21,14 @@ use App\Models\Truck;
 use App\Models\Warehouse;
 use App\Models\WarehouseCategory;
 use App\Services\Ai\DataEntry\DataEntryAdapterInterface;
+use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use Throwable;
 
 /**
  * Config-driven metadata adapter for allowlisted ERP reference & master tables.
@@ -617,8 +621,8 @@ class ReferenceTableDataEntryAdapter implements DataEntryAdapterInterface
     public function captureBeforeSnapshot(Model $existing): array
     {
         $before = [];
-        foreach (array_keys($this->definition['fields']) as $field) {
-            $before[$field] = $existing->getAttribute($field);
+        foreach ($this->definition['fields'] as $field => $meta) {
+            $before[$field] = $this->normalizeSnapshotValue($meta['type'] ?? 'string', $existing->getAttribute($field));
         }
 
         return [
@@ -627,73 +631,326 @@ class ReferenceTableDataEntryAdapter implements DataEntryAdapterInterface
         ];
     }
 
-    public function compensateInsertedIds(array $ids): array
+    public function computeRecordFingerprint(Model $record): string
+    {
+        $snap = $this->captureBeforeSnapshot($record);
+        $payload = [
+            'table' => $this->tableName(),
+            'id' => (int) $record->getKey(),
+            'fields' => $snap['before'],
+            'updated_at' => $this->formatTimestampIso($record->getAttribute('updated_at')),
+            'deleted_at' => $this->formatTimestampIso($record->getAttribute('deleted_at')),
+        ];
+
+        return hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    public function captureInsertedVersion(Model $created, string $batchUuid): array
+    {
+        $fresh = $created->fresh() ?? $created;
+
+        return [
+            'kind' => 'inserted',
+            'id' => (int) $fresh->getKey(),
+            'batch_uuid' => $batchUuid,
+            'after_updated_at' => $this->formatTimestampIso($fresh->getAttribute('updated_at')),
+            'after_fingerprint' => $this->computeRecordFingerprint($fresh),
+        ];
+    }
+
+    public function captureUpdateCompensation(array $beforeSnapshot, Model $updated, string $batchUuid): array
+    {
+        $fresh = $updated->fresh() ?? $updated;
+        $before = is_array($beforeSnapshot['before'] ?? null) ? $beforeSnapshot['before'] : [];
+        $afterState = $this->captureBeforeSnapshot($fresh)['before'];
+
+        $changedFields = [];
+        $afterValues = [];
+        foreach ($before as $field => $beforeVal) {
+            $afterVal = $afterState[$field] ?? null;
+            if (!$this->valuesEqual($beforeVal, $afterVal)) {
+                $changedFields[] = (string) $field;
+                $afterValues[(string) $field] = $afterVal;
+            }
+        }
+
+        return [
+            'kind' => 'updated',
+            'id' => (int) ($beforeSnapshot['id'] ?? $fresh->getKey()),
+            'batch_uuid' => $batchUuid,
+            'before' => $before,
+            'changed_fields' => $changedFields,
+            'after_values' => $afterValues,
+            'after_updated_at' => $this->formatTimestampIso($fresh->getAttribute('updated_at')),
+            'after_fingerprint' => $this->computeRecordFingerprint($fresh),
+        ];
+    }
+
+    public function compensateInsertedIds(array $ids, array $insertedMetaById = [], array $context = []): array
     {
         /** @var class-string<Model> $modelClass */
         $modelClass = $this->definition['model'];
         $usesSoftDeletes = in_array(SoftDeletes::class, class_uses_recursive($modelClass), true);
 
-        if (!$usesSoftDeletes) {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($v) => $v > 0)));
+        if (empty($cleanIds)) {
             return [
                 'reverted_count' => 0,
-                'skipped_ids' => array_values($ids),
-                'errors' => ["Table '{$this->tableName()}' does not use SoftDeletes; automatic delete compensation skipped to prevent hard deletes."],
+                'skipped_ids' => [],
+                'conflicts' => [],
+                'records' => [],
+                'errors' => [],
             ];
         }
 
-        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($v) => $v > 0)));
-        if (empty($cleanIds)) {
-            return ['reverted_count' => 0, 'skipped_ids' => [], 'errors' => []];
+        if (!$usesSoftDeletes) {
+            $msg = "Table '{$this->tableName()}' does not use SoftDeletes; automatic delete compensation skipped to prevent hard deletes.";
+            $conflicts = [];
+            $records = [];
+            foreach ($cleanIds as $id) {
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'soft_deletes_unsupported', 'message' => $msg];
+                $records[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'soft_deletes_unsupported'];
+            }
+
+            return [
+                'reverted_count' => 0,
+                'skipped_ids' => $cleanIds,
+                'conflicts' => $conflicts,
+                'records' => $records,
+                'errors' => [$msg],
+            ];
         }
 
-        $records = $modelClass::whereIn('id', $cleanIds)->get();
-        $foundIds = $records->pluck('id')->map(fn ($v) => (int) $v)->all();
-        $skipped = array_values(array_diff($cleanIds, $foundIds));
-        $reverted = 0;
+        $recordsMap = $modelClass::withTrashed()
+            ->whereIn('id', $cleanIds)
+            ->lockForUpdate()
+            ->get()
+            ->keyBy(fn (Model $rec): int => (int) $rec->getKey());
 
-        foreach ($records as $rec) {
+        $expectedBatchUuid = isset($context['batch_uuid']) ? (string) $context['batch_uuid'] : null;
+        $reverted = 0;
+        $skipped = [];
+        $conflicts = [];
+        $recordsLog = [];
+        $errors = [];
+
+        foreach ($cleanIds as $id) {
+            /** @var Model|null $rec */
+            $rec = $recordsMap->get($id);
+            if (!$rec || (method_exists($rec, 'trashed') && $rec->trashed())) {
+                $skipped[] = $id;
+                $recordsLog[] = [
+                    'id' => $id,
+                    'kind' => 'inserted',
+                    'status' => 'skipped',
+                    'reason' => $rec ? 'already_deleted' : 'not_found',
+                ];
+                continue;
+            }
+
+            $meta = is_array($insertedMetaById[$id] ?? null) ? $insertedMetaById[$id] : null;
+            if ($meta !== null && $expectedBatchUuid !== null && !empty($meta['batch_uuid']) && (string) $meta['batch_uuid'] !== $expectedBatchUuid) {
+                $msg = "Skipped rollback of {$this->tableName()} #{$id}: record belongs to a different batch.";
+                $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'batch_scope_mismatch', 'message' => $msg];
+                $errors[] = $msg;
+                $recordsLog[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'batch_scope_mismatch'];
+                continue;
+            }
+
+            if ($meta !== null && !empty($meta['after_fingerprint'])) {
+                $liveFingerprint = $this->computeRecordFingerprint($rec);
+                if (!hash_equals((string) $meta['after_fingerprint'], $liveFingerprint)) {
+                    $msg = "Refused rollback of {$this->tableName()} #{$id}: record was modified after batch insertion.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'inserted', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $recordsLog[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
             $rec->delete();
             $reverted++;
+            $recordsLog[] = ['id' => $id, 'kind' => 'inserted', 'status' => 'reverted'];
         }
 
         return [
             'reverted_count' => $reverted,
             'skipped_ids' => $skipped,
-            'errors' => [],
+            'conflicts' => $conflicts,
+            'records' => $recordsLog,
+            'errors' => $errors,
         ];
     }
 
-    public function compensateUpdatedSnapshots(array $snapshots): array
+    public function compensateUpdatedSnapshots(array $snapshots, array $context = []): array
     {
         /** @var class-string<Model> $modelClass */
         $modelClass = $this->definition['model'];
+        $usesSoftDeletes = in_array(SoftDeletes::class, class_uses_recursive($modelClass), true);
         $allowedFields = array_keys($this->definition['fields']);
+        $expectedBatchUuid = isset($context['batch_uuid']) ? (string) $context['batch_uuid'] : null;
+
         $reverted = 0;
         $skipped = [];
+        $conflicts = [];
+        $recordsLog = [];
+        $errors = [];
 
         foreach ($snapshots as $snap) {
+            if (!is_array($snap) || (($snap['kind'] ?? 'updated') !== 'updated')) {
+                continue;
+            }
+
             $id = (int) ($snap['id'] ?? 0);
             $before = is_array($snap['before'] ?? null) ? $snap['before'] : null;
             if ($id <= 0 || $before === null) {
                 continue;
             }
 
-            $record = $modelClass::find($id);
-            if (!$record) {
-                $skipped[] = $id;
+            if ($expectedBatchUuid !== null && !empty($snap['batch_uuid']) && (string) $snap['batch_uuid'] !== $expectedBatchUuid) {
+                $msg = "Skipped restoring {$this->tableName()} #{$id}: snapshot belongs to a different batch.";
+                $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'batch_scope_mismatch', 'message' => $msg];
+                $errors[] = $msg;
+                $recordsLog[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'batch_scope_mismatch'];
                 continue;
             }
 
-            $safeBefore = array_intersect_key($before, array_flip($allowedFields));
-            $record->fill($safeBefore);
-            $record->save();
+            /** @var Model|null $record */
+            $record = $usesSoftDeletes
+                ? $modelClass::withTrashed()->whereKey($id)->lockForUpdate()->first()
+                : $modelClass::query()->whereKey($id)->lockForUpdate()->first();
+
+            if (!$record || ($usesSoftDeletes && method_exists($record, 'trashed') && $record->trashed())) {
+                $skipped[] = $id;
+                $recordsLog[] = [
+                    'id' => $id,
+                    'kind' => 'updated',
+                    'status' => 'skipped',
+                    'reason' => $record ? 'already_deleted' : 'not_found',
+                ];
+                continue;
+            }
+
+            if (!empty($snap['after_fingerprint'])) {
+                $liveFingerprint = $this->computeRecordFingerprint($record);
+                if (!hash_equals((string) $snap['after_fingerprint'], $liveFingerprint)) {
+                    $msg = "Refused restoring {$this->tableName()} #{$id}: record was modified by another process after batch update.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $recordsLog[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
+            if (!empty($snap['after_values']) && is_array($snap['after_values'])) {
+                $liveState = $this->captureBeforeSnapshot($record)['before'];
+                $valuesMismatch = false;
+                foreach ($snap['after_values'] as $k => $expectedAfterVal) {
+                    if (!$this->valuesEqual($liveState[$k] ?? null, $expectedAfterVal)) {
+                        $valuesMismatch = true;
+                        break;
+                    }
+                }
+                if ($valuesMismatch) {
+                    $msg = "Refused restoring {$this->tableName()} #{$id}: live values no longer match batch after_values.";
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'concurrent_modification', 'message' => $msg];
+                    $errors[] = $msg;
+                    $recordsLog[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'concurrent_modification'];
+                    continue;
+                }
+            }
+
+            $fieldsToRestore = (!empty($snap['changed_fields']) && is_array($snap['changed_fields']))
+                ? array_values(array_intersect($allowedFields, array_map('strval', $snap['changed_fields'])))
+                : array_values(array_intersect($allowedFields, array_keys($before)));
+
+            $safeBefore = [];
+            foreach ($fieldsToRestore as $field) {
+                if (array_key_exists($field, $before)) {
+                    $safeBefore[$field] = $before[$field];
+                }
+            }
+
+            if ($record instanceof Warehouse && array_key_exists('stock_type', $safeBefore) && $safeBefore['stock_type'] !== null) {
+                try {
+                    $record->validateStockTypeTransition((string) $safeBefore['stock_type']);
+                } catch (ValidationException $e) {
+                    $msg = "Refused restoring Warehouse #{$id}: " . $e->getMessage();
+                    $conflicts[] = ['id' => $id, 'kind' => 'updated', 'reason' => 'domain_rule_violation', 'message' => $msg];
+                    $errors[] = $msg;
+                    $recordsLog[] = ['id' => $id, 'kind' => 'updated', 'status' => 'conflict', 'reason' => 'domain_rule_violation'];
+                    continue;
+                }
+            }
+
+            if (!empty($safeBefore)) {
+                $record->fill($safeBefore);
+                $record->save();
+            }
+
             $reverted++;
+            $recordsLog[] = [
+                'id' => $id,
+                'kind' => 'updated',
+                'status' => 'reverted',
+                'restored_fields' => array_keys($safeBefore),
+            ];
         }
 
         return [
             'reverted_count' => $reverted,
             'skipped_ids' => $skipped,
-            'errors' => [],
+            'conflicts' => $conflicts,
+            'records' => $recordsLog,
+            'errors' => $errors,
         ];
+    }
+
+    private function normalizeSnapshotValue(string $type, mixed $value): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return match ($type) {
+            'integer' => (int) $value,
+            'decimal' => round((float) $value, 2),
+            'boolean' => (bool) $value,
+            default => (string) $value,
+        };
+    }
+
+    private function formatTimestampIso(mixed $value): ?string
+    {
+        if ($value instanceof DateTimeInterface) {
+            return Carbon::instance($value)->utc()->setMicrosecond(0)->toIso8601String();
+        }
+        if ($value !== null && trim((string) $value) !== '') {
+            try {
+                return Carbon::parse((string) $value)->utc()->setMicrosecond(0)->toIso8601String();
+            } catch (Throwable) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private function valuesEqual(mixed $a, mixed $b): bool
+    {
+        if ($a === null && $b === null) {
+            return true;
+        }
+        if ($a === null || $b === null) {
+            return false;
+        }
+        if (is_bool($a) || is_bool($b)) {
+            return (bool) $a === (bool) $b;
+        }
+        if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) {
+            return abs((float) $a - (float) $b) < 0.0001;
+        }
+
+        return $a === $b;
     }
 }

@@ -245,11 +245,18 @@ class AiMutationProposal extends Model
                         self::STATUS_EXPIRED,
                         self::STATUS_CANCELLED,
                     ],
-                    self::STATUS_EXECUTING => [
-                        self::STATUS_EXECUTED,
-                        self::STATUS_FAILED,
-                        self::STATUS_CONFLICT,
-                    ],
+                    self::STATUS_EXECUTING => (string) $proposal->getOriginal('module_key') === 'data_entry'
+                        ? [
+                            self::STATUS_EXECUTED,
+                            self::STATUS_FAILED,
+                            self::STATUS_CONFLICT,
+                            self::STATUS_CANCELLED,
+                        ]
+                        : [
+                            self::STATUS_EXECUTED,
+                            self::STATUS_FAILED,
+                            self::STATUS_CONFLICT,
+                        ],
                 ];
 
                 $allowedTransitions = $allowedBySource[$originalStatus] ?? [];
