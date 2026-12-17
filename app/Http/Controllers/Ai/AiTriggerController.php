@@ -9,7 +9,7 @@ use App\Models\User;
 use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +23,7 @@ class AiTriggerController extends Controller
         private AiTriggerEvaluatorService $evaluator,
         private ErpSchemaInspector $schemaInspector,
         private DakhlaFiscalPromptBuilder $promptBuilder,
-        private LmStudioClient $lm
+        private UnslothClient $lm
     ) {
     }
 
@@ -306,7 +306,7 @@ class AiTriggerController extends Controller
     {
         try {
             $prompts = $this->promptBuilder->buildTriggerExtractionPrompt($user, $naturalPrompt);
-            $jsonResult = app(LmStudioClient::class)->chatJson([
+            $jsonResult = app(UnslothClient::class)->chatJson([
                 ['role' => 'system', 'content' => $prompts['system']],
                 ['role' => 'user', 'content' => $prompts['user']],
             ], $user->getDefaultAIModel(), ['thinking_mode' => 'off', 'temperature' => 0.1]);

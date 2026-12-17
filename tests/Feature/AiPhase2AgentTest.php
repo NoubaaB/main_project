@@ -41,7 +41,7 @@ use App\Services\Ai\Agent\AiToolInterface;
 use App\Services\Ai\Agent\AiToolRegistry;
 use App\Services\Ai\AiUiBlueprintService;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -87,12 +87,12 @@ function p2RoleUser(string $roleName, array $permissions, bool $isSuperAdmin = f
 }
 
 /**
- * Bind a mocked Unsloth Studio LmStudioClient into the Laravel container and reset orchestrator singleton.
+ * Bind a mocked Unsloth Studio UnslothClient into the Laravel container and reset orchestrator singleton.
  *
  * @param array<int, Response> $responses
  * @param array<int, array<string, mixed>> $history
  */
-function p2BindMockLm(array $responses, array &$history = []): LmStudioClient
+function p2BindMockLm(array $responses, array &$history = []): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
@@ -102,7 +102,7 @@ function p2BindMockLm(array $responses, array &$history = []): LmStudioClient
         'http_errors' => false,
     ]);
 
-    $lm = new LmStudioClient(
+    $lm = new UnslothClient(
         $guzzle,
         'http://192.168.1.160:8888',
         'http://192.168.1.160:8888/v1',
@@ -110,7 +110,7 @@ function p2BindMockLm(array $responses, array &$history = []): LmStudioClient
         60
     );
 
-    app()->instance(LmStudioClient::class, $lm);
+    app()->instance(UnslothClient::class, $lm);
     app()->forgetInstance(AiAgentOrchestrator::class);
 
     return $lm;
@@ -2366,7 +2366,7 @@ test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero
     p2BindMockLm(p2UnslothDiscoveryResponses());
     $fakeAbortedRunId = (string) Str::uuid();
     $abortingOrchestrator = new class(
-        app(LmStudioClient::class),
+        app(UnslothClient::class),
         app(AiToolRegistry::class),
         app(AiPermissionGuard::class),
         app(AiToolExecutionLogger::class),
@@ -2374,7 +2374,7 @@ test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero
         $fakeAbortedRunId
     ) extends AiAgentOrchestrator {
         public function __construct(
-            LmStudioClient $lm,
+            UnslothClient $lm,
             AiToolRegistry $registry,
             AiPermissionGuard $guard,
             AiToolExecutionLogger $logger,

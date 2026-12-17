@@ -9,16 +9,14 @@ use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
-use Symfony\Component\Process\Process;
 
 /**
- * Full-featured LM Studio & Unsloth Studio client supporting Unsloth /v1/models &
- * /api/inference/* lifecycle, legacy LM Studio v1/v0 model discovery & lms CLI fallback,
- * OpenAI-compatible chat/JSON completions, and CoT SSE streaming.
+ * Full-featured Unsloth Studio client supporting /v1/models & /api/inference/* lifecycle,
+ * OpenAI-compatible chat/JSON completions, native tool calling, vision, and CoT SSE streaming.
  */
-class LmStudioClient
+class UnslothClient
 {
-    public const CACHE_KEY_MODELS = 'lmstudio.llm_models';
+    public const CACHE_KEY_MODELS = 'unsloth.llm_models';
     public const CACHE_TTL_SECONDS = 30;
 
     protected Client $client;
@@ -31,9 +29,6 @@ class LmStudioClient
     protected int $timeout;
     protected int $connectTimeout;
 
-    /** @var callable|null */
-    protected $lmsCommandRunner = null;
-
     /** @var array<int, array<string, mixed>>|null */
     protected ?array $inMemoryModels = null;
 
@@ -42,6 +37,8 @@ class LmStudioClient
 
     /** @var array<string, bool> */
     protected array $capabilityCacheKeys = [];
+
+    protected ?string $lastDiscoveryError = null;
 
     public function __construct(
         ?Client $client = null,
@@ -53,19 +50,15 @@ class LmStudioClient
         $this->hasCustomClient = ($client !== null);
         $this->explicitBaseUrls = ($baseUrl !== null || $apiUrl !== null);
 
-        $unslothTimeout = config('services.unsloth.timeout');
-        $lmTimeout = config('services.lmstudio.timeout', 180);
-        $this->timeout = max(5, (int) ($timeout ?? $unslothTimeout ?? $lmTimeout));
+        $configuredTimeout = config('services.unsloth.timeout');
+        $this->timeout = max(5, (int) ($timeout ?? ($configuredTimeout !== null ? $configuredTimeout : 180)));
 
-        $unslothConnect = config('services.unsloth.connect_timeout');
-        $lmConnect = config('services.lmstudio.connect_timeout', 10);
-        $this->connectTimeout = max(2, (int) ($unslothConnect ?? $lmConnect));
+        $configuredConnect = config('services.unsloth.connect_timeout');
+        $this->connectTimeout = max(2, (int) ($configuredConnect !== null ? $configuredConnect : 10));
 
-        $unslothKey = trim((string) config('services.unsloth.api_key', ''));
-        $lmKey = trim((string) config('services.lmstudio.api_key', 'lm-studio'));
-        $this->apiKey = $unslothKey !== '' ? $unslothKey : $lmKey;
+        $this->apiKey = trim((string) config('services.unsloth.api_key', ''));
 
-        $configuredModel = trim((string) (config('services.unsloth.model') ?: config('services.lmstudio.model', User::DEFAULT_AI_MODEL)));
+        $configuredModel = trim((string) config('services.unsloth.model', User::DEFAULT_AI_MODEL));
         $this->defaultModel = trim((string) ($defaultModel ?? ($configuredModel !== '' ? $configuredModel : User::DEFAULT_AI_MODEL)))
             ?: User::DEFAULT_AI_MODEL;
 
@@ -79,32 +72,6 @@ class LmStudioClient
                 'Accept' => 'application/json',
             ],
         ]);
-    }
-
-    /**
-     * Determine whether this client targets an Unsloth Studio backend rather than legacy LM Studio.
-     */
-    public function isUnslothBackend(): bool
-    {
-        $rootPort = parse_url($this->rootUrl, PHP_URL_PORT);
-        $apiPort = parse_url($this->apiBaseUrl, PHP_URL_PORT);
-
-        if ($rootPort === 8888 || $apiPort === 8888) {
-            return true;
-        }
-
-        if ($rootPort === 1234 || $apiPort === 1234) {
-            return false;
-        }
-
-        if (str_starts_with($this->apiKey, 'sk-unsloth-')) {
-            return true;
-        }
-
-        $unslothUrl = trim((string) config('services.unsloth.url', ''));
-        $unslothApiUrl = trim((string) config('services.unsloth.api_url', ''));
-
-        return !$this->explicitBaseUrls && ($unslothUrl !== '' || $unslothApiUrl !== '');
     }
 
     public function getRootUrl(): string
@@ -157,7 +124,9 @@ class LmStudioClient
             return;
         }
         if (!$this->isEndpointAllowed()) {
-            throw new \RuntimeException('External AI provider endpoint is blocked unless UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true is explicitly authorized.');
+            $message = 'External AI provider endpoint is blocked unless UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true is explicitly authorized.';
+            $this->lastDiscoveryError = $message;
+            throw new \RuntimeException($message);
         }
     }
 
@@ -171,15 +140,9 @@ class LmStudioClient
         return $this->timeout;
     }
 
-    /**
-     * Inject an optional CLI command runner for deterministic `lms ls` testing.
-     * Callable signature: fn(array $args): ?string (returns stdout or null on failure).
-     */
-    public function setLmsCommandRunner(?callable $runner): self
+    public function getLastDiscoveryError(): ?string
     {
-        $this->lmsCommandRunner = $runner;
-
-        return $this;
+        return $this->lastDiscoveryError;
     }
 
     /**
@@ -206,12 +169,15 @@ class LmStudioClient
     }
 
     /**
-     * Discover all non-embedding LLM/VLM models from LM Studio (/api/v1/models, /api/v0/models, /v1/models, lms CLI).
+     * Discover all non-embedding LLM/VLM models from Unsloth Studio (/v1/models, /api/inference/models, /api/inference/status).
      *
      * @return array<int, array<string, mixed>>
      */
     public function listLlmModels(bool $refresh = false): array
     {
+        $this->lastDiscoveryError = null;
+        $this->assertEndpointAllowed();
+
         if (!$refresh && !$this->hasCustomClient) {
             $cached = $this->safeCacheGet(self::CACHE_KEY_MODELS);
             if (is_array($cached) && !empty($cached)) {
@@ -226,89 +192,64 @@ class LmStudioClient
 
         $discovered = [];
 
-        if ($this->isUnslothBackend()) {
-            // 1. Unsloth Studio OpenAI catalog (/v1/models) with /api/inference/models fallback
-            $v1OpenAi = $this->fetchJsonEndpoint($this->apiBaseUrl . '/models', 8);
-            if ($v1OpenAi['ok'] && is_array($v1OpenAi['data'])) {
-                $items = $v1OpenAi['data']['data'] ?? $v1OpenAi['data']['models'] ?? [];
+        // 1. Unsloth Studio OpenAI catalog (/v1/models) with /api/inference/models fallback
+        $v1OpenAi = $this->fetchJsonEndpoint($this->apiBaseUrl . '/models', 8);
+        if ($v1OpenAi['ok'] && is_array($v1OpenAi['data'])) {
+            $items = $v1OpenAi['data']['data'] ?? $v1OpenAi['data']['models'] ?? [];
+            if (is_array($items)) {
+                $discovered = $this->mergeModelCatalog($discovered, $items);
+            }
+        }
+
+        $infModels = null;
+        if (empty($discovered) && (!$this->hasCustomClient || !$v1OpenAi['ok'])) {
+            $infModels = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/models', 8);
+            if ($infModels['ok'] && is_array($infModels['data'])) {
+                $items = $infModels['data']['data'] ?? $infModels['data']['models'] ?? [];
                 if (is_array($items)) {
                     $discovered = $this->mergeModelCatalog($discovered, $items);
                 }
             }
+        }
 
-            if (empty($discovered) && (!$this->hasCustomClient || !$v1OpenAi['ok'])) {
-                $infModels = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/models', 8);
-                if ($infModels['ok'] && is_array($infModels['data'])) {
-                    $items = $infModels['data']['data'] ?? $infModels['data']['models'] ?? [];
-                    if (is_array($items)) {
-                        $discovered = $this->mergeModelCatalog($discovered, $items);
-                    }
+        // 2. Enrich with live Unsloth runtime state from GET /api/inference/status
+        $this->lastUnslothStatus = null;
+        $statusResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/status', 8);
+
+        // 3. Fetch local complete GGUF refs (ref:...) from GET /api/models/local
+        //    so load/unload targets local weights without triggering HF downloads.
+        $shouldProbeLocal = !$this->hasCustomClient || (bool) config('services.unsloth.probe_local_models', false);
+        if ($shouldProbeLocal && !empty($discovered)) {
+            $localResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/models/local', 5);
+            if ($localResp['ok'] && is_array($localResp['data'])) {
+                $localItems = $localResp['data']['models'] ?? $localResp['data']['data'] ?? [];
+                if (is_array($localItems)) {
+                    $discovered = $this->attachUnslothLocalRefs($discovered, $localItems);
                 }
             }
+        }
 
-            // 2. Enrich with live Unsloth runtime state from GET /api/inference/status
-            $this->lastUnslothStatus = null;
-            $statusResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/status', 8);
+        if ($statusResp['ok'] && is_array($statusResp['data'])) {
+            $this->lastUnslothStatus = $statusResp['data'];
+            $discovered = $this->enrichCatalogWithUnslothStatus($discovered, $statusResp['data']);
+        }
 
-            // 3. Fetch local complete GGUF refs (ref:...) from GET /api/models/local
-            //    so load/unload targets local weights without triggering HF downloads.
-            $shouldProbeLocal = !$this->hasCustomClient || (bool) config('services.unsloth.probe_local_models', false);
-            if ($shouldProbeLocal && !empty($discovered)) {
-                $localResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/models/local', 5);
-                if ($localResp['ok'] && is_array($localResp['data'])) {
-                    $localItems = $localResp['data']['models'] ?? $localResp['data']['data'] ?? [];
-                    if (is_array($localItems)) {
-                        $discovered = $this->attachUnslothLocalRefs($discovered, $localItems);
-                    }
-                }
+        $discovered = $this->deduplicateUnslothCatalog($discovered);
+
+        if (empty($discovered)) {
+            $errors = [];
+            if (!$v1OpenAi['ok'] && !empty($v1OpenAi['error'])) {
+                $errors[] = '/v1/models: ' . $v1OpenAi['error'];
             }
-
-            if ($statusResp['ok'] && is_array($statusResp['data'])) {
-                $this->lastUnslothStatus = $statusResp['data'];
-                $discovered = $this->enrichCatalogWithUnslothStatus($discovered, $statusResp['data']);
+            if (is_array($infModels) && !$infModels['ok'] && !empty($infModels['error'])) {
+                $errors[] = '/api/inference/models: ' . $infModels['error'];
             }
-
-            $discovered = $this->deduplicateUnslothCatalog($discovered);
-        } else {
-            // 1. Primary: LM Studio native v1 catalog (/api/v1/models)
-            //    When a custom mocked client is injected and responds 200 on the first call
-            //    (whether shaped as {models: [...]} or {data: [...]}), parse it without extra HTTP calls.
-            $v1Native = $this->fetchJsonEndpoint($this->rootUrl . '/api/v1/models', 8);
-            if ($v1Native['ok'] && is_array($v1Native['data'])) {
-                $items = $v1Native['data']['models'] ?? $v1Native['data']['data'] ?? [];
-                if (is_array($items)) {
-                    $discovered = $this->mergeModelCatalog($discovered, $items);
-                }
+            if (!$statusResp['ok'] && !empty($statusResp['error'])) {
+                $errors[] = '/api/inference/status: ' . $statusResp['error'];
             }
-
-            // 2. Fallback: LM Studio /api/v0/models then OpenAI /v1/models if primary yielded nothing
-            if (empty($discovered) && (!$this->hasCustomClient || !$v1Native['ok'])) {
-                $v0 = $this->fetchJsonEndpoint($this->rootUrl . '/api/v0/models', 8);
-                if ($v0['ok'] && is_array($v0['data'])) {
-                    $items = $v0['data']['data'] ?? $v0['data']['models'] ?? [];
-                    if (is_array($items)) {
-                        $discovered = $this->mergeModelCatalog($discovered, $items);
-                    }
-                }
-
-                if (empty($discovered) && (!$this->hasCustomClient || !$v0['ok'])) {
-                    $openAi = $this->fetchJsonEndpoint($this->apiBaseUrl . '/models', 8);
-                    if ($openAi['ok'] && is_array($openAi['data'])) {
-                        $items = $openAi['data']['data'] ?? $openAi['data']['models'] ?? [];
-                        if (is_array($items)) {
-                            $discovered = $this->mergeModelCatalog($discovered, $items);
-                        }
-                    }
-                }
-            }
-
-            // 3. Optional lms CLI fallback (or explicit runner override)
-            if (empty($discovered) || $this->lmsCommandRunner !== null) {
-                $cliModels = $this->discoverModelsViaLmsCli();
-                if (!empty($cliModels)) {
-                    $discovered = $this->mergeModelCatalog($discovered, $cliModels);
-                }
-            }
+            $this->lastDiscoveryError = !empty($errors)
+                ? 'Unsloth Studio discovery failed (' . implode('; ', $errors) . ').'
+                : "Unsloth Studio at {$this->rootUrl} is unreachable or returned no LLM models.";
         }
 
         $models = $this->sortModels(array_values($discovered));
@@ -317,7 +258,7 @@ class LmStudioClient
         if (!$this->hasCustomClient && !empty($models)) {
             $this->safeCachePut(self::CACHE_KEY_MODELS, $models, self::CACHE_TTL_SECONDS);
             $this->safeCachePut(
-                'lmstudio.known_live_model_ids',
+                'unsloth.known_live_model_ids',
                 array_values(array_column($models, 'id')),
                 300
             );
@@ -332,53 +273,11 @@ class LmStudioClient
                 }
             }
             if (!empty($aliases)) {
-                $this->safeCachePut('lmstudio.instance_aliases', $aliases, 300);
+                $this->safeCachePut('unsloth.instance_aliases', $aliases, 300);
             }
         }
 
         return $models;
-    }
-
-    /**
-     * Discover models via `lms ls --json` or `lms ls` CLI fallback.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    public function discoverModelsViaLmsCli(): array
-    {
-        if ($this->hasCustomClient && $this->lmsCommandRunner === null) {
-            return [];
-        }
-
-        $jsonOut = $this->runLmsCommand(['ls', '--json']);
-        if ($jsonOut !== null && trim($jsonOut) !== '') {
-            $decoded = json_decode($jsonOut, true);
-            if (is_array($decoded)) {
-                $items = $decoded['models'] ?? $decoded['data'] ?? $decoded;
-                if (is_array($items)) {
-                    $normalized = [];
-                    foreach ($items as $item) {
-                        if (!is_array($item)) {
-                            continue;
-                        }
-                        $entry = $this->normalizeModelEntry($item);
-                        if ($entry !== null) {
-                            $normalized[] = $entry;
-                        }
-                    }
-                    if (!empty($normalized)) {
-                        return $normalized;
-                    }
-                }
-            }
-        }
-
-        $textOut = $this->runLmsCommand(['ls']);
-        if ($textOut === null || trim($textOut) === '') {
-            return [];
-        }
-
-        return $this->parseLmsTextTable($textOut);
     }
 
     /**
@@ -540,8 +439,7 @@ class LmStudioClient
             }
         }
 
-        $isUnsloth = $this->isUnslothBackend();
-        $backend = $isUnsloth ? 'unsloth' : 'lmstudio';
+        $backend = 'unsloth';
 
         $detected = false;
         $source = 'none';
@@ -560,64 +458,62 @@ class LmStudioClient
             ? (int) $matched['parallel_slots']
             : null;
 
-        if ($isUnsloth) {
-            if ($this->lastUnslothStatus === null) {
-                $statusResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/status', 8);
-                if ($statusResp['ok'] && is_array($statusResp['data'])) {
-                    $this->lastUnslothStatus = $statusResp['data'];
-                }
+        if ($this->lastUnslothStatus === null && ($this->hasCustomClient || $this->isEndpointAllowed())) {
+            $statusResp = $this->fetchJsonEndpoint($this->rootUrl . '/api/inference/status', 8);
+            if ($statusResp['ok'] && is_array($statusResp['data'])) {
+                $this->lastUnslothStatus = $statusResp['data'];
+            }
+        }
+
+        if (is_array($this->lastUnslothStatus) && $this->statusMatchesModel($this->lastUnslothStatus, $canonical, $matched)) {
+            $status = $this->lastUnslothStatus;
+            $isLoaded = true;
+            $detected = true;
+            $source = 'unsloth_inference_status';
+
+            if (array_key_exists('supports_tools', $status)) {
+                $supportsTools = (bool) $status['supports_tools'];
+            } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
+                $supportsTools = (bool) ($matched['supports_tools'] ?? false);
             }
 
-            if (is_array($this->lastUnslothStatus) && $this->statusMatchesModel($this->lastUnslothStatus, $canonical, $matched)) {
-                $status = $this->lastUnslothStatus;
-                $isLoaded = true;
-                $detected = true;
-                $source = 'unsloth_inference_status';
+            if (array_key_exists('is_vision', $status)) {
+                $supportsVision = (bool) $status['is_vision'];
+            } elseif (array_key_exists('supports_vision', $status)) {
+                $supportsVision = (bool) $status['supports_vision'];
+            } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
+                $supportsVision = (bool) ($matched['supports_vision'] ?? false);
+            }
 
-                if (array_key_exists('supports_tools', $status)) {
-                    $supportsTools = (bool) $status['supports_tools'];
-                } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
-                    $supportsTools = (bool) ($matched['supports_tools'] ?? false);
-                }
+            $templateOpts = (!empty($status['chat_template']) && is_string($status['chat_template']))
+                ? $this->parseReasoningEffortOptionsFromChatTemplate($status['chat_template'])
+                : [];
+            if (!empty($status['reasoning_effort_options']) && is_array($status['reasoning_effort_options'])) {
+                $templateOpts = array_values(array_map('strval', $status['reasoning_effort_options']));
+            }
 
-                if (array_key_exists('is_vision', $status)) {
-                    $supportsVision = (bool) $status['is_vision'];
-                } elseif (array_key_exists('supports_vision', $status)) {
-                    $supportsVision = (bool) $status['supports_vision'];
-                } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
-                    $supportsVision = (bool) ($matched['supports_vision'] ?? false);
-                }
+            $reasoningEffortOptions = !empty($templateOpts)
+                ? $templateOpts
+                : (is_array($matched['reasoning_effort_options'] ?? null) ? $matched['reasoning_effort_options'] : []);
 
-                $templateOpts = (!empty($status['chat_template']) && is_string($status['chat_template']))
-                    ? $this->parseReasoningEffortOptionsFromChatTemplate($status['chat_template'])
-                    : [];
-                if (!empty($status['reasoning_effort_options']) && is_array($status['reasoning_effort_options'])) {
-                    $templateOpts = array_values(array_map('strval', $status['reasoning_effort_options']));
-                }
+            if (array_key_exists('supports_reasoning', $status)) {
+                $supportsReasoning = (bool) $status['supports_reasoning'];
+            } elseif (!empty($reasoningEffortOptions)) {
+                $supportsReasoning = true;
+            } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
+                $supportsReasoning = (bool) ($matched['supports_reasoning'] ?? false);
+            }
 
-                $reasoningEffortOptions = !empty($templateOpts)
-                    ? $templateOpts
-                    : (is_array($matched['reasoning_effort_options'] ?? null) ? $matched['reasoning_effort_options'] : []);
-
-                if (array_key_exists('supports_reasoning', $status)) {
-                    $supportsReasoning = (bool) $status['supports_reasoning'];
-                } elseif (!empty($reasoningEffortOptions)) {
-                    $supportsReasoning = true;
-                } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
-                    $supportsReasoning = (bool) ($matched['supports_reasoning'] ?? false);
-                }
-
-                if (isset($status['context_length']) && (int) $status['context_length'] > 0) {
-                    $contextLength = (int) $status['context_length'];
-                }
-                if (isset($status['max_context_length']) && (int) $status['max_context_length'] > 0) {
-                    $maxContextLength = (int) $status['max_context_length'];
-                } elseif (isset($status['native_context_length']) && (int) $status['native_context_length'] > 0 && $maxContextLength === null) {
-                    $maxContextLength = (int) $status['native_context_length'];
-                }
-                if (isset($status['parallel_slots']) && is_numeric($status['parallel_slots'])) {
-                    $parallelSlots = (int) $status['parallel_slots'];
-                }
+            if (isset($status['context_length']) && (int) $status['context_length'] > 0) {
+                $contextLength = (int) $status['context_length'];
+            }
+            if (isset($status['max_context_length']) && (int) $status['max_context_length'] > 0) {
+                $maxContextLength = (int) $status['max_context_length'];
+            } elseif (isset($status['native_context_length']) && (int) $status['native_context_length'] > 0 && $maxContextLength === null) {
+                $maxContextLength = (int) $status['native_context_length'];
+            }
+            if (isset($status['parallel_slots']) && is_numeric($status['parallel_slots'])) {
+                $parallelSlots = (int) $status['parallel_slots'];
             }
         }
 
@@ -655,7 +551,7 @@ class LmStudioClient
     }
 
     /**
-     * Load a model into LM Studio memory if not already loaded.
+     * Load a model into Unsloth Studio memory if not already loaded.
      *
      * @return array{
      *   loaded: bool,
@@ -676,6 +572,8 @@ class LmStudioClient
         if ($this->isEmbeddingModel($clean)) {
             throw new \InvalidArgumentException("Embedding model '{$clean}' cannot be loaded for AI chat.");
         }
+
+        $this->assertEndpointAllowed();
 
         $models = $this->listLlmModels(true);
         $matched = $this->findModelInCatalog($clean, $models);
@@ -699,84 +597,7 @@ class LmStudioClient
         $startedAt = microtime(true);
         $loadTimeout = max($this->timeout, 180);
 
-        if ($this->isUnslothBackend()) {
-            return $this->loadUnslothModel($targetKey, $contextLength, $matched, $models, $startedAt, $loadTimeout);
-        }
-
-        $payload = [
-            'model' => $targetKey,
-            'echo_load_config' => true,
-        ];
-        if ($contextLength !== null && $contextLength > 0) {
-            $payload['context_length'] = $contextLength;
-        }
-
-        $resp = $this->postJsonEndpoint($this->rootUrl . '/api/v1/models/load', $payload, $loadTimeout);
-
-        if ($resp['ok'] && is_array($resp['data'])) {
-            return $this->buildLoadResult($resp['data'], $targetKey, $contextLength, $matched, $startedAt);
-        }
-
-        // If LM Studio rejects loading due to memory/VRAM guardrail and other models are loaded,
-        // unload those non-target instances and retry loading the target model once.
-        if (!$resp['ok'] && $this->isResourceGuardrailError((string) ($resp['error'] ?? ''))) {
-            $otherInstances = $this->collectOtherLoadedInstanceIds($models, $targetKey);
-            if (!empty($otherInstances)) {
-                foreach ($otherInstances as $instId) {
-                    try {
-                        $this->unloadModel($instId);
-                    } catch (\Throwable $e) {
-                        Log::warning("[LmStudioClient] Guardrail unload failed for '{$instId}': " . $e->getMessage());
-                    }
-                }
-
-                $retryResp = $this->postJsonEndpoint($this->rootUrl . '/api/v1/models/load', $payload, $loadTimeout);
-                if ($retryResp['ok'] && is_array($retryResp['data'])) {
-                    return $this->buildLoadResult($retryResp['data'], $targetKey, $contextLength, $matched, $startedAt);
-                }
-                $resp = $retryResp;
-            }
-        }
-
-        // Fallback for Unsloth / hybrid servers when /api/v1/models/load returns 404/405/501,
-        // then 1-token chat completion warmup for older LM Studio builds.
-        if (in_array((int) $resp['status'], [404, 405, 501], true)) {
-            $unslothPayload = $this->buildUnslothLoadPayload($targetKey, $contextLength, $matched);
-            $infResp = $this->postJsonEndpoint($this->rootUrl . '/api/inference/load', $unslothPayload, $loadTimeout);
-            if ($infResp['ok'] && is_array($infResp['data'])) {
-                if (isset($infResp['data']['choices'])) {
-                    $elapsedMs = (int) round((microtime(true) - $startedAt) * 1000);
-                    $this->clearModelCache();
-
-                    return [
-                        'loaded' => true,
-                        'already_loaded' => false,
-                        'model' => $targetKey,
-                        'instance_id' => (string) ($infResp['data']['model'] ?? $targetKey),
-                        'context_length' => $contextLength ?? ($matched['max_context_length'] ?? null),
-                        'load_time_ms' => max(0, $elapsedMs),
-                    ];
-                }
-
-                if ($this->unslothLoadNeedsPolling($infResp)) {
-                    return $this->pollUnslothLoadUntilReady($targetKey, $contextLength, $matched, $startedAt, $loadTimeout);
-                }
-
-                return $this->buildLoadResult($infResp['data'], $targetKey, $contextLength, $matched, $startedAt);
-            }
-
-            if (in_array((int) $infResp['status'], [404, 405, 501], true)) {
-                return $this->warmupChatCompletionLoad($targetKey, $contextLength, $matched, $startedAt, $loadTimeout);
-            }
-
-            throw new \RuntimeException(
-                $infResp['error'] ?: "Failed to load model '{$targetKey}' (HTTP {$infResp['status']})."
-            );
-        }
-
-        throw new \RuntimeException(
-            $resp['error'] ?: "Failed to load LM Studio model '{$targetKey}' (HTTP {$resp['status']})."
-        );
+        return $this->loadUnslothModel($targetKey, $contextLength, $matched, $models, $startedAt, $loadTimeout);
     }
 
     /**
@@ -834,7 +655,7 @@ class LmStudioClient
                     try {
                         $this->unloadModel($otherId);
                     } catch (\Throwable $e) {
-                        Log::warning("[LmStudioClient] Unsloth guardrail unload failed for '{$otherId}': " . $e->getMessage());
+                        Log::warning("[UnslothClient] Unsloth guardrail unload failed for '{$otherId}': " . $e->getMessage());
                     }
                 }
 
@@ -1250,8 +1071,7 @@ class LmStudioClient
             ?? (isset($data['max_context_length']) && (int) $data['max_context_length'] > 0 ? (int) $data['max_context_length'] : null)
             ?? ($matched['max_context_length'] ?? null);
 
-        $isUnsloth = $this->isUnslothBackend();
-        $loadedTag = $isUnsloth ? 'Unsloth Studio • Loaded' : 'LM Studio • Loaded';
+        $loadedTag = 'Unsloth Studio • Loaded';
 
         $priorModels = $this->inMemoryModels;
         $this->clearModelCache();
@@ -1270,7 +1090,7 @@ class LmStudioClient
                     if (empty($entry['loaded_instances'])) {
                         $entry['loaded_instances'] = [[
                             'id' => $instanceId,
-                            'engine' => $isUnsloth ? 'unsloth-studio' : null,
+                            'engine' => 'unsloth-studio',
                             'config' => $resolvedCtx !== null ? ['context_length' => (int) $resolvedCtx] : [],
                         ]];
                     }
@@ -1341,7 +1161,7 @@ class LmStudioClient
     }
 
     /**
-     * Unload an active model instance from memory.
+     * Unload an active model instance from Unsloth Studio memory.
      *
      * @return array{unloaded: bool, instance_id: string}
      */
@@ -1352,39 +1172,32 @@ class LmStudioClient
             throw new \InvalidArgumentException('Instance ID is required to unload a model.');
         }
 
-        $isUnsloth = $this->isUnslothBackend();
-        if ($isUnsloth) {
-            $modelPath = $clean;
-            if (!str_starts_with($clean, 'ref:')) {
-                $catalog = $this->inMemoryModels;
-                if (!is_array($catalog) && !$this->hasCustomClient) {
-                    $cached = $this->safeCacheGet(self::CACHE_KEY_MODELS);
-                    $catalog = is_array($cached) ? $cached : null;
-                }
-                if (is_array($catalog)) {
-                    $matched = $this->findModelInCatalog($clean, $catalog);
-                    $localRef = is_array($matched) ? trim((string) ($matched['local_ref'] ?? '')) : '';
-                    if ($localRef !== '' && str_starts_with($localRef, 'ref:')) {
-                        $modelPath = $localRef;
-                    }
+        $this->assertEndpointAllowed();
+
+        $modelPath = $clean;
+        if (!str_starts_with($clean, 'ref:')) {
+            $catalog = $this->inMemoryModels;
+            if (!is_array($catalog) && !$this->hasCustomClient) {
+                $cached = $this->safeCacheGet(self::CACHE_KEY_MODELS);
+                $catalog = is_array($cached) ? $cached : null;
+            }
+            if (is_array($catalog)) {
+                $matched = $this->findModelInCatalog($clean, $catalog);
+                $localRef = is_array($matched) ? trim((string) ($matched['local_ref'] ?? '')) : '';
+                if ($localRef !== '' && str_starts_with($localRef, 'ref:')) {
+                    $modelPath = $localRef;
                 }
             }
-
-            $resp = $this->postJsonEndpoint(
-                $this->rootUrl . '/api/inference/unload',
-                [
-                    'model_path' => $modelPath,
-                    'force_cancel_active' => true,
-                ],
-                15
-            );
-        } else {
-            $resp = $this->postJsonEndpoint(
-                $this->rootUrl . '/api/v1/models/unload',
-                ['instance_id' => $clean],
-                30
-            );
         }
+
+        $resp = $this->postJsonEndpoint(
+            $this->rootUrl . '/api/inference/unload',
+            [
+                'model_path' => $modelPath,
+                'force_cancel_active' => true,
+            ],
+            15
+        );
 
         if (!$resp['ok']) {
             throw new \RuntimeException(
@@ -1415,10 +1228,7 @@ class LmStudioClient
                     $entry['is_loaded'] = !empty($instances);
                     $entry['state'] = !empty($instances) ? 'loaded' : 'not-loaded';
                     $entry['instance_id'] = $instances[0]['id'] ?? null;
-                    $entryIsUnsloth = $isUnsloth || str_starts_with((string) ($entry['tag'] ?? ''), 'Unsloth Studio');
-                    $entry['tag'] = $entryIsUnsloth
-                        ? (!empty($instances) ? 'Unsloth Studio • Loaded' : 'Unsloth Studio')
-                        : (!empty($instances) ? 'LM Studio • Loaded' : 'LM Studio');
+                    $entry['tag'] = !empty($instances) ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
                     if (empty($instances)) {
                         $entry['loaded_context_length'] = null;
                     }
@@ -1443,9 +1253,11 @@ class LmStudioClient
         try {
             $models = $this->listLlmModels(true);
             $loaded = array_values(array_filter($models, fn (array $m) => !empty($m['is_loaded'])));
+            $online = !empty($models);
 
             return [
-                'online' => !empty($models),
+                'online' => $online,
+                'backend' => 'unsloth',
                 'url' => $this->rootUrl,
                 'api_url' => $this->apiBaseUrl,
                 'default_model' => $this->defaultModel,
@@ -1455,11 +1267,14 @@ class LmStudioClient
                     'instance_id' => $m['instance_id'] ?? $m['id'],
                     'display_name' => $m['display_name'],
                 ], $loaded)),
-                'error' => null,
+                'error' => $online
+                    ? null
+                    : ($this->lastDiscoveryError ?: "Unsloth Studio at {$this->rootUrl} is unreachable or returned no LLM models."),
             ];
         } catch (\Throwable $e) {
             return [
                 'online' => false,
+                'backend' => 'unsloth',
                 'url' => $this->rootUrl,
                 'api_url' => $this->apiBaseUrl,
                 'default_model' => $this->defaultModel,
@@ -2221,9 +2036,9 @@ class LmStudioClient
      */
     protected function resolveBaseUrls(?string $baseUrl, ?string $apiUrl): array
     {
-        $cfgUrl = config('services.unsloth.url') ?: config('services.lmstudio.url', 'http://192.168.1.160:8888');
-        $cfgApi = config('services.unsloth.api_url') ?: config('services.lmstudio.api_url', '');
-        $cfgPort = config('services.unsloth.port') ?: config('services.lmstudio.port', 8888);
+        $cfgUrl = config('services.unsloth.url') ?: 'http://192.168.1.160:8888';
+        $cfgApi = config('services.unsloth.api_url') ?: '';
+        $cfgPort = config('services.unsloth.port') ?: 8888;
 
         $rawUrl = rtrim(trim((string) ($baseUrl ?? $cfgUrl)), '/');
         $rawApi = rtrim(trim((string) ($apiUrl ?? $cfgApi)), '/');
@@ -2255,7 +2070,7 @@ class LmStudioClient
         $apiHost = $rawApi !== '' ? parse_url($rawApi, PHP_URL_HOST) : null;
 
         if ($urlPort === null) {
-            // e.g. LM_STUDIO_URL=http://192.168.1.160 & LM_STUDIO_API_URL=http://192.168.1.160:1234/v1
+            // e.g. UNSLOTH_STUDIO_URL=http://192.168.1.160 & UNSLOTH_STUDIO_API_URL=http://192.168.1.160:8888/v1
             if ($rawApi !== '' && ($urlHost === null || $apiHost === $urlHost)) {
                 $root = rtrim((string) preg_replace('#/v1$#i', '', $rawApi), '/');
                 return [$root, $this->ensureV1Suffix($rawApi)];
@@ -2611,7 +2426,7 @@ class LmStudioClient
         }
 
         throw new \RuntimeException(
-            $resp['error'] ?: "LM Studio chat request failed (HTTP {$resp['status']})."
+            $resp['error'] ?: "Unsloth Studio chat request failed (HTTP {$resp['status']})."
         );
     }
 
@@ -2673,7 +2488,7 @@ class LmStudioClient
 
             throw new \RuntimeException($this->extractHttpErrorMessage($errBody, $status), 0, $e);
         } catch (GuzzleException $e) {
-            throw new \RuntimeException('LM Studio streaming request failed: ' . $e->getMessage(), 0, $e);
+            throw new \RuntimeException('Unsloth Studio streaming request failed: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -3019,7 +2834,7 @@ class LmStudioClient
     }
 
     /**
-     * Normalize a single model payload from /v1/models, /api/inference/models, /api/v1/models, /api/v0/models, or `lms ls`.
+     * Normalize a single model payload from /v1/models, /api/inference/models, or /api/inference/status.
      * Returns null for embedding / rerank models or invalid entries.
      *
      * @return array<string, mixed>|null
@@ -3115,13 +2930,10 @@ class LmStudioClient
             $loadedCtx = (int) $raw['context_length'];
         }
 
-        $isUnslothEntry = (strtolower(trim((string) ($raw['owned_by'] ?? ''))) === 'unsloth-studio')
-            || $this->isUnslothBackend();
-
         if ($isLoaded && empty($loadedInstances)) {
             $loadedInstances[] = [
                 'id' => $id,
-                'engine' => $isUnslothEntry ? 'unsloth-studio' : null,
+                'engine' => 'unsloth-studio',
                 'config' => $loadedCtx !== null ? ['context_length' => $loadedCtx] : [],
             ];
         }
@@ -3227,9 +3039,7 @@ class LmStudioClient
 
         $thinkingModes = $supportsReasoning ? ['off', 'low', 'medium', 'high'] : ['off'];
         $isDefault = strcasecmp($id, $this->defaultModel) === 0;
-        $tag = $isUnslothEntry
-            ? ($isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio')
-            : ($isLoaded ? 'LM Studio • Loaded' : 'LM Studio');
+        $tag = $isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
 
         return [
             'id' => $id,
@@ -3312,12 +3122,7 @@ class LmStudioClient
         $reasoningEffortOptions = !empty($incoming['reasoning_effort_options'])
             ? $incoming['reasoning_effort_options']
             : ($base['reasoning_effort_options'] ?? []);
-        $isUnsloth = str_starts_with((string) ($base['tag'] ?? ''), 'Unsloth Studio')
-            || str_starts_with((string) ($incoming['tag'] ?? ''), 'Unsloth Studio')
-            || $this->isUnslothBackend();
-        $tag = $isUnsloth
-            ? ($isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio')
-            : ($isLoaded ? 'LM Studio • Loaded' : 'LM Studio');
+        $tag = $isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
 
         return array_merge($base, array_filter($incoming, fn ($v) => $v !== null && $v !== '' && $v !== []), [
             'id' => $base['id'],
@@ -3432,7 +3237,7 @@ class LmStudioClient
 
     protected function capabilitiesCacheKey(string $canonical): string
     {
-        return 'lmstudio.capabilities.' . md5(strtolower(trim($canonical)));
+        return 'unsloth.capabilities.' . md5(strtolower(trim($canonical)));
     }
 
     /**
@@ -3444,11 +3249,11 @@ class LmStudioClient
         $this->capabilityCacheKeys[$key] = true;
         $this->safeCachePut($key, $result, 60);
 
-        $index = $this->safeCacheGet('lmstudio.capabilities_index');
+        $index = $this->safeCacheGet('unsloth.capabilities_index');
         $keys = is_array($index) ? $index : [];
         if (!in_array($key, $keys, true)) {
             $keys[] = $key;
-            $this->safeCachePut('lmstudio.capabilities_index', $keys, 300);
+            $this->safeCachePut('unsloth.capabilities_index', $keys, 300);
         }
     }
 
@@ -3460,7 +3265,7 @@ class LmStudioClient
         }
 
         $keys = array_keys($this->capabilityCacheKeys);
-        $index = $this->safeCacheGet('lmstudio.capabilities_index');
+        $index = $this->safeCacheGet('unsloth.capabilities_index');
         if (is_array($index)) {
             array_push($keys, ...$index);
         }
@@ -3487,7 +3292,7 @@ class LmStudioClient
             $this->safeCacheForget($key);
         }
 
-        $this->safeCacheForget('lmstudio.capabilities_index');
+        $this->safeCacheForget('unsloth.capabilities_index');
         $this->capabilityCacheKeys = [];
     }
 
@@ -3912,106 +3717,5 @@ class LmStudioClient
         }
 
         return !empty($parts) ? implode('; ', $parts) : null;
-    }
-
-    /**
-     * Execute `lms` CLI subcommand via injected runner or Symfony Process.
-     *
-     * @param array<int, string> $args
-     */
-    protected function runLmsCommand(array $args): ?string
-    {
-        if ($this->lmsCommandRunner !== null) {
-            try {
-                $out = call_user_func($this->lmsCommandRunner, $args);
-                return is_string($out) ? $out : null;
-            } catch (\Throwable $e) {
-                Log::debug('[LmStudioClient] Custom CLI runner failed: ' . $e->getMessage());
-                return null;
-            }
-        }
-
-        $bin = $this->resolveLmsBinary();
-        if ($bin === null) {
-            return null;
-        }
-
-        try {
-            $process = new Process(array_merge([$bin], $args));
-            $process->setTimeout(4);
-            $process->run();
-
-            return $process->isSuccessful() ? $process->getOutput() : null;
-        } catch (\Throwable $e) {
-            return null;
-        }
-    }
-
-    protected function resolveLmsBinary(): ?string
-    {
-        $configured = trim((string) config('services.lmstudio.lms_path', 'lms'));
-        $candidates = array_filter([
-            $configured !== '' ? $configured : null,
-            isset($_SERVER['USERPROFILE']) ? $_SERVER['USERPROFILE'] . '\\.lmstudio\\bin\\lms.exe' : null,
-            isset($_SERVER['HOME']) ? $_SERVER['HOME'] . '/.lmstudio/bin/lms' : null,
-            'lms',
-        ]);
-
-        foreach ($candidates as $candidate) {
-            if (str_contains($candidate, DIRECTORY_SEPARATOR) || str_contains($candidate, '/')) {
-                if (is_file($candidate)) {
-                    return $candidate;
-                }
-            } else {
-                return $candidate;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Parse plain-text output from `lms ls`.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    protected function parseLmsTextTable(string $output): array
-    {
-        $lines = preg_split('/\r?\n/', trim($output)) ?: [];
-        $entries = [];
-
-        foreach ($lines as $line) {
-            $trimmed = trim($line);
-            if ($trimmed === '' || preg_match('/^(?:MODEL|LLM|EMBEDDING|NAME|[-=\s]+)$/i', $trimmed)) {
-                continue;
-            }
-            if (preg_match('/^(?:You have|Available|Loaded|Run )/i', $trimmed)) {
-                continue;
-            }
-
-            $cols = preg_split('/\s{2,}/', $trimmed) ?: [];
-            $id = trim((string) ($cols[0] ?? ''));
-            if ($id === '' || str_starts_with($id, '-') || str_starts_with($id, '=') || preg_match('/^(?:MODEL|LLM|LLMS|EMBEDDING|EMBEDDINGS|NAME)$/i', $id)) {
-                continue;
-            }
-
-            $upperLine = strtoupper($trimmed);
-            $type = str_contains($upperLine, 'EMBED') ? 'embedding' : (str_contains($upperLine, 'VLM') ? 'vlm' : 'llm');
-            $isLoaded = (bool) preg_match('/\bLOADED\b/i', $trimmed) && !preg_match('/NOT[-_\s]?LOADED/i', $trimmed);
-
-            $entry = $this->normalizeModelEntry([
-                'id' => $id,
-                'type' => $type,
-                'params_string' => $cols[1] ?? null,
-                'architecture' => $cols[2] ?? null,
-                'quantization' => $cols[3] ?? null,
-                'state' => $isLoaded ? 'loaded' : 'not-loaded',
-            ]);
-            if ($entry !== null) {
-                $entries[] = $entry;
-            }
-        }
-
-        return $entries;
     }
 }

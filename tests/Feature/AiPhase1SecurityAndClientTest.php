@@ -19,7 +19,7 @@ use App\Models\User;
 use App\Models\Workforce;
 use App\Services\Ai\AiCrudExecutorService;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -67,12 +67,12 @@ function p1RoleUser(array $permissions, bool $isActive = true): User
 }
 
 /**
- * Create a mocked Unsloth Studio LmStudioClient with request history tracking.
+ * Create a mocked Unsloth Studio UnslothClient with request history tracking.
  *
  * @param array<int, Response> $responses
  * @param array<int, array<string, mixed>> $history
  */
-function p1MockUnslothClient(array $responses, array &$history = []): LmStudioClient
+function p1MockUnslothClient(array $responses, array &$history = []): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
@@ -82,7 +82,7 @@ function p1MockUnslothClient(array $responses, array &$history = []): LmStudioCl
         'http_errors' => false,
     ]);
 
-    return new LmStudioClient(
+    return new UnslothClient(
         $guzzle,
         'http://192.168.1.160:8888',
         'http://192.168.1.160:8888/v1',
@@ -798,7 +798,7 @@ test('default AI model is Qwen3.8-27B-GGUF while Qwen4-35B-A3B-GGUF remains avai
         new Response(503, [], 'Service Unavailable'),
         new Response(503, [], 'Service Unavailable'),
     ], $offlineHistory);
-    $this->app->instance(LmStudioClient::class, $offlineLm);
+    $this->app->instance(UnslothClient::class, $offlineLm);
 
     Sanctum::actingAs($admin);
     $res = $this->getJson('/api/ai/models?refresh=1')->assertOk();
@@ -886,7 +886,7 @@ test('detectModelCapabilities proves zero hardcoding by returning opposite capab
         ->and($capsB['reasoning_effort_options'])->toBe([]);
 });
 
-test('LmStudioClient maps reasoning_effort for low, medium, high, off and safely retries multimodal arrays with /no_think', function () {
+test('UnslothClient maps reasoning_effort for low, medium, high, off and safely retries multimodal arrays with /no_think', function () {
     $history = [];
     $lm = p1MockUnslothClient([
         // 1. low
@@ -921,7 +921,7 @@ test('LmStudioClient maps reasoning_effort for low, medium, high, off and safely
     $lm->chat([['role' => 'user', 'content' => 'Hi']], null, ['thinking_mode' => 'off']);
 
     // Image-only multimodal message (no initial text part) triggers safe retry fallback
-    $imageOnlyMsg = LmStudioClient::buildMultimodalUserMessage('', ['data:image/png;base64,iVBORw0KGgo=']);
+    $imageOnlyMsg = UnslothClient::buildMultimodalUserMessage('', ['data:image/png;base64,iVBORw0KGgo=']);
     $retryRes = $lm->chat([$imageOnlyMsg], null, ['thinking_mode' => 'off']);
     expect($retryRes['content'])->toBe('retried ok');
 
@@ -946,7 +946,7 @@ test('LmStudioClient maps reasoning_effort for low, medium, high, off and safely
         ->and($pRetry['messages'][0]['content'][1])->toBe(['type' => 'text', 'text' => '/no_think']);
 });
 
-test('LmStudioClient handles native parallel OpenAI tool_calls in sync chat(), chunked streaming streamChat(), tool-round helpers, and multimodal stream', function () {
+test('UnslothClient handles native parallel OpenAI tool_calls in sync chat(), chunked streaming streamChat(), tool-round helpers, and multimodal stream', function () {
     $history = [];
     $tools = [
         [
@@ -1031,7 +1031,7 @@ test('LmStudioClient handles native parallel OpenAI tool_calls in sync chat(), c
         new Response(200, ['Content-Type' => 'text/event-stream'], $parallelSseStream),
     ], $history);
 
-    $multimodalUserMsg = LmStudioClient::buildMultimodalUserMessage(
+    $multimodalUserMsg = UnslothClient::buildMultimodalUserMessage(
         'Analyze image and fetch warehouse 12',
         ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=']
     );
@@ -1058,12 +1058,12 @@ test('LmStudioClient handles native parallel OpenAI tool_calls in sync chat(), c
         ->and($sync['tool_calls'][2]['arguments_decoded'])->toBe(['warehouse_id' => 99]);
 
     // Check helper message builders
-    $assistantMsg = LmStudioClient::buildAssistantToolCallMessage($sync['tool_calls']);
+    $assistantMsg = UnslothClient::buildAssistantToolCallMessage($sync['tool_calls']);
     expect($assistantMsg['role'])->toBe('assistant')
         ->and($assistantMsg['content'])->toBeNull()
         ->and($assistantMsg['tool_calls'])->toHaveCount(3);
 
-    $toolResultMsg = LmStudioClient::buildToolResultMessage($ids[1], 'get_warehouse_summary', ['total_kg' => 1500]);
+    $toolResultMsg = UnslothClient::buildToolResultMessage($ids[1], 'get_warehouse_summary', ['total_kg' => 1500]);
     expect($toolResultMsg)->toBe([
         'role' => 'tool',
         'tool_call_id' => $ids[1],
@@ -1071,7 +1071,7 @@ test('LmStudioClient handles native parallel OpenAI tool_calls in sync chat(), c
         'name' => 'get_warehouse_summary',
     ]);
 
-    $roundMessages = LmStudioClient::appendToolRoundMessages(
+    $roundMessages = UnslothClient::appendToolRoundMessages(
         [$multimodalUserMsg],
         $sync['tool_calls'],
         [

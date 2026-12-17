@@ -21,7 +21,7 @@ use App\Models\Workforce;
 use App\Observers\ModelChangeObserver;
 use App\Services\Ai\Agent\AiToolRegistry;
 use App\Services\Ai\AiCrudExecutorService;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiMutationExecutionService;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
@@ -299,13 +299,13 @@ function p4cSeedChain($testCase, User $actor, array $deps): array
 /**
  * @param array<int, GuzzleResponse> $responses
  */
-function p4cBindMockLm(array $responses): LmStudioClient
+function p4cBindMockLm(array $responses): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
     $guzzle = new GuzzleClient(['handler' => $stack, 'http_errors' => false]);
 
-    $lm = new LmStudioClient(
+    $lm = new UnslothClient(
         $guzzle,
         'http://192.168.1.160:8888',
         'http://192.168.1.160:8888/v1',
@@ -313,7 +313,7 @@ function p4cBindMockLm(array $responses): LmStudioClient
         60
     );
 
-    app()->instance(LmStudioClient::class, $lm);
+    app()->instance(UnslothClient::class, $lm);
     app()->forgetInstance(\App\Services\Ai\Agent\AiAgentOrchestrator::class);
 
     return $lm;

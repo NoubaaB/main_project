@@ -17,6 +17,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(\App\Services\Ai\UnslothClient::class);
         $this->app->singleton(\App\Services\Ai\Multimodal\AiFileIngestService::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolExecutionLogger::class);

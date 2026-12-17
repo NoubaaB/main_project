@@ -20,7 +20,7 @@ use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -35,6 +35,8 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     Cache::flush();
     ModelChangeObserver::resetMutes();
+    config()->set('services.unsloth.probe_local_models', false);
+    config()->set('services.unsloth.preflight_status_check', false);
 });
 
 afterEach(function () {
@@ -61,19 +63,49 @@ function spareAiRoleUser(array $permissions): User
 /**
  * @param array<int, Response> $responses
  */
-function spareAiMockLm(array $responses): LmStudioClient
+function spareAiMockLm(array $responses): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
     $guzzle = new Client(['handler' => $stack, 'http_errors' => false]);
 
-    return new LmStudioClient(
+    return new UnslothClient(
         $guzzle,
-        'http://192.168.1.160:1234',
-        'http://192.168.1.160:1234/v1',
-        'qwen/qwen4-35b-a3b',
+        'http://192.168.1.160:8888',
+        'http://192.168.1.160:8888/v1',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
         60
     );
+}
+
+/**
+ * Standard Unsloth Studio /v1/models + /api/inference/status discovery pair.
+ *
+ * @return array<int, Response>
+ */
+function spareAiUnslothDiscoveryResponses(string $modelId = 'lmstudio-community/Qwen3.8-27B-GGUF'): array
+{
+    return [
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [[
+                'id' => $modelId,
+                'owned_by' => 'unsloth-studio',
+                'loaded' => true,
+            ]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => $modelId,
+            'model_identifier' => $modelId,
+            'loaded' => [$modelId],
+            'supports_tools' => false,
+            'is_vision' => false,
+            'supports_reasoning' => false,
+            'context_length' => 124672,
+            'max_context_length' => 262144,
+        ])),
+    ];
 }
 
 /**
@@ -459,20 +491,17 @@ test('legacy /api/ai/actions/execute and chat auto_execute are retired (410) for
         'summary' => 'Issue 2 units of spare part',
     ]);
 
-    $lm = spareAiMockLm([
+    $lm = spareAiMockLm(array_merge(spareAiUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => "Prepared 2 units.\n```action-json\n{$actionJson}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     $chatRes = $this->postJson('/api/ai/chat', [
         'message' => 'Sortie de 2 pièces pour Compresseur N°3',

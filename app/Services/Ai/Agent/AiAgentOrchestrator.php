@@ -5,7 +5,7 @@ namespace App\Services\Ai\Agent;
 use App\Models\AiToolCall;
 use App\Models\User;
 use App\Services\Ai\AiUiBlueprintService;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -21,7 +21,7 @@ class AiAgentOrchestrator
     public const MAX_TOOL_RESULT_CHARS = 24000;
 
     public function __construct(
-        private LmStudioClient $lm,
+        private UnslothClient $lm,
         private AiToolRegistry $registry,
         private AiPermissionGuard $guard,
         private AiToolExecutionLogger $logger,
@@ -217,7 +217,7 @@ class AiAgentOrchestrator
                 $needsStreamSeparator = true;
             }
 
-            // Ensure every tool call has normalized structure even if LmStudioClient was mocked.
+            // Ensure every tool call has normalized structure even if UnslothClient was mocked.
             $normalizedToolCalls = $this->ensureNormalizedToolCalls($rawToolCalls);
 
             $this->emitCallback($callbacks, 'onStage', [[
@@ -316,7 +316,7 @@ class AiAgentOrchestrator
                 $toolResultsByCallId[$toolCallId] = $this->formatToolResultForLlm($toolResultPayload, $canViewSql);
             }
 
-            $workingMessages = LmStudioClient::appendToolRoundMessages(
+            $workingMessages = UnslothClient::appendToolRoundMessages(
                 $workingMessages,
                 $normalizedToolCalls,
                 $toolResultsByCallId,

@@ -20,7 +20,7 @@ use App\Services\Ai\AiUiBlueprintService;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Multimodal\AiFileIngestService;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
@@ -46,7 +46,7 @@ class AiAssistantController extends Controller
     private AiMutationAuditService $mutationAudit;
 
     public function __construct(
-        private LmStudioClient $lm,
+        private UnslothClient $lm,
         private ErpSchemaInspector $schemaInspector,
         private AppRouteCatalogService $routeCatalog,
         private DakhlaFiscalPromptBuilder $promptBuilder,
@@ -2796,7 +2796,7 @@ class AiAssistantController extends Controller
             $userTurnContent = "[Replying to earlier {$replyTo->role} message: \"{$snippet}\"]\n\n{$prompt}";
         }
 
-        $messages[] = LmStudioClient::buildMultimodalUserMessage($userTurnContent, $visionDataUrls);
+        $messages[] = UnslothClient::buildMultimodalUserMessage($userTurnContent, $visionDataUrls);
 
         return $messages;
     }

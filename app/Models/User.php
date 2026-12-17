@@ -4,7 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Models\Role;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -178,7 +178,7 @@ class User extends Authenticatable
 
     public static function defaultConfiguredAiModel(): string
     {
-        $configured = trim((string) (config('services.unsloth.model') ?: config('services.lmstudio.model') ?: self::DEFAULT_AI_MODEL));
+        $configured = trim((string) (config('services.unsloth.model') ?: self::DEFAULT_AI_MODEL));
 
         return $configured !== '' ? $configured : self::DEFAULT_AI_MODEL;
     }
@@ -188,7 +188,7 @@ class User extends Authenticatable
      */
     public static function allModelIds(): array
     {
-        $cachedLive = Cache::get('lmstudio.known_live_model_ids');
+        $cachedLive = Cache::get('unsloth.known_live_model_ids');
         $liveIds = is_array($cachedLive)
             ? array_values(array_filter($cachedLive, fn ($id) => is_string($id) && trim($id) !== '' && !self::isEmbeddingModelId($id)))
             : [];
@@ -234,7 +234,7 @@ class User extends Authenticatable
             return self::defaultConfiguredAiModel();
         }
 
-        $instanceAliases = Cache::get('lmstudio.instance_aliases');
+        $instanceAliases = Cache::get('unsloth.instance_aliases');
         if (is_array($instanceAliases) && isset($instanceAliases[strtolower($clean)])) {
             return (string) $instanceAliases[strtolower($clean)];
         }
@@ -399,10 +399,10 @@ class User extends Authenticatable
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function allAiModelsWithLiveLmStudio(?LmStudioClient $lm = null, bool $refresh = false): array
+    public static function allAiModelsWithLiveUnsloth(?UnslothClient $client = null, bool $refresh = false): array
     {
         try {
-            $client = $lm ?? app(LmStudioClient::class);
+            $client = $client ?? app(UnslothClient::class);
             $live = $client->listLlmModels($refresh);
         } catch (\Throwable) {
             $live = [];
@@ -438,7 +438,7 @@ class User extends Authenticatable
 
         if (!empty($clean)) {
             Cache::put(
-                'lmstudio.known_live_model_ids',
+                'unsloth.known_live_model_ids',
                 array_values(array_column($clean, 'id')),
                 300
             );

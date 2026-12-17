@@ -1290,24 +1290,11 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
-const DEFAULT_AI_MODEL_ID = 'lmstudio-community/Qwen4-35B-A3B-GGUF';
+const DEFAULT_AI_MODEL_ID = 'lmstudio-community/Qwen3.8-27B-GGUF';
 const EMBEDDING_AI_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
 const FALLBACK_AI_MODELS = [
-  { id: 'lmstudio-community/Qwen4-35B-A3B-GGUF', slug: 'Qwen4-35B-A3B-GGUF', name: 'Qwen4 35B A3B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 1048576, tag: 'Unsloth Studio • Default', type: 'llm', is_embedding: false },
-  { id: 'lmstudio-community/Qwen3.8-27B-GGUF', slug: 'Qwen3.8-27B-GGUF', name: 'Qwen 3.8 27B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 262144, tag: 'Unsloth Studio', type: 'llm', is_embedding: false },
-  { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', tag: 'Carbon Core', type: 'llm', is_embedding: false },
-  { id: 'gemini-4-argon', name: 'Gemini 4 Argon', tag: 'Ultra Fast', type: 'llm', is_embedding: false },
-  { id: 'gemini-4-neon', name: 'Gemini 4 Neon', tag: 'Visual Analytics', type: 'llm', is_embedding: false },
-  { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', tag: 'Deep Reasoning', type: 'llm', is_embedding: false },
-  { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', tag: 'Recommended', type: 'llm', is_embedding: false },
-  { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', tag: 'High Performance', type: 'llm', is_embedding: false },
-  { id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash', tag: 'Hybrid Thinking', type: 'llm', is_embedding: false },
-  { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite', tag: 'Low Latency', type: 'llm', is_embedding: false },
-  { id: 'gemini-flash-lite-latest', name: 'Gemini Flash-Lite Latest', tag: 'Stable', type: 'llm', is_embedding: false },
-  { id: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', tag: 'Complex Logic', type: 'llm', is_embedding: false },
-  { id: 'gemma-4-31b-it', name: 'Gemma 4 31B IT', tag: 'Open Weights', type: 'llm', is_embedding: false },
-  { id: 'gpt-oss:120b-cloud', name: 'GPT-OSS 120B Cloud', tag: 'Deep Reasoning', type: 'llm', is_embedding: false },
-  { id: 'qwen3:14b', name: 'Qwen 3 14B', tag: 'Local', type: 'llm', is_embedding: false },
+  { id: 'lmstudio-community/Qwen3.8-27B-GGUF', slug: 'Qwen3.8-27B-GGUF', name: 'Qwen 3.8 27B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 262144, tag: 'Unsloth Studio • Default', type: 'llm', is_embedding: false },
+  { id: 'lmstudio-community/Qwen4-35B-A3B-GGUF', slug: 'Qwen4-35B-A3B-GGUF', name: 'Qwen4 35B A3B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 1048576, tag: 'Unsloth Studio', type: 'llm', is_embedding: false },
 ];
 
 function isEmbeddingAiModel(item) {

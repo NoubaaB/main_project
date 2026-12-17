@@ -22,7 +22,7 @@ class RoleController extends Controller
             'roles' => $roles,
             'permission_groups' => Role::permissionGroups(),
             'all_permissions' => Role::allPermissionKeys(),
-            'all_ai_models' => User::allAiModelsWithLiveLmStudio(),
+            'all_ai_models' => User::allAiModelsWithLiveUnsloth(),
         ]);
     }
 
@@ -147,7 +147,7 @@ class RoleController extends Controller
      */
     private function normalizeAndValidateAiModels(?array $allowedModels, ?string $defaultModel): array|JsonResponse
     {
-        $liveIds = array_values(array_column(User::allAiModelsWithLiveLmStudio(), 'id'));
+        $liveIds = array_values(array_column(User::allAiModelsWithLiveUnsloth(), 'id'));
         $result = User::normalizeAiModelAssignments($allowedModels, $defaultModel, $liveIds);
         if (!$result['ok']) {
             return response()->json([

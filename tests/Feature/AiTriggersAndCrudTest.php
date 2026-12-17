@@ -17,7 +17,7 @@ use App\Services\Ai\AiCrudExecutorService;
 use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -32,25 +32,57 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     Cache::flush();
     ModelChangeObserver::resetMutes();
+    config()->set('services.unsloth.probe_local_models', false);
+    config()->set('services.unsloth.preflight_status_check', false);
 });
 
 afterEach(function () {
     ModelChangeObserver::resetMutes();
 });
 
-function aiTrigMockLm(array $responses): LmStudioClient
+function aiTrigMockLm(array $responses): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
     $guzzle = new Client(['handler' => $stack, 'http_errors' => false]);
 
-    return new LmStudioClient(
+    return new UnslothClient(
         $guzzle,
-        'http://192.168.1.160:1234',
-        'http://192.168.1.160:1234/v1',
-        'qwen/qwen4-35b-a3b',
+        'http://192.168.1.160:8888',
+        'http://192.168.1.160:8888/v1',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
         60
     );
+}
+
+/**
+ * Standard Unsloth Studio /v1/models + /api/inference/status discovery pair.
+ *
+ * @return array<int, Response>
+ */
+function aiTrigUnslothDiscoveryResponses(string $modelId = 'lmstudio-community/Qwen3.8-27B-GGUF'): array
+{
+    return [
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [[
+                'id' => $modelId,
+                'owned_by' => 'unsloth-studio',
+                'loaded' => true,
+            ]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => $modelId,
+            'model_identifier' => $modelId,
+            'loaded' => [$modelId],
+            'supports_tools' => false,
+            'is_vision' => false,
+            'supports_reasoning' => false,
+            'context_length' => 124672,
+            'max_context_length' => 262144,
+        ])),
+    ];
 }
 
 /**
@@ -111,20 +143,17 @@ test('legacy /api/ai/actions/execute and action-json auto_execute are retired (4
     expect(StaticCharge::where('id', $staticCharge->id)->exists())->toBeTrue();
 
     // Chat proposing ```action-json delete on static_charges with auto_execute=true never executes
-    $lm = aiTrigMockLm([
+    $lm = aiTrigMockLm(array_merge(aiTrigUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => "Prepared delete action.\n```action-json\n{\"operation\":\"delete\",\"table\":\"static_charges\",\"where\":{\"id\":{$staticCharge->id}},\"summary\":\"Delete static charge\"}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     $chatRes = $this->postJson('/api/ai/chat', [
         'message' => 'Delete electricity static charge',
@@ -315,12 +344,9 @@ test('POST /api/ai/chat with auto_execute=true retires legacy action-json for st
         'summary' => 'Insert 1 charge',
     ]);
 
-    $lm = aiTrigMockLm([
+    $lm = aiTrigMockLm(array_merge(aiTrigUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => "Prepared static charge.\n```action-json\n{$actionJson}\n```",
@@ -328,15 +354,15 @@ test('POST /api/ai/chat with auto_execute=true retires legacy action-json for st
             ]],
         ])),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => "Prepared charge insert.\n```action-json\n{$blockedTxActionJson}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     $res = $this->postJson('/api/ai/chat', [
         'message' => 'Create a new static charge of 2500 DH',
@@ -453,7 +479,7 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
 
     $lm = aiTrigMockLm([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => json_encode([
@@ -472,7 +498,7 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
             ]],
         ])),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     Event::fake([ModelChanged::class]);
 
@@ -584,20 +610,17 @@ test('POST /api/ai/chat trigger-json, ai:evaluate-triggers command, pause/resume
         'cooldown_minutes' => 60,
     ]);
 
-    $lm = aiTrigMockLm([
+    $lm = aiTrigMockLm(array_merge(aiTrigUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => "Trigger configured.\n```trigger-json\n{$trigSpecJson}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     Sanctum::actingAs($owner);
 

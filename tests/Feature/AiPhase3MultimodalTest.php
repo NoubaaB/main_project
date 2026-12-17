@@ -19,7 +19,7 @@ use App\Services\Ai\Agent\AiToolRegistry;
 use App\Services\Ai\AiCrudExecutorService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Multimodal\AiFileIngestService;
 use App\Services\Ai\Tools\AnalyzeSpreadsheetTool;
 use App\Services\Ai\Tools\InspectAttachmentTool;
@@ -72,12 +72,12 @@ function p3RoleUser(string $roleName, array $permissions, bool $isSuperAdmin = f
 }
 
 /**
- * Bind a mocked Unsloth Studio LmStudioClient into Laravel container & flush cached route controllers.
+ * Bind a mocked Unsloth Studio UnslothClient into Laravel container & flush cached route controllers.
  *
  * @param array<int, Response> $responses
  * @param array<int, array<string, mixed>> $history
  */
-function p3BindMockLm(array $responses, array &$history = []): LmStudioClient
+function p3BindMockLm(array $responses, array &$history = []): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
@@ -87,7 +87,7 @@ function p3BindMockLm(array $responses, array &$history = []): LmStudioClient
         'http_errors' => false,
     ]);
 
-    $lm = new LmStudioClient(
+    $lm = new UnslothClient(
         $guzzle,
         'http://192.168.1.160:8888',
         'http://192.168.1.160:8888/v1',
@@ -95,7 +95,7 @@ function p3BindMockLm(array $responses, array &$history = []): LmStudioClient
         60
     );
 
-    app()->instance(LmStudioClient::class, $lm);
+    app()->instance(UnslothClient::class, $lm);
     app()->forgetInstance(AiAgentOrchestrator::class);
     foreach (app('router')->getRoutes()->getRoutes() as $route) {
         $route->flushController();
@@ -420,16 +420,16 @@ it('downscales oversized GD images and builds base64 image_url payloads preserve
     expect($dataUrl)->not->toBeNull()
         ->and(str_starts_with((string) $dataUrl, 'data:image/'))->toBeTrue();
 
-    $multimodalMsg = LmStudioClient::buildMultimodalUserMessage('Read weight ticket', [$dataUrl]);
+    $multimodalMsg = UnslothClient::buildMultimodalUserMessage('Read weight ticket', [$dataUrl]);
     expect($multimodalMsg['role'])->toBe('user')
         ->and(is_array($multimodalMsg['content']))->toBeTrue()
         ->and($multimodalMsg['content'][0]['type'])->toBe('text')
         ->and($multimodalMsg['content'][1]['type'])->toBe('image_url')
         ->and($multimodalMsg['content'][1]['image_url']['url'])->toBe($dataUrl);
 
-    // Verify LmStudioClient::normalizePayloadMessages preserves image_url content arrays cleanly
-    /** @var LmStudioClient $lm */
-    $lm = app(LmStudioClient::class);
+    // Verify UnslothClient::normalizePayloadMessages preserves image_url content arrays cleanly
+    /** @var UnslothClient $lm */
+    $lm = app(UnslothClient::class);
     $ref = new ReflectionMethod($lm, 'normalizePayloadMessages');
     $ref->setAccessible(true);
 
@@ -993,8 +993,8 @@ it('scrubs image data URLs and private storage paths from logs and blocks unauth
 
     // Local / LAN endpoints allowed cleanly; public external host blocked unless explicitly configured
     config()->set('services.unsloth.allow_external_provider', false);
-    $lanClient = new LmStudioClient(null, 'http://192.168.1.160:8888', 'http://192.168.1.160:8888/v1');
-    $extClient = new LmStudioClient(null, 'https://api.openai.com', 'https://api.openai.com/v1');
+    $lanClient = new UnslothClient(null, 'http://192.168.1.160:8888', 'http://192.168.1.160:8888/v1');
+    $extClient = new UnslothClient(null, 'https://api.openai.com', 'https://api.openai.com/v1');
     expect($lanClient->isEndpointAllowed())->toBeTrue()
         ->and($extClient->isEndpointAllowed())->toBeFalse();
 

@@ -90,10 +90,10 @@ Before enabling multimodal uploads or AI mutations for general production users,
 ## 5. Authenticated & Encrypted Unsloth Studio Transport
 
 ### Verified Current Gaps
-From [`config/services.php`](../config/services.php) (L38–51), `.env`, and [`LmStudioClient`](../app/Services/Ai/LmStudioClient.php) (L56–162):
+From [`config/services.php`](../config/services.php) (L38–51), `.env`, and [`UnslothClient`](../app/Services/Ai/UnslothClient.php):
 1. **Plaintext LAN HTTP:** `.env` sets `UNSLOTH_STUDIO_URL=http://192.168.1.160:8888` and `UNSLOTH_STUDIO_API_URL=http://192.168.1.160:8888/v1`. Prompts, ERP data, and API keys traverse the LAN unencrypted.
 2. **Unbounded-Scale Timeout (`9000s`):** `config/services.php` L44 and `.env` set `UNSLOTH_STUDIO_TIMEOUT=9000` (2.5 hours!). A stalled inference call can tie up a PHP worker far beyond HTTP/FPM limits.
-3. **Empty Default Key Fallback:** `config/services.php` L42 defaults `UNSLOTH_STUDIO_API_KEY` to `''`, and `LmStudioClient` falls back to `'lm-studio'` when empty.
+3. **Empty Default Key:** `config/services.php` defaults `UNSLOTH_STUDIO_API_KEY` to `''` with **no** `'lm-studio'` default fallback (`UnslothClient` omits the `Authorization` header when empty). A non-empty `api_key` must be explicitly configured before production enablement.
 
 ### Required Production Transport & Credential Controls (Zero Paid Infra)
 - **Encrypted Tunnel or Reverse-Proxy mTLS:**
@@ -101,7 +101,7 @@ From [`config/services.php`](../config/services.php) (L38–51), `.env`, and [`L
   - Expose it to the ERP server **only** via either:
     - **Option A (Recommended):** A **WireGuard** point-to-point tunnel between the ERP host and GPU host (`10.x.x.x` private IP) + **Caddy/Nginx** terminating HTTPS with an internal CA certificate (`https://unsloth.internal:8443/v1`), or
     - **Option B:** Nginx/Caddy on the GPU host enforcing **mutual TLS (mTLS)** client certificate authentication from the ERP server's IP only.
-  - Because `LmStudioClient::isEndpointAllowed()` permits RFC1918 private IPs and `*.local` hostnames, keeping `UNSLOTH_ALLOW_EXTERNAL_PROVIDER=false` enforces that the ERP can never accidentally call a public external LLM endpoint.
+  - Because `UnslothClient::isEndpointAllowed()` permits RFC1918 private IPs and `*.local` hostnames, keeping `UNSLOTH_ALLOW_EXTERNAL_PROVIDER=false` enforces that the ERP can never accidentally call a public external LLM endpoint.
 - **API Key Hygiene & Rotation:** Generate a dedicated high-entropy bearer key (`openssl rand -hex 32`), store it only in host-managed `.env` (`0600`, never committed to git), require bearer verification on the GPU reverse proxy, and rotate every **90 days** (or immediately upon staff/host changes).
 - **Bounded Timeouts:** Set `UNSLOTH_STUDIO_TIMEOUT=180` (acceptable production range: **`120–300` seconds**) and `UNSLOTH_STUDIO_CONNECT_TIMEOUT=5` (max `10`s) in production `.env`.
 
