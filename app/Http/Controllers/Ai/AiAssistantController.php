@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AiAttachment;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
+use App\Models\AiMutationProposal;
 use App\Models\AiToolCall;
 use App\Models\User;
 use App\Services\Ai\Agent\AiAgentOrchestrator;
@@ -21,6 +22,8 @@ use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
 use App\Services\Ai\LmStudioClient;
 use App\Services\Ai\Multimodal\AiFileIngestService;
+use App\Services\Ai\Mutations\AiMutationAuditService;
+use App\Services\Ai\Mutations\AiProposalToolRegistry;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,9 +39,11 @@ class AiAssistantController extends Controller
 {
     private AiAgentOrchestrator $orchestrator;
     private AiToolRegistry $toolRegistry;
+    private AiProposalToolRegistry $proposalToolRegistry;
     private AiPermissionGuard $permissionGuard;
     private AiToolExecutionLogger $toolLogger;
     private AiFileIngestService $fileIngest;
+    private AiMutationAuditService $mutationAudit;
 
     public function __construct(
         private LmStudioClient $lm,
@@ -52,13 +57,17 @@ class AiAssistantController extends Controller
         ?AiToolRegistry $toolRegistry = null,
         ?AiPermissionGuard $permissionGuard = null,
         ?AiToolExecutionLogger $toolLogger = null,
-        ?AiFileIngestService $fileIngest = null
+        ?AiFileIngestService $fileIngest = null,
+        ?AiProposalToolRegistry $proposalToolRegistry = null,
+        ?AiMutationAuditService $mutationAudit = null
     ) {
         $this->orchestrator = $orchestrator ?? app(AiAgentOrchestrator::class);
         $this->toolRegistry = $toolRegistry ?? app(AiToolRegistry::class);
         $this->permissionGuard = $permissionGuard ?? app(AiPermissionGuard::class);
         $this->toolLogger = $toolLogger ?? app(AiToolExecutionLogger::class);
         $this->fileIngest = $fileIngest ?? app(AiFileIngestService::class);
+        $this->proposalToolRegistry = $proposalToolRegistry ?? app(AiProposalToolRegistry::class);
+        $this->mutationAudit = $mutationAudit ?? app(AiMutationAuditService::class);
     }
 
     /**
@@ -320,9 +329,22 @@ class AiAssistantController extends Controller
             ];
         }
 
+        $proposalTools = [];
+        foreach ($this->proposalToolRegistry->getAuthorizedTools($user) as $pTool) {
+            $proposalTools[] = [
+                'name' => $pTool->name(),
+                'description' => $pTool->description(),
+                'read_only' => $pTool->isReadOnly(),
+                'timeout_seconds' => $pTool->timeoutSeconds(),
+                'required_permissions' => $pTool->requiredPermissions(),
+                'parameters' => $pTool->parametersSchema(),
+            ];
+        }
+
         return response()->json([
             'ok' => true,
             'tools' => $tools,
+            'proposal_tools' => $proposalTools,
             'count' => count($tools),
         ]);
     }
@@ -633,7 +655,10 @@ class AiAssistantController extends Controller
                 $useNativeAgent = $this->shouldUseNativeAgent($user, $targetModel, $intentInfo, $excelData, $attachments->all());
 
                 if ($useNativeAgent) {
-                    $authorizedTools = $this->toolRegistry->getAuthorizedTools($user);
+                    $authorizedTools = array_merge(
+                        $this->toolRegistry->getAuthorizedTools($user),
+                        $this->proposalToolRegistry->getAuthorizedTools($user)
+                    );
 
                     $this->emitSse('meta', [
                         'conversation_id' => $conversation?->id,
@@ -668,6 +693,7 @@ class AiAssistantController extends Controller
 
                     $thinkingDeltaEmitted = false;
                     $thinkingDoneEmitted = false;
+                    $streamedProposals = [];
                     $fenceProcessor = $this->createStreamFenceProcessor(
                         function (string $text) use (&$thinkingDoneEmitted): void {
                             if (!$thinkingDoneEmitted) {
@@ -701,6 +727,10 @@ class AiAssistantController extends Controller
                             'onStage' => fn (array $stage) => $this->emitSse('stage', $stage),
                             'onToolStart' => fn (array $payload) => $this->emitSse('tool_start', $payload),
                             'onToolResult' => fn (array $payload) => $this->emitSse('tool_result', $payload),
+                            'onMutationProposal' => function (array $proposal) use (&$streamedProposals): void {
+                                $streamedProposals[] = $proposal;
+                                $this->emitSse('mutation_proposal', ['proposal' => $proposal]);
+                            },
                             'onSql' => function (array $sqlEvent) use ($canViewSql): void {
                                 if ($canViewSql) {
                                     $this->emitSse('sql', $sqlEvent);
@@ -738,15 +768,26 @@ class AiAssistantController extends Controller
                     $visibleAnswer = ($fenceProcessor['getVisibleAnswer'])();
 
                     $agentUiComponents = is_array($agentResult['ui_components'] ?? null) ? $agentResult['ui_components'] : [];
+                    $agentProposals = !empty($streamedProposals)
+                        ? $streamedProposals
+                        : (is_array($agentResult['mutation_proposals'] ?? null) ? $agentResult['mutation_proposals'] : []);
+                    $agentActionPayload = null;
+                    if (!empty($agentProposals)) {
+                        $latestProposal = end($agentProposals);
+                        if (is_array($latestProposal)) {
+                            $agentActionPayload = array_merge(['kind' => 'mutation_proposal'], $latestProposal);
+                        }
+                    }
+
                     $rawClean = trim((string) ($agentResult['content'] ?? ''));
                     $hasMultipleRounds = ((int) ($agentResult['rounds'] ?? 1)) > 1;
                     $cleanAnswer = $this->uiBlueprint->stripResidualFences(
                         $rawClean !== '' ? $rawClean : ($hasMultipleRounds ? '' : $visibleAnswer)
                     );
-                    $isAbortedEmpty = !empty($agentResult['aborted']) && $cleanAnswer === '' && empty($agentUiComponents);
+                    $isAbortedEmpty = !empty($agentResult['aborted']) && $cleanAnswer === '' && empty($agentUiComponents) && empty($agentActionPayload);
 
                     if ($cleanAnswer === '' && !$isAbortedEmpty) {
-                        $cleanAnswer = $this->buildEmptyAnswerFallback(null, null, $agentUiComponents);
+                        $cleanAnswer = $this->buildEmptyAnswerFallback($agentActionPayload, null, $agentUiComponents);
                     }
 
                     if (!$thinkingDeltaEmitted && $canViewThinking && !empty($agentResult['reasoning'])) {
@@ -794,15 +835,20 @@ class AiAssistantController extends Controller
                             $agentResult['thinking_ms'] ?? null,
                             is_array($agentResult['sql_queries'] ?? null) ? $agentResult['sql_queries'] : [],
                             $agentUiComponents,
-                            null,
+                            $agentActionPayload,
                             null,
                             $agentRunId !== '' ? $agentRunId : null,
                             $agentToolCalls
                         );
-                    }
 
-                    if (!$incognito && $persisted['assistant_message_id'] !== null && $agentRunId !== '') {
-                        // Tool calls were attached inside finalizeTurnPersistence before formatting message payload.
+                        if (!$incognito && $persisted['assistant_message_id'] !== null && !empty($agentProposals)) {
+                            $this->linkProposalsToAssistantMessage(
+                                $user,
+                                $agentProposals,
+                                (int) $persisted['assistant_message_id'],
+                                $persisted
+                            );
+                        }
                     }
 
                     $this->emitSse('done', [
@@ -819,6 +865,7 @@ class AiAssistantController extends Controller
                         'agent_mode' => 'native_tools',
                         'agent_run_id' => $agentRunId,
                         'tool_calls' => $agentToolCalls,
+                        'mutation_proposals' => $agentProposals,
                         'usage' => $agentResult['usage'] ?? [],
                     ]);
 
@@ -1328,7 +1375,10 @@ class AiAssistantController extends Controller
             }
 
             if ($this->shouldUseNativeAgent($user, $targetModel, $intentInfo, $excelData, $attachments->all())) {
-                $authorizedTools = $this->toolRegistry->getAuthorizedTools($user);
+                $authorizedTools = array_merge(
+                    $this->toolRegistry->getAuthorizedTools($user),
+                    $this->proposalToolRegistry->getAuthorizedTools($user)
+                );
                 $messages = $this->buildNativeAgentMessages(
                     $user,
                     $prompt,
@@ -1356,9 +1406,18 @@ class AiAssistantController extends Controller
                 );
 
                 $agentUiComponents = is_array($agentResult['ui_components'] ?? null) ? $agentResult['ui_components'] : [];
+                $agentProposals = is_array($agentResult['mutation_proposals'] ?? null) ? $agentResult['mutation_proposals'] : [];
+                $agentActionPayload = null;
+                if (!empty($agentProposals)) {
+                    $latestProposal = end($agentProposals);
+                    if (is_array($latestProposal)) {
+                        $agentActionPayload = array_merge(['kind' => 'mutation_proposal'], $latestProposal);
+                    }
+                }
+
                 $cleanAnswer = $this->uiBlueprint->stripResidualFences(trim((string) ($agentResult['content'] ?? '')));
                 if ($cleanAnswer === '') {
-                    $cleanAnswer = $this->buildEmptyAnswerFallback(null, null, $agentUiComponents);
+                    $cleanAnswer = $this->buildEmptyAnswerFallback($agentActionPayload, null, $agentUiComponents);
                 }
 
                 $resolvedAgentModel = (string) ($agentResult['model'] ?? $targetModel);
@@ -1376,11 +1435,20 @@ class AiAssistantController extends Controller
                     $agentResult['thinking_ms'] ?? null,
                     is_array($agentResult['sql_queries'] ?? null) ? $agentResult['sql_queries'] : [],
                     $agentUiComponents,
-                    null,
+                    $agentActionPayload,
                     null,
                     $agentRunId !== '' ? $agentRunId : null,
                     $agentToolCalls
                 );
+
+                if (!$incognito && $persisted['assistant_message_id'] !== null && !empty($agentProposals)) {
+                    $this->linkProposalsToAssistantMessage(
+                        $user,
+                        $agentProposals,
+                        (int) $persisted['assistant_message_id'],
+                        $persisted
+                    );
+                }
 
                 $formattedMsg = $persisted['message'];
 
@@ -1401,6 +1469,7 @@ class AiAssistantController extends Controller
                     'agent_mode' => 'native_tools',
                     'agent_run_id' => $agentRunId,
                     'tool_calls' => $agentToolCalls,
+                    'mutation_proposals' => $agentProposals,
                     'sql_queries' => $canViewSql ? $formattedMsg['sql_queries'] : [],
                     'ui_components' => $formattedMsg['ui_components'],
                     'action_payload' => $formattedMsg['action_payload'],
@@ -1527,7 +1596,8 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Confirm and execute a validated unlimited CRUD operation inside DB::transaction + WebSocket sync + Summary Snackbar.
+     * Permanently retired in Stage 4B (D2): legacy generic CRUD execution always records a
+     * `legacy_crud_blocked` audit entry and returns HTTP 410 (`legacy_crud_retired`).
      */
     public function executeAction(Request $request): JsonResponse
     {
@@ -1543,42 +1613,39 @@ class AiAssistantController extends Controller
             ]);
         }
 
-        if (empty($spec['table']) || (empty($spec['operation']) && empty($spec['action']))) {
-            return response()->json([
+        $table = strtolower(trim((string) ($spec['table'] ?? '')));
+        $operation = strtolower(trim((string) ($spec['operation'] ?? $spec['action'] ?? '')));
+
+        $audit = $this->mutationAudit->record('legacy_crud_blocked', $user, [
+            'permission_granted' => false,
+            'module_key' => $table !== '' ? $table : 'legacy_crud',
+            'action_name' => $operation !== '' ? $operation : 'execute_action',
+            'domain_service' => AiCrudExecutorService::class,
+            'result_status' => 'retired',
+            'result_summary' => [
                 'ok' => false,
-                'message' => 'Action specification requires both operation and target table.',
-            ], 422);
-        }
-
-        $excelData = is_array($request->input('excel_data')) ? $request->input('excel_data') : [];
-        $result = $this->crudExecutor->executeAction($user, $spec, $excelData);
-
-        $httpStatus = (int) ($result['status'] ?? (!empty($result['ok']) ? 200 : 422));
-        $uiStatus = !empty($result['permission_denied'])
-            ? 'unauthorized'
-            : (!empty($result['ok']) ? 'executed' : 'failed');
-
-        $messageId = $request->input('message_id');
-        if ($messageId !== null && is_numeric($messageId)) {
-            $msg = AiMessage::forUser($user)->find((int) $messageId);
-            if ($msg) {
-                $prev = is_array($msg->action_payload) ? $msg->action_payload : [];
-                $msg->action_payload = array_merge($prev, $result, [
-                    'status' => $uiStatus,
-                    'executed' => (bool) ($result['executed'] ?? false),
-                    'error_message' => empty($result['ok']) ? ($result['message'] ?? null) : null,
-                ]);
-                $msg->save();
-            }
-        }
-
-        $responsePayload = array_merge($result, [
-            'http_status' => $httpStatus,
-            'status' => $uiStatus,
-            'model_name' => $result['model'] ?? null,
+                'code' => 'legacy_crud_retired',
+                'legacy_retired' => true,
+                'table' => $table,
+                'operation' => $operation,
+            ],
+            'error_message' => 'Legacy /api/ai/actions/execute endpoint is permanently retired (HTTP 410).',
+            'request' => $request,
         ]);
 
-        return response()->json($responsePayload, $httpStatus);
+        return response()->json([
+            'ok' => false,
+            'executed' => false,
+            'status' => 410,
+            'http_status' => 410,
+            'code' => 'legacy_crud_retired',
+            'legacy_retired' => true,
+            'permission_denied' => true,
+            'table' => $table,
+            'operation' => $operation,
+            'audit_ref' => $audit->audit_ref,
+            'message' => 'Legacy /api/ai/actions/execute is permanently retired. Use Stage 4B domain-service mutation proposals under /api/ai/mutations/*.',
+        ], 410);
     }
 
     /**
@@ -1986,7 +2053,8 @@ class AiAssistantController extends Controller
         }
 
         $incognito = (bool) ($validated['incognito'] ?? false);
-        $autoExecute = (bool) ($validated['auto_execute'] ?? false);
+        // D2: Legacy auto-execution is permanently disabled regardless of client flag.
+        $autoExecute = false;
 
         // Model permission & embedding check
         $requestedModel = trim((string) ($validated['model'] ?? ''));
@@ -2938,28 +3006,6 @@ class AiAssistantController extends Controller
         callable $onTrigger,
         ?int $contextLength = null
     ): array {
-        if ($actionPayload === null && !empty($intentInfo['wants_crud'])) {
-            try {
-                $crudPrompts = $this->promptBuilder->buildCrudExtractionPrompt(
-                    $user,
-                    $prompt,
-                    $context['excel_summary'],
-                    $contextLength
-                );
-                $crudJson = $this->lm->chatJson([
-                    ['role' => 'system', 'content' => $crudPrompts['system']],
-                    ['role' => 'user', 'content' => $crudPrompts['user']],
-                ], $model, ['thinking_mode' => 'off', 'temperature' => 0.1]);
-
-                if (!empty($crudJson['ok']) && is_array($crudJson['data'])) {
-                    $processed = $this->processCrudSpec($user, $crudJson['data'], $excelData, $autoExecute);
-                    $onAction($processed);
-                }
-            } catch (Throwable $e) {
-                Log::warning('[AiAssistantController] CRUD fallback extraction failed: ' . $e->getMessage());
-            }
-        }
-
         if ($triggerPayload === null && !empty($intentInfo['wants_trigger'])) {
             try {
                 $trigPrompts = $this->promptBuilder->buildTriggerExtractionPrompt($user, $prompt, $contextLength);
@@ -3007,7 +3053,8 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Validate a proposed CRUD action via AiCrudExecutorService and immediately apply when auto_execute is true.
+     * Permanently retired in Stage 4B (D2): legacy `action-json` specifications are never executed
+     * and record a `legacy_crud_blocked` audit event.
      *
      * @param array<string, mixed> $spec
      * @param array<string, mixed> $excelData
@@ -3015,35 +3062,72 @@ class AiAssistantController extends Controller
      */
     private function processCrudSpec(User $user, array $spec, array $excelData, bool $autoExecute): array
     {
-        $preview = $this->crudExecutor->previewAction($user, $spec, $excelData);
+        $table = strtolower(trim((string) ($spec['table'] ?? '')));
+        $operation = strtolower(trim((string) ($spec['operation'] ?? $spec['action'] ?? '')));
 
-        if (empty($preview['ok'])) {
-            return array_merge($preview, [
-                'status' => !empty($preview['permission_denied']) ? 'unauthorized' : 'failed',
-                'executed' => false,
-                'error_message' => $preview['message'] ?? 'Action cannot be executed.',
-                'spec' => $spec,
-                'summary' => $spec['summary'] ?? ($preview['message'] ?? ''),
-            ]);
-        }
-
-        if ($autoExecute) {
-            $exec = $this->crudExecutor->executeAction($user, $spec, $excelData);
-
-            return array_merge($exec, [
-                'status' => !empty($exec['ok']) ? 'executed' : 'failed',
-                'executed' => !empty($exec['executed']),
-                'model_name' => $exec['model'] ?? ($preview['model'] ?? null),
-                'spec' => $spec,
-                'summary' => $spec['summary'] ?? ($exec['message'] ?? ''),
-            ]);
-        }
-
-        return array_merge($preview, [
-            'status' => 'pending',
-            'executed' => false,
-            'model_name' => $preview['model'] ?? null,
+        $audit = $this->mutationAudit->record('legacy_crud_blocked', $user, [
+            'permission_granted' => false,
+            'module_key' => $table !== '' ? $table : 'legacy_crud',
+            'action_name' => $operation !== '' ? $operation : 'action_json',
+            'domain_service' => AiCrudExecutorService::class,
+            'result_status' => 'retired',
+            'result_summary' => [
+                'ok' => false,
+                'code' => 'legacy_crud_retired',
+                'legacy_retired' => true,
+                'table' => $table,
+                'operation' => $operation,
+            ],
+            'error_message' => 'Legacy action-json CRUD specification retired in Stage 4B (HTTP 410).',
         ]);
+
+        return [
+            'ok' => false,
+            'status' => 'retired',
+            'http_status' => 410,
+            'code' => 'legacy_crud_retired',
+            'legacy_retired' => true,
+            'executed' => false,
+            'permission_denied' => true,
+            'table' => $table,
+            'operation' => $operation,
+            'audit_ref' => $audit->audit_ref,
+            'summary' => (string) ($spec['summary'] ?? ''),
+            'message' => 'Legacy action-json CRUD execution is permanently retired. Use Stage 4B mutation proposals.',
+        ];
+    }
+
+    /**
+     * Attach persisted assistant message ID to any mutation proposals staged during this run.
+     *
+     * @param array<int, array<string, mixed>> $proposals
+     * @param array<string, mixed> $persisted
+     */
+    private function linkProposalsToAssistantMessage(
+        User $user,
+        array $proposals,
+        int $assistantMessageId,
+        array &$persisted
+    ): void {
+        $uuids = array_values(array_unique(array_filter(array_map(
+            static fn (array $p): string => trim((string) ($p['uuid'] ?? '')),
+            $proposals
+        ))));
+
+        if (!empty($uuids)) {
+            AiMutationProposal::query()
+                ->where('user_id', $user->id)
+                ->whereIn('uuid', $uuids)
+                ->whereNull('ai_message_id')
+                ->update(['ai_message_id' => $assistantMessageId]);
+        }
+
+        if (is_array($persisted['message']['action_payload'] ?? null)) {
+            $persisted['message']['action_payload']['ai_message_id'] = $assistantMessageId;
+            AiMessage::query()
+                ->whereKey($assistantMessageId)
+                ->update(['action_payload' => $persisted['message']['action_payload']]);
+        }
     }
 
     /**

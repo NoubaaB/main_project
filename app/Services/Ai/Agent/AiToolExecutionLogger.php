@@ -17,7 +17,7 @@ class AiToolExecutionLogger
     public const MAX_DEPTH = 6;
     public const MAX_ITEMS_PER_LEVEL = 50;
 
-    private const SENSITIVE_KEY_PATTERN = '/(pass(word|wd)?|secret|token|api[-_]?key|auth(orization)?|bearer|cookie|credential|private[-_]?key|encryption[-_]?key|session[-_]?id|smtp|dsn|cin|rib|iban|phone|telephone|whatsapp|mobile|email|address)/i';
+    private const SENSITIVE_KEY_PATTERN = '/(pass(word|wd)?|secret|token|api[-_]?key|auth(orization)?|bearer|cookie|credential|private[-_]?key|encryption[-_]?key|session[-_]?id|smtp|dsn|cin|rib|iban|phone|telephone|whatsapp|mobile|email|address|challenge_phrase(_hash)?|file_?content|raw_?content|extracted_?text|base64)/i';
 
     private const SUMMARY_METADATA_KEYS = [
         'ok',

@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use App\Observers\ModelChangeObserver;
+use App\Support\TransactionAfterCommit;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -45,10 +46,23 @@ class AppServiceProvider extends ServiceProvider
 
             return $registry;
         });
-        $this->app->singleton(\App\Services\Ai\Agent\AiAgentOrchestrator::class);
+        $this->app->singleton(\App\Services\SpareParts\SparePartsDomainService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationAuditService::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\AiMutationExecutionService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationProposalService::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\SparePartsProposalBuilder::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\AiProposalToolRegistry::class, function ($app) {
+            $registry = new \App\Services\Ai\Mutations\AiProposalToolRegistry(
+                $app->make(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class),
+                $app->make(\App\Services\Ai\Agent\AiPermissionGuard::class)
+            );
+
+            $registry->register($app->make(\App\Services\Ai\Tools\ProposeSparePartMutationTool::class));
+
+            return $registry;
+        });
+        $this->app->singleton(\App\Services\Ai\Agent\AiAgentOrchestrator::class);
     }
 
     /**
@@ -56,6 +70,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        TransactionAfterCommit::registerListeners();
+
         //
         Relation::enforceMorphMap([
             'GuanoType' => \App\Models\GuanoType::class,

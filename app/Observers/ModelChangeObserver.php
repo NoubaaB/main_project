@@ -5,16 +5,35 @@ namespace App\Observers;
 use App\Events\ModelChanged;
 use App\Services\WarehouseCacheService;
 use App\Support\BroadcastPayloadHelper;
+use App\Support\TransactionAfterCommit;
 use Illuminate\Database\Eloquent\Model;
 
 class ModelChangeObserver
 {
+    private const TRIGGER_EXCLUDED_TABLES = [
+        'ai_triggers',
+        'ai_trigger_logs',
+        'notifications',
+        'audit_logs',
+        'ai_mutation_proposals',
+        'ai_mutation_audit_logs',
+        'ai_tool_calls',
+        'ai_attachments',
+    ];
+
     /**
      * Reference-counted mute depths keyed by model class basename.
      *
      * @var array<string, int>
      */
     private static array $mutedCounts = [];
+
+    /**
+     * Pending tables awaiting deduplicated AI trigger evaluation per active root transaction token.
+     *
+     * @var array<string, array<string, bool>>
+     */
+    private static array $pendingTriggerTables = [];
 
     public static function muteFor(array $models): void
     {
@@ -60,45 +79,93 @@ class ModelChangeObserver
     public static function resetMutes(): void
     {
         self::$mutedCounts = [];
+        self::$pendingTriggerTables = [];
+        TransactionAfterCommit::reset();
     }
 
     private function broadcast(Model $model, string $action): void
     {
         $modelName = class_basename($model);
-        WarehouseCacheService::bumpIfRelevant($modelName);
-
-        // Non-blocking AI trigger evaluation for live ERP mutations
-        try {
-            $table = $model->getTable();
-            if ($table !== '' && !in_array($table, ['ai_triggers', 'ai_trigger_logs', 'notifications', 'audit_logs'], true)) {
-                app(\App\Services\Ai\AiTriggerEvaluatorService::class)->evaluateForTable($table);
-            }
-        } catch (\Throwable $e) {
-            report($e);
-        }
-
-        if (self::isMuted($modelName)) {
-            return;
-        }
+        $table = (string) $model->getTable();
+        $modelId = $model->id ?? 0;
+        $isMuted = self::isMuted($modelName);
+        $connectionName = $model->getConnectionName();
 
         $userName = 'System';
         $userId = null;
-        $user = auth()->user();
-        if ($user) {
-            $userName = $user->name;
-            $userId = $user->id;
+        $recordData = [];
+
+        if (!$isMuted) {
+            $user = auth()->user();
+            if ($user) {
+                $userName = $user->name;
+                $userId = $user->id;
+            }
+
+            // Compact ONLY the wire payload so Reverb frames stay <8.5KB
+            $recordData = BroadcastPayloadHelper::compact($modelName, $model->toArray());
         }
 
-        // Compact ONLY the wire payload so Reverb frames stay <8.5KB
-        $recordData = BroadcastPayloadHelper::compact($modelName, $model->toArray());
+        $shouldEvaluateTriggers = $table !== '' && !in_array($table, self::TRIGGER_EXCLUDED_TABLES, true);
+        $shouldScheduleTrigger = false;
+        $txToken = null;
 
-        try {
-            broadcast(new ModelChanged($modelName, $action, $model->id ?? 0, $userName, $recordData, $userId))
-                ->toOthers();
-        } catch (\Throwable $e) {
-            // Don't break the main operation if broadcasting fails
-            report($e);
+        if ($shouldEvaluateTriggers) {
+            $txToken = TransactionAfterCommit::currentRootTransactionToken($connectionName);
+
+            if ($txToken === null) {
+                $shouldScheduleTrigger = true;
+            } elseif (empty(self::$pendingTriggerTables[$txToken][$table])) {
+                if (count(self::$pendingTriggerTables) > 100) {
+                    self::$pendingTriggerTables = array_slice(self::$pendingTriggerTables, -50, null, true);
+                }
+                self::$pendingTriggerTables[$txToken][$table] = true;
+                $shouldScheduleTrigger = true;
+            }
         }
+
+        TransactionAfterCommit::run($connectionName, function () use (
+            $modelName,
+            $action,
+            $modelId,
+            $isMuted,
+            $userName,
+            $userId,
+            $recordData,
+            $table,
+            $shouldScheduleTrigger,
+            $txToken
+        ): void {
+            WarehouseCacheService::bumpIfRelevant($modelName);
+
+            if ($shouldScheduleTrigger) {
+                if ($txToken !== null) {
+                    unset(self::$pendingTriggerTables[$txToken][$table]);
+                    if (empty(self::$pendingTriggerTables[$txToken])) {
+                        unset(self::$pendingTriggerTables[$txToken]);
+                    }
+                }
+
+                // Non-blocking AI trigger evaluation for live ERP mutations
+                try {
+                    app(\App\Services\Ai\AiTriggerEvaluatorService::class)->evaluateForTable($table);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            }
+
+            if ($isMuted) {
+                return;
+            }
+
+            try {
+                broadcast(new ModelChanged($modelName, $action, $modelId, $userName, $recordData, $userId))
+                    ->toOthers();
+            } catch (\Throwable $e) {
+                // Don't break the main operation if broadcasting fails
+                report($e);
+            }
+        });
     }
 
     public function created(Model $model): void

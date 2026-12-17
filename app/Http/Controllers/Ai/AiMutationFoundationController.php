@@ -7,29 +7,40 @@ use App\Http\Controllers\Controller;
 use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
 use App\Models\User;
+use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\AiMutationProposalService;
+use App\Services\Ai\Mutations\SparePartsProposalBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 /**
- * Stage 4A AI Mutation Safety Foundation API controller.
+ * Stage 4A/4B AI Mutation Safety Foundation & Spare Parts Pilot API controller.
  *
- * Strictly non-executable: no business records can ever be modified here,
- * and audit logs expose read-only GET access with zero PUT/PATCH/DELETE endpoints.
+ * Audit logs expose strictly read-only GET access with zero PUT/PATCH/DELETE endpoints.
  */
 class AiMutationFoundationController extends Controller
 {
+    private SparePartsProposalBuilder $sparePartsProposalBuilder;
+    private AiMutationAuditService $auditService;
+
     public function __construct(
         private AiMutationPermissionGuard $guard,
-        private AiMutationProposalService $proposalService
+        private AiMutationProposalService $proposalService,
+        ?SparePartsProposalBuilder $sparePartsProposalBuilder = null,
+        ?AiMutationAuditService $auditService = null
     ) {
+        $this->sparePartsProposalBuilder = $sparePartsProposalBuilder ?? app(SparePartsProposalBuilder::class);
+        $this->auditService = $auditService ?? app(AiMutationAuditService::class);
     }
 
     /**
-     * Report Stage 4A kill-switch state, stage identifier, and strict opt-in mutation permissions.
+     * Report Stage 4B kill-switch state, stage identifier, allowed modules, and strict opt-in permissions.
      */
     public function status(Request $request): JsonResponse
     {
@@ -39,11 +50,65 @@ class AiMutationFoundationController extends Controller
         return response()->json([
             'ok' => true,
             'enabled' => $this->guard->isKillSwitchEnabled(),
-            'stage' => (string) config('ai_mutations.stage', '4a_foundation_non_executable'),
-            'execution_allowed' => false,
+            'stage' => (string) config('ai_mutations.stage', '4b_spare_parts_pilot'),
+            'execution_allowed' => $this->guard->isExecutionAllowedInCurrentStage(),
+            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts'])),
             'high_impact_row_threshold' => (int) config('ai_mutations.high_impact_row_threshold', 10),
+            'sync_bulk_threshold' => (int) config('ai_mutations.sync_bulk_threshold', 10),
+            'high_value_mad_threshold' => (float) config('ai_mutations.high_value_mad_threshold', 10000),
             'permissions' => $this->guard->getPermissionSummary($user),
         ]);
+    }
+
+    /**
+     * Stage a server-validated Spare Parts mutation proposal in `awaiting_confirmation` state.
+     */
+    public function proposeSpareParts(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $proposal = $this->sparePartsProposalBuilder->propose($user, $request->all(), $request);
+            $payload = $proposal->toClientPayload(true);
+            $this->broadcastProposalChange($user, 'created', (int) $proposal->id, $payload);
+
+            return response()->json([
+                'ok' => true,
+                'status' => 201,
+                'proposal' => $payload,
+            ], 201);
+        } catch (HttpException $e) {
+            $statusCode = $e->getStatusCode();
+            $code = match ($statusCode) {
+                423 => 'kill_switch_blocked',
+                403 => 'proposal_denied',
+                409 => 'proposal_conflict',
+                default => 'proposal_blocked',
+            };
+
+            return response()->json([
+                'ok' => false,
+                'status' => $statusCode,
+                'code' => $code,
+                'message' => $e->getMessage(),
+            ], $statusCode);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'ok' => false,
+                'status' => 422,
+                'code' => 'validation_failed',
+                'message' => $e->getMessage(),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (InvalidArgumentException $e) {
+            return response()->json([
+                'ok' => false,
+                'status' => 422,
+                'code' => 'invalid_proposal_input',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
     }
 
     /**
@@ -100,7 +165,7 @@ class AiMutationFoundationController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        $proposal = AiMutationProposal::forUser($user)->where('uuid', trim($uuid))->first();
+        $proposal = $this->findOwnedProposalOrAuditDenied($user, $uuid, 'view', $request);
         if (!$proposal) {
             return response()->json(['ok' => false, 'message' => 'Proposal not found.'], 404);
         }
@@ -127,7 +192,7 @@ class AiMutationFoundationController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        $proposal = AiMutationProposal::forUser($user)->where('uuid', trim($uuid))->first();
+        $proposal = $this->findOwnedProposalOrAuditDenied($user, $uuid, 'confirm', $request);
         if (!$proposal) {
             return response()->json(['ok' => false, 'message' => 'Proposal not found.'], 404);
         }
@@ -145,16 +210,17 @@ class AiMutationFoundationController extends Controller
         if (!empty($result['ok'])) {
             $proposalPayload = is_array($result['proposal'] ?? null) ? $result['proposal'] : [];
             $this->broadcastProposalChange($user, 'confirmed', (int) $proposal->id, $proposalPayload);
+            $isExecutable = !empty($result['executable']);
 
             $result['snackbar'] = [
                 'show' => true,
-                'title' => 'Proposal Confirmed (Non-Executable)',
+                'title' => $isExecutable ? 'Proposal Confirmed (Ready to Execute)' : 'Proposal Confirmed (Non-Executable)',
                 'subtitle' => "{$proposal->module_key}.{$proposal->action_name}",
                 'proposal_uuid' => $proposal->uuid,
                 'audit_ref' => $result['audit_ref'] ?? null,
-                'executable' => false,
+                'executable' => $isExecutable,
                 'actor_name' => $user->name,
-                'color' => '#42A5F5',
+                'color' => $isExecutable ? '#2563EB' : '#42A5F5',
                 'icon' => 'mdi-shield-check',
                 'timestamp' => now()->toIso8601String(),
             ];
@@ -171,7 +237,7 @@ class AiMutationFoundationController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        $proposal = AiMutationProposal::forUser($user)->where('uuid', trim($uuid))->first();
+        $proposal = $this->findOwnedProposalOrAuditDenied($user, $uuid, 'cancel', $request);
         if (!$proposal) {
             return response()->json(['ok' => false, 'message' => 'Proposal not found.'], 404);
         }
@@ -209,19 +275,49 @@ class AiMutationFoundationController extends Controller
     }
 
     /**
-     * Stage 4A execution endpoint: ALWAYS returns HTTP 403 (`execution_blocked_stage_4a`).
+     * Execute a confirmed Stage 4B allowlisted proposal (or return 403 Stage 4A block for non-executable proposals).
      */
     public function execute(Request $request, string $uuid): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
 
-        $proposal = AiMutationProposal::forUser($user)->where('uuid', trim($uuid))->first();
+        $proposal = $this->findOwnedProposalOrAuditDenied($user, $uuid, 'execute', $request);
         if (!$proposal) {
             return response()->json(['ok' => false, 'message' => 'Proposal not found.'], 404);
         }
 
-        $result = $this->proposalService->attemptExecute($user, $proposal, $request);
+        $validated = $request->validate([
+            'proposal_hash' => 'sometimes|nullable|string|max:128',
+            'async' => 'sometimes|boolean',
+        ]);
+
+        $options = [
+            'has_proposal_hash' => $request->has('proposal_hash'),
+            'proposal_hash' => $validated['proposal_hash'] ?? null,
+            'async' => (bool) ($validated['async'] ?? false),
+        ];
+
+        $result = $this->proposalService->attemptExecute($user, $proposal, $request, $options);
+
+        if (
+            empty($result['idempotent_replay'])
+            && empty($result['already_in_flight'])
+            && is_array($result['proposal'] ?? null)
+            && in_array($result['proposal']['status'] ?? null, [
+                AiMutationProposal::STATUS_EXECUTED,
+                AiMutationProposal::STATUS_QUEUED,
+                AiMutationProposal::STATUS_CONFLICT,
+                AiMutationProposal::STATUS_FAILED,
+            ], true)
+        ) {
+            $this->broadcastProposalChange(
+                $user,
+                (string) $result['proposal']['status'],
+                (int) $proposal->id,
+                $result['proposal']
+            );
+        }
 
         return response()->json($result, (int) ($result['status'] ?? 403));
     }
@@ -273,6 +369,40 @@ class AiMutationFoundationController extends Controller
                 'total' => $paginator->total(),
             ],
         ]);
+    }
+
+    private function findOwnedProposalOrAuditDenied(
+        User $user,
+        string $uuid,
+        string $operation,
+        Request $request
+    ): ?AiMutationProposal {
+        $cleanUuid = trim($uuid);
+        $proposal = AiMutationProposal::forUser($user)->where('uuid', $cleanUuid)->first();
+        if ($proposal) {
+            return $proposal;
+        }
+
+        $otherProposal = AiMutationProposal::query()->where('uuid', $cleanUuid)->first();
+        if ($otherProposal) {
+            $this->auditService->record('ownership_access_denied', $user, [
+                'proposal_id' => $otherProposal->id,
+                'proposal_uuid' => $otherProposal->uuid,
+                'proposal_hash' => $otherProposal->proposal_hash,
+                'agent_run_id' => $otherProposal->agent_run_id,
+                'idempotency_key' => $otherProposal->idempotency_key,
+                'module_key' => $otherProposal->module_key,
+                'action_name' => $otherProposal->action_name,
+                'domain_service' => $otherProposal->domain_service,
+                'target_count' => $otherProposal->target_count,
+                'permission_granted' => false,
+                'result_status' => 'denied',
+                'error_message' => "Cross-user {$operation} attempt denied (masked as 404).",
+                'request' => $request,
+            ]);
+        }
+
+        return null;
     }
 
     /**

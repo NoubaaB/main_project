@@ -753,9 +753,12 @@ test('SparePartController accepts spare_parts warehouse and rejects company or t
     expect((int) SparePart::findOrFail($partId)->warehouse_id)->toBe($this->spareWh->id);
 });
 
-test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts, supports 3-type warehouses CRUD, and AI prompts document all 3 stock types', function () {
-    // 1. Insert spare_parts warehouse via AI CRUD (including alias normalization & clearing merchandise fields)
-    $whInsertRes = $this->postJson('/api/ai/actions/execute', [
+test('legacy /api/ai/actions/execute is retired (410) with zero warehouse/spare_part/detail mutations, and AI prompts document all 3 stock types', function () {
+    $whCountBefore = Warehouse::count();
+    $spareCountBefore = SparePart::count();
+
+    // 1. Legacy /api/ai/actions/execute on warehouses (insert & update) returns 410 legacy_crud_retired with zero DB mutation
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'warehouses',
         'data' => [
@@ -766,83 +769,66 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
             'allow_production_effect' => true,
             'operation_service_fee' => 99,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    $aiSpareWh = Warehouse::findOrFail($whInsertRes->json('affected_ids.0'));
-    expect($aiSpareWh->stock_type)->toBe('spare_parts')
-        ->and($aiSpareWh->client_id)->toBeNull()
-        ->and($aiSpareWh->warehouse_type)->toBeNull()
-        ->and($aiSpareWh->has_sejour)->toBeFalse()
-        ->and($aiSpareWh->allow_production_effect)->toBeFalse()
-        ->and((float) $aiSpareWh->operation_service_fee)->toBe(0.0);
-
-    // Invalid stock_type on warehouses rejected with 422
     $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
+        'operation' => 'update',
         'table' => 'warehouses',
-        'data' => ['name' => 'Bad Type Wh', 'stock_type' => 'unknown_scope'],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
+        'where' => ['id' => $this->companyWh->id],
+        'set' => ['stock_type' => 'spare_parts'],
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    // 2. AI CRUD spare_parts.warehouse_id rejects merchandise warehouse and accepts spare_parts warehouse
+    expect(Warehouse::count())->toBe($whCountBefore)
+        ->and($this->companyWh->fresh()->stock_type)->toBe('company');
+
+    // 2. Legacy /api/ai/actions/execute on spare_parts (insert & update) returns 410 legacy_crud_retired with zero DB mutation
     $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'spare_parts',
-        'data' => [
-            'name' => 'AI Blocked Spare',
-            'spare_part_category_id' => $this->spareCat->id,
-            'warehouse_id' => $this->companyWh->id,
-        ],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
-
-    $aiPartRes = $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'spare_parts',
         'data' => [
             'name' => 'AI Valid Spare',
             'spare_part_category_id' => $this->spareCat->id,
-            'warehouse_id' => $aiSpareWh->id,
+            'warehouse_id' => $this->spareWh->id,
             'current_stock' => 3,
             'unit_price' => 50,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    $aiPartId = $aiPartRes->json('affected_ids.0');
+    $existingSpare = SparePart::create([
+        'name' => 'Existing Guard Spare',
+        'spare_part_category_id' => $this->spareCat->id,
+        'warehouse_id' => $this->spareWh->id,
+        'current_stock' => 3,
+        'unit_price' => 50,
+    ]);
 
-    // Update spare_parts.warehouse_id to merchandise rejected with 422
     $this->postJson('/api/ai/actions/execute', [
         'operation' => 'update',
         'table' => 'spare_parts',
-        'where' => ['id' => $aiPartId],
+        'where' => ['id' => $existingSpare->id],
         'set' => ['warehouse_id' => $this->thirdPartyWh->id],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    // Updating warehouse with linked spare_parts SKU to company rejected with 422
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'update',
-        'table' => 'warehouses',
-        'where' => ['id' => $aiSpareWh->id],
-        'set' => ['stock_type' => 'company'],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
+    expect(SparePart::count())->toBe($spareCountBefore + 1)
+        ->and((int) $existingSpare->fresh()->warehouse_id)->toBe($this->spareWh->id);
 
-    // Empty company warehouse can cleanly switch to spare_parts via AI CRUD update
-    $switchableWh = Warehouse::create([
-        'name' => 'Convertible Empty Wh',
-        'stock_type' => 'company',
-        'has_sejour' => true,
-        'allow_production_effect' => true,
-    ]);
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'update',
-        'table' => 'warehouses',
-        'where' => ['id' => $switchableWh->id],
-        'set' => ['stock_type' => 'spare_parts'],
-    ])->assertOk()->assertJsonPath('affected_count', 1);
-    $switchableWh->refresh();
-    expect($switchableWh->stock_type)->toBe('spare_parts')
-        ->and($switchableWh->has_sejour)->toBeFalse()
-        ->and($switchableWh->allow_production_effect)->toBeFalse();
-
-    // 3. AI CRUD rejects spare_parts warehouse across all 5 operational detail tables (insert & update)
+    // 3. Legacy /api/ai/actions/execute on sejour_rates and operational detail_* tables returns 410 legacy_crud_retired with zero DB mutation
     $charge = Charge::create(['date' => now()->format('Y-m-d'), 'charge_category_id' => $this->chargeCat->id]);
     $prod = Production::create(['date' => now()->format('Y-m-d'), 'production_category_id' => $this->prodCat->id]);
     $ship = Shipping::create(['date' => now()->format('Y-m-d'), 'shipping_category_id' => $this->shipCat->id]);
@@ -880,20 +866,7 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
         ],
     ];
 
-    // 3. AI CRUD enforces merchandise scope on non-transactional sejour_rates (insert & update)
-    // while strictly blocking transactional detail_* tables with 403 domain_service_required
     $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'sejour_rates',
-        'data' => [
-            'warehouse_id' => $this->spareWh->id,
-            'start_date' => now()->format('Y-m-d'),
-            'daily_rate_per_kg' => 0.15,
-            'weight_unit' => 1000,
-        ],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
-
-    $sejourInsert = $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'sejour_rates',
         'data' => [
@@ -902,16 +875,13 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
             'daily_rate_per_kg' => 0.15,
             'weight_unit' => 1000,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    $sejourId = $sejourInsert->json('affected_ids.0');
-
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'update',
-        'table' => 'sejour_rates',
-        'where' => ['id' => $sejourId],
-        'set' => ['warehouse_id' => $this->spareWh->id],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
+    $this->assertDatabaseCount('sejour_rates', 0);
 
     foreach ($detailCases as $tbl => $cfg) {
         $this->postJson('/api/ai/actions/execute', [
@@ -920,11 +890,13 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
             'data' => [
                 $cfg['fk'] => $cfg['parent_id'],
                 $cfg['cat_fk'] => $cfg['cat_id'],
-                $cfg['col'] => $this->spareWh->id,
+                $cfg['col'] => $this->companyWh->id,
             ],
-        ])->assertStatus(403)
+        ])->assertStatus(410)
             ->assertJsonPath('ok', false)
-            ->assertJsonPath('domain_service_required', true);
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
     }
 
     $this->postJson('/api/ai/actions/execute', [
@@ -936,26 +908,17 @@ test('AiCrudExecutorService enforces warehouse scopes on details and spare_parts
             'source_warehouse_id' => $this->companyWh->id,
             'destination_warehouse_id' => $this->thirdPartyWh->id,
         ],
-    ])->assertStatus(403)
+    ])->assertStatus(410)
         ->assertJsonPath('ok', false)
-        ->assertJsonPath('domain_service_required', true);
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    DetailCharge::create([
-        'charge_id' => $charge->id,
-        'detail_charge_category_id' => $this->detailChargeCat->id,
-        'warehouse_id' => $this->companyWh->id,
-        'weight' => 100,
-        'unit_price' => 10,
-        'total_price' => 1000,
-    ]);
-
-    // Converting companyWh (which now has operational details) to spare_parts via AI CRUD update is blocked with 422
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'update',
-        'table' => 'warehouses',
-        'where' => ['id' => $this->companyWh->id],
-        'set' => ['stock_type' => 'spare_parts'],
-    ])->assertStatus(422)->assertJsonPath('ok', false);
+    $this->assertDatabaseCount('detail_charges', 0);
+    $this->assertDatabaseCount('detail_productions', 0);
+    $this->assertDatabaseCount('detail_shippings', 0);
+    $this->assertDatabaseCount('detail_inventories', 0);
+    $this->assertDatabaseCount('detail_warehouse_transfers', 0);
 
     // 4. SchemaInspector & PromptBuilder accurately document all 3 stock_type values for authorized users
     $inspector = app(ErpSchemaInspector::class);

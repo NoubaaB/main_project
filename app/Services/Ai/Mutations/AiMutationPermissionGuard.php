@@ -28,9 +28,35 @@ class AiMutationPermissionGuard
         return (bool) config('ai_mutations.enabled', false);
     }
 
-    public function isExecutionAllowedInCurrentStage(): bool
+    public function isExecutionGloballyAllowed(): bool
     {
+        if (app()->environment('production')) {
+            return false;
+        }
+
         return (bool) config('ai_mutations.execution_allowed', false);
+    }
+
+    public function isExecutionAllowedInCurrentStage(?string $moduleKey = null): bool
+    {
+        if (!$this->isKillSwitchEnabled() || !$this->isExecutionGloballyAllowed()) {
+            return false;
+        }
+
+        $allowedModules = array_values(array_filter(
+            array_map('strval', (array) config('ai_mutations.allowed_modules', [])),
+            static fn (string $m): bool => trim($m) !== ''
+        ));
+
+        if (empty($allowedModules)) {
+            return false;
+        }
+
+        if ($moduleKey === null) {
+            return true;
+        }
+
+        return in_array(trim($moduleKey), $allowedModules, true);
     }
 
     /**
@@ -44,12 +70,8 @@ class AiMutationPermissionGuard
             return false;
         }
 
-        if ($user->is_active === false) {
-            return false;
-        }
-
-        $user->loadMissing('role');
-        if (!$user->role) {
+        $freshUser = $this->refreshUser($user);
+        if (!$freshUser || $freshUser->is_active === false || !$freshUser->role) {
             return false;
         }
 
@@ -57,7 +79,7 @@ class AiMutationPermissionGuard
             return false;
         }
 
-        $rolePermissions = $user->role->permissions ?? [];
+        $rolePermissions = $freshUser->role->permissions ?? [];
         if (!is_array($rolePermissions)) {
             return false;
         }
@@ -123,7 +145,8 @@ class AiMutationPermissionGuard
             ];
         }
 
-        if ($user->is_active === false) {
+        $freshUser = $this->refreshUser($user);
+        if (!$freshUser || $freshUser->is_active === false) {
             return [
                 'allowed' => false,
                 'reason' => 'User account is inactive.',
@@ -133,8 +156,7 @@ class AiMutationPermissionGuard
             ];
         }
 
-        $user->loadMissing('role');
-        if (!$user->role) {
+        if (!$freshUser->role) {
             return [
                 'allowed' => false,
                 'reason' => 'User has no assigned role.',
@@ -167,7 +189,7 @@ class AiMutationPermissionGuard
 
         $missing = [];
         foreach ($checked as $perm) {
-            if (!$this->userSatisfiesPermission($user, $perm)) {
+            if (!$this->userSatisfiesPermission($freshUser, $perm)) {
                 $missing[] = $perm;
             }
         }
@@ -225,7 +247,8 @@ class AiMutationPermissionGuard
             ];
         }
 
-        if ($user->is_active === false) {
+        $freshUser = $this->refreshUser($user);
+        if (!$freshUser || $freshUser->is_active === false) {
             return [
                 'allowed' => false,
                 'reason' => 'User account is inactive.',
@@ -235,8 +258,7 @@ class AiMutationPermissionGuard
             ];
         }
 
-        $user->loadMissing('role');
-        if (!$user->role) {
+        if (!$freshUser->role) {
             return [
                 'allowed' => false,
                 'reason' => 'User has no assigned role.',
@@ -300,7 +322,7 @@ class AiMutationPermissionGuard
 
         $missing = [];
         foreach ($checked as $perm) {
-            if (!$this->userSatisfiesPermission($user, $perm)) {
+            if (!$this->userSatisfiesPermission($freshUser, $perm)) {
                 $missing[] = $perm;
             }
         }
@@ -319,6 +341,192 @@ class AiMutationPermissionGuard
             'allowed' => true,
             'reason' => null,
             'code' => 'ok',
+            'missing_permissions' => [],
+            'checked_permissions' => $checked,
+        ];
+    }
+
+    /**
+     * Evaluate whether a user can execute an allowlisted, confirmed proposal.
+     * Always refreshes the user and role from DB so revoked permissions take effect immediately.
+     *
+     * @return array{
+     *   allowed: bool,
+     *   status: int,
+     *   code: string,
+     *   reason: ?string,
+     *   missing_permissions: array<int, string>,
+     *   checked_permissions: array<int, string>
+     * }
+     */
+    public function canExecute(User $user, AiMutationProposal $proposal): array
+    {
+        if (!$this->isKillSwitchEnabled()) {
+            return [
+                'allowed' => false,
+                'status' => 423,
+                'code' => 'kill_switch_blocked',
+                'reason' => 'AI mutations are disabled by the global kill switch.',
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        if (!$this->isExecutionGloballyAllowed()) {
+            $reason = app()->environment('production')
+                ? 'AI mutation execution is blocked in production environment (execution_allowed is disabled).'
+                : 'AI mutation execution is disabled (config ai_mutations.execution_allowed is false).';
+
+            return [
+                'allowed' => false,
+                'status' => 423,
+                'code' => 'execution_disabled',
+                'reason' => $reason,
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        $moduleKey = trim((string) $proposal->module_key);
+        $actionName = trim((string) $proposal->action_name);
+        $domainService = trim((string) $proposal->domain_service);
+        $allowedModules = array_values(array_filter(
+            array_map('strval', (array) config('ai_mutations.allowed_modules', [])),
+            static fn (string $m): bool => trim($m) !== ''
+        ));
+
+        if (
+            !$proposal->executable
+            || !in_array($moduleKey, $allowedModules, true)
+            || !SparePartsMutationCatalog::isAllowlistedProposal($moduleKey, $actionName, $domainService)
+        ) {
+            return [
+                'allowed' => false,
+                'status' => 403,
+                'code' => 'scope_violation_blocked',
+                'reason' => "Proposal '{$moduleKey}.{$actionName}' is not allowlisted for execution in the current stage.",
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        if ((int) $proposal->user_id !== (int) $user->id) {
+            return [
+                'allowed' => false,
+                'status' => 403,
+                'code' => 'ownership_mismatch',
+                'reason' => 'Proposal does not belong to the authenticated user.',
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        $freshUser = $this->refreshUser($user);
+
+        if (!$freshUser || $freshUser->is_active === false) {
+            return [
+                'allowed' => false,
+                'status' => 403,
+                'code' => 'inactive_user',
+                'reason' => 'User account is inactive.',
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        if (!$freshUser->role) {
+            return [
+                'allowed' => false,
+                'status' => 403,
+                'code' => 'missing_role',
+                'reason' => 'User has no assigned role.',
+                'missing_permissions' => ['ai.mutations.execute'],
+                'checked_permissions' => ['ai.mutations.execute'],
+            ];
+        }
+
+        if ($proposal->isExpired()) {
+            return [
+                'allowed' => false,
+                'status' => 409,
+                'code' => 'execution_expired',
+                'reason' => 'Proposal confirmation window has expired.',
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        if (!$proposal->verifyIntegrity()) {
+            return [
+                'allowed' => false,
+                'status' => 409,
+                'code' => 'hash_mismatch',
+                'reason' => 'Proposal integrity verification failed.',
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        $operationType = strtolower(trim((string) $proposal->operation_type));
+        if ($this->isProhibitedOperation($operationType)) {
+            return [
+                'allowed' => false,
+                'status' => 403,
+                'code' => 'prohibited_operation_blocked',
+                'reason' => "Operation type '{$operationType}' is strictly prohibited.",
+                'missing_permissions' => [],
+                'checked_permissions' => [],
+            ];
+        }
+
+        $targetCount = max(0, (int) $proposal->target_count);
+        $isBulk = (bool) $proposal->is_bulk || $targetCount > 1;
+        $riskLevel = strtolower(trim((string) $proposal->risk_level));
+        $threshold = (int) config('ai_mutations.high_impact_row_threshold', 10);
+        $isHighImpact = $riskLevel === AiMutationProposal::RISK_HIGH || $targetCount > $threshold;
+        $isDelete = $this->isDeleteOperation($operationType);
+
+        $checked = ['ai.mutations.execute'];
+        if ($isBulk) {
+            $checked[] = 'ai.mutations.bulk';
+        }
+        if ($isHighImpact) {
+            $checked[] = 'ai.mutations.high_impact';
+        }
+        if ($isDelete) {
+            $checked[] = 'ai.mutations.delete';
+        }
+
+        $catalogPerms = SparePartsMutationCatalog::resolveRequiredPermissions(
+            $actionName,
+            is_array($proposal->normalized_payload) ? $proposal->normalized_payload : []
+        );
+        $storedPerms = $this->normalizePermissionList((array) ($proposal->required_permissions ?? []));
+        $checked = array_values(array_unique(array_merge($checked, $catalogPerms, $storedPerms)));
+
+        $missing = [];
+        foreach ($checked as $perm) {
+            if (!$this->userSatisfiesPermission($freshUser, $perm)) {
+                $missing[] = $perm;
+            }
+        }
+
+        if (!empty($missing)) {
+            return [
+                'allowed' => false,
+                'status' => 403,
+                'code' => 'execution_denied',
+                'reason' => 'Missing required execution permission(s): ' . implode(', ', $missing) . '.',
+                'missing_permissions' => $missing,
+                'checked_permissions' => $checked,
+            ];
+        }
+
+        return [
+            'allowed' => true,
+            'status' => 200,
+            'code' => 'ok',
+            'reason' => null,
             'missing_permissions' => [],
             'checked_permissions' => $checked,
         ];
@@ -351,23 +559,61 @@ class AiMutationPermissionGuard
      */
     public function computePermissionFingerprint(User $user): string
     {
-        $user->loadMissing('role');
+        $freshUser = $this->refreshUser($user);
 
-        $rolePerms = is_array($user->role?->permissions) ? $user->role->permissions : [];
+        if (!$freshUser) {
+            $payload = [
+                'user_id' => $user->id,
+                'is_active' => false,
+                'role_id' => null,
+                'is_super_admin' => false,
+                'mutation_permissions' => [
+                    'propose' => false,
+                    'execute' => false,
+                    'bulk' => false,
+                    'high_impact' => false,
+                    'delete' => false,
+                    'view_audit' => false,
+                ],
+                'role_permissions' => [],
+            ];
+
+            $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+
+            return hash('sha256', $json);
+        }
+
+        $rolePerms = is_array($freshUser->role?->permissions) ? $freshUser->role->permissions : [];
         sort($rolePerms, SORT_STRING);
 
         $payload = [
-            'user_id' => $user->id,
-            'is_active' => $user->is_active !== false,
-            'role_id' => $user->role_id,
-            'is_super_admin' => (bool) ($user->role?->is_super_admin ?? false),
-            'mutation_permissions' => $this->getPermissionSummary($user),
+            'user_id' => $freshUser->id,
+            'is_active' => $freshUser->is_active !== false,
+            'role_id' => $freshUser->role_id,
+            'is_super_admin' => (bool) ($freshUser->role?->is_super_admin ?? false),
+            'mutation_permissions' => $this->getPermissionSummary($freshUser),
             'role_permissions' => array_values($rolePerms),
         ];
 
         $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
 
         return hash('sha256', $json);
+    }
+
+    private function refreshUser(User $user): ?User
+    {
+        if (!$user->exists) {
+            return null;
+        }
+
+        if (!User::query()->whereKey($user->getKey())->exists()) {
+            return null;
+        }
+
+        $user->refresh();
+        $user->load('role');
+
+        return $user;
     }
 
     private function userSatisfiesPermission(User $user, string $permission): bool

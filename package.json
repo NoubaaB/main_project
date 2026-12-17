@@ -1,7 +1,7 @@
 {
     "private": true,
     "type": "module",
-    "version": "1.0.259",
+    "version": "1.0.262",
     "scripts": {
         "version:bump": "node scripts/bump-version.js",
         "version:patch": "node scripts/bump-version.js --patch",

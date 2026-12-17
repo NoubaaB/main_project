@@ -347,8 +347,10 @@ test('transactional table protection blocks insert, update, delete with 403 and 
                 'allow_all' => true,
             ]);
             expect($exec['ok'])->toBeFalse()
-                ->and($exec['status'])->toBe(403)
-                ->and($exec['domain_service_required'] ?? false)->toBeTrue();
+                ->and($exec['executed'])->toBeFalse()
+                ->and($exec['status'])->toBe(410)
+                ->and($exec['code'])->toBe('legacy_crud_retired')
+                ->and($exec['legacy_retired'])->toBeTrue();
         }
     }
 });

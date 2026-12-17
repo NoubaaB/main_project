@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use LogicException;
 
 /**
- * Staged AI mutation proposal record (Stage 4A non-executable safety foundation).
+ * Staged AI mutation proposal record (Stage 4A/4B lifecycle & immutability guards).
  */
 class AiMutationProposal extends Model
 {
@@ -24,6 +24,11 @@ class AiMutationProposal extends Model
     public const STATUS_PREVIEWED = 'previewed';
     public const STATUS_AWAITING_CONFIRMATION = 'awaiting_confirmation';
     public const STATUS_CONFIRMED = 'confirmed';
+    public const STATUS_QUEUED = 'queued';
+    public const STATUS_EXECUTING = 'executing';
+    public const STATUS_EXECUTED = 'executed';
+    public const STATUS_FAILED = 'failed';
+    public const STATUS_CONFLICT = 'conflict';
     public const STATUS_EXPIRED = 'expired';
     public const STATUS_CANCELLED = 'cancelled';
 
@@ -34,11 +39,28 @@ class AiMutationProposal extends Model
     private const LOCKED_STATUSES = [
         self::STATUS_AWAITING_CONFIRMATION,
         self::STATUS_CONFIRMED,
+        self::STATUS_QUEUED,
+        self::STATUS_EXECUTING,
+        self::STATUS_EXECUTED,
+        self::STATUS_FAILED,
+        self::STATUS_CONFLICT,
+        self::STATUS_EXPIRED,
+        self::STATUS_CANCELLED,
+    ];
+
+    private const TERMINAL_STATUSES = [
+        self::STATUS_EXECUTED,
+        self::STATUS_FAILED,
+        self::STATUS_CONFLICT,
+        self::STATUS_EXPIRED,
+        self::STATUS_CANCELLED,
     ];
 
     private const IMMUTABLE_LOCKED_FIELDS = [
         'uuid',
         'user_id',
+        'agent_run_id',
+        'idempotency_key',
         'module_key',
         'action_name',
         'operation_type',
@@ -47,6 +69,7 @@ class AiMutationProposal extends Model
         'is_bulk',
         'atomicity_mode',
         'duplicate_policy',
+        'executable',
         'target_count',
         'target_identifiers',
         'target_versions',
@@ -57,6 +80,8 @@ class AiMutationProposal extends Model
         'challenge_phrase_hash',
         'expires_at',
     ];
+
+    private static bool $allowChallengeRotation = false;
 
     protected $table = 'ai_mutation_proposals';
 
@@ -137,6 +162,17 @@ class AiMutationProposal extends Model
         ];
     }
 
+    public static function allowingChallengeRotation(callable $fn): mixed
+    {
+        $prev = self::$allowChallengeRotation;
+        self::$allowChallengeRotation = true;
+        try {
+            return $fn();
+        } finally {
+            self::$allowChallengeRotation = $prev;
+        }
+    }
+
     protected static function booted(): void
     {
         static::updating(function (self $proposal): void {
@@ -146,6 +182,14 @@ class AiMutationProposal extends Model
             }
 
             foreach (self::IMMUTABLE_LOCKED_FIELDS as $field) {
+                if (
+                    $field === 'challenge_phrase_hash'
+                    && self::$allowChallengeRotation
+                    && $originalStatus === self::STATUS_AWAITING_CONFIRMATION
+                    && !$proposal->isDirty('status')
+                ) {
+                    continue;
+                }
                 if ($proposal->isDirty($field)) {
                     throw new LogicException(
                         "AiMutationProposal field '{$field}' cannot be modified once status is '{$originalStatus}'."
@@ -155,17 +199,59 @@ class AiMutationProposal extends Model
 
             if ($proposal->isDirty('status')) {
                 $newStatus = (string) $proposal->status;
-                if ($originalStatus === self::STATUS_CONFIRMED) {
+
+                if (in_array($originalStatus, self::TERMINAL_STATUSES, true)) {
                     throw new LogicException(
-                        "AiMutationProposal status cannot transition out of '{$originalStatus}'."
+                        "AiMutationProposal status cannot transition out of terminal status '{$originalStatus}'."
                     );
                 }
 
-                $allowedTransitions = [
-                    self::STATUS_CONFIRMED,
-                    self::STATUS_EXPIRED,
-                    self::STATUS_CANCELLED,
+                if ($originalStatus === self::STATUS_CONFIRMED) {
+                    if (!$proposal->getOriginal('executable')) {
+                        throw new LogicException(
+                            "AiMutationProposal status cannot transition out of non-executable '{$originalStatus}'."
+                        );
+                    }
+
+                    $allowedConfirmedTransitions = [
+                        self::STATUS_QUEUED,
+                        self::STATUS_EXECUTING,
+                        self::STATUS_EXECUTED,
+                        self::STATUS_FAILED,
+                        self::STATUS_CONFLICT,
+                        self::STATUS_EXPIRED,
+                    ];
+                    if (!in_array($newStatus, $allowedConfirmedTransitions, true)) {
+                        throw new LogicException(
+                            "AiMutationProposal status cannot transition from '{$originalStatus}' to '{$newStatus}'."
+                        );
+                    }
+
+                    return;
+                }
+
+                $allowedBySource = [
+                    self::STATUS_AWAITING_CONFIRMATION => [
+                        self::STATUS_CONFIRMED,
+                        self::STATUS_EXPIRED,
+                        self::STATUS_CANCELLED,
+                    ],
+                    self::STATUS_QUEUED => [
+                        self::STATUS_EXECUTING,
+                        self::STATUS_EXECUTED,
+                        self::STATUS_FAILED,
+                        self::STATUS_CONFLICT,
+                        self::STATUS_EXPIRED,
+                        self::STATUS_CANCELLED,
+                    ],
+                    self::STATUS_EXECUTING => [
+                        self::STATUS_EXECUTED,
+                        self::STATUS_FAILED,
+                        self::STATUS_CONFLICT,
+                    ],
                 ];
+
+                $allowedTransitions = $allowedBySource[$originalStatus] ?? [];
                 if (!in_array($newStatus, $allowedTransitions, true)) {
                     throw new LogicException(
                         "AiMutationProposal status cannot transition from '{$originalStatus}' to '{$newStatus}'."
@@ -207,19 +293,6 @@ class AiMutationProposal extends Model
      */
     public function computeCanonicalHash(): string
     {
-        $expiresAt = $this->expires_at;
-        if ($expiresAt instanceof DateTimeInterface) {
-            $expiresAtFormatted = Carbon::instance($expiresAt)
-                ->setTimezone(new DateTimeZone('UTC'))
-                ->format('Y-m-d\TH:i:s\Z');
-        } elseif ($expiresAt !== null && $expiresAt !== '') {
-            $expiresAtFormatted = Carbon::parse((string) $expiresAt)
-                ->setTimezone(new DateTimeZone('UTC'))
-                ->format('Y-m-d\TH:i:s\Z');
-        } else {
-            $expiresAtFormatted = null;
-        }
-
         $canonical = self::canonicalizeValue([
             'uuid' => (string) $this->uuid,
             'user_id' => (int) $this->user_id,
@@ -231,12 +304,41 @@ class AiMutationProposal extends Model
             'is_bulk' => (bool) $this->is_bulk,
             'atomicity_mode' => (string) ($this->atomicity_mode ?? 'all_or_nothing'),
             'duplicate_policy' => (string) ($this->duplicate_policy ?? 'reject'),
+            'executable' => (bool) $this->executable,
+            'requires_challenge' => (bool) $this->requires_challenge,
             'target_count' => (int) $this->target_count,
             'target_identifiers' => $this->target_identifiers,
             'target_versions' => $this->target_versions,
             'normalized_payload' => $this->normalized_payload ?? [],
             'required_permissions' => $this->required_permissions ?? [],
-            'expires_at' => $expiresAtFormatted,
+            'expires_at' => $this->formatExpiresAtUtcIso(),
+        ]);
+
+        return hash(
+            'sha256',
+            json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
+        );
+    }
+
+    /**
+     * Compute a SHA-256 challenge hash bound to the proposal identity, payload hash, expiry,
+     * and actor permission fingerprint.
+     */
+    public function computeBoundChallengeHash(string $challengePhrase, ?string $permissionFingerprint = null): string
+    {
+        $canonical = self::canonicalizeValue([
+            'phrase' => trim($challengePhrase),
+            'uuid' => (string) $this->uuid,
+            'proposal_hash' => (string) $this->proposal_hash,
+            'user_id' => (int) $this->user_id,
+            'module_key' => (string) $this->module_key,
+            'action_name' => (string) $this->action_name,
+            'operation_type' => (string) $this->operation_type,
+            'is_bulk' => (bool) $this->is_bulk,
+            'target_count' => (int) $this->target_count,
+            'target_identifiers' => $this->target_identifiers ?? [],
+            'expires_at' => $this->formatExpiresAtUtcIso(),
+            'permission_fingerprint' => $permissionFingerprint !== null ? trim($permissionFingerprint) : null,
         ]);
 
         return hash(
@@ -264,7 +366,7 @@ class AiMutationProposal extends Model
 
     /**
      * Build a client-safe representation of the proposal.
-     * Never exposes challenge_phrase_hash; always forces executable=false in Stage 4A.
+     * Never exposes challenge_phrase_hash.
      *
      * @return array<string, mixed>
      */
@@ -287,7 +389,7 @@ class AiMutationProposal extends Model
             'atomicity_mode' => $this->atomicity_mode,
             'duplicate_policy' => $this->duplicate_policy,
             'status' => $this->status,
-            'executable' => false,
+            'executable' => (bool) $this->executable,
             'target_count' => (int) $this->target_count,
             'target_identifiers' => $this->target_identifiers,
             'target_versions' => $this->target_versions,
@@ -315,6 +417,24 @@ class AiMutationProposal extends Model
         }
 
         return $payload;
+    }
+
+    private function formatExpiresAtUtcIso(): ?string
+    {
+        $expiresAt = $this->expires_at;
+        if ($expiresAt instanceof DateTimeInterface) {
+            return Carbon::instance($expiresAt)
+                ->setTimezone(new DateTimeZone('UTC'))
+                ->format('Y-m-d\TH:i:s\Z');
+        }
+
+        if ($expiresAt !== null && $expiresAt !== '') {
+            return Carbon::parse((string) $expiresAt)
+                ->setTimezone(new DateTimeZone('UTC'))
+                ->format('Y-m-d\TH:i:s\Z');
+        }
+
+        return null;
     }
 
     /**

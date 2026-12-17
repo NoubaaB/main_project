@@ -676,23 +676,152 @@
                   />
                 </div>
 
-                <!-- 4) CRUD Action Review / Execution Card -->
+                <!-- 4) Stage 4B Mutation Proposal Card OR Retired Legacy CRUD Card -->
                 <v-card
-                  v-if="message.action_payload"
+                  v-if="isMutationProposal"
+                  class="rounded-xl border pa-4 mt-4 ai-action-card ai-mutation-proposal-card"
+                  :class="{ 'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) }"
+                  elevation="0"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                    <div class="d-flex align-center ga-3 min-w-0">
+                      <v-avatar
+                        size="32"
+                        rounded="lg"
+                        :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                        variant="tonal"
+                      >
+                        <v-icon size="18" :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'">
+                          {{ mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline' }}
+                        </v-icon>
+                      </v-avatar>
+                      <div class="min-w-0">
+                        <div class="d-flex align-center flex-wrap ga-2">
+                          <span class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
+                            {{ $t('ai_mutation_card_title') }}
+                          </span>
+                          <v-chip
+                            v-if="mutationProposal.module_key"
+                            size="x-small"
+                            :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                            variant="tonal"
+                            class="font-weight-bold"
+                          >
+                            {{ mutationProposal.module_key }}
+                          </v-chip>
+                          <v-chip
+                            v-if="mutationProposal.action_name || mutationProposal.operation_type"
+                            size="x-small"
+                            :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                            variant="outlined"
+                            class="font-weight-bold"
+                          >
+                            {{ mutationProposal.action_name || mutationProposal.operation_type }}
+                          </v-chip>
+                        </div>
+                        <div class="text-caption text-medium-emphasis mt-1">
+                          {{ mutationProposal.domain_service || '—' }}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="d-flex align-center flex-wrap ga-2">
+                      <v-chip
+                        v-if="mutationProposal.risk_level"
+                        size="x-small"
+                        :color="mutationRiskColor"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ mutationRiskLabel }}
+                      </v-chip>
+                      <v-chip
+                        size="x-small"
+                        :color="mutationStatusColor"
+                        variant="flat"
+                        class="font-weight-bold text-white"
+                      >
+                        {{ mutationStatusLabel }}
+                      </v-chip>
+                    </div>
+                  </div>
+
+                  <div class="d-flex align-center flex-wrap ga-2 mb-3">
+                    <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                      <v-icon start size="12">mdi-bullseye-arrow</v-icon>
+                      {{ $t('ai_mutation_target_count') }}: {{ mutationProposal.target_count ?? 0 }}
+                    </v-chip>
+
+                    <v-chip
+                      v-if="mutationProposal.expires_at"
+                      size="x-small"
+                      :color="mutationProposalExpired ? 'error' : '#42A5F5'"
+                      variant="outlined"
+                      class="font-weight-medium"
+                    >
+                      <v-icon start size="12">mdi-timer-sand</v-icon>
+                      {{ $t('ai_mutation_expires_at_label') }}: {{ formatProposalExpiry(mutationProposal.expires_at) }}
+                    </v-chip>
+
+                    <v-chip
+                      v-if="mutationAuditRef"
+                      size="x-small"
+                      color="success"
+                      variant="tonal"
+                      class="font-weight-bold ai-mut-card-mono"
+                    >
+                      <v-icon start size="12">mdi-file-document-check-outline</v-icon>
+                      {{ $t('ai_mutation_audit_ref') }}: {{ mutationAuditRef }}
+                    </v-chip>
+                  </div>
+
+                  <div class="d-flex align-center justify-end flex-wrap ga-2">
+                    <v-btn
+                      v-if="mutationProposalStatus === 'awaiting_confirmation'"
+                      type="button"
+                      size="small"
+                      variant="flat"
+                      color="#42A5F5"
+                      rounded="pill"
+                      class="ai-pressable text-white font-weight-bold px-4"
+                      prepend-icon="mdi-shield-check-outline"
+                      @click.stop="$emit('review-mutation-proposal', mutationProposal)"
+                    >
+                      {{ $t('ai_mutation_review_confirm_btn') }}
+                    </v-btn>
+                    <v-btn
+                      v-else
+                      type="button"
+                      size="small"
+                      variant="flat"
+                      :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                      rounded="pill"
+                      class="ai-pressable text-white font-weight-bold px-4"
+                      prepend-icon="mdi-eye-outline"
+                      @click.stop="$emit('review-mutation-proposal', mutationProposal)"
+                    >
+                      {{ $t('ai_mutation_view_details_btn') }}
+                    </v-btn>
+                  </div>
+                </v-card>
+
+                <!-- Legacy Direct CRUD Card (Permanently Retired - Read-Only Warning, NO Execute Button) -->
+                <v-card
+                  v-else-if="message.action_payload"
                   class="rounded-xl border pa-4 mt-4 ai-action-card"
                   elevation="0"
                 >
                   <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
                     <div class="d-flex align-center ga-3">
-                      <v-avatar size="30" rounded="lg" :color="actionColor" variant="tonal">
-                        <v-icon size="17" :color="actionColor">{{ actionIcon }}</v-icon>
+                      <v-avatar size="30" rounded="lg" color="warning" variant="tonal">
+                        <v-icon size="17" color="warning">mdi-shield-lock-outline</v-icon>
                       </v-avatar>
                       <div>
                         <div class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
                           {{ message.action_payload.title || $t('ai_crud_review_title') }}
                         </div>
                         <div class="text-caption text-medium-emphasis">
-                          {{ $t('ai_crud_target_table') }}: <strong>{{ message.action_payload.table }}</strong>
+                          {{ $t('ai_crud_target_table') }}: <strong>{{ message.action_payload.table || '—' }}</strong>
                           <span v-if="actionRowCount !== null"> · {{ $t('rows_found', { count: actionRowCount }) }}</span>
                         </div>
                       </div>
@@ -700,11 +829,12 @@
 
                     <v-chip
                       size="x-small"
-                      :color="actionStatusColor"
+                      color="warning"
                       variant="flat"
                       class="font-weight-bold text-white"
+                      prepend-icon="mdi-lock-outline"
                     >
-                      {{ actionStatusLabel }}
+                      {{ $t('ai_legacy_crud_retired_badge') }}
                     </v-chip>
                   </div>
 
@@ -712,7 +842,7 @@
                     {{ message.action_payload.summary }}
                   </div>
 
-                  <!-- Action Preview Fields/Filter -->
+                  <!-- Action Preview Fields/Filter (Read-Only) -->
                   <div
                     v-if="actionPreviewEntries.length > 0"
                     class="d-flex flex-wrap ga-2 mb-3"
@@ -729,62 +859,17 @@
                     </v-chip>
                   </div>
 
-                  <!-- Unauthorized Warning -->
                   <v-alert
-                    v-if="actionStatus === 'unauthorized'"
-                    type="error"
+                    type="warning"
                     variant="tonal"
                     density="compact"
                     rounded="lg"
-                    class="mb-3 text-caption ai-msg-alert"
+                    icon="mdi-shield-lock-outline"
+                    class="text-caption ai-msg-alert"
                   >
-                    <strong>{{ $t('ai_crud_unauthorized_title') }}:</strong>
-                    {{ message.action_payload.error_message || $t('ai_crud_unauthorized_desc') }}
-                    <span v-if="message.action_payload.required_permission" class="ml-1 font-weight-bold">
-                      ({{ message.action_payload.required_permission }})
-                    </span>
+                    <div class="font-weight-bold">{{ $t('ai_legacy_crud_retired_title') }}</div>
+                    <div>{{ message.action_payload.error_message || $t('ai_legacy_crud_retired_desc') }}</div>
                   </v-alert>
-
-                  <!-- Failed Warning -->
-                  <v-alert
-                    v-else-if="actionStatus === 'failed'"
-                    type="error"
-                    variant="tonal"
-                    density="compact"
-                    rounded="lg"
-                    class="mb-3 text-caption ai-msg-alert"
-                  >
-                    {{ message.action_payload.error_message || $t('ai_crud_failed_title') }}
-                  </v-alert>
-
-                  <!-- Action Execute / Cancel Buttons -->
-                  <div v-if="actionStatus === 'pending'" class="d-flex align-center flex-wrap ga-3 mt-3">
-                    <v-btn
-                      type="button"
-                      size="small"
-                      variant="flat"
-                      color="#42A5F5"
-                      rounded="pill"
-                      class="ai-pressable text-white font-weight-bold px-3"
-                      :loading="Boolean(message.action_payload.executing)"
-                      prepend-icon="mdi-check"
-                      @click.stop="$emit('execute-action', message)"
-                    >
-                      {{ $t('ai_confirm_and_execute') }}
-                    </v-btn>
-                    <v-btn
-                      type="button"
-                      size="small"
-                      variant="tonal"
-                      color="red-lighten-1"
-                      rounded="pill"
-                      class="ai-pressable px-3"
-                      :disabled="Boolean(message.action_payload.executing)"
-                      @click.stop="$emit('cancel-action', message)"
-                    >
-                      {{ $t('cancel') }}
-                    </v-btn>
-                  </div>
                 </v-card>
 
                 <!-- 5) Trigger Created Card -->
@@ -1027,8 +1112,8 @@ const emit = defineEmits([
   'reply',
   'delete',
   'toggle-select',
-  'execute-action',
   'cancel-action',
+  'review-mutation-proposal',
   'open-triggers',
   'navigate',
   'prompt',
@@ -1590,44 +1675,95 @@ const foldedPreviewText = computed(() => {
     .trim();
 });
 
-/* ── Action Card Helpers ─────────────────────────── */
-const actionStatus = computed(() => {
+/* ── Stage 4B Mutation Proposal & Legacy Card Helpers ─ */
+const mutationProposal = computed(() => {
   const act = props.message.action_payload;
-  if (!act) return 'pending';
-  if (act.permission_denied) return 'unauthorized';
-  if (act.executed) return 'executed';
-  return act.status || 'pending';
+  if (act && typeof act === 'object' && act.kind === 'mutation_proposal') {
+    return act;
+  }
+  const direct = props.message.mutation_proposal;
+  if (direct && typeof direct === 'object') {
+    return { ...direct, kind: 'mutation_proposal' };
+  }
+  return null;
 });
-const actionColor = computed(() => {
-  const op = String(props.message.action_payload?.operation || '').toLowerCase();
-  if (op === 'delete') return 'red-lighten-1';
-  if (op === 'insert') return 'success';
-  return '#42A5F5';
+
+const isMutationProposal = computed(() => Boolean(mutationProposal.value));
+
+const mutationProposalStatus = computed(() =>
+  String(mutationProposal.value?.status || 'draft').toLowerCase()
+);
+
+const mutationProposalExpired = computed(() => {
+  if (mutationProposalStatus.value === 'expired') return true;
+  if (mutationProposal.value?.is_expired) return true;
+  const raw = mutationProposal.value?.expires_at;
+  if (!raw) return false;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) && parsed <= Date.now();
 });
-const actionIcon = computed(() => {
-  const op = String(props.message.action_payload?.operation || '').toLowerCase();
-  if (op === 'delete') return 'mdi-delete-sweep-outline';
-  if (op === 'insert') return 'mdi-database-plus-outline';
-  return 'mdi-database-edit-outline';
+
+const mutationRiskColor = computed(() => {
+  const r = String(mutationProposal.value?.risk_level || 'medium').toLowerCase();
+  if (r === 'high') return 'error';
+  if (r === 'low') return 'success';
+  return 'warning';
 });
-const actionStatusColor = computed(() => {
-  switch (actionStatus.value) {
-    case 'executed': return 'success';
-    case 'cancelled': return 'grey';
-    case 'unauthorized':
-    case 'failed': return 'error';
-    default: return '#42A5F5';
+
+const mutationRiskLabel = computed(() => {
+  const r = String(mutationProposal.value?.risk_level || 'medium').toLowerCase();
+  if (r === 'high') return t('ai_mutation_risk_high');
+  if (r === 'low') return t('ai_mutation_risk_low');
+  return t('ai_mutation_risk_medium');
+});
+
+const mutationStatusColor = computed(() => {
+  switch (mutationProposalStatus.value) {
+    case 'executed':
+    case 'confirmed':
+      return 'success';
+    case 'queued':
+      return '#2563EB';
+    case 'conflict':
+      return 'warning';
+    case 'cancelled':
+      return 'grey-darken-1';
+    case 'expired':
+    case 'failed':
+      return 'error';
+    case 'awaiting_confirmation':
+      return 'amber-darken-2';
+    default:
+      return '#42A5F5';
   }
 });
-const actionStatusLabel = computed(() => {
-  switch (actionStatus.value) {
-    case 'executed': return t('executed');
-    case 'cancelled': return t('cancelled');
-    case 'unauthorized': return t('unauthorized');
-    case 'failed': return t('failed');
-    default: return t('pending');
-  }
+
+const mutationStatusLabel = computed(() => {
+  const key = `ai_mutation_status_${mutationProposalStatus.value}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : mutationProposalStatus.value;
 });
+
+const mutationAuditRef = computed(() =>
+  mutationProposal.value?.audit_ref
+  || mutationProposal.value?.execution_result?.audit_ref
+  || mutationProposal.value?.preview_summary?.execution_result?.audit_ref
+  || mutationProposal.value?.preview_summary?.audit_ref
+  || ''
+);
+
+function formatProposalExpiry(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return new Intl.DateTimeFormat(resolvedIntlLocale.value, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
 const actionRowCount = computed(() => {
   const act = props.message.action_payload;
   if (!act) return null;
@@ -1850,6 +1986,20 @@ function handleRowClick() {
 .ai-msg-row--dark .ai-action-card {
   background: rgba(66, 165, 245, 0.08);
   border-color: rgba(66, 165, 245, 0.32) !important;
+}
+
+.ai-mutation-proposal-card--4b {
+  border-color: rgba(37, 99, 235, 0.35) !important;
+  background: rgba(37, 99, 235, 0.05);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--4b {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(96, 165, 250, 0.38) !important;
+}
+
+.ai-mut-card-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .ai-msg-alert {

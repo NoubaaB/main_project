@@ -606,13 +606,15 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get("home/overview", [App\Http\Controllers\HomeController::class, "overview"]);
 
         // ═══════════════════════════════════════════
-        //  AI MUTATION SAFETY FOUNDATION ROUTES (Stage 4A — Non-Executable)
+        //  AI MUTATION SAFETY FOUNDATION & STAGE 4B SPARE PARTS PILOT ROUTES
         // ═══════════════════════════════════════════
         Route::prefix('ai/mutations')->group(function () {
             Route::get('status', [AiMutationFoundationController::class, 'status'])
                 ->middleware('throttle:ai-attachment-read');
             Route::get('proposals', [AiMutationFoundationController::class, 'index'])
                 ->middleware('throttle:ai-attachment-read');
+            Route::post('spare-parts/proposals', [AiMutationFoundationController::class, 'proposeSpareParts'])
+                ->middleware('throttle:ai-attachment-upload');
             Route::get('proposals/{uuid}', [AiMutationFoundationController::class, 'show'])
                 ->middleware('throttle:ai-attachment-read');
             Route::post('proposals/{uuid}/confirm', [AiMutationFoundationController::class, 'confirm'])

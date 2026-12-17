@@ -6,6 +6,7 @@ use App\Models\AiToolCall;
 use App\Models\User;
 use App\Services\Ai\AiUiBlueprintService;
 use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\Mutations\AiProposalToolRegistry;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -24,7 +25,8 @@ class AiAgentOrchestrator
         private AiToolRegistry $registry,
         private AiPermissionGuard $guard,
         private AiToolExecutionLogger $logger,
-        private AiUiBlueprintService $uiBlueprintService
+        private AiUiBlueprintService $uiBlueprintService,
+        private ?AiProposalToolRegistry $proposalRegistry = null
     ) {}
 
     /**
@@ -45,6 +47,7 @@ class AiAgentOrchestrator
      *   tool_calls: array<int, array<string, mixed>>,
      *   sql_queries: array<int, array<string, mixed>>,
      *   ui_components: array<int, array<string, mixed>>,
+     *   mutation_proposals: array<int, array<string, mixed>>,
      *   aborted: bool,
      *   finish_reason: ?string
      * }
@@ -72,6 +75,7 @@ class AiAgentOrchestrator
                 'tool_calls' => [],
                 'sql_queries' => [],
                 'ui_components' => [],
+                'mutation_proposals' => [],
                 'aborted' => false,
                 'finish_reason' => 'denied',
             ];
@@ -102,12 +106,16 @@ class AiAgentOrchestrator
         };
 
         $workingMessages = $this->guard->sanitizeConversationHistory($user, $messages);
-        $openAiTools = $this->registry->getOpenAiToolDefinitions($user);
+        $openAiTools = array_merge(
+            $this->registry->getOpenAiToolDefinitions($user),
+            $this->proposalRegistry ? $this->proposalRegistry->getOpenAiToolDefinitions($user) : []
+        );
 
         $roundsExecuted = 0;
         $toolCallRecords = [];
         $sqlQueries = [];
         $uiComponents = [];
+        $mutationProposals = [];
         $inMemorySignatures = [];
         $lastContent = '';
         $reasoningParts = [];
@@ -242,6 +250,11 @@ class AiAgentOrchestrator
                 $rawSignature = $this->logger->computeCallSignature($toolName, $rawArgsForLog);
 
                 $tool = $this->registry->get($toolName);
+                $isProposalTool = false;
+                if ($tool === null && $this->proposalRegistry !== null) {
+                    $tool = $this->proposalRegistry->get($toolName);
+                    $isProposalTool = $tool !== null;
+                }
                 $requiredPerms = $tool ? $tool->requiredPermissions() : [];
 
                 $record = $this->logger->recordPending(
@@ -289,8 +302,10 @@ class AiAgentOrchestrator
                     startedAt: $startedAt,
                     sqlQueries: $sqlQueries,
                     uiComponents: $uiComponents,
+                    mutationProposals: $mutationProposals,
                     callbacks: $callbacks,
-                    attachmentUuids: $attachmentUuids
+                    attachmentUuids: $attachmentUuids,
+                    isProposalTool: $isProposalTool
                 );
 
                 $record->refresh();
@@ -372,6 +387,7 @@ class AiAgentOrchestrator
             'tool_calls' => $toolCallRecords,
             'sql_queries' => $canViewSql ? $sqlQueries : [],
             'ui_components' => $uiComponents,
+            'mutation_proposals' => $mutationProposals,
             'aborted' => $aborted,
             'finish_reason' => $finishReason,
         ];
@@ -384,6 +400,7 @@ class AiAgentOrchestrator
      * @param array<string, bool> $inMemorySignatures
      * @param array<int, array<string, mixed>> $sqlQueries
      * @param array<int, array<string, mixed>> $uiComponents
+     * @param array<int, array<string, mixed>> $mutationProposals
      * @param array<string, callable> $callbacks
      * @return array<string, mixed>
      */
@@ -406,8 +423,10 @@ class AiAgentOrchestrator
         float $startedAt,
         array &$sqlQueries,
         array &$uiComponents,
+        array &$mutationProposals,
         array $callbacks,
-        array $attachmentUuids = []
+        array $attachmentUuids = [],
+        bool $isProposalTool = false
     ): array {
         if ($tool === null) {
             $err = "Unknown or unregistered tool '{$toolName}'.";
@@ -416,7 +435,9 @@ class AiAgentOrchestrator
             return ['ok' => false, 'error' => $err];
         }
 
-        $permCheck = $this->guard->canExecuteTool($user, $tool);
+        $permCheck = $isProposalTool && $this->proposalRegistry !== null
+            ? $this->proposalRegistry->canExecuteProposalTool($user, $tool)
+            : $this->guard->canExecuteTool($user, $tool);
         if (empty($permCheck['allowed'])) {
             $reason = (string) ($permCheck['reason'] ?? 'Permission denied.');
             $this->logger->markDenied(
@@ -514,6 +535,10 @@ class AiAgentOrchestrator
             $this->collectSqlMetadata($rawResult, $toolName, $durationMs, $sqlQueries, $canViewSql, $callbacks);
             if (!empty($rawResult['ui_components']) && is_array($rawResult['ui_components'])) {
                 $this->appendValidatedUiComponents($rawResult['ui_components'], $user, $uiComponents, $callbacks);
+            }
+            if ($isProposalTool && !empty($rawResult['proposal']) && is_array($rawResult['proposal'])) {
+                $mutationProposals[] = $rawResult['proposal'];
+                $this->emitCallback($callbacks, 'onMutationProposal', [$rawResult['proposal']]);
             }
 
             return $rawResult;

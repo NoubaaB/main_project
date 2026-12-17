@@ -82,7 +82,7 @@ function seedChargeDependencies(): array
 // 1. UNLIMITED ROLE-GATED CRUD (>100 ROWS WITHOUT CAP, RBAC 403, NOTIFICATIONS)
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional/unmapped tables, and protects forbidden system tables', function () {
+test('legacy /api/ai/actions/execute and action-json auto_execute are retired (410) across roles and tables with zero DB mutations', function () {
     $staticCharge = StaticCharge::create([
         'name_en' => 'Electricity Fixed Fee',
         'name_fr' => 'Frais Électricité',
@@ -92,7 +92,7 @@ test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional
         'is_active' => true,
     ]);
 
-    // User has ai_prompt.view & charges.view — but NO settings.static_charges
+    // User without settings.static_charges gets 410 legacy_crud_retired from /api/ai/actions/execute
     $unauthorizedUser = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
     Sanctum::actingAs($unauthorizedUser);
 
@@ -102,14 +102,15 @@ test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional
         'where' => ['id' => $staticCharge->id],
     ]);
 
-    $blockRes->assertStatus(403)
+    $blockRes->assertStatus(410)
         ->assertJsonPath('ok', false)
-        ->assertJsonPath('permission_denied', true)
-        ->assertJsonPath('required_permission', 'settings.static_charges');
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
     expect(StaticCharge::where('id', $staticCharge->id)->exists())->toBeTrue();
 
-    // Chat proposing ```action-json delete on static_charges marks action_payload unauthorized (403)
+    // Chat proposing ```action-json delete on static_charges with auto_execute=true never executes
     $lm = aiTrigMockLm([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
             'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
@@ -130,12 +131,12 @@ test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional
         'auto_execute' => true,
     ])->assertOk();
 
-    expect($chatRes->json('action_payload.status'))->toBe('unauthorized')
-        ->and($chatRes->json('action_payload.permission_denied'))->toBeTrue()
-        ->and($chatRes->json('action_payload.executed'))->toBeFalse()
+    expect($chatRes->json('action_payload.executed'))->toBeFalse()
+        ->and($chatRes->json('action_payload.code'))->toBe('legacy_crud_retired')
+        ->and($chatRes->json('action_payload.legacy_retired'))->toBeTrue()
         ->and(StaticCharge::where('id', $staticCharge->id)->exists())->toBeTrue();
 
-    // Even Super Admin cannot mutate forbidden system tables, transactional ERP tables, or unmapped tables via AI CRUD
+    // Super Admin also receives 410 legacy_crud_retired across forbidden, transactional, and unmapped tables
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
 
@@ -144,9 +145,11 @@ test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional
             'operation' => 'delete',
             'table' => $forbiddenTable,
             'allow_all' => true,
-        ])->assertStatus(403)
-            ->assertJsonPath('permission_denied', true)
-            ->assertJsonPath('required_permission', 'system.protected');
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
     }
 
     foreach (['charges', 'detail_charges', 'productions', 'shippings', 'supplier_invoices', 'client_invoices', 'warehouse_balances', 'fortnight_activities'] as $txTable) {
@@ -154,10 +157,11 @@ test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional
             'operation' => 'insert',
             'table' => $txTable,
             'data' => ['description' => 'Should be blocked'],
-        ])->assertStatus(403)
-            ->assertJsonPath('permission_denied', true)
-            ->assertJsonPath('domain_service_required', true)
-            ->assertJsonPath('required_permission', 'domain.service_required');
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
     }
 
     foreach (['company_settings', 'record_issues'] as $unmappedTable) {
@@ -166,14 +170,16 @@ test('unlimited AI CRUD blocks unauthorized roles with 403, blocks transactional
             'table' => $unmappedTable,
             'allow_all' => true,
             'set' => ['id' => 1],
-        ])->assertStatus(403)
-            ->assertJsonPath('permission_denied', true)
-            ->assertJsonPath('required_permission', 'table.unmapped');
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
     }
 });
 
-test('unlimited AI CRUD blocks transactional charges with 403 domain_service_required and executes >100 bulk inserts, updates, Excel imports, and deletes on static_charges', function () {
-    // (a) Transactional tables (charges, etc.) return 403 domain_service_required even for users with charges.* or Super Admin
+test('legacy /api/ai/actions/execute returns 410 legacy_crud_retired on charges and static_charges bulk or Excel payloads with zero DB mutations', function () {
+    // (a) Transactional tables (charges) return 410 legacy_crud_retired with zero DB mutations
     $chargesActor = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit', 'charges.delete']);
     Sanctum::actingAs($chargesActor);
 
@@ -184,19 +190,18 @@ test('unlimited AI CRUD blocks transactional charges with 403 domain_service_req
             'data' => ['total_weight' => 100, 'total_price' => 1000],
             'set' => ['description' => 'Blocked'],
             'allow_all' => true,
-        ])->assertStatus(403)
+        ])->assertStatus(410)
             ->assertJsonPath('ok', false)
-            ->assertJsonPath('permission_denied', true)
-            ->assertJsonPath('domain_service_required', true)
-            ->assertJsonPath('required_permission', 'domain.service_required');
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
     }
 
-    // (b) Non-transactional master table: static_charges with settings.static_charges (>100 rows without cap)
-    $actor = aiTrigRoleUser(['ai_prompt.view', 'settings.static_charges']);
-    $peerViewer = aiTrigRoleUser(['settings.static_charges']);
-    $nonViewer = aiTrigRoleUser(['shippings.view']);
+    $this->assertDatabaseCount('charges', 0);
 
-    // Inactive baseline record that must NOT be deleted when deleting active rows
+    // (b) Non-transactional table static_charges also returns 410 legacy_crud_retired for insert, update, delete, and Excel payloads
+    $actor = aiTrigRoleUser(['ai_prompt.view', 'settings.static_charges']);
+
     $keepCharge = StaticCharge::create([
         'name_en' => 'Preserved Inactive Fee',
         'name_fr' => 'Frais Inactif Conservé',
@@ -209,8 +214,7 @@ test('unlimited AI CRUD blocks transactional charges with 403 domain_service_req
     Sanctum::actingAs($actor);
     Event::fake([ModelChanged::class]);
 
-    // 1. Bulk insert 135 static_charges in one AI action (>100 without any row cap)
-    $insertRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'static_charges',
         'repeat_count' => 135,
@@ -223,63 +227,35 @@ test('unlimited AI CRUD blocks transactional charges with 403 domain_service_req
             'description' => 'Bulk AI static fee',
             'is_active' => true,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($insertRes->json('ok'))->toBeTrue()
-        ->and($insertRes->json('executed'))->toBeTrue()
-        ->and($insertRes->json('affected_count'))->toBe(135)
-        ->and($insertRes->json('affected_ids'))->toHaveCount(135)
-        ->and((float) $insertRes->json('total_price'))->toBe(135000.0)
-        ->and($insertRes->json('snackbar.show'))->toBeTrue()
-        ->and($insertRes->json('snackbar.color'))->toBe('#42A5F5')
-        ->and($insertRes->json('snackbar.route_path'))->toBe('/parameters/static-charge-management');
-
-    expect(StaticCharge::count())->toBe(136);
-
-    // Peer with settings.static_charges receives Notification; actor & nonViewer do NOT
-    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'StaticCharge')->where('action', 'created')->count())->toBe(1);
-    expect(Notification::where('user_id', $actor->id)->where('type', 'StaticCharge')->count())->toBe(0);
-    expect(Notification::where('user_id', $nonViewer->id)->where('type', 'StaticCharge')->count())->toBe(0);
-
-    // ModelChanged bulk summary broadcast was dispatched
-    $dispatched = Event::dispatched(ModelChanged::class)->map(fn ($args) => $args[0]);
-    $createdEvent = $dispatched->first(fn (ModelChanged $e) => $e->model === 'StaticCharge' && $e->action === 'created');
-    expect($createdEvent)->not->toBeNull()
-        ->and($createdEvent->recordData['affected_count'])->toBe(135)
-        ->and($createdEvent->recordData['is_bulk_summary'])->toBeTrue();
-
-    // 2. Bulk update all 135 active static_charges
-    $updateRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'update',
         'table' => 'static_charges',
-        'where' => ['is_active' => true],
-        'set' => ['description' => 'Updated static batch'],
-    ])->assertOk();
+        'where' => ['id' => $keepCharge->id],
+        'set' => ['description' => 'Should not update'],
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($updateRes->json('affected_count'))->toBe(135);
-    expect(StaticCharge::where('description', 'Updated static batch')->count())->toBe(135);
-    expect($keepCharge->fresh()->description)->toBeNull();
-
-    // 3. Bulk delete all 135 active static_charges (preserving inactive baseline)
-    $deleteRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'delete',
         'table' => 'static_charges',
-        'where' => ['is_active' => true],
-    ])->assertOk();
+        'where' => ['id' => $keepCharge->id],
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($deleteRes->json('affected_count'))->toBe(135)
-        ->and($deleteRes->json('snackbar.show'))->toBeTrue()
-        ->and($deleteRes->json('snackbar.affected_count'))->toBe(135);
-
-    expect(StaticCharge::count())->toBe(1);
-    expect(StaticCharge::where('id', $keepCharge->id)->exists())->toBeTrue();
-
-    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'StaticCharge')->where('action', 'deleted')->count())->toBe(1);
-    expect(AuditLog::where('auditable_type', 'StaticCharge')->where('action', 'deleted')->count())->toBeGreaterThanOrEqual(1);
-
-    // 4. Bulk import 115 rows directly from Excel payload (`from_excel: true`)
     $excelRows = [];
-    for ($i = 1; $i <= 115; $i++) {
+    for ($i = 1; $i <= 10; $i++) {
         $excelRows[] = [
             'name_en' => "Excel Static {$i}",
             'amount' => 400,
@@ -287,7 +263,7 @@ test('unlimited AI CRUD blocks transactional charges with 403 domain_service_req
         ];
     }
 
-    $excelImportRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'static_charges',
         'from_excel' => true,
@@ -299,13 +275,21 @@ test('unlimited AI CRUD blocks transactional charges with 403 domain_service_req
             'file_name' => 'bulk_static_charges.xlsx',
             'rows' => $excelRows,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($excelImportRes->json('affected_count'))->toBe(115);
-    expect(StaticCharge::where('description', 'like', 'Excel Static Row %')->count())->toBe(115);
+    expect(StaticCharge::count())->toBe(1)
+        ->and($keepCharge->fresh()->description)->toBeNull()
+        ->and(Notification::where('type', 'StaticCharge')->count())->toBe(0)
+        ->and(AuditLog::where('auditable_type', 'StaticCharge')->where('action', '!=', 'created')->count())->toBe(0);
+
+    Event::assertNotDispatched(ModelChanged::class);
 });
 
-test('POST /api/ai/chat with auto_execute=true executes authorized static_charges CRUD and denies transactional charges', function () {
+test('POST /api/ai/chat with auto_execute=true retires legacy action-json for static_charges and charges with zero DB mutations', function () {
     $actor = aiTrigRoleUser(['ai_prompt.view', 'charges.create', 'settings.static_charges']);
     Sanctum::actingAs($actor);
 
@@ -339,12 +323,9 @@ test('POST /api/ai/chat with auto_execute=true executes authorized static_charge
             'model' => 'qwen/qwen4-35b-a3b',
             'choices' => [[
                 'message' => [
-                    'content' => "Inserted your static charge.\n```action-json\n{$actionJson}\n```",
+                    'content' => "Prepared static charge.\n```action-json\n{$actionJson}\n```",
                 ],
             ]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
         ])),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
             'model' => 'qwen/qwen4-35b-a3b',
@@ -362,23 +343,22 @@ test('POST /api/ai/chat with auto_execute=true executes authorized static_charge
         'auto_execute' => true,
     ])->assertOk();
 
-    expect($res->json('action_payload.status'))->toBe('executed')
-        ->and($res->json('action_payload.executed'))->toBeTrue()
-        ->and($res->json('action_payload.affected_count'))->toBe(1);
+    expect($res->json('action_payload.executed'))->toBeFalse()
+        ->and($res->json('action_payload.legacy_retired'))->toBeTrue()
+        ->and($res->json('action_payload.code'))->toBe('legacy_crud_retired');
 
-    $this->assertDatabaseHas('static_charges', [
-        'description' => 'Auto-executed AI static charge',
-        'amount' => 2500,
-    ]);
+    $this->assertDatabaseCount('static_charges', 0);
 
     $blockedRes = $this->postJson('/api/ai/chat', [
         'message' => 'Create a new charge of 2500 kg',
         'auto_execute' => true,
     ])->assertOk();
 
-    expect($blockedRes->json('action_payload.status'))->toBe('unauthorized')
-        ->and($blockedRes->json('action_payload.domain_service_required'))->toBeTrue()
-        ->and($blockedRes->json('action_payload.executed'))->toBeFalse();
+    expect($blockedRes->json('action_payload.executed'))->toBeFalse()
+        ->and($blockedRes->json('action_payload.legacy_retired'))->toBeTrue()
+        ->and($blockedRes->json('action_payload.code'))->toBe('legacy_crud_retired');
+
+    $this->assertDatabaseCount('charges', 0);
 });
 
 test('Phase 1 security upgrades enforce strict default-deny in ErpSchemaInspector, route catalog permissions, and routes/api.php RBAC', function () {

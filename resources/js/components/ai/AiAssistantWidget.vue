@@ -783,8 +783,8 @@
                   @delete="store.deleteMessage($event)"
                   @toggle-select="store.toggleMessageSelection($event)"
                   @toggle-box-expand="toggleMessageBoxExpand(msg)"
-                  @execute-action="store.executeAction($event)"
                   @cancel-action="store.cancelAction($event)"
+                  @review-mutation-proposal="handleReviewMutationProposal"
                   @open-triggers="switchTab('triggers')"
                   @navigate="handleDynamicNavigate"
                   @prompt="sendQuickPrompt"
@@ -1079,29 +1079,6 @@
                   @paste="onComposerPaste"
                 />
 
-                <v-tooltip location="top">
-                  <template #activator="{ props: autoTip }">
-                    <v-btn
-                      v-bind="autoTip"
-                      type="button"
-                      icon
-                      size="42"
-                      :variant="store.autoExecuteCrud ? 'flat' : 'tonal'"
-                      :color="store.autoExecuteCrud ? 'warning' : 'grey'"
-                      rounded="lg"
-                      class="ai-composer-btn flex-shrink-0"
-                      :aria-label="$t('ai_auto_apply_toggle')"
-                      :aria-pressed="String(store.autoExecuteCrud)"
-                      @click="store.autoExecuteCrud = !store.autoExecuteCrud"
-                    >
-                      <v-icon size="20" :color="store.autoExecuteCrud ? 'white' : undefined">
-                        {{ store.autoExecuteCrud ? 'mdi-flash' : 'mdi-flash-outline' }}
-                      </v-icon>
-                    </v-btn>
-                  </template>
-                  <span>{{ $t('ai_auto_apply_toggle') }}</span>
-                </v-tooltip>
-
                 <v-btn
                   v-if="store.streaming"
                   type="button"
@@ -1157,6 +1134,24 @@
       :removable="previewAttachmentRemovable"
       @use-prompt="(p) => { attachmentPreviewOpen = false; handleSend(p, false); }"
       @remove="(uuid) => { attachmentPreviewOpen = false; store.removePendingAttachment(uuid, true); }"
+    />
+
+    <!-- Stage 4B Mutation Preview, Confirmation & Execution Dialog -->
+    <AiMutationPreviewDialog
+      :model-value="Boolean(store.activeMutationProposal)"
+      :proposal="store.activeMutationProposal"
+      :mutation-enabled="Boolean(store.mutationStatus?.enabled)"
+      :execution-allowed="canExecuteMutationProposal"
+      :loading="store.mutationActionLoading"
+      :executing="store.mutationExecuting"
+      :execution-result="store.lastMutationExecutionResult"
+      :error-message="store.mutationActionError"
+      @update:model-value="handleMutationDialogToggle"
+      @confirm="handleConfirmMutationProposal"
+      @execute="handleExecuteMutationProposal"
+      @cancel="handleCancelMutationProposal"
+      @refresh="handleRefreshMutationProposal"
+      @navigate="handleMutationNavigate"
     />
 
     <!-- Clear All Conversations Confirmation Dialog -->
@@ -1273,6 +1268,7 @@ import AiChatMessage from './AiChatMessage.vue';
 import AiTriggersPanel from './AiTriggersPanel.vue';
 import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
 import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
+import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
 
 const router = useRouter();
 const { t, locale } = useI18n();
@@ -1887,6 +1883,53 @@ function handleTriggerNavigate(routePath) {
 
 function handleDynamicNavigate() {
   if (store.isExpanded) store.isExpanded = false;
+}
+
+const canExecuteMutationProposal = computed(() => {
+  const serverAllowed = Boolean(store.mutationStatus?.execution_allowed);
+  const statusPerm = store.mutationStatus?.permissions?.execute;
+  const permAllowed = statusPerm !== undefined ? Boolean(statusPerm) : Boolean(auth.canExecuteAiMutations);
+  return serverAllowed && permAllowed;
+});
+
+function handleReviewMutationProposal(proposal) {
+  if (!proposal) return;
+  store.openMutationPreview(proposal);
+}
+
+function handleMutationDialogToggle(val) {
+  if (!val) {
+    store.closeMutationPreview();
+  }
+}
+
+function handleConfirmMutationProposal(payload) {
+  if (!payload?.uuid) return;
+  store.confirmMutationProposal(payload.uuid, payload);
+}
+
+function handleExecuteMutationProposal(payload) {
+  const uuid = payload?.uuid || store.activeMutationProposal?.uuid;
+  if (!uuid) return;
+  store.executeMutationProposal(uuid, payload);
+}
+
+function handleCancelMutationProposal(payload) {
+  if (!payload?.uuid) return;
+  store.cancelMutationProposal(payload.uuid, payload.reason);
+}
+
+function handleRefreshMutationProposal(uuid) {
+  const targetUuid = uuid || store.activeMutationProposal?.uuid;
+  if (!targetUuid) return;
+  store.fetchMutationProposal(targetUuid);
+}
+
+function handleMutationNavigate(routePath) {
+  store.closeMutationPreview();
+  if (routePath) {
+    handleTriggerNavigate(routePath);
+  }
 }
 
 function handleReply(message) {

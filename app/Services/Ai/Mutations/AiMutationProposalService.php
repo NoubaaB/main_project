@@ -5,8 +5,10 @@ namespace App\Services\Ai\Mutations;
 use App\Models\AiMutationProposal;
 use App\Models\User;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
+use App\Support\TransactionAfterCommit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -154,14 +156,10 @@ class AiMutationProposalService
             || $isBulk
             || $targetCount > $highImpactThreshold;
 
-        $challengePhrase = null;
-        $challengePhraseHash = null;
-        if ($requiresChallenge) {
-            $challengePhrase = $this->generateChallengePhrase();
-            $challengePhraseHash = hash('sha256', $challengePhrase);
-        }
+        $permFingerprint = $this->guard->computePermissionFingerprint($user);
 
-        $user->loadMissing('role');
+        $executable = (bool) ($input['executable'] ?? false)
+            && SparePartsMutationCatalog::isAllowlistedProposal($moduleKey, $actionName, $domainService);
 
         $proposal = new AiMutationProposal([
             'uuid' => (string) Str::uuid(),
@@ -181,7 +179,7 @@ class AiMutationProposalService
             'atomicity_mode' => Str::limit(trim((string) ($input['atomicity_mode'] ?? 'all_or_nothing')), 24, ''),
             'duplicate_policy' => Str::limit(trim((string) ($input['duplicate_policy'] ?? 'reject')), 16, ''),
             'status' => AiMutationProposal::STATUS_DRAFT,
-            'executable' => false,
+            'executable' => $executable,
             'target_count' => $targetCount,
             'target_identifiers' => $targetIdentifiers,
             'target_versions' => is_array($input['target_versions'] ?? null) ? $input['target_versions'] : null,
@@ -189,13 +187,20 @@ class AiMutationProposalService
             'preview_summary' => null,
             'required_permissions' => $requiredPermissions,
             'requires_challenge' => $requiresChallenge,
-            'challenge_phrase' => $challengePhrase,
-            'challenge_phrase_hash' => $challengePhraseHash,
+            'challenge_phrase' => null,
+            'challenge_phrase_hash' => null,
             'idempotency_key' => $idempotencyKey,
             'expires_at' => $expiresAt,
         ]);
 
         $proposal->proposal_hash = $proposal->computeCanonicalHash();
+
+        if ($requiresChallenge) {
+            $challengePhrase = $this->generateChallengePhrase();
+            $proposal->challenge_phrase = $challengePhrase;
+            $proposal->challenge_phrase_hash = $proposal->computeBoundChallengeHash($challengePhrase, $permFingerprint);
+        }
+
         $proposal->save();
 
         $this->auditService->record('proposal_draft_created', $user, [
@@ -215,7 +220,7 @@ class AiMutationProposalService
             'result_summary' => [
                 'ok' => true,
                 'status' => $proposal->status,
-                'executable' => false,
+                'executable' => $executable,
                 'requires_challenge' => $proposal->requires_challenge,
             ],
             'request' => $request,
@@ -266,8 +271,8 @@ class AiMutationProposalService
             throw new HttpException(409, 'Proposal hash integrity check failed.', null, [], 409);
         }
 
+        $isExecutable = (bool) $p->executable;
         $p->status = AiMutationProposal::STATUS_VALIDATED;
-        $p->executable = false;
         $p->validated_at = now()->utc()->setMicrosecond(0);
         $p->save();
 
@@ -283,7 +288,7 @@ class AiMutationProposalService
             'domain_service' => $p->domain_service,
             'target_count' => $p->target_count,
             'result_status' => 'ok',
-            'result_summary' => ['ok' => true, 'status' => $p->status, 'executable' => false],
+            'result_summary' => ['ok' => true, 'status' => $p->status, 'executable' => $isExecutable],
             'request' => $request,
         ]);
 
@@ -323,21 +328,132 @@ class AiMutationProposalService
         }
 
         if (!$p->verifyIntegrity()) {
+            $this->auditService->record('hash_mismatch', $user, [
+                'proposal_id' => $p->id,
+                'proposal_uuid' => $p->uuid,
+                'proposal_hash' => $p->proposal_hash,
+                'module_key' => $p->module_key,
+                'action_name' => $p->action_name,
+                'domain_service' => $p->domain_service,
+                'permission_granted' => false,
+                'result_status' => 'conflict',
+                'error_message' => 'Proposal integrity verification failed during preview.',
+                'request' => $request,
+            ]);
             throw new HttpException(409, 'Proposal hash integrity check failed.', null, [], 409);
         }
 
+        $isExecutable = (bool) $p->executable;
         $sanitizedPreview = $this->logger->sanitizeArguments(array_merge([
-            'stage' => config('ai_mutations.stage', '4a_foundation_non_executable'),
-            'executable' => false,
+            'stage' => config('ai_mutations.stage', '4b_spare_parts_pilot'),
+            'executable' => $isExecutable,
+            'operation_type' => $p->operation_type,
+            'target_count' => $p->target_count,
+        ], $previewData));
+
+        if ($p->requires_challenge && $p->preview_summary !== null) {
+            $newPhrase = $this->generateChallengePhrase();
+            $p->challenge_phrase = $newPhrase;
+            $p->challenge_phrase_hash = $p->computeBoundChallengeHash(
+                $newPhrase,
+                $this->guard->computePermissionFingerprint($user)
+            );
+        }
+
+        $p->preview_summary = $sanitizedPreview;
+        $p->status = AiMutationProposal::STATUS_PREVIEWED;
+        $p->previewed_at = now()->utc()->setMicrosecond(0);
+        $p->save();
+
+        $this->auditService->record('proposal_previewed', $user, [
+            'proposal_id' => $p->id,
+            'proposal_uuid' => $p->uuid,
+            'proposal_hash' => $p->proposal_hash,
+            'agent_run_id' => $p->agent_run_id,
+            'idempotency_key' => $p->idempotency_key,
+            'permission_granted' => true,
+            'module_key' => $p->module_key,
+            'action_name' => $p->action_name,
+            'domain_service' => $p->domain_service,
+            'target_count' => $p->target_count,
+            'result_status' => 'ok',
+            'result_summary' => $sanitizedPreview,
+            'request' => $request,
+        ]);
+
+        return $p->fresh();
+    }
+
+    /**
+     * Pre-confirmation re-preview helper that refreshes preview_summary, previewed_at,
+     * and rotates the single-use bound challenge phrase when requires_challenge is true.
+     *
+     * @param array<string, mixed> $previewData
+     */
+    public function rePreview(
+        AiMutationProposal $p,
+        array $previewData,
+        User $user,
+        ?Request $request = null
+    ): AiMutationProposal {
+        $this->assertOperationNotProhibited((string) $p->operation_type, $user, [
+            'proposal_id' => $p->id,
+            'proposal_uuid' => $p->uuid,
+            'proposal_hash' => $p->proposal_hash,
+            'module_key' => $p->module_key,
+            'action_name' => $p->action_name,
+            'domain_service' => $p->domain_service,
+            'request' => $request,
+        ]);
+
+        $this->assertOwnedBy($p, $user);
+
+        if (!in_array($p->status, [AiMutationProposal::STATUS_PREVIEWED, AiMutationProposal::STATUS_AWAITING_CONFIRMATION], true)) {
+            throw new LogicException("Proposal '{$p->uuid}' must be in previewed or awaiting_confirmation status to re-preview (current: {$p->status}).");
+        }
+
+        if ($p->isExpired()) {
+            $this->expireProposal($p, $user, $request);
+            throw new HttpException(409, 'Proposal has expired.', null, [], 409);
+        }
+
+        if (!$p->verifyIntegrity()) {
+            $this->auditService->record('hash_mismatch', $user, [
+                'proposal_id' => $p->id,
+                'proposal_uuid' => $p->uuid,
+                'proposal_hash' => $p->proposal_hash,
+                'module_key' => $p->module_key,
+                'action_name' => $p->action_name,
+                'domain_service' => $p->domain_service,
+                'permission_granted' => false,
+                'result_status' => 'conflict',
+                'error_message' => 'Proposal integrity verification failed during re-preview.',
+                'request' => $request,
+            ]);
+            throw new HttpException(409, 'Proposal hash integrity check failed.', null, [], 409);
+        }
+
+        $isExecutable = (bool) $p->executable;
+        $sanitizedPreview = $this->logger->sanitizeArguments(array_merge([
+            'stage' => config('ai_mutations.stage', '4b_spare_parts_pilot'),
+            'executable' => $isExecutable,
             'operation_type' => $p->operation_type,
             'target_count' => $p->target_count,
         ], $previewData));
 
         $p->preview_summary = $sanitizedPreview;
-        $p->status = AiMutationProposal::STATUS_PREVIEWED;
-        $p->executable = false;
         $p->previewed_at = now()->utc()->setMicrosecond(0);
-        $p->save();
+
+        if ($p->requires_challenge) {
+            $newPhrase = $this->generateChallengePhrase();
+            $p->challenge_phrase = $newPhrase;
+            $p->challenge_phrase_hash = $p->computeBoundChallengeHash(
+                $newPhrase,
+                $this->guard->computePermissionFingerprint($user)
+            );
+        }
+
+        AiMutationProposal::allowingChallengeRotation(static fn () => $p->save());
 
         $this->auditService->record('proposal_previewed', $user, [
             'proposal_id' => $p->id,
@@ -388,11 +504,23 @@ class AiMutationProposalService
         }
 
         if (!$p->verifyIntegrity()) {
+            $this->auditService->record('hash_mismatch', $user, [
+                'proposal_id' => $p->id,
+                'proposal_uuid' => $p->uuid,
+                'proposal_hash' => $p->proposal_hash,
+                'module_key' => $p->module_key,
+                'action_name' => $p->action_name,
+                'domain_service' => $p->domain_service,
+                'permission_granted' => false,
+                'result_status' => 'conflict',
+                'error_message' => 'Proposal integrity verification failed while staging confirmation.',
+                'request' => $request,
+            ]);
             throw new HttpException(409, 'Proposal hash integrity check failed.', null, [], 409);
         }
 
+        $isExecutable = (bool) $p->executable;
         $p->status = AiMutationProposal::STATUS_AWAITING_CONFIRMATION;
-        $p->executable = false;
         $p->save();
 
         $this->auditService->record('proposal_awaiting_confirmation', $user, [
@@ -410,7 +538,7 @@ class AiMutationProposalService
             'result_summary' => [
                 'ok' => true,
                 'status' => $p->status,
-                'executable' => false,
+                'executable' => $isExecutable,
                 'requires_challenge' => $p->requires_challenge,
             ],
             'request' => $request,
@@ -460,217 +588,231 @@ class AiMutationProposalService
             'request' => $request,
         ]);
 
-        if (!$this->guard->isKillSwitchEnabled()) {
-            $audit = $this->auditService->record('kill_switch_blocked', $user, [
-                'proposal_id' => $p->id,
-                'proposal_uuid' => $p->uuid,
-                'proposal_hash' => $p->proposal_hash,
-                'agent_run_id' => $p->agent_run_id,
-                'idempotency_key' => $p->idempotency_key,
-                'permission_granted' => false,
-                'module_key' => $p->module_key,
-                'action_name' => $p->action_name,
-                'domain_service' => $p->domain_service,
-                'target_count' => $p->target_count,
-                'result_status' => 'blocked',
-                'error_message' => 'AI mutations kill switch is disabled; pending confirmation blocked.',
-                'request' => $request,
-            ]);
-
-            return [
-                'ok' => false,
-                'status' => 423,
-                'code' => 'kill_switch_blocked',
-                'executable' => false,
-                'executed' => false,
-                'audit_ref' => $audit->audit_ref,
-                'message' => 'AI mutations are disabled by the global kill switch.',
-            ];
-        }
-
-        if ((int) $p->user_id !== (int) $user->id) {
-            $audit = $this->auditService->record('confirmation_denied', $user, [
-                'proposal_id' => $p->id,
-                'proposal_uuid' => $p->uuid,
-                'proposal_hash' => $p->proposal_hash,
-                'permission_granted' => false,
-                'module_key' => $p->module_key,
-                'action_name' => $p->action_name,
-                'domain_service' => $p->domain_service,
-                'result_status' => 'denied',
-                'error_message' => 'Cross-user confirmation attempt blocked.',
-                'request' => $request,
-            ]);
-
-            return [
-                'ok' => false,
-                'status' => 403,
-                'code' => 'ownership_mismatch',
-                'executable' => false,
-                'executed' => false,
-                'audit_ref' => $audit->audit_ref,
-                'message' => 'You do not own this proposal.',
-            ];
-        }
-
-        if ($p->status !== AiMutationProposal::STATUS_AWAITING_CONFIRMATION) {
-            return [
-                'ok' => false,
-                'status' => 409,
-                'code' => $p->status === AiMutationProposal::STATUS_EXPIRED ? 'proposal_expired' : 'invalid_status',
-                'executable' => false,
-                'executed' => false,
-                'message' => "Proposal cannot be confirmed from status '{$p->status}'.",
-            ];
-        }
-
-        if ($p->isExpired()) {
-            $expiredAudit = $this->expireProposal($p, $user, $request);
-
-            return [
-                'ok' => false,
-                'status' => 409,
-                'code' => 'proposal_expired',
-                'executable' => false,
-                'executed' => false,
-                'audit_ref' => $expiredAudit->audit_ref,
-                'message' => 'Proposal confirmation window has expired.',
-                'proposal' => $p->fresh()->toClientPayload(),
-            ];
-        }
-
         $suppliedHash = trim((string) ($confirmationInput['proposal_hash'] ?? ''));
-        if (!$p->verifyIntegrity() || $suppliedHash === '' || !hash_equals((string) $p->proposal_hash, $suppliedHash)) {
-            $audit = $this->auditService->record('hash_mismatch', $user, [
-                'proposal_id' => $p->id,
-                'proposal_uuid' => $p->uuid,
-                'proposal_hash' => $p->proposal_hash,
-                'agent_run_id' => $p->agent_run_id,
-                'idempotency_key' => $p->idempotency_key,
-                'permission_granted' => false,
-                'module_key' => $p->module_key,
-                'action_name' => $p->action_name,
-                'domain_service' => $p->domain_service,
-                'target_count' => $p->target_count,
-                'result_status' => 'conflict',
-                'error_message' => 'Supplied proposal_hash did not match canonical server proposal_hash.',
-                'request' => $request,
-            ]);
-
-            return [
-                'ok' => false,
-                'status' => 409,
-                'code' => 'hash_mismatch',
-                'executable' => false,
-                'executed' => false,
-                'audit_ref' => $audit->audit_ref,
-                'message' => 'Proposal hash mismatch or integrity check failed.',
-            ];
-        }
-
-        $permCheck = $this->guard->canConfirm($user, $p);
-        if (!$permCheck['allowed']) {
-            $audit = $this->auditService->record('confirmation_denied', $user, [
-                'proposal_id' => $p->id,
-                'proposal_uuid' => $p->uuid,
-                'proposal_hash' => $p->proposal_hash,
-                'agent_run_id' => $p->agent_run_id,
-                'idempotency_key' => $p->idempotency_key,
-                'permissions_checked' => $permCheck['checked_permissions'],
-                'permission_granted' => false,
-                'module_key' => $p->module_key,
-                'action_name' => $p->action_name,
-                'domain_service' => $p->domain_service,
-                'target_count' => $p->target_count,
-                'result_status' => 'denied',
-                'error_message' => $permCheck['reason'],
-                'request' => $request,
-            ]);
-
-            return [
-                'ok' => false,
-                'status' => 403,
-                'code' => $permCheck['code'] ?? 'confirmation_denied',
-                'executable' => false,
-                'executed' => false,
-                'audit_ref' => $audit->audit_ref,
-                'missing_permissions' => $permCheck['missing_permissions'] ?? [],
-                'message' => $permCheck['reason'] ?? 'Missing confirmation permissions.',
-            ];
-        }
-
         $acknowledged = filter_var(
             $confirmationInput['acknowledged'] ?? false,
             FILTER_VALIDATE_BOOLEAN,
             FILTER_NULL_ON_FAILURE
         ) === true;
-
-        $challengeOk = true;
-        if ($p->requires_challenge) {
-            $suppliedChallenge = trim((string) ($confirmationInput['challenge_phrase'] ?? ''));
-            $expectedChallengeHash = (string) ($p->challenge_phrase_hash ?? '');
-            if (
-                $suppliedChallenge === ''
-                || $expectedChallengeHash === ''
-                || !hash_equals($expectedChallengeHash, hash('sha256', $suppliedChallenge))
-            ) {
-                $challengeOk = false;
-            }
-        }
-
-        if (!$acknowledged || !$challengeOk) {
-            $reason = !$acknowledged
-                ? 'Explicit acknowledgment checkbox is required before confirmation.'
-                : 'Challenge phrase verification failed.';
-
-            $audit = $this->auditService->record('challenge_failed', $user, [
-                'proposal_id' => $p->id,
-                'proposal_uuid' => $p->uuid,
-                'proposal_hash' => $p->proposal_hash,
-                'agent_run_id' => $p->agent_run_id,
-                'idempotency_key' => $p->idempotency_key,
-                'permissions_checked' => $permCheck['checked_permissions'],
-                'permission_granted' => true,
-                'module_key' => $p->module_key,
-                'action_name' => $p->action_name,
-                'domain_service' => $p->domain_service,
-                'target_count' => $p->target_count,
-                'result_status' => 'validation_failed',
-                'error_message' => $reason,
-                'request' => $request,
-            ]);
-
-            return [
-                'ok' => false,
-                'status' => 422,
-                'code' => 'challenge_failed',
-                'executable' => false,
-                'executed' => false,
-                'audit_ref' => $audit->audit_ref,
-                'message' => $reason,
-            ];
-        }
-
+        $suppliedChallenge = trim((string) ($confirmationInput['challenge_phrase'] ?? ''));
         $acknowledgmentText = isset($confirmationInput['acknowledgment_text'])
             && trim((string) $confirmationInput['acknowledgment_text']) !== ''
             ? Str::limit(trim((string) $confirmationInput['acknowledgment_text']), 255, '')
             : null;
 
-        /** @var array{proposal: AiMutationProposal, audit_ref: string}|array{conflict: true} $txResult */
-        $txResult = DB::transaction(function () use ($p, $user, $permCheck, $acknowledgmentText, $request): array {
+        /** @var array<string, mixed> $txResult */
+        $txResult = DB::transaction(function () use (
+            $p,
+            $user,
+            $suppliedHash,
+            $acknowledged,
+            $suppliedChallenge,
+            $acknowledgmentText,
+            $request
+        ): array {
             /** @var AiMutationProposal|null $locked */
             $locked = AiMutationProposal::query()
                 ->whereKey($p->id)
                 ->lockForUpdate()
                 ->first();
 
-            if (!$locked || $locked->status !== AiMutationProposal::STATUS_AWAITING_CONFIRMATION) {
-                return ['conflict' => true];
+            if (!$locked) {
+                return [
+                    'rejected' => true,
+                    'status' => 404,
+                    'code' => 'proposal_not_found',
+                    'audit_event' => 'confirmation_rejected',
+                    'result_status' => 'rejected',
+                    'message' => 'Proposal not found.',
+                    'error_message' => 'Proposal no longer exists.',
+                    'proposal_snapshot' => $p,
+                ];
             }
 
+            // 1. Global kill switch
+            if (!$this->guard->isKillSwitchEnabled()) {
+                return [
+                    'rejected' => true,
+                    'status' => 423,
+                    'code' => 'kill_switch_blocked',
+                    'audit_event' => 'kill_switch_blocked',
+                    'result_status' => 'blocked',
+                    'message' => 'AI mutations are disabled by the global kill switch.',
+                    'error_message' => 'AI mutations kill switch is disabled; pending confirmation blocked.',
+                    'proposal_snapshot' => $locked,
+                ];
+            }
+
+            // 2. Owner match
+            if ((int) $locked->user_id !== (int) $user->id) {
+                return [
+                    'rejected' => true,
+                    'status' => 403,
+                    'code' => 'ownership_mismatch',
+                    'audit_event' => 'confirmation_denied',
+                    'result_status' => 'denied',
+                    'message' => 'You do not own this proposal.',
+                    'error_message' => 'Cross-user confirmation attempt blocked.',
+                    'proposal_snapshot' => $locked,
+                ];
+            }
+
+            // 3. Status must be awaiting_confirmation
+            if ($locked->status !== AiMutationProposal::STATUS_AWAITING_CONFIRMATION) {
+                $isAlreadyExpired = $locked->status === AiMutationProposal::STATUS_EXPIRED;
+
+                return [
+                    'rejected' => true,
+                    'status' => 409,
+                    'code' => $isAlreadyExpired ? 'proposal_expired' : 'invalid_status',
+                    'audit_event' => $isAlreadyExpired ? 'confirmation_expired' : 'confirmation_rejected',
+                    'result_status' => $isAlreadyExpired ? 'expired' : 'rejected',
+                    'message' => "Proposal cannot be confirmed from status '{$locked->status}'.",
+                    'error_message' => $isAlreadyExpired
+                        ? 'Proposal already expired before confirmation.'
+                        : "Proposal cannot be confirmed from status '{$locked->status}'.",
+                    'proposal_snapshot' => $locked,
+                    'include_proposal' => $isAlreadyExpired,
+                ];
+            }
+
+            // 4. Expiry check (persist STATUS_EXPIRED + scrub challenge_phrase inside TX)
+            if ($locked->isExpired()) {
+                $locked->status = AiMutationProposal::STATUS_EXPIRED;
+                $locked->challenge_phrase = null;
+                $locked->save();
+
+                return [
+                    'rejected' => true,
+                    'status' => 409,
+                    'code' => 'proposal_expired',
+                    'audit_event' => 'confirmation_expired',
+                    'result_status' => 'expired',
+                    'message' => 'Proposal confirmation window has expired.',
+                    'error_message' => 'Proposal expired before confirmation completed.',
+                    'proposal_snapshot' => $locked->fresh() ?? $locked,
+                    'include_proposal' => true,
+                ];
+            }
+
+            // 5. Canonical integrity & supplied proposal_hash check
+            if (
+                !$locked->verifyIntegrity()
+                || $suppliedHash === ''
+                || !hash_equals((string) $locked->proposal_hash, $suppliedHash)
+            ) {
+                return [
+                    'rejected' => true,
+                    'status' => 409,
+                    'code' => 'hash_mismatch',
+                    'audit_event' => 'hash_mismatch',
+                    'result_status' => 'conflict',
+                    'message' => 'Proposal hash mismatch or integrity check failed.',
+                    'error_message' => 'Supplied proposal_hash did not match canonical server proposal_hash.',
+                    'proposal_snapshot' => $locked,
+                ];
+            }
+
+            // 6. Fresh DB permissions & guard check
+            $permCheck = $this->guard->canConfirm($user, $locked);
+            if (empty($permCheck['allowed'])) {
+                $permCode = (string) ($permCheck['code'] ?? 'confirmation_denied');
+                $auditEvent = match ($permCode) {
+                    'kill_switch_disabled' => 'kill_switch_blocked',
+                    'proposal_expired' => 'confirmation_expired',
+                    'hash_mismatch' => 'hash_mismatch',
+                    default => 'confirmation_denied',
+                };
+                $httpStatus = match ($permCode) {
+                    'kill_switch_disabled' => 423,
+                    'proposal_expired', 'hash_mismatch' => 409,
+                    default => 403,
+                };
+                $outCode = $permCode === 'kill_switch_disabled' ? 'kill_switch_blocked' : $permCode;
+
+                return [
+                    'rejected' => true,
+                    'status' => $httpStatus,
+                    'code' => $outCode,
+                    'audit_event' => $auditEvent,
+                    'result_status' => $httpStatus === 423 ? 'blocked' : ($httpStatus === 409 ? 'conflict' : 'denied'),
+                    'message' => (string) ($permCheck['reason'] ?? 'Missing confirmation permissions.'),
+                    'error_message' => (string) ($permCheck['reason'] ?? 'Missing confirmation permissions.'),
+                    'permissions_checked' => $permCheck['checked_permissions'] ?? [],
+                    'missing_permissions' => $permCheck['missing_permissions'] ?? [],
+                    'proposal_snapshot' => $locked,
+                ];
+            }
+
+            // 7. Explicit acknowledgment checkbox
+            if (!$acknowledged) {
+                return [
+                    'rejected' => true,
+                    'status' => 422,
+                    'code' => 'challenge_failed',
+                    'audit_event' => 'challenge_failed',
+                    'result_status' => 'validation_failed',
+                    'permission_granted' => true,
+                    'permissions_checked' => $permCheck['checked_permissions'] ?? [],
+                    'message' => 'Explicit acknowledgment checkbox is required before confirmation.',
+                    'error_message' => 'Explicit acknowledgment checkbox is required before confirmation.',
+                    'proposal_snapshot' => $locked,
+                ];
+            }
+
+            // 8. Bound single-use challenge phrase verification
+            if ($locked->requires_challenge) {
+                $storedPhrase = $locked->challenge_phrase;
+                $expectedChallengeHash = (string) ($locked->challenge_phrase_hash ?? '');
+
+                if (
+                    $storedPhrase === null
+                    || trim((string) $storedPhrase) === ''
+                    || $suppliedChallenge === ''
+                    || $expectedChallengeHash === ''
+                ) {
+                    return [
+                        'rejected' => true,
+                        'status' => 422,
+                        'code' => 'challenge_failed',
+                        'audit_event' => 'challenge_failed',
+                        'result_status' => 'validation_failed',
+                        'permission_granted' => true,
+                        'permissions_checked' => $permCheck['checked_permissions'] ?? [],
+                        'message' => 'Challenge phrase verification failed.',
+                        'error_message' => 'Challenge phrase verification failed.',
+                        'proposal_snapshot' => $locked,
+                    ];
+                }
+
+                $permFingerprint = $this->guard->computePermissionFingerprint($user);
+                $computedBoundHash = $locked->computeBoundChallengeHash($suppliedChallenge, $permFingerprint);
+
+                if (!hash_equals($expectedChallengeHash, $computedBoundHash)) {
+                    $phraseMatchesDb = hash_equals(trim((string) $storedPhrase), $suppliedChallenge);
+                    $reason = $phraseMatchesDb
+                        ? 'Challenge phrase matched, but proposal context or actor permissions changed since staging. Please re-stage or re-preview the proposal.'
+                        : 'Challenge phrase verification failed.';
+
+                    return [
+                        'rejected' => true,
+                        'status' => 422,
+                        'code' => 'challenge_failed',
+                        'audit_event' => 'challenge_failed',
+                        'result_status' => 'validation_failed',
+                        'permission_granted' => true,
+                        'permissions_checked' => $permCheck['checked_permissions'] ?? [],
+                        'message' => $reason,
+                        'error_message' => $reason,
+                        'proposal_snapshot' => $locked,
+                    ];
+                }
+            }
+
+            // Passed all checks inside lock: transition atomically and scrub challenge_phrase
             $now = now()->utc()->setMicrosecond(0);
+            $isExecutable = (bool) $locked->executable;
             $locked->status = AiMutationProposal::STATUS_CONFIRMED;
-            $locked->executable = false;
             $locked->confirmed_at = $now;
             $locked->acknowledged_at = $now;
             $locked->challenge_phrase = null;
@@ -679,7 +821,11 @@ class AiMutationProposalService
             }
             $locked->save();
 
-            $audit = $this->auditService->record('proposal_confirmed_non_executable', $user, [
+            $eventType = $isExecutable
+                ? 'proposal_confirmed'
+                : 'proposal_confirmed_non_executable';
+
+            $audit = $this->auditService->record($eventType, $user, [
                 'proposal_id' => $locked->id,
                 'proposal_uuid' => $locked->uuid,
                 'proposal_hash' => $locked->proposal_hash,
@@ -693,41 +839,74 @@ class AiMutationProposalService
                 'target_count' => $locked->target_count,
                 'before_snapshot' => $locked->preview_summary,
                 'after_snapshot' => null,
-                'result_status' => 'confirmed_non_executable',
+                'result_status' => $isExecutable ? 'confirmed' : 'confirmed_non_executable',
                 'result_summary' => [
                     'ok' => true,
                     'status' => AiMutationProposal::STATUS_CONFIRMED,
-                    'executable' => false,
+                    'executable' => $isExecutable,
                     'executed' => false,
-                    'stage' => config('ai_mutations.stage', '4a_foundation_non_executable'),
+                    'stage' => config('ai_mutations.stage', '4b_spare_parts_pilot'),
                 ],
                 'request' => $request,
             ]);
 
             return [
+                'rejected' => false,
                 'proposal' => $locked->fresh(),
                 'audit_ref' => $audit->audit_ref,
+                'executable' => $isExecutable,
             ];
         });
 
-        if (!empty($txResult['conflict'])) {
-            return [
+        if (!empty($txResult['rejected'])) {
+            /** @var AiMutationProposal $snap */
+            $snap = $txResult['proposal_snapshot'];
+
+            $audit = $this->auditService->record((string) $txResult['audit_event'], $user, [
+                'proposal_id' => $snap->id,
+                'proposal_uuid' => $snap->uuid,
+                'proposal_hash' => $snap->proposal_hash,
+                'agent_run_id' => $snap->agent_run_id,
+                'idempotency_key' => $snap->idempotency_key,
+                'permissions_checked' => $txResult['permissions_checked'] ?? [],
+                'permission_granted' => (bool) ($txResult['permission_granted'] ?? false),
+                'module_key' => $snap->module_key,
+                'action_name' => $snap->action_name,
+                'domain_service' => $snap->domain_service,
+                'target_count' => $snap->target_count,
+                'result_status' => (string) ($txResult['result_status'] ?? 'rejected'),
+                'error_message' => (string) ($txResult['error_message'] ?? $txResult['message']),
+                'request' => $request,
+            ]);
+
+            $response = [
                 'ok' => false,
-                'status' => 409,
-                'code' => 'invalid_status',
+                'status' => (int) $txResult['status'],
+                'code' => (string) $txResult['code'],
                 'executable' => false,
                 'executed' => false,
-                'message' => 'Proposal status changed concurrently and is no longer awaiting confirmation.',
+                'audit_ref' => $audit->audit_ref,
+                'message' => (string) $txResult['message'],
             ];
+
+            if (!empty($txResult['missing_permissions'])) {
+                $response['missing_permissions'] = $txResult['missing_permissions'];
+            }
+            if (!empty($txResult['include_proposal'])) {
+                $response['proposal'] = $snap->toClientPayload();
+            }
+
+            return $response;
         }
 
         /** @var AiMutationProposal $confirmed */
         $confirmed = $txResult['proposal'];
+        $isExecutable = (bool) $confirmed->executable;
 
         return [
             'ok' => true,
             'status' => 200,
-            'executable' => false,
+            'executable' => $isExecutable,
             'executed' => false,
             'audit_ref' => $txResult['audit_ref'],
             'proposal' => $confirmed->toClientPayload(),
@@ -746,12 +925,29 @@ class AiMutationProposalService
         ?Request $request = null
     ): array {
         if ((int) $p->user_id !== (int) $user->id) {
+            $audit = $this->auditService->record('cancellation_denied', $user, [
+                'proposal_id' => $p->id,
+                'proposal_uuid' => $p->uuid,
+                'proposal_hash' => $p->proposal_hash,
+                'agent_run_id' => $p->agent_run_id,
+                'idempotency_key' => $p->idempotency_key,
+                'permission_granted' => false,
+                'module_key' => $p->module_key,
+                'action_name' => $p->action_name,
+                'domain_service' => $p->domain_service,
+                'target_count' => $p->target_count,
+                'result_status' => 'denied',
+                'error_message' => 'Cross-user cancellation attempt blocked.',
+                'request' => $request,
+            ]);
+
             return [
                 'ok' => false,
                 'status' => 403,
                 'code' => 'ownership_mismatch',
                 'executable' => false,
                 'executed' => false,
+                'audit_ref' => $audit->audit_ref,
                 'message' => 'You do not own this proposal.',
             ];
         }
@@ -761,41 +957,89 @@ class AiMutationProposalService
             AiMutationProposal::STATUS_VALIDATED,
             AiMutationProposal::STATUS_PREVIEWED,
             AiMutationProposal::STATUS_AWAITING_CONFIRMATION,
+            AiMutationProposal::STATUS_QUEUED,
         ];
-
-        if (!in_array($p->status, $cancellable, true)) {
-            return [
-                'ok' => false,
-                'status' => 409,
-                'code' => 'invalid_status',
-                'executable' => false,
-                'executed' => false,
-                'message' => "Proposal cannot be cancelled from status '{$p->status}'.",
-            ];
-        }
 
         $cleanReason = $reason !== null && trim($reason) !== ''
             ? Str::limit(trim($reason), 255, '')
             : null;
 
-        $p->status = AiMutationProposal::STATUS_CANCELLED;
-        $p->executable = false;
-        $p->cancelled_at = now()->utc()->setMicrosecond(0);
-        $p->cancellation_reason = $cleanReason;
-        $p->challenge_phrase = null;
-        $p->save();
+        $txResult = DB::transaction(function () use ($p, $cancellable, $cleanReason): array {
+            /** @var AiMutationProposal|null $locked */
+            $locked = AiMutationProposal::query()
+                ->whereKey($p->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$locked || !in_array($locked->status, $cancellable, true)) {
+                return [
+                    'ok' => false,
+                    'status' => $locked?->status ?? $p->status,
+                    'snapshot' => $locked ?? $p,
+                ];
+            }
+
+            $locked->status = AiMutationProposal::STATUS_CANCELLED;
+            $locked->cancelled_at = now()->utc()->setMicrosecond(0);
+            $locked->cancellation_reason = $cleanReason;
+            $locked->challenge_phrase = null;
+            $locked->save();
+
+            return [
+                'ok' => true,
+                'proposal' => $locked->fresh(),
+            ];
+        });
+
+        if (empty($txResult['ok'])) {
+            /** @var AiMutationProposal $snap */
+            $snap = $txResult['snapshot'];
+            $audit = $this->auditService->record('cancellation_rejected', $user, [
+                'proposal_id' => $snap->id,
+                'proposal_uuid' => $snap->uuid,
+                'proposal_hash' => $snap->proposal_hash,
+                'agent_run_id' => $snap->agent_run_id,
+                'idempotency_key' => $snap->idempotency_key,
+                'permission_granted' => false,
+                'module_key' => $snap->module_key,
+                'action_name' => $snap->action_name,
+                'domain_service' => $snap->domain_service,
+                'target_count' => $snap->target_count,
+                'result_status' => 'rejected',
+                'error_message' => "Proposal cannot be cancelled from status '{$txResult['status']}'.",
+                'request' => $request,
+            ]);
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'invalid_status',
+                'executable' => (bool) $p->executable,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'message' => "Proposal cannot be cancelled from status '{$txResult['status']}'.",
+            ];
+        }
+
+        /** @var AiMutationProposal $cancelled */
+        $cancelled = $txResult['proposal'];
+        $cancelledUuid = (string) $cancelled->uuid;
+
+        TransactionAfterCommit::run(null, static function () use ($cancelledUuid): void {
+            Cache::put("ai_mutation_cancelled:{$cancelledUuid}", true, 3600);
+        });
 
         $audit = $this->auditService->record('proposal_cancelled', $user, [
-            'proposal_id' => $p->id,
-            'proposal_uuid' => $p->uuid,
-            'proposal_hash' => $p->proposal_hash,
-            'agent_run_id' => $p->agent_run_id,
-            'idempotency_key' => $p->idempotency_key,
+            'proposal_id' => $cancelled->id,
+            'proposal_uuid' => $cancelled->uuid,
+            'proposal_hash' => $cancelled->proposal_hash,
+            'agent_run_id' => $cancelled->agent_run_id,
+            'idempotency_key' => $cancelled->idempotency_key,
             'permission_granted' => true,
-            'module_key' => $p->module_key,
-            'action_name' => $p->action_name,
-            'domain_service' => $p->domain_service,
-            'target_count' => $p->target_count,
+            'module_key' => $cancelled->module_key,
+            'action_name' => $cancelled->action_name,
+            'domain_service' => $cancelled->domain_service,
+            'target_count' => $cancelled->target_count,
             'result_status' => 'cancelled',
             'result_summary' => [
                 'ok' => true,
@@ -808,53 +1052,69 @@ class AiMutationProposalService
         return [
             'ok' => true,
             'status' => 200,
-            'executable' => false,
+            'executable' => (bool) $cancelled->executable,
             'executed' => false,
             'audit_ref' => $audit->audit_ref,
-            'proposal' => $p->fresh()->toClientPayload(),
+            'proposal' => $cancelled->toClientPayload(),
         ];
     }
 
     /**
-     * Stage 4A execution stub: ALWAYS blocks execution, audits `execution_blocked_stage_4a`,
-     * and NEVER touches business records.
+     * Execute a confirmed proposal if executable & allowlisted (Stage 4B Spare Parts pilot);
+     * otherwise preserve the strict Stage 4A 403 block.
      *
+     * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
-    public function attemptExecute(User $user, AiMutationProposal $p, ?Request $request = null): array
-    {
-        $audit = $this->auditService->record('execution_blocked_stage_4a', $user, [
-            'proposal_id' => $p->id,
-            'proposal_uuid' => $p->uuid,
-            'proposal_hash' => $p->proposal_hash,
-            'agent_run_id' => $p->agent_run_id,
-            'idempotency_key' => $p->idempotency_key,
-            'permission_granted' => false,
-            'module_key' => $p->module_key,
-            'action_name' => $p->action_name,
-            'domain_service' => $p->domain_service,
-            'target_count' => $p->target_count,
-            'result_status' => 'blocked',
-            'result_summary' => [
+    public function attemptExecute(
+        User $user,
+        AiMutationProposal $p,
+        ?Request $request = null,
+        array $options = []
+    ): array {
+        $isAllowlisted = (bool) $p->executable
+            && SparePartsMutationCatalog::isAllowlistedProposal(
+                (string) $p->module_key,
+                (string) $p->action_name,
+                (string) $p->domain_service
+            );
+
+        if (!$isAllowlisted) {
+            $audit = $this->auditService->record('execution_blocked_stage_4a', $user, [
+                'proposal_id' => $p->id,
+                'proposal_uuid' => $p->uuid,
+                'proposal_hash' => $p->proposal_hash,
+                'agent_run_id' => $p->agent_run_id,
+                'idempotency_key' => $p->idempotency_key,
+                'permission_granted' => false,
+                'module_key' => $p->module_key,
+                'action_name' => $p->action_name,
+                'domain_service' => $p->domain_service,
+                'target_count' => $p->target_count,
+                'result_status' => 'blocked',
+                'result_summary' => [
+                    'ok' => false,
+                    'code' => 'execution_blocked_stage_4a',
+                    'executable' => false,
+                    'executed' => false,
+                    'stage' => config('ai_mutations.stage', '4b_spare_parts_pilot'),
+                ],
+                'error_message' => 'Stage 4A is a non-executable safety foundation. Execution is disabled for non-pilot modules.',
+                'request' => $request,
+            ]);
+
+            return [
                 'ok' => false,
+                'status' => 403,
                 'code' => 'execution_blocked_stage_4a',
                 'executable' => false,
                 'executed' => false,
-                'stage' => config('ai_mutations.stage', '4a_foundation_non_executable'),
-            ],
-            'error_message' => 'Stage 4A is a non-executable safety foundation. Execution is disabled until Phase 4B+.',
-            'request' => $request,
-        ]);
+                'audit_ref' => $audit->audit_ref,
+                'message' => 'Stage 4A is a non-executable safety foundation. Execution is disabled for this module/proposal.',
+            ];
+        }
 
-        return [
-            'ok' => false,
-            'status' => 403,
-            'code' => 'execution_blocked_stage_4a',
-            'executable' => false,
-            'executed' => false,
-            'audit_ref' => $audit->audit_ref,
-            'message' => 'Stage 4A is a non-executable safety foundation. Execution is disabled until Phase 4B+.',
-        ];
+        return app(AiMutationExecutionService::class)->execute($user, $p, $request, $options);
     }
 
     /**
@@ -863,7 +1123,6 @@ class AiMutationProposalService
     public function expireProposal(AiMutationProposal $p, User $user, ?Request $request = null): \App\Models\AiMutationAuditLog
     {
         $p->status = AiMutationProposal::STATUS_EXPIRED;
-        $p->executable = false;
         $p->challenge_phrase = null;
         $p->save();
 

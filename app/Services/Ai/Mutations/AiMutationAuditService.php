@@ -13,6 +13,12 @@ use Illuminate\Support\Str;
 
 /**
  * Append-only, hash-chained, deep-redacted audit service for Stage 4A AI mutations.
+ *
+ * Security note: Database-resident SHA-256 hash chains are tamper-evident (detecting
+ * post-hoc row edits, truncations, or timestamp reordering), NOT tamper-proof against
+ * a privileged DBA with direct write access who recomputes the entire chain. Production
+ * deployments requiring non-repudiation should ship periodic head hashes to externally
+ * signed or immutable WORM/object-lock audit checkpoints.
  */
 class AiMutationAuditService
 {
@@ -145,6 +151,10 @@ class AiMutationAuditService
     /**
      * Verify chronological hash-chain linkage and canonical entry_hash integrity.
      *
+     * Note: DB-stored hash chains provide tamper-evidence only; a privileged DBA could
+     * rewrite and re-hash rows unless head hashes are mirrored to externally signed or
+     * immutable audit checkpoints in production.
+     *
      * @return array{
      *   ok: bool,
      *   checked: int,
@@ -174,15 +184,34 @@ class AiMutationAuditService
 
         /** @var AiMutationAuditLog $first */
         $first = $rows->first();
-        $expectedPrevHash = AiMutationAuditLog::query()
+        $prevRow = AiMutationAuditLog::query()
             ->where('id', '<', $first->id)
             ->orderByDesc('id')
-            ->value('entry_hash');
-        $expectedPrevHash = $expectedPrevHash !== null ? (string) $expectedPrevHash : null;
+            ->first(['entry_hash', 'created_at']);
+        $expectedPrevHash = $prevRow?->entry_hash !== null ? (string) $prevRow->entry_hash : null;
+        $prevCreatedAt = $this->parseAuditTimestamp($prevRow?->created_at);
 
         $errors = [];
 
         foreach ($rows as $row) {
+            $entryHash = (string) ($row->entry_hash ?? '');
+            if ($entryHash === '' || !preg_match('/^[a-f0-9]{64}$/i', $entryHash)) {
+                $errors[] = [
+                    'id' => $row->id,
+                    'audit_ref' => $row->audit_ref,
+                    'issue' => 'invalid_entry_hash',
+                ];
+            }
+
+            $rowCreatedAt = $this->parseAuditTimestamp($row->created_at);
+            if ($prevCreatedAt !== null && $rowCreatedAt !== null && $rowCreatedAt->lt($prevCreatedAt)) {
+                $errors[] = [
+                    'id' => $row->id,
+                    'audit_ref' => $row->audit_ref,
+                    'issue' => 'timestamp_order_anomaly',
+                ];
+            }
+
             $actualPrev = $row->prev_hash !== null ? (string) $row->prev_hash : null;
             if ($expectedPrevHash === null) {
                 if ($actualPrev !== null) {
@@ -232,7 +261,7 @@ class AiMutationAuditService
                 'created_at' => $row->created_at,
             ]);
 
-            if (!hash_equals((string) $row->entry_hash, $recomputed)) {
+            if (!hash_equals($entryHash, $recomputed)) {
                 $errors[] = [
                     'id' => $row->id,
                     'audit_ref' => $row->audit_ref,
@@ -240,7 +269,10 @@ class AiMutationAuditService
                 ];
             }
 
-            $expectedPrevHash = (string) $row->entry_hash;
+            $expectedPrevHash = $entryHash;
+            if ($rowCreatedAt !== null) {
+                $prevCreatedAt = $rowCreatedAt;
+            }
         }
 
         return [
@@ -325,6 +357,19 @@ class AiMutationAuditService
         }
 
         return $prefix . strtoupper(Str::random(8));
+    }
+
+    private function parseAuditTimestamp(mixed $value): ?\Illuminate\Support\Carbon
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if ($value instanceof CarbonInterface) {
+            return \Illuminate\Support\Carbon::instance($value)->utc();
+        }
+
+        return \Illuminate\Support\Carbon::parse((string) $value)->utc();
     }
 
     private function formatTimestampForHash(mixed $value): ?string

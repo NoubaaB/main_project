@@ -88,9 +88,21 @@
                   {{ statusLabel }}
                 </v-chip>
 
+                <!-- Audit Ref Chip (if present) -->
+                <v-chip
+                  v-if="resolvedAuditRef"
+                  size="x-small"
+                  color="white"
+                  variant="tonal"
+                  class="font-weight-bold text-white ai-mut-mono"
+                >
+                  <v-icon start size="12">mdi-file-document-check-outline</v-icon>
+                  {{ resolvedAuditRef }}
+                </v-chip>
+
                 <!-- Live Expiry Countdown Timer -->
                 <v-chip
-                  v-if="proposal?.expires_at"
+                  v-if="proposal?.expires_at && !isTerminalResultStatus"
                   size="x-small"
                   :color="isExpired ? 'error' : 'white'"
                   :variant="isExpired ? 'flat' : 'tonal'"
@@ -109,7 +121,7 @@
               size="small"
               variant="text"
               color="white"
-              :disabled="loading"
+              :disabled="isBusy"
               :title="$t('close')"
               :aria-label="$t('close')"
               @click="emit('update:modelValue', false)"
@@ -120,8 +132,26 @@
 
       <!-- Body -->
       <v-card-text class="ai-mut-body pa-4 pa-sm-5">
-        <!-- Prominent Stage 4A Non-Executable Safety Banner -->
+        <!-- Dynamic Safety Banner: Stage 4B Spare Parts Domain-Service Execution vs Stage 4A Non-Executable -->
         <v-alert
+          v-if="proposal?.executable"
+          color="#2563EB"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-shield-check-outline"
+          class="mb-3 ai-mut-stage-banner ai-mut-stage-banner--4b"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_stage_4b_banner_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_stage_4b_banner_desc') }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-else
           color="#42A5F5"
           variant="tonal"
           rounded="lg"
@@ -155,6 +185,24 @@
           </div>
         </v-alert>
 
+        <!-- Execution Not Allowed Alert (confirmed executable proposal, but user/server lacks execution permission) -->
+        <v-alert
+          v-else-if="proposal?.executable && statusValue === 'confirmed' && !executionAllowed"
+          color="warning"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-shield-account-outline"
+          class="mb-3"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_execution_not_allowed_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_execution_not_allowed_desc') }}
+          </div>
+        </v-alert>
+
         <!-- Server / Validation Error Alert -->
         <v-alert
           v-if="errorMessage"
@@ -169,6 +217,134 @@
         </v-alert>
 
         <template v-if="proposal">
+          <!-- Authoritative Result Panel (executed / queued / conflict / failed) -->
+          <div
+            v-if="showResultPanel"
+            class="ai-mut-result-panel rounded-xl border pa-4 mb-4"
+            :class="`ai-mut-result-panel--${resultPanelVariant}`"
+          >
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+              <div class="d-flex align-center ga-2 min-w-0">
+                <v-avatar size="30" rounded="lg" :color="resultPanelColor" variant="tonal">
+                  <v-icon size="18" :color="resultPanelColor">{{ resultPanelIcon }}</v-icon>
+                </v-avatar>
+                <div class="min-w-0">
+                  <div class="text-body-2 font-weight-bold">
+                    {{ resultPanelTitle }}
+                  </div>
+                  <div v-if="resolvedAuditRef" class="text-caption text-medium-emphasis ai-mut-mono">
+                    {{ $t('ai_mutation_audit_ref') }}: <strong>{{ resolvedAuditRef }}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div class="d-flex align-center flex-wrap ga-2">
+                <v-btn
+                  v-if="statusValue === 'executed'"
+                  color="#2563EB"
+                  variant="flat"
+                  size="small"
+                  rounded="pill"
+                  prepend-icon="mdi-cog-outline"
+                  class="text-none text-white font-weight-bold px-4"
+                  @click="emit('navigate', '/spare-parts')"
+                >
+                  {{ $t('ai_mutation_open_spare_parts_btn') }}
+                </v-btn>
+                <v-btn
+                  v-else-if="statusValue === 'queued' || statusValue === 'conflict'"
+                  color="#2563EB"
+                  variant="tonal"
+                  size="small"
+                  rounded="pill"
+                  prepend-icon="mdi-refresh"
+                  class="text-none font-weight-bold px-3"
+                  :loading="isBusy"
+                  @click="emit('refresh', proposal.uuid)"
+                >
+                  {{ $t('ai_mutation_refresh_status_btn') }}
+                </v-btn>
+              </div>
+            </div>
+
+            <div v-if="resultSummaryMessage" class="text-body-2 mb-2">
+              {{ resultSummaryMessage }}
+            </div>
+
+            <!-- Timestamps & Verified Outcome Chips -->
+            <div class="d-flex flex-wrap ga-2 mt-2">
+              <v-chip
+                v-if="proposal.confirmed_at"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="12">mdi-check-circle-outline</v-icon>
+                {{ $t('ai_mutation_confirmed_at_label') }}: {{ formatDateTime(proposal.confirmed_at) }}
+              </v-chip>
+              <v-chip
+                v-if="resolvedExecutedAt"
+                size="x-small"
+                color="success"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="12">mdi-clock-check-outline</v-icon>
+                {{ $t('ai_mutation_executed_at_label') }}: {{ formatDateTime(resolvedExecutedAt) }}
+              </v-chip>
+              <v-chip
+                v-if="resolvedQueuedAt"
+                size="x-small"
+                color="#2563EB"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="12">mdi-clock-fast</v-icon>
+                {{ $t('ai_mutation_queued_at_label') }}: {{ formatDateTime(resolvedQueuedAt) }}
+              </v-chip>
+              <v-chip
+                v-if="resolvedMovementRef"
+                size="x-small"
+                color="#2563EB"
+                variant="outlined"
+                class="font-weight-bold ai-mut-mono"
+              >
+                <v-icon start size="12">mdi-swap-horizontal</v-icon>
+                {{ resolvedMovementRef }}
+              </v-chip>
+              <v-chip
+                v-if="resolvedAffectedCount !== null"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ $t('ai_mutation_affected_count') }}: {{ formatNum(resolvedAffectedCount) }}
+              </v-chip>
+            </div>
+          </div>
+
+          <!-- preview_summary.validation_errors Alert -->
+          <v-alert
+            v-if="previewValidationErrors.length > 0"
+            color="error"
+            variant="tonal"
+            rounded="lg"
+            density="compact"
+            icon="mdi-alert-circle-outline"
+            class="mb-4"
+          >
+            <div class="text-caption font-weight-bold mb-1">
+              {{ $t('ai_mutation_validation_errors_title') }}
+            </div>
+            <ul class="pl-4 ma-0 text-caption">
+              <li v-for="(errTxt, eIdx) in previewValidationErrors" :key="'mut-val-err-' + eIdx">
+                {{ errTxt }}
+              </li>
+            </ul>
+          </v-alert>
+
           <!-- Proposal Integrity & Domain Metadata Grid -->
           <div class="ai-mut-meta-grid mb-4">
             <!-- Proposal Hash Chip with Full Tooltip -->
@@ -239,6 +415,149 @@
                 >
                   {{ proposal.operation_type }}
                 </v-chip>
+              </div>
+            </div>
+          </div>
+
+          <!-- Confirmation Requirements Chips -->
+          <div class="mb-4">
+            <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
+              <v-icon size="15" color="#42A5F5">mdi-shield-key-outline</v-icon>
+              <span>{{ $t('ai_mutation_requirements_title') }}</span>
+            </div>
+            <div class="d-flex flex-wrap ga-2">
+              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                <v-icon start size="12">mdi-account-lock-outline</v-icon>
+                {{ $t('ai_mutation_req_owner_only') }}
+              </v-chip>
+              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                <v-icon start size="12">mdi-checkbox-marked-outline</v-icon>
+                {{ $t('ai_mutation_req_checkbox') }}
+              </v-chip>
+              <v-chip
+                v-if="proposal.requires_challenge"
+                size="x-small"
+                color="warning"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-shield-key-outline</v-icon>
+                {{ $t('ai_mutation_req_challenge') }}
+              </v-chip>
+              <v-chip
+                v-if="proposal.duplicate_policy"
+                size="x-small"
+                color="#2563EB"
+                variant="outlined"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-content-duplicate</v-icon>
+                {{ $t('ai_mutation_req_duplicate_policy', { policy: proposal.duplicate_policy }) }}
+              </v-chip>
+              <v-chip
+                v-if="proposal.atomicity_mode"
+                size="x-small"
+                color="#2563EB"
+                variant="outlined"
+                class="font-weight-bold"
+              >
+                <v-icon start size="12">mdi-atom</v-icon>
+                {{ $t('ai_mutation_req_atomicity_mode', { mode: proposal.atomicity_mode }) }}
+              </v-chip>
+            </div>
+          </div>
+
+          <!-- Spare Parts Stock Impact Section (preview_summary.stock_impact) -->
+          <div v-if="stockImpactItems.length > 0" class="mb-4">
+            <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
+              <v-icon size="15" color="#2563EB">mdi-package-variant-closed-check</v-icon>
+              <span>{{ $t('ai_mutation_stock_impact_title') }}</span>
+            </div>
+            <div class="d-flex flex-column ga-2">
+              <div
+                v-for="(item, sIdx) in stockImpactItems"
+                :key="'mut-stock-' + sIdx"
+                class="ai-mut-stock-card rounded-xl border pa-3"
+              >
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                    <v-chip
+                      v-if="item.reference"
+                      size="x-small"
+                      color="#2563EB"
+                      variant="flat"
+                      class="font-weight-bold text-white ai-mut-mono"
+                    >
+                      {{ item.reference }}
+                    </v-chip>
+                    <span class="text-body-2 font-weight-bold text-truncate">
+                      {{ item.name || '—' }}
+                    </span>
+                  </div>
+                  <div class="d-flex align-center flex-wrap ga-2">
+                    <v-chip
+                      v-if="item.movement_type"
+                      size="x-small"
+                      :color="movementBadgeColor(item.movement_type)"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      {{ formatMovementLabel(item.movement_type) }}
+                    </v-chip>
+                    <v-chip
+                      v-if="item.will_trigger_low_stock"
+                      size="x-small"
+                      color="warning"
+                      variant="flat"
+                      class="font-weight-bold text-white"
+                    >
+                      <v-icon start size="12">mdi-alert-outline</v-icon>
+                      {{ $t('ai_mutation_low_stock_alert') }}
+                    </v-chip>
+                  </div>
+                </div>
+
+                <div class="ai-mut-stock-metrics d-flex flex-wrap align-center ga-3">
+                  <div v-if="item.stock_before !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
+                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_stock_before') }}:</span>
+                    <strong class="text-caption ai-mut-mono">{{ formatNum(item.stock_before) }}{{ item.unit ? ` ${item.unit}` : '' }}</strong>
+                  </div>
+
+                  <v-icon v-if="item.stock_before !== null && item.stock_after !== null" size="16" color="#2563EB">
+                    mdi-arrow-right
+                  </v-icon>
+
+                  <div v-if="item.delta !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
+                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_stock_delta') }}:</span>
+                    <strong
+                      class="text-caption ai-mut-mono"
+                      :style="{ color: Number(item.delta) < 0 ? '#EF5350' : '#2E7D32' }"
+                    >
+                      {{ Number(item.delta) > 0 ? `+${formatNum(item.delta)}` : formatNum(item.delta) }}{{ item.unit ? ` ${item.unit}` : '' }}
+                    </strong>
+                  </div>
+
+                  <v-icon v-if="item.delta !== null && item.stock_after !== null" size="16" color="#2563EB">
+                    mdi-arrow-right
+                  </v-icon>
+
+                  <div v-if="item.stock_after !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
+                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_stock_after') }}:</span>
+                    <strong class="text-caption ai-mut-mono" style="color: #2563EB;">
+                      {{ formatNum(item.stock_after) }}{{ item.unit ? ` ${item.unit}` : '' }}
+                    </strong>
+                  </div>
+
+                  <div v-if="item.unit_cost !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
+                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_unit_cost') }}:</span>
+                    <strong class="text-caption ai-mut-mono">{{ formatMoney(item.unit_cost) }} MAD</strong>
+                  </div>
+
+                  <div v-if="item.total_cost !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
+                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_total_cost') }}:</span>
+                    <strong class="text-caption ai-mut-mono" style="color: #2563EB;">{{ formatMoney(item.total_cost) }} MAD</strong>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -331,69 +650,74 @@
           <v-divider color="#42A5F5" class="mb-4" />
 
           <!-- Explicit Confirmation & Challenge Controls -->
-          <div class="ai-mut-confirm-panel rounded-xl border pa-3 pa-sm-4">
-            <v-checkbox
-              v-model="acknowledged"
-              color="#42A5F5"
-              density="compact"
-              hide-details="auto"
-              :disabled="!canInteractWithProposal"
-              class="mb-2"
-            >
-              <template #label>
-                <span class="text-body-2 font-weight-medium">
-                  {{ $t('ai_mutation_acknowledge_label') }}
-                </span>
-              </template>
-            </v-checkbox>
-
-            <!-- High-Impact / Bulk Server-Issued Challenge Phrase -->
-            <div v-if="proposal.requires_challenge" class="mt-3 pt-3 ai-mut-challenge-section">
-              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
-                <div class="d-flex align-center ga-2">
-                  <v-icon size="18" color="warning">mdi-shield-key-outline</v-icon>
-                  <span class="text-body-2 font-weight-bold">
-                    {{ $t('ai_mutation_challenge_required_title') }}
-                  </span>
-                </div>
-
-                <div v-if="proposal.challenge_phrase" class="d-flex align-center ga-2">
-                  <span class="text-caption text-medium-emphasis">
-                    {{ $t('ai_mutation_challenge_phrase_label') }}:
-                  </span>
-                  <v-chip
-                    size="small"
-                    color="#42A5F5"
-                    variant="tonal"
-                    class="font-weight-bold ai-mut-mono ai-mut-challenge-badge"
-                  >
-                    {{ proposal.challenge_phrase }}
-                  </v-chip>
-                </div>
-                <span v-else class="text-caption text-medium-emphasis font-italic">
-                  {{ $t('ai_mutation_challenge_scrubbed') }}
-                </span>
-              </div>
-
-              <v-text-field
-                v-if="proposal.challenge_phrase"
-                v-model="typedChallenge"
-                :label="$t('ai_mutation_challenge_input_label')"
-                :placeholder="$t('ai_mutation_challenge_input_placeholder')"
-                variant="outlined"
-                density="compact"
-                rounded
-                clearable
-                prepend-inner-icon="mdi-key-variant"
+          <div
+            v-if="statusValue === 'awaiting_confirmation' || canCancelProposal"
+            class="ai-mut-confirm-panel rounded-xl border pa-3 pa-sm-4"
+          >
+            <template v-if="statusValue === 'awaiting_confirmation'">
+              <v-checkbox
+                v-model="acknowledged"
                 color="#42A5F5"
+                density="compact"
+                hide-details="auto"
                 :disabled="!canInteractWithProposal"
-                :error="Boolean(typedChallenge) && !challengeMatches"
-                :error-messages="Boolean(typedChallenge) && !challengeMatches ? $t('ai_mutation_challenge_mismatch') : ''"
-                autocomplete="off"
-                spellcheck="false"
-                class="mt-2"
-              />
-            </div>
+                class="mb-2"
+              >
+                <template #label>
+                  <span class="text-body-2 font-weight-medium">
+                    {{ $t('ai_mutation_acknowledge_label') }}
+                  </span>
+                </template>
+              </v-checkbox>
+
+              <!-- High-Impact / Bulk Server-Issued Challenge Phrase -->
+              <div v-if="proposal.requires_challenge" class="mt-3 pt-3 ai-mut-challenge-section">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="18" color="warning">mdi-shield-key-outline</v-icon>
+                    <span class="text-body-2 font-weight-bold">
+                      {{ $t('ai_mutation_challenge_required_title') }}
+                    </span>
+                  </div>
+
+                  <div v-if="proposal.challenge_phrase" class="d-flex align-center ga-2">
+                    <span class="text-caption text-medium-emphasis">
+                      {{ $t('ai_mutation_challenge_phrase_label') }}:
+                    </span>
+                    <v-chip
+                      size="small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      class="font-weight-bold ai-mut-mono ai-mut-challenge-badge"
+                    >
+                      {{ proposal.challenge_phrase }}
+                    </v-chip>
+                  </div>
+                  <span v-else class="text-caption text-medium-emphasis font-italic">
+                    {{ $t('ai_mutation_challenge_scrubbed') }}
+                  </span>
+                </div>
+
+                <v-text-field
+                  v-if="proposal.challenge_phrase"
+                  v-model="typedChallenge"
+                  :label="$t('ai_mutation_challenge_input_label')"
+                  :placeholder="$t('ai_mutation_challenge_input_placeholder')"
+                  variant="outlined"
+                  density="compact"
+                  rounded
+                  clearable
+                  prepend-inner-icon="mdi-key-variant"
+                  color="#42A5F5"
+                  :disabled="!canInteractWithProposal"
+                  :error="Boolean(typedChallenge) && !challengeMatches"
+                  :error-messages="Boolean(typedChallenge) && !challengeMatches ? $t('ai_mutation_challenge_mismatch') : ''"
+                  autocomplete="off"
+                  spellcheck="false"
+                  class="mt-2"
+                />
+              </div>
+            </template>
 
             <!-- Optional Cancellation Reason (AddCharge outlined/compact/rounded style) -->
             <v-text-field
@@ -408,8 +732,8 @@
               hide-details
               prepend-inner-icon="mdi-comment-text-outline"
               color="#42A5F5"
-              :disabled="loading"
-              class="mt-3"
+              :disabled="isBusy"
+              :class="{ 'mt-3': statusValue === 'awaiting_confirmation' }"
             />
           </div>
         </template>
@@ -418,8 +742,9 @@
       <!-- Actions Footer -->
       <v-divider />
       <v-card-actions class="pa-4 d-flex align-center flex-wrap ga-2">
-        <!-- Disabled / Locked Stage 4A Non-Executable Indicator Pill -->
+        <!-- Stage 4A Locked Indicator Pill when non-executable -->
         <v-chip
+          v-if="!proposal?.executable"
           size="small"
           color="warning"
           variant="tonal"
@@ -430,16 +755,29 @@
           {{ $t('ai_mutation_execute_blocked_pill') }}
         </v-chip>
 
+        <!-- Stage 4B Domain-Service Pill when executable -->
+        <v-chip
+          v-else
+          size="small"
+          color="#2563EB"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-icon start size="14">mdi-cog-sync-outline</v-icon>
+          {{ $t('ai_mutation_stage_4b_pill') }}
+        </v-chip>
+
         <v-spacer />
 
         <!-- Cancel Proposal -->
         <v-btn
+          v-if="canCancelProposal"
           color="red-lighten-1"
           variant="tonal"
           rounded="pill"
           prepend-icon="mdi-cancel"
           class="text-none font-weight-bold"
-          :disabled="!canCancelProposal || loading"
+          :disabled="isBusy"
           @click="handleCancel"
         >
           {{ $t('ai_mutation_cancel_btn') }}
@@ -450,14 +788,15 @@
           variant="text"
           rounded="pill"
           class="text-none"
-          :disabled="loading"
+          :disabled="isBusy"
           @click="emit('update:modelValue', false)"
         >
           {{ $t('close') }}
         </v-btn>
 
-        <!-- Confirm Preview (Non-Executable) -->
+        <!-- Confirm Proposal (awaiting_confirmation) -->
         <v-btn
+          v-if="statusValue === 'awaiting_confirmation'"
           color="#42A5F5"
           variant="flat"
           rounded="pill"
@@ -467,7 +806,22 @@
           :disabled="!canSubmitConfirm"
           @click="handleConfirm"
         >
-          {{ $t('ai_mutation_confirm_btn') }}
+          {{ $t('ai_mutation_confirm_proposal_btn') }}
+        </v-btn>
+
+        <!-- Execute Spare Parts Action (confirmed & executable & allowed) -->
+        <v-btn
+          v-else-if="canShowExecuteButton"
+          color="#2563EB"
+          variant="flat"
+          rounded="pill"
+          prepend-icon="mdi-play-circle-outline"
+          class="text-none text-white font-weight-bold px-4"
+          :loading="executing"
+          :disabled="isBusy || previewValidationErrors.length > 0"
+          @click="handleExecute"
+        >
+          {{ $t('ai_mutation_execute_spare_parts_btn') }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -482,13 +836,16 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   proposal: { type: Object, default: null },
   mutationEnabled: { type: Boolean, default: false },
+  executionAllowed: { type: Boolean, default: false },
   loading: { type: Boolean, default: false },
+  executing: { type: Boolean, default: false },
+  executionResult: { type: Object, default: null },
   errorMessage: { type: String, default: '' },
 });
 
-const emit = defineEmits(['update:modelValue', 'confirm', 'cancel']);
+const emit = defineEmits(['update:modelValue', 'confirm', 'cancel', 'execute', 'navigate', 'refresh']);
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const acknowledged = ref(false);
 const typedChallenge = ref('');
@@ -498,6 +855,8 @@ const nowMs = ref(Date.now());
 
 let countdownTimer = null;
 let copyResetTimer = null;
+
+const isBusy = computed(() => Boolean(props.loading || props.executing));
 
 function startCountdown() {
   stopCountdown();
@@ -531,7 +890,7 @@ watch(
   () => [props.modelValue, props.proposal?.uuid],
   ([open]) => {
     if (open) {
-      acknowledged.value = false;
+      acknowledged.value = Boolean(props.proposal?.acknowledged_at);
       typedChallenge.value = '';
       cancelReason.value = '';
       hashCopied.value = false;
@@ -598,13 +957,23 @@ const riskLabel = computed(() => {
 
 const statusValue = computed(() => String(props.proposal?.status || 'draft').toLowerCase());
 
+const isTerminalResultStatus = computed(() =>
+  ['executed', 'queued', 'conflict', 'failed', 'cancelled', 'expired'].includes(statusValue.value)
+);
+
 const statusChipColor = computed(() => {
   switch (statusValue.value) {
+    case 'executed':
     case 'confirmed':
       return 'success';
+    case 'queued':
+      return '#2563EB';
+    case 'conflict':
+      return 'warning';
     case 'cancelled':
       return 'grey-darken-1';
     case 'expired':
+    case 'failed':
       return 'error';
     case 'awaiting_confirmation':
       return 'amber-darken-2';
@@ -631,6 +1000,98 @@ const previewSummary = computed(() => {
   return ps && typeof ps === 'object' ? ps : null;
 });
 
+const effectiveExecutionResult = computed(() => {
+  if (props.executionResult && typeof props.executionResult === 'object') {
+    return props.executionResult;
+  }
+  if (props.proposal?.execution_result && typeof props.proposal.execution_result === 'object') {
+    return props.proposal.execution_result;
+  }
+  if (previewSummary.value?.execution_result && typeof previewSummary.value.execution_result === 'object') {
+    return previewSummary.value.execution_result;
+  }
+  if (props.proposal?.result_summary && typeof props.proposal.result_summary === 'object') {
+    return props.proposal.result_summary;
+  }
+  return null;
+});
+
+const resolvedAuditRef = computed(() =>
+  props.proposal?.audit_ref
+  || effectiveExecutionResult.value?.audit_ref
+  || previewSummary.value?.execution_result?.audit_ref
+  || previewSummary.value?.audit_ref
+  || ''
+);
+
+const showResultPanel = computed(() =>
+  ['executed', 'queued', 'conflict', 'failed'].includes(statusValue.value)
+);
+
+const resultPanelVariant = computed(() => {
+  if (statusValue.value === 'executed') return 'executed';
+  if (statusValue.value === 'queued') return 'queued';
+  if (statusValue.value === 'conflict') return 'conflict';
+  return 'failed';
+});
+
+const resultPanelColor = computed(() => {
+  if (statusValue.value === 'executed') return 'success';
+  if (statusValue.value === 'queued') return '#2563EB';
+  if (statusValue.value === 'conflict') return 'warning';
+  return 'error';
+});
+
+const resultPanelIcon = computed(() => {
+  if (statusValue.value === 'executed') return 'mdi-check-decagram-outline';
+  if (statusValue.value === 'queued') return 'mdi-clock-fast';
+  if (statusValue.value === 'conflict') return 'mdi-source-branch-sync';
+  return 'mdi-alert-circle-outline';
+});
+
+const resultPanelTitle = computed(() => {
+  if (statusValue.value === 'executed') return t('ai_mutation_result_executed_title');
+  if (statusValue.value === 'queued') return t('ai_mutation_result_queued_title');
+  if (statusValue.value === 'conflict') return t('ai_mutation_result_conflict_title');
+  return t('ai_mutation_result_failed_title');
+});
+
+const resultSummaryMessage = computed(() => {
+  const res = effectiveExecutionResult.value;
+  return (
+    res?.message
+    || res?.summary
+    || props.proposal?.execution_message
+    || props.proposal?.error_message
+    || (statusValue.value === 'executed' ? t('ai_mutation_snackbar_executed_desc') : '')
+  );
+});
+
+const resolvedExecutedAt = computed(() =>
+  props.proposal?.executed_at || effectiveExecutionResult.value?.executed_at || null
+);
+
+const resolvedQueuedAt = computed(() =>
+  props.proposal?.queued_at || effectiveExecutionResult.value?.queued_at || null
+);
+
+const resolvedMovementRef = computed(() =>
+  effectiveExecutionResult.value?.movement?.reference
+  || effectiveExecutionResult.value?.spare_part_movement?.reference
+  || effectiveExecutionResult.value?.movement_reference
+  || props.proposal?.movement_reference
+  || ''
+);
+
+const resolvedAffectedCount = computed(() => {
+  const raw = effectiveExecutionResult.value?.affected_count
+    ?? props.proposal?.affected_count
+    ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
 function formatPreviewValue(val) {
   if (val === null || val === undefined || val === '') return '—';
   if (typeof val === 'object') {
@@ -641,6 +1102,58 @@ function formatPreviewValue(val) {
     }
   }
   return String(val);
+}
+
+const previewValidationErrors = computed(() => {
+  const raw = previewSummary.value?.validation_errors;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => (typeof item === 'string' ? item : (item?.message || item?.error || '')))
+    .filter(Boolean);
+});
+
+const stockImpactItems = computed(() => {
+  const raw = previewSummary.value?.stock_impact;
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : (typeof raw === 'object' ? [raw] : []);
+  return list
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => {
+      const stockBefore = item.stock_before ?? item.before ?? null;
+      const delta = item.delta ?? item.quantity_delta ?? item.quantity ?? null;
+      const stockAfter = item.stock_after ?? item.after ?? null;
+      const unitCost = item.unit_cost ?? item.unit_price ?? null;
+      const totalCost = item.total_cost ?? item.total_price ?? item.total_amount ?? null;
+      return {
+        reference: item.reference || item.sku || item.part_reference || item.spare_part_reference || '',
+        name: item.name || item.part_name || item.spare_part_name || '',
+        movement_type: item.movement_type || item.movement || item.type || '',
+        stock_before: stockBefore !== null && stockBefore !== undefined ? Number(stockBefore) : null,
+        delta: delta !== null && delta !== undefined ? Number(delta) : null,
+        stock_after: stockAfter !== null && stockAfter !== undefined ? Number(stockAfter) : null,
+        unit: item.unit || '',
+        unit_cost: unitCost !== null && unitCost !== undefined ? Number(unitCost) : null,
+        total_cost: totalCost !== null && totalCost !== undefined ? Number(totalCost) : null,
+        will_trigger_low_stock: Boolean(item.will_trigger_low_stock),
+      };
+    });
+});
+
+function movementBadgeColor(type) {
+  const tVal = String(type || '').toLowerCase();
+  if (tVal === 'stock_in' || tVal === 'return') return 'success';
+  if (tVal === 'stock_out') return '#2563EB';
+  if (tVal === 'adjustment') return 'warning';
+  if (tVal === 'reversal') return 'error';
+  return '#42A5F5';
+}
+
+function formatMovementLabel(type) {
+  const tVal = String(type || '').toLowerCase();
+  const key = `spare_part_movement_${tVal}`;
+  const translated = t(key);
+  if (translated && translated !== key) return translated;
+  return tVal.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 const diffRows = computed(() => {
@@ -710,26 +1223,53 @@ const challengeMatches = computed(() => {
 
 const canInteractWithProposal = computed(() => {
   if (!props.proposal?.uuid) return false;
-  if (!props.mutationEnabled || props.loading || isExpired.value) return false;
+  if (!props.mutationEnabled || isBusy.value || isExpired.value) return false;
   return statusValue.value === 'awaiting_confirmation';
 });
 
 const canCancelProposal = computed(() => {
   if (!props.proposal?.uuid) return false;
-  return !['confirmed', 'cancelled', 'expired'].includes(statusValue.value);
+  return !['confirmed', 'executed', 'conflict', 'failed', 'cancelled', 'expired'].includes(statusValue.value);
 });
 
 const canSubmitConfirm = computed(() => {
   if (!canInteractWithProposal.value) return false;
+  if (previewValidationErrors.value.length > 0) return false;
   if (!acknowledged.value) return false;
   if (props.proposal?.requires_challenge && !challengeMatches.value) return false;
   return true;
 });
 
+const canShowExecuteButton = computed(() =>
+  statusValue.value === 'confirmed'
+  && Boolean(props.proposal?.executable)
+  && Boolean(props.mutationEnabled)
+  && Boolean(props.executionAllowed)
+  && !isExpired.value
+);
+
 function formatNum(val) {
   const n = Number(val);
   if (!Number.isFinite(n)) return String(val ?? '0');
   return n.toLocaleString();
+}
+
+function formatMoney(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0.00';
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const code = String(locale.value || 'en').toLowerCase().split(/[-_]/)[0];
+  const map = { en: 'en-US', fr: 'fr-FR', es: 'es-ES' };
+  return new Intl.DateTimeFormat(map[code] || 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(d);
 }
 
 async function copyProposalHash() {
@@ -748,7 +1288,7 @@ async function copyProposalHash() {
 }
 
 function handleDialogToggle(val) {
-  if (!val && !props.loading) {
+  if (!val && !isBusy.value) {
     emit('update:modelValue', false);
   }
 }
@@ -763,8 +1303,16 @@ function handleConfirm() {
   });
 }
 
+function handleExecute() {
+  if (!canShowExecuteButton.value || isBusy.value || previewValidationErrors.value.length > 0 || !props.proposal?.uuid) return;
+  emit('execute', {
+    uuid: props.proposal.uuid,
+    proposal_hash: props.proposal.proposal_hash,
+  });
+}
+
 function handleCancel() {
-  if (!canCancelProposal.value || props.loading || !props.proposal?.uuid) return;
+  if (!canCancelProposal.value || isBusy.value || !props.proposal?.uuid) return;
   emit('cancel', {
     uuid: props.proposal.uuid,
     reason: String(cancelReason.value || '').trim(),
@@ -809,6 +1357,35 @@ function handleCancel() {
   border-color: rgba(66, 165, 245, 0.22) !important;
 }
 
+.ai-mut-stock-card {
+  background: rgba(37, 99, 235, 0.05);
+  border-color: rgba(37, 99, 235, 0.24) !important;
+}
+
+.ai-mut-stock-pill {
+  background: rgba(37, 99, 235, 0.07);
+}
+
+.ai-mut-result-panel--executed {
+  background: rgba(46, 125, 50, 0.07);
+  border-color: rgba(46, 125, 50, 0.35) !important;
+}
+
+.ai-mut-result-panel--queued {
+  background: rgba(37, 99, 235, 0.07);
+  border-color: rgba(37, 99, 235, 0.35) !important;
+}
+
+.ai-mut-result-panel--conflict {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.4) !important;
+}
+
+.ai-mut-result-panel--failed {
+  background: rgba(239, 83, 80, 0.08);
+  border-color: rgba(239, 83, 80, 0.4) !important;
+}
+
 .ai-mut-agg-pill {
   background: rgba(66, 165, 245, 0.05);
   border-color: rgba(66, 165, 245, 0.2) !important;
@@ -839,6 +1416,31 @@ function handleCancel() {
 .v-theme--dark .ai-mut-agg-pill {
   background: rgba(66, 165, 245, 0.1);
   border-color: rgba(66, 165, 245, 0.28) !important;
+}
+
+.v-theme--dark .ai-mut-stock-card {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(66, 165, 245, 0.34) !important;
+}
+
+.v-theme--dark .ai-mut-stock-pill {
+  background: rgba(37, 99, 235, 0.2);
+}
+
+.v-theme--dark .ai-mut-result-panel--executed {
+  background: rgba(46, 125, 50, 0.16);
+}
+
+.v-theme--dark .ai-mut-result-panel--queued {
+  background: rgba(37, 99, 235, 0.16);
+}
+
+.v-theme--dark .ai-mut-result-panel--conflict {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.v-theme--dark .ai-mut-result-panel--failed {
+  background: rgba(239, 83, 80, 0.16);
 }
 
 .v-theme--dark .ai-mut-diff-before {
