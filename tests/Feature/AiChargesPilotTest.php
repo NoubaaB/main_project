@@ -327,8 +327,8 @@ function cpProposeConfirmExecute(
 it('1. enforces default disabled kill switches and blocks Charges execution when execution_allowed=false or in production environment', function () {
     expect(config('ai_mutations.enabled'))->toBeFalse()
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse()
-        ->and(config('ai_mutations.stage'))->toBe('4e_production_pilot')
-        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production']);
+        ->and(config('ai_mutations.stage'))->toBe('4f_shipping_pilot')
+        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production', 'shippings']);
 
     $deps = cpSeedDependencies();
     $user = cpRoleUser('ChargesKillSwitchOp', cpFullOperatorPermissions());
@@ -392,9 +392,9 @@ it('1. enforces default disabled kill switches and blocks Charges execution when
             ->assertJson([
                 'ok' => true,
                 'enabled' => true,
-                'stage' => '4e_production_pilot',
+                'stage' => '4f_shipping_pilot',
                 'execution_allowed' => false,
-                'allowed_modules' => ['spare_parts', 'charges', 'production'],
+                'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings'],
             ]);
 
         $this->postJson("/api/ai/mutations/proposals/{$prodProposal['proposal']->uuid}/execute", [
@@ -1500,12 +1500,11 @@ it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeChargeMut
 
     foreach ([
         'warehouse_transfers',
-        'shippings',
+        'inventories',
         'supplier_invoices',
         'client_invoices',
         'supplier_payments',
         'client_payments',
-        'inventories',
     ] as $blockedModule) {
         expect($mutGuard->isExecutionAllowedInCurrentStage($blockedModule))->toBeFalse();
 

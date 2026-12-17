@@ -13,6 +13,8 @@ use App\Services\Ai\Mutations\ChargesMutationCatalog;
 use App\Services\Ai\Mutations\ChargesProposalBuilder;
 use App\Services\Ai\Mutations\ProductionMutationCatalog;
 use App\Services\Ai\Mutations\ProductionProposalBuilder;
+use App\Services\Ai\Mutations\ShippingsMutationCatalog;
+use App\Services\Ai\Mutations\ShippingsProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -21,18 +23,19 @@ use LogicException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Bridges proactive alerts into the existing Stage 4A–4E confirmation workflow.
+ * Bridges proactive alerts into the existing Stage 4A–4F confirmation workflow.
  *
  * Security invariants:
  * - Respects config('ai_mutations.enabled') strictly (403 mutations_disabled).
  * - Never calls confirmProposal() or execute() automatically.
- * - `spare_parts` and allowlisted executable `charges` / `production` actions stage executable-on-confirmation proposals.
- * - Advisory `charges` / `production` drafts and `inventory` strictly stage non-executable Stage 4A drafts (`executable = false`).
+ * - `spare_parts` and allowlisted executable `charges` / `production` / `shippings` actions stage executable-on-confirmation proposals.
+ * - Advisory `charges` / `production` / `shippings` drafts and `inventory` strictly stage non-executable Stage 4A drafts (`executable = false`).
  */
 class AiProactiveProposalHandoffService
 {
     private ChargesProposalBuilder $chargesProposalBuilder;
     private ProductionProposalBuilder $productionProposalBuilder;
+    private ShippingsProposalBuilder $shippingsProposalBuilder;
 
     public function __construct(
         private AiProactivePermissionGuard $permissionGuard,
@@ -41,10 +44,12 @@ class AiProactiveProposalHandoffService
         private AiMutationProposalService $proposalService,
         private SparePartsProposalBuilder $sparePartsProposalBuilder,
         ?ChargesProposalBuilder $chargesProposalBuilder = null,
-        ?ProductionProposalBuilder $productionProposalBuilder = null
+        ?ProductionProposalBuilder $productionProposalBuilder = null,
+        ?ShippingsProposalBuilder $shippingsProposalBuilder = null
     ) {
         $this->chargesProposalBuilder = $chargesProposalBuilder ?? app(ChargesProposalBuilder::class);
         $this->productionProposalBuilder = $productionProposalBuilder ?? app(ProductionProposalBuilder::class);
+        $this->shippingsProposalBuilder = $shippingsProposalBuilder ?? app(ShippingsProposalBuilder::class);
     }
 
     /**
@@ -74,7 +79,11 @@ class AiProactiveProposalHandoffService
         $targetModule = (string) ($permCheck['module'] ?? ($recommended['module'] ?? $alert->module_key));
 
         if (empty($permCheck['allowed'])) {
-            if ($targetModule !== 'production') {
+            if ($targetModule === 'production') {
+                $modulePermCheck = $this->checkProductionAlertProposalPermissions($user, $alert, $recommended);
+            } elseif ($targetModule === 'shippings') {
+                $modulePermCheck = $this->checkShippingsAlertProposalPermissions($user, $alert, $recommended);
+            } else {
                 return [
                     'ok' => false,
                     'status' => 403,
@@ -84,17 +93,16 @@ class AiProactiveProposalHandoffService
                 ];
             }
 
-            $productionPermCheck = $this->checkProductionAlertProposalPermissions($user, $alert, $recommended);
-            if (empty($productionPermCheck['allowed'])) {
+            if (empty($modulePermCheck['allowed'])) {
                 return [
                     'ok' => false,
                     'status' => 403,
                     'code' => 'permission_denied',
-                    'message' => (string) ($productionPermCheck['reason'] ?? 'Missing required permission to stage proposal.'),
-                    'required_permissions' => $productionPermCheck['required_permissions'] ?? [],
+                    'message' => (string) ($modulePermCheck['reason'] ?? 'Missing required permission to stage proposal.'),
+                    'required_permissions' => $modulePermCheck['required_permissions'] ?? [],
                 ];
             }
-            $permCheck = $productionPermCheck;
+            $permCheck = $modulePermCheck;
         }
 
         try {
@@ -147,6 +155,37 @@ class AiProactiveProposalHandoffService
                     ));
                     if (empty($modulePerms)) {
                         $modulePerms = ['production.edit'];
+                    }
+                    $proposal = $this->stageNonExecutableDraft(
+                        $user,
+                        $alert,
+                        $targetModule,
+                        $recommended,
+                        $prefill,
+                        $modulePerms,
+                        $overrides,
+                        $request
+                    );
+                }
+            } elseif ($targetModule === 'shippings') {
+                $shippingsAction = $this->resolveAllowlistedShippingsAction($recommended);
+                if (!empty($recommended['executable']) && $shippingsAction !== null) {
+                    $proposal = $this->stageShippingsProposal(
+                        $user,
+                        $alert,
+                        $shippingsAction,
+                        $recommended,
+                        $prefill,
+                        $overrides,
+                        $request
+                    );
+                } else {
+                    $modulePerms = array_values(array_filter(
+                        (array) ($permCheck['required_permissions'] ?? ['shippings.edit']),
+                        static fn (string $p): bool => !Role::isExplicitOptInPermission($p)
+                    ));
+                    if (empty($modulePerms)) {
+                        $modulePerms = ['shippings.edit'];
                     }
                     $proposal = $this->stageNonExecutableDraft(
                         $user,
@@ -530,6 +569,175 @@ class AiProactiveProposalHandoffService
     }
 
     /**
+     * Evaluate Shippings alert proposal staging permissions when AiProactivePermissionGuard
+     * has not yet registered a dedicated `shippings` branch.
+     *
+     * @param array<string, mixed> $recommended
+     * @return array{
+     *   allowed: bool,
+     *   reason: ?string,
+     *   module: string,
+     *   executable: bool,
+     *   required_permissions: array<int, string>
+     * }
+     */
+    private function checkShippingsAlertProposalPermissions(
+        User $user,
+        AiProactiveAlert $alert,
+        array $recommended
+    ): array {
+        if (!$this->permissionGuard->canAccessAlert($user, $alert)) {
+            return [
+                'allowed' => false,
+                'reason' => 'You do not have permission to access this proactive alert.',
+                'module' => 'shippings',
+                'executable' => false,
+                'required_permissions' => [],
+            ];
+        }
+
+        if (!$this->mutationGuard->hasMutationPermission($user, 'ai.mutations.propose')) {
+            return [
+                'allowed' => false,
+                'reason' => 'Missing explicit opt-in permission: ai.mutations.propose.',
+                'module' => 'shippings',
+                'executable' => false,
+                'required_permissions' => ['ai.mutations.propose'],
+            ];
+        }
+
+        $shippingsAction = $this->resolveAllowlistedShippingsAction($recommended);
+        if (!empty($recommended['executable']) && $shippingsAction !== null) {
+            $actionMeta = ShippingsMutationCatalog::getAction($shippingsAction);
+            $actionPerms = (array) ($actionMeta['required_permissions'] ?? []);
+            $requiredPerms = array_values(array_unique(array_merge(['ai.mutations.propose'], $actionPerms)));
+
+            foreach ($actionPerms as $perm) {
+                if (!$user->hasPermission((string) $perm)) {
+                    return [
+                        'allowed' => false,
+                        'reason' => "Missing required Shippings permission ({$perm}) for '{$shippingsAction}'.",
+                        'module' => 'shippings',
+                        'executable' => true,
+                        'required_permissions' => $requiredPerms,
+                    ];
+                }
+            }
+
+            return [
+                'allowed' => true,
+                'reason' => null,
+                'module' => 'shippings',
+                'executable' => true,
+                'required_permissions' => $requiredPerms,
+            ];
+        }
+
+        foreach (['shippings.create', 'shippings.edit'] as $candidate) {
+            if ($this->permissionGuard->hasPermissionOrAny($user, $candidate)) {
+                return [
+                    'allowed' => true,
+                    'reason' => null,
+                    'module' => 'shippings',
+                    'executable' => false,
+                    'required_permissions' => ['ai.mutations.propose', $candidate],
+                ];
+            }
+        }
+
+        return [
+            'allowed' => false,
+            'reason' => 'Missing permission to prepare a shipping draft proposal.',
+            'module' => 'shippings',
+            'executable' => false,
+            'required_permissions' => ['ai.mutations.propose', 'shippings.edit'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $recommended
+     */
+    private function resolveAllowlistedShippingsAction(array $recommended): ?string
+    {
+        $candidate = trim((string) ($recommended['action_name'] ?? ''));
+        if ($candidate === '' && !empty($recommended['action_type'])) {
+            $actionType = trim((string) $recommended['action_type']);
+            if (str_starts_with($actionType, 'shippings.')) {
+                $candidate = substr($actionType, strlen('shippings.'));
+            } elseif (str_starts_with($actionType, 'shipping.')) {
+                $candidate = substr($actionType, strlen('shipping.'));
+            } else {
+                $candidate = $actionType;
+            }
+        }
+
+        if ($candidate === '' || ShippingsMutationCatalog::getAction($candidate) === null) {
+            return null;
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Stage a Stage 4F allowlisted Shippings proposal (executable ONLY after explicit human confirmation).
+     *
+     * @param array<string, mixed> $recommended
+     * @param array<string, mixed> $prefill
+     * @param array<string, mixed> $overrides
+     */
+    private function stageShippingsProposal(
+        User $user,
+        AiProactiveAlert $alert,
+        string $actionName,
+        array $recommended,
+        array $prefill,
+        array $overrides,
+        ?Request $request
+    ): AiMutationProposal {
+        $actionMeta = ShippingsMutationCatalog::getAction($actionName);
+        if ($actionMeta === null) {
+            throw new InvalidArgumentException("Action '{$actionName}' is not allowlisted for Shippings proposals.");
+        }
+
+        if (!$this->mutationGuard->hasMutationPermission($user, 'ai.mutations.propose')) {
+            throw new HttpException(403, 'Missing explicit opt-in permission: ai.mutations.propose.', null, [], 403);
+        }
+
+        foreach ((array) ($actionMeta['required_permissions'] ?? []) as $perm) {
+            if (!$user->hasPermission((string) $perm)) {
+                throw new HttpException(
+                    403,
+                    "Missing required Shippings permission ({$perm}) for '{$actionName}'.",
+                    null,
+                    [],
+                    403
+                );
+            }
+        }
+
+        $overridePayload = is_array($overrides['payload'] ?? null) ? $overrides['payload'] : $overrides;
+        unset($overridePayload['summary'], $overridePayload['duplicate_policy'], $overridePayload['atomicity_mode']);
+        $payload = array_merge($prefill, $overridePayload);
+
+        if (
+            in_array($actionName, ['update_draft_shipping', 'submit_draft_shipping', 'cancel_draft_shipping'], true)
+            && !isset($payload['shipping_id'])
+            && !isset($payload['id'])
+            && !empty($alert->entity_id)
+        ) {
+            $payload['shipping_id'] = (int) $alert->entity_id;
+        }
+
+        return $this->shippingsProposalBuilder->propose($user, [
+            'module_key' => ShippingsMutationCatalog::MODULE_KEY,
+            'action_name' => $actionName,
+            'payload' => $payload,
+            'duplicate_policy' => (string) ($overrides['duplicate_policy'] ?? ($recommended['duplicate_policy'] ?? 'reject')),
+            'summary' => (string) ($overrides['summary'] ?? $recommended['summary'] ?? "Proactive shipping proposal for {$alert->title}"),
+        ], $request);
+    }
+
+    /**
      * Stage a Stage 4A non-executable draft for Charges, Production, or Inventory (`executable = false`).
      *
      * @param array<string, mixed> $recommended
@@ -550,25 +758,29 @@ class AiProactiveProposalHandoffService
         $actionName = match ($targetModule) {
             'charges' => 'review_settlement',
             'production' => 'review_production',
+            'shippings' => 'review_shipping',
             default => 'reconcile_draft',
         };
         $operationType = match ($targetModule) {
-            'charges', 'production' => 'create',
+            'charges', 'production', 'shippings' => 'create',
             default => 'update',
         };
         $domainService = match ($targetModule) {
             'charges' => 'App\\Services\\Charges\\ChargeDraftService',
             'production' => 'App\\Services\\Production\\ProductionDraftService',
+            'shippings' => 'App\\Services\\Shippings\\ShippingDraftService',
             default => 'App\\Services\\Inventory\\InventoryReconciliationDraftService',
         };
         $defaultActionType = match ($targetModule) {
             'charges' => 'charges.review_settlement',
             'production' => 'production.review_production',
+            'shippings' => 'shippings.review_shipping',
             default => 'inventory.reconcile_draft',
         };
         $summaryText = match ($targetModule) {
             'charges' => "Non-executable settlement/charge draft from alert: {$alert->title}",
             'production' => "Non-executable production draft from alert: {$alert->title}",
+            'shippings' => "Non-executable shipping draft from alert: {$alert->title}",
             default => "Non-executable inventory reconciliation draft from alert: {$alert->title}",
         };
 

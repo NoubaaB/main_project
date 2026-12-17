@@ -605,6 +605,6 @@ test('fail-closed error modes handle ConnectException, HTTP 500, empty catalog, 
 test('production AI mutation defaults remain strictly disabled for stage 4b spare parts pilot', function () {
     expect(config('ai_mutations.enabled'))->toBeFalse()
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse()
-        ->and(config('ai_mutations.stage'))->toBe('4e_production_pilot')
-        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production']);
+        ->and(config('ai_mutations.stage'))->toBe('4f_shipping_pilot')
+        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production', 'shippings']);
 });

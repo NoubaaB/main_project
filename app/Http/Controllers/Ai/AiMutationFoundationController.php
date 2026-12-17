@@ -12,6 +12,7 @@ use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\AiMutationProposalService;
 use App\Services\Ai\Mutations\ChargesProposalBuilder;
 use App\Services\Ai\Mutations\ProductionProposalBuilder;
+use App\Services\Ai\Mutations\ShippingsProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,7 +23,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 /**
- * Stage 4A-4E AI Mutation Safety Foundation, Spare Parts Pilot, Charges Pilot & Production Pilot API controller.
+ * Stage 4A-4F AI Mutation Safety Foundation, Spare Parts Pilot, Charges Pilot, Production Pilot & Shippings Pilot API controller.
  *
  * Audit logs expose strictly read-only GET access with zero PUT/PATCH/DELETE endpoints.
  */
@@ -31,6 +32,7 @@ class AiMutationFoundationController extends Controller
     private SparePartsProposalBuilder $sparePartsProposalBuilder;
     private ChargesProposalBuilder $chargesProposalBuilder;
     private ProductionProposalBuilder $productionProposalBuilder;
+    private ShippingsProposalBuilder $shippingsProposalBuilder;
     private AiMutationAuditService $auditService;
 
     public function __construct(
@@ -39,16 +41,18 @@ class AiMutationFoundationController extends Controller
         ?SparePartsProposalBuilder $sparePartsProposalBuilder = null,
         ?AiMutationAuditService $auditService = null,
         ?ChargesProposalBuilder $chargesProposalBuilder = null,
-        ?ProductionProposalBuilder $productionProposalBuilder = null
+        ?ProductionProposalBuilder $productionProposalBuilder = null,
+        ?ShippingsProposalBuilder $shippingsProposalBuilder = null
     ) {
         $this->sparePartsProposalBuilder = $sparePartsProposalBuilder ?? app(SparePartsProposalBuilder::class);
         $this->auditService = $auditService ?? app(AiMutationAuditService::class);
         $this->chargesProposalBuilder = $chargesProposalBuilder ?? app(ChargesProposalBuilder::class);
         $this->productionProposalBuilder = $productionProposalBuilder ?? app(ProductionProposalBuilder::class);
+        $this->shippingsProposalBuilder = $shippingsProposalBuilder ?? app(ShippingsProposalBuilder::class);
     }
 
     /**
-     * Report Stage 4E kill-switch state, stage identifier, allowed modules, and strict opt-in permissions.
+     * Report Stage 4F kill-switch state, stage identifier, allowed modules, and strict opt-in permissions.
      */
     public function status(Request $request): JsonResponse
     {
@@ -58,9 +62,9 @@ class AiMutationFoundationController extends Controller
         return response()->json([
             'ok' => true,
             'enabled' => $this->guard->isKillSwitchEnabled(),
-            'stage' => (string) config('ai_mutations.stage', '4e_production_pilot'),
+            'stage' => (string) config('ai_mutations.stage', '4f_shipping_pilot'),
             'execution_allowed' => $this->guard->isExecutionAllowedInCurrentStage(),
-            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges', 'production'])),
+            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges', 'production', 'shippings'])),
             'high_impact_row_threshold' => (int) config('ai_mutations.high_impact_row_threshold', 10),
             'sync_bulk_threshold' => (int) config('ai_mutations.sync_bulk_threshold', 10),
             'high_value_mad_threshold' => (float) config('ai_mutations.high_value_mad_threshold', 10000),
@@ -98,6 +102,17 @@ class AiMutationFoundationController extends Controller
         return $this->stageProposalWithBuilder(
             $request,
             fn (User $user): AiMutationProposal => $this->productionProposalBuilder->propose($user, $request->all(), $request)
+        );
+    }
+
+    /**
+     * Stage a server-validated Shippings mutation proposal in `awaiting_confirmation` state.
+     */
+    public function proposeShippings(Request $request): JsonResponse
+    {
+        return $this->stageProposalWithBuilder(
+            $request,
+            fn (User $user): AiMutationProposal => $this->shippingsProposalBuilder->propose($user, $request->all(), $request)
         );
     }
 
@@ -381,6 +396,10 @@ class AiMutationFoundationController extends Controller
 
         if ($moduleKey === 'production') {
             return '#00897B';
+        }
+
+        if ($moduleKey === 'shippings') {
+            return '#4643a0';
         }
 
         return '#42A5F5';

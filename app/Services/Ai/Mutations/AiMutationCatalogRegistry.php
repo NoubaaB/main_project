@@ -4,10 +4,10 @@ namespace App\Services\Ai\Mutations;
 
 /**
  * Central allowlist dispatcher across Stage 4B (spare_parts), Stage 4D (charges),
- * and Stage 4E (production).
+ * Stage 4E (production), and Stage 4F (shippings).
  *
- * Strictly rejects any other module (`shippings`, `supplier_invoices`,
- * `client_invoices`, `inventory`, `warehouse_transfers`, etc.).
+ * Strictly rejects any other module (`supplier_invoices`, `client_invoices`,
+ * `payments`, `inventory`, `warehouse_transfers`, `users`, `roles`, `settings`, etc.).
  */
 final class AiMutationCatalogRegistry
 {
@@ -20,6 +20,7 @@ final class AiMutationCatalogRegistry
         SparePartsMutationCatalog::MODULE_KEY => SparePartsMutationCatalog::class,
         ChargesMutationCatalog::MODULE_KEY => ChargesMutationCatalog::class,
         ProductionMutationCatalog::MODULE_KEY => ProductionMutationCatalog::class,
+        ShippingsMutationCatalog::MODULE_KEY => ShippingsMutationCatalog::class,
     ];
 
     /**

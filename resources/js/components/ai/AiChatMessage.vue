@@ -676,14 +676,15 @@
                   />
                 </div>
 
-                <!-- 4) Stage 4B / 4D / 4E Mutation Proposal Card OR Retired Legacy CRUD Card -->
+                <!-- 4) Stage 4B / 4D / 4E / 4F Mutation Proposal Card OR Retired Legacy CRUD Card -->
                 <v-card
                   v-if="isMutationProposal"
                   class="rounded-xl border pa-4 mt-4 ai-action-card ai-mutation-proposal-card"
                   :class="{
-                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal && !isProductionProposal,
+                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal && !isProductionProposal && !isShippingProposal,
                     'ai-mutation-proposal-card--charges': isChargesProposal,
                     'ai-mutation-proposal-card--production': isProductionProposal,
+                    'ai-mutation-proposal-card--shippings': isShippingProposal,
                   }"
                   :dir="isCardRtl ? 'rtl' : 'auto'"
                   elevation="0"
@@ -699,9 +700,11 @@
                         <v-icon size="18" :color="proposalAccentColor">
                           {{ isProductionProposal
                             ? (mutationProposal.executable ? 'mdi-factory' : 'mdi-shield-check-outline')
-                            : (isChargesProposal
-                                ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
-                                : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline')) }}
+                            : (isShippingProposal
+                                ? (mutationProposal.executable ? 'mdi-truck-fast-outline' : 'mdi-shield-check-outline')
+                                : (isChargesProposal
+                                    ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
+                                    : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline'))) }}
                         </v-icon>
                       </v-avatar>
                       <div class="min-w-0">
@@ -950,8 +953,125 @@
                     </div>
                   </div>
 
+                  <!-- Shipping Stage Contextual Action Hint -->
+                  <div v-if="isShippingProposal && shippingCardHint" class="mb-3">
+                    <v-chip
+                      size="small"
+                      color="#4643a0"
+                      variant="tonal"
+                      class="font-weight-medium ai-shipping-hint-chip"
+                    >
+                      <v-icon start size="14" color="#4643a0">mdi-truck-fast-outline</v-icon>
+                      <span class="text-wrap">{{ shippingCardHint }}</span>
+                    </v-chip>
+                  </div>
+
+                  <!-- Shipping Stage Summary & Financial Pills -->
+                  <div v-if="isShippingProposal && shippingSummary" class="mb-3">
+                    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                      <v-chip
+                        v-if="shippingTotalTtc !== null"
+                        size="x-small"
+                        color="#4643a0"
+                        variant="flat"
+                        class="font-weight-bold text-white"
+                      >
+                        <v-icon start size="12">mdi-cash-multiple</v-icon>
+                        <span>{{ $t('ai_mutation_shipping_total_ttc') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                          {{ formatChargeMoney(shippingTotalTtc) }} {{ shippingSummary.currency || 'MAD' }}
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="shippingTotalWeight !== null"
+                        size="x-small"
+                        color="#4643a0"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-scale</v-icon>
+                        <span>{{ $t('ai_mutation_shipping_total_weight') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                          {{ formatChargeNum(shippingTotalWeight) }} Kg
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="shippingDirection"
+                        size="x-small"
+                        color="#4643a0"
+                        variant="outlined"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">{{ shippingDirection === 'export' ? 'mdi-earth' : 'mdi-map-marker-path' }}</v-icon>
+                        {{ shippingDirection === 'export' ? $t('ai_mutation_shipping_direction_export') : $t('ai_mutation_shipping_direction_local') }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="shippingClientLabel"
+                        size="x-small"
+                        color="#4643a0"
+                        variant="outlined"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-account-tie-outline</v-icon>
+                        {{ $t('ai_mutation_shipping_client_label') }}: {{ shippingClientLabel }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="shippingLotBadge"
+                        size="x-small"
+                        color="#4643a0"
+                        variant="outlined"
+                        class="font-weight-bold ai-mut-card-mono"
+                        dir="ltr"
+                      >
+                        <v-icon start size="12">mdi-barcode</v-icon>
+                        <span>{{ $t('ai_mutation_shipping_lot_traceability') }}:</span>
+                        <span class="ms-1">{{ shippingLotBadge }}</span>
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        :color="shippingDraftStateColor"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-file-document-edit-outline</v-icon>
+                        {{ shippingDraftStateLabel }}
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        color="#4643a0"
+                        variant="outlined"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-calculator-variant-outline</v-icon>
+                        {{ $t('ai_mutation_shipping_server_recomputed_badge') }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="shippingPlafondWarning"
+                        size="x-small"
+                        color="warning"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-gauge</v-icon>
+                        {{ $t('ai_mutation_shipping_plafond_warning') }}
+                      </v-chip>
+                    </div>
+
+                    <div class="ai-shipping-notice-bar rounded-lg border px-3 py-2 text-caption d-flex align-start ga-2">
+                      <v-icon size="15" color="#4643a0" class="mt-0 flex-shrink-0">mdi-shield-check-outline</v-icon>
+                      <span class="text-medium-emphasis">{{ $t('ai_mutation_shipping_no_ledger_notice') }}</span>
+                    </div>
+                  </div>
+
                   <div class="d-flex align-center flex-wrap ga-2 mb-3">
-                    <v-chip size="x-small" :color="isProductionProposal ? '#00897B' : '#42A5F5'" variant="tonal" class="font-weight-bold">
+                    <v-chip size="x-small" :color="isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5')" variant="tonal" class="font-weight-bold">
                       <v-icon start size="12">mdi-bullseye-arrow</v-icon>
                       {{ $t('ai_mutation_target_count') }}: {{ mutationProposal.target_count ?? 0 }}
                     </v-chip>
@@ -959,7 +1079,7 @@
                     <v-chip
                       v-if="mutationProposal.expires_at"
                       size="x-small"
-                      :color="mutationProposalExpired ? 'error' : (isProductionProposal ? '#00897B' : '#42A5F5')"
+                      :color="mutationProposalExpired ? 'error' : (isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5'))"
                       variant="outlined"
                       class="font-weight-medium"
                     >
@@ -986,7 +1106,7 @@
                       type="button"
                       size="small"
                       variant="flat"
-                      :color="isProductionProposal ? '#00897B' : '#42A5F5'"
+                      :color="isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5')"
                       rounded="pill"
                       class="ai-pressable text-white font-weight-bold px-4"
                       prepend-icon="mdi-shield-check-outline"
@@ -1903,8 +2023,13 @@ const isProductionProposal = computed(() =>
   String(mutationProposal.value?.module_key || '').toLowerCase() === 'production'
 );
 
+const isShippingProposal = computed(() =>
+  String(mutationProposal.value?.module_key || '').toLowerCase() === 'shippings'
+);
+
 const proposalAccentColor = computed(() => {
   if (isProductionProposal.value) return '#00897B';
+  if (isShippingProposal.value) return '#4643a0';
   if (isChargesProposal.value) return '#42A5F5';
   return mutationProposal.value?.executable ? '#2563EB' : '#42A5F5';
 });
@@ -2107,6 +2232,131 @@ const productionDraftStateColor = computed(() => {
   return '#00897B';
 });
 
+const shippingCardHint = computed(() => {
+  if (!isShippingProposal.value) return '';
+  const action = String(mutationProposal.value?.action_name || '').toLowerCase();
+  if (action === 'submit_draft_shipping') return t('ai_mutation_shipping_card_submit_hint');
+  if (action === 'cancel_draft_shipping') return t('ai_mutation_shipping_card_cancel_hint');
+  if (action === 'bulk_create_draft_shippings') return t('ai_mutation_shipping_card_bulk_hint');
+  return t('ai_mutation_shipping_card_draft_hint');
+});
+
+const shippingSummary = computed(() => {
+  if (!isShippingProposal.value) return null;
+  const ss = mutationProposal.value?.preview_summary?.shipping_summary;
+  if (ss && typeof ss === 'object') return ss;
+  const fs = mutationProposal.value?.preview_summary?.financial_summary;
+  return fs && typeof fs === 'object' ? fs : null;
+});
+
+const shippingTotalTtc = computed(() => {
+  const ss = shippingSummary.value;
+  if (!ss) return null;
+  const raw = ss.total_ttc ?? mutationProposal.value?.preview_summary?.financial_summary?.total_ttc ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const shippingTotalWeight = computed(() => {
+  const ss = shippingSummary.value;
+  if (!ss) return null;
+  const raw = ss.total_weight_kg ?? ss.total_weight ?? mutationProposal.value?.preview_summary?.financial_summary?.total_weight_kg ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const shippingDirection = computed(() => {
+  const ss = shippingSummary.value;
+  const shipPayload = mutationProposal.value?.normalized_payload?.shipping;
+  const target0 = Array.isArray(mutationProposal.value?.target_identifiers)
+    ? mutationProposal.value.target_identifiers[0]
+    : null;
+  const raw = ss?.direction ?? shipPayload?.direction ?? target0?.direction ?? '';
+  const dir = String(raw || '').toLowerCase();
+  if (dir === 'export' || dir === 'local') return dir;
+  return '';
+});
+
+const shippingClientLabel = computed(() => {
+  const ss = shippingSummary.value;
+  const ps = mutationProposal.value?.preview_summary;
+  const shipPayload = mutationProposal.value?.normalized_payload?.shipping;
+  const target0 = Array.isArray(mutationProposal.value?.target_identifiers)
+    ? mutationProposal.value.target_identifiers[0]
+    : null;
+  const name = ss?.client_name || ps?.client_name || shipPayload?.client_name;
+  if (name) return String(name);
+  const id = ss?.client_id ?? ps?.client_id ?? shipPayload?.client_id ?? target0?.client_id;
+  return id !== null && id !== undefined && id !== '' ? `#${id}` : '';
+});
+
+const shippingLotBadge = computed(() => {
+  const ss = shippingSummary.value;
+  const shipPayload = mutationProposal.value?.normalized_payload?.shipping;
+  const targetList = Array.isArray(mutationProposal.value?.target_identifiers)
+    ? mutationProposal.value.target_identifiers
+    : [];
+  const bulkItems = Array.isArray(mutationProposal.value?.normalized_payload?.items)
+    ? mutationProposal.value.normalized_payload.items
+    : [];
+  const stockImpact = Array.isArray(mutationProposal.value?.preview_summary?.stock_impact)
+    ? mutationProposal.value.preview_summary.stock_impact
+    : [];
+
+  const toList = (val) => (Array.isArray(val) ? val : (val ? [val] : []));
+  const raw = [
+    ...toList(ss?.shipping_tracking_number),
+    ...toList(ss?.tracking_onp_numbers),
+    ...toList(shipPayload?.shipping_tracking_number),
+    ...toList(shipPayload?.tracking_onp_numbers),
+    ...targetList.flatMap((tItem) => [
+      ...toList(tItem?.shipping_tracking_number),
+      ...toList(tItem?.tracking_onp_numbers),
+    ]),
+    ...bulkItems.flatMap((bItem) => [
+      ...toList(bItem?.shipping_tracking_number),
+      ...toList(bItem?.tracking_onp_numbers),
+    ]),
+    ...stockImpact.map((sItem) => sItem?.lot_number || (sItem?.selected_balance_id ? `Lot #${sItem.selected_balance_id}` : '')),
+  ];
+  const list = [...new Set(raw.map((v) => String(v || '').trim()).filter(Boolean))];
+  if (list.length === 0) return '';
+  return list.length > 1 ? `${list[0]} (+${list.length - 1})` : list[0];
+});
+
+const shippingPlafondWarning = computed(() => {
+  const p = shippingSummary.value?.client_plafond
+    || shippingSummary.value?.plafond
+    || mutationProposal.value?.preview_summary?.financial_summary?.plafond;
+  return Boolean(p && (p.is_reached || p.is_blocked));
+});
+
+const shippingDraftStateKey = computed(() => {
+  const ss = shippingSummary.value;
+  const action = String(mutationProposal.value?.action_name || '').toLowerCase();
+  if (action === 'cancel_draft_shipping' || mutationProposalStatus.value === 'cancelled' || ss?.is_cancelled || ss?.deleted_at) {
+    return 'cancelled';
+  }
+  if (Boolean(ss?.allow_invoice)) {
+    return 'invoicing_ready';
+  }
+  return 'draft';
+});
+
+const shippingDraftStateLabel = computed(() => {
+  if (shippingDraftStateKey.value === 'cancelled') return t('ai_mutation_shipping_state_cancelled');
+  if (shippingDraftStateKey.value === 'invoicing_ready') return t('ai_mutation_shipping_state_invoicing_ready');
+  return t('ai_mutation_shipping_state_draft');
+});
+
+const shippingDraftStateColor = computed(() => {
+  if (shippingDraftStateKey.value === 'cancelled') return 'error';
+  if (shippingDraftStateKey.value === 'invoicing_ready') return 'success';
+  return '#4643a0';
+});
+
 const mutationProposalStatus = computed(() =>
   String(mutationProposal.value?.status || 'draft').toLowerCase()
 );
@@ -2140,7 +2390,7 @@ const mutationStatusColor = computed(() => {
     case 'confirmed':
       return 'success';
     case 'queued':
-      return isProductionProposal.value ? '#00897B' : (isChargesProposal.value ? '#42A5F5' : '#2563EB');
+      return isProductionProposal.value ? '#00897B' : (isShippingProposal.value ? '#4643a0' : (isChargesProposal.value ? '#42A5F5' : '#2563EB'));
     case 'conflict':
       return 'warning';
     case 'cancelled':
@@ -2467,6 +2717,33 @@ function handleRowClick() {
 .ai-msg-row--dark .ai-production-notice-bar {
   border-color: rgba(38, 166, 154, 0.36) !important;
   background: rgba(0, 137, 123, 0.14);
+}
+
+.ai-mutation-proposal-card--shippings {
+  border-color: rgba(70, 67, 160, 0.48) !important;
+  background: linear-gradient(135deg, rgba(55, 46, 125, 0.04) 0%, rgba(70, 67, 160, 0.05) 40%, rgba(108, 102, 187, 0.08) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--shippings {
+  background: linear-gradient(135deg, rgba(55, 46, 125, 0.22) 0%, rgba(70, 67, 160, 0.16) 40%, rgba(108, 102, 187, 0.14) 100%);
+  border-color: rgba(108, 102, 187, 0.5) !important;
+}
+
+.ai-shipping-hint-chip {
+  height: auto !important;
+  min-height: 24px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.ai-shipping-notice-bar {
+  border-color: rgba(70, 67, 160, 0.32) !important;
+  background: rgba(70, 67, 160, 0.06);
+}
+
+.ai-msg-row--dark .ai-shipping-notice-bar {
+  border-color: rgba(108, 102, 187, 0.38) !important;
+  background: rgba(70, 67, 160, 0.16);
 }
 
 .ai-mut-card-mono {
