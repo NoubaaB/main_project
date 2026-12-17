@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\Mutations;
 
+use App\Models\Role;
 use App\Models\User;
 use App\Services\Ai\Agent\AiPermissionGuard;
 use App\Services\Ai\Agent\AiToolInterface;
@@ -9,16 +10,18 @@ use InvalidArgumentException;
 use LogicException;
 
 /**
- * Isolated Stage 4B registry for proposal-only mutation tools.
+ * Isolated Stage 4B/4D registry for proposal-only mutation tools.
  *
  * Kept strictly separate from `AiToolRegistry` (which remains 100% read-only).
- * Exposes `propose_spare_part_mutation` ONLY when `AI_MUTATIONS_ENABLED=true`
- * AND the user holds `ai.mutations.propose` AND `spare_parts.view`.
+ * Exposes `propose_spare_part_mutation` / `propose_charge_mutation` ONLY when
+ * `AI_MUTATIONS_ENABLED=true` AND the user holds `ai.mutations.propose` AND the
+ * tool's required module permission(s) (e.g. `spare_parts.view`, `charges.view`).
  */
 class AiProposalToolRegistry
 {
     private const ALLOWED_PROPOSAL_TOOLS = [
         'propose_spare_part_mutation',
+        'propose_charge_mutation',
     ];
 
     /** @var array<string, AiToolInterface> */
@@ -59,7 +62,7 @@ class AiProposalToolRegistry
     }
 
     /**
-     * Check whether proposal tools can be exposed to this user in the current environment.
+     * Check whether at least one registered proposal tool can be exposed to this user.
      */
     public function canExposeTools(User $user): bool
     {
@@ -76,7 +79,14 @@ class AiProposalToolRegistry
             return false;
         }
 
-        return $user->hasPermission('spare_parts.view');
+        foreach ($this->tools as $tool) {
+            $check = $this->canExecuteProposalTool($user, $tool);
+            if (!empty($check['allowed'])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -86,9 +96,13 @@ class AiProposalToolRegistry
      */
     public function canExecuteProposalTool(User $user, AiToolInterface $tool): array
     {
+        $toolPermissions = array_values(array_unique(array_filter(
+            array_map('strval', $tool->requiredPermissions()),
+            static fn (string $p): bool => trim($p) !== ''
+        )));
         $required = array_values(array_unique(array_merge(
-            ['ai.mutations.propose', 'spare_parts.view'],
-            $tool->requiredPermissions()
+            ['ai.mutations.propose'],
+            $toolPermissions
         )));
 
         if (!$this->mutationGuard->isKillSwitchEnabled()) {
@@ -100,7 +114,7 @@ class AiProposalToolRegistry
         }
 
         // Call hasMutationPermission() FIRST so $user and $user->role are refreshed from DB
-        // before evaluating is_active, ai_prompt.view, and spare_parts.view.
+        // before evaluating is_active, ai_prompt.view, and module permissions.
         $hasProposePermission = $this->mutationGuard->hasMutationPermission($user, 'ai.mutations.propose');
 
         if ($user->is_active === false) {
@@ -127,12 +141,25 @@ class AiProposalToolRegistry
             ];
         }
 
-        if (!$user->hasPermission('spare_parts.view')) {
-            return [
-                'allowed' => false,
-                'required_permissions' => $required,
-                'reason' => 'Missing required module permission: spare_parts.view.',
-            ];
+        foreach ($toolPermissions as $perm) {
+            if (Role::isExplicitOptInPermission($perm)) {
+                if (!$this->mutationGuard->hasMutationPermission($user, $perm)) {
+                    return [
+                        'allowed' => false,
+                        'required_permissions' => $required,
+                        'reason' => "Missing required explicit opt-in permission: {$perm}.",
+                    ];
+                }
+                continue;
+            }
+
+            if (!$user->hasPermission($perm)) {
+                return [
+                    'allowed' => false,
+                    'required_permissions' => $required,
+                    'reason' => "Missing required module permission: {$perm}.",
+                ];
+            }
         }
 
         return [

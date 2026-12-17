@@ -48,11 +48,13 @@ class AppServiceProvider extends ServiceProvider
             return $registry;
         });
         $this->app->singleton(\App\Services\SpareParts\SparePartsDomainService::class);
+        $this->app->singleton(\App\Services\Charges\ChargesDomainService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationAuditService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationExecutionService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationProposalService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\SparePartsProposalBuilder::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\ChargesProposalBuilder::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiProposalToolRegistry::class, function ($app) {
             $registry = new \App\Services\Ai\Mutations\AiProposalToolRegistry(
                 $app->make(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class),
@@ -60,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
             );
 
             $registry->register($app->make(\App\Services\Ai\Tools\ProposeSparePartMutationTool::class));
+            $registry->register($app->make(\App\Services\Ai\Tools\ProposeChargeMutationTool::class));
 
             return $registry;
         });

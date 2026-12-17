@@ -9,6 +9,8 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\AiMutationProposalService;
+use App\Services\Ai\Mutations\ChargesMutationCatalog;
+use App\Services\Ai\Mutations\ChargesProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -17,23 +19,28 @@ use LogicException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Bridges proactive alerts into the existing Stage 4A–4C confirmation workflow.
+ * Bridges proactive alerts into the existing Stage 4A–4D confirmation workflow.
  *
  * Security invariants:
  * - Respects config('ai_mutations.enabled') strictly (403 mutations_disabled).
  * - Never calls confirmProposal() or execute() automatically.
- * - Only `spare_parts` may stage Stage 4B executable-on-confirmation proposals.
- * - `charges` and `inventory` strictly stage non-executable Stage 4A drafts (`executable = false`).
+ * - `spare_parts` and allowlisted executable `charges` actions stage executable-on-confirmation proposals.
+ * - Advisory `charges` drafts (e.g. `charges.review_settlement`) and `inventory` strictly stage non-executable Stage 4A drafts (`executable = false`).
  */
 class AiProactiveProposalHandoffService
 {
+    private ChargesProposalBuilder $chargesProposalBuilder;
+
     public function __construct(
         private AiProactivePermissionGuard $permissionGuard,
         private AiProactiveMonitorService $monitorService,
         private AiMutationPermissionGuard $mutationGuard,
         private AiMutationProposalService $proposalService,
-        private SparePartsProposalBuilder $sparePartsProposalBuilder
-    ) {}
+        private SparePartsProposalBuilder $sparePartsProposalBuilder,
+        ?ChargesProposalBuilder $chargesProposalBuilder = null
+    ) {
+        $this->chargesProposalBuilder = $chargesProposalBuilder ?? app(ChargesProposalBuilder::class);
+    }
 
     /**
      * Stage a mutation proposal (never confirming or executing) for a proactive alert.
@@ -74,7 +81,35 @@ class AiProactiveProposalHandoffService
         try {
             if ($targetModule === 'spare_parts') {
                 $proposal = $this->stageSparePartsProposal($user, $alert, $recommended, $prefill, $overrides, $request);
-            } elseif (in_array($targetModule, ['charges', 'inventory'], true)) {
+            } elseif ($targetModule === 'charges') {
+                $chargesAction = $this->resolveAllowlistedChargesAction($recommended);
+                if (!empty($recommended['executable']) && $chargesAction !== null) {
+                    $proposal = $this->stageChargesProposal(
+                        $user,
+                        $alert,
+                        $chargesAction,
+                        $recommended,
+                        $prefill,
+                        $overrides,
+                        $request
+                    );
+                } else {
+                    $modulePerms = array_values(array_filter(
+                        (array) ($permCheck['required_permissions'] ?? []),
+                        static fn (string $p): bool => !Role::isExplicitOptInPermission($p)
+                    ));
+                    $proposal = $this->stageNonExecutableDraft(
+                        $user,
+                        $alert,
+                        $targetModule,
+                        $recommended,
+                        $prefill,
+                        $modulePerms,
+                        $overrides,
+                        $request
+                    );
+                }
+            } elseif ($targetModule === 'inventory') {
                 $modulePerms = array_values(array_filter(
                     (array) ($permCheck['required_permissions'] ?? []),
                     static fn (string $p): bool => !Role::isExplicitOptInPermission($p)
@@ -197,6 +232,85 @@ class AiProactiveProposalHandoffService
             'action_name' => $actionName,
             'payload' => $payload,
             'summary' => "Proactive stock replenishment for {$alert->title}",
+        ], $request);
+    }
+
+    /**
+     * @param array<string, mixed> $recommended
+     */
+    private function resolveAllowlistedChargesAction(array $recommended): ?string
+    {
+        $candidate = trim((string) ($recommended['action_name'] ?? ''));
+        if ($candidate === '' && !empty($recommended['action_type'])) {
+            $actionType = trim((string) $recommended['action_type']);
+            $candidate = str_starts_with($actionType, 'charges.')
+                ? substr($actionType, strlen('charges.'))
+                : $actionType;
+        }
+
+        if ($candidate === '' || ChargesMutationCatalog::getAction($candidate) === null) {
+            return null;
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Stage a Stage 4D allowlisted Charges proposal (executable ONLY after explicit human confirmation).
+     *
+     * @param array<string, mixed> $recommended
+     * @param array<string, mixed> $prefill
+     * @param array<string, mixed> $overrides
+     */
+    private function stageChargesProposal(
+        User $user,
+        AiProactiveAlert $alert,
+        string $actionName,
+        array $recommended,
+        array $prefill,
+        array $overrides,
+        ?Request $request
+    ): AiMutationProposal {
+        $actionMeta = ChargesMutationCatalog::getAction($actionName);
+        if ($actionMeta === null) {
+            throw new InvalidArgumentException("Action '{$actionName}' is not allowlisted for Charges proposals.");
+        }
+
+        if (!$this->mutationGuard->hasMutationPermission($user, 'ai.mutations.propose')) {
+            throw new HttpException(403, 'Missing explicit opt-in permission: ai.mutations.propose.', null, [], 403);
+        }
+
+        foreach ((array) ($actionMeta['required_permissions'] ?? []) as $perm) {
+            if (!$user->hasPermission((string) $perm)) {
+                throw new HttpException(
+                    403,
+                    "Missing required Charges permission ({$perm}) for '{$actionName}'.",
+                    null,
+                    [],
+                    403
+                );
+            }
+        }
+
+        $overridePayload = is_array($overrides['payload'] ?? null) ? $overrides['payload'] : $overrides;
+        unset($overridePayload['summary'], $overridePayload['duplicate_policy'], $overridePayload['atomicity_mode']);
+        $payload = array_merge($prefill, $overridePayload);
+
+        if (
+            in_array($actionName, ['update_draft_charge', 'submit_draft_charge', 'cancel_draft_charge'], true)
+            && !isset($payload['charge_id'])
+            && !isset($payload['id'])
+            && !empty($alert->entity_id)
+        ) {
+            $payload['charge_id'] = (int) $alert->entity_id;
+        }
+
+        return $this->chargesProposalBuilder->propose($user, [
+            'module_key' => ChargesMutationCatalog::MODULE_KEY,
+            'action_name' => $actionName,
+            'payload' => $payload,
+            'duplicate_policy' => (string) ($overrides['duplicate_policy'] ?? ($recommended['duplicate_policy'] ?? 'reject')),
+            'summary' => (string) ($overrides['summary'] ?? $recommended['summary'] ?? "Proactive charges proposal for {$alert->title}"),
         ], $request);
     }
 

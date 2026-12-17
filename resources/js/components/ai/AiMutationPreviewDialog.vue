@@ -9,13 +9,22 @@
     content-class="ai-mutation-preview-dialog-content"
     @update:model-value="handleDialogToggle"
   >
-    <v-card class="ai-mut-modal rounded-xl overflow-hidden elevation-10">
-      <!-- Header Hero (#1565C0 -> #1E88E5 -> #42A5F5) -->
-      <div class="ai-mut-hero">
+    <v-card
+      class="ai-mut-modal rounded-xl overflow-hidden elevation-10"
+      :class="{
+        'ai-mut-modal--dark': isDark,
+        'ai-mut-modal--charges': isChargesProposal,
+      }"
+      :dir="isRtl ? 'rtl' : 'auto'"
+    >
+      <!-- Header Hero (Charge #0D47A1 -> #1565C0 -> #42A5F5 or AI #1565C0 -> #1E88E5 -> #42A5F5) -->
+      <div class="ai-mut-hero" :class="{ 'ai-mut-hero--charges': isChargesProposal }">
         <div class="d-flex align-center justify-space-between flex-wrap ga-3">
           <div class="d-flex align-center ga-3 min-w-0">
             <div class="ai-mut-hero-icon flex-shrink-0">
-              <v-icon size="24" color="white">mdi-shield-check-outline</v-icon>
+              <v-icon size="24" color="white">
+                {{ isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline' }}
+              </v-icon>
             </div>
             <div class="min-w-0">
               <div class="d-flex align-center ga-2 flex-wrap">
@@ -132,9 +141,26 @@
 
       <!-- Body -->
       <v-card-text class="ai-mut-body pa-4 pa-sm-5">
-        <!-- Dynamic Safety Banner: Stage 4B Spare Parts Domain-Service Execution vs Stage 4A Non-Executable -->
+        <!-- Dynamic Safety Banner: Stage 4D Charges Pilot vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
         <v-alert
-          v-if="proposal?.executable"
+          v-if="proposal?.executable && isChargesProposal"
+          color="#42A5F5"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-truck-check-outline"
+          class="mb-3 ai-mut-stage-banner ai-mut-stage-banner--charges"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_charges_banner_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_charges_banner_desc') }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-else-if="proposal?.executable"
           color="#2563EB"
           variant="tonal"
           rounded="lg"
@@ -240,7 +266,19 @@
 
               <div class="d-flex align-center flex-wrap ga-2">
                 <v-btn
-                  v-if="statusValue === 'executed'"
+                  v-if="statusValue === 'executed' && isChargesProposal"
+                  color="#42A5F5"
+                  variant="flat"
+                  size="small"
+                  rounded="pill"
+                  prepend-icon="mdi-truck-outline"
+                  class="text-none text-white font-weight-bold px-4"
+                  @click="emit('navigate', '/charges')"
+                >
+                  {{ $t('ai_mutation_charges_open_btn') }}
+                </v-btn>
+                <v-btn
+                  v-else-if="statusValue === 'executed'"
                   color="#2563EB"
                   variant="flat"
                   size="small"
@@ -253,7 +291,7 @@
                 </v-btn>
                 <v-btn
                   v-else-if="statusValue === 'queued' || statusValue === 'conflict'"
-                  color="#2563EB"
+                  :color="proposalAccentColor"
                   variant="tonal"
                   size="small"
                   rounded="pill"
@@ -296,7 +334,7 @@
               <v-chip
                 v-if="resolvedQueuedAt"
                 size="x-small"
-                color="#2563EB"
+                :color="proposalAccentColor"
                 variant="tonal"
                 class="font-weight-medium"
               >
@@ -306,9 +344,10 @@
               <v-chip
                 v-if="resolvedMovementRef"
                 size="x-small"
-                color="#2563EB"
+                :color="proposalAccentColor"
                 variant="outlined"
                 class="font-weight-bold ai-mut-mono"
+                dir="ltr"
               >
                 <v-icon start size="12">mdi-swap-horizontal</v-icon>
                 {{ resolvedMovementRef }}
@@ -447,7 +486,7 @@
               <v-chip
                 v-if="proposal.duplicate_policy"
                 size="x-small"
-                color="#2563EB"
+                :color="proposalAccentColor"
                 variant="outlined"
                 class="font-weight-bold"
               >
@@ -457,13 +496,218 @@
               <v-chip
                 v-if="proposal.atomicity_mode"
                 size="x-small"
-                color="#2563EB"
+                :color="proposalAccentColor"
                 variant="outlined"
                 class="font-weight-bold"
               >
                 <v-icon start size="12">mdi-atom</v-icon>
                 {{ $t('ai_mutation_req_atomicity_mode', { mode: proposal.atomicity_mode }) }}
               </v-chip>
+            </div>
+          </div>
+
+          <!-- Charges Pilot Financial Breakdown Section (preview_summary.financial_summary) -->
+          <div v-if="isChargesProposal && financialSummary" class="mb-4">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+              <div class="text-caption font-weight-bold text-medium-emphasis d-flex align-center ga-1">
+                <v-icon size="15" color="#42A5F5">mdi-calculator-variant-outline</v-icon>
+                <span>{{ $t('ai_mutation_charges_financial_title') }}</span>
+              </div>
+
+              <div class="d-flex align-center flex-wrap ga-2">
+                <v-chip
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="flat"
+                  class="font-weight-bold text-white"
+                >
+                  {{ $t('ai_mutation_charges_currency_badge', { currency: financialSummary.currency || 'MAD' }) }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-check-decagram-outline</v-icon>
+                  {{ $t('ai_mutation_charges_server_recomputed_badge') }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  :color="chargesDraftStateColor"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-file-document-edit-outline</v-icon>
+                  {{ chargesDraftStateLabel }}
+                </v-chip>
+              </div>
+            </div>
+
+            <div class="ai-mut-charges-card rounded-xl border pa-3 pa-sm-4">
+              <!-- Supplier, Category & Financial Guardrail Tags -->
+              <div
+                v-if="chargeSupplierTag || chargeCategoryTag || chargesHighValueExceeded || chargesPlafondWarning"
+                class="d-flex flex-wrap ga-2 mb-3"
+              >
+                <v-chip
+                  v-if="chargeSupplierTag"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="outlined"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-account-tie-outline</v-icon>
+                  {{ $t('supplier') }}: {{ chargeSupplierTag }}
+                </v-chip>
+                <v-chip
+                  v-if="chargeCategoryTag"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="outlined"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-tag-outline</v-icon>
+                  {{ $t('charge_category') }}: {{ chargeCategoryTag }}
+                </v-chip>
+                <v-chip
+                  v-if="chargesHighValueExceeded"
+                  size="x-small"
+                  color="error"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-alert-decagram-outline</v-icon>
+                  {{ $t('ai_mutation_charges_high_value_badge') }}
+                </v-chip>
+                <v-chip
+                  v-if="chargesPlafondWarning"
+                  size="x-small"
+                  color="warning"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-gauge</v-icon>
+                  {{ $t('ai_mutation_charges_plafond_warning') }}
+                </v-chip>
+              </div>
+
+              <!-- Server-Recomputed MAD KPI Grid -->
+              <div class="ai-mut-charges-kpi-grid">
+                <div class="ai-mut-charges-kpi rounded-lg border pa-3">
+                  <div class="text-caption text-medium-emphasis">
+                    {{ $t('ai_mutation_charges_subtotal_ht') }}
+                  </div>
+                  <div class="text-subtitle-2 font-weight-bold ai-mut-mono mt-1" dir="ltr">
+                    {{ formatMoney(financialSummary.subtotal_ht ?? 0) }} {{ financialSummary.currency || 'MAD' }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-charges-kpi rounded-lg border pa-3">
+                  <div class="text-caption text-medium-emphasis">
+                    {{ $t('ai_mutation_charges_tva_label', { rate: chargesTvaRateLabel }) }}
+                  </div>
+                  <div class="text-subtitle-2 font-weight-bold ai-mut-mono mt-1" dir="ltr">
+                    {{ formatMoney(financialSummary.tva_amount ?? 0) }} {{ financialSummary.currency || 'MAD' }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-charges-kpi ai-mut-charges-kpi--ttc rounded-lg border pa-3">
+                  <div class="text-caption font-weight-medium" style="color: #42A5F5;">
+                    {{ $t('ai_mutation_charges_total_ttc') }}
+                  </div>
+                  <div class="text-subtitle-1 font-weight-bold ai-mut-mono mt-1" style="color: #42A5F5;" dir="ltr">
+                    {{ formatMoney(financialSummary.total_ttc ?? 0) }} {{ financialSummary.currency || 'MAD' }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-charges-kpi rounded-lg border pa-3">
+                  <div class="text-caption text-medium-emphasis">
+                    {{ $t('ai_mutation_charges_total_weight') }}
+                  </div>
+                  <div class="text-subtitle-2 font-weight-bold ai-mut-mono mt-1" dir="ltr">
+                    {{ formatNum(chargesTotalWeight ?? 0) }} Kg
+                  </div>
+                </div>
+              </div>
+
+              <!-- No Auto-Ledger / Invoice Notice -->
+              <v-alert
+                color="#42A5F5"
+                variant="tonal"
+                rounded="lg"
+                density="compact"
+                icon="mdi-shield-check-outline"
+                class="mt-3 mb-0"
+              >
+                <span class="text-caption font-weight-medium">
+                  {{ $t('ai_mutation_charges_no_ledger_notice') }}
+                </span>
+              </v-alert>
+            </div>
+          </div>
+
+          <!-- Detail Charge Lines Preview Table (preview_summary.charge_lines) -->
+          <div v-if="isChargesProposal && chargeLines.length > 0" class="mb-4">
+            <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
+              <v-icon size="15" color="#42A5F5">mdi-format-list-bulleted-square</v-icon>
+              <span>{{ $t('ai_mutation_charges_lines_title', { count: chargeLines.length }) }}</span>
+            </div>
+
+            <div class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
+              <v-table density="compact" class="ai-mut-diff-table ai-mut-charges-lines-table">
+                <thead>
+                  <tr>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_charges_line_article') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_charges_line_weight') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_charges_line_unit_price') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_charges_line_total') }}</th>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_charges_line_warehouse') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(line, lIdx) in chargeLines" :key="'mut-charge-line-' + lIdx">
+                    <td class="text-caption font-weight-medium text-start">
+                      <div class="d-flex align-center ga-1 flex-wrap">
+                        <span>{{ line.article }}</span>
+                        <v-chip
+                          v-if="line.batch_index !== null"
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          #{{ line.batch_index + 1 }}
+                        </v-chip>
+                      </div>
+                    </td>
+                    <td class="text-caption ai-mut-mono text-end" dir="ltr">
+                      {{ formatNum(line.weight) }}
+                    </td>
+                    <td class="text-caption ai-mut-mono text-end" dir="ltr">
+                      {{ formatMoney(line.unit_price) }}
+                    </td>
+                    <td class="text-caption font-weight-bold ai-mut-mono text-end" style="color: #42A5F5;" dir="ltr">
+                      {{ formatMoney(line.total_price) }}
+                    </td>
+                    <td class="text-caption text-start">
+                      <div v-if="line.warehouse_name || line.warehouse_operation" class="d-flex align-center ga-1 flex-wrap">
+                        <span v-if="line.warehouse_name" class="font-weight-medium">{{ line.warehouse_name }}</span>
+                        <v-chip
+                          v-if="line.warehouse_operation"
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ line.warehouse_operation }}
+                        </v-chip>
+                      </div>
+                      <span v-else class="text-medium-emphasis">—</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </v-table>
             </div>
           </div>
 
@@ -613,10 +857,10 @@
               <v-table density="compact" class="ai-mut-diff-table">
                 <thead>
                   <tr>
-                    <th class="text-left font-weight-bold">{{ $t('ai_mutation_diff_target') }}</th>
-                    <th class="text-left font-weight-bold">{{ $t('ai_mutation_diff_field') }}</th>
-                    <th class="text-left font-weight-bold">{{ $t('ai_mutation_diff_before') }}</th>
-                    <th class="text-left font-weight-bold">{{ $t('ai_mutation_diff_after') }}</th>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_diff_target') }}</th>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_diff_field') }}</th>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_diff_before') }}</th>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_diff_after') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -639,7 +883,7 @@
             </div>
 
             <div v-else-if="formattedPreviewJson" class="ai-mut-json-box rounded-xl border pa-3">
-              <pre class="ai-mut-json-pre">{{ formattedPreviewJson }}</pre>
+              <pre class="ai-mut-json-pre" dir="ltr">{{ formattedPreviewJson }}</pre>
             </div>
 
             <div v-else class="rounded-xl border pa-4 text-center text-caption text-medium-emphasis">
@@ -755,7 +999,19 @@
           {{ $t('ai_mutation_execute_blocked_pill') }}
         </v-chip>
 
-        <!-- Stage 4B Domain-Service Pill when executable -->
+        <!-- Stage 4D Charges Pilot Pill when executable Charges -->
+        <v-chip
+          v-else-if="isChargesProposal"
+          size="small"
+          color="#42A5F5"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-icon start size="14">mdi-truck-check-outline</v-icon>
+          {{ $t('ai_mutation_charges_banner_title') }}
+        </v-chip>
+
+        <!-- Stage 4B Domain-Service Pill when executable Spare Parts -->
         <v-chip
           v-else
           size="small"
@@ -809,10 +1065,10 @@
           {{ $t('ai_mutation_confirm_proposal_btn') }}
         </v-btn>
 
-        <!-- Execute Spare Parts Action (confirmed & executable & allowed) -->
+        <!-- Execute Action (confirmed & executable & allowed) -->
         <v-btn
           v-else-if="canShowExecuteButton"
-          color="#2563EB"
+          :color="proposalAccentColor"
           variant="flat"
           rounded="pill"
           prepend-icon="mdi-play-circle-outline"
@@ -821,7 +1077,7 @@
           :disabled="isBusy || previewValidationErrors.length > 0"
           @click="handleExecute"
         >
-          {{ $t('ai_mutation_execute_spare_parts_btn') }}
+          {{ isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn') }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -831,6 +1087,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useTheme } from 'vuetify';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -846,6 +1103,30 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel', 'execute', 'navigate', 'refresh']);
 
 const { t, locale } = useI18n();
+
+let theme = null;
+try {
+  theme = useTheme();
+} catch {
+  theme = null;
+}
+const isDark = computed(() => Boolean(theme?.global?.current?.value?.dark));
+const isRtl = computed(() => {
+  const code = String(locale.value || '').toLowerCase().split(/[-_]/)[0];
+  if (['ar', 'he', 'fa', 'ur'].includes(code)) return true;
+  if (typeof document !== 'undefined') {
+    return document.documentElement?.dir === 'rtl';
+  }
+  return false;
+});
+
+const isChargesProposal = computed(() =>
+  String(props.proposal?.module_key || '').toLowerCase() === 'charges'
+);
+
+const proposalAccentColor = computed(() =>
+  isChargesProposal.value ? '#42A5F5' : '#2563EB'
+);
 
 const acknowledged = ref(false);
 const typedChallenge = ref('');
@@ -967,7 +1248,7 @@ const statusChipColor = computed(() => {
     case 'confirmed':
       return 'success';
     case 'queued':
-      return '#2563EB';
+      return isChargesProposal.value ? '#42A5F5' : '#2563EB';
     case 'conflict':
       return 'warning';
     case 'cancelled':
@@ -1037,7 +1318,7 @@ const resultPanelVariant = computed(() => {
 
 const resultPanelColor = computed(() => {
   if (statusValue.value === 'executed') return 'success';
-  if (statusValue.value === 'queued') return '#2563EB';
+  if (statusValue.value === 'queued') return isChargesProposal.value ? '#42A5F5' : '#2563EB';
   if (statusValue.value === 'conflict') return 'warning';
   return 'error';
 });
@@ -1063,7 +1344,11 @@ const resultSummaryMessage = computed(() => {
     || res?.summary
     || props.proposal?.execution_message
     || props.proposal?.error_message
-    || (statusValue.value === 'executed' ? t('ai_mutation_snackbar_executed_desc') : '')
+    || (statusValue.value === 'executed'
+      ? (isChargesProposal.value
+          ? t('ai_mutation_charges_snackbar_executed', { action: props.proposal?.action_name || 'charges' })
+          : t('ai_mutation_snackbar_executed_desc'))
+      : '')
   );
 });
 
@@ -1110,6 +1395,107 @@ const previewValidationErrors = computed(() => {
   return raw
     .map((item) => (typeof item === 'string' ? item : (item?.message || item?.error || '')))
     .filter(Boolean);
+});
+
+const financialSummary = computed(() => {
+  if (!isChargesProposal.value) return null;
+  const fs = previewSummary.value?.financial_summary;
+  return fs && typeof fs === 'object' ? fs : null;
+});
+
+const chargesTotalWeight = computed(() => {
+  const fs = financialSummary.value;
+  if (!fs) return null;
+  const raw = fs.total_weight_kg ?? fs.total_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const chargesTvaRateLabel = computed(() => {
+  const rate = financialSummary.value?.tva_rate;
+  if (rate === null || rate === undefined || rate === '') return '—';
+  return formatNum(rate);
+});
+
+const chargesDraftStateKey = computed(() => {
+  const fs = financialSummary.value;
+  const action = String(props.proposal?.action_name || '').toLowerCase();
+  if (action === 'cancel_draft_charge' || statusValue.value === 'cancelled' || fs?.is_cancelled || fs?.deleted_at) {
+    return 'cancelled';
+  }
+  if (Boolean(fs?.allow_invoice)) {
+    return 'invoicing_ready';
+  }
+  return 'draft';
+});
+
+const chargesDraftStateLabel = computed(() => {
+  if (chargesDraftStateKey.value === 'cancelled') return t('ai_mutation_charges_state_cancelled');
+  if (chargesDraftStateKey.value === 'invoicing_ready') return t('ai_mutation_charges_state_invoicing_ready');
+  return t('ai_mutation_charges_state_draft');
+});
+
+const chargesDraftStateColor = computed(() => {
+  if (chargesDraftStateKey.value === 'cancelled') return 'error';
+  if (chargesDraftStateKey.value === 'invoicing_ready') return 'success';
+  return '#42A5F5';
+});
+
+const chargesHighValueExceeded = computed(() =>
+  Boolean(
+    financialSummary.value?.exceeds_high_value_threshold
+    ?? previewSummary.value?.exceeds_high_value_threshold
+  )
+);
+
+const chargesPlafondWarning = computed(() => {
+  const p = financialSummary.value?.plafond;
+  return Boolean(p && (p.is_reached || p.is_blocked));
+});
+
+const chargeSupplierTag = computed(() => {
+  const fs = financialSummary.value;
+  const ps = previewSummary.value;
+  const payloadCharge = props.proposal?.normalized_payload?.charge;
+  const target0 = Array.isArray(props.proposal?.target_identifiers) ? props.proposal.target_identifiers[0] : null;
+  const name = fs?.supplier_name || ps?.supplier_name || payloadCharge?.supplier_name;
+  if (name) return String(name);
+  const id = fs?.supplier_id ?? ps?.supplier_id ?? payloadCharge?.supplier_id ?? target0?.supplier_id;
+  return id !== null && id !== undefined && id !== '' ? `#${id}` : '';
+});
+
+const chargeCategoryTag = computed(() => {
+  const fs = financialSummary.value;
+  const ps = previewSummary.value;
+  const payloadCharge = props.proposal?.normalized_payload?.charge;
+  const target0 = Array.isArray(props.proposal?.target_identifiers) ? props.proposal.target_identifiers[0] : null;
+  const name = fs?.category_name || fs?.charge_category_name || ps?.category_name || ps?.charge_category_name;
+  if (name) return String(name);
+  const id = fs?.charge_category_id ?? ps?.charge_category_id ?? payloadCharge?.charge_category_id ?? target0?.charge_category_id;
+  return id !== null && id !== undefined && id !== '' ? `#${id}` : '';
+});
+
+const chargeLines = computed(() => {
+  if (!isChargesProposal.value) return [];
+  const raw = previewSummary.value?.charge_lines;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((line) => line && typeof line === 'object')
+    .map((line) => ({
+      article:
+        line.article_description
+        || line.article
+        || line.detail_charge_category_name
+        || line.category_name
+        || (line.detail_charge_category_id ? `#${line.detail_charge_category_id}` : '—'),
+      weight: line.weight ?? 0,
+      unit_price: line.unit_price ?? 0,
+      total_price: line.total_price ?? 0,
+      warehouse_name: line.warehouse_name || (line.warehouse_id ? `#${line.warehouse_id}` : ''),
+      warehouse_operation: line.warehouse_operation || '',
+      batch_index: line.batch_index !== undefined && line.batch_index !== null ? Number(line.batch_index) : null,
+    }));
 });
 
 const stockImpactItems = computed(() => {
@@ -1327,6 +1713,10 @@ function handleCancel() {
   color: #ffffff;
 }
 
+.ai-mut-hero--charges {
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 40%, #42A5F5 100%);
+}
+
 .ai-mut-hero-icon {
   width: 42px;
   height: 42px;
@@ -1364,6 +1754,55 @@ function handleCancel() {
 
 .ai-mut-stock-pill {
   background: rgba(37, 99, 235, 0.07);
+}
+
+.ai-mut-charges-card {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.03) 0%, rgba(21, 101, 192, 0.04) 40%, rgba(66, 165, 245, 0.07) 100%);
+  border-color: rgba(66, 165, 245, 0.32) !important;
+}
+
+.ai-mut-charges-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.ai-mut-charges-kpi {
+  background: rgba(66, 165, 245, 0.05);
+  border-color: rgba(66, 165, 245, 0.24) !important;
+}
+
+.ai-mut-charges-kpi--ttc {
+  background: rgba(66, 165, 245, 0.1);
+  border-color: rgba(66, 165, 245, 0.45) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-charges-card,
+.v-theme--dark .ai-mut-charges-card {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.16) 0%, rgba(21, 101, 192, 0.14) 40%, rgba(66, 165, 245, 0.12) 100%);
+  border-color: rgba(66, 165, 245, 0.38) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-charges-kpi,
+.v-theme--dark .ai-mut-charges-kpi {
+  background: rgba(66, 165, 245, 0.1);
+  border-color: rgba(66, 165, 245, 0.28) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-charges-kpi--ttc,
+.v-theme--dark .ai-mut-charges-kpi--ttc {
+  background: rgba(66, 165, 245, 0.18);
+  border-color: rgba(66, 165, 245, 0.5) !important;
+}
+
+.ai-mut-charges-lines-table th {
+  background: rgba(66, 165, 245, 0.08);
+  white-space: nowrap;
+}
+
+.ai-mut-modal--dark .ai-mut-charges-lines-table th,
+.v-theme--dark .ai-mut-charges-lines-table th {
+  background: rgba(66, 165, 245, 0.15);
 }
 
 .ai-mut-result-panel--executed {

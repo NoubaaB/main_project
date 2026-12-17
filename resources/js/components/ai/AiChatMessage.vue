@@ -676,11 +676,15 @@
                   />
                 </div>
 
-                <!-- 4) Stage 4B Mutation Proposal Card OR Retired Legacy CRUD Card -->
+                <!-- 4) Stage 4B / 4D Mutation Proposal Card OR Retired Legacy CRUD Card -->
                 <v-card
                   v-if="isMutationProposal"
                   class="rounded-xl border pa-4 mt-4 ai-action-card ai-mutation-proposal-card"
-                  :class="{ 'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) }"
+                  :class="{
+                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal,
+                    'ai-mutation-proposal-card--charges': isChargesProposal,
+                  }"
+                  :dir="isCardRtl ? 'rtl' : 'auto'"
                   elevation="0"
                 >
                   <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
@@ -688,11 +692,13 @@
                       <v-avatar
                         size="32"
                         rounded="lg"
-                        :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                        :color="proposalAccentColor"
                         variant="tonal"
                       >
-                        <v-icon size="18" :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'">
-                          {{ mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline' }}
+                        <v-icon size="18" :color="proposalAccentColor">
+                          {{ isChargesProposal
+                            ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
+                            : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline') }}
                         </v-icon>
                       </v-avatar>
                       <div class="min-w-0">
@@ -703,7 +709,7 @@
                           <v-chip
                             v-if="mutationProposal.module_key"
                             size="x-small"
-                            :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                            :color="proposalAccentColor"
                             variant="tonal"
                             class="font-weight-bold"
                           >
@@ -712,7 +718,7 @@
                           <v-chip
                             v-if="mutationProposal.action_name || mutationProposal.operation_type"
                             size="x-small"
-                            :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                            :color="proposalAccentColor"
                             variant="outlined"
                             class="font-weight-bold"
                           >
@@ -746,6 +752,88 @@
                     </div>
                   </div>
 
+                  <!-- Charges Pilot Contextual Action Hint -->
+                  <div v-if="isChargesProposal && chargesCardHint" class="mb-3">
+                    <v-chip
+                      size="small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      class="font-weight-medium ai-charges-hint-chip"
+                    >
+                      <v-icon start size="14" color="#42A5F5">mdi-truck-fast-outline</v-icon>
+                      <span class="text-wrap">{{ chargesCardHint }}</span>
+                    </v-chip>
+                  </div>
+
+                  <!-- Charges Pilot Financial Summary Pills -->
+                  <div v-if="isChargesProposal && chargesFinancialSummary" class="mb-3">
+                    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                      <v-chip
+                        v-if="chargesFinancialSummary.total_ttc !== undefined && chargesFinancialSummary.total_ttc !== null"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="flat"
+                        class="font-weight-bold text-white"
+                      >
+                        <v-icon start size="12">mdi-cash-multiple</v-icon>
+                        <span>{{ $t('ai_mutation_charges_total_ttc') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                          {{ formatChargeMoney(chargesFinancialSummary.total_ttc) }} {{ chargesFinancialSummary.currency || 'MAD' }}
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="chargesTotalWeight !== null"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-scale</v-icon>
+                        <span>{{ $t('ai_mutation_charges_total_weight') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                          {{ formatChargeNum(chargesTotalWeight) }} Kg
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        :color="chargesDraftStateColor"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-file-document-edit-outline</v-icon>
+                        {{ chargesDraftStateLabel }}
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="outlined"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-calculator-variant-outline</v-icon>
+                        {{ $t('ai_mutation_charges_server_recomputed_badge') }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="chargesHighValueExceeded"
+                        size="x-small"
+                        color="error"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-alert-decagram-outline</v-icon>
+                        {{ $t('ai_mutation_charges_high_value_badge') }}
+                      </v-chip>
+                    </div>
+
+                    <div class="ai-charges-notice-bar rounded-lg border px-3 py-2 text-caption d-flex align-start ga-2">
+                      <v-icon size="15" color="#42A5F5" class="mt-0 flex-shrink-0">mdi-shield-check-outline</v-icon>
+                      <span class="text-medium-emphasis">{{ $t('ai_mutation_charges_no_ledger_notice') }}</span>
+                    </div>
+                  </div>
+
                   <div class="d-flex align-center flex-wrap ga-2 mb-3">
                     <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
                       <v-icon start size="12">mdi-bullseye-arrow</v-icon>
@@ -769,6 +857,7 @@
                       color="success"
                       variant="tonal"
                       class="font-weight-bold ai-mut-card-mono"
+                      dir="ltr"
                     >
                       <v-icon start size="12">mdi-file-document-check-outline</v-icon>
                       {{ $t('ai_mutation_audit_ref') }}: {{ mutationAuditRef }}
@@ -794,7 +883,7 @@
                       type="button"
                       size="small"
                       variant="flat"
-                      :color="mutationProposal.executable ? '#2563EB' : '#42A5F5'"
+                      :color="proposalAccentColor"
                       rounded="pill"
                       class="ai-pressable text-white font-weight-bold px-4"
                       prepend-icon="mdi-eye-outline"
@@ -1690,6 +1779,93 @@ const mutationProposal = computed(() => {
 
 const isMutationProposal = computed(() => Boolean(mutationProposal.value));
 
+const isChargesProposal = computed(() =>
+  String(mutationProposal.value?.module_key || '').toLowerCase() === 'charges'
+);
+
+const proposalAccentColor = computed(() => {
+  if (isChargesProposal.value) return '#42A5F5';
+  return mutationProposal.value?.executable ? '#2563EB' : '#42A5F5';
+});
+
+const isCardRtl = computed(() => {
+  if (isArabicRtl.value) return true;
+  const code = String(locale.value || '').toLowerCase().split(/[-_]/)[0];
+  if (['ar', 'he', 'fa', 'ur'].includes(code)) return true;
+  if (typeof document !== 'undefined') {
+    return document.documentElement?.dir === 'rtl';
+  }
+  return false;
+});
+
+const chargesCardHint = computed(() => {
+  if (!isChargesProposal.value) return '';
+  const action = String(mutationProposal.value?.action_name || '').toLowerCase();
+  if (action === 'submit_draft_charge') return t('ai_mutation_charges_card_submit_hint');
+  if (action === 'cancel_draft_charge') return t('ai_mutation_charges_card_cancel_hint');
+  if (action === 'bulk_create_draft_charges') return t('ai_mutation_charges_card_bulk_hint');
+  return t('ai_mutation_charges_card_draft_hint');
+});
+
+const chargesFinancialSummary = computed(() => {
+  if (!isChargesProposal.value) return null;
+  const fs = mutationProposal.value?.preview_summary?.financial_summary;
+  return fs && typeof fs === 'object' ? fs : null;
+});
+
+const chargesTotalWeight = computed(() => {
+  const fs = chargesFinancialSummary.value;
+  if (!fs) return null;
+  const raw = fs.total_weight_kg ?? fs.total_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const chargesHighValueExceeded = computed(() => {
+  const fs = chargesFinancialSummary.value;
+  return Boolean(
+    fs?.exceeds_high_value_threshold
+    ?? mutationProposal.value?.preview_summary?.exceeds_high_value_threshold
+  );
+});
+
+const chargesDraftStateKey = computed(() => {
+  const fs = chargesFinancialSummary.value;
+  const action = String(mutationProposal.value?.action_name || '').toLowerCase();
+  if (action === 'cancel_draft_charge' || mutationProposalStatus.value === 'cancelled' || fs?.is_cancelled || fs?.deleted_at) {
+    return 'cancelled';
+  }
+  if (Boolean(fs?.allow_invoice)) {
+    return 'invoicing_ready';
+  }
+  return 'draft';
+});
+
+const chargesDraftStateLabel = computed(() => {
+  if (chargesDraftStateKey.value === 'cancelled') return t('ai_mutation_charges_state_cancelled');
+  if (chargesDraftStateKey.value === 'invoicing_ready') return t('ai_mutation_charges_state_invoicing_ready');
+  return t('ai_mutation_charges_state_draft');
+});
+
+const chargesDraftStateColor = computed(() => {
+  if (chargesDraftStateKey.value === 'cancelled') return 'error';
+  if (chargesDraftStateKey.value === 'invoicing_ready') return 'success';
+  return '#42A5F5';
+});
+
+function formatChargeNum(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return String(val ?? '0');
+  return n.toLocaleString(resolvedIntlLocale.value, { maximumFractionDigits: 2 });
+}
+
+function formatChargeMoney(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0.00';
+  return n.toLocaleString(resolvedIntlLocale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 const mutationProposalStatus = computed(() =>
   String(mutationProposal.value?.status || 'draft').toLowerCase()
 );
@@ -1723,7 +1899,7 @@ const mutationStatusColor = computed(() => {
     case 'confirmed':
       return 'success';
     case 'queued':
-      return '#2563EB';
+      return isChargesProposal.value ? '#42A5F5' : '#2563EB';
     case 'conflict':
       return 'warning';
     case 'cancelled':
@@ -1996,6 +2172,33 @@ function handleRowClick() {
 .ai-msg-row--dark .ai-mutation-proposal-card--4b {
   background: rgba(37, 99, 235, 0.12);
   border-color: rgba(96, 165, 250, 0.38) !important;
+}
+
+.ai-mutation-proposal-card--charges {
+  border-color: rgba(66, 165, 245, 0.48) !important;
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.04) 0%, rgba(21, 101, 192, 0.05) 40%, rgba(66, 165, 245, 0.08) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--charges {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.16) 0%, rgba(21, 101, 192, 0.14) 40%, rgba(66, 165, 245, 0.12) 100%);
+  border-color: rgba(66, 165, 245, 0.45) !important;
+}
+
+.ai-charges-hint-chip {
+  height: auto !important;
+  min-height: 24px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.ai-charges-notice-bar {
+  border-color: rgba(66, 165, 245, 0.3) !important;
+  background: rgba(66, 165, 245, 0.06);
+}
+
+.ai-msg-row--dark .ai-charges-notice-bar {
+  border-color: rgba(66, 165, 245, 0.34) !important;
+  background: rgba(66, 165, 245, 0.12);
 }
 
 .ai-mut-card-mono {

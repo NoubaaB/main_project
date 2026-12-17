@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\AiMutationProposalService;
+use App\Services\Ai\Mutations\ChargesProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,27 +21,30 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 /**
- * Stage 4A/4B AI Mutation Safety Foundation & Spare Parts Pilot API controller.
+ * Stage 4A-4D AI Mutation Safety Foundation, Spare Parts Pilot & Charges Pilot API controller.
  *
  * Audit logs expose strictly read-only GET access with zero PUT/PATCH/DELETE endpoints.
  */
 class AiMutationFoundationController extends Controller
 {
     private SparePartsProposalBuilder $sparePartsProposalBuilder;
+    private ChargesProposalBuilder $chargesProposalBuilder;
     private AiMutationAuditService $auditService;
 
     public function __construct(
         private AiMutationPermissionGuard $guard,
         private AiMutationProposalService $proposalService,
         ?SparePartsProposalBuilder $sparePartsProposalBuilder = null,
-        ?AiMutationAuditService $auditService = null
+        ?AiMutationAuditService $auditService = null,
+        ?ChargesProposalBuilder $chargesProposalBuilder = null
     ) {
         $this->sparePartsProposalBuilder = $sparePartsProposalBuilder ?? app(SparePartsProposalBuilder::class);
         $this->auditService = $auditService ?? app(AiMutationAuditService::class);
+        $this->chargesProposalBuilder = $chargesProposalBuilder ?? app(ChargesProposalBuilder::class);
     }
 
     /**
-     * Report Stage 4B kill-switch state, stage identifier, allowed modules, and strict opt-in permissions.
+     * Report Stage 4D kill-switch state, stage identifier, allowed modules, and strict opt-in permissions.
      */
     public function status(Request $request): JsonResponse
     {
@@ -50,9 +54,9 @@ class AiMutationFoundationController extends Controller
         return response()->json([
             'ok' => true,
             'enabled' => $this->guard->isKillSwitchEnabled(),
-            'stage' => (string) config('ai_mutations.stage', '4b_spare_parts_pilot'),
+            'stage' => (string) config('ai_mutations.stage', '4d_charges_pilot'),
             'execution_allowed' => $this->guard->isExecutionAllowedInCurrentStage(),
-            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts'])),
+            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges'])),
             'high_impact_row_threshold' => (int) config('ai_mutations.high_impact_row_threshold', 10),
             'sync_bulk_threshold' => (int) config('ai_mutations.sync_bulk_threshold', 10),
             'high_value_mad_threshold' => (float) config('ai_mutations.high_value_mad_threshold', 10000),
@@ -65,11 +69,35 @@ class AiMutationFoundationController extends Controller
      */
     public function proposeSpareParts(Request $request): JsonResponse
     {
+        return $this->stageProposalWithBuilder(
+            $request,
+            fn (User $user): AiMutationProposal => $this->sparePartsProposalBuilder->propose($user, $request->all(), $request)
+        );
+    }
+
+    /**
+     * Stage a server-validated Charges mutation proposal in `awaiting_confirmation` state.
+     */
+    public function proposeCharges(Request $request): JsonResponse
+    {
+        return $this->stageProposalWithBuilder(
+            $request,
+            fn (User $user): AiMutationProposal => $this->chargesProposalBuilder->propose($user, $request->all(), $request)
+        );
+    }
+
+    /**
+     * Shared error-mapping & WebSocket broadcast wrapper for module proposal builders.
+     *
+     * @param callable(User): AiMutationProposal $proposeFn
+     */
+    private function stageProposalWithBuilder(Request $request, callable $proposeFn): JsonResponse
+    {
         /** @var User $user */
         $user = $request->user();
 
         try {
-            $proposal = $this->sparePartsProposalBuilder->propose($user, $request->all(), $request);
+            $proposal = $proposeFn($user);
             $payload = $proposal->toClientPayload(true);
             $this->broadcastProposalChange($user, 'created', (int) $proposal->id, $payload);
 
@@ -228,7 +256,7 @@ class AiMutationFoundationController extends Controller
                 'audit_ref' => $result['audit_ref'] ?? null,
                 'executable' => $isExecutable,
                 'actor_name' => $user->name,
-                'color' => $isExecutable ? '#2563EB' : '#42A5F5',
+                'color' => $this->resolveModuleColor((string) $proposal->module_key, $isExecutable),
                 'icon' => 'mdi-shield-check',
                 'timestamp' => now()->toIso8601String(),
             ];
@@ -273,7 +301,7 @@ class AiMutationFoundationController extends Controller
                 'proposal_uuid' => $proposal->uuid,
                 'audit_ref' => $result['audit_ref'] ?? null,
                 'actor_name' => $user->name,
-                'color' => '#42A5F5',
+                'color' => $this->resolveModuleColor((string) $proposal->module_key, (bool) $proposal->executable),
                 'icon' => 'mdi-close-circle-outline',
                 'timestamp' => now()->toIso8601String(),
             ];
@@ -328,6 +356,15 @@ class AiMutationFoundationController extends Controller
         }
 
         return response()->json($result, (int) ($result['status'] ?? 403));
+    }
+
+    private function resolveModuleColor(string $moduleKey, bool $isExecutable): string
+    {
+        if ($moduleKey === 'spare_parts' && $isExecutable) {
+            return '#2563EB';
+        }
+
+        return '#42A5F5';
     }
 
     /**

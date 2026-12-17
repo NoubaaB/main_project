@@ -2,11 +2,13 @@
 
 namespace App\Services\Ai\Mutations;
 
+use App\Exceptions\ChargeConflictException;
 use App\Exceptions\InsufficientSparePartStockException;
 use App\Exceptions\SparePartConflictException;
 use App\Jobs\ExecuteAiMutationProposalJob;
 use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
+use App\Models\Charge;
 use App\Models\Section;
 use App\Models\SparePart;
 use App\Models\SparePartCategory;
@@ -16,8 +18,11 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\Workforce;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
+use App\Services\Charges\ChargesDomainService;
+use App\Services\PlafondService;
 use App\Services\SpareParts\SparePartsDomainService;
 use App\Support\TransactionAfterCommit;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -30,20 +35,28 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 /**
- * Stage 4B transactional & queued execution engine for allowlisted Spare Parts proposals.
+ * Stage 4B/4D transactional & queued execution engine for allowlisted Spare Parts & Charges proposals.
  *
- * Enforces all 11 security/safety gates, optimistic concurrency (409), stock/validation guards (422),
+ * Enforces all security/safety gates, optimistic concurrency (409), stock/financial/validation guards (422),
  * idempotent replay (200), chunked queued bulk execution (202), D14 all-or-nothing atomicity,
  * D13 consolidated bulk notifications, and 7-year hash-chained audit logging.
  */
 class AiMutationExecutionService
 {
+    private ChargesDomainService $chargesDomainService;
+    private PlafondService $plafondService;
+
     public function __construct(
         private AiMutationPermissionGuard $guard,
         private AiMutationAuditService $auditService,
         private SparePartsDomainService $domainService,
-        private AiToolExecutionLogger $logger
-    ) {}
+        private AiToolExecutionLogger $logger,
+        ?ChargesDomainService $chargesDomainService = null,
+        ?PlafondService $plafondService = null
+    ) {
+        $this->chargesDomainService = $chargesDomainService ?? app(ChargesDomainService::class);
+        $this->plafondService = $plafondService ?? app(PlafondService::class);
+    }
 
     /**
      * Execute a confirmed proposal (synchronously or by dispatching a queued bulk job).
@@ -363,7 +376,7 @@ class AiMutationExecutionService
         if (
             !$proposal->executable
             || !$this->guard->isExecutionAllowedInCurrentStage((string) $proposal->module_key)
-            || !SparePartsMutationCatalog::isAllowlistedProposal(
+            || !AiMutationCatalogRegistry::isAllowlistedProposal(
                 (string) $proposal->module_key,
                 (string) $proposal->action_name,
                 (string) $proposal->domain_service
@@ -927,6 +940,8 @@ class AiMutationExecutionService
         /** @var AiMutationProposal $queuedProposal */
         $queuedProposal = $txResult['proposal'];
         $auditRef = (string) $txResult['audit_ref'];
+        $isCharges = $queuedProposal->module_key === ChargesMutationCatalog::MODULE_KEY;
+        $moduleLabel = $isCharges ? 'charges' : 'spare parts';
 
         return [
             'ok' => true,
@@ -936,7 +951,7 @@ class AiMutationExecutionService
             'executed' => false,
             'audit_ref' => $auditRef,
             'proposal' => $queuedProposal->toClientPayload(true),
-            'message' => "Bulk spare parts action queued ({$queuedProposal->target_count} item(s)).",
+            'message' => "Bulk {$moduleLabel} action queued ({$queuedProposal->target_count} item(s)).",
             'snackbar' => [
                 'show' => true,
                 'title' => 'Bulk Mutation Queued',
@@ -947,7 +962,7 @@ class AiMutationExecutionService
                 'executed' => false,
                 'queued' => true,
                 'actor_name' => $user->name,
-                'color' => '#2563EB',
+                'color' => $isCharges ? '#42A5F5' : '#2563EB',
                 'icon' => 'mdi-progress-clock',
                 'timestamp' => now()->toIso8601String(),
             ],
@@ -1148,10 +1163,12 @@ class AiMutationExecutionService
             $executedProposal = $txResult['proposal'];
             $executionResult = $txResult['execution_result'];
             $auditRef = (string) $txResult['audit_ref'];
+            $isCharges = $executedProposal->module_key === ChargesMutationCatalog::MODULE_KEY;
+            $broadcaster = $isCharges ? $this->chargesDomainService : $this->domainService;
 
             // Post-commit WebSocket / Notification / AuditLog dispatch (DB transaction is already committed)
             foreach ($txResult['single_broadcasts'] as $b) {
-                $this->domainService->broadcastChangeAsActor(
+                $broadcaster->broadcastChangeAsActor(
                     $user,
                     $b['model'],
                     $b['action'],
@@ -1163,13 +1180,19 @@ class AiMutationExecutionService
 
             if (is_array($txResult['bulk_summary'])) {
                 $bs = $txResult['bulk_summary'];
-                $this->domainService->dispatchBulkConsolidatedSummary(
+                $broadcaster->dispatchBulkConsolidatedSummary(
                     $user,
                     $bs['model_name'],
                     $bs['action'],
                     $bs['summary_data'],
                     $bs['audit_records']
                 );
+                if ($isCharges && !empty($bs['summary_data']['warehouse_touched'])) {
+                    $this->chargesDomainService->broadcastChangeAsActor($user, 'WarehouseBalance', 'updated', 0, [
+                        'is_bulk_summary' => true,
+                        'warehouse_touched' => true,
+                    ]);
+                }
             }
 
             return [
@@ -1185,17 +1208,47 @@ class AiMutationExecutionService
                 'message' => $txResult['message'],
                 'snackbar' => [
                     'show' => true,
-                    'title' => 'Spare Parts Action Executed',
+                    'title' => $isCharges ? 'Charges Action Executed' : 'Spare Parts Action Executed',
                     'subtitle' => $txResult['message'],
                     'proposal_uuid' => $executedProposal->uuid,
                     'audit_ref' => $auditRef,
                     'executable' => true,
                     'executed' => true,
                     'actor_name' => $user->name,
-                    'color' => '#2563EB',
-                    'icon' => 'mdi-wrench-check',
+                    'color' => $isCharges ? '#42A5F5' : '#2563EB',
+                    'icon' => $isCharges ? 'mdi-receipt-text-check' : 'mdi-wrench-check',
                     'timestamp' => now()->toIso8601String(),
                 ],
+            ];
+        } catch (ChargeConflictException $e) {
+            $sanitizedMsg = $this->logger->sanitizeError($e->getMessage());
+            $audit = $this->recordTerminalFailureState(
+                $user,
+                $proposal,
+                AiMutationProposal::STATUS_CONFLICT,
+                'execution_conflict',
+                'concurrency_conflict',
+                $sanitizedMsg,
+                [],
+                $request,
+                $auditContext,
+                [
+                    'charge_id' => $e->chargeId,
+                    'expected_version' => $e->expectedVersion,
+                    'actual_version' => $e->actualVersion,
+                ]
+            );
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'concurrency_conflict',
+                'executable' => true,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'charge_id' => $e->chargeId,
+                'proposal' => ($proposal->fresh() ?? $proposal)->toClientPayload(true),
+                'message' => $sanitizedMsg,
             ];
         } catch (SparePartConflictException $e) {
             $audit = $this->recordTerminalFailureState(
@@ -1372,15 +1425,27 @@ class AiMutationExecutionService
     }
 
     /**
-     * Dispatch the exact allowlisted SparePartsDomainService method(s) inside an active transaction.
+     * Dispatch the exact allowlisted SparePartsDomainService or ChargesDomainService method(s) inside an active transaction.
      *
      * @return array<string, mixed>
      */
     private function dispatchDomainAction(User $user, AiMutationProposal $proposal): array
     {
+        $moduleKey = trim((string) $proposal->module_key);
         $actionName = (string) $proposal->action_name;
         $payload = is_array($proposal->normalized_payload) ? $proposal->normalized_payload : [];
         $targetVersions = is_array($proposal->target_versions) ? $proposal->target_versions : [];
+
+        if ($moduleKey === ChargesMutationCatalog::MODULE_KEY) {
+            return match ($actionName) {
+                'create_draft_charge' => $this->execCreateDraftCharge($user, $payload),
+                'update_draft_charge' => $this->execUpdateDraftCharge($user, $payload, $targetVersions),
+                'submit_draft_charge' => $this->execSubmitDraftCharge($user, $payload, $targetVersions),
+                'cancel_draft_charge' => $this->execCancelDraftCharge($user, $payload, $targetVersions),
+                'bulk_create_draft_charges' => $this->execBulkCreateDraftCharges($user, $proposal, $payload),
+                default => throw new RuntimeException("Unsupported Charges action '{$actionName}'."),
+            };
+        }
 
         return match ($actionName) {
             'create_spare_part' => $this->execCreateSparePart($user, $payload),
@@ -1394,6 +1459,542 @@ class AiMutationExecutionService
             'bulk_spare_part_movements' => $this->execBulkMovements($user, $proposal, $payload, $targetVersions),
             default => throw new RuntimeException("Unsupported Spare Parts action '{$actionName}'."),
         };
+    }
+
+    private function resolveExpectedChargeVersion(array $targetVersions, int $chargeId): ?string
+    {
+        $raw = $targetVersions["charge:{$chargeId}"]
+            ?? $targetVersions['charge']
+            ?? $targetVersions[(string) $chargeId]
+            ?? $targetVersions[0]
+            ?? null;
+
+        return $raw !== null && trim((string) $raw) !== '' ? (string) $raw : null;
+    }
+
+    private function execCreateDraftCharge(User $user, array $payload): array
+    {
+        $chargeInput = is_array($payload['charge'] ?? null) ? $payload['charge'] : $payload;
+
+        $res = $this->chargesDomainService->createDraftCharge($chargeInput, $user, [
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Charge $charge */
+        $charge = $res['charge'];
+        $warehouseTouched = (bool) ($res['warehouse_touched'] ?? false);
+        $after = $res['after'] ?? $charge->toArray();
+
+        $broadcasts = [[
+            'model' => 'Charge',
+            'action' => 'created',
+            'record_id' => (int) $charge->id,
+            'before' => [],
+            'after' => $after,
+        ]];
+        if ($warehouseTouched) {
+            $broadcasts[] = [
+                'model' => 'WarehouseBalance',
+                'action' => 'updated',
+                'record_id' => (int) $charge->id,
+                'before' => [],
+                'after' => [],
+            ];
+        }
+
+        return [
+            'target_type' => 'Charge',
+            'target_id' => (int) $charge->id,
+            'affected_count' => 1,
+            'before_snapshot' => null,
+            'after_snapshot' => $after,
+            'single_broadcasts' => $broadcasts,
+            'message' => sprintf(
+                'Created draft charge #%d (%s, %.2f MAD TTC).',
+                $charge->id,
+                $charge->date ? $charge->date->toDateString() : '',
+                (float) ($charge->total_ttc ?? 0)
+            ),
+            'execution_result' => [
+                'affected_count' => 1,
+                'created_count' => 1,
+                'charge_id' => (int) $charge->id,
+                'total_price' => (float) ($charge->total_price ?? 0),
+                'tva_rate' => (float) ($charge->tva_rate ?? 0),
+                'tva_amount' => (float) ($charge->tva_amount ?? 0),
+                'total_ttc' => (float) ($charge->total_ttc ?? 0),
+                'total_weight' => (float) ($charge->total_weight ?? 0),
+                'allow_invoice' => (bool) $charge->allow_invoice,
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
+    }
+
+    private function execUpdateDraftCharge(User $user, array $payload, array $targetVersions): array
+    {
+        $chargeId = (int) ($payload['charge_id'] ?? 0);
+        /** @var Charge|null $charge */
+        $charge = Charge::withTrashed()->find($chargeId);
+        if (!$charge) {
+            throw new HttpException(404, "Target charge #{$chargeId} was not found.", null, [], 404);
+        }
+
+        $chargeInput = is_array($payload['charge'] ?? null) ? $payload['charge'] : [];
+        $expectedVersion = $this->resolveExpectedChargeVersion($targetVersions, $chargeId);
+
+        $res = $this->chargesDomainService->updateDraftCharge($charge, $chargeInput, $user, [
+            'expected_version' => $expectedVersion,
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Charge $updated */
+        $updated = $res['charge'];
+        $warehouseTouched = (bool) ($res['warehouse_touched'] ?? false);
+
+        $broadcasts = [[
+            'model' => 'Charge',
+            'action' => 'updated',
+            'record_id' => (int) $updated->id,
+            'before' => $res['before'],
+            'after' => $res['after'],
+        ]];
+        if ($warehouseTouched) {
+            $broadcasts[] = [
+                'model' => 'WarehouseBalance',
+                'action' => 'updated',
+                'record_id' => (int) $updated->id,
+                'before' => [],
+                'after' => [],
+            ];
+        }
+
+        return [
+            'target_type' => 'Charge',
+            'target_id' => (int) $updated->id,
+            'affected_count' => 1,
+            'before_snapshot' => $res['before'],
+            'after_snapshot' => $res['after'],
+            'single_broadcasts' => $broadcasts,
+            'message' => sprintf(
+                'Updated draft charge #%d (%.2f MAD TTC).',
+                $updated->id,
+                (float) ($updated->total_ttc ?? 0)
+            ),
+            'execution_result' => [
+                'affected_count' => 1,
+                'updated_count' => 1,
+                'charge_id' => (int) $updated->id,
+                'total_price' => (float) ($updated->total_price ?? 0),
+                'tva_rate' => (float) ($updated->tva_rate ?? 0),
+                'tva_amount' => (float) ($updated->tva_amount ?? 0),
+                'total_ttc' => (float) ($updated->total_ttc ?? 0),
+                'total_weight' => (float) ($updated->total_weight ?? 0),
+                'allow_invoice' => (bool) $updated->allow_invoice,
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
+    }
+
+    private function execSubmitDraftCharge(User $user, array $payload, array $targetVersions): array
+    {
+        $chargeId = (int) ($payload['charge_id'] ?? 0);
+        /** @var Charge|null $charge */
+        $charge = Charge::withTrashed()->find($chargeId);
+        if (!$charge) {
+            throw new HttpException(404, "Target charge #{$chargeId} was not found.", null, [], 404);
+        }
+
+        $expectedVersion = $this->resolveExpectedChargeVersion($targetVersions, $chargeId);
+
+        $res = $this->chargesDomainService->submitDraftCharge($charge, $user, [
+            'expected_version' => $expectedVersion,
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Charge $submitted */
+        $submitted = $res['charge'];
+
+        return [
+            'target_type' => 'Charge',
+            'target_id' => (int) $submitted->id,
+            'affected_count' => 1,
+            'before_snapshot' => $res['before'],
+            'after_snapshot' => $res['after'],
+            'single_broadcasts' => [[
+                'model' => 'Charge',
+                'action' => 'updated',
+                'record_id' => (int) $submitted->id,
+                'before' => $res['before'],
+                'after' => $res['after'],
+            ]],
+            'message' => sprintf(
+                'Submitted draft charge #%d for manual invoicing (%.2f MAD TTC).',
+                $submitted->id,
+                (float) ($submitted->total_ttc ?? 0)
+            ),
+            'execution_result' => [
+                'affected_count' => 1,
+                'updated_count' => 1,
+                'charge_id' => (int) $submitted->id,
+                'total_price' => (float) ($submitted->total_price ?? 0),
+                'tva_rate' => (float) ($submitted->tva_rate ?? 0),
+                'tva_amount' => (float) ($submitted->tva_amount ?? 0),
+                'total_ttc' => (float) ($submitted->total_ttc ?? 0),
+                'total_weight' => (float) ($submitted->total_weight ?? 0),
+                'allow_invoice' => (bool) $submitted->allow_invoice,
+            ],
+        ];
+    }
+
+    private function execCancelDraftCharge(User $user, array $payload, array $targetVersions): array
+    {
+        $chargeId = (int) ($payload['charge_id'] ?? 0);
+        /** @var Charge|null $charge */
+        $charge = Charge::withTrashed()->find($chargeId);
+        if (!$charge) {
+            throw new HttpException(404, "Target charge #{$chargeId} was not found.", null, [], 404);
+        }
+
+        $reason = isset($payload['reason']) && trim((string) $payload['reason']) !== ''
+            ? trim((string) $payload['reason'])
+            : null;
+        $expectedVersion = $this->resolveExpectedChargeVersion($targetVersions, $chargeId);
+
+        $res = $this->chargesDomainService->cancelDraftCharge($charge, $user, $reason, [
+            'expected_version' => $expectedVersion,
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Charge $cancelled */
+        $cancelled = $res['charge'];
+        $warehouseTouched = (bool) ($res['warehouse_touched'] ?? false);
+
+        $broadcasts = [[
+            'model' => 'Charge',
+            'action' => 'deleted',
+            'record_id' => (int) $cancelled->id,
+            'before' => $res['before'],
+            'after' => $res['before'],
+        ]];
+        if ($warehouseTouched) {
+            $broadcasts[] = [
+                'model' => 'WarehouseBalance',
+                'action' => 'updated',
+                'record_id' => (int) $cancelled->id,
+                'before' => [],
+                'after' => [],
+            ];
+        }
+
+        return [
+            'target_type' => 'Charge',
+            'target_id' => (int) $cancelled->id,
+            'affected_count' => 1,
+            'before_snapshot' => $res['before'],
+            'after_snapshot' => [
+                'deleted' => true,
+                'charge_id' => (int) $cancelled->id,
+                'cancellation_reason' => $reason,
+            ],
+            'single_broadcasts' => $broadcasts,
+            'message' => "Cancelled (soft-deleted) draft charge #{$cancelled->id}.",
+            'execution_result' => [
+                'affected_count' => 1,
+                'deleted_count' => 1,
+                'charge_id' => (int) $cancelled->id,
+                'deleted' => true,
+                'reason' => $reason,
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
+    }
+
+    private function execBulkCreateDraftCharges(User $user, AiMutationProposal $proposal, array $payload): array
+    {
+        $this->assertChunkExecutionGuards($user, $proposal);
+
+        $items = is_array($payload['items'] ?? null) ? array_values($payload['items']) : [];
+        if (empty($items)) {
+            throw ValidationException::withMessages([
+                'items' => ['Bulk draft charge creation requires a non-empty items array.'],
+            ]);
+        }
+
+        $duplicatePolicy = strtolower(trim((string) ($proposal->duplicate_policy ?: 'reject')));
+        if (!in_array($duplicatePolicy, ['reject', 'skip'], true)) {
+            throw ValidationException::withMessages([
+                'duplicate_policy' => ["Invalid duplicate_policy '{$duplicatePolicy}'. Allowed: reject, skip."],
+            ]);
+        }
+
+        $guardrails = (array) config('ai_mutations.charges', []);
+        $maxBulkItems = max(1, (int) ($guardrails['max_bulk_items'] ?? 200));
+        $maxBulkTotalMad = (float) ($guardrails['max_bulk_total_mad'] ?? 25000000);
+
+        if (count($items) > $maxBulkItems) {
+            throw ValidationException::withMessages([
+                'items' => ["Bulk draft charge creation cannot exceed {$maxBulkItems} items per request."],
+            ]);
+        }
+
+        $skippedDuplicates = [];
+        if ($duplicatePolicy === 'skip' && is_array($payload['preview_skipped_duplicates'] ?? null)) {
+            foreach ($payload['preview_skipped_duplicates'] as $skippedItem) {
+                if (is_array($skippedItem)) {
+                    $skippedDuplicates[] = $skippedItem;
+                }
+            }
+        }
+
+        $itemsToCreate = [];
+        $seenBatchKeys = [];
+        $supplierAccumulated = [];
+        $combinedWeight = 0.0;
+        $combinedWeightInvoice = 0.0;
+        $combinedPrice = 0.0;
+        $combinedTva = 0.0;
+        $combinedTtc = 0.0;
+
+        foreach ($items as $idx => $rawItem) {
+            if (!is_array($rawItem)) {
+                throw ValidationException::withMessages([
+                    "items.{$idx}" => ['Each bulk charge item must be an object.'],
+                ]);
+            }
+
+            if (array_key_exists('allow_invoice', $rawItem) || array_key_exists('invoice_id', $rawItem)) {
+                throw ValidationException::withMessages([
+                    "items.{$idx}.allow_invoice" => ['Direct setting of allow_invoice or invoice_id is prohibited.'],
+                ]);
+            }
+
+            try {
+                $normalized = $this->chargesDomainService->normalizeAndComputeCharge($rawItem);
+                $this->chargesDomainService->assertFiscalYearOpen($normalized['header']['date']);
+            } catch (ValidationException $e) {
+                $prefixed = [];
+                foreach ($e->errors() as $field => $messages) {
+                    $prefixed["items.{$idx}.{$field}"] = $messages;
+                }
+                throw ValidationException::withMessages($prefixed);
+            }
+
+            $header = $normalized['header'];
+            $totals = $normalized['totals'];
+            $catId = (int) $header['charge_category_id'];
+            $receptionNums = is_array($header['reception_tracking_number']) ? $header['reception_tracking_number'] : [];
+            $onpNums = is_array($header['tracking_onp_numbers']) ? $header['tracking_onp_numbers'] : [];
+
+            $intraConflict = null;
+            foreach ($receptionNums as $num) {
+                if (isset($seenBatchKeys["{$catId}:reception:{$num}"])) {
+                    $intraConflict = ['field' => 'reception_tracking_number', 'tracking_number' => $num];
+                    break;
+                }
+            }
+            if ($intraConflict === null) {
+                foreach ($onpNums as $num) {
+                    if (isset($seenBatchKeys["{$catId}:onp:{$num}"])) {
+                        $intraConflict = ['field' => 'tracking_onp_numbers', 'tracking_number' => $num];
+                        break;
+                    }
+                }
+            }
+
+            if ($intraConflict !== null) {
+                if ($duplicatePolicy === 'skip') {
+                    $skippedDuplicates[] = [
+                        'index' => $idx,
+                        'field' => $intraConflict['field'],
+                        'tracking_number' => $intraConflict['tracking_number'],
+                        'reason' => 'intra_batch_duplicate',
+                    ];
+                    continue;
+                }
+
+                throw ValidationException::withMessages([
+                    "items.{$idx}.{$intraConflict['field']}" => [
+                        "Duplicate tracking number '{$intraConflict['tracking_number']}' within bulk payload.",
+                    ],
+                ]);
+            }
+
+            $dbConflicts = $this->chargesDomainService->findDuplicateTrackingConflicts($header);
+            if (!empty($dbConflicts)) {
+                $first = $dbConflicts[0];
+                if ($duplicatePolicy === 'skip') {
+                    $skippedDuplicates[] = [
+                        'index' => $idx,
+                        'field' => $first['field'],
+                        'tracking_number' => $first['tracking_number'],
+                        'reason' => 'database_duplicate',
+                        'existing_charge_id' => $first['charge_id'],
+                    ];
+                    continue;
+                }
+
+                throw ValidationException::withMessages([
+                    "items.{$idx}.{$first['field']}" => [
+                        "Duplicate tracking number '{$first['tracking_number']}' conflicts with existing charge #{$first['charge_id']}.",
+                    ],
+                ]);
+            }
+
+            foreach ($receptionNums as $num) {
+                $seenBatchKeys["{$catId}:reception:{$num}"] = true;
+            }
+            foreach ($onpNums as $num) {
+                $seenBatchKeys["{$catId}:onp:{$num}"] = true;
+            }
+
+            if (!empty($header['supplier_id'])) {
+                $supId = (int) $header['supplier_id'];
+                $supplier = Supplier::query()->whereNull('deleted_at')->find($supId);
+                if ($supplier && $supplier->enable_plafond && $supplier->block_on_plafond) {
+                    $mode = $supplier->plafond_mode ?: 'monthly';
+                    $dateObj = Carbon::parse($header['date']);
+                    $periodKey = $mode === 'yearly'
+                        ? "{$supId}:{$dateObj->year}"
+                        : "{$supId}:{$dateObj->year}-{$dateObj->month}";
+
+                    $priorBatchAmount = $supplierAccumulated[$periodKey] ?? 0.0;
+                    $projectedDelta = round($priorBatchAmount + (float) $totals['total_price'], 2);
+
+                    $plafondCheck = $this->plafondService->checkSupplierPlafond($supplier, $header['date'], $projectedDelta);
+                    if (!empty($plafondCheck['is_blocked'])) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.supplier_id" => [
+                                $plafondCheck['message'] ?: "Cumulative supplier plafond exceeded for supplier #{$supId}.",
+                            ],
+                        ]);
+                    }
+                    $supplierAccumulated[$periodKey] = $projectedDelta;
+                }
+            }
+
+            $combinedWeight = round($combinedWeight + (float) $totals['total_weight'], 2);
+            $combinedWeightInvoice = round($combinedWeightInvoice + (float) $totals['total_weight_invoice'], 2);
+            $combinedPrice = round($combinedPrice + (float) $totals['total_price'], 2);
+            $combinedTva = round($combinedTva + (float) $totals['tva_amount'], 2);
+            $combinedTtc = round($combinedTtc + (float) $totals['total_ttc'], 2);
+
+            $itemsToCreate[] = $rawItem;
+        }
+
+        if (empty($itemsToCreate)) {
+            throw ValidationException::withMessages([
+                'items' => ['All bulk charge items matched existing tracking numbers and were skipped; nothing to create.'],
+            ]);
+        }
+
+        if ($combinedTtc > $maxBulkTotalMad) {
+            throw ValidationException::withMessages([
+                'items' => ["Combined bulk total TTC ({$combinedTtc} MAD) exceeds max_bulk_total_mad ({$maxBulkTotalMad} MAD)."],
+            ]);
+        }
+
+        $chunkSize = max(1, (int) config('ai_mutations.bulk_chunk_size', 25));
+        $chunks = array_chunk($itemsToCreate, $chunkSize);
+
+        $createdIds = [];
+        $auditRecords = [];
+        $afterSnapshots = [];
+        $warehouseTouched = false;
+
+        foreach ($chunks as $chunk) {
+            $this->assertChunkExecutionGuards($user, $proposal);
+
+            foreach ($chunk as $rawItem) {
+                $res = $this->chargesDomainService->createDraftCharge($rawItem, $user, [
+                    'use_transaction' => false,
+                    'skip_broadcast' => true,
+                    'skip_audit_log' => true,
+                ]);
+
+                /** @var Charge $created */
+                $created = $res['charge'];
+                $createdIds[] = (int) $created->id;
+                if (!empty($res['warehouse_touched'])) {
+                    $warehouseTouched = true;
+                }
+
+                $afterSnapshots[] = [
+                    'id' => (int) $created->id,
+                    'date' => $created->date ? $created->date->toDateString() : null,
+                    'total_price' => (float) ($created->total_price ?? 0),
+                    'total_ttc' => (float) ($created->total_ttc ?? 0),
+                    'allow_invoice' => (bool) $created->allow_invoice,
+                ];
+
+                $auditRecords[] = [
+                    'model' => 'Charge',
+                    'action' => 'created',
+                    'record_id' => (int) $created->id,
+                    'old_data' => [],
+                    'new_data' => $res['after'],
+                ];
+            }
+        }
+
+        $createdCount = count($createdIds);
+        $skippedCount = count($skippedDuplicates);
+
+        $summaryData = [
+            'action_name' => 'bulk_create_draft_charges',
+            'proposal_uuid' => $proposal->uuid,
+            'updated_ids' => $createdIds,
+            'created_ids' => $createdIds,
+            'updated_count' => $createdCount,
+            'created_count' => $createdCount,
+            'skipped_count' => $skippedCount,
+            'affected_count' => $createdCount,
+            'total_weight' => $combinedWeight,
+            'total_weight_invoice' => $combinedWeightInvoice,
+            'total_price' => $combinedPrice,
+            'tva_amount' => $combinedTva,
+            'total_ttc' => $combinedTtc,
+            'currency' => (string) ($guardrails['currency'] ?? 'MAD'),
+            'warehouse_touched' => $warehouseTouched,
+        ];
+
+        return [
+            'target_type' => 'Charge',
+            'target_id' => $createdIds[0] ?? null,
+            'affected_count' => $createdCount,
+            'before_snapshot' => [],
+            'after_snapshot' => $afterSnapshots,
+            'single_broadcasts' => [],
+            'bulk_summary' => [
+                'model_name' => 'Charge',
+                'action' => 'created',
+                'summary_data' => $summaryData,
+                'audit_records' => $auditRecords,
+            ],
+            'message' => "Bulk created {$createdCount} draft charge(s)" . ($skippedCount > 0 ? " ({$skippedCount} duplicate(s) skipped)" : '') . '.',
+            'execution_result' => [
+                'affected_count' => $createdCount,
+                'created_count' => $createdCount,
+                'skipped_count' => $skippedCount,
+                'charge_ids' => $createdIds,
+                'skipped_duplicates' => $skippedDuplicates,
+                'totals' => [
+                    'total_weight' => $combinedWeight,
+                    'total_weight_invoice' => $combinedWeightInvoice,
+                    'total_price' => $combinedPrice,
+                    'tva_amount' => $combinedTva,
+                    'total_ttc' => $combinedTtc,
+                ],
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
     }
 
     private function execCreateSparePart(User $user, array $payload): array

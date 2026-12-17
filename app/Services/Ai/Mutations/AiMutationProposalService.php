@@ -221,7 +221,7 @@ class AiMutationProposalService
         $permFingerprint = $this->guard->computePermissionFingerprint($user);
 
         $executable = (bool) ($input['executable'] ?? false)
-            && SparePartsMutationCatalog::isAllowlistedProposal($moduleKey, $actionName, $domainService);
+            && AiMutationCatalogRegistry::isAllowlistedProposal($moduleKey, $actionName, $domainService);
 
         $proposal = new AiMutationProposal([
             'uuid' => (string) Str::uuid(),
@@ -1135,7 +1135,7 @@ class AiMutationProposalService
         array $options = []
     ): array {
         $isAllowlisted = (bool) $p->executable
-            && SparePartsMutationCatalog::isAllowlistedProposal(
+            && AiMutationCatalogRegistry::isAllowlistedProposal(
                 (string) $p->module_key,
                 (string) $p->action_name,
                 (string) $p->domain_service

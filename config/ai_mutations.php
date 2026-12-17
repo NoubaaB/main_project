@@ -3,22 +3,33 @@
 return [
     /*
     |--------------------------------------------------------------------------
-    | AI Mutations Pilot Configuration (Stage 4B — Spare Parts Pilot)
+    | AI Mutations Pilot Configuration (Stage 4B Spare Parts & Stage 4D Charges)
     |--------------------------------------------------------------------------
     |
-    | Stage 4B enables strictly allowlisted, domain-service-backed execution for
-    | the `spare_parts` module only when AI_MUTATIONS_ENABLED=true and explicit
-    | opt-in RBAC permissions are satisfied. Default remains disabled (false).
+    | Enables strictly allowlisted, domain-service-backed execution for the
+    | `spare_parts` and `charges` pilot modules only when AI_MUTATIONS_ENABLED=true,
+    | AI_MUTATIONS_EXECUTION_ALLOWED=true, and explicit opt-in RBAC permissions
+    | are satisfied. Defaults remain disabled (false).
     |
     */
 
     'enabled' => (bool) env('AI_MUTATIONS_ENABLED', false),
 
-    'stage' => '4b_spare_parts_pilot',
+    'stage' => '4d_charges_pilot',
 
     'execution_allowed' => (bool) env('AI_MUTATIONS_EXECUTION_ALLOWED', false),
 
-    'allowed_modules' => ['spare_parts'],
+    'allowed_modules' => ['spare_parts', 'charges'],
+
+    'charges' => [
+        'currency' => 'MAD',
+        'max_single_charge_mad' => (float) env('AI_MUTATIONS_CHARGES_MAX_SINGLE_MAD', 5000000),
+        'max_bulk_total_mad' => (float) env('AI_MUTATIONS_CHARGES_MAX_BULK_MAD', 25000000),
+        'max_line_items' => (int) env('AI_MUTATIONS_CHARGES_MAX_LINES', 50),
+        'max_unit_price_mad' => (float) env('AI_MUTATIONS_CHARGES_MAX_UNIT_PRICE_MAD', 100000),
+        'max_weight_kg' => (float) env('AI_MUTATIONS_CHARGES_MAX_WEIGHT_KG', 500000),
+        'max_bulk_items' => (int) env('AI_MUTATIONS_CHARGES_MAX_BULK_ITEMS', 200),
+    ],
 
     'proposal_ttl_minutes' => (int) env('AI_MUTATIONS_PROPOSAL_TTL_MINUTES', 10),
 

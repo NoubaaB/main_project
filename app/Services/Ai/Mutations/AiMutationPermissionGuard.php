@@ -398,7 +398,7 @@ class AiMutationPermissionGuard
         if (
             !$proposal->executable
             || !in_array($moduleKey, $allowedModules, true)
-            || !SparePartsMutationCatalog::isAllowlistedProposal($moduleKey, $actionName, $domainService)
+            || !AiMutationCatalogRegistry::isAllowlistedProposal($moduleKey, $actionName, $domainService)
         ) {
             return [
                 'allowed' => false,
@@ -497,7 +497,8 @@ class AiMutationPermissionGuard
             $checked[] = 'ai.mutations.delete';
         }
 
-        $catalogPerms = SparePartsMutationCatalog::resolveRequiredPermissions(
+        $catalogPerms = AiMutationCatalogRegistry::resolveRequiredPermissions(
+            $moduleKey,
             $actionName,
             is_array($proposal->normalized_payload) ? $proposal->normalized_payload : []
         );

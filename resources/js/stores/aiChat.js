@@ -382,10 +382,10 @@ export const useAiChat = defineStore('aiChat', () => {
     includeDismissed: false,
   });
 
-  /* ── Stage 4B Mutation Safety & Execution State ───── */
+  /* ── Stage 4B / 4D Mutation Safety & Execution State ── */
   const mutationStatus = ref({
     enabled: false,
-    stage: '4b_spare_parts_pilot',
+    stage: '4d_charges_pilot',
     execution_allowed: false,
     allowed_modules: ['spare_parts'],
     permissions: {},
@@ -1396,7 +1396,7 @@ export const useAiChat = defineStore('aiChat', () => {
     multiSelectMode.value = false;
     mutationStatus.value = {
       enabled: false,
-      stage: '4b_spare_parts_pilot',
+      stage: '4d_charges_pilot',
       execution_allowed: false,
       allowed_modules: ['spare_parts'],
       permissions: {},
@@ -2070,6 +2070,16 @@ export const useAiChat = defineStore('aiChat', () => {
         if (msg.action_payload?.kind === 'mutation_proposal' && msg.action_payload?.uuid === proposal.uuid) {
           msg.action_payload = { ...msg.action_payload, ...merged, kind: 'mutation_proposal' };
         }
+        if (
+          proposal.ai_message_id
+          && Number(msg.id) === Number(proposal.ai_message_id)
+          && !msg.mutation_proposal
+        ) {
+          msg.mutation_proposal = { ...merged };
+          if (!msg.action_payload) {
+            msg.action_payload = { ...merged, kind: 'mutation_proposal' };
+          }
+        }
       }
     };
 
@@ -2184,7 +2194,7 @@ export const useAiChat = defineStore('aiChat', () => {
       const { data } = await axios.get('/api/ai/mutations/status');
       mutationStatus.value = {
         enabled: Boolean(data?.enabled),
-        stage: String(data?.stage || '4b_spare_parts_pilot'),
+        stage: String(data?.stage || '4d_charges_pilot'),
         execution_allowed: Boolean(data?.execution_allowed),
         allowed_modules: Array.isArray(data?.allowed_modules) ? data.allowed_modules : ['spare_parts'],
         permissions: (data?.permissions && typeof data.permissions === 'object') ? data.permissions : {},
@@ -2259,6 +2269,96 @@ export const useAiChat = defineStore('aiChat', () => {
     };
   }
 
+  async function proposeChargeMutation({
+    action_name,
+    payload,
+    duplicate_policy = 'reject',
+    conversation_id = null,
+    ai_message_id = null,
+    agent_run_id = null,
+    idempotency_key = null,
+    summary = '',
+  } = {}) {
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const requestBody = {
+        module_key: 'charges',
+        action_name,
+        payload: payload ?? {},
+        duplicate_policy: duplicate_policy || 'reject',
+      };
+      if (conversation_id !== null && conversation_id !== undefined) {
+        requestBody.conversation_id = conversation_id;
+      }
+      if (ai_message_id !== null && ai_message_id !== undefined) {
+        requestBody.ai_message_id = ai_message_id;
+      }
+      if (agent_run_id !== null && agent_run_id !== undefined) {
+        requestBody.agent_run_id = agent_run_id;
+      }
+      if (idempotency_key !== null && idempotency_key !== undefined && String(idempotency_key).trim() !== '') {
+        requestBody.idempotency_key = String(idempotency_key).trim();
+      }
+      if (summary !== null && summary !== undefined && String(summary).trim() !== '') {
+        requestBody.summary = String(summary).trim();
+      }
+
+      const { data } = await axios.post('/api/ai/mutations/charges/proposals', requestBody);
+      let proposal = data?.proposal || (data?.uuid ? data : null);
+
+      if (proposal?.uuid) {
+        syncMutationProposalAcrossMessages(proposal, {}, true);
+        if (!proposal.preview_summary) {
+          const refreshed = await fetchMutationProposal(proposal.uuid);
+          if (refreshed?.proposal) {
+            proposal = refreshed.proposal;
+          }
+        }
+        openMutationPreview(proposal);
+      }
+
+      const fin = proposal?.preview_summary?.financial_summary;
+      const totalTtc = fin?.total_ttc;
+      const currency = fin?.currency || 'MAD';
+      const actionLabel = proposal?.action_name || action_name || '';
+
+      showSummarySnackbar({
+        title: tSafe(
+          'ai_mutation_charges_snackbar_staged',
+          {},
+          'Charges financial proposal staged for human confirmation'
+        ),
+        subtitle: proposal?.preview_summary?.summary_text || summary || actionLabel,
+        icon: 'mdi-shield-check-outline',
+        color: '#42A5F5',
+        actor: auth().user?.name || '',
+        details: [
+          { label: tSafe('ai_mutation_module', {}, 'Module'), value: proposal?.module_key || 'charges', icon: 'mdi-view-grid-outline' },
+          actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+          totalTtc !== undefined && totalTtc !== null
+            ? {
+                label: tSafe('ai_mutation_charges_total_ttc', {}, 'Total (TTC)'),
+                value: `${Number(totalTtc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                icon: 'mdi-cash-multiple',
+              }
+            : null,
+        ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'An error occurred',
+        fallbackTitleKey: 'ai_mutation_snackbar_error_title',
+        fallbackTitle: 'Safety Preview Blocked',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
   async function fetchMutationProposal(uuid) {
     if (!uuid) return { ok: false };
     mutationActionLoading.value = true;
@@ -2314,6 +2414,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
       const sb = data?.snackbar || {};
       const modLabel = updatedProposal?.module_key || sb.module_key || '';
+      const isCharges = String(modLabel).toLowerCase() === 'charges';
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const targetCount = updatedProposal?.target_count ?? sb.target_count;
       const isExecutable = Boolean(updatedProposal?.executable ?? sb.executable);
@@ -2321,7 +2422,7 @@ export const useAiChat = defineStore('aiChat', () => {
         title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Proposal Confirmed'),
         subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Confirmation recorded in audit log.'),
         icon: sb.icon || 'mdi-shield-check-outline',
-        color: sb.color || (isExecutable ? '#2563EB' : '#42A5F5'),
+        color: sb.color || (isCharges ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')),
         actor: sb.actor_name || sb.actor || auth().user?.name || '',
         realtime: Boolean(sb.realtime),
         details: Array.isArray(sb.details) && sb.details.length > 0
@@ -2378,60 +2479,113 @@ export const useAiChat = defineStore('aiChat', () => {
 
       const sb = data?.snackbar || {};
       const modLabel = updatedProposal?.module_key || sb.module_key || 'spare_parts';
+      const isCharges = String(modLabel).toLowerCase() === 'charges';
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const affectedCount = data?.affected_count ?? updatedProposal?.target_count ?? sb.affected_count;
       const auditRef = data?.audit_ref || updatedProposal?.audit_ref || sb.audit_ref || '';
       const movementObj = data?.movement || data?.spare_part_movement || data?.result?.movement || null;
       const partObj = data?.spare_part || data?.result?.spare_part || null;
+      const chargeObj = data?.charge || data?.result?.charge || null;
       const movementRef = movementObj?.reference || data?.movement_reference || '';
       const partRef = partObj?.reference || data?.spare_part_reference || '';
 
       if (data?.executed && !data?.idempotent_replay) {
-        const partAction = ['create_spare_part', 'bulk_create_spare_parts'].includes(updatedProposal?.action_name)
-          ? 'created'
-          : 'updated';
-        mitt.emit('model-changed', {
-          model: 'SparePart',
-          action: partAction,
-          record_id: Number(partObj?.id || data?.spare_part_id || 0),
-          record_data: partObj || data?.result || { affected_count: affectedCount },
-          _local: true,
-        });
-
-        if (movementObj || data?.movement_id) {
+        if (isCharges) {
+          const chargeAction = updatedProposal?.action_name === 'cancel_draft_charge'
+            ? 'deleted'
+            : (['create_draft_charge', 'bulk_create_draft_charges'].includes(updatedProposal?.action_name)
+                ? 'created'
+                : 'updated');
           mitt.emit('model-changed', {
-            model: 'SparePartMovement',
-            action: 'created',
-            record_id: Number(movementObj?.id || data?.movement_id || 0),
-            record_data: movementObj || { reference: movementRef, spare_part: partObj || undefined },
+            model: 'Charge',
+            action: chargeAction,
+            record_id: Number(chargeObj?.id || data?.charge_id || 0),
+            record_data: chargeObj || data?.result || { affected_count: affectedCount },
             _local: true,
           });
-        }
 
-        showSummarySnackbar({
-          title: sb.title || tSafe('ai_mutation_snackbar_executed_title', {}, 'Spare Parts Action Executed'),
-          subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_executed_desc', {}, 'Changes committed atomically via Spare Parts Domain Service.'),
-          icon: sb.icon || 'mdi-check-decagram',
-          color: '#2563EB',
-          actor: sb.actor_name || sb.actor || auth().user?.name || '',
-          realtime: true,
-          details: Array.isArray(sb.details) && sb.details.length > 0
-            ? sb.details
-            : [
-                modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
-                actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
-                partRef ? { label: tSafe('ai_mutation_part_ref', {}, 'Part Reference'), value: String(partRef), icon: 'mdi-barcode' } : null,
-                movementRef ? { label: tSafe('movement', {}, 'Movement'), value: String(movementRef), icon: 'mdi-swap-horizontal' } : null,
-                affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
-                auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
-              ].filter(Boolean),
-        });
+          const fin = updatedProposal?.preview_summary?.financial_summary;
+          const resultTtc = chargeObj?.total_ttc ?? data?.result?.total_ttc ?? fin?.total_ttc;
+          const currency = fin?.currency || 'MAD';
+
+          showSummarySnackbar({
+            title: sb.title || tSafe(
+              'ai_mutation_charges_snackbar_executed',
+              { action: actionLabel || 'charges' },
+              `Charges proposal executed safely (${actionLabel || 'charges'})`
+            ),
+            subtitle: sb.subtitle || data?.message || tSafe(
+              'ai_mutation_charges_no_ledger_notice',
+              {},
+              'Financial totals are recomputed server-side in MAD. No supplier invoice, payment, or ledger entry is posted automatically.'
+            ),
+            icon: sb.icon || 'mdi-check-decagram',
+            color: '#42A5F5',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  resultTtc !== undefined && resultTtc !== null
+                    ? {
+                        label: tSafe('ai_mutation_charges_total_ttc', {}, 'Total (TTC)'),
+                        value: `${Number(resultTtc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                        icon: 'mdi-cash-multiple',
+                      }
+                    : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        } else {
+          const partAction = ['create_spare_part', 'bulk_create_spare_parts'].includes(updatedProposal?.action_name)
+            ? 'created'
+            : 'updated';
+          mitt.emit('model-changed', {
+            model: 'SparePart',
+            action: partAction,
+            record_id: Number(partObj?.id || data?.spare_part_id || 0),
+            record_data: partObj || data?.result || { affected_count: affectedCount },
+            _local: true,
+          });
+
+          if (movementObj || data?.movement_id) {
+            mitt.emit('model-changed', {
+              model: 'SparePartMovement',
+              action: 'created',
+              record_id: Number(movementObj?.id || data?.movement_id || 0),
+              record_data: movementObj || { reference: movementRef, spare_part: partObj || undefined },
+              _local: true,
+            });
+          }
+
+          showSummarySnackbar({
+            title: sb.title || tSafe('ai_mutation_snackbar_executed_title', {}, 'Spare Parts Action Executed'),
+            subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_executed_desc', {}, 'Changes committed atomically via Spare Parts Domain Service.'),
+            icon: sb.icon || 'mdi-check-decagram',
+            color: '#2563EB',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  partRef ? { label: tSafe('ai_mutation_part_ref', {}, 'Part Reference'), value: String(partRef), icon: 'mdi-barcode' } : null,
+                  movementRef ? { label: tSafe('movement', {}, 'Movement'), value: String(movementRef), icon: 'mdi-swap-horizontal' } : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        }
       } else if (!data?.idempotent_replay && !data?.already_in_flight && (data?.queued || updatedProposal?.status === 'queued')) {
         showSummarySnackbar({
           title: sb.title || tSafe('ai_mutation_snackbar_queued_title', {}, 'Spare Parts Action Queued'),
           subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
           icon: sb.icon || 'mdi-clock-fast',
-          color: '#2563EB',
+          color: isCharges ? '#42A5F5' : '#2563EB',
           actor: sb.actor_name || sb.actor || auth().user?.name || '',
           realtime: Boolean(sb.realtime),
           details: [
@@ -3298,6 +3452,7 @@ export const useAiChat = defineStore('aiChat', () => {
     fetchMutationStatus,
     openMutationPreview,
     closeMutationPreview,
+    proposeChargeMutation,
     fetchMutationProposal,
     confirmMutationProposal,
     executeMutationProposal,

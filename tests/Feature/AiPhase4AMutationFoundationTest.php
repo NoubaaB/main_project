@@ -187,7 +187,7 @@ it('enforces strict explicit opt-in for ai.mutations.* across Role, User, CheckP
             ->assertJson([
                 'ok' => true,
                 'enabled' => false,
-                'stage' => '4b_spare_parts_pilot',
+                'stage' => '4d_charges_pilot',
                 'execution_allowed' => false,
                 'permissions' => [
                     'propose' => false,
@@ -369,7 +369,7 @@ it('enforces global kill switch disabled by default and blocks both new proposal
     // 1. Default config must be false & execution_allowed must be false
     expect(config('ai_mutations.enabled'))->toBeFalse()
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse()
-        ->and(config('ai_mutations.stage'))->toBe('4b_spare_parts_pilot');
+        ->and(config('ai_mutations.stage'))->toBe('4d_charges_pilot');
 
     $user = p4aRoleUser('KillSwitchOperator', [
         'ai.mutations.propose',
