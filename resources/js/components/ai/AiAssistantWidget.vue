@@ -13,9 +13,10 @@
       <v-tooltip location="left">
         <template #activator="{ props: tipProps }">
           <v-badge
-            v-if="store.activeTriggerCount > 0 || store.streaming"
-            :content="store.streaming ? '•••' : store.activeTriggerCount"
-            :color="store.streaming ? 'success' : '#1565C0'"
+            v-if="store.activeTriggerCount > 0 || store.streaming || store.proactiveCriticalUnreadCount > 0"
+            :dot="!store.streaming && store.activeTriggerCount === 0 && store.proactiveCriticalUnreadCount > 0"
+            :content="store.streaming ? '•••' : (store.activeTriggerCount > 0 ? store.activeTriggerCount : undefined)"
+            :color="store.streaming ? 'success' : (store.proactiveCriticalUnreadCount > 0 ? 'error' : '#1565C0')"
             offset-x="4"
             offset-y="4"
           >
@@ -273,8 +274,8 @@
               <span>{{ $t('ai_model_locked_hint') }}</span>
             </v-tooltip>
 
-            <!-- Mode Pills Group: Thinking, Incognito, Triggers -->
-            <div class="d-flex align-center ga-2">
+            <!-- Mode Pills Group: Thinking, Incognito, Triggers, Proactive Alert Center -->
+            <div class="ai-header-actions d-flex align-center ga-2">
               <!-- Thinking Mode Selector -->
               <v-menu :z-index="2550" offset="6">
                 <template #activator="{ props: thinkMenu }">
@@ -363,6 +364,35 @@
                 </v-icon>
                 <span class="d-none d-md-inline text-caption font-weight-bold" :style="{ color: store.activeTab === 'triggers' ? '#1565C0' : '#FFFFFF' }">
                   {{ $t('ai_triggers_tab') }}
+                </span>
+              </v-btn>
+
+              <!-- Proactive Agent Alert Center Toggle with Unread Badge -->
+              <v-btn
+                height="34"
+                :variant="showProactiveCenter ? 'flat' : 'text'"
+                rounded="pill"
+                class="text-none font-weight-bold px-3"
+                :class="showProactiveCenter ? 'ai-shell-header-btn--active bg-white text-primary' : 'ai-shell-header-btn text-white'"
+                :title="$t('ai_proactive_tab')"
+                @click.stop="switchTab(showProactiveCenter ? 'chat' : 'proactive')"
+              >
+                <v-badge
+                  v-if="store.proactiveUnreadCount > 0"
+                  :content="store.proactiveUnreadCount"
+                  :color="store.proactiveCriticalUnreadCount > 0 ? 'error' : 'amber-darken-1'"
+                  inline
+                  class="me-2"
+                >
+                  <v-icon size="16" :color="showProactiveCenter ? '#1565C0' : 'white'">
+                    mdi-shield-search
+                  </v-icon>
+                </v-badge>
+                <v-icon v-else start size="16" :color="showProactiveCenter ? '#1565C0' : 'white'">
+                  mdi-shield-search
+                </v-icon>
+                <span class="d-none d-md-inline text-caption font-weight-bold" :style="{ color: showProactiveCenter ? '#1565C0' : '#FFFFFF' }">
+                  {{ $t('ai_proactive_tab') }}
                 </span>
               </v-btn>
             </div>
@@ -633,6 +663,15 @@
           <div v-if="store.activeTab === 'triggers'" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
             <AiTriggersPanel
               @ask-ai="handleTriggerPrompt"
+              @navigate="handleTriggerNavigate"
+            />
+          </div>
+
+          <!-- PROACTIVE AGENT ALERT CENTER PANEL -->
+          <div v-else-if="showProactiveCenter" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
+            <AiProactivePanel
+              @close="switchTab('chat')"
+              @ask-ai="handleProactiveAskAi"
               @navigate="handleTriggerNavigate"
             />
           </div>
@@ -1266,6 +1305,7 @@ import { useAiExcelImporter, isSupportedSpreadsheetFile } from '@/composables/us
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiChatMessage from './AiChatMessage.vue';
 import AiTriggersPanel from './AiTriggersPanel.vue';
+import AiProactivePanel from './AiProactivePanel.vue';
 import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
 import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
 import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
@@ -1708,10 +1748,15 @@ function formatShortDate(iso) {
   });
 }
 
+const showProactiveCenter = computed(() => store.activeTab === 'proactive');
+
 function switchTab(tab) {
-  store.activeTab = tab;
+  store.setActiveTab(tab);
   if (tab === 'triggers') {
     store.fetchTriggers();
+  } else if (tab === 'proactive') {
+    store.fetchProactiveAlerts();
+    store.fetchProactiveReports({ silent: true });
   }
 }
 
@@ -1871,8 +1916,24 @@ function handleExcelPreviewPrompt(payload) {
 }
 
 function handleTriggerPrompt(promptText) {
-  store.activeTab = 'chat';
+  store.setActiveTab('chat');
   handleSend(promptText, false);
+}
+
+function handleProactiveAskAi(payload) {
+  if (typeof payload === 'string') {
+    store.setActiveTab('chat');
+    handleSend(payload, false);
+    return;
+  }
+  if (payload && typeof payload === 'object') {
+    if (payload.prompt) {
+      store.setActiveTab('chat');
+      handleSend(payload.prompt, false);
+    } else {
+      store.askAiAboutProactiveAlert(payload);
+    }
+  }
 }
 
 function handleTriggerNavigate(routePath) {
@@ -2026,6 +2087,7 @@ onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown);
   mitt.on('model-changed', onModelChanged);
   store.fetchTriggers();
+  store.fetchProactiveAlerts(null, { silent: true });
 });
 
 onBeforeUnmount(() => {

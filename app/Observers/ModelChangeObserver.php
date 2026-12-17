@@ -10,6 +10,13 @@ use Illuminate\Database\Eloquent\Model;
 
 class ModelChangeObserver
 {
+    private const TRIGGER_ONLY_MODELS = [
+        'SupplierInvoice',
+        'ClientInvoice',
+        'Inventory',
+        'DetailInventory',
+    ];
+
     private const TRIGGER_EXCLUDED_TABLES = [
         'ai_triggers',
         'ai_trigger_logs',
@@ -19,6 +26,10 @@ class ModelChangeObserver
         'ai_mutation_audit_logs',
         'ai_tool_calls',
         'ai_attachments',
+        'ai_proactive_runs',
+        'ai_proactive_alerts',
+        'ai_proactive_alert_states',
+        'ai_proactive_reports',
     ];
 
     /**
@@ -88,7 +99,8 @@ class ModelChangeObserver
         $modelName = class_basename($model);
         $table = (string) $model->getTable();
         $modelId = $model->id ?? 0;
-        $isMuted = self::isMuted($modelName);
+        $isTriggerOnly = in_array($modelName, self::TRIGGER_ONLY_MODELS, true);
+        $isMuted = $isTriggerOnly || self::isMuted($modelName);
         $connectionName = $model->getConnectionName();
 
         $userName = 'System';
@@ -128,6 +140,7 @@ class ModelChangeObserver
             $modelName,
             $action,
             $modelId,
+            $isTriggerOnly,
             $isMuted,
             $userName,
             $userId,
@@ -136,7 +149,9 @@ class ModelChangeObserver
             $shouldScheduleTrigger,
             $txToken
         ): void {
-            WarehouseCacheService::bumpIfRelevant($modelName);
+            if (!$isTriggerOnly) {
+                WarehouseCacheService::bumpIfRelevant($modelName);
+            }
 
             if ($shouldScheduleTrigger) {
                 if ($txToken !== null) {
@@ -149,6 +164,13 @@ class ModelChangeObserver
                 // Non-blocking AI trigger evaluation for live ERP mutations
                 try {
                     app(\App\Services\Ai\AiTriggerEvaluatorService::class)->evaluateForTable($table);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+
+                // Non-blocking Proactive AI event-driven monitor scheduling (throttled & kill-switch gated)
+                try {
+                    app(\App\Services\Ai\Proactive\AiProactiveMonitorService::class)->scheduleEventMonitorsForTable($table);
                 } catch (\Throwable $e) {
                     report($e);
                 }

@@ -342,6 +342,46 @@ export const useAiChat = defineStore('aiChat', () => {
   const loadingTriggerLogs = ref({});
   const triggersLoadedOnce = ref(false);
 
+  /* ── Proactive AI Agent State ────────────────────── */
+  const proactiveAlerts = ref([]);
+  const proactiveReports = ref([]);
+  const proactiveLatestRuns = ref([]);
+  const proactiveCounts = ref({
+    total: 0,
+    unread: 0,
+    critical: 0,
+    warning: 0,
+    info: 0,
+  });
+  const proactiveStatus = ref({
+    enabled: false,
+    effective_enabled: false,
+    allow_in_production: false,
+    event_driven_enabled: false,
+    daily_report_enabled: false,
+    daily_report_email_enabled: false,
+    unsloth_narrative_enabled: false,
+    environment: '',
+    mutations_enabled: false,
+    execution_allowed: false,
+    cooldown_minutes: 240,
+  });
+  const proactiveLoading = ref(false);
+  const proactiveReportsLoading = ref(false);
+  const proactiveRunning = ref(false);
+  const proactiveGeneratingReport = ref(false);
+  const proactivePanelOpen = ref(false);
+  const proactiveLoadedOnce = ref(false);
+  const proactiveAlertActionId = ref(null);
+  const proactivePreparingProposalId = ref(null);
+  const proactiveExportingReportId = ref(null);
+  const proactiveFilters = ref({
+    severity: 'all',
+    category: 'all',
+    unreadOnly: false,
+    includeDismissed: false,
+  });
+
   /* ── Stage 4B Mutation Safety & Execution State ───── */
   const mutationStatus = ref({
     enabled: false,
@@ -427,6 +467,40 @@ export const useAiChat = defineStore('aiChat', () => {
     triggers.value.filter((t) => Boolean(t.is_active)).length
   );
 
+  function isProactiveAlertRead(alert) {
+    return Boolean(alert?.is_read || alert?.read_at || alert?.state?.read_at || alert?.user_state?.read_at);
+  }
+
+  function isProactiveAlertDismissed(alert) {
+    return Boolean(alert?.is_dismissed || alert?.dismissed_at || alert?.state?.dismissed_at || alert?.user_state?.dismissed_at);
+  }
+
+  const proactiveUnreadCount = computed(() => Number(proactiveCounts.value?.unread ?? 0));
+
+  const proactiveCriticalUnreadCount = computed(() => {
+    if (proactiveCounts.value?.unread_critical !== undefined) {
+      return Number(proactiveCounts.value.unread_critical);
+    }
+    const list = proactiveAlerts.value || [];
+    if (list.length > 0) {
+      return list.filter(
+        (a) => String(a?.severity || '').toLowerCase() === 'critical'
+          && !isProactiveAlertRead(a)
+          && !isProactiveAlertDismissed(a)
+      ).length;
+    }
+    return (Number(proactiveCounts.value?.unread || 0) > 0 && Number(proactiveCounts.value?.critical || 0) > 0)
+      ? Number(proactiveCounts.value.critical)
+      : 0;
+  });
+
+  const proactiveEffectiveEnabled = computed(() => {
+    if (proactiveStatus.value?.effective_enabled !== undefined) {
+      return Boolean(proactiveStatus.value.effective_enabled);
+    }
+    return Boolean(proactiveStatus.value?.enabled);
+  });
+
   const selectedCount = computed(() => selectedMessageIds.value.length);
 
   /* ── Layout Helpers ──────────────────────────────── */
@@ -457,9 +531,14 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  function setActiveTab(tab = 'chat') {
+    activeTab.value = tab;
+    proactivePanelOpen.value = tab === 'proactive';
+  }
+
   function openWidget(tab = 'chat') {
     isOpen.value = true;
-    activeTab.value = tab;
+    setActiveTab(tab);
     fetchModels(false);
     fetchAvailableTools();
     fetchMutationStatus();
@@ -468,6 +547,12 @@ export const useAiChat = defineStore('aiChat', () => {
     }
     if (tab === 'triggers' || !triggersLoadedOnce.value) {
       fetchTriggers();
+    }
+    if (tab === 'proactive') {
+      fetchProactiveAlerts();
+      fetchProactiveReports({ silent: true });
+    } else if (!proactiveLoadedOnce.value) {
+      fetchProactiveAlerts(null, { silent: true });
     }
   }
 
@@ -757,7 +842,7 @@ export const useAiChat = defineStore('aiChat', () => {
     attachmentError.value = '';
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
-    activeTab.value = 'chat';
+    setActiveTab('chat');
   }
 
   async function selectConversation(conversationId) {
@@ -766,7 +851,7 @@ export const useAiChat = defineStore('aiChat', () => {
       incognito.value = false;
     }
     activeConversationId.value = conversationId;
-    activeTab.value = 'chat';
+    setActiveTab('chat');
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
     replyToMessage.value = null;
@@ -1321,6 +1406,44 @@ export const useAiChat = defineStore('aiChat', () => {
     mutationExecuting.value = false;
     mutationActionError.value = '';
     lastMutationExecutionResult.value = null;
+    proactiveAlerts.value = [];
+    proactiveReports.value = [];
+    proactiveLatestRuns.value = [];
+    proactiveCounts.value = {
+      total: 0,
+      unread: 0,
+      critical: 0,
+      warning: 0,
+      info: 0,
+    };
+    proactiveStatus.value = {
+      enabled: false,
+      effective_enabled: false,
+      allow_in_production: false,
+      event_driven_enabled: false,
+      daily_report_enabled: false,
+      daily_report_email_enabled: false,
+      unsloth_narrative_enabled: false,
+      environment: '',
+      mutations_enabled: false,
+      execution_allowed: false,
+      cooldown_minutes: 240,
+    };
+    proactiveLoading.value = false;
+    proactiveReportsLoading.value = false;
+    proactiveRunning.value = false;
+    proactiveGeneratingReport.value = false;
+    proactivePanelOpen.value = false;
+    proactiveLoadedOnce.value = false;
+    proactiveAlertActionId.value = null;
+    proactivePreparingProposalId.value = null;
+    proactiveExportingReportId.value = null;
+    proactiveFilters.value = {
+      severity: 'all',
+      category: 'all',
+      unreadOnly: false,
+      includeDismissed: false,
+    };
   }
 
   async function loadAttachmentPreviewUrl(attachment) {
@@ -1546,7 +1669,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
     replyToMessage.value = null;
     streaming.value = true;
-    activeTab.value = 'chat';
+    setActiveTab('chat');
 
     const controller = new AbortController();
     abortController.value = controller;
@@ -2096,6 +2219,44 @@ export const useAiChat = defineStore('aiChat', () => {
     mutationExecuting.value = false;
     mutationActionError.value = '';
     lastMutationExecutionResult.value = null;
+    proactiveAlerts.value = [];
+    proactiveReports.value = [];
+    proactiveLatestRuns.value = [];
+    proactiveCounts.value = {
+      total: 0,
+      unread: 0,
+      critical: 0,
+      warning: 0,
+      info: 0,
+    };
+    proactiveStatus.value = {
+      enabled: false,
+      effective_enabled: false,
+      allow_in_production: false,
+      event_driven_enabled: false,
+      daily_report_enabled: false,
+      daily_report_email_enabled: false,
+      unsloth_narrative_enabled: false,
+      environment: '',
+      mutations_enabled: false,
+      execution_allowed: false,
+      cooldown_minutes: 240,
+    };
+    proactiveLoading.value = false;
+    proactiveReportsLoading.value = false;
+    proactiveRunning.value = false;
+    proactiveGeneratingReport.value = false;
+    proactivePanelOpen.value = false;
+    proactiveLoadedOnce.value = false;
+    proactiveAlertActionId.value = null;
+    proactivePreparingProposalId.value = null;
+    proactiveExportingReportId.value = null;
+    proactiveFilters.value = {
+      severity: 'all',
+      category: 'all',
+      unreadOnly: false,
+      includeDismissed: false,
+    };
   }
 
   async function fetchMutationProposal(uuid) {
@@ -2513,9 +2674,401 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  /* ── Proactive AI Agent Actions ──────────────────── */
+  function resolveProactiveAlertTitle(alert) {
+    if (!alert || typeof alert !== 'object') return '';
+    if (alert.title_i18n_key) {
+      const translated = tSafe(alert.title_i18n_key, alert.i18n_params || {}, '');
+      if (translated && translated !== alert.title_i18n_key) return translated;
+    }
+    return alert.title || '';
+  }
+
+  function resolveProactiveAlertSummary(alert) {
+    if (!alert || typeof alert !== 'object') return '';
+    if (alert.summary_i18n_key) {
+      const translated = tSafe(alert.summary_i18n_key, alert.i18n_params || {}, '');
+      if (translated && translated !== alert.summary_i18n_key) return translated;
+    }
+    return alert.summary || '';
+  }
+
+  async function fetchProactiveAlerts(overrideFilters = null, { silent = false } = {}) {
+    const f = overrideFilters && typeof overrideFilters === 'object'
+      ? { ...proactiveFilters.value, ...overrideFilters }
+      : proactiveFilters.value;
+    if (overrideFilters && typeof overrideFilters === 'object') {
+      proactiveFilters.value = f;
+    }
+
+    const params = {
+      unread_only: f.unreadOnly ? 1 : 0,
+      include_dismissed: f.includeDismissed ? 1 : 0,
+    };
+    if (f.severity && f.severity !== 'all') {
+      params.severity = f.severity;
+    }
+    if (f.category && f.category !== 'all') {
+      params.category = f.category;
+    }
+
+    proactiveLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/alerts', { params });
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      if (data?.counts && typeof data.counts === 'object') {
+        proactiveCounts.value = { ...proactiveCounts.value, ...data.counts };
+      }
+      proactiveAlerts.value = Array.isArray(data?.alerts) ? data.alerts : [];
+      if (Array.isArray(data?.latest_runs)) {
+        proactiveLatestRuns.value = data.latest_runs;
+      }
+      proactiveLoadedOnce.value = true;
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      if (errData?.status && typeof errData.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...errData.status };
+      }
+      if (!silent) {
+        showSummarySnackbar({
+          title: statusCode === 403
+            ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+            : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: errData?.message || err?.message || '',
+          icon: statusCode === 403 ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+          color: statusCode === 403 ? 'warning' : 'error',
+        });
+      }
+      return null;
+    } finally {
+      proactiveLoading.value = false;
+    }
+  }
+
+  async function runProactiveMonitors() {
+    if (proactiveRunning.value) return null;
+    proactiveRunning.value = true;
+    try {
+      const { data } = await axios.post('/api/ai/proactive/run');
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      await fetchProactiveAlerts(null, { silent: true });
+
+      const detected = Number(data?.alerts_detected ?? 0);
+      const created = Number(data?.alerts_created ?? 0);
+      const deduplicated = Number(data?.alerts_deduplicated ?? 0);
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_tab', {}, 'Proactive Agent'),
+        subtitle: tSafe(
+          'ai_proactive_snackbar_scan_done',
+          { detected, created, deduplicated },
+          `Monitor scan complete: ${detected} detected, ${created} new, ${deduplicated} deduplicated`
+        ),
+        icon: 'mdi-radar',
+        color: '#42A5F5',
+        details: [
+          { label: tSafe('ai_proactive_alerts_section', {}, 'Proactive Alerts'), value: `${detected} (${created} new)`, icon: 'mdi-bell-ring-outline' },
+        ],
+      });
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      const errCode = String(errData?.code || errData?.error || '');
+
+      if (errData?.status && typeof errData.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...errData.status };
+      }
+
+      if (statusCode === 403 && (errCode === 'proactive_disabled' || /disabled/i.test(String(errData?.message || '')))) {
+        proactiveStatus.value = {
+          ...proactiveStatus.value,
+          enabled: false,
+          effective_enabled: false,
+        };
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_kill_switch_off', {}, 'Proactive Monitoring Disabled'),
+          subtitle: errData?.message || tSafe('ai_proactive_kill_switch_hint', {}, 'Proactive AI monitoring is currently disabled.'),
+          icon: 'mdi-power-plug-off-outline',
+          color: 'warning',
+        });
+        return null;
+      }
+
+      showSummarySnackbar({
+        title: statusCode === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: statusCode === 403 ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+        color: statusCode === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveRunning.value = false;
+    }
+  }
+
+  async function markProactiveAlertRead(alertOrId, read = true) {
+    const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
+    if (!id) return null;
+    const alertObj = typeof alertOrId === 'object'
+      ? alertOrId
+      : proactiveAlerts.value.find((a) => Number(a.id) === Number(id));
+    proactiveAlertActionId.value = id;
+    try {
+      const { data } = await axios.post(`/api/ai/proactive/alerts/${id}/read`, { read: Boolean(read) });
+      await fetchProactiveAlerts(null, { silent: true });
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_read', {}, 'Alert read state updated'),
+        subtitle: resolveProactiveAlertTitle(alertObj),
+        icon: read ? 'mdi-email-open-outline' : 'mdi-email-mark-as-unread',
+        color: '#42A5F5',
+      });
+      return data;
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      showSummarySnackbar({
+        title: err?.response?.status === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: err?.response?.status === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveAlertActionId.value = null;
+    }
+  }
+
+  async function dismissProactiveAlert(alertOrId, snoozeHours = null) {
+    const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
+    if (!id) return null;
+    const alertObj = typeof alertOrId === 'object'
+      ? alertOrId
+      : proactiveAlerts.value.find((a) => Number(a.id) === Number(id));
+    proactiveAlertActionId.value = id;
+    try {
+      const payload = snoozeHours ? { snooze_hours: Number(snoozeHours) } : {};
+      const { data } = await axios.post(`/api/ai/proactive/alerts/${id}/dismiss`, payload);
+      await fetchProactiveAlerts(null, { silent: true });
+      showSummarySnackbar({
+        title: snoozeHours
+          ? tSafe('ai_proactive_snooze_4h', {}, 'Snooze 4h')
+          : tSafe('ai_proactive_snackbar_dismissed', {}, 'Alert dismissed'),
+        subtitle: resolveProactiveAlertTitle(alertObj),
+        icon: snoozeHours ? 'mdi-clock-outline' : 'mdi-check-circle-outline',
+        color: '#42A5F5',
+      });
+      return data;
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      showSummarySnackbar({
+        title: err?.response?.status === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: err?.response?.status === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveAlertActionId.value = null;
+    }
+  }
+
+  async function prepareProactiveProposal(alertOrId) {
+    const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
+    if (!id) return null;
+    proactivePreparingProposalId.value = id;
+    try {
+      const { data } = await axios.post(`/api/ai/proactive/alerts/${id}/prepare-proposal`);
+      if (data?.success && data?.proposal) {
+        await fetchProactiveAlerts(null, { silent: true });
+        openMutationPreview(data.proposal);
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_proposal_ready', {}, 'Mutation proposal staged for human confirmation'),
+          subtitle: data.proposal?.title || data.proposal?.action_name || '',
+          icon: 'mdi-shield-check-outline',
+          color: '#42A5F5',
+          details: data.proposal?.module_key
+            ? [{ label: tSafe('ai_mutation_module', {}, 'Module'), value: data.proposal.module_key, icon: 'mdi-view-grid-outline' }]
+            : [],
+        });
+      }
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      const errCode = String(errData?.code || errData?.error || '');
+      const isForbidden = statusCode === 403 || statusCode === 423 || ['mutations_disabled', 'permission_denied'].includes(errCode);
+      showSummarySnackbar({
+        title: isForbidden
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission or guardrail blocked proposal')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: isForbidden ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+        color: isForbidden ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactivePreparingProposalId.value = null;
+    }
+  }
+
+  async function fetchProactiveReports({ silent = false } = {}) {
+    proactiveReportsLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/reports');
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      proactiveReports.value = Array.isArray(data?.reports) ? data.reports : [];
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      if (!silent) {
+        showSummarySnackbar({
+          title: statusCode === 403
+            ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+            : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: errData?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: statusCode === 403 ? 'warning' : 'error',
+        });
+      }
+      return null;
+    } finally {
+      proactiveReportsLoading.value = false;
+    }
+  }
+
+  async function generateProactiveDailyReport() {
+    if (proactiveGeneratingReport.value) return null;
+    proactiveGeneratingReport.value = true;
+    try {
+      const { data } = await axios.post('/api/ai/proactive/reports/daily');
+      await fetchProactiveReports({ silent: true });
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_report_ready', {}, 'Daily operations digest generated'),
+        subtitle: data?.report?.title || data?.report?.report_date || '',
+        icon: 'mdi-file-chart-outline',
+        color: '#42A5F5',
+      });
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      showSummarySnackbar({
+        title: statusCode === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: statusCode === 403 ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+        color: statusCode === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveGeneratingReport.value = false;
+    }
+  }
+
+  async function exportProactiveReport(reportOrId, format = 'json') {
+    const id = typeof reportOrId === 'object' ? reportOrId?.id : reportOrId;
+    if (!id) return false;
+    const reportObj = typeof reportOrId === 'object'
+      ? reportOrId
+      : proactiveReports.value.find((r) => Number(r.id) === Number(id));
+    const safeFormat = ['json', 'markdown', 'csv'].includes(format) ? format : 'json';
+    const ext = safeFormat === 'markdown' ? 'md' : safeFormat;
+
+    proactiveExportingReportId.value = `${id}:${safeFormat}`;
+    try {
+      const res = await axios.get(`/api/ai/proactive/reports/${id}/export`, {
+        params: { format: safeFormat },
+        responseType: 'blob',
+      });
+      const disposition = String(res?.headers?.['content-disposition'] || '');
+      const nameMatch = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+      const fallbackDate = reportObj?.report_date ? String(reportObj.report_date).slice(0, 10) : String(id);
+      const filename = nameMatch?.[1]
+        ? decodeURIComponent(nameMatch[1])
+        : `jupiter-proactive-report-${fallbackDate}.${ext}`;
+
+      const blobUrl = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }, 1500);
+      return true;
+    } catch (err) {
+      let errMsg = err?.message || '';
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const txt = await err.response.data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.message) errMsg = parsed.message;
+        } catch {
+          // ignore blob parse error
+        }
+      } else if (err?.response?.data?.message) {
+        errMsg = err.response.data.message;
+      }
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errMsg,
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return false;
+    } finally {
+      proactiveExportingReportId.value = null;
+    }
+  }
+
+  function buildProactiveAlertPrompt(alert) {
+    if (!alert) return '';
+    const title = resolveProactiveAlertTitle(alert);
+    const summary = resolveProactiveAlertSummary(alert);
+    const parts = [
+      `Analyze this proactive ERP alert and recommend safe read-only checks or next steps:`,
+      title ? `- Alert: ${title}` : '',
+      summary ? `- Summary: ${summary}` : '',
+      alert.severity ? `- Severity: ${alert.severity}` : '',
+      alert.category ? `- Category: ${alert.category}` : '',
+      alert.module_key ? `- Module: ${alert.module_key}` : '',
+      alert.metrics ? `- Metrics: ${JSON.stringify(alert.metrics)}` : '',
+    ].filter(Boolean);
+    return parts.join('\n');
+  }
+
+  async function askAiAboutProactiveAlert(alert) {
+    const prompt = buildProactiveAlertPrompt(alert);
+    if (!prompt) return;
+    setActiveTab('chat');
+    await sendMessage({ text: prompt });
+  }
+
   function handleRealtimeEvent(wsData) {
     if (!wsData) return;
-    const model = wsData.model;
+    const rawModel = String(wsData.model || wsData.model_class || wsData.type || '');
+    const model = rawModel.split(/[\\/]/).pop();
     const rd = (wsData.record_data && typeof wsData.record_data === 'object') ? wsData.record_data : {};
 
     if (model === 'AiTriggerAlert') {
@@ -2548,6 +3101,48 @@ export const useAiChat = defineStore('aiChat', () => {
       } else if (triggersLoadedOnce.value) {
         fetchTriggers();
       }
+    } else if (model === 'AiProactiveAlert') {
+      fetchProactiveAlerts(null, { silent: true });
+      if (!wsData._local && wsData.action !== 'deleted') {
+        const alertTitle = resolveProactiveAlertTitle(rd)
+          || tSafe('ai_proactive_alerts_section', {}, 'Proactive Alerts');
+        const alertSummary = resolveProactiveAlertSummary(rd);
+        const sev = String(rd.severity || '').toLowerCase();
+        showSummarySnackbar({
+          title: tSafe(
+            'ai_proactive_snackbar_realtime_alert',
+            { title: alertTitle },
+            `New proactive alert: ${alertTitle}`
+          ),
+          subtitle: alertSummary,
+          icon: sev === 'critical' ? 'mdi-alert-octagon-outline' : 'mdi-bell-alert-outline',
+          color: sev === 'critical' ? 'error' : (sev === 'warning' || sev === 'high' || sev === 'medium' ? 'warning' : '#42A5F5'),
+          actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+          realtime: true,
+          details: [
+            rd.module_key
+              ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: rd.module_key, icon: 'mdi-view-grid-outline' }
+              : null,
+            rd.severity
+              ? { label: tSafe(`ai_proactive_sev_${sev}`, {}, rd.severity), value: String(rd.severity).toUpperCase(), icon: 'mdi-alert-outline' }
+              : null,
+          ].filter(Boolean),
+        });
+      }
+    } else if (model === 'AiProactiveAlertState') {
+      fetchProactiveAlerts(null, { silent: true });
+    } else if (model === 'AiProactiveReport') {
+      fetchProactiveReports({ silent: true });
+      if (!wsData._local && wsData.action === 'created') {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_report_ready', {}, 'Daily operations digest generated'),
+          subtitle: rd.title || rd.report_date || '',
+          icon: 'mdi-file-chart-outline',
+          color: '#42A5F5',
+          actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+          realtime: true,
+        });
+      }
     } else if (model === 'AiMutationProposal') {
       if (rd?.uuid) {
         syncMutationProposalAcrossMessages(rd, {}, false);
@@ -2563,6 +3158,7 @@ export const useAiChat = defineStore('aiChat', () => {
       fetchModels(false);
       fetchAvailableTools();
       fetchMutationStatus();
+      fetchProactiveAlerts(null, { silent: true });
     }
   }
 
@@ -2620,6 +3216,25 @@ export const useAiChat = defineStore('aiChat', () => {
     triggerLogs,
     loadingTriggerLogs,
     activeTriggerCount,
+    // Proactive AI Agent
+    proactiveAlerts,
+    proactiveReports,
+    proactiveLatestRuns,
+    proactiveCounts,
+    proactiveStatus,
+    proactiveLoading,
+    proactiveReportsLoading,
+    proactiveRunning,
+    proactiveGeneratingReport,
+    proactivePanelOpen,
+    proactiveLoadedOnce,
+    proactiveAlertActionId,
+    proactivePreparingProposalId,
+    proactiveExportingReportId,
+    proactiveFilters,
+    proactiveUnreadCount,
+    proactiveCriticalUnreadCount,
+    proactiveEffectiveEnabled,
     // Stage 4B Mutation Safety & Execution
     mutationStatus,
     activeMutationProposal,
@@ -2644,6 +3259,7 @@ export const useAiChat = defineStore('aiChat', () => {
     saveWindowRect,
     saveFabPosition,
     toggleSidebar,
+    setActiveTab,
     openWidget,
     closeWidget,
     toggleWidget,
@@ -2692,6 +3308,20 @@ export const useAiChat = defineStore('aiChat', () => {
     evaluateTrigger,
     deleteTrigger,
     fetchTriggerLogs,
+    isProactiveAlertRead,
+    isProactiveAlertDismissed,
+    resolveProactiveAlertTitle,
+    resolveProactiveAlertSummary,
+    buildProactiveAlertPrompt,
+    fetchProactiveAlerts,
+    runProactiveMonitors,
+    markProactiveAlertRead,
+    dismissProactiveAlert,
+    prepareProactiveProposal,
+    fetchProactiveReports,
+    generateProactiveDailyReport,
+    exportProactiveReport,
+    askAiAboutProactiveAlert,
     handleRealtimeEvent,
   };
 });

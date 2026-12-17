@@ -14,6 +14,7 @@ use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\Ai\AiAssistantController;
 use App\Http\Controllers\Ai\AiMutationFoundationController;
 use App\Http\Controllers\Ai\AiTriggerController;
+use App\Http\Controllers\Api\AiProactiveController;
 
 #region non-authentication routes
 Route::controller(AuthController::class)->group(function () {
@@ -681,6 +682,16 @@ Route::middleware(["auth:sanctum"])->group(
             Route::delete('triggers/{id}', [AiTriggerController::class, 'destroy'])->whereNumber('id');
             Route::post('triggers/{id}/evaluate', [AiTriggerController::class, 'evaluate'])->whereNumber('id');
             Route::get('triggers/{id}/logs', [AiTriggerController::class, 'logs'])->whereNumber('id');
+
+            // Proactive AI Agent (Read-Only Monitoring, Alerts, Reports & Proposal Handoff)
+            Route::get('proactive/alerts', [AiProactiveController::class, 'alerts']);
+            Route::post('proactive/run', [AiProactiveController::class, 'runMonitors']);
+            Route::post('proactive/alerts/{alert}/read', [AiProactiveController::class, 'markRead'])->whereNumber('alert');
+            Route::post('proactive/alerts/{alert}/dismiss', [AiProactiveController::class, 'dismiss'])->whereNumber('alert');
+            Route::post('proactive/alerts/{alert}/prepare-proposal', [AiProactiveController::class, 'prepareProposal'])->whereNumber('alert');
+            Route::get('proactive/reports', [AiProactiveController::class, 'reports']);
+            Route::post('proactive/reports/daily', [AiProactiveController::class, 'generateDailyReport']);
+            Route::get('proactive/reports/{report}/export', [AiProactiveController::class, 'exportReport'])->whereNumber('report');
         });
     }
 );

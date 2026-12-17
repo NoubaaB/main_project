@@ -64,6 +64,10 @@ class AppServiceProvider extends ServiceProvider
             return $registry;
         });
         $this->app->singleton(\App\Services\Ai\Agent\AiAgentOrchestrator::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\AiProactivePermissionGuard::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\AiProactiveMonitorService::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\AiProactiveReportService::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\AiProactiveProposalHandoffService::class);
     }
 
     /**
@@ -122,6 +126,10 @@ class AppServiceProvider extends ServiceProvider
             \App\Models\SparePartCategory::class,
             \App\Models\SparePart::class,
             \App\Models\SparePartMovement::class,
+            \App\Models\SupplierInvoice::class,
+            \App\Models\ClientInvoice::class,
+            \App\Models\Inventory::class,
+            \App\Models\DetailInventory::class,
         ];
 
         foreach ($observedModels as $model) {
