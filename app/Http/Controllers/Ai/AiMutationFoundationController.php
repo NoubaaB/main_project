@@ -136,8 +136,12 @@ class AiMutationFoundationController extends Controller
         foreach ($paginator->items() as $item) {
             /** @var AiMutationProposal $item */
             if (
-                $item->status === AiMutationProposal::STATUS_AWAITING_CONFIRMATION
-                && $item->isExpired()
+                $item->isExpired()
+                && in_array($item->status, [
+                    AiMutationProposal::STATUS_AWAITING_CONFIRMATION,
+                    AiMutationProposal::STATUS_CONFIRMED,
+                ], true)
+                && ($item->status !== AiMutationProposal::STATUS_CONFIRMED || (bool) $item->executable)
             ) {
                 $this->proposalService->expireProposal($item, $user, $request);
                 $item = $item->fresh() ?? $item;
@@ -171,8 +175,12 @@ class AiMutationFoundationController extends Controller
         }
 
         if (
-            $proposal->status === AiMutationProposal::STATUS_AWAITING_CONFIRMATION
-            && $proposal->isExpired()
+            $proposal->isExpired()
+            && in_array($proposal->status, [
+                AiMutationProposal::STATUS_AWAITING_CONFIRMATION,
+                AiMutationProposal::STATUS_CONFIRMED,
+            ], true)
+            && ($proposal->status !== AiMutationProposal::STATUS_CONFIRMED || (bool) $proposal->executable)
         ) {
             $this->proposalService->expireProposal($proposal, $user, $request);
             $proposal = $proposal->fresh() ?? $proposal;

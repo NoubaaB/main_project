@@ -2,6 +2,9 @@
 
 namespace App\Services\Ai\Mutations;
 
+use App\Models\AiConversation;
+use App\Models\AiMessage;
+use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
 use App\Models\User;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
@@ -14,6 +17,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Throwable;
 
 /**
  * Lifecycle state-machine service for Stage 4A non-executable AI mutation proposals.
@@ -143,13 +147,71 @@ class AiMutationProposalService
             }
         }
 
+        $conversationId = isset($input['conversation_id']) && trim((string) $input['conversation_id']) !== ''
+            ? (int) $input['conversation_id']
+            : null;
+        $aiMessageId = isset($input['ai_message_id']) && trim((string) $input['ai_message_id']) !== ''
+            ? (int) $input['ai_message_id']
+            : null;
+
+        if ($conversationId !== null) {
+            $ownsConversation = AiConversation::query()
+                ->whereKey($conversationId)
+                ->where('user_id', $user->id)
+                ->exists();
+
+            if (!$ownsConversation) {
+                $this->auditService->record('proposal_denied', $user, [
+                    'module_key' => $moduleKey,
+                    'action_name' => $actionName,
+                    'domain_service' => $domainService,
+                    'permission_granted' => false,
+                    'result_status' => 'denied',
+                    'error_message' => 'Conversation does not belong to the authenticated user.',
+                    'request' => $request,
+                ]);
+                throw new HttpException(403, 'Conversation does not belong to the authenticated user.', null, [], 403);
+            }
+        }
+
+        if ($aiMessageId !== null) {
+            /** @var AiMessage|null $msg */
+            $msg = AiMessage::query()->with('conversation')->find($aiMessageId);
+            $validMessage = $msg !== null
+                && $msg->conversation !== null
+                && (int) $msg->conversation->user_id === (int) $user->id
+                && ($conversationId === null || (int) $msg->conversation_id === $conversationId);
+
+            if (!$validMessage) {
+                $this->auditService->record('proposal_denied', $user, [
+                    'module_key' => $moduleKey,
+                    'action_name' => $actionName,
+                    'domain_service' => $domainService,
+                    'permission_granted' => false,
+                    'result_status' => 'denied',
+                    'error_message' => 'Message does not belong to the authenticated user.',
+                    'request' => $request,
+                ]);
+                throw new HttpException(403, 'Message does not belong to the authenticated user.', null, [], 403);
+            }
+        }
+
         $ttlMinutes = $isBulk
             ? max(1, (int) config('ai_mutations.bulk_proposal_ttl_minutes', 30))
             : max(1, (int) config('ai_mutations.proposal_ttl_minutes', 10));
 
-        $expiresAt = isset($input['expires_at'])
-            ? Carbon::parse((string) $input['expires_at'])->utc()->setMicrosecond(0)
-            : now()->utc()->addMinutes($ttlMinutes)->setMicrosecond(0);
+        $maxExpiresAt = now()->utc()->addMinutes($ttlMinutes)->setMicrosecond(0);
+        $rawExpiresAt = $input['expires_at'] ?? null;
+        if ($rawExpiresAt !== null && (!is_string($rawExpiresAt) || trim($rawExpiresAt) !== '')) {
+            try {
+                $parsed = Carbon::parse($rawExpiresAt)->utc()->setMicrosecond(0);
+            } catch (Throwable) {
+                throw new InvalidArgumentException('Invalid expires_at timestamp.');
+            }
+            $expiresAt = $parsed->gt($maxExpiresAt) ? $maxExpiresAt : $parsed;
+        } else {
+            $expiresAt = $maxExpiresAt;
+        }
 
         $highImpactThreshold = (int) config('ai_mutations.high_impact_row_threshold', 10);
         $requiresChallenge = $riskLevel === AiMutationProposal::RISK_HIGH
@@ -165,8 +227,8 @@ class AiMutationProposalService
             'uuid' => (string) Str::uuid(),
             'user_id' => $user->id,
             'actor_role' => $user->role?->name ? Str::limit((string) $user->role->name, 100, '') : null,
-            'conversation_id' => isset($input['conversation_id']) ? (int) $input['conversation_id'] : null,
-            'ai_message_id' => isset($input['ai_message_id']) ? (int) $input['ai_message_id'] : null,
+            'conversation_id' => $conversationId,
+            'ai_message_id' => $aiMessageId,
             'agent_run_id' => isset($input['agent_run_id']) && trim((string) $input['agent_run_id']) !== ''
                 ? Str::limit(trim((string) $input['agent_run_id']), 36, '')
                 : null,
@@ -1118,25 +1180,90 @@ class AiMutationProposalService
     }
 
     /**
-     * Transition an expired awaiting_confirmation (or earlier) proposal to `expired` and log audit.
+     * Transition an expired awaiting_confirmation (or earlier/active) proposal to `expired` and log audit.
      */
-    public function expireProposal(AiMutationProposal $p, User $user, ?Request $request = null): \App\Models\AiMutationAuditLog
+    public function expireProposal(AiMutationProposal $p, User $user, ?Request $request = null): AiMutationAuditLog
     {
-        $p->status = AiMutationProposal::STATUS_EXPIRED;
-        $p->challenge_phrase = null;
-        $p->save();
+        $expirableStatuses = [
+            AiMutationProposal::STATUS_DRAFT,
+            AiMutationProposal::STATUS_VALIDATED,
+            AiMutationProposal::STATUS_PREVIEWED,
+            AiMutationProposal::STATUS_AWAITING_CONFIRMATION,
+            AiMutationProposal::STATUS_CONFIRMED,
+            AiMutationProposal::STATUS_QUEUED,
+        ];
+
+        $txResult = DB::transaction(static function () use ($p, $expirableStatuses): array {
+            /** @var AiMutationProposal|null $locked */
+            $locked = AiMutationProposal::query()
+                ->whereKey($p->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$locked) {
+                return [
+                    'transitioned' => false,
+                    'already_expired' => false,
+                    'proposal' => $p,
+                ];
+            }
+
+            if ($locked->status === AiMutationProposal::STATUS_EXPIRED) {
+                return [
+                    'transitioned' => false,
+                    'already_expired' => true,
+                    'proposal' => $locked,
+                ];
+            }
+
+            if (
+                !in_array($locked->status, $expirableStatuses, true)
+                || ($locked->status === AiMutationProposal::STATUS_CONFIRMED && !$locked->executable)
+            ) {
+                return [
+                    'transitioned' => false,
+                    'already_expired' => false,
+                    'proposal' => $locked,
+                ];
+            }
+
+            $locked->status = AiMutationProposal::STATUS_EXPIRED;
+            $locked->challenge_phrase = null;
+            $locked->save();
+
+            return [
+                'transitioned' => true,
+                'already_expired' => false,
+                'proposal' => $locked->fresh() ?? $locked,
+            ];
+        });
+
+        /** @var AiMutationProposal $proposal */
+        $proposal = $txResult['proposal'];
+
+        if (!empty($txResult['already_expired']) || empty($txResult['transitioned'])) {
+            $existingAudit = AiMutationAuditLog::query()
+                ->where('proposal_id', $proposal->id)
+                ->whereIn('event_type', ['confirmation_expired', 'execution_expired'])
+                ->orderByDesc('id')
+                ->first();
+
+            if ($existingAudit) {
+                return $existingAudit;
+            }
+        }
 
         return $this->auditService->record('confirmation_expired', $user, [
-            'proposal_id' => $p->id,
-            'proposal_uuid' => $p->uuid,
-            'proposal_hash' => $p->proposal_hash,
-            'agent_run_id' => $p->agent_run_id,
-            'idempotency_key' => $p->idempotency_key,
+            'proposal_id' => $proposal->id,
+            'proposal_uuid' => $proposal->uuid,
+            'proposal_hash' => $proposal->proposal_hash,
+            'agent_run_id' => $proposal->agent_run_id,
+            'idempotency_key' => $proposal->idempotency_key,
             'permission_granted' => false,
-            'module_key' => $p->module_key,
-            'action_name' => $p->action_name,
-            'domain_service' => $p->domain_service,
-            'target_count' => $p->target_count,
+            'module_key' => $proposal->module_key,
+            'action_name' => $proposal->action_name,
+            'domain_service' => $proposal->domain_service,
+            'target_count' => $proposal->target_count,
             'result_status' => 'expired',
             'error_message' => 'Proposal expired before confirmation completed.',
             'request' => $request,

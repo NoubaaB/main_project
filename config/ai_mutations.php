@@ -34,6 +34,8 @@ return [
 
     'audit_retention_years' => 7,
 
+    'audit_anchor_key' => env('AI_MUTATION_AUDIT_ANCHOR_KEY'),
+
     'queue_connection' => env('AI_MUTATIONS_QUEUE_CONNECTION', 'database'),
 
     'queue_name' => env('AI_MUTATIONS_QUEUE_NAME', 'ai-mutations'),

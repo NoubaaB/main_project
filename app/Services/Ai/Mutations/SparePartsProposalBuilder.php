@@ -382,7 +382,9 @@ class SparePartsProposalBuilder
                 'ai_message_id' => $context['ai_message_id'] ?? ($input['ai_message_id'] ?? null),
                 'agent_run_id' => $context['agent_run_id'] ?? ($input['agent_run_id'] ?? null),
                 'idempotency_key' => $input['idempotency_key'] ?? null,
-                'expires_at' => $input['expires_at'] ?? null,
+                'expires_at' => $request !== null
+                    ? null
+                    : ($context['expires_at'] ?? ($input['expires_at'] ?? null)),
             ];
 
             return $this->proposalService->proposeAndStage($user, $proposalInput, $previewSummary, $request);

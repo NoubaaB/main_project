@@ -5,6 +5,7 @@ namespace App\Services\Ai\Mutations;
 use App\Exceptions\InsufficientSparePartStockException;
 use App\Exceptions\SparePartConflictException;
 use App\Jobs\ExecuteAiMutationProposalJob;
+use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
 use App\Models\Section;
 use App\Models\SparePart;
@@ -20,6 +21,7 @@ use App\Support\TransactionAfterCommit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -191,6 +193,94 @@ class AiMutationExecutionService
             null,
             ['audit_context' => $auditContext]
         );
+    }
+
+    /**
+     * Handle queued worker failure or unavailable actor cleanly without emitting domain broadcasts.
+     *
+     * @param array<string, mixed> $auditContext
+     */
+    public function handleWorkerJobFailure(
+        AiMutationProposal $proposal,
+        ?User $actor,
+        string $code,
+        string $rawMessage,
+        array $auditContext = [],
+        string $eventType = 'execution_worker_failed'
+    ): ?AiMutationAuditLog {
+        $sanitizedMessage = $this->logger->sanitizeError($rawMessage);
+        $fresh = $proposal->fresh() ?? $proposal;
+
+        if (in_array($fresh->status, [
+            AiMutationProposal::STATUS_EXECUTED,
+            AiMutationProposal::STATUS_CANCELLED,
+            AiMutationProposal::STATUS_EXPIRED,
+            AiMutationProposal::STATUS_FAILED,
+            AiMutationProposal::STATUS_CONFLICT,
+        ], true)) {
+            return null;
+        }
+
+        if ($actor !== null) {
+            return $this->recordTerminalFailureState(
+                $actor,
+                $fresh,
+                AiMutationProposal::STATUS_FAILED,
+                $eventType,
+                $code,
+                $sanitizedMessage,
+                [],
+                null,
+                $auditContext,
+                ['worker_failure' => true]
+            );
+        }
+
+        try {
+            DB::transaction(function () use ($fresh, $code, $sanitizedMessage): void {
+                /** @var AiMutationProposal|null $locked */
+                $locked = AiMutationProposal::query()->whereKey($fresh->id)->lockForUpdate()->first();
+                if (!$locked) {
+                    return;
+                }
+                if (in_array($locked->status, [
+                    AiMutationProposal::STATUS_CONFIRMED,
+                    AiMutationProposal::STATUS_QUEUED,
+                    AiMutationProposal::STATUS_EXECUTING,
+                ], true)) {
+                    $preview = is_array($locked->preview_summary) ? $locked->preview_summary : [];
+                    $preview['execution_result'] = $this->logger->sanitizeArguments([
+                        'ok' => false,
+                        'executed' => false,
+                        'rolled_back' => true,
+                        'worker_failure' => true,
+                        'code' => $code,
+                        'message' => $sanitizedMessage,
+                        'failed_at' => now()->utc()->setMicrosecond(0)->toIso8601String(),
+                    ]);
+                    $locked->preview_summary = $preview;
+                    $locked->status = AiMutationProposal::STATUS_FAILED;
+                    $locked->save();
+                }
+            });
+        } catch (Throwable $e) {
+            Log::error('[AiMutationExecutionService] Failed to transition proposal on worker failure without actor.', [
+                'proposal_id' => $fresh->id,
+                'proposal_uuid' => $fresh->uuid,
+                'code' => $code,
+                'error' => $this->logger->sanitizeError($e->getMessage()),
+            ]);
+        }
+
+        Log::error('[AiMutationExecutionService] Queued mutation worker failed without actor.', [
+            'proposal_id' => $fresh->id,
+            'proposal_uuid' => $fresh->uuid,
+            'code' => $code,
+            'event_type' => $eventType,
+            'message' => $sanitizedMessage,
+        ]);
+
+        return null;
     }
 
     /**

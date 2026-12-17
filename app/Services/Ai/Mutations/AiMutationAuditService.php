@@ -194,85 +194,7 @@ class AiMutationAuditService
         $errors = [];
 
         foreach ($rows as $row) {
-            $entryHash = (string) ($row->entry_hash ?? '');
-            if ($entryHash === '' || !preg_match('/^[a-f0-9]{64}$/i', $entryHash)) {
-                $errors[] = [
-                    'id' => $row->id,
-                    'audit_ref' => $row->audit_ref,
-                    'issue' => 'invalid_entry_hash',
-                ];
-            }
-
-            $rowCreatedAt = $this->parseAuditTimestamp($row->created_at);
-            if ($prevCreatedAt !== null && $rowCreatedAt !== null && $rowCreatedAt->lt($prevCreatedAt)) {
-                $errors[] = [
-                    'id' => $row->id,
-                    'audit_ref' => $row->audit_ref,
-                    'issue' => 'timestamp_order_anomaly',
-                ];
-            }
-
-            $actualPrev = $row->prev_hash !== null ? (string) $row->prev_hash : null;
-            if ($expectedPrevHash === null) {
-                if ($actualPrev !== null) {
-                    $errors[] = [
-                        'id' => $row->id,
-                        'audit_ref' => $row->audit_ref,
-                        'issue' => 'prev_hash_expected_null',
-                    ];
-                }
-            } elseif ($actualPrev === null || !hash_equals($expectedPrevHash, $actualPrev)) {
-                $errors[] = [
-                    'id' => $row->id,
-                    'audit_ref' => $row->audit_ref,
-                    'issue' => 'prev_hash_mismatch',
-                ];
-            }
-
-            $recomputed = $this->computeCanonicalEntryHash([
-                'audit_ref' => $row->audit_ref,
-                'proposal_id' => $row->proposal_id,
-                'proposal_uuid' => $row->proposal_uuid,
-                'proposal_hash' => $row->proposal_hash,
-                'agent_run_id' => $row->agent_run_id,
-                'idempotency_key' => $row->idempotency_key,
-                'event_type' => $row->event_type,
-                'actor_user_id' => $row->actor_user_id,
-                'actor_name' => $row->actor_name,
-                'actor_role' => $row->actor_role,
-                'permission_fingerprint' => $row->permission_fingerprint,
-                'permissions_checked' => $row->permissions_checked,
-                'permission_granted' => $row->permission_granted,
-                'module_key' => $row->module_key,
-                'action_name' => $row->action_name,
-                'domain_service' => $row->domain_service,
-                'target_type' => $row->target_type,
-                'target_id' => $row->target_id,
-                'target_count' => $row->target_count,
-                'before_snapshot' => $row->before_snapshot,
-                'after_snapshot' => $row->after_snapshot,
-                'result_status' => $row->result_status,
-                'result_summary' => $row->result_summary,
-                'error_message' => $row->error_message,
-                'client_ip' => $row->client_ip,
-                'user_agent_hash' => $row->user_agent_hash,
-                'retention_until' => $row->retention_until,
-                'prev_hash' => $row->prev_hash,
-                'created_at' => $row->created_at,
-            ]);
-
-            if (!hash_equals($entryHash, $recomputed)) {
-                $errors[] = [
-                    'id' => $row->id,
-                    'audit_ref' => $row->audit_ref,
-                    'issue' => 'entry_hash_mismatch',
-                ];
-            }
-
-            $expectedPrevHash = $entryHash;
-            if ($rowCreatedAt !== null) {
-                $prevCreatedAt = $rowCreatedAt;
-            }
+            $this->validateAuditChainRow($row, $expectedPrevHash, $prevCreatedAt, $errors);
         }
 
         return [
@@ -281,6 +203,196 @@ class AiMutationAuditService
             'errors' => $errors,
             'head_hash' => $expectedPrevHash,
         ];
+    }
+
+    /**
+     * Stream and verify the entire audit log hash chain in ascending ID order,
+     * optionally validating against an externally signed chain-head checkpoint.
+     *
+     * @param array<string, mixed>|null $anchorCheckpoint
+     * @return array{
+     *   ok: bool,
+     *   mode: string,
+     *   checked: int,
+     *   errors: array<int, array<string, mixed>>,
+     *   head_id: ?int,
+     *   head_audit_ref: ?string,
+     *   head_created_at: ?string,
+     *   head_hash: ?string,
+     *   anchor_verified: ?bool
+     * }
+     */
+    public function verifyFullHashChain(
+        int $chunkSize = 500,
+        ?array $anchorCheckpoint = null,
+        ?string $signingKey = null
+    ): array {
+        $chunkSize = max(50, min(2000, $chunkSize));
+
+        $lastId = 0;
+        $checked = 0;
+        $expectedPrevHash = null;
+        $prevCreatedAt = null;
+        $headId = null;
+        $headAuditRef = null;
+        $headCreatedAt = null;
+        $headHash = null;
+        $errors = [];
+
+        $hasAnchor = $anchorCheckpoint !== null;
+        $anchorHeadId = $hasAnchor && isset($anchorCheckpoint['head_id']) && $anchorCheckpoint['head_id'] !== null
+            ? (int) $anchorCheckpoint['head_id']
+            : null;
+        $anchorTotalCount = $hasAnchor
+            ? max(0, (int) ($anchorCheckpoint['total_count'] ?? 0))
+            : 0;
+        $anchorHeadEntryHash = $hasAnchor && isset($anchorCheckpoint['head_entry_hash']) && $anchorCheckpoint['head_entry_hash'] !== null
+            ? (string) $anchorCheckpoint['head_entry_hash']
+            : null;
+        $anchorRowSeen = false;
+        $anchorRowEntryHash = null;
+
+        while (true) {
+            $rows = AiMutationAuditLog::query()
+                ->where('id', '>', $lastId)
+                ->orderBy('id')
+                ->limit($chunkSize)
+                ->get();
+
+            if ($rows->isEmpty()) {
+                break;
+            }
+
+            foreach ($rows as $row) {
+                $lastId = (int) $row->id;
+                $checked++;
+
+                $rowCreatedAt = $this->validateAuditChainRow($row, $expectedPrevHash, $prevCreatedAt, $errors);
+
+                $headId = (int) $row->id;
+                $headAuditRef = (string) $row->audit_ref;
+                $headCreatedAt = $rowCreatedAt?->toIso8601String();
+                $headHash = (string) ($row->entry_hash ?? '');
+
+                if ($hasAnchor && $anchorHeadId !== null && $headId === $anchorHeadId) {
+                    $anchorRowSeen = true;
+                    $anchorRowEntryHash = $headHash;
+                }
+            }
+
+            if ($rows->count() < $chunkSize) {
+                break;
+            }
+        }
+
+        $anchorOk = null;
+        if ($hasAnchor) {
+            $anchorOk = true;
+
+            if (!$this->verifyCheckpointSignature($anchorCheckpoint, $signingKey)) {
+                $errors[] = [
+                    'id' => $anchorHeadId,
+                    'issue' => 'anchor_signature_invalid',
+                ];
+                $anchorOk = false;
+            }
+
+            if (($anchorHeadId !== null && ($headId === null || $headId < $anchorHeadId)) || $checked < $anchorTotalCount) {
+                $errors[] = [
+                    'id' => $anchorHeadId,
+                    'issue' => 'anchor_tail_truncated',
+                ];
+                $anchorOk = false;
+            }
+
+            if ($anchorHeadId !== null) {
+                if (!$anchorRowSeen) {
+                    $errors[] = [
+                        'id' => $anchorHeadId,
+                        'issue' => 'anchor_row_missing',
+                    ];
+                    $anchorOk = false;
+                } elseif ($anchorHeadEntryHash === null || !hash_equals($anchorHeadEntryHash, (string) $anchorRowEntryHash)) {
+                    $errors[] = [
+                        'id' => $anchorHeadId,
+                        'issue' => 'anchor_hash_mismatch',
+                    ];
+                    $anchorOk = false;
+                }
+            }
+        }
+
+        return [
+            'ok' => empty($errors),
+            'mode' => 'full',
+            'checked' => $checked,
+            'errors' => $errors,
+            'head_id' => $headId,
+            'head_audit_ref' => $headAuditRef,
+            'head_created_at' => $headCreatedAt,
+            'head_hash' => $headHash,
+            'anchor_verified' => $hasAnchor ? $anchorOk : null,
+        ];
+    }
+
+    /**
+     * Build an HMAC-SHA256 signed checkpoint of the current audit chain head.
+     *
+     * @return array<string, mixed>
+     */
+    public function createChainHeadCheckpoint(?string $signingKey = null): array
+    {
+        $key = $this->resolveAnchorSigningKey($signingKey);
+        $totalCount = (int) AiMutationAuditLog::query()->count();
+        $latest = AiMutationAuditLog::query()->orderByDesc('id')->first();
+        $headCreatedAt = $latest !== null
+            ? $this->parseAuditTimestamp($latest->created_at)?->toIso8601String()
+            : null;
+
+        $payload = [
+            'schema_version' => 1,
+            'generated_at' => now()->utc()->setMicrosecond(0)->toIso8601String(),
+            'app_env' => (string) config('app.env', 'production'),
+            'stage' => (string) config('ai_mutations.stage', '4b_spare_parts_pilot'),
+            'total_count' => $totalCount,
+            'head_id' => $latest !== null ? (int) $latest->id : null,
+            'head_audit_ref' => $latest !== null ? (string) $latest->audit_ref : null,
+            'head_created_at' => $headCreatedAt,
+            'head_entry_hash' => $latest !== null ? (string) $latest->entry_hash : null,
+            'algorithm' => 'hmac-sha256',
+            'key_id' => substr(hash('sha256', $key), 0, 12),
+        ];
+
+        $payload['signature'] = hash_hmac('sha256', $this->canonicalJson($payload), $key);
+
+        return $payload;
+    }
+
+    /**
+     * Verify the HMAC-SHA256 signature of a chain-head checkpoint payload.
+     *
+     * @param array<string, mixed> $checkpoint
+     */
+    public function verifyCheckpointSignature(array $checkpoint, ?string $signingKey = null): bool
+    {
+        $signature = $checkpoint['signature'] ?? null;
+        if (!is_string($signature) || $signature === '' || !preg_match('/^[a-f0-9]{64}$/i', $signature)) {
+            return false;
+        }
+
+        if ((int) ($checkpoint['schema_version'] ?? 0) !== 1) {
+            return false;
+        }
+
+        if (($checkpoint['algorithm'] ?? null) !== 'hmac-sha256') {
+            return false;
+        }
+
+        $payloadWithoutSig = Arr::except($checkpoint, ['signature']);
+        $key = $this->resolveAnchorSigningKey($signingKey);
+        $expected = hash_hmac('sha256', $this->canonicalJson($payloadWithoutSig), $key);
+
+        return hash_equals($expected, $signature);
     }
 
     /**
@@ -406,5 +518,128 @@ class AiMutationAuditService
         }
 
         return $sorted;
+    }
+
+    /**
+     * Validate a single audit log row against the running chain state.
+     *
+     * @param array<int, array<string, mixed>> $errors
+     */
+    private function validateAuditChainRow(
+        AiMutationAuditLog $row,
+        ?string &$expectedPrevHash,
+        ?\Illuminate\Support\Carbon &$prevCreatedAt,
+        array &$errors
+    ): ?\Illuminate\Support\Carbon {
+        $entryHash = (string) ($row->entry_hash ?? '');
+        if ($entryHash === '' || !preg_match('/^[a-f0-9]{64}$/i', $entryHash)) {
+            $errors[] = [
+                'id' => $row->id,
+                'audit_ref' => $row->audit_ref,
+                'issue' => 'invalid_entry_hash',
+            ];
+        }
+
+        $rowCreatedAt = $this->parseAuditTimestamp($row->created_at);
+        if ($prevCreatedAt !== null && $rowCreatedAt !== null && $rowCreatedAt->lt($prevCreatedAt)) {
+            $errors[] = [
+                'id' => $row->id,
+                'audit_ref' => $row->audit_ref,
+                'issue' => 'timestamp_order_anomaly',
+            ];
+        }
+
+        $actualPrev = $row->prev_hash !== null ? (string) $row->prev_hash : null;
+        if ($expectedPrevHash === null) {
+            if ($actualPrev !== null) {
+                $errors[] = [
+                    'id' => $row->id,
+                    'audit_ref' => $row->audit_ref,
+                    'issue' => 'prev_hash_expected_null',
+                ];
+            }
+        } elseif ($actualPrev === null || !hash_equals($expectedPrevHash, $actualPrev)) {
+            $errors[] = [
+                'id' => $row->id,
+                'audit_ref' => $row->audit_ref,
+                'issue' => 'prev_hash_mismatch',
+            ];
+        }
+
+        $recomputed = $this->computeCanonicalEntryHash([
+            'audit_ref' => $row->audit_ref,
+            'proposal_id' => $row->proposal_id,
+            'proposal_uuid' => $row->proposal_uuid,
+            'proposal_hash' => $row->proposal_hash,
+            'agent_run_id' => $row->agent_run_id,
+            'idempotency_key' => $row->idempotency_key,
+            'event_type' => $row->event_type,
+            'actor_user_id' => $row->actor_user_id,
+            'actor_name' => $row->actor_name,
+            'actor_role' => $row->actor_role,
+            'permission_fingerprint' => $row->permission_fingerprint,
+            'permissions_checked' => $row->permissions_checked,
+            'permission_granted' => $row->permission_granted,
+            'module_key' => $row->module_key,
+            'action_name' => $row->action_name,
+            'domain_service' => $row->domain_service,
+            'target_type' => $row->target_type,
+            'target_id' => $row->target_id,
+            'target_count' => $row->target_count,
+            'before_snapshot' => $row->before_snapshot,
+            'after_snapshot' => $row->after_snapshot,
+            'result_status' => $row->result_status,
+            'result_summary' => $row->result_summary,
+            'error_message' => $row->error_message,
+            'client_ip' => $row->client_ip,
+            'user_agent_hash' => $row->user_agent_hash,
+            'retention_until' => $row->retention_until,
+            'prev_hash' => $row->prev_hash,
+            'created_at' => $row->created_at,
+        ]);
+
+        if (!hash_equals($entryHash, $recomputed)) {
+            $errors[] = [
+                'id' => $row->id,
+                'audit_ref' => $row->audit_ref,
+                'issue' => 'entry_hash_mismatch',
+            ];
+        }
+
+        $expectedPrevHash = $entryHash;
+        if ($rowCreatedAt !== null) {
+            $prevCreatedAt = $rowCreatedAt;
+        }
+
+        return $rowCreatedAt;
+    }
+
+    private function resolveAnchorSigningKey(?string $override = null): string
+    {
+        if ($override !== null && trim($override) !== '') {
+            return $override;
+        }
+
+        $configured = config('ai_mutations.audit_anchor_key');
+        if (is_string($configured) && trim($configured) !== '') {
+            return $configured;
+        }
+
+        $appKey = (string) config('app.key', 'fallback');
+        if ($appKey === '') {
+            $appKey = 'fallback';
+        }
+
+        return hash_hmac('sha256', 'jupiter-ai-mutation-audit-anchor-v1', $appKey);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function canonicalJson(array $payload): string
+    {
+        $canonical = $this->canonicalizeValue($payload);
+
+        return json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
     }
 }

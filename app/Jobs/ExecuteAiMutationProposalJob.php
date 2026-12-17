@@ -23,6 +23,12 @@ class ExecuteAiMutationProposalJob implements ShouldQueue
 
     public int $tries = 1;
 
+    public int $maxExceptions = 1;
+
+    public int $timeout = 60;
+
+    public bool $failOnTimeout = true;
+
     /**
      * @param array<string, mixed> $auditContext
      */
@@ -39,10 +45,23 @@ class ExecuteAiMutationProposalJob implements ShouldQueue
     {
         /** @var AiMutationProposal|null $proposal */
         $proposal = AiMutationProposal::query()->find($this->proposalId);
-        /** @var User|null $user */
-        $user = User::query()->with('role')->find($this->userId);
+        if (!$proposal) {
+            return;
+        }
 
-        if (!$proposal || !$user) {
+        /** @var User|null $user */
+        $user = User::withTrashed()->with('role')->find($this->userId);
+
+        if (!$user || $user->trashed() || $user->is_active === false) {
+            $executionService->handleWorkerJobFailure(
+                $proposal,
+                $user,
+                'actor_unavailable',
+                'Actor account is inactive, deleted, or unavailable before queued execution.',
+                $this->auditContext,
+                'execution_denied'
+            );
+
             return;
         }
 
@@ -75,6 +94,31 @@ class ExecuteAiMutationProposalJob implements ShouldQueue
             ));
         } catch (Throwable $e) {
             Log::warning('[ExecuteAiMutationProposalJob] Broadcast failed: ' . $e->getMessage());
+        }
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        try {
+            /** @var AiMutationProposal|null $proposal */
+            $proposal = AiMutationProposal::query()->find($this->proposalId);
+            if (!$proposal) {
+                return;
+            }
+
+            /** @var User|null $user */
+            $user = User::withTrashed()->with('role')->find($this->userId);
+
+            app(AiMutationExecutionService::class)->handleWorkerJobFailure(
+                $proposal,
+                $user,
+                'worker_job_failed',
+                $exception->getMessage() ?: 'Queued mutation worker failed unexpectedly.',
+                $this->auditContext,
+                'execution_worker_failed'
+            );
+        } catch (Throwable $e) {
+            Log::error('[ExecuteAiMutationProposalJob] Failed handler encountered an error: ' . $e->getMessage());
         }
     }
 }
