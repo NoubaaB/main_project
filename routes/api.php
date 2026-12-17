@@ -12,6 +12,7 @@ use App\Http\Controllers\SejourRateController;
 use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\Ai\AiAssistantController;
+use App\Http\Controllers\Ai\AiMutationFoundationController;
 use App\Http\Controllers\Ai\AiTriggerController;
 
 #region non-authentication routes
@@ -603,6 +604,26 @@ Route::middleware(["auth:sanctum"])->group(
         //  HOME DASHBOARD OVERVIEW ROUTE
         // ═══════════════════════════════════════════
         Route::get("home/overview", [App\Http\Controllers\HomeController::class, "overview"]);
+
+        // ═══════════════════════════════════════════
+        //  AI MUTATION SAFETY FOUNDATION ROUTES (Stage 4A — Non-Executable)
+        // ═══════════════════════════════════════════
+        Route::prefix('ai/mutations')->group(function () {
+            Route::get('status', [AiMutationFoundationController::class, 'status'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::get('proposals', [AiMutationFoundationController::class, 'index'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::get('proposals/{uuid}', [AiMutationFoundationController::class, 'show'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::post('proposals/{uuid}/confirm', [AiMutationFoundationController::class, 'confirm'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::post('proposals/{uuid}/cancel', [AiMutationFoundationController::class, 'cancel'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::post('proposals/{uuid}/execute', [AiMutationFoundationController::class, 'execute'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::get('audit', [AiMutationFoundationController::class, 'auditLogs'])
+                ->middleware('throttle:ai-attachment-read');
+        });
 
         // ═══════════════════════════════════════════
         //  AI ASSISTANT & REAL-TIME TRIGGERS ROUTES

@@ -453,11 +453,26 @@ class User extends Authenticatable
      */
     public function hasPermission(string $key): bool
     {
+        if (Role::isExplicitOptInPermission($key)) {
+            return ($this->is_active !== false) && $this->role && $this->role->hasPermission($key);
+        }
+
         if ($this->isSuperAdmin()) {
             return true;
         }
 
         return $this->role && $this->role->hasPermission($key);
+    }
+
+    /**
+     * Strictly check an explicit opt-in AI mutation permission without super-admin bypass.
+     */
+    public function hasExplicitMutationPermission(string $key): bool
+    {
+        return Role::isExplicitOptInPermission($key)
+            && ($this->is_active !== false)
+            && $this->role
+            && $this->role->hasPermission($key);
     }
 
     /**

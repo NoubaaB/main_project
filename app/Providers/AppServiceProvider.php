@@ -46,6 +46,9 @@ class AppServiceProvider extends ServiceProvider
             return $registry;
         });
         $this->app->singleton(\App\Services\Ai\Agent\AiAgentOrchestrator::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\AiMutationAuditService::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\AiMutationProposalService::class);
     }
 
     /**

@@ -120,6 +120,8 @@ class AiCrudExecutorService
         'ai_query_messages',
         'ai_tool_calls',
         'ai_attachments',
+        'ai_mutation_proposals',
+        'ai_mutation_audit_logs',
         'chat_messages',
         'chat_conversations',
         'migrations',

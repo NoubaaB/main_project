@@ -336,6 +336,17 @@ export const useAiChat = defineStore('aiChat', () => {
   const loadingTriggerLogs = ref({});
   const triggersLoadedOnce = ref(false);
 
+  /* ── Stage 4A Mutation Safety Foundation State ────── */
+  const mutationStatus = ref({
+    enabled: false,
+    stage: '4a_foundation_non_executable',
+    execution_allowed: false,
+    permissions: {},
+  });
+  const activeMutationProposal = ref(null);
+  const mutationActionLoading = ref(false);
+  const mutationActionError = ref('');
+
   /* ── Rule 5 Summary Snackbar State ───────────────── */
   const summarySnackbar = ref({
     show: false,
@@ -1264,6 +1275,15 @@ export const useAiChat = defineStore('aiChat', () => {
     lastExcelData.value = null;
     selectedMessageIds.value = [];
     multiSelectMode.value = false;
+    mutationStatus.value = {
+      enabled: false,
+      stage: '4a_foundation_non_executable',
+      execution_allowed: false,
+      permissions: {},
+    };
+    activeMutationProposal.value = null;
+    mutationActionLoading.value = false;
+    mutationActionError.value = '';
   }
 
   async function loadAttachmentPreviewUrl(attachment) {
@@ -1926,6 +1946,147 @@ export const useAiChat = defineStore('aiChat', () => {
     };
   }
 
+  /* ── Stage 4A Mutation Safety Foundation Actions ─── */
+  async function fetchMutationStatus() {
+    try {
+      const { data } = await axios.get('/api/ai/mutations/status');
+      mutationStatus.value = {
+        enabled: Boolean(data?.enabled),
+        stage: String(data?.stage || '4a_foundation_non_executable'),
+        execution_allowed: Boolean(data?.execution_allowed),
+        permissions: (data?.permissions && typeof data.permissions === 'object') ? data.permissions : {},
+      };
+      return mutationStatus.value;
+    } catch (err) {
+      console.warn('[aiChat] fetchMutationStatus failed:', err);
+      return mutationStatus.value;
+    }
+  }
+
+  function openMutationPreview(proposal) {
+    mutationActionError.value = '';
+    activeMutationProposal.value = proposal ? { ...proposal } : null;
+  }
+
+  function closeMutationPreview() {
+    activeMutationProposal.value = null;
+    mutationActionLoading.value = false;
+    mutationActionError.value = '';
+  }
+
+  async function confirmMutationProposal(uuid, { proposal_hash, acknowledged, challenge_phrase } = {}) {
+    if (!uuid) return { ok: false };
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const payload = {
+        proposal_hash: proposal_hash ?? activeMutationProposal.value?.proposal_hash ?? '',
+        acknowledged: Boolean(acknowledged),
+      };
+      if (challenge_phrase !== undefined && challenge_phrase !== null && String(challenge_phrase).trim() !== '') {
+        payload.challenge_phrase = String(challenge_phrase).trim();
+      }
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/confirm`, payload);
+      const updatedProposal = data?.proposal || (activeMutationProposal.value
+        ? { ...activeMutationProposal.value, status: 'confirmed', executable: false }
+        : null);
+      if (updatedProposal) {
+        activeMutationProposal.value = updatedProposal;
+      }
+
+      const sb = data?.snackbar || {};
+      const modLabel = updatedProposal?.module_key || sb.module_key || '';
+      const actionLabel = updatedProposal?.action_name || sb.action_name || '';
+      const targetCount = updatedProposal?.target_count ?? sb.target_count;
+      showSummarySnackbar({
+        title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Safety Preview Confirmed (Non-Executable)'),
+        subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Stage 4A confirmation recorded in audit log. No database writes were performed.'),
+        icon: sb.icon || 'mdi-shield-check-outline',
+        color: sb.color || '#42A5F5',
+        actor: sb.actor_name || sb.actor || auth().user?.name || '',
+        realtime: Boolean(sb.realtime),
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : [
+              modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+              actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+              targetCount !== undefined ? { label: tSafe('ai_mutation_target_count', {}, 'Targets'), value: String(targetCount), icon: 'mdi-layers-triple-outline' } : null,
+              data?.audit_ref ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(data.audit_ref), icon: 'mdi-file-document-check-outline' } : null,
+            ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      const errMsg = errData.message || err?.message || tSafe('ai_mutation_confirm_failed', {}, 'Failed to confirm mutation preview');
+      mutationActionError.value = errMsg;
+      if (errData.proposal && typeof errData.proposal === 'object') {
+        activeMutationProposal.value = errData.proposal;
+      }
+      showSummarySnackbar({
+        title: tSafe('ai_mutation_snackbar_error_title', {}, 'Safety Preview Blocked'),
+        subtitle: errMsg,
+        icon: 'mdi-shield-alert-outline',
+        color: 'error',
+      });
+      return { ok: false, message: errMsg, status: err?.response?.status, data: errData };
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
+  async function cancelMutationProposal(uuid, reason = '') {
+    if (!uuid) return { ok: false };
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const cleanReason = String(reason || '').trim();
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/cancel`, {
+        reason: cleanReason || undefined,
+      });
+      const updatedProposal = data?.proposal || (activeMutationProposal.value
+        ? { ...activeMutationProposal.value, status: 'cancelled', cancellation_reason: cleanReason }
+        : null);
+      if (updatedProposal) {
+        activeMutationProposal.value = updatedProposal;
+      }
+
+      const sb = data?.snackbar || {};
+      const modLabel = updatedProposal?.module_key || sb.module_key || '';
+      const actionLabel = updatedProposal?.action_name || sb.action_name || '';
+      showSummarySnackbar({
+        title: sb.title || tSafe('ai_mutation_snackbar_cancelled_title', {}, 'Mutation Proposal Cancelled'),
+        subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_cancelled_desc', {}, 'Proposal cancelled safely. No database writes were performed.'),
+        icon: sb.icon || 'mdi-cancel',
+        color: sb.color || 'warning',
+        actor: sb.actor_name || sb.actor || auth().user?.name || '',
+        realtime: Boolean(sb.realtime),
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : [
+              modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+              actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+              data?.audit_ref ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(data.audit_ref), icon: 'mdi-file-document-check-outline' } : null,
+            ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      const errMsg = errData.message || err?.message || tSafe('ai_mutation_cancel_failed', {}, 'Failed to cancel mutation proposal');
+      mutationActionError.value = errMsg;
+      showSummarySnackbar({
+        title: tSafe('error', {}, 'Error'),
+        subtitle: errMsg,
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, message: errMsg, status: err?.response?.status, data: errData };
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
   /* ── Triggers & Watchers CRUD ────────────────────── */
   function upsertLocalTrigger(trigger) {
     if (!trigger || !trigger.id) return;
@@ -2127,9 +2288,21 @@ export const useAiChat = defineStore('aiChat', () => {
       } else if (triggersLoadedOnce.value) {
         fetchTriggers();
       }
+    } else if (model === 'AiMutationProposal') {
+      if (rd?.uuid && activeMutationProposal.value?.uuid === rd.uuid) {
+        activeMutationProposal.value = { ...activeMutationProposal.value, ...rd };
+      }
+      if (!wsData._local && wsData.snackbar) {
+        showSummarySnackbar({
+          ...wsData.snackbar,
+          actor: wsData.user_name || wsData.snackbar.actor || '',
+          realtime: true,
+        });
+      }
     } else if ((model === 'Role' || model === 'User') && !wsData._local) {
       fetchModels(false);
       fetchAvailableTools();
+      fetchMutationStatus();
     }
   }
 
@@ -2188,6 +2361,11 @@ export const useAiChat = defineStore('aiChat', () => {
     triggerLogs,
     loadingTriggerLogs,
     activeTriggerCount,
+    // Stage 4A Mutation Safety Foundation
+    mutationStatus,
+    activeMutationProposal,
+    mutationActionLoading,
+    mutationActionError,
     // Summary snackbar
     summarySnackbar,
     // Getters
@@ -2240,6 +2418,11 @@ export const useAiChat = defineStore('aiChat', () => {
     bulkDeleteSelectedMessages,
     executeAction,
     cancelAction,
+    fetchMutationStatus,
+    openMutationPreview,
+    closeMutationPreview,
+    confirmMutationProposal,
+    cancelMutationProposal,
     fetchTriggers,
     createTrigger,
     toggleTrigger,
