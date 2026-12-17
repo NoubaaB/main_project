@@ -42,6 +42,7 @@ class ErpSchemaInspector
         'ai_trigger_logs',
         'ai_query_messages',
         'ai_tool_calls',
+        'ai_attachments',
         'chat_messages',
         'chat_conversations',
         'websockets_statistics_entries',

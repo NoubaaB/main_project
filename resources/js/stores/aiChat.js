@@ -223,6 +223,7 @@ function normalizeMessageRecord(raw, allowSql = true) {
     action_payload: raw.action_payload || raw.action || null,
     trigger_payload: raw.trigger_payload || raw.trigger || null,
     excel_meta: raw.excel_meta || null,
+    attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
     created_at: raw.created_at || new Date().toISOString(),
     isStreaming: Boolean(raw.isStreaming),
     isThinking: Boolean(raw.isThinking),
@@ -231,6 +232,8 @@ function normalizeMessageRecord(raw, allowSql = true) {
     error_message: raw.error_message
       ? (allowSql ? String(raw.error_message) : scrubSqlErrorText(raw.error_message))
       : '',
+    vision_not_supported: Boolean(raw.vision_not_supported),
+    available_vision_models: Array.isArray(raw.available_vision_models) ? raw.available_vision_models : [],
     thinkingCollapsed: raw.thinkingCollapsed ?? true,
   };
 }
@@ -309,6 +312,15 @@ export const useAiChat = defineStore('aiChat', () => {
   const autoExecuteCrud = ref(false);
   const lastExcelData = ref(null);
 
+  /* ── Multimodal Attachments State ────────────────── */
+  const MAX_ATTACHMENTS_PER_TURN = 5;
+  const MAX_IMAGES_PER_TURN = 3;
+  const pendingAttachments = ref([]);
+  const uploadingAttachments = ref(false);
+  const attachmentError = ref('');
+  const attachmentBlobCache = ref({});
+  const attachmentBlobPromises = new Map();
+
   /* ── Multi-Select Mode ───────────────────────────── */
   const multiSelectMode = ref(false);
   const selectedMessageIds = ref([]);
@@ -369,6 +381,11 @@ export const useAiChat = defineStore('aiChat', () => {
       null
     );
   });
+
+  const currentModelSupportsVision = computed(() => Boolean(currentModelObj.value?.supports_vision));
+  const visionCapableModels = computed(() => models.value.filter((m) => Boolean(m.supports_vision)));
+  const hasPendingImageAttachment = computed(() => pendingAttachments.value.some((a) => a?.kind === 'image'));
+  const pendingImageCount = computed(() => pendingAttachments.value.filter((a) => a?.kind === 'image').length);
 
   const availableThinkingModes = computed(() => {
     const m = currentModelObj.value;
@@ -716,6 +733,7 @@ export const useAiChat = defineStore('aiChat', () => {
       messages.value = [];
     }
     replyToMessage.value = null;
+    attachmentError.value = '';
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
     activeTab.value = 'chat';
@@ -731,6 +749,7 @@ export const useAiChat = defineStore('aiChat', () => {
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
     replyToMessage.value = null;
+    attachmentError.value = '';
     loadingMessages.value = true;
 
     try {
@@ -751,6 +770,7 @@ export const useAiChat = defineStore('aiChat', () => {
       await axios.delete(`/api/ai/conversations/${conversationId}`);
       conversations.value = conversations.value.filter((c) => Number(c.id) !== Number(conversationId));
       if (Number(activeConversationId.value) === Number(conversationId)) {
+        revokeAttachmentsInMessages(messages.value);
         activeConversationId.value = null;
         messages.value = [];
       }
@@ -773,6 +793,7 @@ export const useAiChat = defineStore('aiChat', () => {
   async function clearAllConversations() {
     try {
       await axios.delete('/api/ai/conversations');
+      revokeAttachmentsInMessages(messages.value);
       conversations.value = [];
       activeConversationId.value = null;
       messages.value = [];
@@ -913,6 +934,9 @@ export const useAiChat = defineStore('aiChat', () => {
         if (data.agent_run_id) assistantMsg.agent_run_id = data.agent_run_id;
         if (data.model) assistantMsg.model_id = data.model;
         if (data.thinking_mode) assistantMsg.thinking_mode = data.thinking_mode;
+        if (Array.isArray(data.attachments)) {
+          userMsg.attachments = data.attachments;
+        }
         if (Array.isArray(data.available_tools)) {
           availableTools.value = data.available_tools;
         }
@@ -1172,6 +1196,12 @@ export const useAiChat = defineStore('aiChat', () => {
               : tc
           );
         }
+        if (data.vision_not_supported) {
+          assistantMsg.vision_not_supported = true;
+          assistantMsg.available_vision_models = Array.isArray(data.available_vision_models)
+            ? data.available_vision_models
+            : [];
+        }
         const errText = data.message || data.error || tSafe('an_error_occurred', {}, 'An error occurred');
         assistantMsg.error_message = canViewSql.value ? String(errText) : scrubSqlErrorText(errText);
         break;
@@ -1192,10 +1222,223 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
-  async function sendMessage({ text, excelData = null, excelMeta = null, autoExecute = null } = {}) {
+  /* ── Multimodal Attachment Actions ───────────────── */
+  function revokeAttachmentBlob(uuid) {
+    if (!uuid || !attachmentBlobCache.value[uuid]) return;
+    try {
+      URL.revokeObjectURL(attachmentBlobCache.value[uuid]);
+    } catch {
+      // ignore revoke error
+    }
+    const next = { ...attachmentBlobCache.value };
+    delete next[uuid];
+    attachmentBlobCache.value = next;
+  }
+
+  function revokeAttachmentsInMessages(msgList) {
+    if (!Array.isArray(msgList)) return;
+    for (const msg of msgList) {
+      const atts = Array.isArray(msg?.attachments) ? msg.attachments : [];
+      for (const att of atts) {
+        if (att?.uuid) {
+          revokeAttachmentBlob(String(att.uuid));
+        }
+      }
+    }
+  }
+
+  function resetUserSessionState() {
+    for (const uuid of Object.keys(attachmentBlobCache.value || {})) {
+      revokeAttachmentBlob(uuid);
+    }
+    attachmentBlobPromises.clear();
+    pendingAttachments.value = [];
+    uploadingAttachments.value = false;
+    attachmentError.value = '';
+    messages.value = [];
+    incognitoMessages.value = [];
+    conversations.value = [];
+    activeConversationId.value = null;
+    toolHistory.value = [];
+    replyToMessage.value = null;
+    lastExcelData.value = null;
+    selectedMessageIds.value = [];
+    multiSelectMode.value = false;
+  }
+
+  async function loadAttachmentPreviewUrl(attachment) {
+    if (!attachment || attachment.kind !== 'image' || !attachment.uuid) return null;
+    const uuid = String(attachment.uuid);
+    if (attachmentBlobCache.value[uuid]) {
+      return attachmentBlobCache.value[uuid];
+    }
+    if (attachmentBlobPromises.has(uuid)) {
+      return attachmentBlobPromises.get(uuid);
+    }
+
+    const url = attachment.preview_url || `/api/ai/attachments/${encodeURIComponent(uuid)}/preview`;
+    const promise = axios
+      .get(url, { responseType: 'blob' })
+      .then((res) => {
+        const objUrl = URL.createObjectURL(res.data);
+        attachmentBlobCache.value = { ...attachmentBlobCache.value, [uuid]: objUrl };
+        return objUrl;
+      })
+      .catch(() => null)
+      .finally(() => {
+        attachmentBlobPromises.delete(uuid);
+      });
+
+    attachmentBlobPromises.set(uuid, promise);
+    return promise;
+  }
+
+  async function downloadAttachment(attachment) {
+    if (!attachment?.uuid) return;
+    const uuid = String(attachment.uuid);
+    const url = attachment.download_url || `/api/ai/attachments/${encodeURIComponent(uuid)}/download`;
+    try {
+      const res = await axios.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = attachment.original_name || `attachment-${uuid}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }, 1500);
+    } catch (err) {
+      attachmentError.value = err?.response?.data?.message || tSafe('ai_attachment_upload_failed', {}, 'Failed to download file');
+    }
+  }
+
+  async function uploadAttachments(fileList) {
+    const incoming = Array.from(fileList || []).filter(Boolean);
+    if (incoming.length === 0) return [];
+
+    attachmentError.value = '';
+    if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_TURN) {
+      attachmentError.value = tSafe(
+        'ai_attachment_max_files',
+        { max: MAX_ATTACHMENTS_PER_TURN },
+        `Maximum ${MAX_ATTACHMENTS_PER_TURN} files per message.`
+      );
+      return [];
+    }
+
+    const uploaded = [];
+    uploadingAttachments.value = true;
+    try {
+      for (const file of incoming) {
+        if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_TURN) {
+          attachmentError.value = tSafe(
+            'ai_attachment_max_files',
+            { max: MAX_ATTACHMENTS_PER_TURN },
+            `Maximum ${MAX_ATTACHMENTS_PER_TURN} files per message.`
+          );
+          break;
+        }
+        const fd = new FormData();
+        fd.append('file', file);
+        if (!incognito.value && activeConversationId.value) {
+          fd.append('conversation_id', String(activeConversationId.value));
+        }
+        fd.append('incognito', incognito.value ? '1' : '0');
+
+        const { data } = await axios.post('/api/ai/attachments', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        if (data?.ok && data?.attachment) {
+          const att = data.attachment;
+          if (!pendingAttachments.value.some((p) => p.uuid === att.uuid)) {
+            pendingAttachments.value.push(att);
+          }
+          uploaded.push(att);
+          if (att.kind === 'image') {
+            loadAttachmentPreviewUrl(att);
+          }
+        }
+      }
+
+      if (uploaded.length > 0) {
+        const currentImages = pendingAttachments.value.filter((a) => a.kind === 'image').length;
+        if (currentImages > MAX_IMAGES_PER_TURN) {
+          attachmentError.value = tSafe(
+            'ai_attachment_max_files',
+            { max: MAX_IMAGES_PER_TURN },
+            `Maximum ${MAX_IMAGES_PER_TURN} images per turn.`
+          );
+        }
+        showSummarySnackbar({
+          title: tSafe('ai_attachment_uploaded_title', {}, 'File Uploaded'),
+          subtitle: uploaded.map((u) => u.original_name).join(', '),
+          icon: 'mdi-paperclip-check',
+          color: '#42A5F5',
+        });
+      }
+    } catch (err) {
+      attachmentError.value = err?.response?.data?.message
+        || tSafe('ai_attachment_upload_failed', {}, 'Failed to upload file');
+    } finally {
+      uploadingAttachments.value = false;
+    }
+
+    return uploaded;
+  }
+
+  async function removePendingAttachment(uuid, deleteOnServer = true) {
+    if (!uuid) return;
+    const item = pendingAttachments.value.find((a) => a.uuid === uuid);
+    pendingAttachments.value = pendingAttachments.value.filter((a) => a.uuid !== uuid);
+    revokeAttachmentBlob(uuid);
+
+    if (deleteOnServer) {
+      try {
+        await axios.delete(`/api/ai/attachments/${encodeURIComponent(uuid)}`);
+        showSummarySnackbar({
+          title: tSafe('ai_attachment_removed_title', {}, 'Attachment Removed'),
+          subtitle: item?.original_name || uuid,
+          icon: 'mdi-paperclip-remove',
+          color: '#42A5F5',
+        });
+      } catch {
+        // ignore best-effort cleanup error
+      }
+    }
+  }
+
+  function clearPendingAttachments(deleteOnServer = false) {
+    const items = [...pendingAttachments.value];
+    pendingAttachments.value = [];
+    attachmentError.value = '';
+    for (const item of items) {
+      if (!item?.uuid) continue;
+      revokeAttachmentBlob(item.uuid);
+      if (deleteOnServer) {
+        axios.delete(`/api/ai/attachments/${encodeURIComponent(item.uuid)}`).catch(() => {});
+      }
+    }
+  }
+
+  async function sendMessage({ text, excelData = null, excelMeta = null, attachmentUuids = null, attachments = null, autoExecute = null } = {}) {
     const cleanText = String(text || '').trim();
-    if (!cleanText && !excelData) return;
+    const turnAttachments = Array.isArray(attachments) ? [...attachments] : [...pendingAttachments.value];
+    const turnAttachmentUuids = Array.isArray(attachmentUuids)
+      ? attachmentUuids.filter(Boolean)
+      : turnAttachments.map((a) => a?.uuid).filter(Boolean);
+
+    if (!cleanText && !excelData && turnAttachmentUuids.length === 0) return;
     if (streaming.value) return;
+
+    const restoredDrafts = [...turnAttachments];
+    pendingAttachments.value = [];
+    attachmentError.value = '';
 
     const targetList = incognito.value ? incognitoMessages.value : messages.value;
     const replySnapshot = replyToMessage.value
@@ -1215,6 +1458,7 @@ export const useAiChat = defineStore('aiChat', () => {
       reply_to_id: replySnapshot?.id ?? null,
       reply_to: replySnapshot,
       excel_meta: excelMeta,
+      attachments: turnAttachments,
       model_id: selectedModel.value,
       created_at: new Date().toISOString(),
     });
@@ -1277,6 +1521,9 @@ export const useAiChat = defineStore('aiChat', () => {
         lastExcelData.value = excelData;
       }
       if (excelMeta) bodyPayload.excel_meta = excelMeta;
+      if (turnAttachmentUuids.length > 0) {
+        bodyPayload.attachment_uuids = turnAttachmentUuids;
+      }
 
       const response = await fetch('/api/ai/chat/stream', {
         method: 'POST',
@@ -1287,11 +1534,28 @@ export const useAiChat = defineStore('aiChat', () => {
 
       if (!response.ok) {
         let errMessage = `HTTP ${response.status}`;
+        let errJson = null;
         try {
-          const errJson = await response.json();
+          errJson = await response.json();
           errMessage = errJson?.message || errMessage;
         } catch {
           // ignore non-json error body
+        }
+        if (errJson?.vision_not_supported) {
+          if (pendingAttachments.value.length === 0 && restoredDrafts.length > 0) {
+            pendingAttachments.value = restoredDrafts;
+          }
+          applySseEvent(
+            'error',
+            {
+              message: errMessage,
+              vision_not_supported: true,
+              available_vision_models: errJson.available_vision_models || [],
+            },
+            reactiveUserMsg,
+            reactiveAssistantMsg
+          );
+          return;
         }
         throw new Error(errMessage);
       }
@@ -1357,6 +1621,10 @@ export const useAiChat = defineStore('aiChat', () => {
         }
       }
       flushFrame();
+
+      if (reactiveAssistantMsg.vision_not_supported && pendingAttachments.value.length === 0 && restoredDrafts.length > 0) {
+        pendingAttachments.value = restoredDrafts;
+      }
 
       if (!incognito.value && activeConversationId.value) {
         fetchConversations();
@@ -1425,6 +1693,7 @@ export const useAiChat = defineStore('aiChat', () => {
     const targetList = incognito.value ? incognitoMessages : messages;
 
     if (!message.id || incognito.value) {
+      revokeAttachmentsInMessages([message]);
       targetList.value = targetList.value.filter((m) => m.localId !== message.localId);
       selectedMessageIds.value = selectedMessageIds.value.filter((id) => id !== (message.id || message.localId));
       showSummarySnackbar({
@@ -1438,6 +1707,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
     try {
       await axios.delete(`/api/ai/messages/${message.id}`);
+      revokeAttachmentsInMessages([message]);
       targetList.value = targetList.value.filter((m) => Number(m.id) !== Number(message.id));
       selectedMessageIds.value = selectedMessageIds.value.filter((id) => Number(id) !== Number(message.id));
       showSummarySnackbar({
@@ -1520,6 +1790,10 @@ export const useAiChat = defineStore('aiChat', () => {
       }
 
       const dbIdSet = new Set(dbIds);
+      const removedMsgs = targetList.value.filter(
+        (m) => (m.id ? dbIdSet.has(Number(m.id)) : localOnlySet.has(m.localId))
+      );
+      revokeAttachmentsInMessages(removedMsgs);
       targetList.value = targetList.value.filter(
         (m) => !(m.id ? dbIdSet.has(Number(m.id)) : localOnlySet.has(m.localId))
       );
@@ -1895,6 +2169,11 @@ export const useAiChat = defineStore('aiChat', () => {
     streaming,
     replyToMessage,
     autoExecuteCrud,
+    // Multimodal Attachments
+    pendingAttachments,
+    uploadingAttachments,
+    attachmentError,
+    attachmentBlobCache,
     // Multi-select
     multiSelectMode,
     selectedMessageIds,
@@ -1916,6 +2195,10 @@ export const useAiChat = defineStore('aiChat', () => {
     canViewThinking,
     canViewSql,
     currentModelObj,
+    currentModelSupportsVision,
+    visionCapableModels,
+    hasPendingImageAttachment,
+    pendingImageCount,
     availableThinkingModes,
     filteredConversations,
     // Actions
@@ -1940,6 +2223,12 @@ export const useAiChat = defineStore('aiChat', () => {
     deleteConversation,
     clearAllConversations,
     sendMessage,
+    uploadAttachments,
+    removePendingAttachment,
+    clearPendingAttachments,
+    loadAttachmentPreviewUrl,
+    downloadAttachment,
+    resetUserSessionState,
     stopStreaming,
     submitFeedback,
     setReplyTarget,

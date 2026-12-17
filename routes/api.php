@@ -620,6 +620,18 @@ Route::middleware(["auth:sanctum"])->group(
             Route::get('tools', [AiAssistantController::class, 'tools']);
             Route::get('tool-calls', [AiAssistantController::class, 'toolCalls']);
 
+            // Multimodal Attachments (strict owner-scoped + rate limited)
+            Route::post('attachments', [AiAssistantController::class, 'uploadAttachment'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::get('attachments/{uuid}', [AiAssistantController::class, 'showAttachment'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::get('attachments/{uuid}/preview', [AiAssistantController::class, 'previewAttachment'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::get('attachments/{uuid}/download', [AiAssistantController::class, 'downloadAttachment'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::delete('attachments/{uuid}', [AiAssistantController::class, 'deleteAttachment'])
+                ->middleware('throttle:ai-attachment-read');
+
             // CoT SSE Streaming & Synchronous Chat
             Route::post('chat/stream', [AiAssistantController::class, 'chatStream']);
             Route::post('chat', [AiAssistantController::class, 'chat']);

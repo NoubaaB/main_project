@@ -464,6 +464,8 @@ test('Super Admin and Admin roles get all 8 native tools and full SQL/thinking v
         'client_wap_analytics',
         'invoice_settlement_summary',
         'spare_parts_inventory',
+        'analyze_spreadsheet',
+        'inspect_attachment',
         'app_navigation',
         'render_ui_blueprint',
     ];
@@ -472,14 +474,14 @@ test('Super Admin and Admin roles get all 8 native tools and full SQL/thinking v
     Sanctum::actingAs($superAdmin);
     $saToolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $saToolNames = collect($saToolsRes->json('tools'))->pluck('name')->all();
-    expect($saToolsRes->json('count'))->toBe(8)
+    expect($saToolsRes->json('count'))->toBe(10)
         ->and($saToolNames)->toEqualCanonicalizing($expectedAll8);
 
     // 2. Admin GET /api/ai/tools
     Sanctum::actingAs($admin);
     $adminToolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $adminToolNames = collect($adminToolsRes->json('tools'))->pluck('name')->all();
-    expect($adminToolsRes->json('count'))->toBe(8)
+    expect($adminToolsRes->json('count'))->toBe(10)
         ->and($adminToolNames)->toEqualCanonicalizing($expectedAll8);
 
     // 3. Super Admin streaming chat receives full SQL & thinking events and full DB access (including spare_parts + users)
@@ -573,7 +575,7 @@ test('Observateur gets 7 tools (no spare_parts_inventory), cannot query spare_pa
     $toolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $names = collect($toolsRes->json('tools'))->pluck('name')->all();
 
-    expect($toolsRes->json('count'))->toBe(7)
+    expect($toolsRes->json('count'))->toBe(9)
         ->and($names)->not->toContain('spare_parts_inventory')
         ->and($names)->toEqualCanonicalizing([
             'query_erp_database',
@@ -581,6 +583,8 @@ test('Observateur gets 7 tools (no spare_parts_inventory), cannot query spare_pa
             'article_wap_history',
             'client_wap_analytics',
             'invoice_settlement_summary',
+            'analyze_spreadsheet',
+            'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
         ]);
@@ -691,12 +695,14 @@ test('Controle de Stock receives 403 without ai_prompt.view and strict warehouse
     $toolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $toolNames = collect($toolsRes->json('tools'))->pluck('name')->all();
 
-    expect($toolsRes->json('count'))->toBe(6)
+    expect($toolsRes->json('count'))->toBe(8)
         ->and($toolNames)->toEqualCanonicalizing([
             'warehouse_stock_overview',
             'article_wap_history',
             'client_wap_analytics',
             'query_erp_database',
+            'analyze_spreadsheet',
+            'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
         ])
@@ -786,9 +792,11 @@ test('Ressource Humaine receives 403 without ai_prompt.view and strict workforce
     $toolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $toolNames = collect($toolsRes->json('tools'))->pluck('name')->all();
 
-    expect($toolsRes->json('count'))->toBe(3)
+    expect($toolsRes->json('count'))->toBe(5)
         ->and($toolNames)->toEqualCanonicalizing([
             'query_erp_database',
+            'analyze_spreadsheet',
+            'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
         ]);
@@ -1573,7 +1581,7 @@ test('AiToolRegistry rejects non-read-only tools, all 8 tools are read-only, and
 
     $appRegistry = app(AiToolRegistry::class);
     $allTools = $appRegistry->all();
-    expect($allTools)->toHaveCount(8);
+    expect($allTools)->toHaveCount(10);
     foreach ($allTools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }
@@ -2333,7 +2341,7 @@ test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero
     Sanctum::actingAs($admin);
     $adminTools = $this->getJson('/api/ai/tools')->assertOk()->json('tools');
     $adminRoutes = $this->getJson('/api/ai/routes')->assertOk()->json('routes');
-    expect(collect($adminTools)->pluck('name')->all())->toHaveCount(8)
+    expect(collect($adminTools)->pluck('name')->all())->toHaveCount(10)
         ->and(collect($adminRoutes)->pluck('path')->all())->toContain('/charges/list_charge', '/spare-parts');
 
     Sanctum::actingAs($stockUser);
@@ -2342,14 +2350,14 @@ test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero
     $stockToolNames = collect($stockTools)->pluck('name')->all();
     $stockRoutePaths = collect($stockRoutes)->pluck('path')->all();
 
-    expect($stockToolNames)->toHaveCount(6)
+    expect($stockToolNames)->toHaveCount(8)
         ->and($stockToolNames)->not->toContain('spare_parts_inventory', 'invoice_settlement_summary')
         ->and($stockRoutePaths)->not->toContain('/charges/list_charge', '/spare-parts')
         ->and($stockRoutePaths)->toContain('/warehouses/company');
 
     // Re-check Admin immediately after restricted user to confirm zero downward cache poisoning
     Sanctum::actingAs($admin);
-    expect(collect($this->getJson('/api/ai/tools')->assertOk()->json('tools'))->pluck('name')->all())->toHaveCount(8);
+    expect(collect($this->getJson('/api/ai/tools')->assertOk()->json('tools'))->pluck('name')->all())->toHaveCount(10);
 
     // 3. Cooperative cancellation on chatStream() skips persisting empty aborted assistant stub
     $beforeAssistantCount = AiMessage::where('role', 'assistant')->count();

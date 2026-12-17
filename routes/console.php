@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('invoices:check-due-settlements')->dailyAt('08:00');
 Schedule::command('ai:evaluate-triggers')->everyMinute();
+Schedule::command('ai:prune-attachments')->hourly();

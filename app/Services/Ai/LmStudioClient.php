@@ -117,6 +117,50 @@ class LmStudioClient
         return $this->apiBaseUrl;
     }
 
+    /**
+     * Verify configured LLM endpoints stay within localhost/private LAN unless explicitly authorized.
+     */
+    public function isEndpointAllowed(): bool
+    {
+        if ((bool) config('services.unsloth.allow_external_provider', false)) {
+            return true;
+        }
+
+        foreach ([$this->rootUrl, $this->apiBaseUrl] as $url) {
+            $host = strtolower(trim((string) parse_url($url, PHP_URL_HOST)));
+            if ($host === '') {
+                return false;
+            }
+            if (in_array($host, ['localhost', '127.0.0.1', '::1'], true) || str_ends_with($host, '.local')) {
+                continue;
+            }
+            if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                $isPublic = filter_var(
+                    $host,
+                    FILTER_VALIDATE_IP,
+                    FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+                ) !== false;
+                if (!$isPublic) {
+                    continue;
+                }
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function assertEndpointAllowed(): void
+    {
+        if ($this->hasCustomClient) {
+            return;
+        }
+        if (!$this->isEndpointAllowed()) {
+            throw new \RuntimeException('External AI provider endpoint is blocked unless UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true is explicitly authorized.');
+        }
+    }
+
     public function getDefaultModel(): string
     {
         return $this->defaultModel;
@@ -1448,6 +1492,7 @@ class LmStudioClient
      */
     public function chat(array $messages, ?string $model = null, array $options = []): array
     {
+        $this->assertEndpointAllowed();
         $thinkingMode = $this->normalizeThinkingMode($options['thinking_mode'] ?? 'medium');
         $resolved = $this->resolveExecutionTarget($model);
         $payload = $this->buildChatPayload($messages, $resolved['execution'], $thinkingMode, $options, false);
@@ -1569,6 +1614,7 @@ class LmStudioClient
      */
     public function streamChat(array $messages, ?string $model = null, array $options = [], array $callbacks = []): array
     {
+        $this->assertEndpointAllowed();
         $thinkingMode = $this->normalizeThinkingMode($options['thinking_mode'] ?? 'medium');
         $resolved = $this->resolveExecutionTarget($model);
         $payload = $this->buildChatPayload($messages, $resolved['execution'], $thinkingMode, $options, true);

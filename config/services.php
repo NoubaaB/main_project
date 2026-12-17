@@ -43,6 +43,7 @@ return [
         'model' => env('UNSLOTH_STUDIO_MODEL', env('LM_STUDIO_MODEL', 'lmstudio-community/Qwen3.8-27B-GGUF')),
         'timeout' => (int) env('UNSLOTH_STUDIO_TIMEOUT', env('LM_STUDIO_TIMEOUT', 9000)),
         'connect_timeout' => (int) env('UNSLOTH_STUDIO_CONNECT_TIMEOUT', env('LM_STUDIO_CONNECT_TIMEOUT', 10)),
+        'allow_external_provider' => (bool) env('UNSLOTH_ALLOW_EXTERNAL_PROVIDER', false),
         'known_models' => [
             'lmstudio-community/Qwen3.8-27B-GGUF',
             'lmstudio-community/Qwen4-35B-A3B-GGUF',

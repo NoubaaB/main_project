@@ -183,6 +183,34 @@
                     </v-list-item-subtitle>
                     <template #append>
                       <div class="d-flex align-center ga-1">
+                        <v-tooltip v-if="item.raw.supports_vision" location="top">
+                          <template #activator="{ props: vTip }">
+                            <v-chip
+                              v-bind="vTip"
+                              size="x-small"
+                              color="deep-purple-lighten-1"
+                              variant="tonal"
+                              class="px-1"
+                            >
+                              <v-icon size="13">mdi-eye-outline</v-icon>
+                            </v-chip>
+                          </template>
+                          <span>{{ $t('ai_model_cap_vision') }}</span>
+                        </v-tooltip>
+                        <v-tooltip v-if="item.raw.supports_tools" location="top">
+                          <template #activator="{ props: tTip }">
+                            <v-chip
+                              v-bind="tTip"
+                              size="x-small"
+                              color="teal"
+                              variant="tonal"
+                              class="px-1"
+                            >
+                              <v-icon size="13">mdi-toolbox-outline</v-icon>
+                            </v-chip>
+                          </template>
+                          <span>{{ $t('ai_model_cap_tools') }}</span>
+                        </v-tooltip>
                         <v-chip
                           size="x-small"
                           :color="item.raw.is_loaded ? 'success' : 'grey'"
@@ -617,13 +645,13 @@
             @dragleave.prevent="onDragLeave"
             @drop.prevent="onFileDrop"
           >
-            <!-- Excel Dropzone Overlay -->
+            <!-- Multimodal File Dropzone Overlay -->
             <div v-if="isDragOverFile" class="ai-dropzone-overlay d-flex flex-column align-center justify-center">
-              <v-icon size="46" color="#42A5F5" class="mb-2">mdi-file-excel-outline</v-icon>
+              <v-icon size="46" color="#42A5F5" class="mb-2">mdi-cloud-upload-outline</v-icon>
               <div class="text-subtitle-1 font-weight-bold text-center px-3" style="color: #42A5F5;">
-                {{ $t('excel_drop_hint') }}
+                {{ $t('ai_dropzone_multimodal_hint') }}
               </div>
-              <div class="text-caption text-medium-emphasis">.xlsx, .xls, .csv, .ods</div>
+              <div class="text-caption text-medium-emphasis">.png, .jpg, .webp, .xlsx, .csv, .pdf, .txt, .json</div>
             </div>
 
             <!-- Multi-Select Action Toolbar -->
@@ -760,6 +788,7 @@
                   @open-triggers="switchTab('triggers')"
                   @navigate="handleDynamicNavigate"
                   @prompt="sendQuickPrompt"
+                  @preview-attachment="(att) => openAttachmentPreview(att, false)"
                 />
               </template>
             </div>
@@ -854,6 +883,124 @@
                 </div>
               </div>
 
+              <!-- Multimodal Attachment Upload Error -->
+              <v-alert
+                v-if="store.attachmentError"
+                type="error"
+                variant="tonal"
+                density="compact"
+                rounded="lg"
+                closable
+                class="mb-2 text-caption"
+                @click:close="store.attachmentError = ''"
+              >
+                {{ store.attachmentError }}
+              </v-alert>
+
+              <!-- Vision Model Requirement Warning -->
+              <v-alert
+                v-if="store.hasPendingImageAttachment && !store.currentModelSupportsVision"
+                type="warning"
+                variant="tonal"
+                density="compact"
+                rounded="lg"
+                icon="mdi-eye-off-outline"
+                class="mb-2 text-caption"
+              >
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                  <span>{{ $t('ai_vision_model_required_warning') }}</span>
+                  <v-btn
+                    v-if="store.canSelectModel && store.visionCapableModels.length > 0"
+                    size="x-small"
+                    variant="flat"
+                    color="#42A5F5"
+                    rounded="pill"
+                    prepend-icon="mdi-eye-outline"
+                    class="text-white text-none font-weight-bold"
+                    :loading="store.switchingModel"
+                    @click="store.selectAndLoadModel(store.visionCapableModels[0].id)"
+                  >
+                    {{ $t('ai_switch_to_vision_model', { model: store.visionCapableModels[0].display_label || store.visionCapableModels[0].label || store.visionCapableModels[0].id }) }}
+                  </v-btn>
+                </div>
+              </v-alert>
+
+              <!-- Pending Multimodal Attachments Tray -->
+              <div
+                v-if="store.pendingAttachments.length > 0 || store.uploadingAttachments"
+                class="ai-pending-att-tray d-flex flex-wrap align-center ga-2 mb-3"
+              >
+                <template v-for="att in store.pendingAttachments" :key="att.uuid">
+                  <!-- Pending Image Chip Card -->
+                  <div
+                    v-if="att.kind === 'image'"
+                    class="ai-pending-att-card ai-pending-att-card--img rounded-xl border pa-1 pr-2 d-inline-flex align-center ga-2"
+                  >
+                    <div
+                      class="ai-pending-thumb rounded-lg overflow-hidden cursor-pointer d-flex align-center justify-center flex-shrink-0"
+                      @click="openAttachmentPreview(att, true)"
+                    >
+                      <img
+                        v-if="store.attachmentBlobCache[att.uuid]"
+                        :src="store.attachmentBlobCache[att.uuid]"
+                        :alt="att.original_name"
+                        class="ai-pending-thumb-img"
+                      />
+                      <v-progress-circular v-else indeterminate size="16" width="2" color="#42A5F5" />
+                    </div>
+                    <div class="min-w-0 cursor-pointer" @click="openAttachmentPreview(att, true)">
+                      <div class="text-caption font-weight-bold text-truncate" style="max-width: 140px;">
+                        {{ att.original_name }}
+                      </div>
+                      <div class="text-caption text-medium-emphasis" style="font-size: 10.5px !important;">
+                        {{ formatAttachmentBadge(att) }}
+                      </div>
+                    </div>
+                    <v-btn
+                      icon
+                      size="20"
+                      variant="text"
+                      color="red-lighten-1"
+                      :title="$t('ai_attachment_remove')"
+                      @click.stop="store.removePendingAttachment(att.uuid, true)"
+                    >
+                      <v-icon size="14">mdi-close</v-icon>
+                    </v-btn>
+                  </div>
+
+                  <!-- Pending Spreadsheet / PDF / Document Chip -->
+                  <v-chip
+                    v-else
+                    size="small"
+                    color="#42A5F5"
+                    variant="tonal"
+                    rounded="lg"
+                    closable
+                    class="font-weight-bold ai-pending-att-chip"
+                    @click="openAttachmentPreview(att, true)"
+                    @click:close.stop="store.removePendingAttachment(att.uuid, true)"
+                  >
+                    <v-icon start size="16">{{ attachmentKindIcon(att.kind) }}</v-icon>
+                    <span class="text-truncate" style="max-width: 170px;">{{ att.original_name }}</span>
+                    <span v-if="formatAttachmentBadge(att)" class="ml-1 text-caption opacity-80">
+                      ({{ formatAttachmentBadge(att) }})
+                    </span>
+                  </v-chip>
+                </template>
+
+                <v-chip
+                  v-if="store.uploadingAttachments"
+                  size="small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  rounded="lg"
+                  class="font-weight-medium"
+                >
+                  <v-progress-circular indeterminate size="13" width="2" color="#42A5F5" class="mr-2" />
+                  {{ $t('ai_attachment_uploading') }}
+                </v-chip>
+              </div>
+
               <!-- Reply Quote Target Banner -->
               <div
                 v-if="store.replyToMessage"
@@ -874,11 +1021,12 @@
                 </v-btn>
               </div>
 
-              <!-- Hidden File Input -->
+              <!-- Hidden Multimodal File Input -->
               <input
                 ref="fileInputRef"
                 type="file"
-                accept=".xlsx,.xls,.csv,.ods"
+                multiple
+                accept=".png,.jpg,.jpeg,.webp,.gif,.xlsx,.xls,.csv,.ods,.pdf,.txt,.md,.json,.xml"
                 class="d-none"
                 @change="onFileSelected"
               />
@@ -887,23 +1035,30 @@
               <div class="d-flex align-end ga-2 ga-sm-3">
                 <v-tooltip location="top">
                   <template #activator="{ props: clipTip }">
-                    <v-btn
-                      v-bind="clipTip"
-                      type="button"
-                      icon
-                      size="42"
-                      variant="tonal"
+                    <v-badge
+                      :model-value="store.pendingAttachments.length > 0"
+                      :content="store.pendingAttachments.length"
                       color="#42A5F5"
-                      rounded="lg"
-                      class="ai-composer-btn flex-shrink-0"
-                      :aria-label="$t('ai_attach_excel')"
-                      :loading="excelImporter.parsing.value"
-                      @click="triggerFilePicker"
+                      overlap
                     >
-                      <v-icon size="20">mdi-paperclip</v-icon>
-                    </v-btn>
+                      <v-btn
+                        v-bind="clipTip"
+                        type="button"
+                        icon
+                        size="42"
+                        variant="tonal"
+                        color="#42A5F5"
+                        rounded="lg"
+                        class="ai-composer-btn flex-shrink-0"
+                        :aria-label="$t('ai_attach_files')"
+                        :loading="store.uploadingAttachments || excelImporter.parsing.value"
+                        @click="triggerFilePicker"
+                      >
+                        <v-icon size="20">mdi-paperclip</v-icon>
+                      </v-btn>
+                    </v-badge>
                   </template>
-                  <span>{{ $t('ai_attach_excel') }} (.xlsx, .xls, .csv, .ods)</span>
+                  <span>{{ $t('ai_attach_files_tooltip') }}</span>
                 </v-tooltip>
 
                 <v-textarea
@@ -921,6 +1076,7 @@
                   hide-details
                   class="flex-grow-1 text-ai-composer"
                   @keydown="onComposerKeydown"
+                  @paste="onComposerPaste"
                 />
 
                 <v-tooltip location="top">
@@ -992,6 +1148,15 @@
       :loading="excelImporter.parsing.value"
       @use-prompt="handleExcelPreviewPrompt"
       @remove-file="excelImporter.clearWorkbook()"
+    />
+
+    <!-- Multimodal Attachment Preview Dialog -->
+    <AiAttachmentPreviewDialog
+      v-model="attachmentPreviewOpen"
+      :attachment="previewAttachmentItem"
+      :removable="previewAttachmentRemovable"
+      @use-prompt="(p) => { attachmentPreviewOpen = false; handleSend(p, false); }"
+      @remove="(uuid) => { attachmentPreviewOpen = false; store.removePendingAttachment(uuid, true); }"
     />
 
     <!-- Clear All Conversations Confirmation Dialog -->
@@ -1107,6 +1272,7 @@ import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiChatMessage from './AiChatMessage.vue';
 import AiTriggersPanel from './AiTriggersPanel.vue';
 import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
+import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
 
 const router = useRouter();
 const { t, locale } = useI18n();
@@ -1123,6 +1289,9 @@ const composerInputRef = ref(null);
 const draftInput = ref('');
 const fabHovered = ref(false);
 const excelPreviewOpen = ref(false);
+const previewAttachmentItem = ref(null);
+const attachmentPreviewOpen = ref(false);
+const previewAttachmentRemovable = ref(false);
 const clearAllDialog = ref(false);
 const isDragOverFile = ref(false);
 const showScrollToBottom = ref(false);
@@ -1470,9 +1639,11 @@ function onFabClick() {
   store.openWidget('chat');
 }
 
-/* ── Composer, Quick Prompts & Excel Handling ────────── */
+/* ── Composer, Quick Prompts & Multimodal Attachments ── */
 const canSend = computed(() =>
-  Boolean(draftInput.value.trim() || excelImporter.hasWorkbook.value) && !store.streaming
+  Boolean(draftInput.value.trim() || excelImporter.hasWorkbook.value || store.pendingAttachments.length > 0)
+  && !store.streaming
+  && !store.uploadingAttachments
 );
 
 const quickPrompts = computed(() => [
@@ -1579,14 +1750,55 @@ function toggleMessageBoxExpand(msg) {
   }, 240);
 }
 
+function openAttachmentPreview(att, removable = false) {
+  if (!att) return;
+  previewAttachmentItem.value = att;
+  previewAttachmentRemovable.value = Boolean(removable);
+  attachmentPreviewOpen.value = true;
+}
+
+function attachmentKindIcon(kind) {
+  switch (String(kind || '').toLowerCase()) {
+    case 'image':
+      return 'mdi-image-outline';
+    case 'spreadsheet':
+      return 'mdi-microsoft-excel';
+    case 'pdf':
+      return 'mdi-file-pdf-box';
+    default:
+      return 'mdi-file-document-outline';
+  }
+}
+
+function formatAttachmentBadge(att) {
+  if (!att) return '';
+  const summary = att.parsed_summary || {};
+  if (att.kind === 'image' && att.width && att.height) {
+    return `${att.width}×${att.height}`;
+  }
+  if (att.kind === 'spreadsheet' && summary.total_rows !== undefined) {
+    return t('rows_found', { count: summary.total_rows });
+  }
+  if (att.kind === 'pdf' && att.page_count) {
+    return t('ai_attachment_pages', { count: att.page_count });
+  }
+  const bytes = Number(att.size_bytes || 0);
+  if (bytes > 0) {
+    return bytes < 1024 * 1024
+      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return '';
+}
+
 function triggerFilePicker() {
   fileInputRef.value?.click();
 }
 
 async function onFileSelected(e) {
-  const file = e.target?.files?.[0];
-  if (file) {
-    await excelImporter.parseFile(file);
+  const files = Array.from(e.target?.files || []);
+  if (files.length > 0) {
+    await store.uploadAttachments(files);
   }
   if (fileInputRef.value) fileInputRef.value.value = '';
 }
@@ -1605,18 +1817,28 @@ function onDragLeave(e) {
 
 async function onFileDrop(e) {
   isDragOverFile.value = false;
-  const file = e.dataTransfer?.files?.[0];
-  if (file && isSupportedSpreadsheetFile(file)) {
-    await excelImporter.parseFile(file);
-  } else if (file) {
-    excelImporter.error.value = t('excel_invalid_format');
+  const files = Array.from(e.dataTransfer?.files || []);
+  if (files.length > 0) {
+    await store.uploadAttachments(files);
+  }
+}
+
+async function onComposerPaste(e) {
+  const items = Array.from(e.clipboardData?.items || []);
+  const files = items
+    .filter((it) => it.kind === 'file')
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (files.length > 0) {
+    e.preventDefault();
+    await store.uploadAttachments(files);
   }
 }
 
 async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
   const text = overridePrompt !== null ? String(overridePrompt) : draftInput.value;
-  if (!text.trim() && !excelImporter.hasWorkbook.value) return;
-  if (store.streaming) return;
+  if (!text.trim() && !excelImporter.hasWorkbook.value && store.pendingAttachments.length === 0) return;
+  if (store.streaming || store.uploadingAttachments) return;
 
   const excelData = excelImporter.hasWorkbook.value
     ? excelImporter.buildApiPayload({ includeAllRows: includeAllExcelRows })
@@ -1624,6 +1846,8 @@ async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
   const excelMeta = excelImporter.hasWorkbook.value
     ? excelImporter.buildMessageExcelMeta()
     : null;
+  const pendingUuids = store.pendingAttachments.map((a) => a.uuid).filter(Boolean);
+  const pendingCopy = [...store.pendingAttachments];
 
   if (overridePrompt === null) {
     draftInput.value = '';
@@ -1633,6 +1857,8 @@ async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
     text,
     excelData,
     excelMeta,
+    attachmentUuids: pendingUuids,
+    attachments: pendingCopy,
   });
 }
 
@@ -2070,5 +2296,23 @@ onBeforeUnmount(() => {
     transition: opacity 160ms ease, background-color 160ms ease, border-color 160ms ease !important;
     transform: none !important;
   }
+}
+
+.ai-pending-att-card {
+  background: rgba(66, 165, 245, 0.08);
+  border-color: rgba(66, 165, 245, 0.28) !important;
+}
+
+.ai-pending-thumb {
+  width: 40px;
+  height: 40px;
+  background: rgba(66, 165, 245, 0.14);
+}
+
+.ai-pending-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 </style>

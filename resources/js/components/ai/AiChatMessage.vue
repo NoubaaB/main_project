@@ -99,7 +99,60 @@
             </v-chip>
           </div>
 
+          <!-- Multimodal Attachments Gallery on User Message -->
           <div
+            v-if="userAttachments.length > 0"
+            class="d-flex flex-wrap ga-2"
+            :class="{ 'mb-3': Boolean(message.content) }"
+          >
+            <template v-for="att in userAttachments" :key="att.uuid || att.id">
+              <!-- Image Thumbnail Card -->
+              <div
+                v-if="att.kind === 'image'"
+                class="ai-user-att-thumb rounded-lg overflow-hidden cursor-pointer position-relative"
+                :title="att.original_name"
+                @click.stop="$emit('preview-attachment', att)"
+              >
+                <img
+                  v-if="getAttachmentPreview(att)"
+                  :src="getAttachmentPreview(att)"
+                  :alt="att.original_name"
+                  class="ai-user-att-thumb-img"
+                />
+                <div v-else class="ai-user-att-thumb-placeholder d-flex align-center justify-center">
+                  <v-progress-circular indeterminate size="18" width="2" color="white" />
+                </div>
+                <div class="ai-user-att-thumb-badge text-truncate">
+                  {{ att.original_name }}
+                </div>
+              </div>
+
+              <!-- Spreadsheet / PDF / Document Pill Card -->
+              <div
+                v-else
+                class="ai-user-att-pill d-inline-flex align-center ga-2 px-3 py-2 rounded-lg cursor-pointer"
+                :title="att.original_name"
+                @click.stop="$emit('preview-attachment', att)"
+              >
+                <v-icon size="16" color="white">{{ attachmentIcon(att.kind) }}</v-icon>
+                <span class="text-caption font-weight-bold text-white text-truncate" style="max-width: 190px;">
+                  {{ att.original_name }}
+                </span>
+                <v-chip
+                  v-if="attachmentBadge(att)"
+                  size="x-small"
+                  color="white"
+                  variant="tonal"
+                  class="text-white font-weight-bold"
+                >
+                  {{ attachmentBadge(att) }}
+                </v-chip>
+              </div>
+            </template>
+          </div>
+
+          <div
+            v-if="message.content"
             class="text-body-2 ai-user-text"
             :class="{ 'ai-msg-rtl': isArabicRtl }"
             :dir="isArabicRtl ? 'rtl' : 'auto'"
@@ -583,6 +636,25 @@
                 >
                   <div class="font-weight-bold mb-1">{{ $t('ai_generation_failed') }}</div>
                   <div>{{ errorDisplayText }}</div>
+                  <div
+                    v-if="message.vision_not_supported && message.available_vision_models?.length && store.canSelectModel"
+                    class="d-flex flex-wrap ga-2 mt-2"
+                  >
+                    <v-btn
+                      v-for="vm in message.available_vision_models"
+                      :key="vm.id"
+                      size="x-small"
+                      variant="flat"
+                      color="#42A5F5"
+                      rounded="pill"
+                      prepend-icon="mdi-eye-outline"
+                      class="text-white text-none font-weight-bold"
+                      :loading="store.switchingModel"
+                      @click.stop="store.selectAndLoadModel(vm.id)"
+                    >
+                      {{ $t('ai_switch_to_vision_model', { model: vm.label || vm.id }) }}
+                    </v-btn>
+                  </div>
                 </v-alert>
 
                 <!-- Streaming Synthesis Chart/Table Skeleton (shown only after prose started streaming) -->
@@ -933,6 +1005,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useTheme } from 'vuetify';
 import DOMPurify from 'dompurify';
+import { useAiChat } from '@/stores/aiChat';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiDynamicRenderer from './AiDynamicRenderer.vue';
 
@@ -961,9 +1034,11 @@ const emit = defineEmits([
   'prompt',
   'scroll-to',
   'toggle-box-expand',
+  'preview-attachment',
 ]);
 
 const { t, locale } = useI18n();
+const store = useAiChat();
 
 let theme = null;
 try {
@@ -987,6 +1062,57 @@ let copyBodyTimer = null;
 let copySqlTimer = null;
 
 const isUser = computed(() => props.message.role === 'user');
+const userAttachments = computed(() =>
+  Array.isArray(props.message?.attachments) ? props.message.attachments.filter(Boolean) : []
+);
+
+watch(
+  userAttachments,
+  (list) => {
+    for (const att of list) {
+      if (att?.kind === 'image' && att?.uuid) {
+        store.loadAttachmentPreviewUrl(att);
+      }
+    }
+  },
+  { immediate: true }
+);
+
+function getAttachmentPreview(att) {
+  if (!att?.uuid) return null;
+  return store.attachmentBlobCache[att.uuid] || null;
+}
+
+function attachmentIcon(kind) {
+  switch (String(kind || '').toLowerCase()) {
+    case 'image':
+      return 'mdi-image-outline';
+    case 'spreadsheet':
+      return 'mdi-microsoft-excel';
+    case 'pdf':
+      return 'mdi-file-pdf-box';
+    default:
+      return 'mdi-file-document-outline';
+  }
+}
+
+function attachmentBadge(att) {
+  if (!att) return '';
+  const summary = att.parsed_summary || {};
+  if (att.kind === 'spreadsheet' && summary.total_rows !== undefined) {
+    return t('rows_found', { count: summary.total_rows });
+  }
+  if (att.kind === 'pdf' && att.page_count) {
+    return t('ai_attachment_pages', { count: att.page_count });
+  }
+  const bytes = Number(att.size_bytes || 0);
+  if (bytes > 0) {
+    return bytes < 1024 * 1024
+      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return '';
+}
 const isBoxExpanded = computed(() =>
   props.boxExpanded !== null ? Boolean(props.boxExpanded) : localBoxExpanded.value
 );
@@ -2083,5 +2209,53 @@ function handleRowClick() {
   .ai-footer-btn:active {
     transform: none !important;
   }
+}
+
+.ai-user-att-thumb {
+  width: 84px;
+  height: 70px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.14);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease;
+}
+
+.ai-user-att-thumb:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+
+.ai-user-att-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ai-user-att-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+}
+
+.ai-user-att-thumb-badge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 5px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: rgba(15, 23, 42, 0.62);
+}
+
+.ai-user-att-pill {
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  transition: background-color 150ms ease, transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-user-att-pill:hover {
+  background: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
 }
 </style>

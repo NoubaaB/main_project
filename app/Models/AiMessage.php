@@ -78,6 +78,12 @@ class AiMessage extends Model
             ->orderBy('id');
     }
 
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(AiAttachment::class, 'ai_message_id')
+            ->orderBy('id');
+    }
+
     public function scopeForUser(Builder $query, int|User $user): Builder
     {
         $userId = $user instanceof User ? $user->id : $user;

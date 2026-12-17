@@ -76,6 +76,11 @@ export const useAuth = defineStore("Auth", {
         localStorage.removeItem("token");
       } catch (_) {}
       delete axios.defaults.headers.common["Authorization"];
+      import("./aiChat")
+        .then(({ useAiChat }) => {
+          useAiChat().resetUserSessionState();
+        })
+        .catch(() => {});
     },
     attemp: async function () {
       const storedToken = localStorage.getItem("token");

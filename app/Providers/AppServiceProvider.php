@@ -2,8 +2,11 @@
 
 namespace App\Providers;
 
-use Illuminate\Support\ServiceProvider;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\ServiceProvider;
 use App\Observers\ModelChangeObserver;
 
 class AppServiceProvider extends ServiceProvider
@@ -13,6 +16,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(\App\Services\Ai\Multimodal\AiFileIngestService::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolExecutionLogger::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolRegistry::class, function ($app) {
@@ -27,6 +31,8 @@ class AppServiceProvider extends ServiceProvider
                 \App\Services\Ai\Tools\ClientWapAnalyticsTool::class,
                 \App\Services\Ai\Tools\InvoiceSettlementSummaryTool::class,
                 \App\Services\Ai\Tools\SparePartsInventoryTool::class,
+                \App\Services\Ai\Tools\AnalyzeSpreadsheetTool::class,
+                \App\Services\Ai\Tools\InspectAttachmentTool::class,
                 \App\Services\Ai\Tools\AppNavigationTool::class,
                 \App\Services\Ai\Tools\RenderUiBlueprintTool::class,
             ];
@@ -101,5 +107,17 @@ class AppServiceProvider extends ServiceProvider
         foreach ($observedModels as $model) {
             $model::observe(ModelChangeObserver::class);
         }
+
+        RateLimiter::for('ai-attachment-upload', function (Request $request) {
+            $key = $request->user()?->id ? 'ai_att_up:' . $request->user()->id : 'ai_att_up_ip:' . $request->ip();
+
+            return Limit::perMinute(20)->by($key);
+        });
+
+        RateLimiter::for('ai-attachment-read', function (Request $request) {
+            $key = $request->user()?->id ? 'ai_att_rd:' . $request->user()->id : 'ai_att_rd_ip:' . $request->ip();
+
+            return Limit::perMinute(120)->by($key);
+        });
     }
 }

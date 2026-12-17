@@ -88,6 +88,9 @@ class AiAgentOrchestrator
         $canViewThinking = array_key_exists('can_view_thinking', $options)
             ? (bool) $options['can_view_thinking']
             : $this->guard->canViewThinking($user);
+        $attachmentUuids = is_array($options['attachment_uuids'] ?? null)
+            ? array_values(array_filter(array_map('strval', $options['attachment_uuids'])))
+            : [];
 
         $shouldAbortCb = $callbacks['shouldAbort'] ?? null;
         $isAborted = static function () use ($shouldAbortCb): bool {
@@ -286,7 +289,8 @@ class AiAgentOrchestrator
                     startedAt: $startedAt,
                     sqlQueries: $sqlQueries,
                     uiComponents: $uiComponents,
-                    callbacks: $callbacks
+                    callbacks: $callbacks,
+                    attachmentUuids: $attachmentUuids
                 );
 
                 $record->refresh();
@@ -402,7 +406,8 @@ class AiAgentOrchestrator
         float $startedAt,
         array &$sqlQueries,
         array &$uiComponents,
-        array $callbacks
+        array $callbacks,
+        array $attachmentUuids = []
     ): array {
         if ($tool === null) {
             $err = "Unknown or unregistered tool '{$toolName}'.";
@@ -473,6 +478,7 @@ class AiAgentOrchestrator
                 'ai_message_id' => $aiMessageId,
                 'can_view_sql' => $canViewSql,
                 'timeout_seconds' => $timeoutSeconds,
+                'attachment_uuids' => $attachmentUuids,
             ]);
 
             $elapsedSec = microtime(true) - $execStartedAt;

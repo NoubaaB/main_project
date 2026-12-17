@@ -413,6 +413,9 @@ class AiToolExecutionLogger
         }
 
         $patterns = [
+            '/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+\/=\s]{16,}/i' => '[IMAGE_DATA_REDACTED]',
+            '/storage[\/\\\\]app[\/\\\\]private[\/\\\\][^\s\'",;\]\)]+/i' => '[PRIVATE_PATH_REDACTED]',
+            '/(?:[A-Za-z]:)?[\/\\\\](?:xampp|var|home|srv|Users)[\/\\\\][^\s\'",;\]\)]+/i' => '[PATH_REDACTED]',
             '/\bsk-[A-Za-z0-9_-]{8,}\b/' => '[REDACTED]',
             '/\bBearer\s+\S+/i' => 'Bearer [REDACTED]',
             '/\b(password|passwd|pwd)\s*([=:])\s*\S+/i' => '$1$2[REDACTED]',
