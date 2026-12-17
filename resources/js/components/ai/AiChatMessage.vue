@@ -676,13 +676,14 @@
                   />
                 </div>
 
-                <!-- 4) Stage 4B / 4D Mutation Proposal Card OR Retired Legacy CRUD Card -->
+                <!-- 4) Stage 4B / 4D / 4E Mutation Proposal Card OR Retired Legacy CRUD Card -->
                 <v-card
                   v-if="isMutationProposal"
                   class="rounded-xl border pa-4 mt-4 ai-action-card ai-mutation-proposal-card"
                   :class="{
-                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal,
+                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal && !isProductionProposal,
                     'ai-mutation-proposal-card--charges': isChargesProposal,
+                    'ai-mutation-proposal-card--production': isProductionProposal,
                   }"
                   :dir="isCardRtl ? 'rtl' : 'auto'"
                   elevation="0"
@@ -696,9 +697,11 @@
                         variant="tonal"
                       >
                         <v-icon size="18" :color="proposalAccentColor">
-                          {{ isChargesProposal
-                            ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
-                            : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline') }}
+                          {{ isProductionProposal
+                            ? (mutationProposal.executable ? 'mdi-factory' : 'mdi-shield-check-outline')
+                            : (isChargesProposal
+                                ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
+                                : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline')) }}
                         </v-icon>
                       </v-avatar>
                       <div class="min-w-0">
@@ -834,8 +837,121 @@
                     </div>
                   </div>
 
+                  <!-- Production Stage Contextual Action Hint -->
+                  <div v-if="isProductionProposal && productionCardHint" class="mb-3">
+                    <v-chip
+                      size="small"
+                      color="#00897B"
+                      variant="tonal"
+                      class="font-weight-medium ai-production-hint-chip"
+                    >
+                      <v-icon start size="14" color="#00897B">mdi-factory</v-icon>
+                      <span class="text-wrap">{{ productionCardHint }}</span>
+                    </v-chip>
+                  </div>
+
+                  <!-- Production Stage Summary & Equilibrium Pills -->
+                  <div v-if="isProductionProposal && productionSummary" class="mb-3">
+                    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                      <v-chip
+                        v-if="productionTotalWeight !== null"
+                        size="x-small"
+                        color="#00897B"
+                        variant="flat"
+                        class="font-weight-bold text-white"
+                      >
+                        <v-icon start size="12">mdi-scale</v-icon>
+                        <span>{{ $t('ai_mutation_production_total_weight') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                          {{ formatChargeNum(productionTotalWeight) }} Kg
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="productionTotalPrice !== null"
+                        size="x-small"
+                        color="#00897B"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-cash-multiple</v-icon>
+                        <span>{{ $t('ai_mutation_production_total_value') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                          {{ formatChargeMoney(productionTotalPrice) }} {{ productionSummary.currency || 'MAD' }}
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="productionEquilibriumStatus"
+                        size="x-small"
+                        :color="productionEquilibriumColor"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">{{ productionEquilibriumIcon }}</v-icon>
+                        <span>{{ productionEquilibriumLabel }}</span>
+                        <span
+                          v-if="productionEquilibriumKg !== null"
+                          class="ms-1 ai-mut-card-mono"
+                          dir="ltr"
+                        >
+                          ({{ productionEquilibriumKg > 0 ? `+${formatChargeNum(productionEquilibriumKg)}` : formatChargeNum(productionEquilibriumKg) }} Kg)
+                        </span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="productionChargeId !== null"
+                        size="x-small"
+                        color="#00897B"
+                        variant="outlined"
+                        class="font-weight-bold ai-mut-card-mono"
+                        dir="ltr"
+                      >
+                        <v-icon start size="12">mdi-link-variant</v-icon>
+                        {{ $t('ai_mutation_production_linked_charge', { id: productionChargeId }) }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="productionLotBadge"
+                        size="x-small"
+                        color="#00897B"
+                        variant="outlined"
+                        class="font-weight-bold ai-mut-card-mono"
+                        dir="ltr"
+                      >
+                        <v-icon start size="12">mdi-barcode</v-icon>
+                        {{ productionLotBadge }}
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        :color="productionDraftStateColor"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-file-document-edit-outline</v-icon>
+                        {{ productionDraftStateLabel }}
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        color="#00897B"
+                        variant="outlined"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-check-decagram-outline</v-icon>
+                        {{ $t('ai_mutation_production_server_recomputed_badge') }}
+                      </v-chip>
+                    </div>
+
+                    <div class="ai-production-notice-bar rounded-lg border px-3 py-2 text-caption d-flex align-start ga-2">
+                      <v-icon size="15" color="#00897B" class="mt-0 flex-shrink-0">mdi-shield-check-outline</v-icon>
+                      <span class="text-medium-emphasis">{{ $t('ai_mutation_production_no_ledger_notice') }}</span>
+                    </div>
+                  </div>
+
                   <div class="d-flex align-center flex-wrap ga-2 mb-3">
-                    <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                    <v-chip size="x-small" :color="isProductionProposal ? '#00897B' : '#42A5F5'" variant="tonal" class="font-weight-bold">
                       <v-icon start size="12">mdi-bullseye-arrow</v-icon>
                       {{ $t('ai_mutation_target_count') }}: {{ mutationProposal.target_count ?? 0 }}
                     </v-chip>
@@ -843,7 +959,7 @@
                     <v-chip
                       v-if="mutationProposal.expires_at"
                       size="x-small"
-                      :color="mutationProposalExpired ? 'error' : '#42A5F5'"
+                      :color="mutationProposalExpired ? 'error' : (isProductionProposal ? '#00897B' : '#42A5F5')"
                       variant="outlined"
                       class="font-weight-medium"
                     >
@@ -870,7 +986,7 @@
                       type="button"
                       size="small"
                       variant="flat"
-                      color="#42A5F5"
+                      :color="isProductionProposal ? '#00897B' : '#42A5F5'"
                       rounded="pill"
                       class="ai-pressable text-white font-weight-bold px-4"
                       prepend-icon="mdi-shield-check-outline"
@@ -1783,7 +1899,12 @@ const isChargesProposal = computed(() =>
   String(mutationProposal.value?.module_key || '').toLowerCase() === 'charges'
 );
 
+const isProductionProposal = computed(() =>
+  String(mutationProposal.value?.module_key || '').toLowerCase() === 'production'
+);
+
 const proposalAccentColor = computed(() => {
+  if (isProductionProposal.value) return '#00897B';
   if (isChargesProposal.value) return '#42A5F5';
   return mutationProposal.value?.executable ? '#2563EB' : '#42A5F5';
 });
@@ -1866,6 +1987,126 @@ function formatChargeMoney(val) {
   return n.toLocaleString(resolvedIntlLocale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+const productionCardHint = computed(() => {
+  if (!isProductionProposal.value) return '';
+  const action = String(mutationProposal.value?.action_name || '').toLowerCase();
+  if (action === 'submit_draft_production') return t('ai_mutation_production_card_submit_hint');
+  if (action === 'cancel_draft_production') return t('ai_mutation_production_card_cancel_hint');
+  if (action === 'bulk_create_draft_productions') return t('ai_mutation_production_card_bulk_hint');
+  return t('ai_mutation_production_card_draft_hint');
+});
+
+const productionSummary = computed(() => {
+  if (!isProductionProposal.value) return null;
+  const ps = mutationProposal.value?.preview_summary?.production_summary;
+  return ps && typeof ps === 'object' ? ps : null;
+});
+
+const productionTotalWeight = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.total_weight_kg ?? ps.total_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionTotalPrice = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.total_price_mad ?? ps.total_price ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionEquilibriumKg = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.equilibrium_kg ?? ps.equilibrium ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionEquilibriumStatus = computed(() => {
+  const status = String(productionSummary.value?.equilibrium_status || '').toLowerCase();
+  if (['surplus', 'shortage', 'balanced'].includes(status)) return status;
+  return '';
+});
+
+const productionEquilibriumColor = computed(() => {
+  if (productionEquilibriumStatus.value === 'surplus') return 'warning';
+  if (productionEquilibriumStatus.value === 'shortage') return 'error';
+  return 'success';
+});
+
+const productionEquilibriumIcon = computed(() => {
+  if (productionEquilibriumStatus.value === 'surplus') return 'mdi-scale-unbalanced';
+  if (productionEquilibriumStatus.value === 'shortage') return 'mdi-alert-circle-outline';
+  return 'mdi-scale-balance';
+});
+
+const productionEquilibriumLabel = computed(() => {
+  const st = productionEquilibriumStatus.value;
+  if (st === 'surplus') return t('ai_mutation_production_eq_surplus');
+  if (st === 'shortage') return t('ai_mutation_production_eq_shortage');
+  if (st === 'balanced') return t('ai_mutation_production_eq_balanced');
+  return '';
+});
+
+const productionChargeId = computed(() => {
+  const ps = productionSummary.value;
+  const target0 = Array.isArray(mutationProposal.value?.target_identifiers)
+    ? mutationProposal.value.target_identifiers[0]
+    : null;
+  const raw = ps?.charge_id
+    ?? mutationProposal.value?.normalized_payload?.production?.charge_id
+    ?? target0?.charge_id
+    ?? null;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+});
+
+const productionLotBadge = computed(() => {
+  const prodPayload = mutationProposal.value?.normalized_payload?.production;
+  const target0 = Array.isArray(mutationProposal.value?.target_identifiers)
+    ? mutationProposal.value.target_identifiers[0]
+    : null;
+  const list = [
+    ...(Array.isArray(prodPayload?.production_tracking_number) ? prodPayload.production_tracking_number : []),
+    ...(Array.isArray(target0?.production_tracking_number) ? target0.production_tracking_number : []),
+    ...(Array.isArray(prodPayload?.reception_tracking_number) ? prodPayload.reception_tracking_number : []),
+  ].map((v) => String(v || '').trim()).filter(Boolean);
+  if (list.length === 0) return '';
+  return list.length > 1 ? `${list[0]} (+${list.length - 1})` : list[0];
+});
+
+const productionDraftStateKey = computed(() => {
+  const ps = productionSummary.value;
+  const action = String(mutationProposal.value?.action_name || '').toLowerCase();
+  if (action === 'cancel_draft_production' || mutationProposalStatus.value === 'cancelled' || ps?.is_cancelled || ps?.deleted_at) {
+    return 'cancelled';
+  }
+  if (Boolean(ps?.allow_invoice)) {
+    return 'invoicing_ready';
+  }
+  return 'draft';
+});
+
+const productionDraftStateLabel = computed(() => {
+  if (productionDraftStateKey.value === 'cancelled') return t('ai_mutation_production_state_cancelled');
+  if (productionDraftStateKey.value === 'invoicing_ready') return t('ai_mutation_production_state_invoicing_ready');
+  return t('ai_mutation_production_state_draft');
+});
+
+const productionDraftStateColor = computed(() => {
+  if (productionDraftStateKey.value === 'cancelled') return 'error';
+  if (productionDraftStateKey.value === 'invoicing_ready') return 'success';
+  return '#00897B';
+});
+
 const mutationProposalStatus = computed(() =>
   String(mutationProposal.value?.status || 'draft').toLowerCase()
 );
@@ -1899,7 +2140,7 @@ const mutationStatusColor = computed(() => {
     case 'confirmed':
       return 'success';
     case 'queued':
-      return isChargesProposal.value ? '#42A5F5' : '#2563EB';
+      return isProductionProposal.value ? '#00897B' : (isChargesProposal.value ? '#42A5F5' : '#2563EB');
     case 'conflict':
       return 'warning';
     case 'cancelled':
@@ -2199,6 +2440,33 @@ function handleRowClick() {
 .ai-msg-row--dark .ai-charges-notice-bar {
   border-color: rgba(66, 165, 245, 0.34) !important;
   background: rgba(66, 165, 245, 0.12);
+}
+
+.ai-mutation-proposal-card--production {
+  border-color: rgba(0, 137, 123, 0.48) !important;
+  background: linear-gradient(135deg, rgba(0, 105, 92, 0.04) 0%, rgba(0, 137, 123, 0.05) 40%, rgba(38, 166, 154, 0.08) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--production {
+  background: linear-gradient(135deg, rgba(0, 105, 92, 0.18) 0%, rgba(0, 137, 123, 0.15) 40%, rgba(38, 166, 154, 0.12) 100%);
+  border-color: rgba(38, 166, 154, 0.45) !important;
+}
+
+.ai-production-hint-chip {
+  height: auto !important;
+  min-height: 24px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.ai-production-notice-bar {
+  border-color: rgba(0, 137, 123, 0.32) !important;
+  background: rgba(0, 137, 123, 0.06);
+}
+
+.ai-msg-row--dark .ai-production-notice-bar {
+  border-color: rgba(38, 166, 154, 0.36) !important;
+  background: rgba(0, 137, 123, 0.14);
 }
 
 .ai-mut-card-mono {

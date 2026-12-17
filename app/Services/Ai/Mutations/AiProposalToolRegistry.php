@@ -10,18 +10,19 @@ use InvalidArgumentException;
 use LogicException;
 
 /**
- * Isolated Stage 4B/4D registry for proposal-only mutation tools.
+ * Isolated Stage 4B/4D/4E registry for proposal-only mutation tools.
  *
  * Kept strictly separate from `AiToolRegistry` (which remains 100% read-only).
- * Exposes `propose_spare_part_mutation` / `propose_charge_mutation` ONLY when
- * `AI_MUTATIONS_ENABLED=true` AND the user holds `ai.mutations.propose` AND the
- * tool's required module permission(s) (e.g. `spare_parts.view`, `charges.view`).
+ * Exposes `propose_spare_part_mutation` / `propose_charge_mutation` / `propose_production_mutation`
+ * ONLY when `AI_MUTATIONS_ENABLED=true` AND the user holds `ai.mutations.propose` AND the
+ * tool's required module permission(s) (e.g. `spare_parts.view`, `charges.view`, `production.view`).
  */
 class AiProposalToolRegistry
 {
     private const ALLOWED_PROPOSAL_TOOLS = [
         'propose_spare_part_mutation',
         'propose_charge_mutation',
+        'propose_production_mutation',
     ];
 
     /** @var array<string, AiToolInterface> */

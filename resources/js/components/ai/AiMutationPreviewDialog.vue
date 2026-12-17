@@ -14,16 +14,23 @@
       :class="{
         'ai-mut-modal--dark': isDark,
         'ai-mut-modal--charges': isChargesProposal,
+        'ai-mut-modal--production': isProductionProposal,
       }"
       :dir="isRtl ? 'rtl' : 'auto'"
     >
-      <!-- Header Hero (Charge #0D47A1 -> #1565C0 -> #42A5F5 or AI #1565C0 -> #1E88E5 -> #42A5F5) -->
-      <div class="ai-mut-hero" :class="{ 'ai-mut-hero--charges': isChargesProposal }">
+      <!-- Header Hero (Charge #0D47A1..#42A5F5, Production #00695C..#26A69A, or AI #1565C0..#42A5F5) -->
+      <div
+        class="ai-mut-hero"
+        :class="{
+          'ai-mut-hero--charges': isChargesProposal,
+          'ai-mut-hero--production': isProductionProposal,
+        }"
+      >
         <div class="d-flex align-center justify-space-between flex-wrap ga-3">
           <div class="d-flex align-center ga-3 min-w-0">
             <div class="ai-mut-hero-icon flex-shrink-0">
               <v-icon size="24" color="white">
-                {{ isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline' }}
+                {{ isProductionProposal ? 'mdi-factory' : (isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline') }}
               </v-icon>
             </div>
             <div class="min-w-0">
@@ -141,9 +148,26 @@
 
       <!-- Body -->
       <v-card-text class="ai-mut-body pa-4 pa-sm-5">
-        <!-- Dynamic Safety Banner: Stage 4D Charges Pilot vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
+        <!-- Dynamic Safety Banner: Stage 4E Production Pilot vs Stage 4D Charges Pilot vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
         <v-alert
-          v-if="proposal?.executable && isChargesProposal"
+          v-if="proposal?.executable && isProductionProposal"
+          color="#00897B"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-factory"
+          class="mb-3 ai-mut-stage-banner ai-mut-stage-banner--production"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_production_banner_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_production_banner_desc') }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-else-if="proposal?.executable && isChargesProposal"
           color="#42A5F5"
           variant="tonal"
           rounded="lg"
@@ -266,7 +290,19 @@
 
               <div class="d-flex align-center flex-wrap ga-2">
                 <v-btn
-                  v-if="statusValue === 'executed' && isChargesProposal"
+                  v-if="statusValue === 'executed' && isProductionProposal"
+                  color="#00897B"
+                  variant="flat"
+                  size="small"
+                  rounded="pill"
+                  prepend-icon="mdi-factory"
+                  class="text-none text-white font-weight-bold px-4"
+                  @click="emit('navigate', '/production')"
+                >
+                  {{ $t('ai_mutation_production_open_btn') }}
+                </v-btn>
+                <v-btn
+                  v-else-if="statusValue === 'executed' && isChargesProposal"
                   color="#42A5F5"
                   variant="flat"
                   size="small"
@@ -314,7 +350,7 @@
               <v-chip
                 v-if="proposal.confirmed_at"
                 size="x-small"
-                color="#42A5F5"
+                :color="dialogControlColor"
                 variant="tonal"
                 class="font-weight-medium"
               >
@@ -355,7 +391,7 @@
               <v-chip
                 v-if="resolvedAffectedCount !== null"
                 size="x-small"
-                color="#42A5F5"
+                :color="dialogControlColor"
                 variant="tonal"
                 class="font-weight-bold"
               >
@@ -389,7 +425,7 @@
             <!-- Proposal Hash Chip with Full Tooltip -->
             <div class="ai-mut-meta-card rounded-lg border pa-3">
               <div class="text-caption text-medium-emphasis mb-1 d-flex align-center ga-1">
-                <v-icon size="14" color="#42A5F5">mdi-pound-box-outline</v-icon>
+                <v-icon size="14" :color="dialogControlColor">mdi-pound-box-outline</v-icon>
                 <span>{{ $t('ai_mutation_proposal_hash') }}</span>
               </div>
               <div class="d-flex align-center ga-2 flex-wrap">
@@ -398,7 +434,7 @@
                     <v-chip
                       v-bind="tooltipProps"
                       size="small"
-                      color="#42A5F5"
+                      :color="dialogControlColor"
                       variant="tonal"
                       class="font-weight-bold ai-mut-mono"
                     >
@@ -413,7 +449,7 @@
                   v-if="proposal.proposal_hash"
                   size="x-small"
                   variant="text"
-                  color="#42A5F5"
+                  :color="dialogControlColor"
                   :icon="hashCopied ? 'mdi-check' : 'mdi-content-copy'"
                   :title="$t('ai_mutation_copy_hash')"
                   @click="copyProposalHash"
@@ -424,7 +460,7 @@
             <!-- Domain Service Metadata -->
             <div class="ai-mut-meta-card rounded-lg border pa-3">
               <div class="text-caption text-medium-emphasis mb-1 d-flex align-center ga-1">
-                <v-icon size="14" color="#42A5F5">mdi-cog-outline</v-icon>
+                <v-icon size="14" :color="dialogControlColor">mdi-cog-outline</v-icon>
                 <span>{{ $t('ai_mutation_domain_service') }}</span>
               </div>
               <div class="text-body-2 font-weight-bold text-truncate" :title="proposal.domain_service">
@@ -438,17 +474,17 @@
             <!-- Target Count & Operation Type -->
             <div class="ai-mut-meta-card rounded-lg border pa-3">
               <div class="text-caption text-medium-emphasis mb-1 d-flex align-center ga-1">
-                <v-icon size="14" color="#42A5F5">mdi-bullseye-arrow</v-icon>
+                <v-icon size="14" :color="dialogControlColor">mdi-bullseye-arrow</v-icon>
                 <span>{{ $t('ai_mutation_target_count') }}</span>
               </div>
               <div class="d-flex align-center ga-2">
-                <span class="text-h6 font-weight-bold" style="color: #42A5F5;">
+                <span class="text-h6 font-weight-bold" :style="{ color: dialogControlColor }">
                   {{ formatNum(proposal.target_count ?? 0) }}
                 </span>
                 <v-chip
                   v-if="proposal.operation_type"
                   size="x-small"
-                  color="#42A5F5"
+                  :color="dialogControlColor"
                   variant="outlined"
                   class="font-weight-bold"
                 >
@@ -461,15 +497,15 @@
           <!-- Confirmation Requirements Chips -->
           <div class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
-              <v-icon size="15" color="#42A5F5">mdi-shield-key-outline</v-icon>
+              <v-icon size="15" :color="dialogControlColor">mdi-shield-key-outline</v-icon>
               <span>{{ $t('ai_mutation_requirements_title') }}</span>
             </div>
             <div class="d-flex flex-wrap ga-2">
-              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+              <v-chip size="x-small" :color="dialogControlColor" variant="tonal" class="font-weight-bold">
                 <v-icon start size="12">mdi-account-lock-outline</v-icon>
                 {{ $t('ai_mutation_req_owner_only') }}
               </v-chip>
-              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+              <v-chip size="x-small" :color="dialogControlColor" variant="tonal" class="font-weight-bold">
                 <v-icon start size="12">mdi-checkbox-marked-outline</v-icon>
                 {{ $t('ai_mutation_req_checkbox') }}
               </v-chip>
@@ -503,6 +539,254 @@
                 <v-icon start size="12">mdi-atom</v-icon>
                 {{ $t('ai_mutation_req_atomicity_mode', { mode: proposal.atomicity_mode }) }}
               </v-chip>
+            </div>
+          </div>
+
+          <!-- Production Stage Summary & Equilibrium Section (preview_summary.production_summary) -->
+          <div v-if="isProductionProposal && productionSummary" class="mb-4">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+              <div class="text-caption font-weight-bold text-medium-emphasis d-flex align-center ga-1">
+                <v-icon size="15" color="#00897B">mdi-factory</v-icon>
+                <span>{{ $t('ai_mutation_production_summary_title') }}</span>
+              </div>
+
+              <div class="d-flex align-center flex-wrap ga-2">
+                <v-chip
+                  size="x-small"
+                  color="#00897B"
+                  variant="flat"
+                  class="font-weight-bold text-white"
+                >
+                  <v-icon start size="12">mdi-check-decagram-outline</v-icon>
+                  {{ $t('ai_mutation_production_server_recomputed_badge') }}
+                </v-chip>
+                <v-chip
+                  size="x-small"
+                  :color="productionDraftStateColor"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-file-document-edit-outline</v-icon>
+                  {{ productionDraftStateLabel }}
+                </v-chip>
+                <v-chip
+                  v-if="productionSummary.production_type"
+                  size="x-small"
+                  color="#00897B"
+                  variant="outlined"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-tag-outline</v-icon>
+                  {{ productionSummary.production_type }}
+                </v-chip>
+                <v-chip
+                  v-if="productionChargeId !== null"
+                  size="x-small"
+                  color="#00897B"
+                  variant="tonal"
+                  class="font-weight-bold ai-mut-mono"
+                  dir="ltr"
+                >
+                  <v-icon start size="12">mdi-link-variant</v-icon>
+                  {{ $t('ai_mutation_production_linked_charge', { id: productionChargeId }) }}
+                </v-chip>
+              </div>
+            </div>
+
+            <div class="ai-mut-production-card rounded-xl border pa-3 pa-sm-4">
+              <!-- Lot / Tracking Traceability Chips -->
+              <div
+                v-if="productionReceptionTracking.length > 0 || productionOutputTracking.length > 0"
+                class="d-flex align-center flex-wrap ga-2 mb-3"
+              >
+                <span class="text-caption font-weight-bold text-medium-emphasis d-inline-flex align-center ga-1">
+                  <v-icon size="14" color="#00897B">mdi-barcode-scan</v-icon>
+                  <span>{{ $t('ai_mutation_production_lot_traceability') }}:</span>
+                </span>
+                <v-chip
+                  v-for="(lot, lIdx) in productionReceptionTracking"
+                  :key="'prod-rec-lot-' + lIdx"
+                  size="x-small"
+                  color="#00897B"
+                  variant="outlined"
+                  class="font-weight-bold ai-mut-mono"
+                  dir="ltr"
+                >
+                  <v-icon start size="11">mdi-inbox-arrow-down</v-icon>
+                  {{ lot }}
+                </v-chip>
+                <v-chip
+                  v-for="(lot, lIdx) in productionOutputTracking"
+                  :key="'prod-out-lot-' + lIdx"
+                  size="x-small"
+                  color="#00897B"
+                  variant="tonal"
+                  class="font-weight-bold ai-mut-mono"
+                  dir="ltr"
+                >
+                  <v-icon start size="11">mdi-package-variant</v-icon>
+                  {{ lot }}
+                </v-chip>
+              </div>
+
+              <!-- Production KPI Grid -->
+              <div class="ai-mut-production-kpi-grid">
+                <div class="ai-mut-production-kpi rounded-lg border pa-3">
+                  <div class="text-caption text-medium-emphasis">
+                    {{ $t('ai_mutation_production_total_weight') }}
+                  </div>
+                  <div class="text-subtitle-2 font-weight-bold ai-mut-mono mt-1" dir="ltr">
+                    {{ formatNum(productionTotalWeight ?? 0) }} Kg
+                  </div>
+                </div>
+
+                <div class="ai-mut-production-kpi ai-mut-production-kpi--total rounded-lg border pa-3">
+                  <div class="text-caption font-weight-medium" style="color: #00897B;">
+                    {{ $t('ai_mutation_production_total_value') }}
+                  </div>
+                  <div class="text-subtitle-1 font-weight-bold ai-mut-mono mt-1" style="color: #00897B;" dir="ltr">
+                    {{ formatMoney(productionTotalPrice ?? 0) }} {{ productionSummary.currency || 'MAD' }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-production-kpi rounded-lg border pa-3">
+                  <div class="text-caption text-medium-emphasis">
+                    {{ $t('ai_mutation_production_secondary_pkg_cost') }}
+                  </div>
+                  <div class="text-subtitle-2 font-weight-bold ai-mut-mono mt-1" dir="ltr">
+                    {{ formatMoney(productionSecondaryPkgCost ?? 0) }} {{ productionSummary.currency || 'MAD' }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-production-kpi rounded-lg border pa-3">
+                  <div class="text-caption text-medium-emphasis d-flex align-center justify-space-between ga-1 flex-wrap">
+                    <span>{{ $t('ai_mutation_production_equilibrium_label') }}</span>
+                    <v-chip
+                      v-if="productionEquilibriumStatus"
+                      size="x-small"
+                      :color="productionEquilibriumColor"
+                      variant="flat"
+                      class="font-weight-bold text-white"
+                    >
+                      {{ productionEquilibriumLabel }}
+                    </v-chip>
+                  </div>
+                  <div
+                    class="text-subtitle-2 font-weight-bold ai-mut-mono mt-1"
+                    :style="{
+                      color: productionEquilibriumStatus === 'shortage'
+                        ? '#EF5350'
+                        : (productionEquilibriumStatus === 'surplus' ? '#F59E0B' : '#00897B'),
+                    }"
+                    dir="ltr"
+                  >
+                    {{ productionEquilibriumKg !== null
+                      ? (productionEquilibriumKg > 0 ? `+${formatNum(productionEquilibriumKg)}` : formatNum(productionEquilibriumKg))
+                      : '0' }} Kg
+                  </div>
+                </div>
+              </div>
+
+              <!-- Fresh / Frozen / Guano Equilibrium Breakdown Strip -->
+              <div class="d-flex flex-wrap align-center ga-2 mt-3">
+                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                  <v-icon start size="12">mdi-fish</v-icon>
+                  <span>{{ $t('ai_mutation_production_fresh_weight') }}:</span>
+                  <span class="ms-1 ai-mut-mono" dir="ltr">{{ formatNum(productionFreshWeight ?? 0) }} Kg</span>
+                </v-chip>
+                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                  <v-icon start size="12">mdi-snowflake</v-icon>
+                  <span>{{ $t('ai_mutation_production_frozen_weight') }}:</span>
+                  <span class="ms-1 ai-mut-mono" dir="ltr">{{ formatNum(productionFrozenWeight ?? 0) }} Kg</span>
+                </v-chip>
+                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                  <v-icon start size="12">mdi-sprout-outline</v-icon>
+                  <span>{{ $t('ai_mutation_production_guano_weight') }}:</span>
+                  <span class="ms-1 ai-mut-mono" dir="ltr">{{ formatNum(productionGuanoWeight ?? 0) }} Kg</span>
+                </v-chip>
+              </div>
+
+              <!-- No Auto-Ledger / Invoice Notice -->
+              <v-alert
+                color="#00897B"
+                variant="tonal"
+                rounded="lg"
+                density="compact"
+                icon="mdi-shield-check-outline"
+                class="mt-3 mb-0"
+              >
+                <span class="text-caption font-weight-medium">
+                  {{ $t('ai_mutation_production_no_ledger_notice') }}
+                </span>
+              </v-alert>
+            </div>
+          </div>
+
+          <!-- Detail Production Lines Preview Table (preview_summary.production_lines) -->
+          <div v-if="isProductionProposal && productionLines.length > 0" class="mb-4">
+            <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
+              <v-icon size="15" color="#00897B">mdi-format-list-bulleted-square</v-icon>
+              <span>{{ $t('ai_mutation_production_lines_title', { count: productionLines.length }) }}</span>
+            </div>
+
+            <div class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
+              <v-table density="compact" class="ai-mut-diff-table ai-mut-production-lines-table">
+                <thead>
+                  <tr>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_production_line_article') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_production_line_weight') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_production_line_boxes') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_charges_line_unit_price') }}</th>
+                    <th class="text-end font-weight-bold">{{ $t('ai_mutation_charges_line_total') }}</th>
+                    <th class="text-start font-weight-bold">{{ $t('ai_mutation_production_line_operation') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(line, lIdx) in productionLines" :key="'mut-prod-line-' + lIdx">
+                    <td class="text-caption font-weight-medium text-start">
+                      <div class="d-flex align-center ga-1 flex-wrap">
+                        <span>{{ line.article }}</span>
+                        <v-chip
+                          v-if="line.batch_index !== null"
+                          size="x-small"
+                          color="#00897B"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          #{{ line.batch_index + 1 }}
+                        </v-chip>
+                      </div>
+                    </td>
+                    <td class="text-caption ai-mut-mono text-end" dir="ltr">
+                      {{ formatNum(line.weight) }}
+                    </td>
+                    <td class="text-caption ai-mut-mono text-end" dir="ltr">
+                      {{ formatNum(line.nbr_box) }}
+                    </td>
+                    <td class="text-caption ai-mut-mono text-end" dir="ltr">
+                      {{ formatMoney(line.unit_price) }}
+                    </td>
+                    <td class="text-caption font-weight-bold ai-mut-mono text-end" style="color: #00897B;" dir="ltr">
+                      {{ formatMoney(line.total_price) }}
+                    </td>
+                    <td class="text-caption text-start">
+                      <div v-if="line.warehouse_name || line.warehouse_operation" class="d-flex align-center ga-1 flex-wrap">
+                        <span v-if="line.warehouse_name" class="font-weight-medium">{{ line.warehouse_name }}</span>
+                        <v-chip
+                          v-if="line.warehouse_operation"
+                          size="x-small"
+                          :color="line.warehouse_operation === 'stock_out' ? 'warning' : '#00897B'"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ line.warehouse_operation }}
+                        </v-chip>
+                      </div>
+                      <span v-else class="text-medium-emphasis">—</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </v-table>
             </div>
           </div>
 
@@ -711,10 +995,10 @@
             </div>
           </div>
 
-          <!-- Spare Parts Stock Impact Section (preview_summary.stock_impact) -->
+          <!-- Stock Impact Section (preview_summary.stock_impact) -->
           <div v-if="stockImpactItems.length > 0" class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
-              <v-icon size="15" color="#2563EB">mdi-package-variant-closed-check</v-icon>
+              <v-icon size="15" :color="stockImpactAccentColor">mdi-package-variant-closed-check</v-icon>
               <span>{{ $t('ai_mutation_stock_impact_title') }}</span>
             </div>
             <div class="d-flex flex-column ga-2">
@@ -728,9 +1012,10 @@
                     <v-chip
                       v-if="item.reference"
                       size="x-small"
-                      color="#2563EB"
+                      :color="stockImpactAccentColor"
                       variant="flat"
                       class="font-weight-bold text-white ai-mut-mono"
+                      dir="ltr"
                     >
                       {{ item.reference }}
                     </v-chip>
@@ -763,43 +1048,44 @@
 
                 <div class="ai-mut-stock-metrics d-flex flex-wrap align-center ga-3">
                   <div v-if="item.stock_before !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
-                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_stock_before') }}:</span>
-                    <strong class="text-caption ai-mut-mono">{{ formatNum(item.stock_before) }}{{ item.unit ? ` ${item.unit}` : '' }}</strong>
+                    <span class="text-caption text-medium-emphasis me-1">{{ $t('ai_mutation_stock_before') }}:</span>
+                    <strong class="text-caption ai-mut-mono" dir="ltr">{{ formatNum(item.stock_before) }}{{ item.unit ? ` ${item.unit}` : '' }}</strong>
                   </div>
 
-                  <v-icon v-if="item.stock_before !== null && item.stock_after !== null" size="16" color="#2563EB">
+                  <v-icon v-if="item.stock_before !== null && item.stock_after !== null" size="16" :color="stockImpactAccentColor">
                     mdi-arrow-right
                   </v-icon>
 
                   <div v-if="item.delta !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
-                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_stock_delta') }}:</span>
+                    <span class="text-caption text-medium-emphasis me-1">{{ $t('ai_mutation_stock_delta') }}:</span>
                     <strong
                       class="text-caption ai-mut-mono"
+                      dir="ltr"
                       :style="{ color: Number(item.delta) < 0 ? '#EF5350' : '#2E7D32' }"
                     >
                       {{ Number(item.delta) > 0 ? `+${formatNum(item.delta)}` : formatNum(item.delta) }}{{ item.unit ? ` ${item.unit}` : '' }}
                     </strong>
                   </div>
 
-                  <v-icon v-if="item.delta !== null && item.stock_after !== null" size="16" color="#2563EB">
+                  <v-icon v-if="item.delta !== null && item.stock_after !== null" size="16" :color="stockImpactAccentColor">
                     mdi-arrow-right
                   </v-icon>
 
                   <div v-if="item.stock_after !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
-                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_stock_after') }}:</span>
-                    <strong class="text-caption ai-mut-mono" style="color: #2563EB;">
+                    <span class="text-caption text-medium-emphasis me-1">{{ $t('ai_mutation_stock_after') }}:</span>
+                    <strong class="text-caption ai-mut-mono" dir="ltr" :style="{ color: stockImpactAccentColor }">
                       {{ formatNum(item.stock_after) }}{{ item.unit ? ` ${item.unit}` : '' }}
                     </strong>
                   </div>
 
                   <div v-if="item.unit_cost !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
-                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_unit_cost') }}:</span>
-                    <strong class="text-caption ai-mut-mono">{{ formatMoney(item.unit_cost) }} MAD</strong>
+                    <span class="text-caption text-medium-emphasis me-1">{{ $t('ai_mutation_unit_cost') }}:</span>
+                    <strong class="text-caption ai-mut-mono" dir="ltr">{{ formatMoney(item.unit_cost) }} MAD</strong>
                   </div>
 
                   <div v-if="item.total_cost !== null" class="ai-mut-stock-pill rounded-lg px-3 py-1">
-                    <span class="text-caption text-medium-emphasis mr-1">{{ $t('ai_mutation_total_cost') }}:</span>
-                    <strong class="text-caption ai-mut-mono" style="color: #2563EB;">{{ formatMoney(item.total_cost) }} MAD</strong>
+                    <span class="text-caption text-medium-emphasis me-1">{{ $t('ai_mutation_total_cost') }}:</span>
+                    <strong class="text-caption ai-mut-mono" dir="ltr" :style="{ color: stockImpactAccentColor }">{{ formatMoney(item.total_cost) }} MAD</strong>
                   </div>
                 </div>
               </div>
@@ -829,7 +1115,7 @@
           <!-- Aggregate Totals -->
           <div v-if="aggregateItems.length > 0" class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
-              <v-icon size="15" color="#42A5F5">mdi-sigma</v-icon>
+              <v-icon size="15" :color="dialogControlColor">mdi-sigma</v-icon>
               <span>{{ $t('ai_mutation_aggregates_title') }}</span>
             </div>
             <div class="d-flex flex-wrap ga-2">
@@ -847,7 +1133,7 @@
           <!-- Deterministic Before / After Diff Table or JSON Fallback -->
           <div class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
-              <v-icon size="15" color="#42A5F5">mdi-file-compare</v-icon>
+              <v-icon size="15" :color="dialogControlColor">mdi-file-compare</v-icon>
               <span>
                 {{ diffRows.length > 0 ? $t('ai_mutation_diff_title') : $t('ai_mutation_json_preview') }}
               </span>
@@ -891,7 +1177,7 @@
             </div>
           </div>
 
-          <v-divider color="#42A5F5" class="mb-4" />
+          <v-divider :color="dialogControlColor" class="mb-4" />
 
           <!-- Explicit Confirmation & Challenge Controls -->
           <div
@@ -901,7 +1187,7 @@
             <template v-if="statusValue === 'awaiting_confirmation'">
               <v-checkbox
                 v-model="acknowledged"
-                color="#42A5F5"
+                :color="dialogControlColor"
                 density="compact"
                 hide-details="auto"
                 :disabled="!canInteractWithProposal"
@@ -930,7 +1216,7 @@
                     </span>
                     <v-chip
                       size="small"
-                      color="#42A5F5"
+                      :color="dialogControlColor"
                       variant="tonal"
                       class="font-weight-bold ai-mut-mono ai-mut-challenge-badge"
                     >
@@ -952,7 +1238,7 @@
                   rounded
                   clearable
                   prepend-inner-icon="mdi-key-variant"
-                  color="#42A5F5"
+                  :color="dialogControlColor"
                   :disabled="!canInteractWithProposal"
                   :error="Boolean(typedChallenge) && !challengeMatches"
                   :error-messages="Boolean(typedChallenge) && !challengeMatches ? $t('ai_mutation_challenge_mismatch') : ''"
@@ -975,7 +1261,7 @@
               clearable
               hide-details
               prepend-inner-icon="mdi-comment-text-outline"
-              color="#42A5F5"
+              :color="dialogControlColor"
               :disabled="isBusy"
               :class="{ 'mt-3': statusValue === 'awaiting_confirmation' }"
             />
@@ -997,6 +1283,18 @@
         >
           <v-icon start size="14">mdi-lock-outline</v-icon>
           {{ $t('ai_mutation_execute_blocked_pill') }}
+        </v-chip>
+
+        <!-- Stage 4E Production Pilot Pill when executable Production -->
+        <v-chip
+          v-else-if="isProductionProposal"
+          size="small"
+          color="#00897B"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-icon start size="14">mdi-factory</v-icon>
+          {{ $t('ai_mutation_production_banner_title') }}
         </v-chip>
 
         <!-- Stage 4D Charges Pilot Pill when executable Charges -->
@@ -1053,7 +1351,7 @@
         <!-- Confirm Proposal (awaiting_confirmation) -->
         <v-btn
           v-if="statusValue === 'awaiting_confirmation'"
-          color="#42A5F5"
+          :color="dialogControlColor"
           variant="flat"
           rounded="pill"
           prepend-icon="mdi-shield-check-outline"
@@ -1077,7 +1375,9 @@
           :disabled="isBusy || previewValidationErrors.length > 0"
           @click="handleExecute"
         >
-          {{ isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn') }}
+          {{ isProductionProposal
+            ? `${$t('submit')} · ${$t('production')}`
+            : (isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn')) }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -1124,8 +1424,22 @@ const isChargesProposal = computed(() =>
   String(props.proposal?.module_key || '').toLowerCase() === 'charges'
 );
 
-const proposalAccentColor = computed(() =>
-  isChargesProposal.value ? '#42A5F5' : '#2563EB'
+const isProductionProposal = computed(() =>
+  String(props.proposal?.module_key || '').toLowerCase() === 'production'
+);
+
+const proposalAccentColor = computed(() => {
+  if (isProductionProposal.value) return '#00897B';
+  if (isChargesProposal.value) return '#42A5F5';
+  return '#2563EB';
+});
+
+const dialogControlColor = computed(() =>
+  isProductionProposal.value ? '#00897B' : '#42A5F5'
+);
+
+const stockImpactAccentColor = computed(() =>
+  isProductionProposal.value ? '#00897B' : '#2563EB'
 );
 
 const acknowledged = ref(false);
@@ -1248,7 +1562,7 @@ const statusChipColor = computed(() => {
     case 'confirmed':
       return 'success';
     case 'queued':
-      return isChargesProposal.value ? '#42A5F5' : '#2563EB';
+      return isProductionProposal.value ? '#00897B' : (isChargesProposal.value ? '#42A5F5' : '#2563EB');
     case 'conflict':
       return 'warning';
     case 'cancelled':
@@ -1318,7 +1632,7 @@ const resultPanelVariant = computed(() => {
 
 const resultPanelColor = computed(() => {
   if (statusValue.value === 'executed') return 'success';
-  if (statusValue.value === 'queued') return isChargesProposal.value ? '#42A5F5' : '#2563EB';
+  if (statusValue.value === 'queued') return isProductionProposal.value ? '#00897B' : (isChargesProposal.value ? '#42A5F5' : '#2563EB');
   if (statusValue.value === 'conflict') return 'warning';
   return 'error';
 });
@@ -1345,9 +1659,11 @@ const resultSummaryMessage = computed(() => {
     || props.proposal?.execution_message
     || props.proposal?.error_message
     || (statusValue.value === 'executed'
-      ? (isChargesProposal.value
-          ? t('ai_mutation_charges_snackbar_executed', { action: props.proposal?.action_name || 'charges' })
-          : t('ai_mutation_snackbar_executed_desc'))
+      ? (isProductionProposal.value
+          ? t('ai_mutation_production_snackbar_executed', { action: props.proposal?.action_name || 'production' })
+          : (isChargesProposal.value
+              ? t('ai_mutation_charges_snackbar_executed', { action: props.proposal?.action_name || 'charges' })
+              : t('ai_mutation_snackbar_executed_desc')))
       : '')
   );
 });
@@ -1498,6 +1814,200 @@ const chargeLines = computed(() => {
     }));
 });
 
+const productionSummary = computed(() => {
+  if (!isProductionProposal.value) return null;
+  const ps = previewSummary.value?.production_summary;
+  return ps && typeof ps === 'object' ? ps : null;
+});
+
+const productionTotalWeight = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.total_weight_kg ?? ps.total_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionTotalPrice = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.total_price_mad ?? ps.total_price ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionSecondaryPkgCost = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.total_secondary_packaging_cost_mad ?? ps.total_secondary_packaging_cost ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionFreshWeight = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.fresh_reception_weight_kg ?? ps.fresh_reception_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionFrozenWeight = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.frozen_production_weight_kg ?? ps.frozen_production_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionGuanoWeight = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.guano_production_weight_kg ?? ps.guano_production_weight ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionEquilibriumKg = computed(() => {
+  const ps = productionSummary.value;
+  if (!ps) return null;
+  const raw = ps.equilibrium_kg ?? ps.equilibrium ?? null;
+  if (raw === null || raw === undefined) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+});
+
+const productionEquilibriumStatus = computed(() => {
+  const st = String(productionSummary.value?.equilibrium_status || '').toLowerCase();
+  if (['surplus', 'shortage', 'balanced'].includes(st)) return st;
+  return '';
+});
+
+const productionEquilibriumColor = computed(() => {
+  if (productionEquilibriumStatus.value === 'surplus') return 'warning';
+  if (productionEquilibriumStatus.value === 'shortage') return 'error';
+  return 'success';
+});
+
+const productionEquilibriumLabel = computed(() => {
+  const st = productionEquilibriumStatus.value;
+  if (st === 'surplus') return t('ai_mutation_production_eq_surplus');
+  if (st === 'shortage') return t('ai_mutation_production_eq_shortage');
+  if (st === 'balanced') return t('ai_mutation_production_eq_balanced');
+  return '';
+});
+
+const productionChargeId = computed(() => {
+  const ps = productionSummary.value;
+  const target0 = Array.isArray(props.proposal?.target_identifiers)
+    ? props.proposal.target_identifiers[0]
+    : null;
+  const raw = ps?.charge_id
+    ?? props.proposal?.normalized_payload?.production?.charge_id
+    ?? target0?.charge_id
+    ?? null;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+});
+
+const productionDraftStateKey = computed(() => {
+  const ps = productionSummary.value;
+  const action = String(props.proposal?.action_name || '').toLowerCase();
+  if (action === 'cancel_draft_production' || statusValue.value === 'cancelled' || ps?.is_cancelled || ps?.deleted_at) {
+    return 'cancelled';
+  }
+  if (Boolean(ps?.allow_invoice)) {
+    return 'invoicing_ready';
+  }
+  return 'draft';
+});
+
+const productionDraftStateLabel = computed(() => {
+  if (productionDraftStateKey.value === 'cancelled') return t('ai_mutation_production_state_cancelled');
+  if (productionDraftStateKey.value === 'invoicing_ready') return t('ai_mutation_production_state_invoicing_ready');
+  return t('ai_mutation_production_state_draft');
+});
+
+const productionDraftStateColor = computed(() => {
+  if (productionDraftStateKey.value === 'cancelled') return 'error';
+  if (productionDraftStateKey.value === 'invoicing_ready') return 'success';
+  return '#00897B';
+});
+
+function collectTrackingValues(field) {
+  const ps = productionSummary.value;
+  const prodPayload = props.proposal?.normalized_payload?.production;
+  const targetList = Array.isArray(props.proposal?.target_identifiers) ? props.proposal.target_identifiers : [];
+  const bulkItems = Array.isArray(props.proposal?.normalized_payload?.items)
+    ? props.proposal.normalized_payload.items
+    : [];
+  const raw = [
+    ...(Array.isArray(ps?.[field]) ? ps[field] : (ps?.[field] ? [ps[field]] : [])),
+    ...(Array.isArray(prodPayload?.[field]) ? prodPayload[field] : (prodPayload?.[field] ? [prodPayload[field]] : [])),
+    ...targetList.flatMap((tItem) => (Array.isArray(tItem?.[field]) ? tItem[field] : (tItem?.[field] ? [tItem[field]] : []))),
+    ...bulkItems.flatMap((bItem) => (Array.isArray(bItem?.[field]) ? bItem[field] : (bItem?.[field] ? [bItem[field]] : []))),
+  ];
+  return [...new Set(raw.map((v) => String(v || '').trim()).filter(Boolean))];
+}
+
+const productionReceptionTracking = computed(() =>
+  isProductionProposal.value ? collectTrackingValues('reception_tracking_number') : []
+);
+
+const productionOutputTracking = computed(() =>
+  isProductionProposal.value ? collectTrackingValues('production_tracking_number') : []
+);
+
+const productionLines = computed(() => {
+  if (!isProductionProposal.value) return [];
+  const raw = previewSummary.value?.production_lines;
+  if (!Array.isArray(raw)) return [];
+
+  const warehouseNameByLine = new Map();
+  const rawImpact = previewSummary.value?.stock_impact;
+  if (Array.isArray(rawImpact)) {
+    for (const sItem of rawImpact) {
+      if (!sItem || typeof sItem !== 'object' || !sItem.warehouse_name) continue;
+      const key = `${sItem.batch_index ?? 'single'}:${sItem.line ?? ''}`;
+      if (!warehouseNameByLine.has(key)) {
+        warehouseNameByLine.set(key, String(sItem.warehouse_name));
+      }
+    }
+  }
+
+  return raw
+    .filter((line) => line && typeof line === 'object')
+    .map((line) => {
+      const batchIdx = line.batch_index !== undefined && line.batch_index !== null ? Number(line.batch_index) : null;
+      const lookupKey = `${batchIdx ?? 'single'}:${line.line ?? ''}`;
+      return {
+        article:
+          line.article_description
+          || line.article
+          || line.detail_production_category_name
+          || line.category_name
+          || (line.detail_production_category_id ? `#${line.detail_production_category_id}` : '—'),
+        weight: line.weight ?? 0,
+        nbr_box: line.nbr_box ?? 0,
+        unit_price: line.unit_price ?? 0,
+        total_price: line.total_price ?? 0,
+        warehouse_name:
+          line.warehouse_name
+          || warehouseNameByLine.get(lookupKey)
+          || (line.warehouse_id ? `#${line.warehouse_id}` : ''),
+        warehouse_operation: line.warehouse_operation || '',
+        batch_index: batchIdx,
+      };
+    });
+});
+
 const stockImpactItems = computed(() => {
   const raw = previewSummary.value?.stock_impact;
   if (!raw) return [];
@@ -1505,6 +2015,33 @@ const stockImpactItems = computed(() => {
   return list
     .filter((item) => item && typeof item === 'object')
     .map((item) => {
+      if (isProductionProposal.value) {
+        const isWeight = item.weight_delta_kg !== undefined && item.weight_delta_kg !== null;
+        const isBoxes = item.nbr_box_restored !== undefined || item.nbr_box !== undefined;
+        const stockBefore = item.available_before_kg ?? item.stock_before ?? item.before ?? null;
+        const rawDelta = isWeight
+          ? item.weight_delta_kg
+          : (item.nbr_box_restored !== undefined
+              ? item.nbr_box_restored
+              : (item.nbr_box !== undefined ? -Math.abs(Number(item.nbr_box)) : (item.delta ?? null)));
+        const stockAfter = item.projected_after_kg ?? item.stock_after ?? item.after ?? null;
+        const whName = item.warehouse_name || (item.warehouse_id ? `#${item.warehouse_id}` : '');
+        const kindLabel = item.kind ? String(item.kind).replace(/_/g, ' ') : '';
+        return {
+          reference: item.lot_number || (item.line ? `#${item.line}` : ''),
+          name: whName ? (kindLabel ? `${whName} · ${kindLabel}` : whName) : (kindLabel || '—'),
+          movement_type: item.warehouse_operation || item.reversed_operation || item.kind || '',
+          stock_before: stockBefore !== null && stockBefore !== undefined ? Number(stockBefore) : null,
+          delta: rawDelta !== null && rawDelta !== undefined ? Number(rawDelta) : null,
+          stock_after: stockAfter !== null && stockAfter !== undefined ? Number(stockAfter) : null,
+          unit: isWeight ? 'Kg' : (isBoxes ? 'box' : (item.unit || '')),
+          unit_cost: null,
+          total_cost: item.secondary_packaging_cost_mad !== undefined && item.secondary_packaging_cost_mad !== null
+            ? Number(item.secondary_packaging_cost_mad)
+            : null,
+          will_trigger_low_stock: Boolean(item.will_trigger_low_stock),
+        };
+      }
       const stockBefore = item.stock_before ?? item.before ?? null;
       const delta = item.delta ?? item.quantity_delta ?? item.quantity ?? null;
       const stockAfter = item.stock_after ?? item.after ?? null;
@@ -1528,10 +2065,10 @@ const stockImpactItems = computed(() => {
 function movementBadgeColor(type) {
   const tVal = String(type || '').toLowerCase();
   if (tVal === 'stock_in' || tVal === 'return') return 'success';
-  if (tVal === 'stock_out') return '#2563EB';
+  if (tVal === 'stock_out') return isProductionProposal.value ? '#00897B' : '#2563EB';
   if (tVal === 'adjustment') return 'warning';
-  if (tVal === 'reversal') return 'error';
-  return '#42A5F5';
+  if (tVal === 'reversal' || tVal.includes('reversal')) return 'error';
+  return isProductionProposal.value ? '#00897B' : '#42A5F5';
 }
 
 function formatMovementLabel(type) {
@@ -1717,6 +2254,10 @@ function handleCancel() {
   background: linear-gradient(135deg, #0D47A1 0%, #1565C0 40%, #42A5F5 100%);
 }
 
+.ai-mut-hero--production {
+  background: linear-gradient(135deg, rgb(0, 105, 92) 0%, rgb(0, 137, 123) 40%, rgb(38, 166, 154) 100%);
+}
+
 .ai-mut-hero-icon {
   width: 42px;
   height: 42px;
@@ -1803,6 +2344,96 @@ function handleCancel() {
 .ai-mut-modal--dark .ai-mut-charges-lines-table th,
 .v-theme--dark .ai-mut-charges-lines-table th {
   background: rgba(66, 165, 245, 0.15);
+}
+
+.ai-mut-production-card {
+  background: linear-gradient(135deg, rgba(0, 105, 92, 0.03) 0%, rgba(0, 137, 123, 0.04) 40%, rgba(38, 166, 154, 0.07) 100%);
+  border-color: rgba(0, 137, 123, 0.34) !important;
+}
+
+.ai-mut-production-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.ai-mut-production-kpi {
+  background: rgba(0, 137, 123, 0.05);
+  border-color: rgba(0, 137, 123, 0.24) !important;
+}
+
+.ai-mut-production-kpi--total {
+  background: rgba(0, 137, 123, 0.1);
+  border-color: rgba(0, 137, 123, 0.45) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-production-card,
+.v-theme--dark .ai-mut-production-card {
+  background: linear-gradient(135deg, rgba(0, 105, 92, 0.16) 0%, rgba(0, 137, 123, 0.14) 40%, rgba(38, 166, 154, 0.12) 100%);
+  border-color: rgba(38, 166, 154, 0.4) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-production-kpi,
+.v-theme--dark .ai-mut-production-kpi {
+  background: rgba(0, 137, 123, 0.12);
+  border-color: rgba(38, 166, 154, 0.28) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-production-kpi--total,
+.v-theme--dark .ai-mut-production-kpi--total {
+  background: rgba(0, 137, 123, 0.2);
+  border-color: rgba(38, 166, 154, 0.5) !important;
+}
+
+.ai-mut-production-lines-table th {
+  background: rgba(0, 137, 123, 0.08);
+  white-space: nowrap;
+}
+
+.ai-mut-modal--dark .ai-mut-production-lines-table th,
+.v-theme--dark .ai-mut-production-lines-table th {
+  background: rgba(0, 137, 123, 0.18);
+}
+
+.ai-mut-modal--production .ai-mut-meta-card,
+.ai-mut-modal--production .ai-mut-agg-pill,
+.ai-mut-modal--production .ai-mut-confirm-panel {
+  background: rgba(0, 137, 123, 0.05);
+  border-color: rgba(0, 137, 123, 0.24) !important;
+}
+
+.ai-mut-modal--production.ai-mut-modal--dark .ai-mut-meta-card,
+.ai-mut-modal--production.ai-mut-modal--dark .ai-mut-agg-pill,
+.ai-mut-modal--production.ai-mut-modal--dark .ai-mut-confirm-panel {
+  background: rgba(0, 137, 123, 0.11);
+  border-color: rgba(38, 166, 154, 0.3) !important;
+}
+
+.ai-mut-modal--production .ai-mut-stock-card {
+  background: rgba(0, 137, 123, 0.05);
+  border-color: rgba(0, 137, 123, 0.26) !important;
+}
+
+.ai-mut-modal--production .ai-mut-stock-pill {
+  background: rgba(0, 137, 123, 0.08);
+}
+
+.ai-mut-modal--production.ai-mut-modal--dark .ai-mut-stock-card {
+  background: rgba(0, 137, 123, 0.12);
+  border-color: rgba(38, 166, 154, 0.34) !important;
+}
+
+.ai-mut-modal--production.ai-mut-modal--dark .ai-mut-stock-pill {
+  background: rgba(0, 137, 123, 0.2);
+}
+
+.ai-mut-modal--production .ai-mut-challenge-section {
+  border-top-color: rgba(0, 137, 123, 0.35);
+}
+
+.ai-mut-modal--production .ai-mut-result-panel--queued {
+  background: rgba(0, 137, 123, 0.08);
+  border-color: rgba(0, 137, 123, 0.35) !important;
 }
 
 .ai-mut-result-panel--executed {

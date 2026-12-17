@@ -4,11 +4,14 @@ namespace App\Services\Ai\Mutations;
 
 use App\Exceptions\ChargeConflictException;
 use App\Exceptions\InsufficientSparePartStockException;
+use App\Exceptions\ProductionConflictException;
 use App\Exceptions\SparePartConflictException;
 use App\Jobs\ExecuteAiMutationProposalJob;
 use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
 use App\Models\Charge;
+use App\Models\Client;
+use App\Models\Production;
 use App\Models\Section;
 use App\Models\SparePart;
 use App\Models\SparePartCategory;
@@ -20,6 +23,7 @@ use App\Models\Workforce;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
 use App\Services\Charges\ChargesDomainService;
 use App\Services\PlafondService;
+use App\Services\Production\ProductionDomainService;
 use App\Services\SpareParts\SparePartsDomainService;
 use App\Support\TransactionAfterCommit;
 use Carbon\Carbon;
@@ -35,7 +39,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 
 /**
- * Stage 4B/4D transactional & queued execution engine for allowlisted Spare Parts & Charges proposals.
+ * Stage 4B/4D/4E transactional & queued execution engine for allowlisted Spare Parts, Charges & Production proposals.
  *
  * Enforces all security/safety gates, optimistic concurrency (409), stock/financial/validation guards (422),
  * idempotent replay (200), chunked queued bulk execution (202), D14 all-or-nothing atomicity,
@@ -44,6 +48,7 @@ use Throwable;
 class AiMutationExecutionService
 {
     private ChargesDomainService $chargesDomainService;
+    private ProductionDomainService $productionDomainService;
     private PlafondService $plafondService;
 
     public function __construct(
@@ -52,10 +57,12 @@ class AiMutationExecutionService
         private SparePartsDomainService $domainService,
         private AiToolExecutionLogger $logger,
         ?ChargesDomainService $chargesDomainService = null,
-        ?PlafondService $plafondService = null
+        ?PlafondService $plafondService = null,
+        ?ProductionDomainService $productionDomainService = null
     ) {
         $this->chargesDomainService = $chargesDomainService ?? app(ChargesDomainService::class);
         $this->plafondService = $plafondService ?? app(PlafondService::class);
+        $this->productionDomainService = $productionDomainService ?? app(ProductionDomainService::class);
     }
 
     /**
@@ -940,8 +947,17 @@ class AiMutationExecutionService
         /** @var AiMutationProposal $queuedProposal */
         $queuedProposal = $txResult['proposal'];
         $auditRef = (string) $txResult['audit_ref'];
-        $isCharges = $queuedProposal->module_key === ChargesMutationCatalog::MODULE_KEY;
-        $moduleLabel = $isCharges ? 'charges' : 'spare parts';
+        $queuedModuleKey = (string) $queuedProposal->module_key;
+        $moduleLabel = match ($queuedModuleKey) {
+            ChargesMutationCatalog::MODULE_KEY => 'charges',
+            ProductionMutationCatalog::MODULE_KEY => 'production',
+            default => 'spare parts',
+        };
+        $queuedColor = match ($queuedModuleKey) {
+            ChargesMutationCatalog::MODULE_KEY => '#42A5F5',
+            ProductionMutationCatalog::MODULE_KEY => '#00897B',
+            default => '#2563EB',
+        };
 
         return [
             'ok' => true,
@@ -962,7 +978,7 @@ class AiMutationExecutionService
                 'executed' => false,
                 'queued' => true,
                 'actor_name' => $user->name,
-                'color' => $isCharges ? '#42A5F5' : '#2563EB',
+                'color' => $queuedColor,
                 'icon' => 'mdi-progress-clock',
                 'timestamp' => now()->toIso8601String(),
             ],
@@ -1163,8 +1179,14 @@ class AiMutationExecutionService
             $executedProposal = $txResult['proposal'];
             $executionResult = $txResult['execution_result'];
             $auditRef = (string) $txResult['audit_ref'];
-            $isCharges = $executedProposal->module_key === ChargesMutationCatalog::MODULE_KEY;
-            $broadcaster = $isCharges ? $this->chargesDomainService : $this->domainService;
+            $executedModuleKey = (string) $executedProposal->module_key;
+            $isCharges = $executedModuleKey === ChargesMutationCatalog::MODULE_KEY;
+            $isProduction = $executedModuleKey === ProductionMutationCatalog::MODULE_KEY;
+            $broadcaster = match ($executedModuleKey) {
+                ChargesMutationCatalog::MODULE_KEY => $this->chargesDomainService,
+                ProductionMutationCatalog::MODULE_KEY => $this->productionDomainService,
+                default => $this->domainService,
+            };
 
             // Post-commit WebSocket / Notification / AuditLog dispatch (DB transaction is already committed)
             foreach ($txResult['single_broadcasts'] as $b) {
@@ -1187,8 +1209,8 @@ class AiMutationExecutionService
                     $bs['summary_data'],
                     $bs['audit_records']
                 );
-                if ($isCharges && !empty($bs['summary_data']['warehouse_touched'])) {
-                    $this->chargesDomainService->broadcastChangeAsActor($user, 'WarehouseBalance', 'updated', 0, [
+                if (($isCharges || $isProduction) && !empty($bs['summary_data']['warehouse_touched'])) {
+                    $broadcaster->broadcastChangeAsActor($user, 'WarehouseBalance', 'updated', 0, [
                         'is_bulk_summary' => true,
                         'warehouse_touched' => true,
                     ]);
@@ -1208,17 +1230,59 @@ class AiMutationExecutionService
                 'message' => $txResult['message'],
                 'snackbar' => [
                     'show' => true,
-                    'title' => $isCharges ? 'Charges Action Executed' : 'Spare Parts Action Executed',
+                    'title' => match ($executedModuleKey) {
+                        ChargesMutationCatalog::MODULE_KEY => 'Charges Action Executed',
+                        ProductionMutationCatalog::MODULE_KEY => 'Production Action Executed',
+                        default => 'Spare Parts Action Executed',
+                    },
                     'subtitle' => $txResult['message'],
                     'proposal_uuid' => $executedProposal->uuid,
                     'audit_ref' => $auditRef,
                     'executable' => true,
                     'executed' => true,
                     'actor_name' => $user->name,
-                    'color' => $isCharges ? '#42A5F5' : '#2563EB',
-                    'icon' => $isCharges ? 'mdi-receipt-text-check' : 'mdi-wrench-check',
+                    'color' => match ($executedModuleKey) {
+                        ChargesMutationCatalog::MODULE_KEY => '#42A5F5',
+                        ProductionMutationCatalog::MODULE_KEY => '#00897B',
+                        default => '#2563EB',
+                    },
+                    'icon' => match ($executedModuleKey) {
+                        ChargesMutationCatalog::MODULE_KEY => 'mdi-receipt-text-check',
+                        ProductionMutationCatalog::MODULE_KEY => 'mdi-factory',
+                        default => 'mdi-wrench-check',
+                    },
                     'timestamp' => now()->toIso8601String(),
                 ],
+            ];
+        } catch (ProductionConflictException $e) {
+            $sanitizedMsg = $this->logger->sanitizeError($e->getMessage());
+            $audit = $this->recordTerminalFailureState(
+                $user,
+                $proposal,
+                AiMutationProposal::STATUS_CONFLICT,
+                'execution_conflict',
+                'concurrency_conflict',
+                $sanitizedMsg,
+                [],
+                $request,
+                $auditContext,
+                [
+                    'production_id' => $e->productionId,
+                    'expected_version' => $e->expectedVersion,
+                    'actual_version' => $e->actualVersion,
+                ]
+            );
+
+            return [
+                'ok' => false,
+                'status' => 409,
+                'code' => 'concurrency_conflict',
+                'executable' => true,
+                'executed' => false,
+                'audit_ref' => $audit->audit_ref,
+                'production_id' => $e->productionId,
+                'proposal' => ($proposal->fresh() ?? $proposal)->toClientPayload(true),
+                'message' => $sanitizedMsg,
             ];
         } catch (ChargeConflictException $e) {
             $sanitizedMsg = $this->logger->sanitizeError($e->getMessage());
@@ -1425,7 +1489,7 @@ class AiMutationExecutionService
     }
 
     /**
-     * Dispatch the exact allowlisted SparePartsDomainService or ChargesDomainService method(s) inside an active transaction.
+     * Dispatch the exact allowlisted SparePartsDomainService, ChargesDomainService, or ProductionDomainService method(s) inside an active transaction.
      *
      * @return array<string, mixed>
      */
@@ -1435,6 +1499,17 @@ class AiMutationExecutionService
         $actionName = (string) $proposal->action_name;
         $payload = is_array($proposal->normalized_payload) ? $proposal->normalized_payload : [];
         $targetVersions = is_array($proposal->target_versions) ? $proposal->target_versions : [];
+
+        if ($moduleKey === ProductionMutationCatalog::MODULE_KEY) {
+            return match ($actionName) {
+                'create_draft_production' => $this->execCreateDraftProduction($user, $payload),
+                'update_draft_production' => $this->execUpdateDraftProduction($user, $payload, $targetVersions),
+                'submit_draft_production' => $this->execSubmitDraftProduction($user, $payload, $targetVersions),
+                'cancel_draft_production' => $this->execCancelDraftProduction($user, $payload, $targetVersions),
+                'bulk_create_draft_productions' => $this->execBulkCreateDraftProductions($user, $proposal, $payload),
+                default => throw new RuntimeException("Unsupported Production action '{$actionName}'."),
+            };
+        }
 
         if ($moduleKey === ChargesMutationCatalog::MODULE_KEY) {
             return match ($actionName) {
@@ -1459,6 +1534,634 @@ class AiMutationExecutionService
             'bulk_spare_part_movements' => $this->execBulkMovements($user, $proposal, $payload, $targetVersions),
             default => throw new RuntimeException("Unsupported Spare Parts action '{$actionName}'."),
         };
+    }
+
+    private function resolveExpectedProductionVersion(array $targetVersions, int $productionId): ?string
+    {
+        $raw = $targetVersions["production:{$productionId}"]
+            ?? $targetVersions['production']
+            ?? $targetVersions[(string) $productionId]
+            ?? $targetVersions[0]
+            ?? null;
+
+        return $raw !== null && trim((string) $raw) !== '' ? (string) $raw : null;
+    }
+
+    private function execCreateDraftProduction(User $user, array $payload): array
+    {
+        $prodInput = is_array($payload['production'] ?? null) ? $payload['production'] : $payload;
+
+        $res = $this->productionDomainService->createDraftProduction($prodInput, $user, [
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Production $production */
+        $production = $res['production'];
+        $warehouseTouched = (bool) ($res['warehouse_touched'] ?? false);
+        $after = $res['after'] ?? $production->toArray();
+
+        $broadcasts = [[
+            'model' => 'Production',
+            'action' => 'created',
+            'record_id' => (int) $production->id,
+            'before' => [],
+            'after' => $after,
+        ]];
+        if ($warehouseTouched) {
+            $broadcasts[] = [
+                'model' => 'WarehouseBalance',
+                'action' => 'updated',
+                'record_id' => (int) $production->id,
+                'before' => [],
+                'after' => [],
+            ];
+        }
+
+        return [
+            'target_type' => 'Production',
+            'target_id' => (int) $production->id,
+            'affected_count' => 1,
+            'before_snapshot' => null,
+            'after_snapshot' => $after,
+            'single_broadcasts' => $broadcasts,
+            'message' => sprintf(
+                'Created draft production #%d (%s, %.2f kg, %.2f MAD).',
+                $production->id,
+                $production->date ? $production->date->toDateString() : '',
+                (float) ($production->total_weight ?? 0),
+                (float) ($production->total_price ?? 0)
+            ),
+            'execution_result' => [
+                'affected_count' => 1,
+                'created_count' => 1,
+                'production_id' => (int) $production->id,
+                'total_weight' => (float) ($production->total_weight ?? 0),
+                'total_price' => (float) ($production->total_price ?? 0),
+                'total_secondary_packaging_cost' => (float) ($production->total_secondary_packaging_cost ?? 0),
+                'equilibrium' => (float) ($production->equilibrium ?? 0),
+                'equilibrium_status' => (string) ($production->equilibrium_status ?? 'balanced'),
+                'allow_invoice' => (bool) $production->allow_invoice,
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
+    }
+
+    private function execUpdateDraftProduction(User $user, array $payload, array $targetVersions): array
+    {
+        $productionId = (int) ($payload['production_id'] ?? 0);
+        /** @var Production|null $production */
+        $production = Production::withTrashed()->find($productionId);
+        if (!$production) {
+            throw new HttpException(404, "Target production #{$productionId} was not found.", null, [], 404);
+        }
+
+        $prodInput = is_array($payload['production'] ?? null) ? $payload['production'] : [];
+        $expectedVersion = $this->resolveExpectedProductionVersion($targetVersions, $productionId);
+
+        $res = $this->productionDomainService->updateDraftProduction($production, $prodInput, $user, [
+            'expected_version' => $expectedVersion,
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Production $updated */
+        $updated = $res['production'];
+        $warehouseTouched = (bool) ($res['warehouse_touched'] ?? false);
+
+        $broadcasts = [[
+            'model' => 'Production',
+            'action' => 'updated',
+            'record_id' => (int) $updated->id,
+            'before' => $res['before'],
+            'after' => $res['after'],
+        ]];
+        if ($warehouseTouched) {
+            $broadcasts[] = [
+                'model' => 'WarehouseBalance',
+                'action' => 'updated',
+                'record_id' => (int) $updated->id,
+                'before' => [],
+                'after' => [],
+            ];
+        }
+
+        return [
+            'target_type' => 'Production',
+            'target_id' => (int) $updated->id,
+            'affected_count' => 1,
+            'before_snapshot' => $res['before'],
+            'after_snapshot' => $res['after'],
+            'single_broadcasts' => $broadcasts,
+            'message' => sprintf(
+                'Updated draft production #%d (%.2f kg, %.2f MAD).',
+                $updated->id,
+                (float) ($updated->total_weight ?? 0),
+                (float) ($updated->total_price ?? 0)
+            ),
+            'execution_result' => [
+                'affected_count' => 1,
+                'updated_count' => 1,
+                'production_id' => (int) $updated->id,
+                'total_weight' => (float) ($updated->total_weight ?? 0),
+                'total_price' => (float) ($updated->total_price ?? 0),
+                'total_secondary_packaging_cost' => (float) ($updated->total_secondary_packaging_cost ?? 0),
+                'equilibrium' => (float) ($updated->equilibrium ?? 0),
+                'equilibrium_status' => (string) ($updated->equilibrium_status ?? 'balanced'),
+                'allow_invoice' => (bool) $updated->allow_invoice,
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
+    }
+
+    private function execSubmitDraftProduction(User $user, array $payload, array $targetVersions): array
+    {
+        $productionId = (int) ($payload['production_id'] ?? 0);
+        /** @var Production|null $production */
+        $production = Production::withTrashed()->find($productionId);
+        if (!$production) {
+            throw new HttpException(404, "Target production #{$productionId} was not found.", null, [], 404);
+        }
+
+        $expectedVersion = $this->resolveExpectedProductionVersion($targetVersions, $productionId);
+
+        $res = $this->productionDomainService->submitDraftProduction($production, $user, [
+            'expected_version' => $expectedVersion,
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Production $submitted */
+        $submitted = $res['production'];
+
+        return [
+            'target_type' => 'Production',
+            'target_id' => (int) $submitted->id,
+            'affected_count' => 1,
+            'before_snapshot' => $res['before'],
+            'after_snapshot' => $res['after'],
+            'single_broadcasts' => [[
+                'model' => 'Production',
+                'action' => 'updated',
+                'record_id' => (int) $submitted->id,
+                'before' => $res['before'],
+                'after' => $res['after'],
+            ]],
+            'message' => sprintf(
+                'Submitted draft production #%d for manual invoicing (%.2f kg, %.2f MAD).',
+                $submitted->id,
+                (float) ($submitted->total_weight ?? 0),
+                (float) ($submitted->total_price ?? 0)
+            ),
+            'execution_result' => [
+                'affected_count' => 1,
+                'updated_count' => 1,
+                'production_id' => (int) $submitted->id,
+                'total_weight' => (float) ($submitted->total_weight ?? 0),
+                'total_price' => (float) ($submitted->total_price ?? 0),
+                'total_secondary_packaging_cost' => (float) ($submitted->total_secondary_packaging_cost ?? 0),
+                'equilibrium' => (float) ($submitted->equilibrium ?? 0),
+                'equilibrium_status' => (string) ($submitted->equilibrium_status ?? 'balanced'),
+                'allow_invoice' => (bool) $submitted->allow_invoice,
+            ],
+        ];
+    }
+
+    private function execCancelDraftProduction(User $user, array $payload, array $targetVersions): array
+    {
+        $productionId = (int) ($payload['production_id'] ?? 0);
+        /** @var Production|null $production */
+        $production = Production::withTrashed()->find($productionId);
+        if (!$production) {
+            throw new HttpException(404, "Target production #{$productionId} was not found.", null, [], 404);
+        }
+
+        $reason = isset($payload['reason']) && trim((string) $payload['reason']) !== ''
+            ? trim((string) $payload['reason'])
+            : null;
+        $expectedVersion = $this->resolveExpectedProductionVersion($targetVersions, $productionId);
+
+        $res = $this->productionDomainService->cancelDraftProduction($production, $user, $reason, [
+            'expected_version' => $expectedVersion,
+            'use_transaction' => false,
+            'skip_broadcast' => true,
+            'skip_audit_log' => true,
+        ]);
+
+        /** @var Production $cancelled */
+        $cancelled = $res['production'];
+        $warehouseTouched = (bool) ($res['warehouse_touched'] ?? false);
+
+        $broadcasts = [[
+            'model' => 'Production',
+            'action' => 'deleted',
+            'record_id' => (int) $cancelled->id,
+            'before' => $res['before'],
+            'after' => $res['before'],
+        ]];
+        if ($warehouseTouched) {
+            $broadcasts[] = [
+                'model' => 'WarehouseBalance',
+                'action' => 'updated',
+                'record_id' => (int) $cancelled->id,
+                'before' => [],
+                'after' => [],
+            ];
+        }
+
+        return [
+            'target_type' => 'Production',
+            'target_id' => (int) $cancelled->id,
+            'affected_count' => 1,
+            'before_snapshot' => $res['before'],
+            'after_snapshot' => [
+                'deleted' => true,
+                'production_id' => (int) $cancelled->id,
+                'cancellation_reason' => $reason,
+            ],
+            'single_broadcasts' => $broadcasts,
+            'message' => "Cancelled (soft-deleted) draft production #{$cancelled->id}.",
+            'execution_result' => [
+                'affected_count' => 1,
+                'deleted_count' => 1,
+                'production_id' => (int) $cancelled->id,
+                'deleted' => true,
+                'reason' => $reason,
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
+    }
+
+    private function execBulkCreateDraftProductions(User $user, AiMutationProposal $proposal, array $payload): array
+    {
+        $this->assertChunkExecutionGuards($user, $proposal);
+
+        $items = is_array($payload['items'] ?? null) ? array_values($payload['items']) : [];
+        if (empty($items)) {
+            throw ValidationException::withMessages([
+                'items' => ['Bulk draft production creation requires a non-empty items array.'],
+            ]);
+        }
+
+        $duplicatePolicy = strtolower(trim((string) ($proposal->duplicate_policy ?: 'reject')));
+        if (!in_array($duplicatePolicy, ['reject', 'skip'], true)) {
+            throw ValidationException::withMessages([
+                'duplicate_policy' => ["Invalid duplicate_policy '{$duplicatePolicy}'. Allowed: reject, skip."],
+            ]);
+        }
+
+        $guardrails = (array) config('ai_mutations.production', []);
+        $maxBulkItems = max(1, (int) ($guardrails['max_bulk_items'] ?? 200));
+        $maxBulkTotalMad = (float) ($guardrails['max_bulk_total_mad'] ?? 25000000);
+
+        if (count($items) > $maxBulkItems) {
+            throw ValidationException::withMessages([
+                'items' => ["Bulk draft production creation cannot exceed {$maxBulkItems} items per request."],
+            ]);
+        }
+
+        $skippedDuplicates = [];
+        if ($duplicatePolicy === 'skip' && is_array($payload['preview_skipped_duplicates'] ?? null)) {
+            foreach ($payload['preview_skipped_duplicates'] as $skippedItem) {
+                if (is_array($skippedItem)) {
+                    $skippedDuplicates[] = $skippedItem;
+                }
+            }
+        }
+
+        $itemsToCreate = [];
+        $seenBatchKeys = [];
+        $seenChargeIds = [];
+        $supplierAccumulated = [];
+        $clientAccumulated = [];
+        $stockOutAccumulated = [];
+        $combinedWeight = 0.0;
+        $combinedPrice = 0.0;
+        $combinedSecondaryCost = 0.0;
+
+        foreach ($items as $idx => $rawItem) {
+            if (!is_array($rawItem)) {
+                throw ValidationException::withMessages([
+                    "items.{$idx}" => ['Each bulk production item must be an object.'],
+                ]);
+            }
+
+            if (
+                array_key_exists('allow_invoice', $rawItem)
+                || array_key_exists('supplier_invoice_id', $rawItem)
+                || array_key_exists('client_invoice_id', $rawItem)
+            ) {
+                throw ValidationException::withMessages([
+                    "items.{$idx}.allow_invoice" => ['Direct setting of allow_invoice, supplier_invoice_id, or client_invoice_id is prohibited.'],
+                ]);
+            }
+
+            try {
+                $normalized = $this->productionDomainService->normalizeAndComputeProduction($rawItem);
+                $this->productionDomainService->assertFiscalYearsOpen(
+                    $normalized['header']['date'],
+                    $normalized['header']['charge_id'] ?? null
+                );
+            } catch (ValidationException $e) {
+                $prefixed = [];
+                foreach ($e->errors() as $field => $messages) {
+                    $prefixed["items.{$idx}.{$field}"] = $messages;
+                }
+                throw ValidationException::withMessages($prefixed);
+            }
+
+            $header = $normalized['header'];
+            $totals = $normalized['totals'];
+
+            $itemChargeId = $header['charge_id'] ?? null;
+            if ($itemChargeId !== null && isset($seenChargeIds[(int) $itemChargeId])) {
+                if ($duplicatePolicy === 'skip') {
+                    $skippedDuplicates[] = [
+                        'index' => $idx,
+                        'field' => 'charge_id',
+                        'charge_id' => (int) $itemChargeId,
+                        'reason' => 'intra_batch_duplicate',
+                    ];
+                    continue;
+                }
+
+                throw ValidationException::withMessages([
+                    "items.{$idx}.charge_id" => ["Duplicate charge_id '#{$itemChargeId}' within bulk payload."],
+                ]);
+            }
+
+            $catId = (int) $header['production_category_id'];
+            $prodNums = is_array($header['production_tracking_number']) ? $header['production_tracking_number'] : [];
+            $receptionNums = is_array($header['reception_tracking_number']) ? $header['reception_tracking_number'] : [];
+            $onpNums = is_array($header['tracking_onp_numbers']) ? $header['tracking_onp_numbers'] : [];
+
+            $intraConflict = null;
+            foreach ($prodNums as $num) {
+                if (isset($seenBatchKeys["{$catId}:production:{$num}"])) {
+                    $intraConflict = ['field' => 'production_tracking_number', 'tracking_number' => $num];
+                    break;
+                }
+            }
+            if ($intraConflict === null) {
+                foreach ($receptionNums as $num) {
+                    if (isset($seenBatchKeys["{$catId}:reception:{$num}"])) {
+                        $intraConflict = ['field' => 'reception_tracking_number', 'tracking_number' => $num];
+                        break;
+                    }
+                }
+            }
+            if ($intraConflict === null) {
+                foreach ($onpNums as $num) {
+                    if (isset($seenBatchKeys["{$catId}:onp:{$num}"])) {
+                        $intraConflict = ['field' => 'tracking_onp_numbers', 'tracking_number' => $num];
+                        break;
+                    }
+                }
+            }
+
+            if ($intraConflict !== null) {
+                if ($duplicatePolicy === 'skip') {
+                    $skippedDuplicates[] = [
+                        'index' => $idx,
+                        'field' => $intraConflict['field'],
+                        'tracking_number' => $intraConflict['tracking_number'],
+                        'reason' => 'intra_batch_duplicate',
+                    ];
+                    continue;
+                }
+
+                throw ValidationException::withMessages([
+                    "items.{$idx}.{$intraConflict['field']}" => [
+                        "Duplicate tracking number '{$intraConflict['tracking_number']}' within bulk payload.",
+                    ],
+                ]);
+            }
+
+            $dbConflicts = $this->productionDomainService->findDuplicateConflicts($header);
+            if (!empty($dbConflicts)) {
+                $first = $dbConflicts[0];
+                if ($duplicatePolicy === 'skip') {
+                    $skippedDuplicates[] = array_filter([
+                        'index' => $idx,
+                        'field' => $first['field'],
+                        'tracking_number' => $first['tracking_number'] ?? null,
+                        'charge_id' => $first['charge_id'] ?? null,
+                        'reason' => 'database_duplicate',
+                        'existing_production_id' => $first['production_id'],
+                    ], static fn ($v) => $v !== null);
+                    continue;
+                }
+
+                $msg = $first['field'] === 'charge_id'
+                    ? "Charge #{$first['charge_id']} conflicts with existing production #{$first['production_id']}."
+                    : "Duplicate tracking number '{$first['tracking_number']}' conflicts with existing production #{$first['production_id']}.";
+                throw ValidationException::withMessages([
+                    "items.{$idx}.{$first['field']}" => [$msg],
+                ]);
+            }
+
+            // Cumulative stock_out depletion across batch items
+            foreach ($normalized['stock_out_requests'] as $req) {
+                $stockKey = "{$req['warehouse_id']}:{$req['stockable_type']}:{$req['stockable_id']}:" . ($req['tracking_number'] ?? '');
+                $priorWeight = $stockOutAccumulated[$stockKey] ?? 0.0;
+                $projectedWeight = round($priorWeight + (float) $req['weight'], 2);
+
+                if ($projectedWeight > (float) $req['available_before'] + 0.009) {
+                    $remaining = max(0.0, round((float) $req['available_before'] - $priorWeight, 2));
+                    throw ValidationException::withMessages([
+                        "items.{$idx}.details.{$req['line_index']}.weight" => [
+                            sprintf(
+                                'Cumulative bulk stock_out exceeds available stock in warehouse #%d for %s #%d: requested %.2f kg, remaining %.2f kg.',
+                                $req['warehouse_id'],
+                                $req['stockable_type'],
+                                $req['stockable_id'],
+                                $req['weight'],
+                                $remaining
+                            ),
+                        ],
+                    ]);
+                }
+
+                $stockOutAccumulated[$stockKey] = $projectedWeight;
+            }
+
+            if (!empty($header['supplier_id'])) {
+                $supId = (int) $header['supplier_id'];
+                $supplier = Supplier::query()->whereNull('deleted_at')->find($supId);
+                if ($supplier && $supplier->enable_plafond && $supplier->block_on_plafond) {
+                    $mode = $supplier->plafond_mode ?: 'monthly';
+                    $dateObj = Carbon::parse($header['date']);
+                    $periodKey = $mode === 'yearly'
+                        ? "{$supId}:{$dateObj->year}"
+                        : "{$supId}:{$dateObj->year}-{$dateObj->month}";
+
+                    $priorBatchAmount = $supplierAccumulated[$periodKey] ?? 0.0;
+                    $projectedDelta = round($priorBatchAmount + (float) $totals['total_price'], 2);
+
+                    $plafondCheck = $this->plafondService->checkSupplierPlafond($supplier, $header['date'], $projectedDelta);
+                    if (!empty($plafondCheck['is_blocked'])) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.supplier_id" => [
+                                $plafondCheck['message'] ?: "Cumulative supplier plafond exceeded for supplier #{$supId}.",
+                            ],
+                        ]);
+                    }
+                    $supplierAccumulated[$periodKey] = $projectedDelta;
+                }
+            }
+
+            if (!empty($header['client_id'])) {
+                $cliId = (int) $header['client_id'];
+                $client = Client::query()->whereNull('deleted_at')->find($cliId);
+                if ($client && $client->enable_plafond && $client->block_on_plafond) {
+                    $mode = $client->plafond_mode ?: 'monthly';
+                    $dateObj = Carbon::parse($header['date']);
+                    $periodKey = $mode === 'yearly'
+                        ? "{$cliId}:{$dateObj->year}"
+                        : "{$cliId}:{$dateObj->year}-{$dateObj->month}";
+
+                    $priorBatchAmount = $clientAccumulated[$periodKey] ?? 0.0;
+                    $projectedDelta = round($priorBatchAmount + (float) $totals['total_price'], 2);
+
+                    $plafondCheck = $this->plafondService->checkClientPlafond($client, $header['date'], $projectedDelta);
+                    if (!empty($plafondCheck['is_blocked'])) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.client_id" => [
+                                $plafondCheck['message'] ?: "Cumulative client plafond exceeded for client #{$cliId}.",
+                            ],
+                        ]);
+                    }
+                    $clientAccumulated[$periodKey] = $projectedDelta;
+                }
+            }
+
+            if ($itemChargeId !== null) {
+                $seenChargeIds[(int) $itemChargeId] = true;
+            }
+            foreach ($prodNums as $num) {
+                $seenBatchKeys["{$catId}:production:{$num}"] = true;
+            }
+            foreach ($receptionNums as $num) {
+                $seenBatchKeys["{$catId}:reception:{$num}"] = true;
+            }
+            foreach ($onpNums as $num) {
+                $seenBatchKeys["{$catId}:onp:{$num}"] = true;
+            }
+
+            $combinedWeight = round($combinedWeight + (float) $totals['total_weight'], 2);
+            $combinedPrice = round($combinedPrice + (float) $totals['total_price'], 2);
+            $combinedSecondaryCost = round($combinedSecondaryCost + (float) $totals['total_secondary_packaging_cost'], 2);
+
+            $itemsToCreate[] = $rawItem;
+        }
+
+        if (empty($itemsToCreate)) {
+            throw ValidationException::withMessages([
+                'items' => ['All bulk production items matched existing tracking numbers or charge_ids and were skipped; nothing to create.'],
+            ]);
+        }
+
+        if ($combinedPrice > $maxBulkTotalMad) {
+            throw ValidationException::withMessages([
+                'items' => ["Combined bulk total price ({$combinedPrice} MAD) exceeds max_bulk_total_mad ({$maxBulkTotalMad} MAD)."],
+            ]);
+        }
+
+        $chunkSize = max(1, (int) config('ai_mutations.bulk_chunk_size', 25));
+        $chunks = array_chunk($itemsToCreate, $chunkSize);
+
+        $createdIds = [];
+        $auditRecords = [];
+        $afterSnapshots = [];
+        $warehouseTouched = false;
+
+        foreach ($chunks as $chunk) {
+            $this->assertChunkExecutionGuards($user, $proposal);
+
+            foreach ($chunk as $rawItem) {
+                $res = $this->productionDomainService->createDraftProduction($rawItem, $user, [
+                    'use_transaction' => false,
+                    'skip_broadcast' => true,
+                    'skip_audit_log' => true,
+                ]);
+
+                /** @var Production $created */
+                $created = $res['production'];
+                $createdIds[] = (int) $created->id;
+                if (!empty($res['warehouse_touched'])) {
+                    $warehouseTouched = true;
+                }
+
+                $afterSnapshots[] = [
+                    'id' => (int) $created->id,
+                    'date' => $created->date ? $created->date->toDateString() : null,
+                    'total_weight' => (float) ($created->total_weight ?? 0),
+                    'total_price' => (float) ($created->total_price ?? 0),
+                    'equilibrium' => (float) ($created->equilibrium ?? 0),
+                    'equilibrium_status' => (string) ($created->equilibrium_status ?? 'balanced'),
+                    'allow_invoice' => (bool) $created->allow_invoice,
+                ];
+
+                $auditRecords[] = [
+                    'model' => 'Production',
+                    'action' => 'created',
+                    'record_id' => (int) $created->id,
+                    'old_data' => [],
+                    'new_data' => $res['after'],
+                ];
+            }
+        }
+
+        $createdCount = count($createdIds);
+        $skippedCount = count($skippedDuplicates);
+
+        $summaryData = [
+            'action_name' => 'bulk_create_draft_productions',
+            'proposal_uuid' => $proposal->uuid,
+            'updated_ids' => $createdIds,
+            'created_ids' => $createdIds,
+            'updated_count' => $createdCount,
+            'created_count' => $createdCount,
+            'skipped_count' => $skippedCount,
+            'affected_count' => $createdCount,
+            'total_weight' => $combinedWeight,
+            'total_price' => $combinedPrice,
+            'total_secondary_packaging_cost' => $combinedSecondaryCost,
+            'currency' => (string) ($guardrails['currency'] ?? 'MAD'),
+            'warehouse_touched' => $warehouseTouched,
+        ];
+
+        return [
+            'target_type' => 'Production',
+            'target_id' => $createdIds[0] ?? null,
+            'affected_count' => $createdCount,
+            'before_snapshot' => [],
+            'after_snapshot' => $afterSnapshots,
+            'single_broadcasts' => [],
+            'bulk_summary' => [
+                'model_name' => 'Production',
+                'action' => 'created',
+                'summary_data' => $summaryData,
+                'audit_records' => $auditRecords,
+            ],
+            'message' => "Bulk created {$createdCount} draft production(s)" . ($skippedCount > 0 ? " ({$skippedCount} duplicate(s) skipped)" : '') . '.',
+            'execution_result' => [
+                'affected_count' => $createdCount,
+                'created_count' => $createdCount,
+                'skipped_count' => $skippedCount,
+                'production_ids' => $createdIds,
+                'skipped_duplicates' => $skippedDuplicates,
+                'totals' => [
+                    'total_weight' => $combinedWeight,
+                    'total_price' => $combinedPrice,
+                    'total_secondary_packaging_cost' => $combinedSecondaryCost,
+                ],
+                'warehouse_touched' => $warehouseTouched,
+            ],
+        ];
     }
 
     private function resolveExpectedChargeVersion(array $targetVersions, int $chargeId): ?string

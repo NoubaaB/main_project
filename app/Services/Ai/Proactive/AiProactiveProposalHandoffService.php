@@ -11,6 +11,8 @@ use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\AiMutationProposalService;
 use App\Services\Ai\Mutations\ChargesMutationCatalog;
 use App\Services\Ai\Mutations\ChargesProposalBuilder;
+use App\Services\Ai\Mutations\ProductionMutationCatalog;
+use App\Services\Ai\Mutations\ProductionProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -19,17 +21,18 @@ use LogicException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Bridges proactive alerts into the existing Stage 4A–4D confirmation workflow.
+ * Bridges proactive alerts into the existing Stage 4A–4E confirmation workflow.
  *
  * Security invariants:
  * - Respects config('ai_mutations.enabled') strictly (403 mutations_disabled).
  * - Never calls confirmProposal() or execute() automatically.
- * - `spare_parts` and allowlisted executable `charges` actions stage executable-on-confirmation proposals.
- * - Advisory `charges` drafts (e.g. `charges.review_settlement`) and `inventory` strictly stage non-executable Stage 4A drafts (`executable = false`).
+ * - `spare_parts` and allowlisted executable `charges` / `production` actions stage executable-on-confirmation proposals.
+ * - Advisory `charges` / `production` drafts and `inventory` strictly stage non-executable Stage 4A drafts (`executable = false`).
  */
 class AiProactiveProposalHandoffService
 {
     private ChargesProposalBuilder $chargesProposalBuilder;
+    private ProductionProposalBuilder $productionProposalBuilder;
 
     public function __construct(
         private AiProactivePermissionGuard $permissionGuard,
@@ -37,9 +40,11 @@ class AiProactiveProposalHandoffService
         private AiMutationPermissionGuard $mutationGuard,
         private AiMutationProposalService $proposalService,
         private SparePartsProposalBuilder $sparePartsProposalBuilder,
-        ?ChargesProposalBuilder $chargesProposalBuilder = null
+        ?ChargesProposalBuilder $chargesProposalBuilder = null,
+        ?ProductionProposalBuilder $productionProposalBuilder = null
     ) {
         $this->chargesProposalBuilder = $chargesProposalBuilder ?? app(ChargesProposalBuilder::class);
+        $this->productionProposalBuilder = $productionProposalBuilder ?? app(ProductionProposalBuilder::class);
     }
 
     /**
@@ -64,19 +69,33 @@ class AiProactiveProposalHandoffService
         }
 
         $permCheck = $this->permissionGuard->canPrepareProposalForAlert($user, $alert);
-        if (empty($permCheck['allowed'])) {
-            return [
-                'ok' => false,
-                'status' => 403,
-                'code' => 'permission_denied',
-                'message' => (string) ($permCheck['reason'] ?? 'Missing required permission to stage proposal.'),
-                'required_permissions' => $permCheck['required_permissions'] ?? [],
-            ];
-        }
-
         $recommended = is_array($alert->recommended_action) ? $alert->recommended_action : [];
         $prefill = is_array($recommended['prefill'] ?? null) ? $recommended['prefill'] : [];
-        $targetModule = (string) ($permCheck['module'] ?? $alert->module_key);
+        $targetModule = (string) ($permCheck['module'] ?? ($recommended['module'] ?? $alert->module_key));
+
+        if (empty($permCheck['allowed'])) {
+            if ($targetModule !== 'production') {
+                return [
+                    'ok' => false,
+                    'status' => 403,
+                    'code' => 'permission_denied',
+                    'message' => (string) ($permCheck['reason'] ?? 'Missing required permission to stage proposal.'),
+                    'required_permissions' => $permCheck['required_permissions'] ?? [],
+                ];
+            }
+
+            $productionPermCheck = $this->checkProductionAlertProposalPermissions($user, $alert, $recommended);
+            if (empty($productionPermCheck['allowed'])) {
+                return [
+                    'ok' => false,
+                    'status' => 403,
+                    'code' => 'permission_denied',
+                    'message' => (string) ($productionPermCheck['reason'] ?? 'Missing required permission to stage proposal.'),
+                    'required_permissions' => $productionPermCheck['required_permissions'] ?? [],
+                ];
+            }
+            $permCheck = $productionPermCheck;
+        }
 
         try {
             if ($targetModule === 'spare_parts') {
@@ -98,6 +117,37 @@ class AiProactiveProposalHandoffService
                         (array) ($permCheck['required_permissions'] ?? []),
                         static fn (string $p): bool => !Role::isExplicitOptInPermission($p)
                     ));
+                    $proposal = $this->stageNonExecutableDraft(
+                        $user,
+                        $alert,
+                        $targetModule,
+                        $recommended,
+                        $prefill,
+                        $modulePerms,
+                        $overrides,
+                        $request
+                    );
+                }
+            } elseif ($targetModule === 'production') {
+                $productionAction = $this->resolveAllowlistedProductionAction($recommended);
+                if (!empty($recommended['executable']) && $productionAction !== null) {
+                    $proposal = $this->stageProductionProposal(
+                        $user,
+                        $alert,
+                        $productionAction,
+                        $recommended,
+                        $prefill,
+                        $overrides,
+                        $request
+                    );
+                } else {
+                    $modulePerms = array_values(array_filter(
+                        (array) ($permCheck['required_permissions'] ?? ['production.edit']),
+                        static fn (string $p): bool => !Role::isExplicitOptInPermission($p)
+                    ));
+                    if (empty($modulePerms)) {
+                        $modulePerms = ['production.edit'];
+                    }
                     $proposal = $this->stageNonExecutableDraft(
                         $user,
                         $alert,
@@ -315,7 +365,172 @@ class AiProactiveProposalHandoffService
     }
 
     /**
-     * Stage a Stage 4A non-executable draft for Charges or Inventory (`executable = false`).
+     * Evaluate Production alert proposal staging permissions when AiProactivePermissionGuard
+     * has not yet registered a dedicated `production` branch.
+     *
+     * @param array<string, mixed> $recommended
+     * @return array{
+     *   allowed: bool,
+     *   reason: ?string,
+     *   module: string,
+     *   executable: bool,
+     *   required_permissions: array<int, string>
+     * }
+     */
+    private function checkProductionAlertProposalPermissions(
+        User $user,
+        AiProactiveAlert $alert,
+        array $recommended
+    ): array {
+        if (!$this->permissionGuard->canAccessAlert($user, $alert)) {
+            return [
+                'allowed' => false,
+                'reason' => 'You do not have permission to access this proactive alert.',
+                'module' => 'production',
+                'executable' => false,
+                'required_permissions' => [],
+            ];
+        }
+
+        if (!$this->mutationGuard->hasMutationPermission($user, 'ai.mutations.propose')) {
+            return [
+                'allowed' => false,
+                'reason' => 'Missing explicit opt-in permission: ai.mutations.propose.',
+                'module' => 'production',
+                'executable' => false,
+                'required_permissions' => ['ai.mutations.propose'],
+            ];
+        }
+
+        $productionAction = $this->resolveAllowlistedProductionAction($recommended);
+        if (!empty($recommended['executable']) && $productionAction !== null) {
+            $actionMeta = ProductionMutationCatalog::getAction($productionAction);
+            $actionPerms = (array) ($actionMeta['required_permissions'] ?? []);
+            $requiredPerms = array_values(array_unique(array_merge(['ai.mutations.propose'], $actionPerms)));
+
+            foreach ($actionPerms as $perm) {
+                if (!$user->hasPermission((string) $perm)) {
+                    return [
+                        'allowed' => false,
+                        'reason' => "Missing required Production permission ({$perm}) for '{$productionAction}'.",
+                        'module' => 'production',
+                        'executable' => true,
+                        'required_permissions' => $requiredPerms,
+                    ];
+                }
+            }
+
+            return [
+                'allowed' => true,
+                'reason' => null,
+                'module' => 'production',
+                'executable' => true,
+                'required_permissions' => $requiredPerms,
+            ];
+        }
+
+        foreach (['production.create', 'production.edit'] as $candidate) {
+            if ($this->permissionGuard->hasPermissionOrAny($user, $candidate)) {
+                return [
+                    'allowed' => true,
+                    'reason' => null,
+                    'module' => 'production',
+                    'executable' => false,
+                    'required_permissions' => ['ai.mutations.propose', $candidate],
+                ];
+            }
+        }
+
+        return [
+            'allowed' => false,
+            'reason' => 'Missing permission to prepare a production draft proposal.',
+            'module' => 'production',
+            'executable' => false,
+            'required_permissions' => ['ai.mutations.propose', 'production.edit'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $recommended
+     */
+    private function resolveAllowlistedProductionAction(array $recommended): ?string
+    {
+        $candidate = trim((string) ($recommended['action_name'] ?? ''));
+        if ($candidate === '' && !empty($recommended['action_type'])) {
+            $actionType = trim((string) $recommended['action_type']);
+            $candidate = str_starts_with($actionType, 'production.')
+                ? substr($actionType, strlen('production.'))
+                : $actionType;
+        }
+
+        if ($candidate === '' || ProductionMutationCatalog::getAction($candidate) === null) {
+            return null;
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Stage a Stage 4E allowlisted Production proposal (executable ONLY after explicit human confirmation).
+     *
+     * @param array<string, mixed> $recommended
+     * @param array<string, mixed> $prefill
+     * @param array<string, mixed> $overrides
+     */
+    private function stageProductionProposal(
+        User $user,
+        AiProactiveAlert $alert,
+        string $actionName,
+        array $recommended,
+        array $prefill,
+        array $overrides,
+        ?Request $request
+    ): AiMutationProposal {
+        $actionMeta = ProductionMutationCatalog::getAction($actionName);
+        if ($actionMeta === null) {
+            throw new InvalidArgumentException("Action '{$actionName}' is not allowlisted for Production proposals.");
+        }
+
+        if (!$this->mutationGuard->hasMutationPermission($user, 'ai.mutations.propose')) {
+            throw new HttpException(403, 'Missing explicit opt-in permission: ai.mutations.propose.', null, [], 403);
+        }
+
+        foreach ((array) ($actionMeta['required_permissions'] ?? []) as $perm) {
+            if (!$user->hasPermission((string) $perm)) {
+                throw new HttpException(
+                    403,
+                    "Missing required Production permission ({$perm}) for '{$actionName}'.",
+                    null,
+                    [],
+                    403
+                );
+            }
+        }
+
+        $overridePayload = is_array($overrides['payload'] ?? null) ? $overrides['payload'] : $overrides;
+        unset($overridePayload['summary'], $overridePayload['duplicate_policy'], $overridePayload['atomicity_mode']);
+        $payload = array_merge($prefill, $overridePayload);
+
+        if (
+            in_array($actionName, ['update_draft_production', 'submit_draft_production', 'cancel_draft_production'], true)
+            && !isset($payload['production_id'])
+            && !isset($payload['id'])
+            && !empty($alert->entity_id)
+        ) {
+            $payload['production_id'] = (int) $alert->entity_id;
+        }
+
+        return $this->productionProposalBuilder->propose($user, [
+            'module_key' => ProductionMutationCatalog::MODULE_KEY,
+            'action_name' => $actionName,
+            'payload' => $payload,
+            'duplicate_policy' => (string) ($overrides['duplicate_policy'] ?? ($recommended['duplicate_policy'] ?? 'reject')),
+            'summary' => (string) ($overrides['summary'] ?? $recommended['summary'] ?? "Proactive production proposal for {$alert->title}"),
+        ], $request);
+    }
+
+    /**
+     * Stage a Stage 4A non-executable draft for Charges, Production, or Inventory (`executable = false`).
      *
      * @param array<string, mixed> $recommended
      * @param array<string, mixed> $prefill
@@ -332,12 +547,30 @@ class AiProactiveProposalHandoffService
         array $overrides,
         ?Request $request
     ): AiMutationProposal {
-        $isCharges = $targetModule === 'charges';
-        $actionName = $isCharges ? 'review_settlement' : 'reconcile_draft';
-        $operationType = $isCharges ? 'create' : 'update';
-        $domainService = $isCharges
-            ? 'App\\Services\\Charges\\ChargeDraftService'
-            : 'App\\Services\\Inventory\\InventoryReconciliationDraftService';
+        $actionName = match ($targetModule) {
+            'charges' => 'review_settlement',
+            'production' => 'review_production',
+            default => 'reconcile_draft',
+        };
+        $operationType = match ($targetModule) {
+            'charges', 'production' => 'create',
+            default => 'update',
+        };
+        $domainService = match ($targetModule) {
+            'charges' => 'App\\Services\\Charges\\ChargeDraftService',
+            'production' => 'App\\Services\\Production\\ProductionDraftService',
+            default => 'App\\Services\\Inventory\\InventoryReconciliationDraftService',
+        };
+        $defaultActionType = match ($targetModule) {
+            'charges' => 'charges.review_settlement',
+            'production' => 'production.review_production',
+            default => 'inventory.reconcile_draft',
+        };
+        $summaryText = match ($targetModule) {
+            'charges' => "Non-executable settlement/charge draft from alert: {$alert->title}",
+            'production' => "Non-executable production draft from alert: {$alert->title}",
+            default => "Non-executable inventory reconciliation draft from alert: {$alert->title}",
+        };
 
         $entityId = (int) ($alert->entity_id ?? 0);
         $targetIdentifiers = [[
@@ -349,15 +582,13 @@ class AiProactiveProposalHandoffService
         $normalizedPayload = array_merge($prefill, $overrides, [
             'proactive_alert_id' => (int) $alert->id,
             'proactive_alert_uuid' => (string) $alert->alert_uuid,
-            'action_type' => (string) ($recommended['action_type'] ?? ($isCharges ? 'charges.review_settlement' : 'inventory.reconcile_draft')),
+            'action_type' => (string) ($recommended['action_type'] ?? $defaultActionType),
             'advisory_only' => true,
             'executable' => false,
         ]);
 
         $previewData = [
-            'summary_text' => $isCharges
-                ? "Non-executable settlement/charge draft from alert: {$alert->title}"
-                : "Non-executable inventory reconciliation draft from alert: {$alert->title}",
+            'summary_text' => $summaryText,
             'executable' => false,
             'advisory_only' => true,
             'proactive_alert_id' => (int) $alert->id,

@@ -618,6 +618,8 @@ Route::middleware(["auth:sanctum"])->group(
                 ->middleware('throttle:ai-attachment-upload');
             Route::post('charges/proposals', [AiMutationFoundationController::class, 'proposeCharges'])
                 ->middleware('throttle:ai-attachment-upload');
+            Route::post('production/proposals', [AiMutationFoundationController::class, 'proposeProduction'])
+                ->middleware('throttle:ai-attachment-upload');
             Route::get('proposals/{uuid}', [AiMutationFoundationController::class, 'show'])
                 ->middleware('throttle:ai-attachment-read');
             Route::post('proposals/{uuid}/confirm', [AiMutationFoundationController::class, 'confirm'])

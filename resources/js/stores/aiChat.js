@@ -382,10 +382,10 @@ export const useAiChat = defineStore('aiChat', () => {
     includeDismissed: false,
   });
 
-  /* ── Stage 4B / 4D Mutation Safety & Execution State ── */
+  /* ── Stage 4B / 4D / 4E Mutation Safety & Execution State ── */
   const mutationStatus = ref({
     enabled: false,
-    stage: '4d_charges_pilot',
+    stage: '4e_production_pilot',
     execution_allowed: false,
     allowed_modules: ['spare_parts'],
     permissions: {},
@@ -1396,7 +1396,7 @@ export const useAiChat = defineStore('aiChat', () => {
     multiSelectMode.value = false;
     mutationStatus.value = {
       enabled: false,
-      stage: '4d_charges_pilot',
+      stage: '4e_production_pilot',
       execution_allowed: false,
       allowed_modules: ['spare_parts'],
       permissions: {},
@@ -2194,7 +2194,7 @@ export const useAiChat = defineStore('aiChat', () => {
       const { data } = await axios.get('/api/ai/mutations/status');
       mutationStatus.value = {
         enabled: Boolean(data?.enabled),
-        stage: String(data?.stage || '4d_charges_pilot'),
+        stage: String(data?.stage || '4e_production_pilot'),
         execution_allowed: Boolean(data?.execution_allowed),
         allowed_modules: Array.isArray(data?.allowed_modules) ? data.allowed_modules : ['spare_parts'],
         permissions: (data?.permissions && typeof data.permissions === 'object') ? data.permissions : {},
@@ -2359,6 +2359,104 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  async function proposeProductionMutation({
+    action_name,
+    payload,
+    duplicate_policy = 'reject',
+    conversation_id = null,
+    ai_message_id = null,
+    agent_run_id = null,
+    idempotency_key = null,
+    summary = '',
+  } = {}) {
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const requestBody = {
+        module_key: 'production',
+        action_name,
+        payload: payload ?? {},
+        duplicate_policy: duplicate_policy || 'reject',
+      };
+      if (conversation_id !== null && conversation_id !== undefined) {
+        requestBody.conversation_id = conversation_id;
+      }
+      if (ai_message_id !== null && ai_message_id !== undefined) {
+        requestBody.ai_message_id = ai_message_id;
+      }
+      if (agent_run_id !== null && agent_run_id !== undefined) {
+        requestBody.agent_run_id = agent_run_id;
+      }
+      if (idempotency_key !== null && idempotency_key !== undefined && String(idempotency_key).trim() !== '') {
+        requestBody.idempotency_key = String(idempotency_key).trim();
+      }
+      if (summary !== null && summary !== undefined && String(summary).trim() !== '') {
+        requestBody.summary = String(summary).trim();
+      }
+
+      const { data } = await axios.post('/api/ai/mutations/production/proposals', requestBody);
+      let proposal = data?.proposal || (data?.uuid ? data : null);
+
+      if (proposal?.uuid) {
+        syncMutationProposalAcrossMessages(proposal, {}, true);
+        if (!proposal.preview_summary) {
+          const refreshed = await fetchMutationProposal(proposal.uuid);
+          if (refreshed?.proposal) {
+            proposal = refreshed.proposal;
+          }
+        }
+        openMutationPreview(proposal);
+      }
+
+      const prodSum = proposal?.preview_summary?.production_summary;
+      const totalWeight = prodSum?.total_weight_kg ?? prodSum?.total_weight;
+      const totalPrice = prodSum?.total_price_mad ?? prodSum?.total_price;
+      const currency = prodSum?.currency || 'MAD';
+      const actionLabel = proposal?.action_name || action_name || '';
+
+      showSummarySnackbar({
+        title: tSafe(
+          'ai_mutation_production_snackbar_staged',
+          {},
+          'Production proposal staged for human confirmation'
+        ),
+        subtitle: proposal?.preview_summary?.summary_text || summary || actionLabel,
+        icon: 'mdi-factory',
+        color: '#00897B',
+        actor: auth().user?.name || '',
+        details: [
+          { label: tSafe('ai_mutation_module', {}, 'Module'), value: proposal?.module_key || 'production', icon: 'mdi-view-grid-outline' },
+          actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+          totalWeight !== undefined && totalWeight !== null
+            ? {
+                label: tSafe('ai_mutation_production_total_weight', {}, 'Total Output Weight'),
+                value: `${Number(totalWeight).toLocaleString()} Kg`,
+                icon: 'mdi-scale',
+              }
+            : null,
+          totalPrice !== undefined && totalPrice !== null
+            ? {
+                label: tSafe('ai_mutation_production_total_value', {}, 'Total Value (MAD)'),
+                value: `${Number(totalPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                icon: 'mdi-cash-multiple',
+              }
+            : null,
+        ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'An error occurred',
+        fallbackTitleKey: 'ai_mutation_snackbar_error_title',
+        fallbackTitle: 'Safety Preview Blocked',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
   async function fetchMutationProposal(uuid) {
     if (!uuid) return { ok: false };
     mutationActionLoading.value = true;
@@ -2414,15 +2512,17 @@ export const useAiChat = defineStore('aiChat', () => {
 
       const sb = data?.snackbar || {};
       const modLabel = updatedProposal?.module_key || sb.module_key || '';
-      const isCharges = String(modLabel).toLowerCase() === 'charges';
+      const modLower = String(modLabel).toLowerCase();
+      const isCharges = modLower === 'charges';
+      const isProduction = modLower === 'production';
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const targetCount = updatedProposal?.target_count ?? sb.target_count;
       const isExecutable = Boolean(updatedProposal?.executable ?? sb.executable);
       showSummarySnackbar({
         title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Proposal Confirmed'),
         subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Confirmation recorded in audit log.'),
-        icon: sb.icon || 'mdi-shield-check-outline',
-        color: sb.color || (isCharges ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')),
+        icon: sb.icon || (isProduction ? 'mdi-factory' : 'mdi-shield-check-outline'),
+        color: sb.color || (isProduction ? '#00897B' : (isCharges ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5'))),
         actor: sb.actor_name || sb.actor || auth().user?.name || '',
         realtime: Boolean(sb.realtime),
         details: Array.isArray(sb.details) && sb.details.length > 0
@@ -2479,18 +2579,78 @@ export const useAiChat = defineStore('aiChat', () => {
 
       const sb = data?.snackbar || {};
       const modLabel = updatedProposal?.module_key || sb.module_key || 'spare_parts';
-      const isCharges = String(modLabel).toLowerCase() === 'charges';
+      const modLower = String(modLabel).toLowerCase();
+      const isCharges = modLower === 'charges';
+      const isProduction = modLower === 'production';
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const affectedCount = data?.affected_count ?? updatedProposal?.target_count ?? sb.affected_count;
       const auditRef = data?.audit_ref || updatedProposal?.audit_ref || sb.audit_ref || '';
       const movementObj = data?.movement || data?.spare_part_movement || data?.result?.movement || null;
       const partObj = data?.spare_part || data?.result?.spare_part || null;
       const chargeObj = data?.charge || data?.result?.charge || null;
+      const productionObj = data?.production || data?.result?.production || data?.execution_result?.production || null;
       const movementRef = movementObj?.reference || data?.movement_reference || '';
       const partRef = partObj?.reference || data?.spare_part_reference || '';
 
       if (data?.executed && !data?.idempotent_replay) {
-        if (isCharges) {
+        if (isProduction) {
+          const prodAction = updatedProposal?.action_name === 'cancel_draft_production'
+            ? 'deleted'
+            : (['create_draft_production', 'bulk_create_draft_productions'].includes(updatedProposal?.action_name)
+                ? 'created'
+                : 'updated');
+          mitt.emit('model-changed', {
+            model: 'Production',
+            action: prodAction,
+            record_id: Number(productionObj?.id || data?.production_id || data?.result?.production_id || 0),
+            record_data: productionObj || data?.result || { affected_count: affectedCount },
+            _local: true,
+          });
+
+          const prodSum = updatedProposal?.preview_summary?.production_summary;
+          const resultWeight = productionObj?.total_weight ?? data?.result?.total_weight ?? prodSum?.total_weight_kg;
+          const resultPrice = productionObj?.total_price ?? data?.result?.total_price ?? prodSum?.total_price_mad;
+          const currency = prodSum?.currency || 'MAD';
+
+          showSummarySnackbar({
+            title: sb.title || tSafe(
+              'ai_mutation_production_snackbar_executed',
+              { action: actionLabel || 'production' },
+              `Production proposal executed safely (${actionLabel || 'production'})`
+            ),
+            subtitle: sb.subtitle || data?.message || tSafe(
+              'ai_mutation_production_no_ledger_notice',
+              {},
+              'All weights, secondary packaging costs, equilibrium metrics, and warehouse stock effects are recomputed server-side. No invoice, payment, or ledger entry is posted automatically.'
+            ),
+            icon: sb.icon || 'mdi-factory',
+            color: '#00897B',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  resultWeight !== undefined && resultWeight !== null
+                    ? {
+                        label: tSafe('ai_mutation_production_total_weight', {}, 'Total Output Weight'),
+                        value: `${Number(resultWeight).toLocaleString()} Kg`,
+                        icon: 'mdi-scale',
+                      }
+                    : null,
+                  resultPrice !== undefined && resultPrice !== null
+                    ? {
+                        label: tSafe('ai_mutation_production_total_value', {}, 'Total Value (MAD)'),
+                        value: `${Number(resultPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                        icon: 'mdi-cash-multiple',
+                      }
+                    : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        } else if (isCharges) {
           const chargeAction = updatedProposal?.action_name === 'cancel_draft_charge'
             ? 'deleted'
             : (['create_draft_charge', 'bulk_create_draft_charges'].includes(updatedProposal?.action_name)
@@ -2585,7 +2745,7 @@ export const useAiChat = defineStore('aiChat', () => {
           title: sb.title || tSafe('ai_mutation_snackbar_queued_title', {}, 'Spare Parts Action Queued'),
           subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
           icon: sb.icon || 'mdi-clock-fast',
-          color: isCharges ? '#42A5F5' : '#2563EB',
+          color: isProduction ? '#00897B' : (isCharges ? '#42A5F5' : '#2563EB'),
           actor: sb.actor_name || sb.actor || auth().user?.name || '',
           realtime: Boolean(sb.realtime),
           details: [
@@ -3453,6 +3613,7 @@ export const useAiChat = defineStore('aiChat', () => {
     openMutationPreview,
     closeMutationPreview,
     proposeChargeMutation,
+    proposeProductionMutation,
     fetchMutationProposal,
     confirmMutationProposal,
     executeMutationProposal,

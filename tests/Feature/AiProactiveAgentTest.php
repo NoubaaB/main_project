@@ -234,8 +234,8 @@ it('enforces fail-closed default flags across ai_proactive and preserves Stage 4
         ->and(config('ai_proactive.daily_report_email_enabled'))->toBeFalse()
         ->and(config('ai_proactive.unsloth_narrative_enabled'))->toBeFalse()
         ->and(config('ai_proactive.proposals.allow_executable_execution'))->toBeFalse()
-        ->and(config('ai_mutations.stage'))->toBe('4d_charges_pilot')
-        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges'])
+        ->and(config('ai_mutations.stage'))->toBe('4e_production_pilot')
+        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production'])
         ->and(config('ai_mutations.enabled'))->toBeFalse()
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse();
 
