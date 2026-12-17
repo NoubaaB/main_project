@@ -15,6 +15,7 @@ class ModelChangeObserver
         'ClientInvoice',
         'Inventory',
         'DetailInventory',
+        'AiDataEntryChunk',
     ];
 
     private const TRIGGER_EXCLUDED_TABLES = [
@@ -24,6 +25,8 @@ class ModelChangeObserver
         'audit_logs',
         'ai_mutation_proposals',
         'ai_mutation_audit_logs',
+        'ai_data_entry_batches',
+        'ai_data_entry_chunks',
         'ai_tool_calls',
         'ai_attachments',
         'ai_proactive_runs',
@@ -38,6 +41,11 @@ class ModelChangeObserver
      * @var array<string, int>
      */
     private static array $mutedCounts = [];
+
+    /**
+     * Reference-counted global mute depth for high-volume bulk/data-entry operations.
+     */
+    private static int $bulkMuteDepth = 0;
 
     /**
      * Pending tables awaiting deduplicated AI trigger evaluation per active root transaction token.
@@ -87,9 +95,37 @@ class ModelChangeObserver
         }
     }
 
+    public static function beginBulkMute(): void
+    {
+        self::$bulkMuteDepth++;
+    }
+
+    public static function endBulkMute(): void
+    {
+        if (self::$bulkMuteDepth > 0) {
+            self::$bulkMuteDepth--;
+        }
+    }
+
+    public static function isBulkMuted(): bool
+    {
+        return self::$bulkMuteDepth > 0;
+    }
+
+    public static function withoutAllBroadcasts(callable $fn): mixed
+    {
+        self::beginBulkMute();
+        try {
+            return $fn();
+        } finally {
+            self::endBulkMute();
+        }
+    }
+
     public static function resetMutes(): void
     {
         self::$mutedCounts = [];
+        self::$bulkMuteDepth = 0;
         self::$pendingTriggerTables = [];
         TransactionAfterCommit::reset();
     }
@@ -100,7 +136,7 @@ class ModelChangeObserver
         $table = (string) $model->getTable();
         $modelId = $model->id ?? 0;
         $isTriggerOnly = in_array($modelName, self::TRIGGER_ONLY_MODELS, true);
-        $isMuted = $isTriggerOnly || self::isMuted($modelName);
+        $isMuted = $isTriggerOnly || self::isBulkMuted() || self::isMuted($modelName);
         $connectionName = $model->getConnectionName();
 
         $userName = 'System';

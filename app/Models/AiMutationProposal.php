@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use LogicException;
 
 /**
@@ -279,6 +280,16 @@ class AiMutationProposal extends Model
     public function auditLogs(): HasMany
     {
         return $this->hasMany(AiMutationAuditLog::class, 'proposal_id');
+    }
+
+    public function dataEntryBatch(): HasOne
+    {
+        return $this->hasOne(AiDataEntryBatch::class, 'proposal_id');
+    }
+
+    public function dataEntryBatches(): HasMany
+    {
+        return $this->hasMany(AiDataEntryBatch::class, 'proposal_id');
     }
 
     public function scopeForUser(Builder $query, int|User $user): Builder

@@ -429,8 +429,8 @@ function ppProposeConfirmExecute(
 it('1. enforces default disabled kill switches and blocks Production execution when execution_allowed=false or in production environment', function () {
     expect(config('ai_mutations.enabled'))->toBeFalse()
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse()
-        ->and(config('ai_mutations.stage'))->toBe('4f_shipping_pilot')
-        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production', 'shippings']);
+        ->and(config('ai_mutations.stage'))->toBe('5a_data_entry_enabled')
+        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production', 'shippings', 'data_entry']);
 
     $deps = ppSeedDependencies();
     $user = ppRoleUser('ProdKillSwitchOp', ppFullOperatorPermissions());
@@ -495,9 +495,9 @@ it('1. enforces default disabled kill switches and blocks Production execution w
             ->assertJson([
                 'ok' => true,
                 'enabled' => true,
-                'stage' => '4f_shipping_pilot',
+                'stage' => '5a_data_entry_enabled',
                 'execution_allowed' => false,
-                'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings'],
+                'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings', 'data_entry'],
             ]);
 
         $this->postJson("/api/ai/mutations/proposals/{$prodProposal['proposal']->uuid}/execute", [
@@ -664,9 +664,10 @@ it('2. enforces explicit opt-in ai.mutations.* RBAC, module permissions, mid-fli
     $toolDefs = $proposalRegistry->getOpenAiToolDefinitions($prodViewProposer);
     $toolNames = array_map(static fn (array $d): string => (string) ($d['function']['name'] ?? ''), $toolDefs);
 
-    expect($toolNames)->toBe(['propose_production_mutation'])
+    expect($toolNames)->toEqualCanonicalizing(['propose_production_mutation', 'propose_data_entry_batch'])
         ->and($toolNames)->not->toContain('propose_charge_mutation')
-        ->and($toolNames)->not->toContain('propose_spare_part_mutation');
+        ->and($toolNames)->not->toContain('propose_spare_part_mutation')
+        ->and($toolNames)->not->toContain('propose_shipping_mutation');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

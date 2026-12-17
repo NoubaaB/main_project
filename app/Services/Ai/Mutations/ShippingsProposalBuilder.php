@@ -871,7 +871,7 @@ class ShippingsProposalBuilder
         $this->assertAllowlistedFields($rawPayload, ['items', 'records', 'defaults']);
         $items = $rawPayload['items'] ?? $rawPayload['records'] ?? null;
 
-        $maxBulkItems = max(1, (int) config('ai_mutations.shippings.max_bulk_items', 200));
+        $maxBulkItems = max(0, (int) config('ai_mutations.shippings.max_bulk_items', 0)); // 0 or negative = unlimited record count
         $maxBulkTotalMad = (float) config('ai_mutations.shippings.max_bulk_total_mad', 25000000);
 
         if (!is_array($items) || empty($items)) {
@@ -880,7 +880,7 @@ class ShippingsProposalBuilder
             ]);
         }
 
-        if (count($items) > $maxBulkItems) {
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
                 'items' => ["Bulk proposal cannot exceed {$maxBulkItems} shipping items per request."],
             ]);

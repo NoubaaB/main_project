@@ -396,6 +396,17 @@ export const useAiChat = defineStore('aiChat', () => {
   const mutationActionError = ref('');
   const lastMutationExecutionResult = ref(null);
 
+  /* ── AI Data Entry Batch Engine State (Wave 2B) ───── */
+  // Cache of server-authoritative batch status payloads keyed by batch uuid (numeric id as fallback).
+  const dataEntryBatches = ref({});
+  const dataEntryBatchLoading = ref({});
+  const dataEntryActionLoading = ref(false);
+  const dataEntryActionBatchId = ref(null);
+  const dataEntryActionKind = ref('');
+  const dataEntryKeyAlias = {};
+  const dataEntryNotified = {};
+  const dataEntryPollers = {};
+
   /* ── Rule 5 Summary Snackbar State ───────────────── */
   const summarySnackbar = ref({
     show: false,
@@ -1394,6 +1405,14 @@ export const useAiChat = defineStore('aiChat', () => {
     lastExcelData.value = null;
     selectedMessageIds.value = [];
     multiSelectMode.value = false;
+    stopAllDataEntryPolling();
+    dataEntryBatches.value = {};
+    dataEntryBatchLoading.value = {};
+    dataEntryActionLoading.value = false;
+    dataEntryActionBatchId.value = null;
+    dataEntryActionKind.value = '';
+    for (const k of Object.keys(dataEntryNotified)) delete dataEntryNotified[k];
+    for (const k of Object.keys(dataEntryKeyAlias)) delete dataEntryKeyAlias[k];
     mutationStatus.value = {
       enabled: false,
       stage: '4f_shipping_pilot',
@@ -2050,9 +2069,423 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   /* ── Stage 4B Mutation Safety & Execution Actions ── */
+  function extractDataEntryBatchKey(batch) {
+    if (!batch || typeof batch !== 'object') return '';
+    if (batch.uuid) return String(batch.uuid);
+    if (batch.id !== undefined && batch.id !== null) return String(batch.id);
+    return '';
+  }
+
+  function resolveDataEntryBatchKey(batchOrId) {
+    if (!batchOrId) return '';
+    if (typeof batchOrId === 'object') {
+      const k = extractDataEntryBatchKey(batchOrId);
+      return dataEntryKeyAlias[k] || k;
+    }
+    const raw = String(batchOrId).trim();
+    return dataEntryKeyAlias[raw] || raw;
+  }
+
+  function getDataEntryBatch(batchOrId) {
+    const key = resolveDataEntryBatchKey(batchOrId);
+    return key ? (dataEntryBatches.value[key] || null) : null;
+  }
+
+  function extractDataEntryBatchFromPayload(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    const candidate = payload.batch
+      ?? payload.data_entry_batch
+      ?? payload.execution_result?.data_entry_batch
+      ?? payload.execution_result?.batch
+      ?? payload.result?.data_entry_batch
+      ?? payload.result?.batch
+      ?? payload.proposal?.data_entry_batch
+      ?? payload.proposal?.preview_summary?.data_entry_batch
+      ?? payload.preview_summary?.data_entry_batch
+      ?? null;
+    if (candidate && typeof candidate === 'object') return candidate;
+    if (payload.target_table && (payload.uuid || payload.id) && payload.total_rows !== undefined) {
+      return payload;
+    }
+    return null;
+  }
+
+  function isDataEntryBatchActive(batch) {
+    if (!batch || typeof batch !== 'object') return false;
+    const st = String(batch.status || '').toLowerCase();
+    if (['queued', 'running', 'validating'].includes(st)) return true;
+    const totalChunks = Number(batch.total_chunks || 0);
+    const processedChunks = Number(batch.processed_chunks || 0);
+    return ['queued', 'running'].includes(st) && totalChunks > 0 && processedChunks < totalChunks;
+  }
+
+  function normalizeDataEntryBatch(raw, prev = null) {
+    if (!raw || typeof raw !== 'object') return prev;
+    const merged = { ...(prev || {}), ...raw };
+    const totalChunks = Number(merged.total_chunks ?? 0);
+    const processedChunks = Number(merged.processed_chunks ?? 0);
+    let progressPct = Number(merged.progress_percentage);
+    if (!Number.isFinite(progressPct)) {
+      if (totalChunks > 0) {
+        progressPct = Math.min(100, Math.round((processedChunks / totalChunks) * 10000) / 100);
+      } else {
+        const st = String(merged.status || '').toLowerCase();
+        progressPct = ['completed', 'partial_completed', 'rolled_back'].includes(st) ? 100 : 0;
+      }
+    }
+    return {
+      ...merged,
+      total_rows: Number(merged.total_rows ?? 0),
+      valid_rows: Number(merged.valid_rows ?? 0),
+      invalid_rows: Number(merged.invalid_rows ?? 0),
+      total_chunks: totalChunks,
+      processed_chunks: processedChunks,
+      progress_percentage: progressPct,
+      inserted_count: Number(merged.inserted_count ?? 0),
+      updated_count: Number(merged.updated_count ?? 0),
+      skipped_count: Number(merged.skipped_count ?? 0),
+      failed_count: Number(merged.failed_count ?? 0),
+      rolled_back_count: Number(merged.rolled_back_count ?? 0),
+      is_synthetic: Boolean(merged.is_synthetic),
+      warnings: Array.isArray(merged.warnings)
+        ? merged.warnings
+        : (Array.isArray(merged.warnings_json) ? merged.warnings_json : []),
+      validation_summary: merged.validation_summary ?? merged.validation_summary_json ?? [],
+      preview_sample: Array.isArray(merged.preview_sample)
+        ? merged.preview_sample
+        : (Array.isArray(merged.preview_sample_json) ? merged.preview_sample_json : []),
+      chunk_errors: Array.isArray(merged.chunk_errors) ? merged.chunk_errors : [],
+    };
+  }
+
+  function batchMatchesProposal(proposal, batch) {
+    if (!proposal || typeof proposal !== 'object' || !batch) return false;
+    if (batch.proposal_id && proposal.id && Number(proposal.id) === Number(batch.proposal_id)) return true;
+    const pb = proposal.data_entry_batch || proposal.preview_summary?.data_entry_batch;
+    if (pb) {
+      if (batch.uuid && pb.uuid && String(pb.uuid) === String(batch.uuid)) return true;
+      if (batch.id && pb.id && Number(pb.id) === Number(batch.id)) return true;
+    }
+    return false;
+  }
+
+  function syncDataEntryBatchAcrossProposals(batch) {
+    if (!batch) return;
+    const applyToProposal = (prop) => {
+      if (!batchMatchesProposal(prop, batch)) return prop;
+      const next = {
+        ...prop,
+        data_entry_batch: batch,
+      };
+      if (next.preview_summary && typeof next.preview_summary === 'object' && next.preview_summary.data_entry_batch) {
+        next.preview_summary = {
+          ...next.preview_summary,
+          data_entry_batch: batch,
+        };
+      }
+      if (next.execution_result && typeof next.execution_result === 'object' && next.execution_result.data_entry_batch) {
+        next.execution_result = {
+          ...next.execution_result,
+          data_entry_batch: batch,
+        };
+      }
+      return next;
+    };
+
+    if (activeMutationProposal.value && batchMatchesProposal(activeMutationProposal.value, batch)) {
+      activeMutationProposal.value = applyToProposal(activeMutationProposal.value);
+    }
+
+    const syncList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const msg of list) {
+        if (!msg) continue;
+        if (msg.mutation_proposal && batchMatchesProposal(msg.mutation_proposal, batch)) {
+          msg.mutation_proposal = applyToProposal(msg.mutation_proposal);
+        }
+        if (msg.action_payload?.kind === 'mutation_proposal' && batchMatchesProposal(msg.action_payload, batch)) {
+          msg.action_payload = { ...applyToProposal(msg.action_payload), kind: 'mutation_proposal' };
+        }
+      }
+    };
+    syncList(messages.value);
+    syncList(incognitoMessages.value);
+  }
+
+  function upsertDataEntryBatch(rawBatch, { syncProposals = true } = {}) {
+    if (!rawBatch || typeof rawBatch !== 'object') return null;
+    const rawKey = extractDataEntryBatchKey(rawBatch);
+    if (!rawKey) return null;
+    if (rawBatch.uuid && rawBatch.id !== undefined && rawBatch.id !== null) {
+      dataEntryKeyAlias[String(rawBatch.id)] = String(rawBatch.uuid);
+      const idOnlyKey = String(rawBatch.id);
+      if (idOnlyKey !== String(rawBatch.uuid) && dataEntryBatches.value[idOnlyKey] && !dataEntryBatches.value[String(rawBatch.uuid)]) {
+        dataEntryBatches.value[String(rawBatch.uuid)] = dataEntryBatches.value[idOnlyKey];
+        delete dataEntryBatches.value[idOnlyKey];
+      }
+    }
+    const key = resolveDataEntryBatchKey(rawBatch);
+    const normalized = normalizeDataEntryBatch(rawBatch, dataEntryBatches.value[key] || null);
+    dataEntryBatches.value = {
+      ...dataEntryBatches.value,
+      [key]: normalized,
+    };
+    if (syncProposals) {
+      syncDataEntryBatchAcrossProposals(normalized);
+    }
+    return normalized;
+  }
+
+  function stopDataEntryPolling(batchId) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (key && dataEntryPollers[key]) {
+      clearInterval(dataEntryPollers[key]);
+      delete dataEntryPollers[key];
+    }
+    const raw = batchId ? String(batchId) : '';
+    if (raw && dataEntryPollers[raw]) {
+      clearInterval(dataEntryPollers[raw]);
+      delete dataEntryPollers[raw];
+    }
+  }
+
+  function stopAllDataEntryPolling() {
+    for (const k of Object.keys(dataEntryPollers)) {
+      clearInterval(dataEntryPollers[k]);
+      delete dataEntryPollers[k];
+    }
+  }
+
+  function startDataEntryPolling(batchId, intervalMs = 2000) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key || dataEntryPollers[key]) return;
+    dataEntryPollers[key] = setInterval(async () => {
+      if (dataEntryBatchLoading.value[key]) return;
+      const res = await fetchDataEntryBatchStatus(key, { silent: true });
+      const latest = res?.batch || dataEntryBatches.value[key];
+      if (!res?.ok || !isDataEntryBatchActive(latest)) {
+        stopDataEntryPolling(key);
+      }
+    }, intervalMs);
+  }
+
+  function dataEntryStatusColor(status) {
+    const st = String(status || '').toLowerCase();
+    if (st === 'completed') return '#22c55e';
+    if (st === 'partial_completed') return '#f59e0b';
+    if (st === 'failed' || st === 'rolled_back') return '#ef4444';
+    return '#42A5F5';
+  }
+
+  function dataEntryStatusIcon(status) {
+    const st = String(status || '').toLowerCase();
+    if (st === 'completed') return 'mdi-check-decagram-outline';
+    if (st === 'partial_completed') return 'mdi-alert-outline';
+    if (st === 'rolled_back') return 'mdi-undo-variant';
+    if (st === 'failed') return 'mdi-alert-circle-outline';
+    if (st === 'queued' || st === 'running') return 'mdi-progress-clock';
+    return 'mdi-database-import-outline';
+  }
+
+  function notifyDataEntryBatchStateChange(batch, { force = false, actor = '', realtime = false, subtitle = '' } = {}) {
+    if (!batch || typeof batch !== 'object') return;
+    const key = extractDataEntryBatchKey(batch) || 'batch';
+    const st = String(batch.status || '').toLowerCase();
+    const sig = `${key}:${st}:${batch.processed_chunks ?? 0}:${batch.rolled_back_count ?? 0}`;
+    if (!force && dataEntryNotified[key] === sig) return;
+    dataEntryNotified[key] = sig;
+
+    const statusText = tSafe(`ai_mutation_data_entry_status_${st}`, {}, st || 'updated');
+    const shortHash = batch.canonical_hash
+      ? `${String(batch.canonical_hash).slice(0, 10)}…`
+      : '';
+
+    showSummarySnackbar({
+      title: tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated'),
+      subtitle: subtitle
+        || batch.error_summary
+        || (st === 'partial_completed'
+          ? tSafe('ai_mutation_data_entry_partial_warning', {}, 'Partial completion: committed chunks are persisted while remaining or failed chunks require resume or review.')
+          : `${batch.target_table || ''} · ${statusText}`),
+      icon: dataEntryStatusIcon(st),
+      color: dataEntryStatusColor(st),
+      actor: actor || auth().user?.name || '',
+      realtime: Boolean(realtime),
+      details: [
+        batch.target_table
+          ? { label: tSafe('ai_mutation_data_entry_target_table', {}, 'Target Table'), value: String(batch.target_table), icon: 'mdi-table' }
+          : null,
+        { label: tSafe('ai_mutation_data_entry_status_label', {}, 'Batch Status'), value: statusText, icon: dataEntryStatusIcon(st) },
+        {
+          label: tSafe('ai_mutation_data_entry_progress_chunks', {}, 'Chunks Processed'),
+          value: `${batch.processed_chunks ?? 0} / ${batch.total_chunks ?? 0}`,
+          icon: 'mdi-view-grid-plus-outline',
+        },
+        { label: tSafe('ai_mutation_data_entry_inserted', {}, 'Inserted'), value: String(batch.inserted_count ?? 0), icon: 'mdi-plus-circle-outline' },
+        Number(batch.updated_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_updated', {}, 'Updated'), value: String(batch.updated_count), icon: 'mdi-pencil-outline' }
+          : null,
+        Number(batch.skipped_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_skipped', {}, 'Skipped'), value: String(batch.skipped_count), icon: 'mdi-debug-step-over' }
+          : null,
+        Number(batch.failed_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_failed', {}, 'Failed'), value: String(batch.failed_count), icon: 'mdi-alert-circle-outline' }
+          : null,
+        Number(batch.rolled_back_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_rolled_back_count', {}, 'Compensated Rows'), value: String(batch.rolled_back_count), icon: 'mdi-undo-variant' }
+          : null,
+        shortHash
+          ? { label: tSafe('ai_mutation_data_entry_hash_label', {}, 'Batch Hash'), value: shortHash, icon: 'mdi-fingerprint' }
+          : null,
+      ].filter(Boolean),
+    });
+  }
+
+  async function fetchDataEntryBatchStatus(batchId, { silent = true } = {}) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key) return { ok: false };
+    const prevStatus = String(dataEntryBatches.value[key]?.status || '').toLowerCase();
+    dataEntryBatchLoading.value = { ...dataEntryBatchLoading.value, [key]: true };
+    if (!silent) mutationActionError.value = '';
+    try {
+      const { data } = await axios.get(`/api/ai/data-entry/batches/${encodeURIComponent(key)}`);
+      const rawBatch = extractDataEntryBatchFromPayload(data);
+      const batch = rawBatch ? upsertDataEntryBatch(rawBatch) : null;
+      if (data?.proposal && typeof data.proposal === 'object') {
+        syncMutationProposalAcrossMessages(data.proposal, batch ? { data_entry_batch: batch } : {}, false);
+      }
+      if (batch) {
+        const nextStatus = String(batch.status || '').toLowerCase();
+        if (
+          ['queued', 'running', 'validating'].includes(prevStatus)
+          && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(nextStatus)
+        ) {
+          notifyDataEntryBatchStateChange(batch, { realtime: true });
+        }
+        if (!isDataEntryBatchActive(batch)) {
+          stopDataEntryPolling(key);
+        }
+      }
+      return { ok: true, batch, data };
+    } catch (err) {
+      if (!silent) {
+        return handleStage4bError(err, null, {
+          fallbackMsgKey: 'an_error_occurred',
+          fallbackMsg: 'An error occurred',
+        });
+      }
+      return { ok: false, message: err?.response?.data?.message || err?.message || '' };
+    } finally {
+      const nextLoading = { ...dataEntryBatchLoading.value };
+      delete nextLoading[key];
+      dataEntryBatchLoading.value = nextLoading;
+    }
+  }
+
+  async function resumeDataEntryBatch(batchId) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key) return { ok: false };
+    dataEntryActionLoading.value = true;
+    dataEntryActionBatchId.value = key;
+    dataEntryActionKind.value = 'resume';
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.post(`/api/ai/data-entry/batches/${encodeURIComponent(key)}/resume`);
+      const rawBatch = extractDataEntryBatchFromPayload(data);
+      const batch = rawBatch ? upsertDataEntryBatch(rawBatch) : (await fetchDataEntryBatchStatus(key, { silent: true }))?.batch;
+      if (data?.proposal && typeof data.proposal === 'object') {
+        syncMutationProposalAcrossMessages(data.proposal, batch ? { data_entry_batch: batch } : {}, true);
+      }
+      if (batch) {
+        notifyDataEntryBatchStateChange(batch, {
+          force: true,
+          actor: auth().user?.name || '',
+          realtime: true,
+          subtitle: data?.message || '',
+        });
+        mitt.emit('model-changed', {
+          model: 'AiDataEntryBatch',
+          action: 'updated',
+          record_id: Number(batch.id || 0),
+          record_data: batch,
+          _local: true,
+        });
+        if (isDataEntryBatchActive(batch)) {
+          startDataEntryPolling(extractDataEntryBatchKey(batch) || key);
+        }
+      }
+      return { ok: true, batch, data };
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'Failed to resume data entry batch',
+      });
+    } finally {
+      dataEntryActionLoading.value = false;
+      dataEntryActionBatchId.value = null;
+      dataEntryActionKind.value = '';
+    }
+  }
+
+  async function rollbackDataEntryBatch(batchId) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key) return { ok: false };
+    dataEntryActionLoading.value = true;
+    dataEntryActionBatchId.value = key;
+    dataEntryActionKind.value = 'rollback';
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.post(`/api/ai/data-entry/batches/${encodeURIComponent(key)}/rollback`);
+      const rawBatch = extractDataEntryBatchFromPayload(data);
+      const batch = rawBatch ? upsertDataEntryBatch(rawBatch) : (await fetchDataEntryBatchStatus(key, { silent: true }))?.batch;
+      if (data?.proposal && typeof data.proposal === 'object') {
+        syncMutationProposalAcrossMessages(data.proposal, batch ? { data_entry_batch: batch } : {}, true);
+      }
+      stopDataEntryPolling(key);
+      if (batch) {
+        notifyDataEntryBatchStateChange(batch, {
+          force: true,
+          actor: auth().user?.name || '',
+          realtime: true,
+          subtitle: data?.message || '',
+        });
+        mitt.emit('model-changed', {
+          model: 'AiDataEntryBatch',
+          action: 'updated',
+          record_id: Number(batch.id || 0),
+          record_data: batch,
+          _local: true,
+        });
+      }
+      return { ok: true, batch, data };
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'Failed to rollback data entry batch',
+      });
+    } finally {
+      dataEntryActionLoading.value = false;
+      dataEntryActionBatchId.value = null;
+      dataEntryActionKind.value = '';
+    }
+  }
+
   function syncMutationProposalAcrossMessages(proposal, extra = {}, setActive = false) {
     if (!proposal || typeof proposal !== 'object' || !proposal.uuid) return;
-    const merged = { ...proposal, ...extra };
+    const rawBatch = extra.data_entry_batch
+      || proposal.data_entry_batch
+      || proposal.preview_summary?.data_entry_batch
+      || proposal.execution_result?.data_entry_batch
+      || null;
+    const cachedBatch = rawBatch ? upsertDataEntryBatch(rawBatch, { syncProposals: false }) : null;
+    const merged = {
+      ...proposal,
+      ...extra,
+      ...(cachedBatch ? { data_entry_batch: cachedBatch } : {}),
+    };
+    if (cachedBatch && isDataEntryBatchActive(cachedBatch)) {
+      startDataEntryPolling(extractDataEntryBatchKey(cachedBatch));
+    }
     if (setActive || activeMutationProposal.value?.uuid === proposal.uuid) {
       activeMutationProposal.value = {
         ...(activeMutationProposal.value?.uuid === proposal.uuid ? activeMutationProposal.value : {}),
@@ -2220,7 +2653,19 @@ export const useAiChat = defineStore('aiChat', () => {
   function openMutationPreview(proposal) {
     mutationActionError.value = '';
     lastMutationExecutionResult.value = proposal?.execution_result || null;
-    activeMutationProposal.value = proposal ? { ...proposal } : null;
+    const rawBatch = extractDataEntryBatchFromPayload(proposal);
+    const cachedBatch = rawBatch ? upsertDataEntryBatch(rawBatch, { syncProposals: false }) : null;
+    activeMutationProposal.value = proposal
+      ? {
+          ...proposal,
+          ...(cachedBatch ? { data_entry_batch: cachedBatch } : {}),
+        }
+      : null;
+    const batchKey = extractDataEntryBatchKey(cachedBatch);
+    if (batchKey && isDataEntryBatchActive(cachedBatch)) {
+      fetchDataEntryBatchStatus(batchKey, { silent: true });
+      startDataEntryPolling(batchKey);
+    }
   }
 
   function closeMutationPreview() {
@@ -2229,44 +2674,6 @@ export const useAiChat = defineStore('aiChat', () => {
     mutationExecuting.value = false;
     mutationActionError.value = '';
     lastMutationExecutionResult.value = null;
-    proactiveAlerts.value = [];
-    proactiveReports.value = [];
-    proactiveLatestRuns.value = [];
-    proactiveCounts.value = {
-      total: 0,
-      unread: 0,
-      critical: 0,
-      warning: 0,
-      info: 0,
-    };
-    proactiveStatus.value = {
-      enabled: false,
-      effective_enabled: false,
-      allow_in_production: false,
-      event_driven_enabled: false,
-      daily_report_enabled: false,
-      daily_report_email_enabled: false,
-      unsloth_narrative_enabled: false,
-      environment: '',
-      mutations_enabled: false,
-      execution_allowed: false,
-      cooldown_minutes: 240,
-    };
-    proactiveLoading.value = false;
-    proactiveReportsLoading.value = false;
-    proactiveRunning.value = false;
-    proactiveGeneratingReport.value = false;
-    proactivePanelOpen.value = false;
-    proactiveLoadedOnce.value = false;
-    proactiveAlertActionId.value = null;
-    proactivePreparingProposalId.value = null;
-    proactiveExportingReportId.value = null;
-    proactiveFilters.value = {
-      severity: 'all',
-      category: 'all',
-      unreadOnly: false,
-      includeDismissed: false,
-    };
   }
 
   async function proposeChargeMutation({
@@ -2563,15 +2970,21 @@ export const useAiChat = defineStore('aiChat', () => {
     try {
       const { data } = await axios.get(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}`);
       const proposal = data?.proposal || (data?.uuid ? data : null);
+      const batchObj = extractDataEntryBatchFromPayload(data) || extractDataEntryBatchFromPayload(proposal);
       if (proposal) {
         if (data?.execution_result || proposal.execution_result) {
           lastMutationExecutionResult.value = data?.execution_result || proposal.execution_result;
         }
         syncMutationProposalAcrossMessages(
           proposal,
-          data?.audit_ref ? { audit_ref: data.audit_ref } : {},
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            ...(batchObj ? { data_entry_batch: batchObj } : {}),
+          },
           true
         );
+      } else if (batchObj) {
+        upsertDataEntryBatch(batchObj);
       }
       return data;
     } catch (err) {
@@ -2601,10 +3014,14 @@ export const useAiChat = defineStore('aiChat', () => {
       const updatedProposal = data?.proposal || (activeMutationProposal.value
         ? { ...activeMutationProposal.value, status: 'confirmed' }
         : null);
+      const batchObj = extractDataEntryBatchFromPayload(data) || extractDataEntryBatchFromPayload(updatedProposal);
       if (updatedProposal) {
         syncMutationProposalAcrossMessages(
           updatedProposal,
-          data?.audit_ref ? { audit_ref: data.audit_ref } : {},
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            ...(batchObj ? { data_entry_batch: batchObj } : {}),
+          },
           true
         );
       }
@@ -2615,14 +3032,15 @@ export const useAiChat = defineStore('aiChat', () => {
       const isCharges = modLower === 'charges';
       const isProduction = modLower === 'production';
       const isShipping = modLower === 'shippings';
+      const isDataEntry = modLower === 'data_entry';
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const targetCount = updatedProposal?.target_count ?? sb.target_count;
       const isExecutable = Boolean(updatedProposal?.executable ?? sb.executable);
       showSummarySnackbar({
         title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Proposal Confirmed'),
         subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Confirmation recorded in audit log.'),
-        icon: sb.icon || (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : 'mdi-shield-check-outline')),
-        color: sb.color || (isProduction ? '#00897B' : (isShipping ? '#4643a0' : (isCharges ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')))),
+        icon: sb.icon || (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : (isDataEntry ? 'mdi-database-import-outline' : 'mdi-shield-check-outline'))),
+        color: sb.color || (isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')))),
         actor: sb.actor_name || sb.actor || auth().user?.name || '',
         realtime: Boolean(sb.realtime),
         details: Array.isArray(sb.details) && sb.details.length > 0
@@ -2666,11 +3084,15 @@ export const useAiChat = defineStore('aiChat', () => {
           }
         : null);
 
+      const batchObj = extractDataEntryBatchFromPayload(data) || extractDataEntryBatchFromPayload(updatedProposal);
+      const cachedBatch = batchObj ? upsertDataEntryBatch(batchObj, { syncProposals: false }) : null;
+
       if (updatedProposal) {
         syncMutationProposalAcrossMessages(
           updatedProposal,
           {
             ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            ...(cachedBatch ? { data_entry_batch: cachedBatch } : {}),
             execution_result: data,
           },
           true
@@ -2683,6 +3105,7 @@ export const useAiChat = defineStore('aiChat', () => {
       const isCharges = modLower === 'charges';
       const isProduction = modLower === 'production';
       const isShipping = modLower === 'shippings';
+      const isDataEntry = modLower === 'data_entry' || Boolean(cachedBatch);
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const affectedCount = data?.affected_count ?? updatedProposal?.target_count ?? sb.affected_count;
       const auditRef = data?.audit_ref || updatedProposal?.audit_ref || sb.audit_ref || '';
@@ -2694,8 +3117,44 @@ export const useAiChat = defineStore('aiChat', () => {
       const movementRef = movementObj?.reference || data?.movement_reference || '';
       const partRef = partObj?.reference || data?.spare_part_reference || '';
 
+      if (cachedBatch && (data?.queued || isDataEntryBatchActive(cachedBatch))) {
+        const bKey = extractDataEntryBatchKey(cachedBatch);
+        if (bKey) startDataEntryPolling(bKey);
+      }
+
       if (data?.executed && !data?.idempotent_replay) {
-        if (isProduction) {
+        if (isDataEntry) {
+          if (cachedBatch) {
+            notifyDataEntryBatchStateChange(cachedBatch, {
+              force: true,
+              actor: sb.actor_name || sb.actor || auth().user?.name || '',
+              realtime: true,
+              subtitle: sb.subtitle || data?.message || '',
+            });
+            mitt.emit('model-changed', {
+              model: 'AiDataEntryBatch',
+              action: 'updated',
+              record_id: Number(cachedBatch.id || 0),
+              record_data: cachedBatch,
+              _local: true,
+            });
+          } else {
+            showSummarySnackbar({
+              title: sb.title || tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated'),
+              subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_data_entry_subtitle', {}, 'Server-validated, chunked, and auditable batch data entry'),
+              icon: sb.icon || 'mdi-database-import-outline',
+              color: sb.color || '#22c55e',
+              actor: sb.actor_name || sb.actor || auth().user?.name || '',
+              realtime: true,
+              details: [
+                modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+              ].filter(Boolean),
+            });
+          }
+        } else if (isProduction) {
           const prodAction = updatedProposal?.action_name === 'cancel_draft_production'
             ? 'deleted'
             : (['create_draft_production', 'bulk_create_draft_productions'].includes(updatedProposal?.action_name)
@@ -2901,19 +3360,30 @@ export const useAiChat = defineStore('aiChat', () => {
           });
         }
       } else if (!data?.idempotent_replay && !data?.already_in_flight && (data?.queued || updatedProposal?.status === 'queued')) {
-        showSummarySnackbar({
-          title: sb.title || tSafe('ai_mutation_snackbar_queued_title', {}, 'Spare Parts Action Queued'),
-          subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
-          icon: sb.icon || 'mdi-clock-fast',
-          color: isProduction ? '#00897B' : (isShipping ? '#4643a0' : (isCharges ? '#42A5F5' : '#2563EB')),
-          actor: sb.actor_name || sb.actor || auth().user?.name || '',
-          realtime: Boolean(sb.realtime),
-          details: [
-            modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
-            actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
-            auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
-          ].filter(Boolean),
-        });
+        if (isDataEntry && cachedBatch) {
+          notifyDataEntryBatchStateChange(cachedBatch, {
+            force: true,
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
+          });
+        } else {
+          showSummarySnackbar({
+            title: sb.title || (isDataEntry
+              ? tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated')
+              : tSafe('ai_mutation_snackbar_queued_title', {}, 'Spare Parts Action Queued')),
+            subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
+            icon: sb.icon || (isDataEntry ? 'mdi-database-import-outline' : 'mdi-clock-fast'),
+            color: isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : '#2563EB')),
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: Boolean(sb.realtime),
+            details: [
+              modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+              actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+              auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+            ].filter(Boolean),
+          });
+        }
       }
 
       return data;
@@ -3628,6 +4098,26 @@ export const useAiChat = defineStore('aiChat', () => {
           realtime: true,
         });
       }
+    } else if (model === 'AiDataEntryBatch') {
+      const batchPayload = extractDataEntryBatchFromPayload(rd) || (rd && (rd.uuid || rd.id) ? rd : null);
+      const cachedBatch = batchPayload ? upsertDataEntryBatch(batchPayload) : null;
+      if (cachedBatch && !isDataEntryBatchActive(cachedBatch)) {
+        stopDataEntryPolling(extractDataEntryBatchKey(cachedBatch));
+      }
+      if (!wsData._local) {
+        if (wsData.snackbar) {
+          showSummarySnackbar({
+            ...wsData.snackbar,
+            actor: wsData.user_name || wsData.snackbar.actor || '',
+            realtime: true,
+          });
+        } else if (cachedBatch && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(String(cachedBatch.status || '').toLowerCase())) {
+          notifyDataEntryBatchStateChange(cachedBatch, {
+            actor: wsData.user_name || '',
+            realtime: true,
+          });
+        }
+      }
     } else if ((model === 'Role' || model === 'User') && !wsData._local) {
       fetchModels(false);
       fetchAvailableTools();
@@ -3716,6 +4206,12 @@ export const useAiChat = defineStore('aiChat', () => {
     mutationExecuting,
     mutationActionError,
     lastMutationExecutionResult,
+    // AI Data Entry Batch Engine
+    dataEntryBatches,
+    dataEntryBatchLoading,
+    dataEntryActionLoading,
+    dataEntryActionBatchId,
+    dataEntryActionKind,
     // Summary snackbar
     summarySnackbar,
     // Getters
@@ -3779,6 +4275,10 @@ export const useAiChat = defineStore('aiChat', () => {
     confirmMutationProposal,
     executeMutationProposal,
     cancelMutationProposal,
+    getDataEntryBatch,
+    fetchDataEntryBatchStatus,
+    resumeDataEntryBatch,
+    rollbackDataEntryBatch,
     fetchTriggers,
     createTrigger,
     toggleTrigger,

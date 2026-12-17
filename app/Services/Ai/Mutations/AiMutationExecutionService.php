@@ -23,6 +23,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\Workforce;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
+use App\Services\Ai\DataEntry\AiDataEntryExecutionService;
 use App\Services\Charges\ChargesDomainService;
 use App\Services\PlafondService;
 use App\Services\Production\ProductionDomainService;
@@ -90,6 +91,10 @@ class AiMutationExecutionService
             return $preCheck;
         }
 
+        if ((string) $proposal->module_key === DataEntryMutationCatalog::MODULE_KEY) {
+            return app(AiDataEntryExecutionService::class)->executeProposal($user, $proposal, $request, $options);
+        }
+
         $syncThreshold = max(1, (int) config('ai_mutations.sync_bulk_threshold', 10));
         $shouldQueue = (bool) $proposal->is_bulk
             && (((int) $proposal->target_count > $syncThreshold) || !empty($options['async']));
@@ -113,6 +118,10 @@ class AiMutationExecutionService
         ?Request $request = null,
         array $options = []
     ): array {
+        if ((string) $proposal->module_key === DataEntryMutationCatalog::MODULE_KEY) {
+            return app(AiDataEntryExecutionService::class)->executeQueuedProposal($user, $proposal, $auditContext);
+        }
+
         return $this->runExecutionPipeline(
             $user,
             $proposal,
@@ -210,6 +219,10 @@ class AiMutationExecutionService
                 'proposal' => ($proposal->fresh() ?? $proposal)->toClientPayload(true),
                 'message' => $reason,
             ];
+        }
+
+        if ((string) $proposal->module_key === DataEntryMutationCatalog::MODULE_KEY) {
+            return app(AiDataEntryExecutionService::class)->executeQueuedProposal($user, $proposal, $auditContext);
         }
 
         return $this->runExecutionPipeline(
@@ -1868,10 +1881,10 @@ class AiMutationExecutionService
         }
 
         $guardrails = (array) config('ai_mutations.shippings', []);
-        $maxBulkItems = max(1, (int) ($guardrails['max_bulk_items'] ?? 200));
+        $maxBulkItems = max(0, (int) ($guardrails['max_bulk_items'] ?? 0)); // 0 or negative = unlimited record count
         $maxBulkTotalMad = (float) ($guardrails['max_bulk_total_mad'] ?? 25000000);
 
-        if (count($items) > $maxBulkItems) {
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
                 'items' => ["Bulk draft shipping creation cannot exceed {$maxBulkItems} items per request."],
             ]);
@@ -2455,10 +2468,10 @@ class AiMutationExecutionService
         }
 
         $guardrails = (array) config('ai_mutations.production', []);
-        $maxBulkItems = max(1, (int) ($guardrails['max_bulk_items'] ?? 200));
+        $maxBulkItems = max(0, (int) ($guardrails['max_bulk_items'] ?? 0)); // 0 or negative = unlimited record count
         $maxBulkTotalMad = (float) ($guardrails['max_bulk_total_mad'] ?? 25000000);
 
-        if (count($items) > $maxBulkItems) {
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
                 'items' => ["Bulk draft production creation cannot exceed {$maxBulkItems} items per request."],
             ]);
@@ -3080,10 +3093,10 @@ class AiMutationExecutionService
         }
 
         $guardrails = (array) config('ai_mutations.charges', []);
-        $maxBulkItems = max(1, (int) ($guardrails['max_bulk_items'] ?? 200));
+        $maxBulkItems = max(0, (int) ($guardrails['max_bulk_items'] ?? 0)); // 0 or negative = unlimited record count
         $maxBulkTotalMad = (float) ($guardrails['max_bulk_total_mad'] ?? 25000000);
 
-        if (count($items) > $maxBulkItems) {
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
                 'items' => ["Bulk draft charge creation cannot exceed {$maxBulkItems} items per request."],
             ]);

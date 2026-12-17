@@ -35,7 +35,13 @@ use Throwable;
  */
 class SparePartsProposalBuilder
 {
-    private const MAX_BULK_ITEMS = 500;
+    /**
+     * Resolve the configured per-request bulk record cap. 0 or negative means UNLIMITED (no record-count limit).
+     */
+    private function resolveMaxBulkItems(): int
+    {
+        return max(0, (int) config('ai_mutations.spare_parts.max_bulk_items', 0));
+    }
 
     private const ENVELOPE_KEYS = [
         'module_key',
@@ -1348,9 +1354,10 @@ class SparePartsProposalBuilder
                 'items' => ['Bulk spare parts creation requires a non-empty items array.'],
             ]);
         }
-        if (count($items) > self::MAX_BULK_ITEMS) {
+        $maxBulkItems = $this->resolveMaxBulkItems();
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
-                'items' => ['Bulk proposal cannot exceed ' . self::MAX_BULK_ITEMS . ' items per request.'],
+                'items' => ['Bulk proposal cannot exceed ' . $maxBulkItems . ' items per request.'],
             ]);
         }
 
@@ -1547,9 +1554,10 @@ class SparePartsProposalBuilder
                 'items' => ['Bulk spare part movements require a non-empty items array.'],
             ]);
         }
-        if (count($items) > self::MAX_BULK_ITEMS) {
+        $maxBulkItems = $this->resolveMaxBulkItems();
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
-                'items' => ['Bulk proposal cannot exceed ' . self::MAX_BULK_ITEMS . ' movement items per request.'],
+                'items' => ['Bulk proposal cannot exceed ' . $maxBulkItems . ' movement items per request.'],
             ]);
         }
 

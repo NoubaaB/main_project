@@ -7,10 +7,12 @@ use App\Http\Controllers\Controller;
 use App\Models\AiMutationAuditLog;
 use App\Models\AiMutationProposal;
 use App\Models\User;
+use App\Services\Ai\DataEntry\AiDataEntryExecutionService;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\AiMutationProposalService;
 use App\Services\Ai\Mutations\ChargesProposalBuilder;
+use App\Services\Ai\Mutations\DataEntryMutationCatalog;
 use App\Services\Ai\Mutations\ProductionProposalBuilder;
 use App\Services\Ai\Mutations\ShippingsProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
@@ -34,6 +36,7 @@ class AiMutationFoundationController extends Controller
     private ProductionProposalBuilder $productionProposalBuilder;
     private ShippingsProposalBuilder $shippingsProposalBuilder;
     private AiMutationAuditService $auditService;
+    private AiDataEntryExecutionService $dataEntryExecutionService;
 
     public function __construct(
         private AiMutationPermissionGuard $guard,
@@ -42,13 +45,15 @@ class AiMutationFoundationController extends Controller
         ?AiMutationAuditService $auditService = null,
         ?ChargesProposalBuilder $chargesProposalBuilder = null,
         ?ProductionProposalBuilder $productionProposalBuilder = null,
-        ?ShippingsProposalBuilder $shippingsProposalBuilder = null
+        ?ShippingsProposalBuilder $shippingsProposalBuilder = null,
+        ?AiDataEntryExecutionService $dataEntryExecutionService = null
     ) {
         $this->sparePartsProposalBuilder = $sparePartsProposalBuilder ?? app(SparePartsProposalBuilder::class);
         $this->auditService = $auditService ?? app(AiMutationAuditService::class);
         $this->chargesProposalBuilder = $chargesProposalBuilder ?? app(ChargesProposalBuilder::class);
         $this->productionProposalBuilder = $productionProposalBuilder ?? app(ProductionProposalBuilder::class);
         $this->shippingsProposalBuilder = $shippingsProposalBuilder ?? app(ShippingsProposalBuilder::class);
+        $this->dataEntryExecutionService = $dataEntryExecutionService ?? app(AiDataEntryExecutionService::class);
     }
 
     /**
@@ -64,7 +69,7 @@ class AiMutationFoundationController extends Controller
             'enabled' => $this->guard->isKillSwitchEnabled(),
             'stage' => (string) config('ai_mutations.stage', '4f_shipping_pilot'),
             'execution_allowed' => $this->guard->isExecutionAllowedInCurrentStage(),
-            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges', 'production', 'shippings'])),
+            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges', 'production', 'shippings', 'data_entry'])),
             'high_impact_row_threshold' => (int) config('ai_mutations.high_impact_row_threshold', 10),
             'sync_bulk_threshold' => (int) config('ai_mutations.sync_bulk_threshold', 10),
             'high_value_mad_threshold' => (float) config('ai_mutations.high_value_mad_threshold', 10000),
@@ -204,7 +209,7 @@ class AiMutationFoundationController extends Controller
                 $this->proposalService->expireProposal($item, $user, $request);
                 $item = $item->fresh() ?? $item;
             }
-            $proposals[] = $item->toClientPayload(true);
+            $proposals[] = $this->enrichProposalPayload($item, $item->toClientPayload(true));
         }
 
         return response()->json([
@@ -244,10 +249,16 @@ class AiMutationFoundationController extends Controller
             $proposal = $proposal->fresh() ?? $proposal;
         }
 
-        return response()->json([
+        $proposalPayload = $this->enrichProposalPayload($proposal, $proposal->toClientPayload(true));
+        $response = [
             'ok' => true,
-            'proposal' => $proposal->toClientPayload(true),
-        ]);
+            'proposal' => $proposalPayload,
+        ];
+        if (isset($proposalPayload['data_entry_batch'])) {
+            $response['data_entry_batch'] = $proposalPayload['data_entry_batch'];
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -275,6 +286,11 @@ class AiMutationFoundationController extends Controller
 
         if (!empty($result['ok'])) {
             $proposalPayload = is_array($result['proposal'] ?? null) ? $result['proposal'] : [];
+            $proposalPayload = $this->enrichProposalPayload($proposal, $proposalPayload);
+            $result['proposal'] = $proposalPayload;
+            if (isset($proposalPayload['data_entry_batch'])) {
+                $result['data_entry_batch'] = $proposalPayload['data_entry_batch'];
+            }
             $this->broadcastProposalChange($user, 'confirmed', (int) $proposal->id, $proposalPayload);
             $isExecutable = !empty($result['executable']);
 
@@ -322,6 +338,11 @@ class AiMutationFoundationController extends Controller
 
         if (!empty($result['ok'])) {
             $proposalPayload = is_array($result['proposal'] ?? null) ? $result['proposal'] : [];
+            $proposalPayload = $this->enrichProposalPayload($proposal, $proposalPayload);
+            $result['proposal'] = $proposalPayload;
+            if (isset($proposalPayload['data_entry_batch'])) {
+                $result['data_entry_batch'] = $proposalPayload['data_entry_batch'];
+            }
             $this->broadcastProposalChange($user, 'cancelled', (int) $proposal->id, $proposalPayload);
 
             $result['snackbar'] = [
@@ -366,6 +387,14 @@ class AiMutationFoundationController extends Controller
 
         $result = $this->proposalService->attemptExecute($user, $proposal, $request, $options);
 
+        if (is_array($result['proposal'] ?? null)) {
+            $enriched = $this->enrichProposalPayload($proposal, $result['proposal']);
+            $result['proposal'] = $enriched;
+            if (!isset($result['data_entry_batch']) && isset($enriched['data_entry_batch'])) {
+                $result['data_entry_batch'] = $enriched['data_entry_batch'];
+            }
+        }
+
         if (
             empty($result['idempotent_replay'])
             && empty($result['already_in_flight'])
@@ -402,7 +431,33 @@ class AiMutationFoundationController extends Controller
             return '#4643a0';
         }
 
+        if ($moduleKey === DataEntryMutationCatalog::MODULE_KEY) {
+            return '#42A5F5';
+        }
+
         return '#42A5F5';
+    }
+
+    /**
+     * Attach live `data_entry_batch` metadata onto `data_entry` proposal payloads.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function enrichProposalPayload(AiMutationProposal $proposal, array $payload): array
+    {
+        if ((string) $proposal->module_key !== DataEntryMutationCatalog::MODULE_KEY) {
+            return $payload;
+        }
+
+        if (!isset($payload['data_entry_batch'])) {
+            $batch = $proposal->dataEntryBatch;
+            if ($batch) {
+                $payload['data_entry_batch'] = $this->dataEntryExecutionService->buildBatchStatusPayload($batch);
+            }
+        }
+
+        return $payload;
     }
 
     /**

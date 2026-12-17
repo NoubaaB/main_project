@@ -12,6 +12,7 @@ use App\Http\Controllers\SejourRateController;
 use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\Ai\AiAssistantController;
+use App\Http\Controllers\Ai\AiDataEntryController;
 use App\Http\Controllers\Ai\AiMutationFoundationController;
 use App\Http\Controllers\Ai\AiTriggerController;
 use App\Http\Controllers\Api\AiProactiveController;
@@ -632,6 +633,22 @@ Route::middleware(["auth:sanctum"])->group(
                 ->middleware('throttle:ai-attachment-upload');
             Route::get('audit', [AiMutationFoundationController::class, 'auditLogs'])
                 ->middleware('throttle:ai-attachment-read');
+        });
+
+        // ═══════════════════════════════════════════
+        //  STAGE 5A AI DATA ENTRY ENGINE ROUTES
+        // ═══════════════════════════════════════════
+        Route::prefix('ai/data-entry')->group(function () {
+            Route::get('tables', [AiDataEntryController::class, 'tables'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::post('batches/propose', [AiDataEntryController::class, 'propose'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::get('batches/{batch}', [AiDataEntryController::class, 'show'])
+                ->middleware('throttle:ai-attachment-read');
+            Route::post('batches/{batch}/resume', [AiDataEntryController::class, 'resume'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::post('batches/{batch}/rollback', [AiDataEntryController::class, 'rollback'])
+                ->middleware('throttle:ai-attachment-upload');
         });
 
         // ═══════════════════════════════════════════

@@ -16,6 +16,7 @@
         'ai-mut-modal--charges': isChargesProposal,
         'ai-mut-modal--production': isProductionProposal,
         'ai-mut-modal--shippings': isShippingProposal,
+        'ai-mut-modal--data-entry': isDataEntryProposal,
       }"
       :dir="isRtl ? 'rtl' : 'auto'"
     >
@@ -26,19 +27,22 @@
           'ai-mut-hero--charges': isChargesProposal,
           'ai-mut-hero--production': isProductionProposal,
           'ai-mut-hero--shippings': isShippingProposal,
+          'ai-mut-hero--data-entry': isDataEntryProposal,
         }"
       >
         <div class="d-flex align-center justify-space-between flex-wrap ga-3">
           <div class="d-flex align-center ga-3 min-w-0">
             <div class="ai-mut-hero-icon flex-shrink-0">
               <v-icon size="24" color="white">
-                {{ isProductionProposal ? 'mdi-factory' : (isShippingProposal ? 'mdi-truck-fast-outline' : (isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')) }}
+                {{ isDataEntryProposal
+                  ? 'mdi-database-import-outline'
+                  : (isProductionProposal ? 'mdi-factory' : (isShippingProposal ? 'mdi-truck-fast-outline' : (isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline'))) }}
               </v-icon>
             </div>
             <div class="min-w-0">
               <div class="d-flex align-center ga-2 flex-wrap">
                 <span class="ai-mut-hero-title text-truncate">
-                  {{ $t('ai_mutation_preview_title') }}
+                  {{ isDataEntryProposal ? $t('ai_mutation_data_entry_title') : $t('ai_mutation_preview_title') }}
                 </span>
 
                 <!-- Module Chip -->
@@ -53,9 +57,81 @@
                   {{ proposal.module_key }}
                 </v-chip>
 
+                <!-- Data Entry Header Chips: Target Table, Operation, Source Type, Duplicate Policy, Synthetic, Rolled Back -->
+                <template v-if="isDataEntryProposal && dataEntryBatch">
+                  <v-chip
+                    v-if="dataEntryBatch.target_table"
+                    size="x-small"
+                    color="white"
+                    variant="flat"
+                    class="font-weight-bold ai-mut-mono"
+                    style="color: #0D47A1;"
+                    dir="ltr"
+                  >
+                    <v-icon start size="12">mdi-table</v-icon>
+                    {{ dataEntryBatch.target_table }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="dataEntryBatch.operation_type"
+                    size="x-small"
+                    color="white"
+                    variant="outlined"
+                    class="font-weight-bold text-white"
+                    style="border-color: rgba(255, 255, 255, 0.45);"
+                  >
+                    {{ dataEntryOperationLabel }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="dataEntryBatch.source_type"
+                    size="x-small"
+                    color="white"
+                    variant="tonal"
+                    class="font-weight-bold text-white"
+                  >
+                    <v-icon start size="12">mdi-file-delimited-outline</v-icon>
+                    {{ dataEntrySourceLabel }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="dataEntryBatch.duplicate_policy"
+                    size="x-small"
+                    color="white"
+                    variant="outlined"
+                    class="font-weight-bold text-white"
+                    style="border-color: rgba(255, 255, 255, 0.45);"
+                  >
+                    <v-icon start size="12">mdi-content-duplicate</v-icon>
+                    {{ dataEntryDuplicateLabel }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="dataEntryBatch.is_synthetic"
+                    size="x-small"
+                    color="#f59e0b"
+                    variant="flat"
+                    class="font-weight-bold text-white"
+                  >
+                    <v-icon start size="12">mdi-flask-outline</v-icon>
+                    {{ $t('ai_mutation_data_entry_synthetic_badge') }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="dataEntryBatchStatus === 'rolled_back'"
+                    size="x-small"
+                    color="#ef4444"
+                    variant="flat"
+                    class="font-weight-bold text-white"
+                  >
+                    <v-icon start size="12">mdi-undo-variant</v-icon>
+                    {{ $t('ai_mutation_data_entry_rolled_back_badge') }}
+                  </v-chip>
+                </template>
+
                 <!-- Action / Operation Chip -->
                 <v-chip
-                  v-if="proposal?.action_name || proposal?.operation_type"
+                  v-else-if="proposal?.action_name || proposal?.operation_type"
                   size="x-small"
                   color="white"
                   variant="outlined"
@@ -92,7 +168,7 @@
 
               <div class="d-flex align-center ga-2 flex-wrap mt-1">
                 <span class="text-caption text-white" style="opacity: 0.88;">
-                  {{ $t('ai_mutation_preview_subtitle') }}
+                  {{ isDataEntryProposal ? $t('ai_mutation_data_entry_subtitle') : $t('ai_mutation_preview_subtitle') }}
                 </span>
 
                 <!-- Lifecycle Status Chip -->
@@ -150,9 +226,26 @@
 
       <!-- Body -->
       <v-card-text class="ai-mut-body pa-4 pa-sm-5">
-        <!-- Dynamic Safety Banner: Stage 4F Shipping Pilot vs Stage 4E Production Pilot vs Stage 4D Charges Pilot vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
+        <!-- Dynamic Safety Banner: Data Entry Engine vs Stage 4F Shipping vs Stage 4E Production vs Stage 4D Charges vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
         <v-alert
-          v-if="proposal?.executable && isShippingProposal"
+          v-if="proposal?.executable && isDataEntryProposal"
+          color="#42A5F5"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-database-import-outline"
+          class="mb-3 ai-mut-stage-banner ai-mut-stage-banner--data-entry"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_data_entry_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_data_entry_subtitle') }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-else-if="proposal?.executable && isShippingProposal"
           color="#4643a0"
           variant="tonal"
           rounded="lg"
@@ -343,6 +436,19 @@
                   @click="emit('navigate', '/charges')"
                 >
                   {{ $t('ai_mutation_charges_open_btn') }}
+                </v-btn>
+                <v-btn
+                  v-else-if="statusValue === 'executed' && isDataEntryProposal"
+                  color="#42A5F5"
+                  variant="tonal"
+                  size="small"
+                  rounded="pill"
+                  prepend-icon="mdi-refresh"
+                  class="text-none font-weight-bold px-3"
+                  :loading="dataEntryRefreshLoading"
+                  @click="handleRefreshDataEntryBatch"
+                >
+                  {{ $t('ai_mutation_refresh_status_btn') }}
                 </v-btn>
                 <v-btn
                   v-else-if="statusValue === 'executed'"
@@ -571,6 +677,456 @@
                 {{ $t('ai_mutation_req_atomicity_mode', { mode: proposal.atomicity_mode }) }}
               </v-chip>
             </div>
+          </div>
+
+          <!-- Synthetic / Test Data Explicit Warning Banner -->
+          <v-alert
+            v-if="isDataEntryProposal && dataEntryBatch?.is_synthetic"
+            color="#f59e0b"
+            variant="tonal"
+            rounded="lg"
+            density="comfortable"
+            icon="mdi-flask-outline"
+            class="mb-4"
+          >
+            <div class="font-weight-bold text-body-2">
+              {{ $t('ai_mutation_data_entry_synthetic_badge') }}
+              <span v-if="dataEntryBatch.synthetic_label" class="ms-1 ai-mut-mono" dir="ltr">
+                ({{ dataEntryBatch.synthetic_label }})
+              </span>
+            </div>
+            <div class="text-caption mt-1">
+              {{ $t('ai_mutation_data_entry_synthetic_warning') }}
+            </div>
+          </v-alert>
+
+          <!-- AI Data Entry Engine: Metrics, Chunk Plan, Live Progress, Resume/Rollback, Sample Preview (<= 20 rows), Validation Errors & Warnings -->
+          <div v-if="isDataEntryProposal && dataEntryBatch" class="mb-4">
+            <div class="ai-mut-data-entry-card rounded-xl border pa-3 pa-sm-4 mb-4">
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <div class="text-caption font-weight-bold text-medium-emphasis d-flex align-center ga-1">
+                  <v-icon size="16" color="#42A5F5">mdi-database-check-outline</v-icon>
+                  <span>{{ $t('ai_mutation_data_entry_chunk_plan') }}</span>
+                </div>
+                <div class="d-flex align-center flex-wrap ga-2">
+                  <v-chip
+                    size="x-small"
+                    :color="dataEntryStatusColor"
+                    variant="flat"
+                    class="font-weight-bold text-white"
+                  >
+                    {{ $t('ai_mutation_data_entry_status_label') }}: {{ dataEntryStatusLabel }}
+                  </v-chip>
+                  <v-chip
+                    v-if="dataEntryBatchStatus === 'rolled_back'"
+                    size="x-small"
+                    color="#ef4444"
+                    variant="tonal"
+                    class="font-weight-bold"
+                  >
+                    <v-icon start size="12">mdi-undo-variant</v-icon>
+                    {{ $t('ai_mutation_data_entry_rolled_back_badge') }}
+                  </v-chip>
+                </div>
+              </div>
+
+              <!-- KPI Summary Grid -->
+              <div class="ai-mut-data-entry-kpi-grid mb-3">
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_target_table') }}</div>
+                  <div class="text-body-2 font-weight-bold ai-mut-mono text-truncate" dir="ltr">
+                    {{ dataEntryBatch.target_table || '—' }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_operation') }} · {{ $t('ai_mutation_data_entry_source_type') }}</div>
+                  <div class="text-body-2 font-weight-bold">
+                    {{ dataEntryOperationLabel }} · {{ dataEntrySourceLabel }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_total_rows') }}</div>
+                  <div class="text-subtitle-1 font-weight-bold ai-mut-mono" dir="ltr" style="color: #42A5F5;">
+                    {{ formatNum(dataEntryBatch.total_rows) }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_valid_rows') }}</div>
+                  <div class="text-subtitle-1 font-weight-bold ai-mut-mono" dir="ltr" style="color: #22c55e;">
+                    {{ formatNum(dataEntryBatch.valid_rows) }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_invalid_rows') }}</div>
+                  <div
+                    class="text-subtitle-1 font-weight-bold ai-mut-mono"
+                    dir="ltr"
+                    :style="{ color: Number(dataEntryBatch.invalid_rows) > 0 ? '#ef4444' : undefined }"
+                  >
+                    {{ formatNum(dataEntryBatch.invalid_rows) }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_chunk_size') }} / {{ $t('ai_mutation_data_entry_estimated_chunks') }}</div>
+                  <div class="text-body-2 font-weight-bold ai-mut-mono" dir="ltr">
+                    {{ formatNum(dataEntryChunkSize) }} × {{ formatNum(dataEntryEstimatedChunks) }}
+                  </div>
+                </div>
+
+                <div class="ai-mut-data-entry-kpi rounded-lg border pa-2">
+                  <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_duplicate_policy') }}</div>
+                  <div class="text-body-2 font-weight-bold">
+                    {{ dataEntryDuplicateLabel }}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Full Immutable Canonical Batch Hash -->
+              <div
+                v-if="dataEntryBatch.canonical_hash"
+                class="ai-mut-data-entry-hash-row rounded-lg border px-3 py-2 d-flex align-center justify-space-between flex-wrap ga-2 mb-3"
+              >
+                <div class="min-w-0 flex-grow-1">
+                  <div class="text-caption text-medium-emphasis d-flex align-center ga-1">
+                    <v-icon size="13" color="#42A5F5">mdi-fingerprint</v-icon>
+                    <span>{{ $t('ai_mutation_data_entry_hash_label') }}</span>
+                  </div>
+                  <div class="text-caption font-weight-bold ai-mut-mono text-break" dir="ltr">
+                    {{ dataEntryBatch.canonical_hash }}
+                  </div>
+                </div>
+                <v-btn
+                  size="x-small"
+                  variant="text"
+                  color="#42A5F5"
+                  :icon="batchHashCopied ? 'mdi-check' : 'mdi-content-copy'"
+                  :title="$t('ai_mutation_copy_hash')"
+                  @click="copyBatchHash"
+                />
+              </div>
+
+              <!-- Live Chunk Execution Progress & Counters -->
+              <div
+                v-if="showDataEntryProgressPanel"
+                class="ai-mut-data-entry-progress rounded-xl border pa-3 mb-3"
+              >
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="18" :color="dataEntryStatusColor">
+                      {{ dataEntryStatusIcon }}
+                    </v-icon>
+                    <span class="text-body-2 font-weight-bold">
+                      {{ $t('ai_mutation_data_entry_progress_title') }}
+                    </span>
+                  </div>
+
+                  <div class="d-flex align-center ga-2">
+                    <span class="text-caption font-weight-bold ai-mut-mono" dir="ltr">
+                      {{ $t('ai_mutation_data_entry_progress_chunks') }}:
+                      {{ formatNum(dataEntryBatch.processed_chunks) }} / {{ formatNum(dataEntryBatch.total_chunks) }}
+                      ({{ dataEntryProgressPct }}%)
+                    </span>
+                    <v-btn
+                      v-if="dataEntryBatchKey"
+                      size="x-small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      rounded="pill"
+                      prepend-icon="mdi-refresh"
+                      class="text-none font-weight-bold"
+                      :loading="dataEntryRefreshLoading"
+                      @click="handleRefreshDataEntryBatch"
+                    >
+                      {{ $t('ai_mutation_refresh_status_btn') }}
+                    </v-btn>
+                  </div>
+                </div>
+
+                <v-progress-linear
+                  :model-value="dataEntryProgressPct"
+                  :color="dataEntryStatusColor"
+                  :indeterminate="dataEntryBatchStatus === 'queued' && Number(dataEntryBatch.processed_chunks) === 0"
+                  height="9"
+                  rounded
+                  class="mb-3"
+                />
+
+                <div class="text-caption font-weight-bold text-medium-emphasis mb-2">
+                  {{ $t('ai_mutation_data_entry_progress_counts') }}
+                </div>
+                <div class="ai-mut-data-entry-counters-grid mb-3">
+                  <div class="rounded-lg border pa-2 text-center ai-mut-de-counter">
+                    <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_inserted') }}</div>
+                    <div class="text-subtitle-2 font-weight-bold ai-mut-mono" dir="ltr" style="color: #22c55e;">
+                      {{ formatNum(dataEntryBatch.inserted_count) }}
+                    </div>
+                  </div>
+                  <div class="rounded-lg border pa-2 text-center ai-mut-de-counter">
+                    <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_updated') }}</div>
+                    <div class="text-subtitle-2 font-weight-bold ai-mut-mono" dir="ltr" style="color: #42A5F5;">
+                      {{ formatNum(dataEntryBatch.updated_count) }}
+                    </div>
+                  </div>
+                  <div class="rounded-lg border pa-2 text-center ai-mut-de-counter">
+                    <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_skipped') }}</div>
+                    <div class="text-subtitle-2 font-weight-bold ai-mut-mono" dir="ltr">
+                      {{ formatNum(dataEntryBatch.skipped_count) }}
+                    </div>
+                  </div>
+                  <div class="rounded-lg border pa-2 text-center ai-mut-de-counter">
+                    <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_failed') }}</div>
+                    <div
+                      class="text-subtitle-2 font-weight-bold ai-mut-mono"
+                      dir="ltr"
+                      :style="{ color: Number(dataEntryBatch.failed_count) > 0 ? '#ef4444' : undefined }"
+                    >
+                      {{ formatNum(dataEntryBatch.failed_count) }}
+                    </div>
+                  </div>
+                  <div
+                    v-if="Number(dataEntryBatch.rolled_back_count) > 0 || dataEntryBatchStatus === 'rolled_back'"
+                    class="rounded-lg border pa-2 text-center ai-mut-de-counter"
+                  >
+                    <div class="text-caption text-medium-emphasis">{{ $t('ai_mutation_data_entry_rolled_back_count') }}</div>
+                    <div class="text-subtitle-2 font-weight-bold ai-mut-mono" dir="ltr" style="color: #ef4444;">
+                      {{ formatNum(dataEntryBatch.rolled_back_count) }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Honest Partial Completion Banner -->
+                <v-alert
+                  v-if="dataEntryBatchStatus === 'partial_completed'"
+                  color="#f59e0b"
+                  variant="tonal"
+                  rounded="lg"
+                  density="compact"
+                  icon="mdi-alert-outline"
+                  class="mb-3 text-caption"
+                >
+                  {{ $t('ai_mutation_data_entry_partial_warning') }}
+                </v-alert>
+
+                <v-alert
+                  v-if="dataEntryBatch.error_summary"
+                  color="#ef4444"
+                  variant="tonal"
+                  rounded="lg"
+                  density="compact"
+                  icon="mdi-alert-circle-outline"
+                  class="mb-3 text-caption"
+                >
+                  <strong>{{ $t('ai_mutation_data_entry_error_summary') }}:</strong> {{ dataEntryBatch.error_summary }}
+                </v-alert>
+
+                <!-- Resume & Confirmed Rollback / Compensation Controls -->
+                <div v-if="canResumeDataEntryBatch || canRollbackDataEntryBatch" class="d-flex align-center flex-wrap ga-2">
+                  <v-btn
+                    v-if="canResumeDataEntryBatch"
+                    color="#42A5F5"
+                    variant="flat"
+                    size="small"
+                    rounded="pill"
+                    prepend-icon="mdi-play-pause"
+                    class="text-none text-white font-weight-bold px-4"
+                    :loading="isResumingDataEntryBatch"
+                    :disabled="isDataEntryBusy"
+                    @click="handleResumeDataEntryBatch"
+                  >
+                    {{ $t('ai_mutation_data_entry_resume_action') }}
+                  </v-btn>
+
+                  <v-btn
+                    v-if="canRollbackDataEntryBatch && !rollbackConfirmOpen"
+                    color="#ef4444"
+                    variant="tonal"
+                    size="small"
+                    rounded="pill"
+                    prepend-icon="mdi-undo-variant"
+                    class="text-none font-weight-bold px-4"
+                    :disabled="isDataEntryBusy"
+                    @click="rollbackConfirmOpen = true"
+                  >
+                    {{ $t('ai_mutation_data_entry_rollback_action') }}
+                  </v-btn>
+                </div>
+
+                <!-- Inline Rollback Confirmation Prompt -->
+                <v-alert
+                  v-if="rollbackConfirmOpen && canRollbackDataEntryBatch"
+                  color="#ef4444"
+                  variant="tonal"
+                  rounded="lg"
+                  density="comfortable"
+                  icon="mdi-shield-alert-outline"
+                  class="mt-3"
+                >
+                  <div class="text-body-2 font-weight-medium mb-2">
+                    {{ $t('ai_mutation_data_entry_rollback_confirm') }}
+                  </div>
+                  <div class="d-flex align-center flex-wrap ga-2">
+                    <v-btn
+                      color="#ef4444"
+                      variant="flat"
+                      size="small"
+                      rounded="pill"
+                      prepend-icon="mdi-undo-variant"
+                      class="text-none text-white font-weight-bold px-4"
+                      :loading="isRollingBackDataEntryBatch"
+                      :disabled="isDataEntryBusy"
+                      @click="handleConfirmRollbackDataEntryBatch"
+                    >
+                      {{ $t('ai_mutation_data_entry_rollback_action') }}
+                    </v-btn>
+                    <v-btn
+                      variant="text"
+                      size="small"
+                      rounded="pill"
+                      class="text-none"
+                      :disabled="isRollingBackDataEntryBatch"
+                      @click="rollbackConfirmOpen = false"
+                    >
+                      {{ $t('cancel') }}
+                    </v-btn>
+                  </div>
+                </v-alert>
+              </div>
+            </div>
+
+            <!-- Bounded Sample Preview Table (<= 20 rows) -->
+            <div class="mb-4">
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                <div class="text-caption font-weight-bold text-medium-emphasis d-flex align-center ga-1">
+                  <v-icon size="15" color="#42A5F5">mdi-table-eye</v-icon>
+                  <span>{{ $t('ai_mutation_data_entry_preview_heading') }}</span>
+                </div>
+                <span
+                  v-if="dataEntrySampleRows.length > 0 && Number(dataEntryBatch.total_rows) > dataEntrySampleRows.length"
+                  class="text-caption text-medium-emphasis"
+                >
+                  {{ $t('ai_mutation_data_entry_sample_truncated', { shown: dataEntrySampleRows.length, total: dataEntryBatch.total_rows }) }}
+                </span>
+              </div>
+
+              <div v-if="dataEntrySampleRows.length > 0" class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
+                <v-table density="compact" class="ai-mut-data-entry-sample-table">
+                  <thead>
+                    <tr>
+                      <th class="text-start font-weight-bold" dir="ltr">#</th>
+                      <th
+                        v-for="col in dataEntrySampleColumns"
+                        :key="'de-col-' + col"
+                        class="text-start font-weight-bold ai-mut-mono"
+                        dir="ltr"
+                      >
+                        {{ col }}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(rowObj, idx) in dataEntrySampleRows" :key="'de-row-' + idx">
+                      <td class="text-caption ai-mut-mono text-medium-emphasis" dir="ltr">
+                        {{ rowObj.__rowNumber ?? (idx + 1) }}
+                      </td>
+                      <td
+                        v-for="col in dataEntrySampleColumns"
+                        :key="'de-cell-' + idx + '-' + col"
+                        class="text-caption"
+                        :class="{ 'ai-mut-mono': isNumericOrCodeValue(rowObj.fields[col]) }"
+                        :dir="isNumericOrCodeValue(rowObj.fields[col]) ? 'ltr' : 'auto'"
+                      >
+                        {{ formatPreviewValue(rowObj.fields[col]) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </v-table>
+              </div>
+              <div v-else class="rounded-xl border pa-3 text-center text-caption text-medium-emphasis">
+                {{ $t('ai_mutation_data_entry_no_sample') }}
+              </div>
+            </div>
+
+            <!-- Collapsible / Scrollable Validation Errors, Chunk Errors & Warnings -->
+            <v-expansion-panels
+              v-if="dataEntryValidationErrors.length > 0 || dataEntryChunkErrors.length > 0 || dataEntryWarnings.length > 0"
+              variant="accordion"
+              multiple
+              class="mb-4 ai-mut-de-panels"
+            >
+              <v-expansion-panel v-if="dataEntryValidationErrors.length > 0" rounded="lg">
+                <v-expansion-panel-title class="text-caption font-weight-bold">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="16" color="#ef4444">mdi-alert-circle-outline</v-icon>
+                    <span>{{ $t('ai_mutation_data_entry_validation_errors') }}</span>
+                    <v-chip size="x-small" color="#ef4444" variant="tonal" class="font-weight-bold" dir="ltr">
+                      {{ formatNum(dataEntryValidationErrors.length) }}
+                    </v-chip>
+                  </div>
+                </v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <div class="ai-mut-de-scroll-list">
+                    <div
+                      v-for="(errTxt, eIdx) in dataEntryValidationErrors"
+                      :key="'de-val-err-' + eIdx"
+                      class="text-caption py-1 border-b"
+                    >
+                      {{ errTxt }}
+                    </div>
+                  </div>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+
+              <v-expansion-panel v-if="dataEntryChunkErrors.length > 0" rounded="lg">
+                <v-expansion-panel-title class="text-caption font-weight-bold">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="16" color="#ef4444">mdi-view-grid-remove-outline</v-icon>
+                    <span>{{ $t('ai_mutation_data_entry_chunk_errors') }}</span>
+                    <v-chip size="x-small" color="#ef4444" variant="tonal" class="font-weight-bold" dir="ltr">
+                      {{ formatNum(dataEntryChunkErrors.length) }}
+                    </v-chip>
+                  </div>
+                </v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <div class="ai-mut-de-scroll-list">
+                    <div
+                      v-for="(cErr, cIdx) in dataEntryChunkErrors"
+                      :key="'de-chunk-err-' + cIdx"
+                      class="text-caption py-1 border-b"
+                    >
+                      {{ cErr }}
+                    </div>
+                  </div>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+
+              <v-expansion-panel v-if="dataEntryWarnings.length > 0" rounded="lg">
+                <v-expansion-panel-title class="text-caption font-weight-bold">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="16" color="#f59e0b">mdi-alert-outline</v-icon>
+                    <span>{{ $t('ai_mutation_data_entry_warnings') }}</span>
+                    <v-chip size="x-small" color="#f59e0b" variant="tonal" class="font-weight-bold" dir="ltr">
+                      {{ formatNum(dataEntryWarnings.length) }}
+                    </v-chip>
+                  </div>
+                </v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <div class="ai-mut-de-scroll-list">
+                    <div
+                      v-for="(wTxt, wIdx) in dataEntryWarnings"
+                      :key="'de-warn-' + wIdx"
+                      class="text-caption py-1 border-b"
+                    >
+                      {{ wTxt }}
+                    </div>
+                  </div>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
           </div>
 
           <!-- Production Stage Summary & Equilibrium Section (preview_summary.production_summary) -->
@@ -1388,8 +1944,8 @@
             </div>
           </div>
 
-          <!-- Deterministic Before / After Diff Table or JSON Fallback -->
-          <div class="mb-4">
+            <!-- Deterministic Before / After Diff Table or JSON Fallback -->
+          <div v-if="!isDataEntryProposal || diffRows.length > 0" class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
               <v-icon size="15" :color="dialogControlColor">mdi-file-compare</v-icon>
               <span>
@@ -1543,6 +2099,18 @@
           {{ $t('ai_mutation_execute_blocked_pill') }}
         </v-chip>
 
+        <!-- Data Entry Engine Pill when executable Data Entry -->
+        <v-chip
+          v-else-if="isDataEntryProposal"
+          size="small"
+          color="#42A5F5"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-icon start size="14">mdi-database-import-outline</v-icon>
+          {{ $t('ai_mutation_data_entry_title') }}
+        </v-chip>
+
         <!-- Stage 4F Shipping Pilot Pill when executable Shipping -->
         <v-chip
           v-else-if="isShippingProposal"
@@ -1630,7 +2198,7 @@
           :disabled="!canSubmitConfirm"
           @click="handleConfirm"
         >
-          {{ $t('ai_mutation_confirm_proposal_btn') }}
+          {{ isDataEntryProposal ? $t('ai_mutation_data_entry_confirm_action') : $t('ai_mutation_confirm_proposal_btn') }}
         </v-btn>
 
         <!-- Execute Action (confirmed & executable & allowed) -->
@@ -1645,11 +2213,13 @@
           :disabled="isBusy || previewValidationErrors.length > 0"
           @click="handleExecute"
         >
-          {{ isProductionProposal
-            ? `${$t('submit')} · ${$t('production')}`
-            : (isShippingProposal
-                ? `${$t('submit')} · ${$t('shippings')}`
-                : (isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn'))) }}
+          {{ isDataEntryProposal
+            ? `${$t('submit')} · ${$t('ai_mutation_data_entry_title')}`
+            : (isProductionProposal
+                ? `${$t('submit')} · ${$t('production')}`
+                : (isShippingProposal
+                    ? `${$t('submit')} · ${$t('shippings')}`
+                    : (isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn')))) }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -1660,6 +2230,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useTheme } from 'vuetify';
+import { useAiChat } from '@/stores/aiChat';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -1675,6 +2246,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel', 'execute', 'navigate', 'refresh']);
 
 const { t, locale } = useI18n();
+const store = useAiChat();
 
 let theme = null;
 try {
@@ -1704,7 +2276,271 @@ const isShippingProposal = computed(() =>
   String(props.proposal?.module_key || '').toLowerCase() === 'shippings'
 );
 
+const rawDataEntryBatch = computed(() => {
+  const p = props.proposal;
+  if (!p || typeof p !== 'object') return null;
+  return p.data_entry_batch
+    || p.preview_summary?.data_entry_batch
+    || p.execution_result?.data_entry_batch
+    || null;
+});
+
+const isDataEntryProposal = computed(() =>
+  String(props.proposal?.module_key || '').toLowerCase() === 'data_entry'
+  || Boolean(rawDataEntryBatch.value)
+);
+
+const dataEntryBatchKey = computed(() => {
+  const raw = rawDataEntryBatch.value;
+  if (!raw) return '';
+  return raw.uuid ? String(raw.uuid) : (raw.id !== undefined && raw.id !== null ? String(raw.id) : '');
+});
+
+const dataEntryBatch = computed(() => {
+  const raw = rawDataEntryBatch.value;
+  if (!raw) return null;
+  const cached = store.getDataEntryBatch?.(dataEntryBatchKey.value);
+  return cached ? { ...raw, ...cached } : raw;
+});
+
+const dataEntryBatchStatus = computed(() =>
+  String(dataEntryBatch.value?.status || '').toLowerCase()
+);
+
+const dataEntryStatusColor = computed(() => {
+  switch (dataEntryBatchStatus.value) {
+    case 'completed':
+      return '#22c55e';
+    case 'partial_completed':
+      return '#f59e0b';
+    case 'failed':
+    case 'rolled_back':
+      return '#ef4444';
+    default:
+      return '#42A5F5';
+  }
+});
+
+const dataEntryStatusIcon = computed(() => {
+  switch (dataEntryBatchStatus.value) {
+    case 'completed':
+      return 'mdi-check-decagram-outline';
+    case 'partial_completed':
+      return 'mdi-alert-outline';
+    case 'rolled_back':
+      return 'mdi-undo-variant';
+    case 'failed':
+      return 'mdi-alert-circle-outline';
+    case 'queued':
+    case 'running':
+      return 'mdi-progress-clock';
+    default:
+      return 'mdi-database-import-outline';
+  }
+});
+
+const dataEntryStatusLabel = computed(() => {
+  const st = dataEntryBatchStatus.value;
+  if (!st) return '—';
+  const key = `ai_mutation_data_entry_status_${st}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : st;
+});
+
+const dataEntryOperationLabel = computed(() => {
+  const op = String(dataEntryBatch.value?.operation_type || props.proposal?.operation_type || '').toLowerCase();
+  if (!op) return '—';
+  const key = `ai_mutation_data_entry_operation_${op}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : op;
+});
+
+const dataEntrySourceLabel = computed(() => {
+  const src = String(dataEntryBatch.value?.source_type || '').toLowerCase();
+  if (!src) return '—';
+  const key = `ai_mutation_data_entry_source_${src}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : src;
+});
+
+const dataEntryDuplicateLabel = computed(() => {
+  const pol = String(dataEntryBatch.value?.duplicate_policy || props.proposal?.duplicate_policy || '').toLowerCase();
+  if (!pol) return '—';
+  const key = `ai_mutation_data_entry_duplicate_${pol}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : pol;
+});
+
+const dataEntryChunkSize = computed(() =>
+  Number(
+    dataEntryBatch.value?.chunk_size
+    ?? props.proposal?.preview_summary?.chunk_size
+    ?? 100
+  )
+);
+
+const dataEntryEstimatedChunks = computed(() => {
+  const b = dataEntryBatch.value;
+  if (!b) return 0;
+  if (Number(b.total_chunks) > 0) return Number(b.total_chunks);
+  if (Number(b.estimated_chunks) > 0) return Number(b.estimated_chunks);
+  const sz = Math.max(1, dataEntryChunkSize.value || 100);
+  return Math.max(0, Math.ceil(Number(b.valid_rows || b.total_rows || 0) / sz));
+});
+
+const dataEntryProgressPct = computed(() => {
+  const b = dataEntryBatch.value;
+  if (!b) return 0;
+  const explicit = Number(b.progress_percentage);
+  if (Number.isFinite(explicit)) return Math.min(100, Math.max(0, explicit));
+  const total = Number(b.total_chunks || 0);
+  const done = Number(b.processed_chunks || 0);
+  if (total <= 0) return 0;
+  return Math.min(100, Math.round((done / total) * 10000) / 100);
+});
+
+const showDataEntryProgressPanel = computed(() => {
+  const b = dataEntryBatch.value;
+  if (!b) return false;
+  if (['queued', 'running', 'completed', 'partial_completed', 'failed', 'rolled_back'].includes(dataEntryBatchStatus.value)) {
+    return true;
+  }
+  return Number(b.processed_chunks || 0) > 0 || Number(b.rolled_back_count || 0) > 0;
+});
+
+const canResumeDataEntryBatch = computed(() => {
+  const b = dataEntryBatch.value;
+  if (!b || !dataEntryBatchKey.value) return false;
+  if (['completed', 'rolled_back', 'cancelled'].includes(dataEntryBatchStatus.value)) return false;
+  if (b.is_resumable !== undefined) return Boolean(b.is_resumable);
+  return ['partial_completed', 'failed'].includes(dataEntryBatchStatus.value);
+});
+
+const canRollbackDataEntryBatch = computed(() => {
+  const b = dataEntryBatch.value;
+  if (!b || !dataEntryBatchKey.value) return false;
+  if (dataEntryBatchStatus.value === 'rolled_back') return false;
+  if (b.can_rollback !== undefined) return Boolean(b.can_rollback);
+  return Number(b.inserted_count || 0) > 0 || Number(b.updated_count || 0) > 0;
+});
+
+const dataEntryRefreshLoading = computed(() =>
+  Boolean(dataEntryBatchKey.value && store.dataEntryBatchLoading?.[dataEntryBatchKey.value])
+);
+
+const isResumingDataEntryBatch = computed(() =>
+  Boolean(store.dataEntryActionLoading && store.dataEntryActionKind === 'resume')
+);
+
+const isRollingBackDataEntryBatch = computed(() =>
+  Boolean(store.dataEntryActionLoading && store.dataEntryActionKind === 'rollback')
+);
+
+const isDataEntryBusy = computed(() =>
+  Boolean(isBusy.value || store.dataEntryActionLoading)
+);
+
+function flattenMessageList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.flatMap((item) => {
+      if (typeof item === 'string') return [item];
+      if (item && typeof item === 'object') {
+        if (item.message || item.error || item.detail) {
+          const prefix = item.row_number !== undefined
+            ? `${t('ai_mutation_data_entry_row_number')} ${item.row_number}: `
+            : (item.chunk_index !== undefined
+                ? `${t('ai_mutation_data_entry_chunk_label', { index: item.chunk_index })}: `
+                : '');
+          return [`${prefix}${item.message || item.error || item.detail}`];
+        }
+        return Object.entries(item).flatMap(([k, v]) => {
+          if (Array.isArray(v)) return v.map((msg) => `${k}: ${String(msg)}`);
+          return [`${k}: ${formatPreviewValue(v)}`];
+        });
+      }
+      return [String(item)];
+    }).filter(Boolean);
+  }
+  if (typeof raw === 'object') {
+    const nested = raw.errors || raw.messages || raw.items;
+    if (Array.isArray(nested)) return flattenMessageList(nested);
+    return Object.entries(raw).flatMap(([k, v]) => {
+      if (Array.isArray(v)) return v.map((msg) => `${k}: ${String(msg)}`);
+      if (v && typeof v === 'object') return flattenMessageList(v);
+      if (v === null || v === undefined || v === '') return [];
+      return [`${k}: ${formatPreviewValue(v)}`];
+    });
+  }
+  return [String(raw)];
+}
+
+const dataEntryValidationErrors = computed(() => {
+  const b = dataEntryBatch.value;
+  const raw = b?.validation_summary ?? b?.validation_summary_json ?? props.proposal?.preview_summary?.validation_summary;
+  return flattenMessageList(raw);
+});
+
+const dataEntryChunkErrors = computed(() => {
+  const b = dataEntryBatch.value;
+  const raw = b?.chunk_errors ?? props.proposal?.preview_summary?.chunk_errors;
+  return flattenMessageList(raw);
+});
+
+const dataEntryWarnings = computed(() => {
+  const b = dataEntryBatch.value;
+  const raw = b?.warnings ?? b?.warnings_json;
+  return flattenMessageList(raw);
+});
+
+const dataEntrySampleRows = computed(() => {
+  const b = dataEntryBatch.value;
+  const raw = b?.preview_sample
+    ?? b?.preview_sample_json
+    ?? props.proposal?.preview_summary?.preview_sample
+    ?? props.proposal?.preview_summary?.sample_rows
+    ?? [];
+  if (!Array.isArray(raw)) return [];
+  // Strictly bounded to <= 20 rows so huge imports never freeze the DOM.
+  return raw.slice(0, 20).map((entry, idx) => {
+    if (!entry || typeof entry !== 'object') {
+      return { __rowNumber: idx + 1, fields: { value: entry } };
+    }
+    const inner = (entry.values && typeof entry.values === 'object')
+      ? entry.values
+      : ((entry.data && typeof entry.data === 'object') ? entry.data : entry);
+    const fields = { ...inner };
+    delete fields.__rowNumber;
+    return {
+      __rowNumber: entry.row_number ?? entry.row ?? (idx + 1),
+      fields,
+    };
+  });
+});
+
+const dataEntrySampleColumns = computed(() => {
+  const cols = [];
+  const seen = new Set();
+  for (const row of dataEntrySampleRows.value) {
+    for (const k of Object.keys(row.fields || {})) {
+      if (k.startsWith('__') || k === 'row_number' || k === 'errors') continue;
+      if (!seen.has(k)) {
+        seen.add(k);
+        cols.push(k);
+      }
+    }
+  }
+  return cols;
+});
+
+function isNumericOrCodeValue(val) {
+  if (typeof val === 'number' || typeof val === 'boolean') return true;
+  if (typeof val === 'string' && /^[0-9.,\-/:+]+$/.test(val.trim())) return true;
+  return false;
+}
+
 const proposalAccentColor = computed(() => {
+  if (isDataEntryProposal.value) return '#42A5F5';
   if (isProductionProposal.value) return '#00897B';
   if (isShippingProposal.value) return '#4643a0';
   if (isChargesProposal.value) return '#42A5F5';
@@ -1723,6 +2559,8 @@ const acknowledged = ref(false);
 const typedChallenge = ref('');
 const cancelReason = ref('');
 const hashCopied = ref(false);
+const batchHashCopied = ref(false);
+const rollbackConfirmOpen = ref(false);
 const nowMs = ref(Date.now());
 
 let countdownTimer = null;
@@ -1766,6 +2604,8 @@ watch(
       typedChallenge.value = '';
       cancelReason.value = '';
       hashCopied.value = false;
+      batchHashCopied.value = false;
+      rollbackConfirmOpen.value = false;
     }
   }
 );
@@ -2696,6 +3536,39 @@ async function copyProposalHash() {
   }
 }
 
+async function copyBatchHash() {
+  const h = dataEntryBatch.value?.canonical_hash;
+  if (!h || typeof navigator === 'undefined' || !navigator.clipboard) return;
+  try {
+    await navigator.clipboard.writeText(String(h));
+    batchHashCopied.value = true;
+    setTimeout(() => {
+      batchHashCopied.value = false;
+    }, 1800);
+  } catch {
+    // ignore clipboard permission errors
+  }
+}
+
+async function handleRefreshDataEntryBatch() {
+  if (!dataEntryBatchKey.value) return;
+  await store.fetchDataEntryBatchStatus(dataEntryBatchKey.value, { silent: false });
+}
+
+async function handleResumeDataEntryBatch() {
+  if (!dataEntryBatchKey.value || isDataEntryBusy.value) return;
+  rollbackConfirmOpen.value = false;
+  await store.resumeDataEntryBatch(dataEntryBatchKey.value);
+}
+
+async function handleConfirmRollbackDataEntryBatch() {
+  if (!dataEntryBatchKey.value || isDataEntryBusy.value) return;
+  const res = await store.rollbackDataEntryBatch(dataEntryBatchKey.value);
+  if (res?.ok) {
+    rollbackConfirmOpen.value = false;
+  }
+}
+
 function handleDialogToggle(val) {
   if (!val && !isBusy.value) {
     emit('update:modelValue', false);
@@ -3143,5 +4016,67 @@ function handleCancel() {
   opacity: 0.85;
   cursor: not-allowed;
   user-select: none;
+}
+
+.ai-mut-hero--data-entry {
+  background: linear-gradient(135deg, #0D47A1 0%, #1565C0 40%, #42A5F5 100%);
+}
+
+.ai-mut-data-entry-card {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.03) 0%, rgba(21, 101, 192, 0.04) 40%, rgba(66, 165, 245, 0.07) 100%);
+  border-color: rgba(66, 165, 245, 0.34) !important;
+}
+
+.ai-mut-data-entry-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.ai-mut-data-entry-kpi,
+.ai-mut-data-entry-hash-row,
+.ai-mut-data-entry-progress,
+.ai-mut-de-counter {
+  background: rgba(66, 165, 245, 0.05);
+  border-color: rgba(66, 165, 245, 0.24) !important;
+}
+
+.ai-mut-data-entry-counters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.ai-mut-data-entry-sample-table th {
+  background: rgba(66, 165, 245, 0.09);
+  white-space: nowrap;
+}
+
+.ai-mut-de-scroll-list {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ai-mut-modal--dark .ai-mut-data-entry-card,
+.v-theme--dark .ai-mut-data-entry-card {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.16) 0%, rgba(21, 101, 192, 0.14) 40%, rgba(66, 165, 245, 0.12) 100%);
+  border-color: rgba(66, 165, 245, 0.4) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-data-entry-kpi,
+.ai-mut-modal--dark .ai-mut-data-entry-hash-row,
+.ai-mut-modal--dark .ai-mut-data-entry-progress,
+.ai-mut-modal--dark .ai-mut-de-counter,
+.v-theme--dark .ai-mut-data-entry-kpi,
+.v-theme--dark .ai-mut-data-entry-hash-row,
+.v-theme--dark .ai-mut-data-entry-progress,
+.v-theme--dark .ai-mut-de-counter {
+  background: rgba(66, 165, 245, 0.11);
+  border-color: rgba(66, 165, 245, 0.3) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-data-entry-sample-table th,
+.v-theme--dark .ai-mut-data-entry-sample-table th {
+  background: rgba(66, 165, 245, 0.16);
 }
 </style>

@@ -45,6 +45,8 @@ class ErpSchemaInspector
         'ai_attachments',
         'ai_mutation_proposals',
         'ai_mutation_audit_logs',
+        'ai_data_entry_batches',
+        'ai_data_entry_chunks',
         'ai_proactive_runs',
         'ai_proactive_alerts',
         'ai_proactive_alert_states',
@@ -502,6 +504,69 @@ class ErpSchemaInspector
 
         return in_array($clean, self::SYSTEM_BLOCKED_TABLES, true)
             || in_array($base, self::SYSTEM_BLOCKED_TABLES, true);
+    }
+
+    /**
+     * Determine whether a table is blocked from any AI data-entry or generic mutation access.
+     */
+    public function isMutationBlockedTable(string $table): bool
+    {
+        if ($this->isBlockedTable($table)) {
+            return true;
+        }
+
+        $clean = strtolower(trim($table, " \t\n\r\0\x0B`\"[]"));
+        if (str_contains($clean, '.')) {
+            $parts = explode('.', $clean, 2);
+            $clean = trim($parts[1] ?? '', " \t\n\r\0\x0B`\"[]");
+        }
+
+        if (str_starts_with($clean, 'ai_')) {
+            return true;
+        }
+
+        return in_array($clean, [
+            'users',
+            'roles',
+            'permissions',
+            'audit_logs',
+            'notifications',
+            'mail_settings',
+            'sessions',
+            'personal_access_tokens',
+            'password_reset_tokens',
+            'password_resets',
+            'password_reset_logs',
+        ], true);
+    }
+
+    /**
+     * Return introspected metadata for a single non-blocked table, or null if blocked/missing.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function getTableMetadata(string $table, bool $forceRefresh = false): ?array
+    {
+        $clean = strtolower(trim($table));
+        if ($clean === '' || $this->isBlockedTable($clean)) {
+            return null;
+        }
+
+        $schema = $this->getSchema($forceRefresh);
+
+        return $schema[$clean] ?? null;
+    }
+
+    /**
+     * Return column definitions for a non-blocked table.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getTableColumns(string $table, bool $forceRefresh = false): array
+    {
+        $meta = $this->getTableMetadata($table, $forceRefresh);
+
+        return is_array($meta['columns'] ?? null) ? $meta['columns'] : [];
     }
 
     /**

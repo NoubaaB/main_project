@@ -676,15 +676,16 @@
                   />
                 </div>
 
-                <!-- 4) Stage 4B / 4D / 4E / 4F Mutation Proposal Card OR Retired Legacy CRUD Card -->
+                <!-- 4) Stage 4B / 4D / 4E / 4F / Data Entry Mutation Proposal Card OR Retired Legacy CRUD Card -->
                 <v-card
                   v-if="isMutationProposal"
                   class="rounded-xl border pa-4 mt-4 ai-action-card ai-mutation-proposal-card"
                   :class="{
-                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal && !isProductionProposal && !isShippingProposal,
+                    'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal && !isProductionProposal && !isShippingProposal && !isDataEntryProposal,
                     'ai-mutation-proposal-card--charges': isChargesProposal,
                     'ai-mutation-proposal-card--production': isProductionProposal,
                     'ai-mutation-proposal-card--shippings': isShippingProposal,
+                    'ai-mutation-proposal-card--data-entry': isDataEntryProposal,
                   }"
                   :dir="isCardRtl ? 'rtl' : 'auto'"
                   elevation="0"
@@ -698,19 +699,21 @@
                         variant="tonal"
                       >
                         <v-icon size="18" :color="proposalAccentColor">
-                          {{ isProductionProposal
-                            ? (mutationProposal.executable ? 'mdi-factory' : 'mdi-shield-check-outline')
-                            : (isShippingProposal
-                                ? (mutationProposal.executable ? 'mdi-truck-fast-outline' : 'mdi-shield-check-outline')
-                                : (isChargesProposal
-                                    ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
-                                    : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline'))) }}
+                          {{ isDataEntryProposal
+                            ? 'mdi-database-import-outline'
+                            : (isProductionProposal
+                                ? (mutationProposal.executable ? 'mdi-factory' : 'mdi-shield-check-outline')
+                                : (isShippingProposal
+                                    ? (mutationProposal.executable ? 'mdi-truck-fast-outline' : 'mdi-shield-check-outline')
+                                    : (isChargesProposal
+                                        ? (mutationProposal.executable ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline')
+                                        : (mutationProposal.executable ? 'mdi-cog-sync-outline' : 'mdi-shield-check-outline')))) }}
                         </v-icon>
                       </v-avatar>
                       <div class="min-w-0">
                         <div class="d-flex align-center flex-wrap ga-2">
                           <span class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
-                            {{ $t('ai_mutation_card_title') }}
+                            {{ isDataEntryProposal ? $t('ai_mutation_data_entry_title') : $t('ai_mutation_card_title') }}
                           </span>
                           <v-chip
                             v-if="mutationProposal.module_key"
@@ -732,12 +735,32 @@
                           </v-chip>
                         </div>
                         <div class="text-caption text-medium-emphasis mt-1">
-                          {{ mutationProposal.domain_service || '—' }}
+                          {{ isDataEntryProposal ? $t('ai_mutation_data_entry_subtitle') : (mutationProposal.domain_service || '—') }}
                         </div>
                       </div>
                     </div>
 
                     <div class="d-flex align-center flex-wrap ga-2">
+                      <v-chip
+                        v-if="isDataEntryProposal && dataEntryBatch?.is_synthetic"
+                        size="x-small"
+                        color="#f59e0b"
+                        variant="flat"
+                        class="font-weight-bold text-white"
+                      >
+                        <v-icon start size="12">mdi-flask-outline</v-icon>
+                        {{ $t('ai_mutation_data_entry_synthetic_badge') }}
+                      </v-chip>
+                      <v-chip
+                        v-if="isDataEntryProposal && dataEntryBatchStatus === 'rolled_back'"
+                        size="x-small"
+                        color="#ef4444"
+                        variant="flat"
+                        class="font-weight-bold text-white"
+                      >
+                        <v-icon start size="12">mdi-undo-variant</v-icon>
+                        {{ $t('ai_mutation_data_entry_rolled_back_badge') }}
+                      </v-chip>
                       <v-chip
                         v-if="mutationProposal.risk_level"
                         size="x-small"
@@ -749,12 +772,154 @@
                       </v-chip>
                       <v-chip
                         size="x-small"
-                        :color="mutationStatusColor"
+                        :color="isDataEntryProposal && dataEntryBatchStatus ? dataEntryStatusColor : mutationStatusColor"
                         variant="flat"
                         class="font-weight-bold text-white"
                       >
-                        {{ mutationStatusLabel }}
+                        {{ isDataEntryProposal && dataEntryBatchStatus ? dataEntryStatusLabel : mutationStatusLabel }}
                       </v-chip>
+                    </div>
+                  </div>
+
+                  <!-- AI Data Entry Batch Summary & Live Progress -->
+                  <div v-if="isDataEntryProposal && dataEntryBatch" class="mb-3">
+                    <v-alert
+                      v-if="dataEntryBatch.is_synthetic"
+                      color="#f59e0b"
+                      variant="tonal"
+                      density="compact"
+                      rounded="lg"
+                      icon="mdi-flask-outline"
+                      class="mb-2 text-caption"
+                    >
+                      {{ $t('ai_mutation_data_entry_synthetic_warning') }}
+                    </v-alert>
+
+                    <v-alert
+                      v-if="dataEntryBatchStatus === 'partial_completed'"
+                      color="#f59e0b"
+                      variant="tonal"
+                      density="compact"
+                      rounded="lg"
+                      icon="mdi-alert-outline"
+                      class="mb-2 text-caption"
+                    >
+                      {{ $t('ai_mutation_data_entry_partial_warning') }}
+                    </v-alert>
+
+                    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                      <v-chip
+                        v-if="dataEntryBatch.target_table"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="flat"
+                        class="font-weight-bold text-white ai-mut-card-mono"
+                        dir="ltr"
+                      >
+                        <v-icon start size="12">mdi-table</v-icon>
+                        {{ dataEntryBatch.target_table }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="dataEntryBatch.source_type"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-file-delimited-outline</v-icon>
+                        {{ dataEntrySourceLabel }}
+                      </v-chip>
+
+                      <v-chip
+                        v-if="dataEntryBatch.duplicate_policy"
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="outlined"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-content-duplicate</v-icon>
+                        {{ dataEntryDuplicateLabel }}
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        color="#42A5F5"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <span>{{ $t('ai_mutation_data_entry_total_rows') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.total_rows) }}</span>
+                      </v-chip>
+
+                      <v-chip
+                        size="x-small"
+                        color="#22c55e"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <span>{{ $t('ai_mutation_data_entry_valid_rows') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.valid_rows) }}</span>
+                      </v-chip>
+
+                      <v-chip
+                        v-if="Number(dataEntryBatch.invalid_rows) > 0"
+                        size="x-small"
+                        color="#ef4444"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        <span>{{ $t('ai_mutation_data_entry_invalid_rows') }}:</span>
+                        <span class="ms-1 ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.invalid_rows) }}</span>
+                      </v-chip>
+                    </div>
+
+                    <!-- Live Chunk Progress Strip when queued/running/completed/partial/failed/rolled_back -->
+                    <div
+                      v-if="showDataEntryProgressStrip"
+                      class="ai-data-entry-progress-card rounded-lg border pa-2 mb-2"
+                    >
+                      <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-1 text-caption">
+                        <span class="font-weight-bold">
+                          {{ $t('ai_mutation_data_entry_progress_chunks') }}:
+                          <span class="ai-mut-card-mono" dir="ltr">
+                            {{ formatChargeNum(dataEntryBatch.processed_chunks) }} / {{ formatChargeNum(dataEntryBatch.total_chunks) }}
+                          </span>
+                        </span>
+                        <span class="font-weight-bold ai-mut-card-mono" dir="ltr">
+                          {{ dataEntryProgressPct }}%
+                        </span>
+                      </div>
+                      <v-progress-linear
+                        :model-value="dataEntryProgressPct"
+                        :color="dataEntryStatusColor"
+                        :indeterminate="dataEntryBatchStatus === 'queued' && Number(dataEntryBatch.processed_chunks) === 0"
+                        height="6"
+                        rounded
+                        class="mb-2"
+                      />
+                      <div class="d-flex align-center flex-wrap ga-2 text-caption">
+                        <span class="font-weight-medium" style="color: #22c55e;">
+                          {{ $t('ai_mutation_data_entry_inserted') }}:
+                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.inserted_count) }}</strong>
+                        </span>
+                        <span v-if="Number(dataEntryBatch.updated_count) > 0" class="font-weight-medium" style="color: #42A5F5;">
+                          {{ $t('ai_mutation_data_entry_updated') }}:
+                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.updated_count) }}</strong>
+                        </span>
+                        <span v-if="Number(dataEntryBatch.skipped_count) > 0" class="font-weight-medium text-medium-emphasis">
+                          {{ $t('ai_mutation_data_entry_skipped') }}:
+                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.skipped_count) }}</strong>
+                        </span>
+                        <span v-if="Number(dataEntryBatch.failed_count) > 0" class="font-weight-medium" style="color: #ef4444;">
+                          {{ $t('ai_mutation_data_entry_failed') }}:
+                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.failed_count) }}</strong>
+                        </span>
+                        <span v-if="Number(dataEntryBatch.rolled_back_count) > 0" class="font-weight-medium" style="color: #ef4444;">
+                          {{ $t('ai_mutation_data_entry_rolled_back_count') }}:
+                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.rolled_back_count) }}</strong>
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -2027,7 +2192,86 @@ const isShippingProposal = computed(() =>
   String(mutationProposal.value?.module_key || '').toLowerCase() === 'shippings'
 );
 
+const dataEntryBatchFromProposal = computed(() => {
+  const p = mutationProposal.value;
+  if (!p || typeof p !== 'object') return null;
+  return p.data_entry_batch
+    || p.preview_summary?.data_entry_batch
+    || p.execution_result?.data_entry_batch
+    || null;
+});
+
+const isDataEntryProposal = computed(() =>
+  String(mutationProposal.value?.module_key || '').toLowerCase() === 'data_entry'
+  || Boolean(dataEntryBatchFromProposal.value)
+);
+
+const dataEntryBatch = computed(() => {
+  const raw = dataEntryBatchFromProposal.value;
+  if (!raw) return null;
+  const cached = store.getDataEntryBatch?.(raw.uuid || raw.id);
+  return cached ? { ...raw, ...cached } : raw;
+});
+
+const dataEntryBatchStatus = computed(() =>
+  String(dataEntryBatch.value?.status || '').toLowerCase()
+);
+
+const dataEntryStatusColor = computed(() => {
+  switch (dataEntryBatchStatus.value) {
+    case 'completed':
+      return '#22c55e';
+    case 'partial_completed':
+      return '#f59e0b';
+    case 'failed':
+    case 'rolled_back':
+      return '#ef4444';
+    default:
+      return '#42A5F5';
+  }
+});
+
+const dataEntryStatusLabel = computed(() => {
+  const st = dataEntryBatchStatus.value;
+  if (!st) return '';
+  const key = `ai_mutation_data_entry_status_${st}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : st;
+});
+
+const dataEntrySourceLabel = computed(() => {
+  const src = String(dataEntryBatch.value?.source_type || '').toLowerCase();
+  if (!src) return '';
+  const key = `ai_mutation_data_entry_source_${src}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : src.toUpperCase();
+});
+
+const dataEntryDuplicateLabel = computed(() => {
+  const pol = String(dataEntryBatch.value?.duplicate_policy || '').toLowerCase();
+  if (!pol) return '';
+  const key = `ai_mutation_data_entry_duplicate_${pol}`;
+  const translated = t(key);
+  return translated && translated !== key ? translated : pol;
+});
+
+const dataEntryProgressPct = computed(() => {
+  const b = dataEntryBatch.value;
+  if (!b) return 0;
+  const explicit = Number(b.progress_percentage);
+  if (Number.isFinite(explicit)) return Math.min(100, Math.max(0, explicit));
+  const total = Number(b.total_chunks || 0);
+  const done = Number(b.processed_chunks || 0);
+  if (total <= 0) return 0;
+  return Math.min(100, Math.round((done / total) * 10000) / 100);
+});
+
+const showDataEntryProgressStrip = computed(() =>
+  ['queued', 'running', 'completed', 'partial_completed', 'failed', 'rolled_back'].includes(dataEntryBatchStatus.value)
+);
+
 const proposalAccentColor = computed(() => {
+  if (isDataEntryProposal.value) return '#42A5F5';
   if (isProductionProposal.value) return '#00897B';
   if (isShippingProposal.value) return '#4643a0';
   if (isChargesProposal.value) return '#42A5F5';
@@ -2744,6 +2988,26 @@ function handleRowClick() {
 .ai-msg-row--dark .ai-shipping-notice-bar {
   border-color: rgba(108, 102, 187, 0.38) !important;
   background: rgba(70, 67, 160, 0.16);
+}
+
+.ai-mutation-proposal-card--data-entry {
+  border-color: rgba(66, 165, 245, 0.48) !important;
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.04) 0%, rgba(21, 101, 192, 0.05) 40%, rgba(66, 165, 245, 0.08) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--data-entry {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.18) 0%, rgba(21, 101, 192, 0.15) 40%, rgba(66, 165, 245, 0.12) 100%);
+  border-color: rgba(66, 165, 245, 0.48) !important;
+}
+
+.ai-data-entry-progress-card {
+  border-color: rgba(66, 165, 245, 0.28) !important;
+  background: rgba(66, 165, 245, 0.05);
+}
+
+.ai-msg-row--dark .ai-data-entry-progress-card {
+  border-color: rgba(66, 165, 245, 0.36) !important;
+  background: rgba(66, 165, 245, 0.12);
 }
 
 .ai-mut-card-mono {

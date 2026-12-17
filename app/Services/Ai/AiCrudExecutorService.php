@@ -89,6 +89,8 @@ class AiCrudExecutorService
         'ai_attachments',
         'ai_mutation_proposals',
         'ai_mutation_audit_logs',
+        'ai_data_entry_batches',
+        'ai_data_entry_chunks',
         'ai_proactive_runs',
         'ai_proactive_alerts',
         'ai_proactive_alert_states',

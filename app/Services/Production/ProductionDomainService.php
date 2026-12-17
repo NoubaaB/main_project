@@ -1403,7 +1403,7 @@ class ProductionDomainService
         }
 
         $guardrails = $this->productionGuardrails();
-        $maxBulkItems = max(1, (int) ($guardrails['max_bulk_items'] ?? 200));
+        $maxBulkItems = max(0, (int) ($guardrails['max_bulk_items'] ?? 0)); // 0 or negative = unlimited record count
         $maxBulkTotalMad = (float) ($guardrails['max_bulk_total_mad'] ?? 25000000);
 
         if (empty($items)) {
@@ -1412,7 +1412,7 @@ class ProductionDomainService
             ]);
         }
 
-        if (count($items) > $maxBulkItems) {
+        if ($maxBulkItems > 0 && count($items) > $maxBulkItems) {
             throw ValidationException::withMessages([
                 'items' => ["Bulk draft production creation cannot exceed {$maxBulkItems} items per request."],
             ]);
@@ -2381,7 +2381,7 @@ class ProductionDomainService
             'max_unit_price_mad' => 100000,
             'max_weight_kg' => 500000,
             'max_boxes' => 50000,
-            'max_bulk_items' => 200,
+            'max_bulk_items' => 0,
         ]);
     }
 

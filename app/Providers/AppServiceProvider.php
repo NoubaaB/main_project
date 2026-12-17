@@ -55,6 +55,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationAuditService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationExecutionService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationProposalService::class);
+        $this->app->singleton(\App\Services\Ai\DataEntry\DataEntryTableRegistry::class);
+        $this->app->singleton(\App\Services\Ai\DataEntry\AiDataEntryImportParser::class);
+        $this->app->singleton(\App\Services\Ai\DataEntry\AiDataEntryProposalBuilder::class);
+        $this->app->singleton(\App\Services\Ai\DataEntry\AiDataEntryExecutionService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\SparePartsProposalBuilder::class);
         $this->app->singleton(\App\Services\Ai\Mutations\ChargesProposalBuilder::class);
         $this->app->singleton(\App\Services\Ai\Mutations\ProductionProposalBuilder::class);
@@ -69,6 +73,7 @@ class AppServiceProvider extends ServiceProvider
             $registry->register($app->make(\App\Services\Ai\Tools\ProposeChargeMutationTool::class));
             $registry->register($app->make(\App\Services\Ai\Tools\ProposeProductionMutationTool::class));
             $registry->register($app->make(\App\Services\Ai\Tools\ProposeShippingMutationTool::class));
+            $registry->register($app->make(\App\Services\Ai\Mutations\Tools\ProposeDataEntryBatchTool::class));
 
             return $registry;
         });

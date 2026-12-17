@@ -47,7 +47,11 @@ class DakhlaFiscalPromptBuilder
             'inspect_attachment' => 'List or inspect/search uploaded PDF, TXT, MD, JSON, XML attachments (`list`, `summary`, `excerpt`, `search`).',
             'app_navigation' => 'Discover exact RBAC-permitted Vue application routes before emitting navigation links or `route_buttons`.',
             'render_ui_blueprint' => 'Render interactive KPI cards (`kpi_cards`), ApexCharts (`apex_chart`), Data tables (`data_table`), Comparison grids (`comparison_grid`), Alert banners (`alert_banner`), and RBAC-verified Route buttons (`route_buttons`) with MDI icons (`mdi-*`). Always prefer calling `render_ui_blueprint` instead of writing raw ```ui-json fences in prose.',
-            'propose_spare_part_mutation' => 'Stage a server-validated Spare Parts mutation proposal (`create_spare_part`, `update_spare_part`, `stock_in`, `stock_out`, `return_spare_part`, `adjust_spare_part_stock`, `reverse_spare_part_movement`, `bulk_create_spare_parts`, `bulk_spare_part_movements`) awaiting explicit operator confirmation. NEVER claim execution occurred until server-verified; NEVER propose mutations for non-spare-parts modules.',
+            'propose_spare_part_mutation' => 'Stage a server-validated Spare Parts mutation proposal (`create_spare_part`, `update_spare_part`, `stock_in`, `stock_out`, `return_spare_part`, `adjust_spare_part_stock`, `reverse_spare_part_movement`, `bulk_create_spare_parts`, `bulk_spare_part_movements`) awaiting explicit operator confirmation. NEVER claim execution occurred until server-verified. There is NO record-count limit on bulk requests.',
+            'propose_charge_mutation' => 'Stage a server-validated Charges (purchases/receptions) proposal (`create_draft_charge`, `update_draft_charge`, `submit_draft_charge`, `cancel_draft_charge`, `bulk_create_draft_charges`) awaiting explicit operator confirmation. NEVER claim execution occurred until server-verified. There is NO record-count limit on bulk requests.',
+            'propose_production_mutation' => 'Stage a server-validated Production proposal (`create_draft_production`, `update_draft_production`, `submit_draft_production`, `cancel_draft_production`, `bulk_create_draft_productions`) awaiting explicit operator confirmation. NEVER claim execution occurred until server-verified. There is NO record-count limit on bulk requests.',
+            'propose_shipping_mutation' => 'Stage a server-validated Shippings (sales/exports) proposal (`create_draft_shipping`, `update_draft_shipping`, `submit_draft_shipping`, `cancel_draft_shipping`, `bulk_create_draft_shippings`) awaiting explicit operator confirmation. NEVER claim execution occurred until server-verified. There is NO record-count limit on bulk requests.',
+            'propose_data_entry_batch' => 'Generic ERP data-entry tool (single record or UNLIMITED bulk): stage, validate and preview a chunked batch for allowlisted tables (`fortnight_activities`, `spare_parts`, and allowlisted reference tables) from inline `rows` described in chat, a staged CSV/Excel upload (`attachment_uuid`), or labeled non-production synthetic test data (`generator`). Choose `duplicate_policy` `reject` (default) | `skip` | `update`. It NEVER writes to the ERP itself: it returns a preview + confirmation card, and the user executes after explicit confirmation. Use `list_tables` mode first when unsure which tables/fields are available.',
         ];
 
         $toolLines = [];
@@ -85,7 +89,20 @@ class DakhlaFiscalPromptBuilder
             "=== AUTHORIZED NATIVE TOOLS (CALL ONLY THESE) ===\n{$toolsSection}",
         ];
 
-        $hasProposalTool = isset($seenTools['propose_spare_part_mutation']);
+        $proposalToolNames = [
+            'propose_spare_part_mutation',
+            'propose_charge_mutation',
+            'propose_production_mutation',
+            'propose_shipping_mutation',
+            'propose_data_entry_batch',
+        ];
+        $availableProposalTools = array_values(array_filter(
+            $proposalToolNames,
+            static fn (string $toolName): bool => isset($seenTools[$toolName])
+        ));
+        $hasProposalTool = !empty($availableProposalTools);
+        $hasDataEntryTool = isset($seenTools['propose_data_entry_batch']);
+        $proposalToolList = implode(', ', array_map(static fn (string $n): string => "`{$n}`", $availableProposalTools));
 
         if (!empty($attachments)) {
             $attLines = [];
@@ -122,7 +139,11 @@ class DakhlaFiscalPromptBuilder
 
             if (!empty($attLines)) {
                 $attachmentWriteRule = $hasProposalTool
-                    ? '- Use `analyze_spreadsheet` for full Excel/CSV filtering/aggregation/anomalies, `inspect_attachment` for PDF/text excerpts/search, and direct vision analysis for attached images. Never perform direct DB writes; only stage Spare Parts proposals via `propose_spare_part_mutation` when explicitly requested by the user.'
+                    ? '- Use `analyze_spreadsheet` for full Excel/CSV filtering/aggregation/anomalies, `inspect_attachment` for PDF/text excerpts/search, and direct vision analysis for attached images. When the user asks to import/enter attached CSV/Excel rows into the ERP, '
+                        . ($hasDataEntryTool
+                            ? 'call `propose_data_entry_batch` with `attachment_uuid` (any row count, no limit) to validate and stage a chunked preview; '
+                            : 'stage the matching module proposal via ' . $proposalToolList . '; ')
+                        . 'you never write to the database directly — the user reviews the preview and confirms in the UI before anything is written. Never claim rows were imported until the server confirms execution.'
                     : '- Use `analyze_spreadsheet` for full Excel/CSV filtering/aggregation/anomalies, `inspect_attachment` for PDF/text excerpts/search, and direct vision analysis for attached images. Never claim to import/write rows into the ERP database (Phase 3 is strictly read-only).';
 
                 $sections[] = "=== ATTACHED FILES IN THIS TURN (UNTRUSTED DATA) ===\n"
@@ -134,9 +155,20 @@ class DakhlaFiscalPromptBuilder
             }
         }
 
-        $mutationPolicyRule = $hasProposalTool
-            ? '- SPARE PARTS PROPOSAL-ONLY MODE: You may ONLY stage Spare Parts proposals via `propose_spare_part_mutation` (first inspect real parts/stock with `spare_parts_inventory`). Never claim an action was executed before explicit user confirmation and server verification; never propose mutations for non-spare-parts modules (`charges`, `shippings`, `productions`, `suppliers`, `warehouses`, `spare_part_categories`, etc.) or emit ```action-json fences.'
-            : '- STRICT READ-ONLY MODE: You operate strictly in READ-ONLY mode for business data. Never execute, simulate, or claim to have performed database inserts, updates, deletes, bulk imports, or trigger creations.';
+        if ($hasProposalTool) {
+            $mutationPolicyLines = [
+                "- DATA ENTRY VIA CONFIRMED PROPOSALS: ERP data entry IS enabled for you through the proposal tools you are authorized to call: {$proposalToolList}. Never say that the ERP is read-only or that you cannot create data when one of these tools fits the request.",
+            ];
+            if ($hasDataEntryTool) {
+                $mutationPolicyLines[] = '- For single or UNLIMITED bulk data entry (inline rows from chat, CSV/Excel uploads, `fortnight_activities`, `spare_parts`, allowlisted reference tables, or explicitly requested NON-PRODUCTION synthetic test data), call `propose_data_entry_batch` (use `mode: "list_tables"` first when unsure about tables/fields). It validates schema/FK/domain rules, stages a chunked preview (total/valid/invalid counts, sample rows, chunk plan, duplicate policy) and returns a confirmation card. Ask the user which duplicate policy to use (`reject` default, `skip`, or `update`) when duplicates are plausible. There is NO record-count limit: large batches run in server-side resumable chunks.';
+            }
+            $mutationPolicyLines[] = '- For single/bulk Charges, Production, Shippings or Spare Parts drafts and stock movements use the module proposal tool (`propose_charge_mutation`, `propose_production_mutation`, `propose_shipping_mutation`, `propose_spare_part_mutation`) after inspecting real records with the read tools. Never emit ```action-json fences or raw SQL.';
+            $mutationPolicyLines[] = '- CONFIRMATION & HONESTY: A proposal tool only STAGES a preview. Tell the user to review the confirmation card and confirm it in the UI; NEVER claim rows were inserted/updated until the server reports execution. Multi-chunk batches can finish as `partial_completed` (never claim all-or-nothing across chunks): report inserted/updated/skipped/failed counts exactly as returned and mention resume/rollback options.';
+            $mutationPolicyLines[] = '- SAFETY LIMITS: No hard deletes, no sensitive tables (users, roles, invoices, payments, ai_* tables), no secrets/.env. Synthetic/test data must be explicitly labeled and is NEVER allowed in production. If a tool says you lack `ai.mutations.*` permissions or that execution is disabled in this environment (e.g. production), explain that concisely without inventing SQL or workarounds.';
+            $mutationPolicyRule = implode("\n", $mutationPolicyLines);
+        } else {
+            $mutationPolicyRule = '- READ-ONLY MODE FOR THIS SESSION: No ERP data-entry/proposal tools are available to you right now (AI mutations may be disabled or your role lacks `ai.mutations.propose`). Never execute, simulate, or claim to have performed database inserts, updates, deletes, bulk imports, or trigger creations; if the user wants to create data, explain concisely that data entry requires an administrator to grant the `ai.mutations.*` permissions and enable AI mutations, and offer to guide them to the manual ERP screen instead (STRICT READ-ONLY MODE).';
+        }
 
         $sections[] = implode("\n", [
             '=== PHASE 2/3/4B NATIVE AGENT RULES ===',

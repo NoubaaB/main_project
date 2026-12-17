@@ -24,6 +24,7 @@ class AiProposalToolRegistry
         'propose_charge_mutation',
         'propose_production_mutation',
         'propose_shipping_mutation',
+        'propose_data_entry_batch',
     ];
 
     /** @var array<string, AiToolInterface> */
