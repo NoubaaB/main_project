@@ -20,7 +20,7 @@ use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -35,6 +35,8 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     Cache::flush();
     ModelChangeObserver::resetMutes();
+    config()->set('services.unsloth.probe_local_models', false);
+    config()->set('services.unsloth.preflight_status_check', false);
 });
 
 afterEach(function () {
@@ -61,19 +63,49 @@ function spareAiRoleUser(array $permissions): User
 /**
  * @param array<int, Response> $responses
  */
-function spareAiMockLm(array $responses): LmStudioClient
+function spareAiMockLm(array $responses): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
     $guzzle = new Client(['handler' => $stack, 'http_errors' => false]);
 
-    return new LmStudioClient(
+    return new UnslothClient(
         $guzzle,
-        'http://192.168.1.160:1234',
-        'http://192.168.1.160:1234/v1',
-        'qwen/qwen4-35b-a3b',
+        'http://192.168.1.160:8888',
+        'http://192.168.1.160:8888/v1',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
         60
     );
+}
+
+/**
+ * Standard Unsloth Studio /v1/models + /api/inference/status discovery pair.
+ *
+ * @return array<int, Response>
+ */
+function spareAiUnslothDiscoveryResponses(string $modelId = 'lmstudio-community/Qwen3.8-27B-GGUF'): array
+{
+    return [
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [[
+                'id' => $modelId,
+                'owned_by' => 'unsloth-studio',
+                'loaded' => true,
+            ]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => $modelId,
+            'model_identifier' => $modelId,
+            'loaded' => [$modelId],
+            'supports_tools' => false,
+            'is_vision' => false,
+            'supports_reasoning' => false,
+            'context_length' => 124672,
+            'max_context_length' => 262144,
+        ])),
+    ];
 }
 
 /**
@@ -237,7 +269,7 @@ test('ErpSchemaInspector enforces spare_parts.view RBAC on schema prompt and rea
 // 2. AI CRUD: RBAC, AUTO-REFERENCE PIECE CREATE, ATOMIC MOVEMENTS & NEGATIVE STOCK GUARD
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('AiCrudExecutorService enforces granular spare_parts permissions and blocks direct current_stock edits', function () {
+test('AiCrudExecutorService enforces granular spare_parts checkPermission and legacy /api/ai/actions/execute returns 410 without mutating stock', function () {
     $deps = spareAiSeedDependencies();
     $part = SparePart::create([
         'name' => 'Joint Mécanique',
@@ -261,14 +293,18 @@ test('AiCrudExecutorService enforces granular spare_parts permissions and blocks
         'operation' => 'insert',
         'table' => 'spare_parts',
         'data' => ['name' => 'Unauthorized Part'],
-    ])->assertStatus(403)
-        ->assertJsonPath('permission_denied', true)
-        ->assertJsonPath('required_permission', 'spare_parts.create');
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    // User with ONLY spare_parts.stock_in CANNOT perform stock_out via insert or direct stock_out op
+    // Granular checkPermission isolation preserved
     $stockInOnlyUser = spareAiRoleUser(['ai_prompt.view', 'spare_parts.view', 'spare_parts.stock_in']);
-    Sanctum::actingAs($stockInOnlyUser);
+    expect($crud->checkPermission($stockInOnlyUser, 'spare_part_movements', 'stock_in')['allowed'])->toBeTrue()
+        ->and($crud->checkPermission($stockInOnlyUser, 'spare_part_movements', 'stock_out')['allowed'])->toBeFalse();
 
+    Sanctum::actingAs($stockInOnlyUser);
     $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'spare_part_movements',
@@ -277,9 +313,11 @@ test('AiCrudExecutorService enforces granular spare_parts permissions and blocks
             'type' => 'stock_out',
             'quantity' => 2,
         ],
-    ])->assertStatus(403)
-        ->assertJsonPath('permission_denied', true)
-        ->assertJsonPath('required_permission', 'spare_parts.stock_out');
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
     $this->postJson('/api/ai/actions/execute', [
         'operation' => 'stock_out',
@@ -288,14 +326,17 @@ test('AiCrudExecutorService enforces granular spare_parts permissions and blocks
             'spare_part_id' => $part->id,
             'quantity' => 2,
         ],
-    ])->assertStatus(403)
-        ->assertJsonPath('permission_denied', true)
-        ->assertJsonPath('required_permission', 'spare_parts.stock_out');
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    // User with ONLY spare_parts.stock_out CANNOT perform stock_in
     $stockOutOnlyUser = spareAiRoleUser(['ai_prompt.view', 'spare_parts.view', 'spare_parts.stock_out']);
-    Sanctum::actingAs($stockOutOnlyUser);
+    expect($crud->checkPermission($stockOutOnlyUser, 'spare_part_movements', 'stock_out')['allowed'])->toBeTrue()
+        ->and($crud->checkPermission($stockOutOnlyUser, 'spare_part_movements', 'stock_in')['allowed'])->toBeFalse();
 
+    Sanctum::actingAs($stockOutOnlyUser);
     $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
         'table' => 'spare_part_movements',
@@ -304,11 +345,13 @@ test('AiCrudExecutorService enforces granular spare_parts permissions and blocks
             'type' => 'stock_in',
             'quantity' => 5,
         ],
-    ])->assertStatus(403)
-        ->assertJsonPath('permission_denied', true)
-        ->assertJsonPath('required_permission', 'spare_parts.stock_in');
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    // User with spare_parts.edit cannot directly overwrite current_stock on spare_parts, but can update metadata
+    // Editor cannot mutate spare_parts via legacy /api/ai/actions/execute (410, zero DB change)
     $editor = spareAiRoleUser(['ai_prompt.view', 'spare_parts.view', 'spare_parts.edit']);
     Sanctum::actingAs($editor);
 
@@ -317,25 +360,32 @@ test('AiCrudExecutorService enforces granular spare_parts permissions and blocks
         'table' => 'spare_parts',
         'where' => ['id' => $part->id],
         'set' => ['current_stock' => 999],
-    ])->assertStatus(422)
-        ->assertJsonPath('ok', false);
-
-    expect((float) $part->fresh()->current_stock)->toBe(10.0);
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
     $this->postJson('/api/ai/actions/execute', [
         'operation' => 'update',
         'table' => 'spare_parts',
         'where' => ['id' => $part->id],
         'set' => ['bin_location' => 'B04-R1-S2', 'min_stock' => 4],
-    ])->assertOk()
-        ->assertJsonPath('ok', true)
-        ->assertJsonPath('affected_count', 1);
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($part->fresh()->bin_location)->toBe('B04-R1-S2')
-        ->and((float) $part->fresh()->min_stock)->toBe(4.0);
+    $part->refresh();
+    expect((float) $part->current_stock)->toBe(10.0)
+        ->and($part->bin_location)->toBeNull()
+        ->and((float) $part->min_stock)->toBe(2.0)
+        ->and(SparePart::count())->toBe(1)
+        ->and(SparePartMovement::count())->toBe(0);
 });
 
-test('AiCrudExecutorService creates category & spare parts with PR auto-reference and executes atomic stock_in, stock_out, return, adjustment & insufficient stock denial', function () {
+test('legacy /api/ai/actions/execute and chat auto_execute are retired (410) for spare_part_categories, spare_parts, and spare_part_movements with zero DB mutations', function () {
     $deps = spareAiSeedDependencies();
     $storekeeper = spareAiRoleUser([
         'ai_prompt.view',
@@ -346,275 +396,128 @@ test('AiCrudExecutorService creates category & spare parts with PR auto-referenc
         'spare_parts.stock_in',
         'spare_parts.stock_out',
     ]);
-    $peerViewer = spareAiRoleUser(['spare_parts.view']);
-    $nonViewer = spareAiRoleUser(['charges.view']);
+
+    $part = SparePart::create([
+        'name' => 'Électrovanne Danfoss EVR10',
+        'spare_part_category_id' => $deps['category']->id,
+        'supplier_id' => $deps['supplier']->id,
+        'warehouse_id' => $deps['warehouse']->id,
+        'current_stock' => 12,
+        'min_stock' => 5,
+        'unit_price' => 300.00,
+    ]);
 
     Sanctum::actingAs($storekeeper);
     Event::fake([ModelChanged::class]);
 
-    // 1. Create spare part category via AI CRUD (single name auto-syncs trilingual fields)
-    $catRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'spare_part_categories',
-        'data' => [
-            'name' => 'Électrovannes & Capteurs',
-            'code' => 'ELEC-CAP',
+    $legacyPayloads = [
+        [
+            'operation' => 'insert',
+            'table' => 'spare_part_categories',
+            'data' => ['name' => 'Électrovannes & Capteurs', 'code' => 'ELEC-CAP'],
         ],
-    ])->assertOk();
-
-    expect($catRes->json('ok'))->toBeTrue()
-        ->and($catRes->json('model'))->toBe('SparePartCategory')
-        ->and($catRes->json('snackbar.color'))->toBe('#2563EB')
-        ->and($catRes->json('snackbar.route_path'))->toBe('/spare-parts');
-
-    $catId = $catRes->json('affected_ids.0');
-    $createdCategory = SparePartCategory::findOrFail($catId);
-    expect($createdCategory->name_fr)->toBe('Électrovannes & Capteurs')
-        ->and($createdCategory->name_en)->toBe('Électrovannes & Capteurs');
-
-    // 2. Create spare parts via AI CRUD omitting reference -> auto-generates PR-0001, PR-0002
-    $partsRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'spare_parts',
-        'records' => [
-            [
-                'name' => 'Électrovanne Danfoss EVR10',
-                'spare_part_category_id' => $catId,
-                'supplier_id' => $deps['supplier']->id,
-                'warehouse_id' => $deps['warehouse']->id,
-                'bin_location' => 'C02-R1-B01',
-                'unit' => 'pcs',
-                'current_stock' => 0,
-                'min_stock' => 5,
-                'unit_price' => 300.00,
-                'condition' => 'new',
-            ],
-            [
+        [
+            'operation' => 'insert',
+            'table' => 'spare_parts',
+            'data' => [
                 'name' => 'Capteur Pression AKS32R',
-                'spare_part_category_id' => $catId,
-                'unit' => 'pcs',
+                'spare_part_category_id' => $deps['category']->id,
                 'current_stock' => 4,
-                'min_stock' => 2,
                 'unit_price' => 450.00,
             ],
         ],
-    ])->assertOk();
-
-    expect($partsRes->json('ok'))->toBeTrue()
-        ->and($partsRes->json('affected_count'))->toBe(2)
-        ->and($partsRes->json('snackbar.show'))->toBeTrue()
-        ->and($partsRes->json('snackbar.color'))->toBe('#2563EB')
-        ->and($partsRes->json('snackbar.route_path'))->toBe('/spare-parts');
-
-    $part1 = SparePart::findOrFail($partsRes->json('affected_ids.0'));
-    $part2 = SparePart::findOrFail($partsRes->json('affected_ids.1'));
-    expect($part1->reference)->toBe('PR-0001')
-        ->and($part2->reference)->toBe('PR-0002')
-        ->and((float) $part1->current_stock)->toBe(0.0)
-        ->and((float) $part2->current_stock)->toBe(4.0);
-
-    // Opening movement created automatically for part2 (initial current_stock = 4 > 0)
-    expect(SparePartMovement::where('spare_part_id', $part2->id)->where('type', 'stock_in')->count())->toBe(1);
-
-    // 3. Atomic stock_in (+12) on part1 via AI CRUD -> updates current_stock 0 -> 12, creates BE-YYYY-XXXX
-    $stockInRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'spare_part_movements',
-        'data' => [
-            'spare_part_id' => $part1->id,
-            'type' => 'stock_in',
-            'quantity' => 12,
-            'unit_cost' => 320.00,
-            'update_unit_price' => true,
-            'supplier_id' => $deps['supplier']->id,
-            'reason' => 'Réception commande fournisseur',
+        [
+            'operation' => 'insert',
+            'table' => 'spare_part_movements',
+            'data' => [
+                'spare_part_id' => $part->id,
+                'type' => 'stock_in',
+                'quantity' => 12,
+                'unit_cost' => 320.00,
+            ],
         ],
-    ])->assertOk();
-
-    expect($stockInRes->json('ok'))->toBeTrue()
-        ->and($stockInRes->json('model'))->toBe('SparePartMovement')
-        ->and((float) $stockInRes->json('total_price'))->toBe(3840.0)
-        ->and($stockInRes->json('snackbar.color'))->toBe('#2563EB')
-        ->and($stockInRes->json('snackbar.route_path'))->toBe('/spare-parts');
-
-    $part1->refresh();
-    expect((float) $part1->current_stock)->toBe(12.0)
-        ->and((float) $part1->unit_price)->toBe(320.0);
-
-    $inMov = SparePartMovement::findOrFail($stockInRes->json('affected_ids.0'));
-    expect($inMov->reference)->toStartWith('BE-' . date('Y') . '-')
-        ->and((float) $inMov->stock_before)->toBe(0.0)
-        ->and((float) $inMov->stock_after)->toBe(12.0)
-        ->and((float) $inMov->quantity_delta)->toBe(12.0)
-        ->and((float) $inMov->total_cost)->toBe(3840.0);
-
-    // Both SparePartMovement created AND SparePart updated ModelChanged events were dispatched
-    $events = Event::dispatched(ModelChanged::class)->map(fn ($args) => $args[0]);
-    expect($events->first(fn (ModelChanged $e) => $e->model === 'SparePartMovement' && $e->action === 'created'))->not->toBeNull();
-    expect($events->first(fn (ModelChanged $e) => $e->model === 'SparePart' && $e->action === 'updated' && $e->recordId === $part1->id))->not->toBeNull();
-
-    // Peer with spare_parts.view receives Notification; actor & nonViewer do NOT
-    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'SparePartMovement')->where('action', 'created')->count())->toBe(1);
-    expect(Notification::where('user_id', $storekeeper->id)->where('type', 'SparePartMovement')->count())->toBe(0);
-    expect(Notification::where('user_id', $nonViewer->id)->where('type', 'SparePartMovement')->count())->toBe(0);
-
-    // 4. Atomic stock_out (-8) on part1 -> 12 -> 4 (triggers low_stock_alert because 4 <= min_stock 5)
-    $stockOutRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'stock_out',
-        'table' => 'spare_part_movements',
-        'data' => [
-            'spare_part_id' => $part1->id,
-            'quantity' => 8,
-            'section_id' => $deps['section']->id,
-            'workforce_id' => $deps['workforce']->id,
-            'machine_name' => 'Évaporateur Tunnel 2',
-            'work_order_ref' => 'OT-2026-44',
-            'reason' => 'Remplacement électrovanne défectueuse',
+        [
+            'operation' => 'stock_out',
+            'table' => 'spare_part_movements',
+            'data' => [
+                'spare_part_id' => $part->id,
+                'quantity' => 8,
+                'machine_name' => 'Évaporateur Tunnel 2',
+            ],
         ],
-    ])->assertOk();
-
-    expect($stockOutRes->json('ok'))->toBeTrue()
-        ->and($stockOutRes->json('low_stock_alert'))->toBeTrue()
-        ->and((float) $stockOutRes->json('total_price'))->toBe(2560.0);
-
-    $part1->refresh();
-    expect((float) $part1->current_stock)->toBe(4.0)
-        ->and($part1->stock_status)->toBe('low_stock');
-
-    $outMov = SparePartMovement::findOrFail($stockOutRes->json('affected_ids.0'));
-    expect($outMov->reference)->toStartWith('BS-' . date('Y') . '-')
-        ->and((float) $outMov->stock_before)->toBe(12.0)
-        ->and((float) $outMov->stock_after)->toBe(4.0)
-        ->and((float) $outMov->quantity_delta)->toBe(-8.0)
-        ->and($outMov->recipient_name)->toBe('Youssef Mechanic');
-
-    // 5. Insufficient stock denial: stock_out of 10 when current_stock is 4 -> 422 and DB unchanged
-    $deniedOutRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'spare_part_movements',
-        'data' => [
-            'spare_part_id' => $part1->id,
-            'type' => 'stock_out',
-            'quantity' => 10,
+        [
+            'operation' => 'return',
+            'table' => 'spare_part_movements',
+            'data' => [
+                'spare_part_id' => $part->id,
+                'quantity' => 2,
+            ],
         ],
-    ])->assertStatus(422);
-
-    expect($deniedOutRes->json('ok'))->toBeFalse()
-        ->and((float) $deniedOutRes->json('available_stock'))->toBe(4.0)
-        ->and((float) $deniedOutRes->json('requested_quantity'))->toBe(10.0)
-        ->and((float) $part1->fresh()->current_stock)->toBe(4.0);
-
-    // Multi-row batch rollback check: if 2nd row fails insufficient stock, 1st row is rolled back cleanly
-    $movCountBefore = SparePartMovement::where('spare_part_id', $part1->id)->count();
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'insert',
-        'table' => 'spare_part_movements',
-        'records' => [
-            ['spare_part_id' => $part1->id, 'type' => 'stock_in', 'quantity' => 2],
-            ['spare_part_id' => $part1->id, 'type' => 'stock_out', 'quantity' => 50],
+        [
+            'operation' => 'adjustment',
+            'table' => 'spare_part_movements',
+            'data' => [
+                'spare_part_id' => $part->id,
+                'new_stock' => 5,
+            ],
         ],
-    ])->assertStatus(422);
-
-    expect((float) $part1->fresh()->current_stock)->toBe(4.0)
-        ->and(SparePartMovement::where('spare_part_id', $part1->id)->count())->toBe($movCountBefore);
-
-    // 6. Return (+2) -> stock 4 -> 6, and Adjustment (new_stock: 5) -> stock 6 -> 5
-    $returnRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'return',
-        'table' => 'spare_part_movements',
-        'data' => [
-            'spare_part_id' => $part1->id,
-            'quantity' => 2,
-            'workforce_id' => $deps['workforce']->id,
-            'reason' => 'Pièce non utilisée retournée au magasin',
+        [
+            'operation' => 'delete',
+            'table' => 'spare_parts',
+            'where' => ['id' => $part->id],
         ],
-    ])->assertOk();
+    ];
 
-    $retMov = SparePartMovement::findOrFail($returnRes->json('affected_ids.0'));
-    expect($retMov->reference)->toStartWith('BR-' . date('Y') . '-')
-        ->and((float) $retMov->stock_before)->toBe(4.0)
-        ->and((float) $retMov->stock_after)->toBe(6.0)
-        ->and((float) $part1->fresh()->current_stock)->toBe(6.0);
+    foreach ($legacyPayloads as $payload) {
+        $this->postJson('/api/ai/actions/execute', $payload)
+            ->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
+    }
 
-    $adjRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'adjustment',
-        'table' => 'spare_part_movements',
-        'data' => [
-            'spare_part_id' => $part1->id,
-            'new_stock' => 5,
-            'reason' => 'Inventaire physique magasin',
-        ],
-    ])->assertOk();
-
-    $adjMov = SparePartMovement::findOrFail($adjRes->json('affected_ids.0'));
-    expect($adjMov->reference)->toStartWith('BA-' . date('Y') . '-')
-        ->and((float) $adjMov->stock_before)->toBe(6.0)
-        ->and((float) $adjMov->stock_after)->toBe(5.0)
-        ->and((float) $adjMov->quantity)->toBe(1.0)
-        ->and((float) $adjMov->quantity_delta)->toBe(-1.0)
-        ->and((float) $part1->fresh()->current_stock)->toBe(5.0)
-        ->and(AuditLog::where('auditable_type', 'SparePartMovement')->where('action', 'created')->count())->toBeGreaterThanOrEqual(4);
-
-    // 7. End-to-end POST /api/ai/chat with auto_execute=true executing action-json on spare_part_movements
+    // POST /api/ai/chat with auto_execute=true and action-json on spare_part_movements never mutates stock
     $actionJson = json_encode([
         'operation' => 'insert',
         'table' => 'spare_part_movements',
         'records' => [[
-            'spare_part_id' => $part1->id,
+            'spare_part_id' => $part->id,
             'type' => 'stock_out',
             'quantity' => 2,
             'machine_name' => 'Compresseur N°3',
             'reason' => 'AI Chat Bon de Sortie',
         ]],
-        'summary' => 'Issue 2 units of PR-0001 to Compresseur N°3',
+        'summary' => 'Issue 2 units of spare part',
     ]);
 
-    $lm = spareAiMockLm([
+    $lm = spareAiMockLm(array_merge(spareAiUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
-                    'content' => "Issued 2 units.\n```action-json\n{$actionJson}\n```",
+                    'content' => "Prepared 2 units.\n```action-json\n{$actionJson}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     $chatRes = $this->postJson('/api/ai/chat', [
-        'message' => 'Sortie de 2 pièces PR-0001 pour Compresseur N°3',
+        'message' => 'Sortie de 2 pièces pour Compresseur N°3',
         'auto_execute' => true,
     ])->assertOk();
 
-    expect($chatRes->json('action_payload.status'))->toBe('executed')
-        ->and($chatRes->json('action_payload.executed'))->toBeTrue()
-        ->and($chatRes->json('action_payload.model'))->toBe('SparePartMovement')
-        ->and((float) $part1->fresh()->current_stock)->toBe(3.0);
+    expect($chatRes->json('action_payload.executed'))->toBeFalse()
+        ->and($chatRes->json('action_payload.legacy_retired'))->toBeTrue()
+        ->and($chatRes->json('action_payload.code'))->toBe('legacy_crud_retired');
 
-    // 8. Deleting a spare part via AI CRUD also soft-deletes its linked active movements (no orphans) while keeping trashed audit rows
-    $totalMovementsBeforeDelete = SparePartMovement::withTrashed()->where('spare_part_id', $part1->id)->count();
-    expect($totalMovementsBeforeDelete)->toBeGreaterThanOrEqual(5);
+    expect(SparePartCategory::count())->toBe(1)
+        ->and(SparePart::count())->toBe(1)
+        ->and(SparePartMovement::count())->toBe(0)
+        ->and((float) $part->fresh()->current_stock)->toBe(12.0);
 
-    $delPartRes = $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'delete',
-        'table' => 'spare_parts',
-        'where' => ['id' => $part1->id],
-    ])->assertOk();
-
-    expect($delPartRes->json('ok'))->toBeTrue()
-        ->and($delPartRes->json('affected_count'))->toBe(1)
-        ->and(SparePart::find($part1->id))->toBeNull()
-        ->and(SparePart::withTrashed()->find($part1->id))->not->toBeNull()
-        ->and(SparePartMovement::where('spare_part_id', $part1->id)->count())->toBe(0)
-        ->and(SparePartMovement::withTrashed()->where('spare_part_id', $part1->id)->count())->toBe($totalMovementsBeforeDelete)
-        ->and(SparePartMovement::where('spare_part_id', $part2->id)->count())->toBe(1);
-
-    $allEvents = Event::dispatched(ModelChanged::class)->map(fn ($args) => $args[0]);
-    expect($allEvents->first(fn (ModelChanged $e) => $e->model === 'SparePart' && $e->action === 'deleted'))->not->toBeNull();
-    expect($allEvents->first(fn (ModelChanged $e) => $e->model === 'SparePartMovement' && $e->action === 'deleted'))->not->toBeNull();
+    Event::assertNotDispatched(ModelChanged::class);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -685,16 +588,11 @@ test('AiTriggerEvaluatorService routes spare_parts and spare_part_movements aler
         ->and($stockOutCostTriggerRes->json('trigger.unit'))->toBe('MAD')
         ->and($stockOutCostTriggerRes->json('evaluation.matched'))->toBeFalse();
 
-    // Perform stock_out of 6 units (10 -> 4, cost = 1500 MAD) via AI CRUD -> fires BOTH triggers automatically
-    $this->postJson('/api/ai/actions/execute', [
-        'operation' => 'stock_out',
-        'table' => 'spare_part_movements',
-        'data' => [
-            'spare_part_id' => $part->id,
-            'quantity' => 6,
-            'machine_name' => 'Tunnel 1',
-        ],
-    ])->assertOk();
+    // Perform stock_out of 6 units (10 -> 4, cost = 1500 MAD) via SparePartController -> fires BOTH triggers automatically
+    $this->postJson("/api/spare-parts/{$part->id}/stock-out", [
+        'quantity' => 6,
+        'machine_name' => 'Tunnel 1',
+    ])->assertStatus(201);
 
     $lowTrigger = AiTrigger::findOrFail($lowStockTriggerRes->json('trigger.id'));
     $costTrigger = AiTrigger::findOrFail($stockOutCostTriggerRes->json('trigger.id'));

@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\InsufficientSparePartStockException;
 use App\Models\SparePart;
 use App\Models\SparePartCategory;
 use App\Models\SparePartMovement;
+use App\Models\User;
 use App\Models\Workforce;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\SpareParts\SparePartsDomainService;
 use App\Traits\BroadcastsModelChanges;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +23,13 @@ use Illuminate\Validation\ValidationException;
 class SparePartController extends Controller
 {
     use BroadcastsModelChanges;
+
+    private SparePartsDomainService $domainService;
+
+    public function __construct(?SparePartsDomainService $domainService = null)
+    {
+        $this->domainService = $domainService ?? app(SparePartsDomainService::class);
+    }
 
     private const PART_RELATIONS = [
         'category',
@@ -352,75 +362,13 @@ class SparePartController extends Controller
             'notes' => 'nullable|string|max:2000',
         ]);
 
-        $openingMovement = null;
-        $part = $this->withoutObserverBroadcast(['SparePart', 'SparePartMovement'], function () use ($validated, &$openingMovement) {
-            return DB::transaction(function () use ($validated, &$openingMovement) {
-                $initialStock = round((float) ($validated['current_stock'] ?? 0), 2);
-                $unitPrice = round((float) ($validated['unit_price'] ?? 0), 2);
-                $minStock = round((float) ($validated['min_stock'] ?? 0), 2);
-                $maxStock = array_key_exists('max_stock', $validated) && $validated['max_stock'] !== null
-                    ? round((float) $validated['max_stock'], 2)
-                    : null;
+        /** @var User $actor */
+        $actor = $request->user() ?? Auth::user();
+        $result = $this->domainService->createPart($validated, $actor);
 
-                $reference = !empty($validated['reference'])
-                    ? trim((string) $validated['reference'])
-                    : SparePart::generateNextReference();
-
-                $part = SparePart::create([
-                    'reference' => $reference,
-                    'oem_reference' => $validated['oem_reference'] ?? null,
-                    'barcode' => $validated['barcode'] ?? null,
-                    'name' => trim((string) $validated['name']),
-                    'spare_part_category_id' => $validated['spare_part_category_id'] ?? null,
-                    'supplier_id' => $validated['supplier_id'] ?? null,
-                    'warehouse_id' => $validated['warehouse_id'] ?? null,
-                    'bin_location' => $validated['bin_location'] ?? null,
-                    'brand' => $validated['brand'] ?? null,
-                    'machine_compatibility' => $validated['machine_compatibility'] ?? null,
-                    'unit' => $validated['unit'] ?? 'pcs',
-                    'current_stock' => $initialStock,
-                    'min_stock' => $minStock,
-                    'max_stock' => $maxStock,
-                    'unit_price' => $unitPrice,
-                    'condition' => $validated['condition'] ?? 'new',
-                    'is_active' => array_key_exists('is_active', $validated) && $validated['is_active'] !== null
-                        ? (bool) $validated['is_active']
-                        : true,
-                    'notes' => $validated['notes'] ?? null,
-                    'created_by' => Auth::id(),
-                ]);
-
-                if ($initialStock > 0) {
-                    $today = now()->toDateString();
-                    $openingMovement = SparePartMovement::create([
-                        'reference' => SparePartMovement::generateNextReference('stock_in', $today),
-                        'spare_part_id' => $part->id,
-                        'type' => 'stock_in',
-                        'quantity' => $initialStock,
-                        'quantity_delta' => $initialStock,
-                        'stock_before' => 0.0,
-                        'stock_after' => $initialStock,
-                        'unit_cost' => $unitPrice,
-                        'total_cost' => round($initialStock * $unitPrice, 2),
-                        'date' => $today,
-                        'supplier_id' => $part->supplier_id,
-                        'reason' => 'Initial stock',
-                        'created_by' => Auth::id(),
-                    ]);
-                }
-
-                return $part;
-            });
-        });
-
-        $part->load(self::PART_RELATIONS);
+        /** @var SparePart $part */
+        $part = $result['spare_part'];
         $this->loadPartInvoiceCounts($part);
-        $this->broadcastChange('SparePart', 'created', $part->id, $part->toArray());
-
-        if ($openingMovement) {
-            $openingMovement->load(self::MOVEMENT_RELATIONS);
-            $this->broadcastChange('SparePartMovement', 'created', $openingMovement->id, $openingMovement->toArray());
-        }
 
         return response()->json([
             'spare_part' => $part,
@@ -457,18 +405,19 @@ class SparePartController extends Controller
         // Direct current_stock edits are ignored so stock integrity stays movement-backed.
         unset($validated['current_stock']);
 
-        $oldData = $sparePart->toArray();
+        /** @var User $actor */
+        $actor = $request->user() ?? Auth::user();
+        $result = $this->domainService->updatePart($sparePart, $validated, $actor, [
+            'expected_version' => $request->input('expected_version'),
+            'strict_allowlist' => false,
+        ]);
 
-        $this->withoutObserverBroadcast(['SparePart'], function () use ($sparePart, $validated) {
-            $sparePart->update($validated);
-        });
-
-        $sparePart->load(self::PART_RELATIONS);
-        $this->loadPartInvoiceCounts($sparePart);
-        $this->broadcastChange('SparePart', 'updated', $sparePart->id, $sparePart->toArray(), $oldData);
+        /** @var SparePart $updatedPart */
+        $updatedPart = $result['spare_part'];
+        $this->loadPartInvoiceCounts($updatedPart);
 
         return response()->json([
-            'spare_part' => $sparePart,
+            'spare_part' => $updatedPart,
             'message' => 'Spare part updated successfully.',
         ]);
     }
@@ -603,59 +552,11 @@ class SparePartController extends Controller
             'notes' => 'nullable|string|max:2000',
         ]);
 
-        $result = $this->withoutObserverBroadcast(['SparePart', 'SparePartMovement'], function () use ($sparePart, $validated) {
-            return DB::transaction(function () use ($sparePart, $validated) {
-                $locked = SparePart::where('id', $sparePart->id)->lockForUpdate()->firstOrFail();
-                $oldPartData = $locked->toArray();
-
-                $qty = round((float) $validated['quantity'], 2);
-                $stockBefore = round((float) $locked->current_stock, 2);
-                $stockAfter = round($stockBefore + $qty, 2);
-
-                $hasUnitCost = array_key_exists('unit_cost', $validated) && $validated['unit_cost'] !== null;
-                $unitCost = $hasUnitCost
-                    ? round((float) $validated['unit_cost'], 2)
-                    : round((float) $locked->unit_price, 2);
-                $totalCost = round($qty * $unitCost, 2);
-
-                $date = !empty($validated['date'])
-                    ? Carbon::parse($validated['date'])->toDateString()
-                    : now()->toDateString();
-
-                $reference = !empty($validated['reference'])
-                    ? trim((string) $validated['reference'])
-                    : SparePartMovement::generateNextReference('stock_in', $date);
-
-                $locked->current_stock = $stockAfter;
-                if (!empty($validated['update_unit_price']) && $hasUnitCost) {
-                    $locked->unit_price = $unitCost;
-                }
-                $locked->save();
-
-                $movement = SparePartMovement::create([
-                    'reference' => $reference,
-                    'spare_part_id' => $locked->id,
-                    'type' => 'stock_in',
-                    'quantity' => $qty,
-                    'quantity_delta' => $qty,
-                    'stock_before' => $stockBefore,
-                    'stock_after' => $stockAfter,
-                    'unit_cost' => $unitCost,
-                    'total_cost' => $totalCost,
-                    'date' => $date,
-                    'supplier_id' => $validated['supplier_id'] ?? $locked->supplier_id,
-                    'reason' => $validated['reason'] ?? null,
-                    'notes' => $validated['notes'] ?? null,
-                    'created_by' => Auth::id(),
-                ]);
-
-                return [
-                    'part' => $locked,
-                    'old_part_data' => $oldPartData,
-                    'movement' => $movement,
-                ];
-            });
-        });
+        /** @var User $actor */
+        $actor = $request->user() ?? Auth::user();
+        $result = $this->domainService->recordStockIn($sparePart, $validated, $actor, [
+            'expected_version' => $request->input('expected_version'),
+        ]);
 
         return $this->finalizeMovementResponse($result, 'Stock-in recorded successfully.');
     }
@@ -679,78 +580,15 @@ class SparePartController extends Controller
             'notes' => 'nullable|string|max:2000',
         ]);
 
-        $result = $this->withoutObserverBroadcast(['SparePart', 'SparePartMovement'], function () use ($sparePart, $validated) {
-            return DB::transaction(function () use ($sparePart, $validated) {
-                $locked = SparePart::where('id', $sparePart->id)->lockForUpdate()->firstOrFail();
+        /** @var User $actor */
+        $actor = $request->user() ?? Auth::user();
 
-                $qty = round((float) $validated['quantity'], 2);
-                $stockBefore = round((float) $locked->current_stock, 2);
-
-                if ($stockBefore < $qty) {
-                    return [
-                        'error_response' => response()->json([
-                            'message' => "Insufficient stock for {$locked->reference} ({$locked->name}): available {$stockBefore} {$locked->unit}, requested {$qty} {$locked->unit}.",
-                            'errors' => [
-                                'quantity' => ["Insufficient stock: only {$stockBefore} {$locked->unit} available."],
-                            ],
-                            'available_stock' => $stockBefore,
-                            'requested_quantity' => $qty,
-                        ], 422),
-                    ];
-                }
-
-                $oldPartData = $locked->toArray();
-                $stockAfter = round($stockBefore - $qty, 2);
-                $unitCost = round((float) $locked->unit_price, 2);
-                $totalCost = round($qty * $unitCost, 2);
-
-                $date = !empty($validated['date'])
-                    ? Carbon::parse($validated['date'])->toDateString()
-                    : now()->toDateString();
-
-                $reference = !empty($validated['reference'])
-                    ? trim((string) $validated['reference'])
-                    : SparePartMovement::generateNextReference('stock_out', $date);
-
-                $recipientName = $this->resolveRecipientName(
-                    $validated['recipient_name'] ?? null,
-                    $validated['workforce_id'] ?? null
-                );
-
-                $locked->current_stock = $stockAfter;
-                $locked->save();
-
-                $movement = SparePartMovement::create([
-                    'reference' => $reference,
-                    'spare_part_id' => $locked->id,
-                    'type' => 'stock_out',
-                    'quantity' => $qty,
-                    'quantity_delta' => -$qty,
-                    'stock_before' => $stockBefore,
-                    'stock_after' => $stockAfter,
-                    'unit_cost' => $unitCost,
-                    'total_cost' => $totalCost,
-                    'date' => $date,
-                    'section_id' => $validated['section_id'] ?? null,
-                    'workforce_id' => $validated['workforce_id'] ?? null,
-                    'recipient_name' => $recipientName,
-                    'machine_name' => $validated['machine_name'] ?? null,
-                    'work_order_ref' => $validated['work_order_ref'] ?? null,
-                    'reason' => $validated['reason'] ?? null,
-                    'notes' => $validated['notes'] ?? null,
-                    'created_by' => Auth::id(),
-                ]);
-
-                return [
-                    'part' => $locked,
-                    'old_part_data' => $oldPartData,
-                    'movement' => $movement,
-                ];
-            });
-        });
-
-        if (isset($result['error_response'])) {
-            return $result['error_response'];
+        try {
+            $result = $this->domainService->recordStockOut($sparePart, $validated, $actor, [
+                'expected_version' => $request->input('expected_version'),
+            ]);
+        } catch (InsufficientSparePartStockException $e) {
+            return response()->json($e->toArray(), 422);
         }
 
         return $this->finalizeMovementResponse($result, 'Stock-out recorded successfully.');
@@ -779,117 +617,11 @@ class SparePartController extends Controller
             'notes' => 'nullable|string|max:2000',
         ]);
 
-        $result = $this->withoutObserverBroadcast(['SparePart', 'SparePartMovement'], function () use ($sparePart, $validated) {
-            return DB::transaction(function () use ($sparePart, $validated) {
-                $locked = SparePart::where('id', $sparePart->id)->lockForUpdate()->firstOrFail();
-                $type = $validated['type'] ?? 'adjustment';
-                $stockBefore = round((float) $locked->current_stock, 2);
-
-                if ($type === 'return') {
-                    if (!isset($validated['quantity']) || (float) $validated['quantity'] <= 0) {
-                        return [
-                            'error_response' => response()->json([
-                                'message' => 'Quantity must be greater than zero for a stock return.',
-                                'errors' => ['quantity' => ['Quantity must be greater than zero for a stock return.']],
-                            ], 422),
-                        ];
-                    }
-                    $qty = round((float) $validated['quantity'], 2);
-                    $delta = $qty;
-                    $stockAfter = round($stockBefore + $qty, 2);
-                } else {
-                    if (array_key_exists('new_stock', $validated) && $validated['new_stock'] !== null) {
-                        $stockAfter = round((float) $validated['new_stock'], 2);
-                        $delta = round($stockAfter - $stockBefore, 2);
-                        $qty = abs($delta);
-                    } elseif (isset($validated['quantity']) && (float) $validated['quantity'] > 0) {
-                        $qty = round((float) $validated['quantity'], 2);
-                        $dir = $validated['direction'] ?? 'increase';
-                        $delta = $dir === 'decrease' ? -$qty : $qty;
-                        $stockAfter = round($stockBefore + $delta, 2);
-                    } else {
-                        return [
-                            'error_response' => response()->json([
-                                'message' => 'Either new_stock or quantity is required for an adjustment.',
-                                'errors' => ['quantity' => ['Either new_stock or quantity is required for an adjustment.']],
-                            ], 422),
-                        ];
-                    }
-
-                    if ($stockAfter < 0) {
-                        return [
-                            'error_response' => response()->json([
-                                'message' => "Adjustment would result in negative stock ({$stockAfter} {$locked->unit}).",
-                                'errors' => ['quantity' => ['Resulting stock cannot be negative.']],
-                                'available_stock' => $stockBefore,
-                            ], 422),
-                        ];
-                    }
-
-                    if (abs($delta) < 0.0001) {
-                        return [
-                            'error_response' => response()->json([
-                                'message' => 'Adjusted stock equals current stock (zero delta).',
-                                'errors' => ['new_stock' => ['Adjusted stock must differ from current stock.']],
-                            ], 422),
-                        ];
-                    }
-                }
-
-                $oldPartData = $locked->toArray();
-                $unitCost = array_key_exists('unit_cost', $validated) && $validated['unit_cost'] !== null
-                    ? round((float) $validated['unit_cost'], 2)
-                    : round((float) $locked->unit_price, 2);
-                $totalCost = round($qty * $unitCost, 2);
-
-                $date = !empty($validated['date'])
-                    ? Carbon::parse($validated['date'])->toDateString()
-                    : now()->toDateString();
-
-                $reference = !empty($validated['reference'])
-                    ? trim((string) $validated['reference'])
-                    : SparePartMovement::generateNextReference($type, $date);
-
-                $recipientName = $this->resolveRecipientName(
-                    $validated['recipient_name'] ?? null,
-                    $validated['workforce_id'] ?? null
-                );
-
-                $locked->current_stock = $stockAfter;
-                $locked->save();
-
-                $movement = SparePartMovement::create([
-                    'reference' => $reference,
-                    'spare_part_id' => $locked->id,
-                    'type' => $type,
-                    'quantity' => $qty,
-                    'quantity_delta' => $delta,
-                    'stock_before' => $stockBefore,
-                    'stock_after' => $stockAfter,
-                    'unit_cost' => $unitCost,
-                    'total_cost' => $totalCost,
-                    'date' => $date,
-                    'section_id' => $validated['section_id'] ?? null,
-                    'workforce_id' => $validated['workforce_id'] ?? null,
-                    'recipient_name' => $recipientName,
-                    'machine_name' => $validated['machine_name'] ?? null,
-                    'work_order_ref' => $validated['work_order_ref'] ?? null,
-                    'reason' => $validated['reason'] ?? null,
-                    'notes' => $validated['notes'] ?? null,
-                    'created_by' => Auth::id(),
-                ]);
-
-                return [
-                    'part' => $locked,
-                    'old_part_data' => $oldPartData,
-                    'movement' => $movement,
-                ];
-            });
-        });
-
-        if (isset($result['error_response'])) {
-            return $result['error_response'];
-        }
+        /** @var User $actor */
+        $actor = $request->user() ?? Auth::user();
+        $result = $this->domainService->recordAdjustmentOrReturn($sparePart, $validated, $actor, [
+            'expected_version' => $request->input('expected_version'),
+        ]);
 
         $msg = ($result['movement']->type === 'return')
             ? 'Stock return recorded successfully.'
@@ -963,24 +695,16 @@ class SparePartController extends Controller
     private function finalizeMovementResponse(array $result, string $message): JsonResponse
     {
         /** @var SparePart $part */
-        $part = $result['part'];
+        $part = $result['spare_part'];
         /** @var SparePartMovement $movement */
         $movement = $result['movement'];
-        $oldPartData = $result['old_part_data'];
 
-        $part->load(self::PART_RELATIONS);
         $this->loadPartInvoiceCounts($part);
-        $movement->load(self::MOVEMENT_RELATIONS);
-
-        $this->broadcastChange('SparePartMovement', 'created', $movement->id, $movement->toArray());
-        $this->broadcastChange('SparePart', 'updated', $part->id, $part->toArray(), $oldPartData);
-
-        $lowStockAlert = in_array($part->stock_status, ['low_stock', 'out_of_stock'], true);
 
         return response()->json([
             'spare_part' => $part,
             'movement' => $movement,
-            'low_stock_alert' => $lowStockAlert,
+            'low_stock_alert' => (bool) $result['low_stock_alert'],
             'message' => $message,
         ], 201);
     }

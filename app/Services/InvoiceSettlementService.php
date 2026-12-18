@@ -555,6 +555,7 @@ class InvoiceSettlementService
                         $dispatch['snapshot']
                     );
                     $webPush->sendToUsers($dispatch['user_ids'], $payload);
+                    $webPush->recordDomainPushDispatch($dispatch['user_ids'], "{$dispatch['model']}:created:{$dispatch['record_id']}");
                 } catch (\Throwable $e) {
                     Log::warning('[InvoiceSettlementService] WebPush send failed: ' . $e->getMessage());
                 }

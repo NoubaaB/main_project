@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Role;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -24,13 +25,22 @@ class CheckPermission
             ], 403);
         }
 
-        // Super admins bypass all checks
-        if ($user->isSuperAdmin()) {
+        // Support pipe-separated OR-permissions (e.g. "supplier_invoices.create|supplier_invoices.settlement")
+        $permissions = array_values(array_filter(array_map('trim', explode('|', $permission))));
+
+        $hasExplicitOptIn = false;
+        foreach ($permissions as $perm) {
+            if (Role::isExplicitOptInPermission($perm)) {
+                $hasExplicitOptIn = true;
+                break;
+            }
+        }
+
+        // Super admins bypass standard checks, but NEVER explicit opt-in permissions
+        if (!$hasExplicitOptIn && $user->isSuperAdmin()) {
             return $next($request);
         }
 
-        // Support pipe-separated OR-permissions (e.g. "supplier_invoices.create|supplier_invoices.settlement")
-        $permissions = array_values(array_filter(array_map('trim', explode('|', $permission))));
         $authorized = false;
         foreach ($permissions as $perm) {
             if ($user->hasPermission($perm)) {

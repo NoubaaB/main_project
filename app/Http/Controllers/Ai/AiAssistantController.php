@@ -3,35 +3,71 @@
 namespace App\Http\Controllers\Ai;
 
 use App\Http\Controllers\Controller;
+use App\Models\AiAttachment;
 use App\Models\AiConversation;
 use App\Models\AiMessage;
+use App\Models\AiMutationProposal;
+use App\Models\AiToolCall;
 use App\Models\User;
+use App\Services\Ai\Agent\AiAgentOrchestrator;
+use App\Services\Ai\Agent\AiPermissionGuard;
+use App\Services\Ai\Agent\AiToolExecutionLogger;
+use App\Services\Ai\Agent\AiToolInterface;
+use App\Services\Ai\Agent\AiToolRegistry;
 use App\Services\Ai\AiCrudExecutorService;
 use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\AiUiBlueprintService;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
+use App\Services\Ai\Multimodal\AiFileIngestService;
+use App\Services\Ai\Mutations\AiMutationAuditService;
+use App\Services\Ai\Mutations\AiProposalToolRegistry;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 class AiAssistantController extends Controller
 {
+    private AiAgentOrchestrator $orchestrator;
+    private AiToolRegistry $toolRegistry;
+    private AiProposalToolRegistry $proposalToolRegistry;
+    private AiPermissionGuard $permissionGuard;
+    private AiToolExecutionLogger $toolLogger;
+    private AiFileIngestService $fileIngest;
+    private AiMutationAuditService $mutationAudit;
+
     public function __construct(
-        private LmStudioClient $lm,
+        private UnslothClient $lm,
         private ErpSchemaInspector $schemaInspector,
         private AppRouteCatalogService $routeCatalog,
         private DakhlaFiscalPromptBuilder $promptBuilder,
         private AiUiBlueprintService $uiBlueprint,
         private AiCrudExecutorService $crudExecutor,
-        private AiTriggerEvaluatorService $triggerEvaluator
+        private AiTriggerEvaluatorService $triggerEvaluator,
+        ?AiAgentOrchestrator $orchestrator = null,
+        ?AiToolRegistry $toolRegistry = null,
+        ?AiPermissionGuard $permissionGuard = null,
+        ?AiToolExecutionLogger $toolLogger = null,
+        ?AiFileIngestService $fileIngest = null,
+        ?AiProposalToolRegistry $proposalToolRegistry = null,
+        ?AiMutationAuditService $mutationAudit = null
     ) {
+        $this->orchestrator = $orchestrator ?? app(AiAgentOrchestrator::class);
+        $this->toolRegistry = $toolRegistry ?? app(AiToolRegistry::class);
+        $this->permissionGuard = $permissionGuard ?? app(AiPermissionGuard::class);
+        $this->toolLogger = $toolLogger ?? app(AiToolExecutionLogger::class);
+        $this->fileIngest = $fileIngest ?? app(AiFileIngestService::class);
+        $this->proposalToolRegistry = $proposalToolRegistry ?? app(AiProposalToolRegistry::class);
+        $this->mutationAudit = $mutationAudit ?? app(AiMutationAuditService::class);
     }
 
     /**
@@ -113,7 +149,8 @@ class AiAssistantController extends Controller
                 'supports_reasoning' => true,
                 'thinking_modes' => ['off', 'low', 'medium', 'high'],
                 'supports_vision' => false,
-                'supports_tools' => true,
+                'supports_tools' => false,
+                'capabilities_detected' => false,
                 'tag' => $online ? 'Unsloth Studio' : 'Fallback',
             ];
             $resolvedDefault = $userDefaultRaw;
@@ -272,6 +309,274 @@ class AiAssistantController extends Controller
     }
 
     /**
+     * List native AI agent tools currently authorized for the authenticated user.
+     */
+    public function tools(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $authorized = $this->toolRegistry->getAuthorizedTools($user);
+
+        $tools = [];
+        foreach ($authorized as $tool) {
+            $tools[] = [
+                'name' => $tool->name(),
+                'description' => $tool->description(),
+                'read_only' => $tool->isReadOnly(),
+                'timeout_seconds' => $tool->timeoutSeconds(),
+                'required_permissions' => $tool->requiredPermissions(),
+                'parameters' => $tool->parametersSchema(),
+            ];
+        }
+
+        $proposalTools = [];
+        foreach ($this->proposalToolRegistry->getAuthorizedTools($user) as $pTool) {
+            $proposalTools[] = [
+                'name' => $pTool->name(),
+                'description' => $pTool->description(),
+                'read_only' => $pTool->isReadOnly(),
+                'timeout_seconds' => $pTool->timeoutSeconds(),
+                'required_permissions' => $pTool->requiredPermissions(),
+                'parameters' => $pTool->parametersSchema(),
+            ];
+        }
+
+        return response()->json([
+            'ok' => true,
+            'tools' => $tools,
+            'proposal_tools' => $proposalTools,
+            'count' => count($tools),
+        ]);
+    }
+
+    /**
+     * Query paginated native AI tool execution audit logs scoped to the user (or filterable by admins).
+     */
+    public function toolCalls(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $user->loadMissing('role');
+
+        $canInspectAllUsers = $user->isSuperAdmin() || $user->hasPermission('users.manage');
+        $query = AiToolCall::query();
+
+        if (!$canInspectAllUsers) {
+            $query->forUser($user);
+        } elseif ($request->filled('user_id') && is_numeric($request->input('user_id'))) {
+            $query->forUser((int) $request->input('user_id'));
+        }
+
+        if ($request->filled('agent_run_id')) {
+            $runId = trim((string) $request->input('agent_run_id'));
+            if ($runId !== '') {
+                $query->forRun($runId);
+            }
+        }
+
+        if ($request->filled('conversation_id') && is_numeric($request->input('conversation_id'))) {
+            $query->where('conversation_id', (int) $request->input('conversation_id'));
+        }
+
+        if ($request->filled('tool_name')) {
+            $toolName = trim((string) $request->input('tool_name'));
+            if ($toolName !== '') {
+                $query->where('tool_name', $toolName);
+            }
+        }
+
+        if ($request->filled('status')) {
+            $status = trim((string) $request->input('status'));
+            if ($status !== '') {
+                $query->where('status', $status);
+            }
+        }
+
+        if ($request->boolean('incomplete_only')) {
+            $query->incomplete();
+        }
+
+        $perPage = max(1, min(100, (int) $request->input('per_page', 25)));
+        $paginator = $query->orderByDesc('id')->paginate($perPage);
+        $canViewSql = $user->canViewAISql();
+
+        return response()->json([
+            'ok' => true,
+            'tool_calls' => $paginator->getCollection()
+                ->map(fn (AiToolCall $row): array => $row->toClientSummary($canViewSql))
+                ->values()
+                ->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ]);
+    }
+
+    /**
+     * Upload a multimodal attachment (image, spreadsheet, PDF, document) strictly owned by the authenticated user.
+     */
+    public function uploadAttachment(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'file' => 'required|file|max:20480',
+            'conversation_id' => 'nullable|integer|min:1',
+            'incognito' => 'nullable|boolean',
+        ]);
+
+        $incognito = (bool) ($validated['incognito'] ?? false);
+        $conversationId = null;
+        if (!$incognito && !empty($validated['conversation_id'])) {
+            $conv = AiConversation::forUser($user)->find((int) $validated['conversation_id']);
+            if (!$conv) {
+                return response()->json(['ok' => false, 'message' => 'Conversation not found.'], 404);
+            }
+            $conversationId = $conv->id;
+        }
+
+        try {
+            $attachment = $this->fileIngest->ingestUploadedFile($user, $request->file('file'), [
+                'conversation_id' => $conversationId,
+                'incognito' => $incognito,
+            ]);
+
+            return response()->json([
+                'ok' => true,
+                'attachment' => $attachment->toClientPayload(),
+                'snackbar' => [
+                    'show' => true,
+                    'title' => 'File Uploaded',
+                    'subtitle' => $attachment->original_name,
+                    'actor_name' => $user->name,
+                    'color' => '#42A5F5',
+                    'icon' => 'mdi-paperclip-check',
+                    'timestamp' => now()->toIso8601String(),
+                ],
+            ], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        } catch (Throwable $e) {
+            Log::warning('[AiAssistantController] Attachment upload failed: ' . $e->getMessage(), [
+                'user_id' => $user->id,
+            ]);
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'Failed to process uploaded file.',
+            ], 422);
+        }
+    }
+
+    /**
+     * Return safe attachment metadata for the owning user only.
+     */
+    public function showAttachment(Request $request, string $uuid): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $attachment = AiAttachment::forUser($user)->notExpired()->where('uuid', trim($uuid))->first();
+        if (!$attachment) {
+            return response()->json(['ok' => false, 'message' => 'Attachment not found.'], 404);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'attachment' => $attachment->toClientPayload(),
+        ]);
+    }
+
+    /**
+     * Stream an authenticated image preview strictly to its owning user.
+     */
+    public function previewAttachment(Request $request, string $uuid)
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $attachment = AiAttachment::forUser($user)->notExpired()->where('uuid', trim($uuid))->first();
+        if (!$attachment || $attachment->kind !== AiAttachment::KIND_IMAGE) {
+            return response()->json(['ok' => false, 'message' => 'Image attachment not found.'], 404);
+        }
+
+        $disk = $attachment->storage_disk ?: 'local';
+        if (!$attachment->storage_path || !Storage::disk($disk)->exists($attachment->storage_path)) {
+            return response()->json(['ok' => false, 'message' => 'Stored file is missing.'], 404);
+        }
+
+        return response()->file(Storage::disk($disk)->path($attachment->storage_path), [
+            'Content-Type' => $attachment->mime_type ?: 'image/jpeg',
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * Download a private AI attachment strictly to its owning user.
+     */
+    public function downloadAttachment(Request $request, string $uuid)
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $attachment = AiAttachment::forUser($user)->notExpired()->where('uuid', trim($uuid))->first();
+        if (!$attachment) {
+            return response()->json(['ok' => false, 'message' => 'Attachment not found.'], 404);
+        }
+
+        $disk = $attachment->storage_disk ?: 'local';
+        if (!$attachment->storage_path || !Storage::disk($disk)->exists($attachment->storage_path)) {
+            return response()->json(['ok' => false, 'message' => 'Stored file is missing.'], 404);
+        }
+
+        return response()->download(
+            Storage::disk($disk)->path($attachment->storage_path),
+            $attachment->original_name,
+            [
+                'Content-Type' => $attachment->mime_type ?: 'application/octet-stream',
+                'Cache-Control' => 'private, no-store',
+                'X-Content-Type-Options' => 'nosniff',
+            ]
+        );
+    }
+
+    /**
+     * Soft-delete a user-owned AI attachment and remove its private storage file.
+     */
+    public function deleteAttachment(Request $request, string $uuid): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $attachment = AiAttachment::forUser($user)->notExpired()->where('uuid', trim($uuid))->first();
+        if (!$attachment) {
+            return response()->json(['ok' => false, 'message' => 'Attachment not found.'], 404);
+        }
+
+        $name = $attachment->original_name;
+        $this->fileIngest->deleteAttachment($attachment);
+
+        return response()->json([
+            'ok' => true,
+            'deleted' => true,
+            'uuid' => $uuid,
+            'snackbar' => [
+                'show' => true,
+                'title' => 'Attachment Removed',
+                'subtitle' => $name,
+                'actor_name' => $user->name,
+                'color' => '#42A5F5',
+                'icon' => 'mdi-paperclip-remove',
+                'timestamp' => now()->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
      * Real-time CoT SSE streaming chat endpoint (loading_model -> meta -> querying_db/excel -> thinking -> answer -> ui/action/trigger -> done).
      */
     public function chatStream(Request $request): StreamedResponse|JsonResponse
@@ -283,6 +588,7 @@ class AiAssistantController extends Controller
 
         return response()->stream(function () use ($prepared): void {
             @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
+            @ignore_user_abort(true);
 
             /** @var User $user */
             $user = $prepared['user'];
@@ -293,6 +599,8 @@ class AiAssistantController extends Controller
             $autoExecute = $prepared['auto_execute'];
             $excelData = $prepared['excel_data'];
             $excelMeta = $prepared['excel_meta'];
+            /** @var EloquentCollection<int, AiAttachment> $attachments */
+            $attachments = $prepared['attachments'];
             /** @var AiConversation|null $conversation */
             $conversation = $prepared['conversation'];
             /** @var AiMessage|null $replyTo */
@@ -306,6 +614,13 @@ class AiAssistantController extends Controller
                 $this->ensureModelLoadedIfNeeded($targetModel, function (array $stagePayload): void {
                     $this->emitSse('stage', $stagePayload);
                 });
+
+                $visionCheck = $this->validateTurnVisionSupport($user, $targetModel, $attachments);
+                if ($visionCheck !== null) {
+                    $this->emitSse('error', $visionCheck);
+                    return;
+                }
+
                 $contextLength = $this->resolveModelContextLength($targetModel);
 
                 // Step 2: Persist user turn (only when NOT incognito), classify intent & emit meta
@@ -316,7 +631,7 @@ class AiAssistantController extends Controller
                     if ($conversation === null) {
                         $conversation = AiConversation::create([
                             'user_id' => $user->id,
-                            'title' => $this->deriveConversationTitle($prompt, $excelMeta),
+                            'title' => $this->deriveConversationTitle($prompt, $excelMeta, $attachments),
                             'model_id' => $targetModel,
                             'thinking_mode' => $thinkingMode,
                             'last_message_at' => now(),
@@ -333,6 +648,228 @@ class AiAssistantController extends Controller
                         'thinking_mode' => $thinkingMode,
                         'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
                     ]);
+
+                    $this->attachTurnAttachments($attachments, $conversation, $userMessage);
+                }
+
+                $useNativeAgent = $this->shouldUseNativeAgent($user, $targetModel, $intentInfo, $excelData, $attachments->all());
+
+                if ($useNativeAgent) {
+                    $authorizedTools = array_merge(
+                        $this->toolRegistry->getAuthorizedTools($user),
+                        $this->proposalToolRegistry->getAuthorizedTools($user)
+                    );
+
+                    $this->emitSse('meta', [
+                        'conversation_id' => $conversation?->id,
+                        'user_message_id' => $userMessage?->id,
+                        'model' => $targetModel,
+                        'thinking_mode' => $thinkingMode,
+                        'incognito' => $incognito,
+                        'intent' => $intentInfo['intent'],
+                        'agent_mode' => 'native_tools',
+                        'available_tools' => array_values(array_map(
+                            static fn (AiToolInterface $tool): string => $tool->name(),
+                            $authorizedTools
+                        )),
+                        'attachments' => $attachments->map(fn (AiAttachment $a) => $a->toClientPayload())->values()->all(),
+                        'permissions' => [
+                            'select_model' => $user->canSelectAIModel(),
+                            'view_thinking' => $canViewThinking,
+                            'view_sql' => $canViewSql,
+                        ],
+                    ]);
+
+                    $messages = $this->buildNativeAgentMessages(
+                        $user,
+                        $prompt,
+                        $authorizedTools,
+                        $conversation,
+                        $userMessage,
+                        $replyTo,
+                        $contextLength,
+                        $attachments->all()
+                    );
+
+                    $thinkingDeltaEmitted = false;
+                    $thinkingDoneEmitted = false;
+                    $streamedProposals = [];
+                    $fenceProcessor = $this->createStreamFenceProcessor(
+                        function (string $text) use (&$thinkingDoneEmitted): void {
+                            if (!$thinkingDoneEmitted) {
+                                $thinkingDoneEmitted = true;
+                                $this->emitSse('thinking_done', ['elapsed_ms' => 0, 'has_reasoning' => false]);
+                            }
+                            $this->emitSse('answer_delta', ['delta' => $text]);
+                        },
+                        function (): void {
+                            $this->emitSse('stage', [
+                                'stage' => 'synthesizing',
+                                'label' => 'Rendering structured view...',
+                            ]);
+                        }
+                    );
+
+                    $agentResult = $this->orchestrator->run(
+                        $user,
+                        $messages,
+                        $targetModel,
+                        [
+                            'stream' => true,
+                            'thinking_mode' => $thinkingMode,
+                            'incognito' => $incognito,
+                            'conversation_id' => $conversation?->id,
+                            'can_view_sql' => $canViewSql,
+                            'can_view_thinking' => $canViewThinking,
+                            'attachment_uuids' => $attachments->pluck('uuid')->all(),
+                        ],
+                        [
+                            'onStage' => fn (array $stage) => $this->emitSse('stage', $stage),
+                            'onToolStart' => fn (array $payload) => $this->emitSse('tool_start', $payload),
+                            'onToolResult' => fn (array $payload) => $this->emitSse('tool_result', $payload),
+                            'onMutationProposal' => function (array $proposal) use (&$streamedProposals): void {
+                                $streamedProposals[] = $proposal;
+                                $this->emitSse('mutation_proposal', ['proposal' => $proposal]);
+                            },
+                            'onSql' => function (array $sqlEvent) use ($canViewSql): void {
+                                if ($canViewSql) {
+                                    $this->emitSse('sql', $sqlEvent);
+                                }
+                            },
+                            'onUi' => function (array $uiItems): void {
+                                $this->emitSse('ui', ['ui_components' => $uiItems]);
+                            },
+                            'onThinkingDelta' => function (string $delta, int $elapsedMs) use ($canViewThinking, &$thinkingDeltaEmitted): void {
+                                if (!$canViewThinking) {
+                                    return;
+                                }
+                                $thinkingDeltaEmitted = true;
+                                $this->emitSse('thinking_delta', [
+                                    'delta' => $delta,
+                                    'elapsed_ms' => $elapsedMs,
+                                ]);
+                            },
+                            'onThinkingDone' => function (int $elapsedMs, bool $hasReasoning) use (&$thinkingDoneEmitted, $canViewThinking): void {
+                                if ($thinkingDoneEmitted) {
+                                    return;
+                                }
+                                $thinkingDoneEmitted = true;
+                                $this->emitSse('thinking_done', [
+                                    'elapsed_ms' => $elapsedMs,
+                                    'has_reasoning' => $canViewThinking ? $hasReasoning : false,
+                                ]);
+                            },
+                            'onAnswerDelta' => $fenceProcessor['onDelta'],
+                            'shouldAbort' => fn (): bool => !app()->runningUnitTests() && connection_aborted() === 1,
+                        ]
+                    );
+
+                    ($fenceProcessor['flush'])(true);
+                    $visibleAnswer = ($fenceProcessor['getVisibleAnswer'])();
+
+                    $agentUiComponents = is_array($agentResult['ui_components'] ?? null) ? $agentResult['ui_components'] : [];
+                    $agentProposals = !empty($streamedProposals)
+                        ? $streamedProposals
+                        : (is_array($agentResult['mutation_proposals'] ?? null) ? $agentResult['mutation_proposals'] : []);
+                    $agentActionPayload = null;
+                    if (!empty($agentProposals)) {
+                        $latestProposal = end($agentProposals);
+                        if (is_array($latestProposal)) {
+                            $agentActionPayload = array_merge(['kind' => 'mutation_proposal'], $latestProposal);
+                        }
+                    }
+
+                    $rawClean = trim((string) ($agentResult['content'] ?? ''));
+                    $hasMultipleRounds = ((int) ($agentResult['rounds'] ?? 1)) > 1;
+                    $cleanAnswer = $this->uiBlueprint->stripResidualFences(
+                        $rawClean !== '' ? $rawClean : ($hasMultipleRounds ? '' : $visibleAnswer)
+                    );
+                    $isAbortedEmpty = !empty($agentResult['aborted']) && $cleanAnswer === '' && empty($agentUiComponents) && empty($agentActionPayload);
+
+                    if ($cleanAnswer === '' && !$isAbortedEmpty) {
+                        $cleanAnswer = $this->buildEmptyAnswerFallback($agentActionPayload, null, $agentUiComponents);
+                    }
+
+                    if (!$thinkingDeltaEmitted && $canViewThinking && !empty($agentResult['reasoning'])) {
+                        $thinkingDeltaEmitted = true;
+                        $this->emitSse('thinking_delta', [
+                            'delta' => (string) $agentResult['reasoning'],
+                            'elapsed_ms' => (int) ($agentResult['thinking_ms'] ?? 0),
+                        ]);
+                    }
+
+                    if (!$thinkingDoneEmitted) {
+                        $thinkingDoneEmitted = true;
+                        $this->emitSse('thinking_done', [
+                            'elapsed_ms' => (int) ($agentResult['thinking_ms'] ?? 0),
+                            'has_reasoning' => $canViewThinking && (!empty($agentResult['reasoning']) || $thinkingDeltaEmitted),
+                        ]);
+                    }
+
+                    if ($visibleAnswer === '' && $cleanAnswer !== '') {
+                        $this->emitSse('answer_delta', ['delta' => $cleanAnswer]);
+                    }
+
+                    $resolvedAgentModel = (string) ($agentResult['model'] ?? $targetModel);
+                    $agentRunId = (string) ($agentResult['agent_run_id'] ?? '');
+                    $agentToolCalls = is_array($agentResult['tool_calls'] ?? null) ? $agentResult['tool_calls'] : [];
+
+                    if ($isAbortedEmpty) {
+                        $freshConv = $conversation
+                            ? $conversation->fresh()->loadCount('messages')->load('latestMessage.toolCalls')
+                            : null;
+                        $persisted = [
+                            'assistant_message_id' => null,
+                            'message' => null,
+                            'conversation' => $freshConv ? $this->formatConversationPayload($freshConv, $user) : null,
+                        ];
+                    } else {
+                        $persisted = $this->finalizeTurnPersistence(
+                            $user,
+                            $conversation,
+                            $incognito,
+                            $resolvedAgentModel,
+                            $thinkingMode,
+                            $cleanAnswer,
+                            $agentResult['reasoning'] ?? null,
+                            $agentResult['thinking_ms'] ?? null,
+                            is_array($agentResult['sql_queries'] ?? null) ? $agentResult['sql_queries'] : [],
+                            $agentUiComponents,
+                            $agentActionPayload,
+                            null,
+                            $agentRunId !== '' ? $agentRunId : null,
+                            $agentToolCalls
+                        );
+
+                        if (!$incognito && $persisted['assistant_message_id'] !== null && !empty($agentProposals)) {
+                            $this->linkProposalsToAssistantMessage(
+                                $user,
+                                $agentProposals,
+                                (int) $persisted['assistant_message_id'],
+                                $persisted
+                            );
+                        }
+                    }
+
+                    $this->emitSse('done', [
+                        'ok' => (bool) ($agentResult['ok'] ?? true),
+                        'aborted' => (bool) ($agentResult['aborted'] ?? false),
+                        'incognito' => $incognito,
+                        'conversation_id' => $conversation?->id,
+                        'conversation' => $persisted['conversation'],
+                        'user_message_id' => $userMessage?->id,
+                        'assistant_message_id' => $persisted['assistant_message_id'],
+                        'message' => $persisted['message'],
+                        'model' => $resolvedAgentModel,
+                        'thinking_mode' => $thinkingMode,
+                        'agent_mode' => 'native_tools',
+                        'agent_run_id' => $agentRunId,
+                        'tool_calls' => $agentToolCalls,
+                        'mutation_proposals' => $agentProposals,
+                        'usage' => $agentResult['usage'] ?? [],
+                    ]);
+
+                    return;
                 }
 
                 $this->emitSse('meta', [
@@ -750,13 +1287,14 @@ class AiAssistantController extends Controller
                     'usage' => $streamResult['usage'] ?? [],
                 ]);
             } catch (Throwable $e) {
-                Log::error('[AiAssistantController] Stream pipeline error: ' . $e->getMessage(), [
+                $safeErr = $this->toolLogger->sanitizeError($e->getMessage());
+                Log::error('[AiAssistantController] Stream pipeline error: ' . $safeErr, [
                     'user_id' => $user->id,
                     'model' => $targetModel,
                 ]);
                 $this->emitSse('error', [
                     'ok' => false,
-                    'message' => $e->getMessage(),
+                    'message' => $safeErr !== '' ? $safeErr : 'AI streaming request failed.',
                 ]);
             }
         }, 200, [
@@ -777,6 +1315,8 @@ class AiAssistantController extends Controller
             return $prepared;
         }
 
+        @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
+
         /** @var User $user */
         $user = $prepared['user'];
         $prompt = $prepared['prompt'];
@@ -786,6 +1326,8 @@ class AiAssistantController extends Controller
         $autoExecute = $prepared['auto_execute'];
         $excelData = $prepared['excel_data'];
         $excelMeta = $prepared['excel_meta'];
+        /** @var EloquentCollection<int, AiAttachment> $attachments */
+        $attachments = $prepared['attachments'];
         /** @var AiConversation|null $conversation */
         $conversation = $prepared['conversation'];
         /** @var AiMessage|null $replyTo */
@@ -796,6 +1338,12 @@ class AiAssistantController extends Controller
 
         try {
             $this->ensureModelLoadedIfNeeded($targetModel);
+
+            $visionCheck = $this->validateTurnVisionSupport($user, $targetModel, $attachments);
+            if ($visionCheck !== null) {
+                return response()->json($visionCheck, 422);
+            }
+
             $contextLength = $this->resolveModelContextLength($targetModel);
 
             $intentInfo = $this->classifyIntent($prompt, !empty($excelData));
@@ -805,7 +1353,7 @@ class AiAssistantController extends Controller
                 if ($conversation === null) {
                     $conversation = AiConversation::create([
                         'user_id' => $user->id,
-                        'title' => $this->deriveConversationTitle($prompt, $excelMeta),
+                        'title' => $this->deriveConversationTitle($prompt, $excelMeta, $attachments),
                         'model_id' => $targetModel,
                         'thinking_mode' => $thinkingMode,
                         'last_message_at' => now(),
@@ -821,6 +1369,112 @@ class AiAssistantController extends Controller
                     'model_id' => $targetModel,
                     'thinking_mode' => $thinkingMode,
                     'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+                ]);
+
+                $this->attachTurnAttachments($attachments, $conversation, $userMessage);
+            }
+
+            if ($this->shouldUseNativeAgent($user, $targetModel, $intentInfo, $excelData, $attachments->all())) {
+                $authorizedTools = array_merge(
+                    $this->toolRegistry->getAuthorizedTools($user),
+                    $this->proposalToolRegistry->getAuthorizedTools($user)
+                );
+                $messages = $this->buildNativeAgentMessages(
+                    $user,
+                    $prompt,
+                    $authorizedTools,
+                    $conversation,
+                    $userMessage,
+                    $replyTo,
+                    $contextLength,
+                    $attachments->all()
+                );
+
+                $agentResult = $this->orchestrator->run(
+                    $user,
+                    $messages,
+                    $targetModel,
+                    [
+                        'stream' => false,
+                        'thinking_mode' => $thinkingMode,
+                        'incognito' => $incognito,
+                        'conversation_id' => $conversation?->id,
+                        'can_view_sql' => $canViewSql,
+                        'can_view_thinking' => $canViewThinking,
+                        'attachment_uuids' => $attachments->pluck('uuid')->all(),
+                    ]
+                );
+
+                $agentUiComponents = is_array($agentResult['ui_components'] ?? null) ? $agentResult['ui_components'] : [];
+                $agentProposals = is_array($agentResult['mutation_proposals'] ?? null) ? $agentResult['mutation_proposals'] : [];
+                $agentActionPayload = null;
+                if (!empty($agentProposals)) {
+                    $latestProposal = end($agentProposals);
+                    if (is_array($latestProposal)) {
+                        $agentActionPayload = array_merge(['kind' => 'mutation_proposal'], $latestProposal);
+                    }
+                }
+
+                $cleanAnswer = $this->uiBlueprint->stripResidualFences(trim((string) ($agentResult['content'] ?? '')));
+                if ($cleanAnswer === '') {
+                    $cleanAnswer = $this->buildEmptyAnswerFallback($agentActionPayload, null, $agentUiComponents);
+                }
+
+                $resolvedAgentModel = (string) ($agentResult['model'] ?? $targetModel);
+                $agentRunId = (string) ($agentResult['agent_run_id'] ?? '');
+                $agentToolCalls = is_array($agentResult['tool_calls'] ?? null) ? $agentResult['tool_calls'] : [];
+
+                $persisted = $this->finalizeTurnPersistence(
+                    $user,
+                    $conversation,
+                    $incognito,
+                    $resolvedAgentModel,
+                    $thinkingMode,
+                    $cleanAnswer,
+                    $agentResult['reasoning'] ?? null,
+                    $agentResult['thinking_ms'] ?? null,
+                    is_array($agentResult['sql_queries'] ?? null) ? $agentResult['sql_queries'] : [],
+                    $agentUiComponents,
+                    $agentActionPayload,
+                    null,
+                    $agentRunId !== '' ? $agentRunId : null,
+                    $agentToolCalls
+                );
+
+                if (!$incognito && $persisted['assistant_message_id'] !== null && !empty($agentProposals)) {
+                    $this->linkProposalsToAssistantMessage(
+                        $user,
+                        $agentProposals,
+                        (int) $persisted['assistant_message_id'],
+                        $persisted
+                    );
+                }
+
+                $formattedMsg = $persisted['message'];
+
+                return response()->json([
+                    'ok' => (bool) ($agentResult['ok'] ?? true),
+                    'aborted' => (bool) ($agentResult['aborted'] ?? false),
+                    'incognito' => $incognito,
+                    'conversation_id' => $conversation?->id,
+                    'conversation' => $persisted['conversation'],
+                    'user_message_id' => $userMessage?->id,
+                    'assistant_message_id' => $persisted['assistant_message_id'],
+                    'message' => $formattedMsg,
+                    'answer' => $formattedMsg['content'],
+                    'reasoning' => $canViewThinking ? $formattedMsg['reasoning'] : null,
+                    'thinking_ms' => $formattedMsg['thinking_ms'],
+                    'model' => $resolvedAgentModel,
+                    'thinking_mode' => $thinkingMode,
+                    'agent_mode' => 'native_tools',
+                    'agent_run_id' => $agentRunId,
+                    'tool_calls' => $agentToolCalls,
+                    'mutation_proposals' => $agentProposals,
+                    'sql_queries' => $canViewSql ? $formattedMsg['sql_queries'] : [],
+                    'ui_components' => $formattedMsg['ui_components'],
+                    'action_payload' => $formattedMsg['action_payload'],
+                    'trigger_payload' => $formattedMsg['trigger_payload'],
+                    'usage' => $agentResult['usage'] ?? [],
                 ]);
             }
 
@@ -928,20 +1582,22 @@ class AiAssistantController extends Controller
                 'usage' => $chatResult['usage'] ?? [],
             ]);
         } catch (Throwable $e) {
-            Log::error('[AiAssistantController] Chat failed: ' . $e->getMessage(), [
+            $safeErr = $this->toolLogger->sanitizeError($e->getMessage());
+            Log::error('[AiAssistantController] Chat failed: ' . $safeErr, [
                 'user_id' => $user->id,
                 'model' => $targetModel,
             ]);
 
             return response()->json([
                 'ok' => false,
-                'message' => $e->getMessage(),
+                'message' => $safeErr !== '' ? $safeErr : 'AI chat request failed.',
             ], 502);
         }
     }
 
     /**
-     * Confirm and execute a validated unlimited CRUD operation inside DB::transaction + WebSocket sync + Summary Snackbar.
+     * Permanently retired in Stage 4B (D2): legacy generic CRUD execution always records a
+     * `legacy_crud_blocked` audit entry and returns HTTP 410 (`legacy_crud_retired`).
      */
     public function executeAction(Request $request): JsonResponse
     {
@@ -957,42 +1613,39 @@ class AiAssistantController extends Controller
             ]);
         }
 
-        if (empty($spec['table']) || (empty($spec['operation']) && empty($spec['action']))) {
-            return response()->json([
+        $table = strtolower(trim((string) ($spec['table'] ?? '')));
+        $operation = strtolower(trim((string) ($spec['operation'] ?? $spec['action'] ?? '')));
+
+        $audit = $this->mutationAudit->record('legacy_crud_blocked', $user, [
+            'permission_granted' => false,
+            'module_key' => $table !== '' ? $table : 'legacy_crud',
+            'action_name' => $operation !== '' ? $operation : 'execute_action',
+            'domain_service' => AiCrudExecutorService::class,
+            'result_status' => 'retired',
+            'result_summary' => [
                 'ok' => false,
-                'message' => 'Action specification requires both operation and target table.',
-            ], 422);
-        }
-
-        $excelData = is_array($request->input('excel_data')) ? $request->input('excel_data') : [];
-        $result = $this->crudExecutor->executeAction($user, $spec, $excelData);
-
-        $httpStatus = (int) ($result['status'] ?? (!empty($result['ok']) ? 200 : 422));
-        $uiStatus = !empty($result['permission_denied'])
-            ? 'unauthorized'
-            : (!empty($result['ok']) ? 'executed' : 'failed');
-
-        $messageId = $request->input('message_id');
-        if ($messageId !== null && is_numeric($messageId)) {
-            $msg = AiMessage::forUser($user)->find((int) $messageId);
-            if ($msg) {
-                $prev = is_array($msg->action_payload) ? $msg->action_payload : [];
-                $msg->action_payload = array_merge($prev, $result, [
-                    'status' => $uiStatus,
-                    'executed' => (bool) ($result['executed'] ?? false),
-                    'error_message' => empty($result['ok']) ? ($result['message'] ?? null) : null,
-                ]);
-                $msg->save();
-            }
-        }
-
-        $responsePayload = array_merge($result, [
-            'http_status' => $httpStatus,
-            'status' => $uiStatus,
-            'model_name' => $result['model'] ?? null,
+                'code' => 'legacy_crud_retired',
+                'legacy_retired' => true,
+                'table' => $table,
+                'operation' => $operation,
+            ],
+            'error_message' => 'Legacy /api/ai/actions/execute endpoint is permanently retired (HTTP 410).',
+            'request' => $request,
         ]);
 
-        return response()->json($responsePayload, $httpStatus);
+        return response()->json([
+            'ok' => false,
+            'executed' => false,
+            'status' => 410,
+            'http_status' => 410,
+            'code' => 'legacy_crud_retired',
+            'legacy_retired' => true,
+            'permission_denied' => true,
+            'table' => $table,
+            'operation' => $operation,
+            'audit_ref' => $audit->audit_ref,
+            'message' => 'Legacy /api/ai/actions/execute is permanently retired. Use Stage 4B domain-service mutation proposals under /api/ai/mutations/*.',
+        ], 410);
     }
 
     /**
@@ -1006,12 +1659,12 @@ class AiAssistantController extends Controller
         $conversations = AiConversation::query()
             ->forUser($user)
             ->withCount('messages')
-            ->with('latestMessage')
+            ->with('latestMessage.toolCalls')
             ->orderByDesc('last_message_at')
             ->orderByDesc('id')
             ->limit(100)
             ->get()
-            ->map(fn (AiConversation $c) => $this->formatConversationPayload($c))
+            ->map(fn (AiConversation $c) => $this->formatConversationPayload($c, $user))
             ->values();
 
         return response()->json([
@@ -1062,7 +1715,7 @@ class AiAssistantController extends Controller
 
         return response()->json([
             'ok' => true,
-            'conversation' => $this->formatConversationPayload($conversation),
+            'conversation' => $this->formatConversationPayload($conversation, $user),
         ], 201);
     }
 
@@ -1079,10 +1732,18 @@ class AiAssistantController extends Controller
             return response()->json(['ok' => false, 'message' => 'Conversation not found.'], 404);
         }
 
+        $convAttachments = AiAttachment::forUser($user)
+            ->where('conversation_id', $conversation->id)
+            ->get();
+
         DB::transaction(function () use ($conversation): void {
             $conversation->messages()->delete();
             $conversation->delete();
         });
+
+        foreach ($convAttachments as $att) {
+            $this->fileIngest->deleteAttachment($att);
+        }
 
         return response()->json([
             'ok' => true,
@@ -1108,14 +1769,25 @@ class AiAssistantController extends Controller
 
         $deletedConvs = 0;
         $deletedMsgs = 0;
+        $convAttachments = new EloquentCollection();
 
-        DB::transaction(function () use ($user, &$deletedConvs, &$deletedMsgs): void {
-            $convIds = AiConversation::forUser($user)->pluck('id')->all();
+        $convIds = AiConversation::forUser($user)->pluck('id')->all();
+        if (!empty($convIds)) {
+            $convAttachments = AiAttachment::forUser($user)
+                ->whereIn('conversation_id', $convIds)
+                ->get();
+        }
+
+        DB::transaction(function () use ($user, $convIds, &$deletedConvs, &$deletedMsgs): void {
             if (!empty($convIds)) {
                 $deletedMsgs = AiMessage::whereIn('conversation_id', $convIds)->delete();
                 $deletedConvs = AiConversation::forUser($user)->delete();
             }
         });
+
+        foreach ($convAttachments as $att) {
+            $this->fileIngest->deleteAttachment($att);
+        }
 
         return response()->json([
             'ok' => true,
@@ -1145,7 +1817,12 @@ class AiAssistantController extends Controller
         }
 
         $messages = $conversation->messages()
-            ->with(['replyTo:id,role,content,created_at'])
+            ->with([
+                'replyTo:id,role,content,sql_queries,ui_components,action_payload,trigger_payload,created_at',
+                'replyTo.toolCalls',
+                'toolCalls',
+                'attachments',
+            ])
             ->orderBy('id')
             ->get()
             ->map(fn (AiMessage $m) => $this->formatMessagePayload($m, $user))
@@ -1153,7 +1830,7 @@ class AiAssistantController extends Controller
 
         return response()->json([
             'ok' => true,
-            'conversation' => $this->formatConversationPayload($conversation),
+            'conversation' => $this->formatConversationPayload($conversation, $user),
             'messages' => $messages,
         ]);
     }
@@ -1181,7 +1858,12 @@ class AiAssistantController extends Controller
         return response()->json([
             'ok' => true,
             'feedback' => $message->feedback,
-            'message' => $this->formatMessagePayload($message->load('replyTo:id,role,content,created_at'), $user),
+            'message' => $this->formatMessagePayload($message->load([
+                'replyTo:id,role,content,sql_queries,ui_components,action_payload,trigger_payload,created_at',
+                'replyTo.toolCalls',
+                'toolCalls',
+                'attachments',
+            ]), $user),
         ]);
     }
 
@@ -1199,11 +1881,18 @@ class AiAssistantController extends Controller
         }
 
         $conversationId = (int) $message->conversation_id;
+        $msgAttachments = AiAttachment::forUser($user)
+            ->where('ai_message_id', $message->id)
+            ->get();
 
         DB::transaction(function () use ($message, $conversationId): void {
             $message->delete();
             $this->refreshConversationLastMessageAt($conversationId);
         });
+
+        foreach ($msgAttachments as $att) {
+            $this->fileIngest->deleteAttachment($att);
+        }
 
         return response()->json([
             'ok' => true,
@@ -1250,6 +1939,10 @@ class AiAssistantController extends Controller
         $resolvedConvId = $requestedConvId ?? ($convIds[0] ?? null);
 
         $deletedCount = 0;
+        $msgAttachments = !empty($matchingIds)
+            ? AiAttachment::forUser($user)->whereIn('ai_message_id', $matchingIds)->get()
+            : new EloquentCollection();
+
         if (!empty($matchingIds)) {
             DB::transaction(function () use ($user, $matchingIds, $convIds, &$deletedCount): void {
                 $deletedCount = (int) AiMessage::forUser($user)->whereIn('id', $matchingIds)->delete();
@@ -1257,6 +1950,10 @@ class AiAssistantController extends Controller
                     $this->refreshConversationLastMessageAt($cid);
                 }
             });
+        }
+
+        foreach ($msgAttachments as $att) {
+            $this->fileIngest->deleteAttachment($att);
         }
 
         return response()->json([
@@ -1300,25 +1997,64 @@ class AiAssistantController extends Controller
             'lang' => 'nullable|string|max:16',
             'excel_data' => 'nullable|array',
             'excel_meta' => 'nullable|array',
+            'attachment_uuids' => 'nullable|array|max:5',
+            'attachment_uuids.*' => 'string|uuid',
         ]);
 
         $prompt = trim((string) ($validated['message'] ?? ''));
         $excelData = is_array($validated['excel_data'] ?? null) ? $validated['excel_data'] : [];
         $excelMeta = is_array($validated['excel_meta'] ?? null) ? $validated['excel_meta'] : [];
+        $attachmentUuids = array_values(array_unique(array_filter(array_map('strval', $validated['attachment_uuids'] ?? []))));
 
-        if ($prompt === '' && empty($excelData)) {
+        $attachments = new EloquentCollection();
+        if (!empty($attachmentUuids)) {
+            $foundByUuid = AiAttachment::forUser($user)
+                ->ready()
+                ->byUuids($attachmentUuids)
+                ->get()
+                ->keyBy('uuid');
+
+            foreach ($attachmentUuids as $reqUuid) {
+                if (!$foundByUuid->has($reqUuid)) {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'Requested attachment was not found or is not accessible.',
+                    ], 404);
+                }
+                $attachments->push($foundByUuid->get($reqUuid));
+            }
+
+            $imageCount = $attachments->where('kind', AiAttachment::KIND_IMAGE)->count();
+            if ($imageCount > 3) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'You can attach at most 3 images per message.',
+                ], 422);
+            }
+        }
+
+        if ($prompt === '' && empty($excelData) && $attachments->isEmpty()) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Please enter a message or attach a spreadsheet.',
+                'message' => 'Please enter a message or attach a file.',
             ], 422);
         }
 
         if ($prompt === '') {
-            $prompt = 'Analyze the uploaded Excel workbook and provide KPI summary cards, insights, and charts.';
+            $hasImages = $attachments->contains('kind', AiAttachment::KIND_IMAGE);
+            $hasSheets = !empty($excelData) || $attachments->contains('kind', AiAttachment::KIND_SPREADSHEET);
+            if ($hasImages && !$hasSheets) {
+                $prompt = 'Analyze the attached image(s), extract any key figures/tables/text cleanly, and summarize.';
+            } elseif ($hasSheets) {
+                $prompt = 'Analyze the attached spreadsheet and provide KPI summary cards, insights, and charts.';
+            } else {
+                $prompt = 'Inspect and summarize the attached document.';
+            }
         }
 
         $incognito = (bool) ($validated['incognito'] ?? false);
-        $autoExecute = (bool) ($validated['auto_execute'] ?? false);
+        // D2: Legacy auto-execution is permanently disabled regardless of client flag.
+        $autoExecute = false;
 
         // Model permission & embedding check
         $requestedModel = trim((string) ($validated['model'] ?? ''));
@@ -1357,9 +2093,21 @@ class AiAssistantController extends Controller
             }
         }
 
+        // Prevent cross-conversation or cross-mode replay of already-bound attachments
+        foreach ($attachments as $att) {
+            if ($att->conversation_id !== null) {
+                if ($incognito || $conversation === null || (int) $att->conversation_id !== (int) $conversation->id) {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'Requested attachment is bound to a different conversation.',
+                    ], 404);
+                }
+            }
+        }
+
         $replyTo = null;
         if (!empty($validated['reply_to_id'])) {
-            $replyTo = AiMessage::forUser($user)->find((int) $validated['reply_to_id']);
+            $replyTo = AiMessage::forUser($user)->with('toolCalls')->find((int) $validated['reply_to_id']);
         }
 
         $thinkingMode = $this->lm->normalizeThinkingMode(
@@ -1377,6 +2125,7 @@ class AiAssistantController extends Controller
             'reply_to' => $replyTo,
             'excel_data' => $excelData,
             'excel_meta' => $excelMeta,
+            'attachments' => $attachments,
         ];
     }
 
@@ -1425,9 +2174,79 @@ class AiAssistantController extends Controller
 
         try {
             $this->lm->loadModel($targetModel);
+            $this->lm->detectModelCapabilities($targetModel, true);
         } catch (Throwable $e) {
             Log::warning("[AiAssistantController] Auto-load failed for {$targetModel}: " . $e->getMessage());
         }
+    }
+
+    /**
+     * Dynamically verify that any attached images are routed only to a vision-capable model.
+     *
+     * @param EloquentCollection<int, AiAttachment> $attachments
+     * @return array<string, mixed>|null
+     */
+    private function validateTurnVisionSupport(User $user, string $targetModel, EloquentCollection $attachments): ?array
+    {
+        $hasImages = $attachments->contains('kind', AiAttachment::KIND_IMAGE);
+        if (!$hasImages) {
+            return null;
+        }
+
+        $caps = $this->lm->detectModelCapabilities($targetModel);
+        if (!empty($caps['supports_vision'])) {
+            return null;
+        }
+
+        $visionModels = [];
+        try {
+            foreach ($this->lm->listLlmModels(false) as $m) {
+                if (!is_array($m) || empty($m['supports_vision'])) {
+                    continue;
+                }
+                $mid = (string) ($m['id'] ?? '');
+                if ($mid !== '' && $user->isModelAllowed($mid)) {
+                    $visionModels[] = [
+                        'id' => $mid,
+                        'label' => (string) ($m['display_name'] ?? $m['name'] ?? $mid),
+                    ];
+                }
+            }
+        } catch (Throwable) {
+            $visionModels = [];
+        }
+
+        return [
+            'ok' => false,
+            'vision_not_supported' => true,
+            'model' => $targetModel,
+            'available_vision_models' => $visionModels,
+            'message' => !empty($visionModels)
+                ? "The selected model ({$targetModel}) does not support image vision inputs. Switch to a vision-capable model (e.g. {$visionModels[0]['label']})."
+                : "The selected model ({$targetModel}) does not support image vision inputs.",
+        ];
+    }
+
+    /**
+     * Link ready draft attachments permanently to the saved conversation & user message.
+     *
+     * @param EloquentCollection<int, AiAttachment> $attachments
+     */
+    private function attachTurnAttachments(EloquentCollection $attachments, AiConversation $conversation, AiMessage $userMessage): void
+    {
+        if ($attachments->isEmpty()) {
+            return;
+        }
+
+        AiAttachment::query()
+            ->where('user_id', $userMessage->user_id)
+            ->whereIn('id', $attachments->pluck('id')->all())
+            ->update([
+                'conversation_id' => $conversation->id,
+                'ai_message_id' => $userMessage->id,
+                'incognito' => false,
+                'expires_at' => null,
+            ]);
     }
 
     /**
@@ -1818,23 +2637,29 @@ class AiAssistantController extends Controller
         $historyCharCap = $isTightCtx ? 900 : 2000;
 
         if ($conversation !== null) {
-            $history = $conversation->messages()
+            $historyRows = $conversation->messages()
+                ->with('toolCalls')
                 ->when($currentUserMsg !== null, fn ($q) => $q->where('id', '<', $currentUserMsg->id))
                 ->orderByDesc('id')
                 ->limit($historyLimit)
                 ->get()
-                ->reverse();
+                ->reverse()
+                ->values()
+                ->all();
 
-            foreach ($history as $histMsg) {
-                if (!in_array($histMsg->role, ['user', 'assistant'], true)) {
+            $sanitizedHistory = $this->permissionGuard->sanitizeConversationHistory($user, $historyRows);
+
+            foreach ($sanitizedHistory as $histMsg) {
+                $role = (string) ($histMsg['role'] ?? '');
+                if (!in_array($role, ['user', 'assistant'], true)) {
                     continue;
                 }
-                $content = trim((string) $histMsg->content);
+                $content = trim((string) ($histMsg['content'] ?? ''));
                 if ($content === '') {
                     continue;
                 }
                 $messages[] = [
-                    'role' => $histMsg->role,
+                    'role' => $role,
                     'content' => Str::limit($content, $historyCharCap),
                 ];
             }
@@ -1842,7 +2667,12 @@ class AiAssistantController extends Controller
 
         $userTurnContent = $prompt;
         if ($replyTo !== null) {
-            $snippet = Str::limit(trim((string) $replyTo->content), $isTightCtx ? 160 : 240);
+            $replyAuthorized = $replyTo->role !== 'assistant'
+                || $this->permissionGuard->isMessageAuthorized($user, $replyTo);
+            $rawSnippet = $replyAuthorized
+                ? trim((string) $replyTo->content)
+                : AiPermissionGuard::REDACTED_HISTORY_NOTICE;
+            $snippet = Str::limit($rawSnippet, $isTightCtx ? 160 : 240);
             $userTurnContent = "[Replying to earlier {$replyTo->role} message: \"{$snippet}\"]\n\n{$prompt}";
         }
 
@@ -1852,6 +2682,304 @@ class AiAssistantController extends Controller
         ];
 
         return $messages;
+    }
+
+    /**
+     * Determine whether the request should run through the Phase 2/3 native tool-calling orchestrator.
+     *
+     * @param array<string, mixed> $intentInfo
+     * @param array<string, mixed> $excelData
+     * @param array<int, AiAttachment> $attachments
+     */
+    protected function shouldUseNativeAgent(User $user, string $targetModel, array $intentInfo, array $excelData, array $attachments = []): bool
+    {
+        if (!empty($excelData) && empty($attachments)) {
+            return false;
+        }
+
+        if (($intentInfo['intent'] ?? '') === 'create_trigger') {
+            return false;
+        }
+
+        try {
+            $caps = $this->lm->detectModelCapabilities($targetModel);
+
+            return !empty($caps['detected']) && !empty($caps['supports_tools']);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Build messages array for the native tool-calling agent with RBAC-sanitized history & multimodal parts.
+     *
+     * @param array<string, AiToolInterface> $authorizedTools
+     * @param array<int, AiAttachment> $attachments
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildNativeAgentMessages(
+        User $user,
+        string $prompt,
+        array $authorizedTools,
+        ?AiConversation $conversation,
+        ?AiMessage $currentUserMsg,
+        ?AiMessage $replyTo,
+        ?int $contextLength = null,
+        array $attachments = []
+    ): array {
+        $isTightCtx = $contextLength !== null && $contextLength <= 9000;
+        $attachmentManifest = [];
+        $visionDataUrls = [];
+
+        foreach ($attachments as $att) {
+            if (!$att instanceof AiAttachment) {
+                continue;
+            }
+            $attachmentManifest[] = $att->toClientPayload();
+            if ($att->kind === AiAttachment::KIND_IMAGE) {
+                $dataUrl = $this->fileIngest->buildVisionDataUrl($att);
+                if ($dataUrl !== null) {
+                    $visionDataUrls[] = $dataUrl;
+                }
+            }
+        }
+
+        $systemPrompt = $this->promptBuilder->buildNativeAgentSystemPrompt(
+            $user,
+            $authorizedTools,
+            $contextLength,
+            $attachmentManifest
+        );
+
+        $messages = [
+            ['role' => 'system', 'content' => $systemPrompt],
+        ];
+
+        $historyCharCap = $isTightCtx ? 1200 : 2500;
+        if ($conversation !== null) {
+            $historyRows = $conversation->messages()
+                ->with('toolCalls')
+                ->when($currentUserMsg !== null, fn ($q) => $q->where('id', '<', $currentUserMsg->id))
+                ->orderByDesc('id')
+                ->limit(12)
+                ->get()
+                ->reverse()
+                ->values()
+                ->all();
+
+            $sanitizedHistory = $this->permissionGuard->sanitizeConversationHistory($user, $historyRows);
+
+            foreach ($sanitizedHistory as $histMsg) {
+                $role = (string) ($histMsg['role'] ?? '');
+                if (!in_array($role, ['user', 'assistant'], true)) {
+                    continue;
+                }
+                $content = trim((string) ($histMsg['content'] ?? ''));
+                if ($content === '') {
+                    continue;
+                }
+                $messages[] = [
+                    'role' => $role,
+                    'content' => Str::limit($content, $historyCharCap),
+                ];
+            }
+        }
+
+        $userTurnContent = $prompt;
+        if ($replyTo !== null) {
+            $replyAuthorized = $replyTo->role !== 'assistant'
+                || $this->permissionGuard->isMessageAuthorized($user, $replyTo);
+            $rawSnippet = $replyAuthorized
+                ? trim((string) $replyTo->content)
+                : AiPermissionGuard::REDACTED_HISTORY_NOTICE;
+            $snippet = Str::limit($rawSnippet, $isTightCtx ? 160 : 240);
+            $userTurnContent = "[Replying to earlier {$replyTo->role} message: \"{$snippet}\"]\n\n{$prompt}";
+        }
+
+        $messages[] = UnslothClient::buildMultimodalUserMessage($userTurnContent, $visionDataUrls);
+
+        return $messages;
+    }
+
+    /**
+     * Create a streaming Fence Holdback Processor that strips special JSON fences from live answer deltas.
+     *
+     * @return array{
+     *   onDelta: callable(string): void,
+     *   flush: callable(bool=): void,
+     *   getVisibleAnswer: callable(): string
+     * }
+     */
+    private function createStreamFenceProcessor(
+        callable $onProse,
+        ?callable $onSynthesizingStage = null,
+        ?callable $onClosedFence = null
+    ): array {
+        $inSpecialFence = false;
+        $specialFenceLang = '';
+        $specialFenceBody = '';
+        $pendingBuffer = '';
+        $visibleAnswer = '';
+        $synthesizingStageSent = false;
+
+        $emitProse = static function (string $text) use (&$visibleAnswer, $onProse): void {
+            if ($text === '') {
+                return;
+            }
+            $visibleAnswer .= $text;
+            $onProse($text);
+        };
+
+        $flush = static function (bool $forceAll = false) use (
+            &$pendingBuffer,
+            &$inSpecialFence,
+            &$specialFenceLang,
+            &$specialFenceBody,
+            &$visibleAnswer,
+            &$synthesizingStageSent,
+            $emitProse,
+            $onSynthesizingStage,
+            $onClosedFence
+        ): void {
+            $guard = 0;
+            while ($guard++ < 40) {
+                if ($inSpecialFence) {
+                    if (preg_match('/(?:^|\r?\n|(?<=[}\]]))[ \t]*```[ \t]*(?:\r?\n)?/', $specialFenceBody, $m, PREG_OFFSET_CAPTURE)) {
+                        $closeOffset = (int) $m[0][1];
+                        $closeLen = strlen($m[0][0]);
+                        $fenceContent = trim(substr($specialFenceBody, 0, $closeOffset));
+                        $remainder = substr($specialFenceBody, $closeOffset + $closeLen);
+
+                        $inSpecialFence = false;
+                        $lang = $specialFenceLang;
+                        $specialFenceLang = '';
+                        $specialFenceBody = '';
+
+                        if ($onClosedFence !== null) {
+                            $onClosedFence($lang, $fenceContent);
+                        }
+
+                        if ($remainder !== '') {
+                            if ($visibleAnswer !== '' && !preg_match('/\s$/', $visibleAnswer) && !preg_match('/^\s/', $remainder)) {
+                                $remainder = "\n" . $remainder;
+                            }
+                            $pendingBuffer = $remainder . $pendingBuffer;
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if ($forceAll) {
+                        $inSpecialFence = false;
+                        $lang = $specialFenceLang;
+                        $body = trim((string) preg_replace('/```\s*$/', '', $specialFenceBody));
+                        $specialFenceLang = '';
+                        $specialFenceBody = '';
+                        if ($onClosedFence !== null) {
+                            $onClosedFence($lang, $body);
+                        }
+                    }
+                    break;
+                }
+
+                if ($pendingBuffer === '') {
+                    break;
+                }
+
+                $fencePos = strpos($pendingBuffer, '```');
+                if ($fencePos === false) {
+                    if ($forceAll) {
+                        $emitProse($pendingBuffer);
+                        $pendingBuffer = '';
+                        break;
+                    }
+                    if (preg_match('/(`{1,2})$/', $pendingBuffer, $btMatch)) {
+                        $holdLen = strlen($btMatch[1]);
+                        $emitProse(substr($pendingBuffer, 0, -$holdLen));
+                        $pendingBuffer = $btMatch[1];
+                    } else {
+                        $emitProse($pendingBuffer);
+                        $pendingBuffer = '';
+                    }
+                    break;
+                }
+
+                if ($fencePos > 0) {
+                    $emitProse(substr($pendingBuffer, 0, $fencePos));
+                    $pendingBuffer = substr($pendingBuffer, $fencePos);
+                }
+
+                $afterTicks = substr($pendingBuffer, 3);
+                if (preg_match('/^(ui-json|action-json|trigger-json)(?:[ \t]*\r?\n|[ \t]+|(?=[{\[]))/i', $afterTicks, $hdrMatch)) {
+                    $inSpecialFence = true;
+                    $specialFenceLang = strtolower($hdrMatch[1]);
+                    $specialFenceBody = substr($afterTicks, strlen($hdrMatch[0]));
+                    $pendingBuffer = '';
+
+                    if (!$synthesizingStageSent) {
+                        $synthesizingStageSent = true;
+                        if ($onSynthesizingStage !== null) {
+                            $onSynthesizingStage();
+                        }
+                    }
+                    continue;
+                }
+
+                $lowerAfter = strtolower($afterTicks);
+                $isPartialSpecialHeader = $afterTicks === ''
+                    || str_starts_with('ui-json', $lowerAfter)
+                    || str_starts_with('action-json', $lowerAfter)
+                    || str_starts_with('trigger-json', $lowerAfter)
+                    || preg_match('/^(?:ui-json|action-json|trigger-json)[ \t]*$/i', $afterTicks);
+
+                if ($isPartialSpecialHeader) {
+                    if ($forceAll) {
+                        if ($afterTicks === '') {
+                            $emitProse($pendingBuffer);
+                        }
+                        $pendingBuffer = '';
+                        break;
+                    }
+                    break;
+                }
+
+                $nlPos = strpos($pendingBuffer, "\n");
+                if ($nlPos === false) {
+                    if ($forceAll) {
+                        if (preg_match('/^(?:ui-json|action-json|trigger-json)\b/i', $afterTicks)) {
+                            $pendingBuffer = '';
+                        } else {
+                            $emitProse($pendingBuffer);
+                            $pendingBuffer = '';
+                        }
+                        break;
+                    }
+                    $emitProse($pendingBuffer);
+                    $pendingBuffer = '';
+                    break;
+                }
+
+                $emitProse(substr($pendingBuffer, 0, $nlPos + 1));
+                $pendingBuffer = substr($pendingBuffer, $nlPos + 1);
+            }
+        };
+
+        $onDelta = static function (string $delta) use (&$inSpecialFence, &$specialFenceBody, &$pendingBuffer, $flush): void {
+            if ($inSpecialFence) {
+                $specialFenceBody .= $delta;
+            } else {
+                $pendingBuffer .= $delta;
+            }
+            $flush(false);
+        };
+
+        return [
+            'onDelta' => $onDelta,
+            'flush' => $flush,
+            'getVisibleAnswer' => static function () use (&$visibleAnswer): string {
+                return $visibleAnswer;
+            },
+        ];
     }
 
     /**
@@ -1878,28 +3006,6 @@ class AiAssistantController extends Controller
         callable $onTrigger,
         ?int $contextLength = null
     ): array {
-        if ($actionPayload === null && !empty($intentInfo['wants_crud'])) {
-            try {
-                $crudPrompts = $this->promptBuilder->buildCrudExtractionPrompt(
-                    $user,
-                    $prompt,
-                    $context['excel_summary'],
-                    $contextLength
-                );
-                $crudJson = $this->lm->chatJson([
-                    ['role' => 'system', 'content' => $crudPrompts['system']],
-                    ['role' => 'user', 'content' => $crudPrompts['user']],
-                ], $model, ['thinking_mode' => 'off', 'temperature' => 0.1]);
-
-                if (!empty($crudJson['ok']) && is_array($crudJson['data'])) {
-                    $processed = $this->processCrudSpec($user, $crudJson['data'], $excelData, $autoExecute);
-                    $onAction($processed);
-                }
-            } catch (Throwable $e) {
-                Log::warning('[AiAssistantController] CRUD fallback extraction failed: ' . $e->getMessage());
-            }
-        }
-
         if ($triggerPayload === null && !empty($intentInfo['wants_trigger'])) {
             try {
                 $trigPrompts = $this->promptBuilder->buildTriggerExtractionPrompt($user, $prompt, $contextLength);
@@ -1947,7 +3053,8 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Validate a proposed CRUD action via AiCrudExecutorService and immediately apply when auto_execute is true.
+     * Permanently retired in Stage 4B (D2): legacy `action-json` specifications are never executed
+     * and record a `legacy_crud_blocked` audit event.
      *
      * @param array<string, mixed> $spec
      * @param array<string, mixed> $excelData
@@ -1955,35 +3062,72 @@ class AiAssistantController extends Controller
      */
     private function processCrudSpec(User $user, array $spec, array $excelData, bool $autoExecute): array
     {
-        $preview = $this->crudExecutor->previewAction($user, $spec, $excelData);
+        $table = strtolower(trim((string) ($spec['table'] ?? '')));
+        $operation = strtolower(trim((string) ($spec['operation'] ?? $spec['action'] ?? '')));
 
-        if (empty($preview['ok'])) {
-            return array_merge($preview, [
-                'status' => !empty($preview['permission_denied']) ? 'unauthorized' : 'failed',
-                'executed' => false,
-                'error_message' => $preview['message'] ?? 'Action cannot be executed.',
-                'spec' => $spec,
-                'summary' => $spec['summary'] ?? ($preview['message'] ?? ''),
-            ]);
-        }
-
-        if ($autoExecute) {
-            $exec = $this->crudExecutor->executeAction($user, $spec, $excelData);
-
-            return array_merge($exec, [
-                'status' => !empty($exec['ok']) ? 'executed' : 'failed',
-                'executed' => !empty($exec['executed']),
-                'model_name' => $exec['model'] ?? ($preview['model'] ?? null),
-                'spec' => $spec,
-                'summary' => $spec['summary'] ?? ($exec['message'] ?? ''),
-            ]);
-        }
-
-        return array_merge($preview, [
-            'status' => 'pending',
-            'executed' => false,
-            'model_name' => $preview['model'] ?? null,
+        $audit = $this->mutationAudit->record('legacy_crud_blocked', $user, [
+            'permission_granted' => false,
+            'module_key' => $table !== '' ? $table : 'legacy_crud',
+            'action_name' => $operation !== '' ? $operation : 'action_json',
+            'domain_service' => AiCrudExecutorService::class,
+            'result_status' => 'retired',
+            'result_summary' => [
+                'ok' => false,
+                'code' => 'legacy_crud_retired',
+                'legacy_retired' => true,
+                'table' => $table,
+                'operation' => $operation,
+            ],
+            'error_message' => 'Legacy action-json CRUD specification retired in Stage 4B (HTTP 410).',
         ]);
+
+        return [
+            'ok' => false,
+            'status' => 'retired',
+            'http_status' => 410,
+            'code' => 'legacy_crud_retired',
+            'legacy_retired' => true,
+            'executed' => false,
+            'permission_denied' => true,
+            'table' => $table,
+            'operation' => $operation,
+            'audit_ref' => $audit->audit_ref,
+            'summary' => (string) ($spec['summary'] ?? ''),
+            'message' => 'Legacy action-json CRUD execution is permanently retired. Use Stage 4B mutation proposals.',
+        ];
+    }
+
+    /**
+     * Attach persisted assistant message ID to any mutation proposals staged during this run.
+     *
+     * @param array<int, array<string, mixed>> $proposals
+     * @param array<string, mixed> $persisted
+     */
+    private function linkProposalsToAssistantMessage(
+        User $user,
+        array $proposals,
+        int $assistantMessageId,
+        array &$persisted
+    ): void {
+        $uuids = array_values(array_unique(array_filter(array_map(
+            static fn (array $p): string => trim((string) ($p['uuid'] ?? '')),
+            $proposals
+        ))));
+
+        if (!empty($uuids)) {
+            AiMutationProposal::query()
+                ->where('user_id', $user->id)
+                ->whereIn('uuid', $uuids)
+                ->whereNull('ai_message_id')
+                ->update(['ai_message_id' => $assistantMessageId]);
+        }
+
+        if (is_array($persisted['message']['action_payload'] ?? null)) {
+            $persisted['message']['action_payload']['ai_message_id'] = $assistantMessageId;
+            AiMessage::query()
+                ->whereKey($assistantMessageId)
+                ->update(['action_payload' => $persisted['message']['action_payload']]);
+        }
     }
 
     /**
@@ -2036,6 +3180,7 @@ class AiAssistantController extends Controller
      *
      * @param array<int, array<string, mixed>> $sqlQueries
      * @param array<int, array<string, mixed>> $uiComponents
+     * @param array<int, array<string, mixed>> $agentToolCalls
      * @return array{assistant_message_id: ?int, message: array<string, mixed>, conversation: ?array<string, mixed>}
      */
     private function finalizeTurnPersistence(
@@ -2050,7 +3195,9 @@ class AiAssistantController extends Controller
         array $sqlQueries,
         array $uiComponents,
         ?array $actionPayload,
-        ?array $triggerPayload
+        ?array $triggerPayload,
+        ?string $agentRunId = null,
+        array $agentToolCalls = []
     ): array {
         $canViewThinking = $user->canViewAIThinking();
         $canViewSql = $user->canViewAISql();
@@ -2071,18 +3218,29 @@ class AiAssistantController extends Controller
                 'trigger_payload' => $triggerPayload,
             ]);
 
+            if ($agentRunId !== null && trim($agentRunId) !== '') {
+                $this->toolLogger->attachAssistantMessage(trim($agentRunId), (int) $assistantMessage->id);
+            }
+
+            $assistantMessage->load([
+                'replyTo:id,role,content,sql_queries,ui_components,action_payload,trigger_payload,created_at',
+                'replyTo.toolCalls',
+                'toolCalls',
+                'attachments',
+            ]);
+
             $conversation->update([
                 'model_id' => $model,
                 'thinking_mode' => $thinkingMode,
                 'last_message_at' => now(),
             ]);
 
-            $freshConv = $conversation->fresh()->loadCount('messages')->load('latestMessage');
+            $freshConv = $conversation->fresh()->loadCount('messages')->load('latestMessage.toolCalls');
 
             return [
                 'assistant_message_id' => $assistantMessage->id,
                 'message' => $this->formatMessagePayload($assistantMessage, $user),
-                'conversation' => $this->formatConversationPayload($freshConv),
+                'conversation' => $this->formatConversationPayload($freshConv, $user),
             ];
         }
 
@@ -2107,6 +3265,9 @@ class AiAssistantController extends Controller
                 'action_payload' => $actionPayload,
                 'trigger_payload' => $triggerPayload,
                 'excel_meta' => null,
+                'attachments' => [],
+                'agent_run_id' => $agentRunId,
+                'tool_calls' => $agentToolCalls,
                 'created_at' => now()->toIso8601String(),
                 'created_at_formatted' => now()->format('Y-m-d H:i:s'),
                 'updated_at' => now()->toIso8601String(),
@@ -2119,9 +3280,18 @@ class AiAssistantController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function formatConversationPayload(AiConversation $conv): array
+    private function formatConversationPayload(AiConversation $conv, ?User $user = null): array
     {
         $latest = $conv->relationLoaded('latestMessage') ? $conv->latestMessage : null;
+        $preview = null;
+        if ($latest) {
+            $isLatestAuthorized = $user === null
+                || $latest->role !== 'assistant'
+                || $this->permissionGuard->isMessageAuthorized($user, $latest);
+            $preview = $isLatestAuthorized
+                ? Str::limit(trim((string) $latest->content), 120)
+                : AiPermissionGuard::REDACTED_HISTORY_NOTICE;
+        }
 
         return [
             'id' => $conv->id,
@@ -2130,7 +3300,7 @@ class AiAssistantController extends Controller
             'model_id' => $conv->model_id,
             'thinking_mode' => $conv->thinking_mode,
             'messages_count' => $conv->messages_count ?? null,
-            'last_message_preview' => $latest ? Str::limit(trim((string) $latest->content), 120) : null,
+            'last_message_preview' => $preview,
             'last_message_at' => $conv->last_message_at?->toIso8601String(),
             'created_at' => $conv->created_at?->toIso8601String(),
             'updated_at' => $conv->updated_at?->toIso8601String(),
@@ -2146,31 +3316,61 @@ class AiAssistantController extends Controller
     {
         $canViewThinking = $user->canViewAIThinking();
         $canViewSql = $user->canViewAISql();
+        $isMessageAuthorized = $msg->role !== 'assistant'
+            || $this->permissionGuard->isMessageAuthorized($user, $msg);
+
         $replyTo = $msg->relationLoaded('replyTo') ? $msg->replyTo : null;
+        $replyToPayload = null;
+        if ($replyTo) {
+            $replyToAuthorized = $replyTo->role !== 'assistant'
+                || $this->permissionGuard->isMessageAuthorized($user, $replyTo);
+            $replyToPayload = [
+                'id' => $replyTo->id,
+                'role' => $replyTo->role,
+                'content' => $replyToAuthorized
+                    ? Str::limit(trim((string) $replyTo->content), 200)
+                    : AiPermissionGuard::REDACTED_HISTORY_NOTICE,
+                'created_at' => $replyTo->created_at?->toIso8601String(),
+            ];
+        }
+
+        $toolCallsCollection = $msg->relationLoaded('toolCalls') ? $msg->toolCalls : collect();
+        $toolCalls = $isMessageAuthorized
+            ? $toolCallsCollection
+                ->map(fn (AiToolCall $tc): array => $tc->toClientSummary($canViewSql))
+                ->values()
+                ->all()
+            : [];
+
+        $attachmentsCollection = $msg->relationLoaded('attachments') ? $msg->attachments : collect();
+        $attachmentsPayload = $isMessageAuthorized
+            ? $attachmentsCollection
+                ->map(fn (AiAttachment $att): array => $att->toClientPayload())
+                ->values()
+                ->all()
+            : [];
 
         return [
             'id' => $msg->id,
             'conversation_id' => $msg->conversation_id,
             'user_id' => $msg->user_id,
             'reply_to_id' => $msg->reply_to_id,
-            'reply_to' => $replyTo ? [
-                'id' => $replyTo->id,
-                'role' => $replyTo->role,
-                'content' => Str::limit(trim((string) $replyTo->content), 200),
-                'created_at' => $replyTo->created_at?->toIso8601String(),
-            ] : null,
+            'reply_to' => $replyToPayload,
             'role' => $msg->role,
-            'content' => (string) $msg->content,
-            'reasoning' => $canViewThinking ? $msg->reasoning : null,
+            'content' => $isMessageAuthorized ? (string) $msg->content : AiPermissionGuard::REDACTED_HISTORY_NOTICE,
+            'reasoning' => ($isMessageAuthorized && $canViewThinking) ? $msg->reasoning : null,
             'thinking_ms' => $msg->thinking_ms,
             'model_id' => $msg->model_id,
             'thinking_mode' => $msg->thinking_mode,
             'feedback' => $msg->feedback,
-            'sql_queries' => $canViewSql ? ($msg->sql_queries ?? []) : [],
-            'ui_components' => $msg->ui_components ?? [],
-            'action_payload' => $msg->action_payload,
-            'trigger_payload' => $msg->trigger_payload,
+            'sql_queries' => ($isMessageAuthorized && $canViewSql) ? ($msg->sql_queries ?? []) : [],
+            'ui_components' => $isMessageAuthorized ? ($msg->ui_components ?? []) : [],
+            'action_payload' => $isMessageAuthorized ? $msg->action_payload : null,
+            'trigger_payload' => $isMessageAuthorized ? $msg->trigger_payload : null,
             'excel_meta' => $msg->excel_meta,
+            'attachments' => $attachmentsPayload,
+            'agent_run_id' => $isMessageAuthorized ? $toolCallsCollection->first()?->agent_run_id : null,
+            'tool_calls' => $toolCalls,
             'created_at' => $msg->created_at?->toIso8601String(),
             'created_at_formatted' => $msg->created_at?->format('Y-m-d H:i:s'),
             'updated_at' => $msg->updated_at?->toIso8601String(),
@@ -2236,11 +3436,15 @@ class AiAssistantController extends Controller
         );
     }
 
-    private function deriveConversationTitle(string $prompt, array $excelMeta): string
+    private function deriveConversationTitle(string $prompt, array $excelMeta, ?EloquentCollection $attachments = null): string
     {
         $clean = trim((string) preg_replace('/\s+/', ' ', $prompt));
         if ($clean !== '') {
             return Str::limit($clean, 72);
+        }
+        if ($attachments && $attachments->isNotEmpty()) {
+            $first = $attachments->first();
+            return Str::limit(ucfirst((string) $first->kind) . ': ' . (string) $first->original_name, 72);
         }
         if (!empty($excelMeta['file_name'])) {
             return Str::limit('Excel: ' . (string) $excelMeta['file_name'], 72);

@@ -1,0 +1,1271 @@
+<?php
+
+namespace App\Services\Ai\Tools;
+
+use App\Models\User;
+use App\Services\Ai\Agent\AiToolInterface;
+use App\Services\Ai\ErpSchemaInspector;
+use Carbon\Carbon;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+class QueryErpDatabaseTool implements AiToolInterface
+{
+    private const IDENTIFIER_REGEX = '/^[a-zA-Z_][a-zA-Z0-9_]*$/';
+
+    private const ALLOWED_OPERATORS = [
+        '=', '!=', '>', '>=', '<', '<=', 'like', 'in', 'not_in', 'between', 'is_null', 'is_not_null',
+    ];
+
+    private const ALLOWED_AGGREGATES = ['count', 'sum', 'avg', 'min', 'max'];
+
+    private const ALLOWED_GRANULARITIES = ['day', 'month', 'year'];
+
+    private const MAX_JOINS = 4;
+    private const MAX_FILTERS = 15;
+    private const MAX_IN_ITEMS = 100;
+    private const MAX_LIKE_LENGTH = 200;
+    private const MAX_SELECT_ITEMS = 25;
+    private const MAX_AGGREGATES = 10;
+    private const MAX_GROUP_BY = 6;
+    private const MAX_ORDER_BY = 5;
+
+    public function __construct(
+        private ErpSchemaInspector $schemaInspector
+    ) {}
+
+    public function name(): string
+    {
+        return 'query_erp_database';
+    }
+
+    public function description(): string
+    {
+        return 'Inspect authorized ERP database schema (`mode: "describe_schema"`) or run a strictly read-only, RBAC-enforced structured query (`mode: "query"`) across accessible ERP modules (charges, production, quality control, shippings, warehouses, transfers, inventory, workforce/fortnight, invoices, order transfers, spare parts, settings). Never executes raw SQL strings.';
+    }
+
+    public function parametersSchema(): array
+    {
+        return [
+            'type' => 'object',
+            'properties' => [
+                'mode' => [
+                    'type' => 'string',
+                    'enum' => ['describe_schema', 'query'],
+                    'description' => 'Operation mode: "describe_schema" to inspect authorized tables/columns/relations, or "query" to run a structured read-only query.',
+                ],
+                'tables' => [
+                    'type' => 'array',
+                    'items' => ['type' => 'string'],
+                    'description' => 'Optional table filter when mode is "describe_schema".',
+                ],
+                'search' => [
+                    'type' => 'string',
+                    'description' => 'Optional keyword filter across table, model, or column names when mode is "describe_schema".',
+                ],
+                'table' => [
+                    'type' => 'string',
+                    'description' => 'Primary table name (required when mode is "query").',
+                ],
+                'select' => [
+                    'type' => 'array',
+                    'items' => [
+                        'anyOf' => [
+                            ['type' => 'string'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'column' => ['type' => 'string'],
+                                    'alias' => ['type' => 'string'],
+                                ],
+                                'required' => ['column'],
+                            ],
+                        ],
+                    ],
+                    'description' => 'Columns to project (e.g. "charges.date" or {"column": "total_price", "alias": "amount"}).',
+                ],
+                'aggregates' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'fn' => ['type' => 'string', 'enum' => self::ALLOWED_AGGREGATES],
+                            'column' => ['type' => 'string'],
+                            'alias' => ['type' => 'string'],
+                            'distinct' => ['type' => 'boolean'],
+                        ],
+                        'required' => ['fn'],
+                    ],
+                    'description' => 'Aggregate computations (count, sum, avg, min, max).',
+                ],
+                'joins' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'table' => ['type' => 'string'],
+                            'first' => ['type' => 'string'],
+                            'second' => ['type' => 'string'],
+                            'type' => ['type' => 'string', 'enum' => ['inner', 'left']],
+                        ],
+                        'required' => ['table', 'first', 'second'],
+                    ],
+                    'description' => 'Optional table joins using authorized tables and explicit column pairs.',
+                ],
+                'filters' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'column' => ['type' => 'string'],
+                            'operator' => ['type' => 'string', 'enum' => self::ALLOWED_OPERATORS],
+                            'value' => [
+                                'description' => 'Filter value (scalar for =/!=/</>/like, 2-element array for between, array for in/not_in, omitted for is_null/is_not_null).',
+                            ],
+                        ],
+                        'required' => ['column', 'operator'],
+                    ],
+                    'description' => 'WHERE filter predicates.',
+                ],
+                'date_range' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'column' => ['type' => 'string'],
+                        'start' => ['type' => 'string', 'description' => 'Start date (YYYY-MM-DD).'],
+                        'end' => ['type' => 'string', 'description' => 'End date (YYYY-MM-DD).'],
+                    ],
+                    'required' => ['column'],
+                ],
+                'group_by' => [
+                    'type' => 'array',
+                    'items' => [
+                        'anyOf' => [
+                            ['type' => 'string'],
+                            [
+                                'type' => 'object',
+                                'properties' => [
+                                    'column' => ['type' => 'string'],
+                                    'granularity' => ['type' => 'string', 'enum' => self::ALLOWED_GRANULARITIES],
+                                    'alias' => ['type' => 'string'],
+                                ],
+                                'required' => ['column'],
+                            ],
+                        ],
+                    ],
+                    'description' => 'Grouping columns or date-bucket expressions (day, month, year).',
+                ],
+                'order_by' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'column' => ['type' => 'string'],
+                            'alias' => ['type' => 'string'],
+                            'direction' => ['type' => 'string', 'enum' => ['asc', 'desc']],
+                        ],
+                    ],
+                    'description' => 'Sorting instructions using a valid column or output alias.',
+                ],
+                'limit' => [
+                    'type' => 'integer',
+                    'minimum' => 1,
+                    'maximum' => 100,
+                    'description' => 'Maximum rows to return (1..100, default 50).',
+                ],
+            ],
+            'required' => [],
+        ];
+    }
+
+    public function requiredPermissions(): array
+    {
+        return [];
+    }
+
+    public function isReadOnly(): bool
+    {
+        return true;
+    }
+
+    public function timeoutSeconds(): int
+    {
+        return 20;
+    }
+
+    public function validateArguments(array $arguments): array
+    {
+        $errors = [];
+        $mode = strtolower(trim((string) ($arguments['mode'] ?? 'query')));
+        if (!in_array($mode, ['describe_schema', 'query'], true)) {
+            $errors[] = 'Invalid mode. Allowed values: describe_schema, query.';
+            return ['valid' => false, 'arguments' => [], 'errors' => $errors];
+        }
+
+        if ($mode === 'describe_schema') {
+            $tables = [];
+            if (isset($arguments['tables'])) {
+                if (!is_array($arguments['tables'])) {
+                    $errors[] = 'tables must be an array of table names.';
+                } else {
+                    foreach ($arguments['tables'] as $t) {
+                        $clean = $this->cleanIdentifier((string) $t);
+                        if ($clean === '' || !preg_match(self::IDENTIFIER_REGEX, $clean)) {
+                            $errors[] = 'Invalid table name in tables filter.';
+                        } else {
+                            $tables[] = $clean;
+                        }
+                    }
+                }
+            }
+
+            $search = isset($arguments['search']) ? trim((string) $arguments['search']) : null;
+            if ($search === '') {
+                $search = null;
+            }
+
+            return [
+                'valid' => empty($errors),
+                'arguments' => [
+                    'mode' => 'describe_schema',
+                    'tables' => array_values(array_unique($tables)),
+                    'search' => $search,
+                ],
+                'errors' => $errors,
+            ];
+        }
+
+        // mode === 'query'
+        $table = $this->cleanIdentifier((string) ($arguments['table'] ?? ''));
+        if ($table === '' || !preg_match(self::IDENTIFIER_REGEX, $table)) {
+            $errors[] = 'A valid primary table name is required for query mode.';
+        }
+
+        $select = [];
+        if (isset($arguments['select'])) {
+            if (!is_array($arguments['select'])) {
+                $errors[] = 'select must be an array.';
+            } elseif (count($arguments['select']) > self::MAX_SELECT_ITEMS) {
+                $errors[] = 'select cannot contain more than ' . self::MAX_SELECT_ITEMS . ' items.';
+            } else {
+                foreach ($arguments['select'] as $item) {
+                    if (is_string($item)) {
+                        $col = $this->cleanQualifiedColumn($item);
+                        if ($col === null) {
+                            $errors[] = "Invalid select column '{$item}'.";
+                        } else {
+                            $select[] = ['column' => $col, 'alias' => null];
+                        }
+                    } elseif (is_array($item)) {
+                        $col = $this->cleanQualifiedColumn((string) ($item['column'] ?? ''));
+                        $alias = isset($item['alias']) && trim((string) $item['alias']) !== ''
+                            ? trim((string) $item['alias'])
+                            : null;
+                        if ($col === null) {
+                            $errors[] = 'Invalid select object column.';
+                        } elseif ($alias !== null && !preg_match(self::IDENTIFIER_REGEX, $alias)) {
+                            $errors[] = "Invalid select alias '{$alias}'.";
+                        } else {
+                            $select[] = ['column' => $col, 'alias' => $alias];
+                        }
+                    } else {
+                        $errors[] = 'Each select entry must be a string or {column, alias} object.';
+                    }
+                }
+            }
+        }
+
+        $aggregates = [];
+        if (isset($arguments['aggregates'])) {
+            if (!is_array($arguments['aggregates'])) {
+                $errors[] = 'aggregates must be an array.';
+            } elseif (count($arguments['aggregates']) > self::MAX_AGGREGATES) {
+                $errors[] = 'aggregates cannot contain more than ' . self::MAX_AGGREGATES . ' items.';
+            } else {
+                foreach ($arguments['aggregates'] as $agg) {
+                    if (!is_array($agg)) {
+                        $errors[] = 'Each aggregate entry must be an object.';
+                        continue;
+                    }
+                    $fn = strtolower(trim((string) ($agg['fn'] ?? '')));
+                    if (!in_array($fn, self::ALLOWED_AGGREGATES, true)) {
+                        $errors[] = "Unsupported aggregate function '{$fn}'.";
+                        continue;
+                    }
+                    $rawCol = trim((string) ($agg['column'] ?? ($fn === 'count' ? '*' : '')));
+                    if ($rawCol === '*' && $fn === 'count') {
+                        $col = '*';
+                    } else {
+                        $col = $this->cleanQualifiedColumn($rawCol);
+                        if ($col === null) {
+                            $errors[] = "Invalid column '{$rawCol}' for aggregate '{$fn}'.";
+                            continue;
+                        }
+                    }
+                    $alias = isset($agg['alias']) && trim((string) $agg['alias']) !== ''
+                        ? trim((string) $agg['alias'])
+                        : ($col === '*' ? "{$fn}_all" : "{$fn}_" . str_replace('.', '_', $col));
+                    if (!preg_match(self::IDENTIFIER_REGEX, $alias)) {
+                        $errors[] = "Invalid aggregate alias '{$alias}'.";
+                        continue;
+                    }
+                    $aggregates[] = [
+                        'fn' => $fn,
+                        'column' => $col,
+                        'alias' => $alias,
+                        'distinct' => (bool) ($agg['distinct'] ?? false),
+                    ];
+                }
+            }
+        }
+
+        $joins = [];
+        if (isset($arguments['joins'])) {
+            if (!is_array($arguments['joins'])) {
+                $errors[] = 'joins must be an array.';
+            } elseif (count($arguments['joins']) > self::MAX_JOINS) {
+                $errors[] = 'joins cannot contain more than ' . self::MAX_JOINS . ' tables.';
+            } else {
+                $seenJoinTables = [];
+                foreach ($arguments['joins'] as $j) {
+                    if (!is_array($j)) {
+                        $errors[] = 'Each join entry must be an object.';
+                        continue;
+                    }
+                    $jTable = $this->cleanIdentifier((string) ($j['table'] ?? ''));
+                    $first = $this->cleanQualifiedColumn((string) ($j['first'] ?? ''));
+                    $second = $this->cleanQualifiedColumn((string) ($j['second'] ?? ''));
+                    $type = strtolower(trim((string) ($j['type'] ?? 'inner')));
+                    if ($jTable === '' || !preg_match(self::IDENTIFIER_REGEX, $jTable)) {
+                        $errors[] = 'Invalid join table name.';
+                    } elseif ($jTable === $table || isset($seenJoinTables[$jTable])) {
+                        $errors[] = "Duplicate join table '{$jTable}' is not permitted.";
+                    } elseif ($first === null || $second === null) {
+                        $errors[] = "Invalid join columns for table '{$jTable}'.";
+                    } elseif (!in_array($type, ['inner', 'left'], true)) {
+                        $errors[] = "Invalid join type '{$type}'. Allowed: inner, left.";
+                    } else {
+                        $seenJoinTables[$jTable] = true;
+                        $joins[] = [
+                            'table' => $jTable,
+                            'first' => $first,
+                            'second' => $second,
+                            'type' => $type,
+                        ];
+                    }
+                }
+            }
+        }
+
+        $filters = [];
+        if (isset($arguments['filters'])) {
+            if (!is_array($arguments['filters'])) {
+                $errors[] = 'filters must be an array.';
+            } elseif (count($arguments['filters']) > self::MAX_FILTERS) {
+                $errors[] = 'filters cannot contain more than ' . self::MAX_FILTERS . ' predicates.';
+            } else {
+                foreach ($arguments['filters'] as $f) {
+                    if (!is_array($f)) {
+                        $errors[] = 'Each filter entry must be an object.';
+                        continue;
+                    }
+                    $col = $this->cleanQualifiedColumn((string) ($f['column'] ?? ''));
+                    $op = strtolower(trim((string) ($f['operator'] ?? '')));
+                    if ($col === null) {
+                        $errors[] = 'Invalid filter column.';
+                        continue;
+                    }
+                    if (!in_array($op, self::ALLOWED_OPERATORS, true)) {
+                        $errors[] = "Unsupported filter operator '{$op}'.";
+                        continue;
+                    }
+                    $hasVal = array_key_exists('value', $f);
+                    $val = $f['value'] ?? null;
+
+                    if (in_array($op, ['is_null', 'is_not_null'], true)) {
+                        $val = null;
+                    } elseif (in_array($op, ['in', 'not_in'], true)) {
+                        if (!is_array($val) || empty($val)) {
+                            $errors[] = "Operator '{$op}' on '{$col}' requires a non-empty array value.";
+                            continue;
+                        }
+                        if (count($val) > self::MAX_IN_ITEMS) {
+                            $errors[] = "Operator '{$op}' on '{$col}' cannot exceed " . self::MAX_IN_ITEMS . ' items.';
+                            continue;
+                        }
+                        $val = array_values(array_filter($val, fn ($v) => is_scalar($v) || $v === null));
+                    } elseif ($op === 'between') {
+                        if (!is_array($val) || count($val) !== 2 || !array_key_exists(0, $val) || !array_key_exists(1, $val)) {
+                            $errors[] = "Operator 'between' on '{$col}' requires a 2-element [start, end] array.";
+                            continue;
+                        }
+                        $val = [$val[0], $val[1]];
+                    } else {
+                        if (!$hasVal || is_array($val) || is_object($val)) {
+                            $errors[] = "Operator '{$op}' on '{$col}' requires a scalar value.";
+                            continue;
+                        }
+                        if ($op === 'like' && mb_strlen((string) $val, 'UTF-8') > self::MAX_LIKE_LENGTH) {
+                            $errors[] = "Operator 'like' on '{$col}' cannot exceed " . self::MAX_LIKE_LENGTH . ' characters.';
+                            continue;
+                        }
+                    }
+
+                    $filters[] = [
+                        'column' => $col,
+                        'operator' => $op,
+                        'value' => $val,
+                    ];
+                }
+            }
+        }
+
+        $dateRange = null;
+        if (isset($arguments['date_range']) && $arguments['date_range'] !== null) {
+            if (!is_array($arguments['date_range'])) {
+                $errors[] = 'date_range must be an object.';
+            } else {
+                $drCol = $this->cleanQualifiedColumn((string) ($arguments['date_range']['column'] ?? ''));
+                $drStart = $this->normalizeDateInput($arguments['date_range']['start'] ?? null);
+                $drEnd = $this->normalizeDateInput($arguments['date_range']['end'] ?? null);
+                if ($drCol === null) {
+                    $errors[] = 'date_range.column must be a valid column name.';
+                } elseif (isset($arguments['date_range']['start']) && trim((string) $arguments['date_range']['start']) !== '' && $drStart === null) {
+                    $errors[] = 'date_range.start must be a valid date (YYYY-MM-DD).';
+                } elseif (isset($arguments['date_range']['end']) && trim((string) $arguments['date_range']['end']) !== '' && $drEnd === null) {
+                    $errors[] = 'date_range.end must be a valid date (YYYY-MM-DD).';
+                } else {
+                    $dateRange = [
+                        'column' => $drCol,
+                        'start' => $drStart,
+                        'end' => $drEnd,
+                    ];
+                }
+            }
+        }
+
+        $groupBy = [];
+        if (isset($arguments['group_by'])) {
+            if (!is_array($arguments['group_by'])) {
+                $errors[] = 'group_by must be an array.';
+            } elseif (count($arguments['group_by']) > self::MAX_GROUP_BY) {
+                $errors[] = 'group_by cannot contain more than ' . self::MAX_GROUP_BY . ' items.';
+            } else {
+                foreach ($arguments['group_by'] as $idx => $g) {
+                    if (is_string($g)) {
+                        $col = $this->cleanQualifiedColumn($g);
+                        if ($col === null) {
+                            $errors[] = "Invalid group_by column '{$g}'.";
+                        } else {
+                            $groupBy[] = [
+                                'column' => $col,
+                                'granularity' => null,
+                                'alias' => null,
+                            ];
+                        }
+                    } elseif (is_array($g)) {
+                        $col = $this->cleanQualifiedColumn((string) ($g['column'] ?? ''));
+                        $gran = isset($g['granularity']) && trim((string) $g['granularity']) !== ''
+                            ? strtolower(trim((string) $g['granularity']))
+                            : null;
+                        $alias = isset($g['alias']) && trim((string) $g['alias']) !== ''
+                            ? trim((string) $g['alias'])
+                            : null;
+
+                        if ($col === null) {
+                            $errors[] = 'Invalid group_by object column.';
+                        } elseif ($gran !== null && !in_array($gran, self::ALLOWED_GRANULARITIES, true)) {
+                            $errors[] = "Invalid group_by granularity '{$gran}'. Allowed: day, month, year.";
+                        } elseif ($alias !== null && !preg_match(self::IDENTIFIER_REGEX, $alias)) {
+                            $errors[] = "Invalid group_by alias '{$alias}'.";
+                        } else {
+                            $groupBy[] = [
+                                'column' => $col,
+                                'granularity' => $gran,
+                                'alias' => $gran !== null ? ($alias ?? ($idx === 0 ? 'period' : 'period_' . ($idx + 1))) : $alias,
+                            ];
+                        }
+                    } else {
+                        $errors[] = 'Each group_by entry must be a string or object.';
+                    }
+                }
+            }
+        }
+
+        $orderBy = [];
+        if (isset($arguments['order_by'])) {
+            if (!is_array($arguments['order_by'])) {
+                $errors[] = 'order_by must be an array.';
+            } elseif (count($arguments['order_by']) > self::MAX_ORDER_BY) {
+                $errors[] = 'order_by cannot contain more than ' . self::MAX_ORDER_BY . ' items.';
+            } else {
+                foreach ($arguments['order_by'] as $o) {
+                    if (!is_array($o)) {
+                        $errors[] = 'Each order_by entry must be an object.';
+                        continue;
+                    }
+                    $rawTarget = trim((string) ($o['alias'] ?? $o['column'] ?? ''));
+                    $dir = strtolower(trim((string) ($o['direction'] ?? 'asc')));
+                    if ($rawTarget === '') {
+                        $errors[] = 'order_by entry requires column or alias.';
+                        continue;
+                    }
+                    if (!in_array($dir, ['asc', 'desc'], true)) {
+                        $errors[] = "Invalid order_by direction '{$dir}'. Allowed: asc, desc.";
+                        continue;
+                    }
+                    $cleanedTarget = $this->cleanQualifiedColumn($rawTarget);
+                    if ($cleanedTarget === null) {
+                        $errors[] = "Invalid order_by target '{$rawTarget}'.";
+                        continue;
+                    }
+                    $orderBy[] = [
+                        'target' => $cleanedTarget,
+                        'is_alias' => isset($o['alias']) && !isset($o['column']),
+                        'direction' => $dir,
+                    ];
+                }
+            }
+        }
+
+        $limit = isset($arguments['limit']) ? (int) $arguments['limit'] : 50;
+        $limit = max(1, min(100, $limit));
+
+        return [
+            'valid' => empty($errors),
+            'arguments' => [
+                'mode' => 'query',
+                'table' => $table,
+                'select' => $select,
+                'aggregates' => $aggregates,
+                'joins' => $joins,
+                'filters' => $filters,
+                'date_range' => $dateRange,
+                'group_by' => $groupBy,
+                'order_by' => $orderBy,
+                'limit' => $limit,
+            ],
+            'errors' => $errors,
+        ];
+    }
+
+    public function execute(User $user, array $validatedArguments, array $context = []): array
+    {
+        $mode = $validatedArguments['mode'] ?? 'query';
+        if ($mode === 'describe_schema') {
+            return $this->executeDescribeSchema($user, $validatedArguments);
+        }
+
+        return $this->executeStructuredQuery($user, $validatedArguments, $context);
+    }
+
+    private function executeDescribeSchema(User $user, array $args): array
+    {
+        $authorized = $this->schemaInspector->getAuthorizedSchema($user);
+        $requestedTables = $args['tables'] ?? [];
+        $search = isset($args['search']) ? mb_strtolower((string) $args['search'], 'UTF-8') : null;
+
+        $deniedTables = [];
+        if (!empty($requestedTables)) {
+            foreach ($requestedTables as $reqTable) {
+                if (!$this->schemaInspector->canUserViewTable($user, $reqTable)) {
+                    $deniedTables[] = $reqTable;
+                }
+            }
+            if (!empty($deniedTables) && count($deniedTables) === count($requestedTables)) {
+                return [
+                    'ok' => false,
+                    'mode' => 'describe_schema',
+                    'permission_denied' => true,
+                    'denied_tables' => $deniedTables,
+                    'error' => 'Permission denied for requested table(s): ' . implode(', ', $deniedTables) . '.',
+                ];
+            }
+        }
+
+        $matched = [];
+        foreach ($authorized as $tableName => $meta) {
+            if (!empty($requestedTables) && !in_array($tableName, $requestedTables, true)) {
+                continue;
+            }
+            if ($search !== null) {
+                $haystack = mb_strtolower(implode(' ', [
+                    $tableName,
+                    (string) ($meta['model'] ?? ''),
+                    (string) ($meta['comment'] ?? ''),
+                    implode(' ', $meta['column_names'] ?? []),
+                ]), 'UTF-8');
+                if (!str_contains($haystack, $search)) {
+                    continue;
+                }
+            }
+
+            $columns = [];
+            foreach ($meta['columns'] ?? [] as $col) {
+                $colName = strtolower((string) ($col['name'] ?? ''));
+                if ($colName === '' || in_array($colName, ErpSchemaInspector::REDACTED_COLUMNS, true)) {
+                    continue;
+                }
+                $columns[] = [
+                    'name' => $col['name'],
+                    'type' => $col['type'],
+                    'nullable' => (bool) ($col['nullable'] ?? false),
+                ];
+            }
+
+            $matched[$tableName] = [
+                'table' => $tableName,
+                'model' => $meta['model'] ?? null,
+                'soft_deletes' => (bool) ($meta['soft_deletes'] ?? false),
+                'columns' => $columns,
+                'foreign_keys' => $meta['foreign_keys'] ?? [],
+                'relationships' => $meta['relationships'] ?? [],
+                'scopes' => $meta['scopes'] ?? [],
+            ];
+        }
+
+        // Keep schema response compact when listing many tables without explicit `tables` filter
+        $detailedTables = [];
+        $compactIndex = [];
+        $limitDetailed = empty($requestedTables) ? 20 : 50;
+        $i = 0;
+        foreach ($matched as $tableName => $info) {
+            if ($i < $limitDetailed) {
+                $detailedTables[] = $info;
+            } else {
+                $compactIndex[] = [
+                    'table' => $tableName,
+                    'model' => $info['model'],
+                    'soft_deletes' => $info['soft_deletes'],
+                    'column_names' => array_column($info['columns'], 'name'),
+                ];
+            }
+            $i++;
+        }
+
+        return [
+            'ok' => true,
+            'mode' => 'describe_schema',
+            'tool_kind' => 'schema_introspection',
+            'driver' => $this->schemaInspector->getDatabaseDriver(),
+            'authorized_table_count' => count($authorized),
+            'matched_count' => count($matched),
+            'tables' => $detailedTables,
+            'compact_tables' => $compactIndex,
+            'denied_tables' => $deniedTables,
+            'row_count' => count($matched),
+            'truncated' => !empty($compactIndex),
+        ];
+    }
+
+    private function executeStructuredQuery(User $user, array $args, array $context): array
+    {
+        $primaryTable = $args['table'];
+        $joins = $args['joins'] ?? [];
+
+        $requestedTables = [$primaryTable];
+        foreach ($joins as $j) {
+            $requestedTables[] = $j['table'];
+        }
+        $requestedTables = array_values(array_unique($requestedTables));
+
+        // 1. Strict RBAC check BEFORE accessing schema columns or running query
+        $deniedTables = [];
+        foreach ($requestedTables as $tbl) {
+            if (!$this->schemaInspector->canUserViewTable($user, $tbl)) {
+                $deniedTables[] = $tbl;
+            }
+        }
+        if (!empty($deniedTables)) {
+            return [
+                'ok' => false,
+                'mode' => 'query',
+                'permission_denied' => true,
+                'denied_tables' => $deniedTables,
+                'tables_referenced' => $requestedTables,
+                'error' => 'Permission denied for table(s): ' . implode(', ', $deniedTables) . '.',
+            ];
+        }
+
+        $authorizedSchema = $this->schemaInspector->getAuthorizedSchema($user);
+        foreach ($requestedTables as $tbl) {
+            if (!isset($authorizedSchema[$tbl])) {
+                return [
+                    'ok' => false,
+                    'mode' => 'query',
+                    'permission_denied' => false,
+                    'tables_referenced' => $requestedTables,
+                    'error' => "Table '{$tbl}' was not found in the database schema.",
+                ];
+            }
+        }
+
+        // Build column lookup per referenced table (excluding REDACTED_COLUMNS)
+        $tableMeta = [];
+        $tableColumns = [];
+        foreach ($requestedTables as $tbl) {
+            $meta = $authorizedSchema[$tbl];
+            $tableMeta[$tbl] = $meta;
+            $colsMap = [];
+            foreach ($meta['columns'] ?? [] as $c) {
+                $cName = (string) ($c['name'] ?? '');
+                $cLower = strtolower($cName);
+                if ($cName !== '' && !in_array($cLower, ErpSchemaInspector::REDACTED_COLUMNS, true)) {
+                    $colsMap[$cLower] = [
+                        'name' => $cName,
+                        'type' => strtolower((string) ($c['type'] ?? 'string')),
+                    ];
+                }
+            }
+            $tableColumns[$tbl] = $colsMap;
+        }
+
+        $grammar = DB::connection()->getQueryGrammar();
+        $driver = $this->schemaInspector->getDatabaseDriver();
+        $query = DB::table($primaryTable);
+
+        // Auto-apply soft deletes on primary table
+        if ($this->hasSoftDeletes($tableMeta[$primaryTable], $tableColumns[$primaryTable])) {
+            $query->whereNull("{$primaryTable}.deleted_at");
+        }
+
+        // 2. Validate & apply joins
+        $activeTables = [$primaryTable];
+        foreach ($joins as $j) {
+            $jTable = $j['table'];
+            if (!in_array($jTable, $activeTables, true)) {
+                $activeTables[] = $jTable;
+            }
+
+            $first = $this->resolveColumnRef($j['first'], $activeTables, $primaryTable, $tableColumns);
+            if (!$first['ok']) {
+                return $this->queryValidationFailure($first, $requestedTables);
+            }
+            $second = $this->resolveColumnRef($j['second'], $activeTables, $primaryTable, $tableColumns);
+            if (!$second['ok']) {
+                return $this->queryValidationFailure($second, $requestedTables);
+            }
+
+            $jSoftDeletes = $this->hasSoftDeletes($tableMeta[$jTable], $tableColumns[$jTable]);
+
+            if ($j['type'] === 'left') {
+                $query->leftJoin($jTable, function (JoinClause $join) use ($first, $second, $jSoftDeletes, $jTable): void {
+                    $join->on($first['qualified'], '=', $second['qualified']);
+                    if ($jSoftDeletes) {
+                        $join->whereNull("{$jTable}.deleted_at");
+                    }
+                });
+            } else {
+                $query->join($jTable, $first['qualified'], '=', $second['qualified']);
+                if ($jSoftDeletes) {
+                    $query->whereNull("{$jTable}.deleted_at");
+                }
+            }
+        }
+
+        // 3. Validate & apply filters
+        foreach ($args['filters'] ?? [] as $filter) {
+            $colRef = $this->resolveColumnRef($filter['column'], $activeTables, $primaryTable, $tableColumns);
+            if (!$colRef['ok']) {
+                return $this->queryValidationFailure($colRef, $requestedTables);
+            }
+            $qCol = $colRef['qualified'];
+            $op = $filter['operator'];
+            $val = $filter['value'];
+
+            match ($op) {
+                'is_null' => $query->whereNull($qCol),
+                'is_not_null' => $query->whereNotNull($qCol),
+                'in' => $query->whereIn($qCol, $val),
+                'not_in' => $query->whereNotIn($qCol, $val),
+                'between' => $query->whereBetween($qCol, [$val[0], $val[1]]),
+                'like' => $query->where($qCol, 'like', $this->normalizeLikePattern((string) $val)),
+                default => $query->where($qCol, $op, $val),
+            };
+        }
+
+        // 4. Validate & apply date_range
+        if (!empty($args['date_range'])) {
+            $dr = $args['date_range'];
+            $colRef = $this->resolveColumnRef($dr['column'], $activeTables, $primaryTable, $tableColumns);
+            if (!$colRef['ok']) {
+                return $this->queryValidationFailure($colRef, $requestedTables);
+            }
+            $qCol = $colRef['qualified'];
+            $colType = $colRef['type'];
+
+            if (!empty($dr['start'])) {
+                $query->where($qCol, '>=', $dr['start']);
+            }
+            if (!empty($dr['end'])) {
+                $endVal = $this->formatDateUpperBound($dr['end'], $colType, $driver);
+                $query->where($qCol, '<=', $endVal);
+            }
+        }
+
+        // 5. Track aliases and compile group_by, select, and aggregates
+        $definedAliases = [];
+        $selectExpressions = [];
+        $groupByItems = $args['group_by'] ?? [];
+
+        foreach ($groupByItems as $g) {
+            $colRef = $this->resolveColumnRef($g['column'], $activeTables, $primaryTable, $tableColumns);
+            if (!$colRef['ok']) {
+                return $this->queryValidationFailure($colRef, $requestedTables);
+            }
+
+            if ($g['granularity'] !== null) {
+                $wrappedCol = $grammar->wrap($colRef['qualified']);
+                $dateExpr = $this->compileDateBucketExpression($wrappedCol, $g['granularity'], $driver);
+                $alias = $g['alias'] ?? 'period';
+                $definedAliases[$alias] = true;
+                $selectExpressions[] = DB::raw("{$dateExpr} as " . $grammar->wrap($alias));
+                $query->groupByRaw($dateExpr);
+            } else {
+                $query->groupBy($colRef['qualified']);
+                if ($g['alias'] !== null) {
+                    $definedAliases[$g['alias']] = true;
+                }
+            }
+        }
+
+        $selectItems = $args['select'] ?? [];
+        $aggregateItems = $args['aggregates'] ?? [];
+
+        foreach ($selectItems as $sel) {
+            $colRef = $this->resolveColumnRef($sel['column'], $activeTables, $primaryTable, $tableColumns);
+            if (!$colRef['ok']) {
+                return $this->queryValidationFailure($colRef, $requestedTables);
+            }
+            if ($sel['alias'] !== null) {
+                $definedAliases[$sel['alias']] = true;
+                $selectExpressions[] = "{$colRef['qualified']} as {$sel['alias']}";
+            } else {
+                $selectExpressions[] = $colRef['qualified'];
+            }
+        }
+
+        // Auto-include plain group_by columns in SELECT if user didn't specify select explicitly
+        if (empty($selectItems) && !empty($groupByItems)) {
+            foreach ($groupByItems as $g) {
+                if ($g['granularity'] === null) {
+                    $colRef = $this->resolveColumnRef($g['column'], $activeTables, $primaryTable, $tableColumns);
+                    if ($colRef['ok']) {
+                        if ($g['alias'] !== null) {
+                            $selectExpressions[] = "{$colRef['qualified']} as {$g['alias']}";
+                        } else {
+                            $selectExpressions[] = $colRef['qualified'];
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach ($aggregateItems as $agg) {
+            $fnUpper = strtoupper($agg['fn']);
+            $alias = $agg['alias'];
+            $definedAliases[$alias] = true;
+
+            if ($agg['column'] === '*') {
+                $expr = 'COUNT(*)';
+            } else {
+                $colRef = $this->resolveColumnRef($agg['column'], $activeTables, $primaryTable, $tableColumns);
+                if (!$colRef['ok']) {
+                    return $this->queryValidationFailure($colRef, $requestedTables);
+                }
+                $wrappedCol = $grammar->wrap($colRef['qualified']);
+                $distinctSql = ($agg['fn'] === 'count' && !empty($agg['distinct'])) ? 'DISTINCT ' : '';
+                $expr = "{$fnUpper}({$distinctSql}{$wrappedCol})";
+            }
+
+            $selectExpressions[] = DB::raw("{$expr} as " . $grammar->wrap($alias));
+        }
+
+        // Never use SELECT *: always project explicit non-redacted columns when no select/aggregates/group_by specified
+        if (empty($selectExpressions)) {
+            foreach ($tableColumns[$primaryTable] as $colMeta) {
+                $selectExpressions[] = "{$primaryTable}.{$colMeta['name']}";
+            }
+        }
+
+        if (empty($selectExpressions)) {
+            return [
+                'ok' => false,
+                'mode' => 'query',
+                'tables_referenced' => $requestedTables,
+                'error' => "No non-redacted columns available on table '{$primaryTable}'.",
+            ];
+        }
+
+        $query->select($selectExpressions);
+
+        // 6. Validate & apply order_by
+        foreach ($args['order_by'] ?? [] as $ord) {
+            $target = $ord['target'];
+            $dir = $ord['direction'];
+
+            if (isset($definedAliases[$target])) {
+                $query->orderBy($target, $dir);
+                continue;
+            }
+
+            if ($ord['is_alias']) {
+                return [
+                    'ok' => false,
+                    'mode' => 'query',
+                    'tables_referenced' => $requestedTables,
+                    'error' => "Unknown order_by alias '{$target}'.",
+                ];
+            }
+
+            $colRef = $this->resolveColumnRef($target, $activeTables, $primaryTable, $tableColumns);
+            if (!$colRef['ok']) {
+                return $this->queryValidationFailure($colRef, $requestedTables);
+            }
+            $query->orderBy($colRef['qualified'], $dir);
+        }
+
+        $limit = (int) ($args['limit'] ?? 50);
+        $query->limit($limit + 1);
+
+        $canViewSql = (bool) ($context['can_view_sql'] ?? $user->canViewAISql());
+        $compiledSql = $this->renderDebugSql($query);
+
+        $started = microtime(true);
+        $timeoutVarApplied = null;
+        $timeoutSeconds = max(1, (int) ($context['timeout_seconds'] ?? $this->timeoutSeconds()));
+
+        try {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
+                try {
+                    DB::statement('SET SESSION max_statement_time = ' . (float) $timeoutSeconds);
+                    $timeoutVarApplied = 'max_statement_time';
+                } catch (Throwable) {
+                    try {
+                        DB::statement('SET SESSION max_execution_time = ' . ($timeoutSeconds * 1000));
+                        $timeoutVarApplied = 'max_execution_time';
+                    } catch (Throwable) {
+                        $timeoutVarApplied = null;
+                    }
+                }
+            }
+
+            $rawRows = $query->get();
+            $durationMs = round((microtime(true) - $started) * 1000, 2);
+
+            $rows = [];
+            foreach ($rawRows as $row) {
+                $assoc = is_array($row) ? $row : (array) $row;
+                foreach (array_keys($assoc) as $colKey) {
+                    if (in_array(strtolower((string) $colKey), ErpSchemaInspector::REDACTED_COLUMNS, true)) {
+                        unset($assoc[$colKey]);
+                    }
+                }
+                $rows[] = $assoc;
+            }
+
+            $truncated = count($rows) > $limit;
+            if ($truncated) {
+                $rows = array_slice($rows, 0, $limit);
+            }
+
+            $columns = !empty($rows) ? array_keys($rows[0]) : [];
+
+            $result = [
+                'ok' => true,
+                'mode' => 'query',
+                'tool_kind' => 'database_query',
+                'rows' => $rows,
+                'columns' => $columns,
+                'row_count' => count($rows),
+                'truncated' => $truncated,
+                'duration_ms' => $durationMs,
+                'tables_referenced' => $requestedTables,
+                'sql_summary' => $canViewSql
+                    ? $compiledSql
+                    : sprintf('Structured query on %s (%d row(s))', implode(', ', $requestedTables), count($rows)),
+            ];
+
+            if ($canViewSql) {
+                $result['sql'] = $compiledSql;
+            }
+
+            return $result;
+        } catch (Throwable $e) {
+            $durationMs = round((microtime(true) - $started) * 1000, 2);
+            $msg = $e->getMessage();
+            $code = (string) $e->getCode();
+            $errorInfo = property_exists($e, 'errorInfo') && is_array($e->errorInfo) ? $e->errorInfo : [];
+            $sqlState = (string) ($errorInfo[0] ?? '');
+            $driverCode = (string) ($errorInfo[1] ?? '');
+
+            $isTimeout = $code === '70100'
+                || $sqlState === '70100'
+                || in_array($driverCode, ['1969', '3024'], true)
+                || in_array($code, ['1969', '3024'], true)
+                || (bool) preg_match(
+                    '/(max_statement_time|max_execution_time|statement timeout|query execution was interrupted|timed?\s*out|timeout|SQLSTATE\[70100\]|\b1969\b|\b3024\b)/i',
+                    $msg
+                );
+
+            return [
+                'ok' => false,
+                'mode' => 'query',
+                'timeout' => $isTimeout,
+                'timed_out' => $isTimeout,
+                'duration_ms' => $durationMs,
+                'tables_referenced' => $requestedTables,
+                'error' => $canViewSql
+                    ? mb_substr(trim((string) (preg_replace('/\s+/', ' ', $msg) ?? $msg)), 0, 400)
+                    : $this->sanitizeErrorForNonSqlUser($msg, $isTimeout),
+            ];
+        } finally {
+            if ($timeoutVarApplied === 'max_statement_time') {
+                try {
+                    DB::statement('SET SESSION max_statement_time = 0');
+                } catch (Throwable) {
+                    // Non-fatal cleanup
+                }
+            } elseif ($timeoutVarApplied === 'max_execution_time') {
+                try {
+                    DB::statement('SET SESSION max_execution_time = 0');
+                } catch (Throwable) {
+                    // Non-fatal cleanup
+                }
+            }
+        }
+    }
+
+    private function cleanIdentifier(string $raw): string
+    {
+        return strtolower(trim($raw, " \t\n\r\0\x0B`\"[]"));
+    }
+
+    private function cleanQualifiedColumn(string $raw): ?string
+    {
+        $clean = trim($raw, " \t\n\r\0\x0B`\"[]");
+        if ($clean === '') {
+            return null;
+        }
+        if (str_contains($clean, '.')) {
+            $parts = explode('.', $clean);
+            if (count($parts) !== 2) {
+                return null;
+            }
+            $t = $this->cleanIdentifier($parts[0]);
+            $c = $this->cleanIdentifier($parts[1]);
+            if (!preg_match(self::IDENTIFIER_REGEX, $t) || !preg_match(self::IDENTIFIER_REGEX, $c)) {
+                return null;
+            }
+            return "{$t}.{$c}";
+        }
+
+        $c = $this->cleanIdentifier($clean);
+        if (!preg_match(self::IDENTIFIER_REGEX, $c)) {
+            return null;
+        }
+
+        return $c;
+    }
+
+    /**
+     * Resolve an unqualified or `table.col` reference against active authorized tables and reject redacted columns.
+     *
+     * @param array<int, string> $activeTables
+     * @param array<string, array<string, array{name: string, type: string}>> $tableColumns
+     * @return array{ok: bool, qualified?: string, table?: string, column?: string, type?: string, permission_denied?: bool, error?: string}
+     */
+    private function resolveColumnRef(string $rawRef, array $activeTables, string $primaryTable, array $tableColumns): array
+    {
+        if (str_contains($rawRef, '.')) {
+            [$tbl, $col] = explode('.', $rawRef, 2);
+            if (!in_array($tbl, $activeTables, true)) {
+                return [
+                    'ok' => false,
+                    'permission_denied' => false,
+                    'error' => "Table '{$tbl}' in column '{$rawRef}' is not in the query's primary/joined tables.",
+                ];
+            }
+            if (in_array(strtolower($col), ErpSchemaInspector::REDACTED_COLUMNS, true)) {
+                return [
+                    'ok' => false,
+                    'permission_denied' => true,
+                    'error' => "Access to sensitive column '{$tbl}.{$col}' is redacted.",
+                ];
+            }
+            if (!isset($tableColumns[$tbl][$col])) {
+                return [
+                    'ok' => false,
+                    'permission_denied' => false,
+                    'error' => "Unknown column '{$tbl}.{$col}'.",
+                ];
+            }
+
+            $meta = $tableColumns[$tbl][$col];
+            return [
+                'ok' => true,
+                'table' => $tbl,
+                'column' => $meta['name'],
+                'type' => $meta['type'],
+                'qualified' => "{$tbl}.{$meta['name']}",
+            ];
+        }
+
+        if (in_array(strtolower($rawRef), ErpSchemaInspector::REDACTED_COLUMNS, true)) {
+            return [
+                'ok' => false,
+                'permission_denied' => true,
+                'error' => "Access to sensitive column '{$rawRef}' is redacted.",
+            ];
+        }
+
+        if (isset($tableColumns[$primaryTable][$rawRef])) {
+            $meta = $tableColumns[$primaryTable][$rawRef];
+            return [
+                'ok' => true,
+                'table' => $primaryTable,
+                'column' => $meta['name'],
+                'type' => $meta['type'],
+                'qualified' => "{$primaryTable}.{$meta['name']}",
+            ];
+        }
+
+        $matches = [];
+        foreach ($activeTables as $tbl) {
+            if (isset($tableColumns[$tbl][$rawRef])) {
+                $matches[] = ['table' => $tbl, 'meta' => $tableColumns[$tbl][$rawRef]];
+            }
+        }
+
+        if (count($matches) === 1) {
+            $m = $matches[0];
+            return [
+                'ok' => true,
+                'table' => $m['table'],
+                'column' => $m['meta']['name'],
+                'type' => $m['meta']['type'],
+                'qualified' => "{$m['table']}.{$m['meta']['name']}",
+            ];
+        }
+
+        if (count($matches) > 1) {
+            return [
+                'ok' => false,
+                'permission_denied' => false,
+                'error' => "Column '{$rawRef}' is ambiguous across joined tables; qualify it as table.{$rawRef}.",
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'permission_denied' => false,
+            'error' => "Unknown column '{$rawRef}'.",
+        ];
+    }
+
+    private function queryValidationFailure(array $colRef, array $requestedTables): array
+    {
+        return [
+            'ok' => false,
+            'mode' => 'query',
+            'permission_denied' => (bool) ($colRef['permission_denied'] ?? false),
+            'tables_referenced' => $requestedTables,
+            'error' => (string) ($colRef['error'] ?? 'Invalid query column reference.'),
+        ];
+    }
+
+    private function hasSoftDeletes(array $meta, array $colsMap): bool
+    {
+        return !empty($meta['soft_deletes']) || isset($colsMap['deleted_at']);
+    }
+
+    private function compileDateBucketExpression(string $wrappedColumn, string $granularity, string $driver): string
+    {
+        if ($driver === 'sqlite') {
+            $fmt = match ($granularity) {
+                'day' => '%Y-%m-%d',
+                'year' => '%Y',
+                default => '%Y-%m',
+            };
+            return "strftime('{$fmt}', {$wrappedColumn})";
+        }
+
+        $fmt = match ($granularity) {
+            'day' => '%Y-%m-%d',
+            'year' => '%Y',
+            default => '%Y-%m',
+        };
+        return "DATE_FORMAT({$wrappedColumn}, '{$fmt}')";
+    }
+
+    private function normalizeLikePattern(string $raw): string
+    {
+        if (str_contains($raw, '%') || str_contains($raw, '_')) {
+            return $raw;
+        }
+        return '%' . $raw . '%';
+    }
+
+    private function normalizeDateInput(mixed $raw): ?string
+    {
+        $str = trim((string) ($raw ?? ''));
+        if ($str === '') {
+            return null;
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $str)) {
+            return $str;
+        }
+        try {
+            return Carbon::parse($str)->format('Y-m-d');
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function formatDateUpperBound(string $dateYmd, string $colType, string $driver): string
+    {
+        $clean = substr(trim($dateYmd), 0, 10);
+        if ($driver === 'sqlite' || str_contains($colType, 'time')) {
+            return $clean . ' 23:59:59';
+        }
+        return $clean;
+    }
+
+    private function sanitizeErrorForNonSqlUser(string $rawMsg, bool $isTimeout): string
+    {
+        if ($isTimeout) {
+            return 'Database query exceeded the execution time limit.';
+        }
+
+        $cleaned = preg_replace('/\s*\((?:Connection:\s*[^,)]+,\s*)?SQL:[\s\S]*$/i', '', $rawMsg) ?? $rawMsg;
+        $cleaned = preg_replace('/\b(?:SELECT|WITH)\s+[\s\S]*?\b(?:FROM|JOIN|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT)\b[\s\S]*$/i', '', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\bSQL:\s*[\s\S]*$/i', '', $cleaned) ?? $cleaned;
+        $cleaned = trim((string) (preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned), " \t\n\r\0\x0B:-");
+
+        if ($cleaned === '') {
+            return 'Database query failed due to an execution error.';
+        }
+
+        return mb_substr($cleaned, 0, 250);
+    }
+
+    private function renderDebugSql(Builder $query): string
+    {
+        $sql = $query->toSql();
+        foreach ($query->getBindings() as $binding) {
+            if ($binding === null) {
+                $replacement = 'NULL';
+            } elseif (is_bool($binding)) {
+                $replacement = $binding ? '1' : '0';
+            } elseif (is_int($binding) || is_float($binding)) {
+                $replacement = (string) $binding;
+            } else {
+                $escaped = str_replace("'", "''", (string) $binding);
+                $replacement = "'{$escaped}'";
+            }
+            $sql = preg_replace('/\?/', $replacement, $sql, 1) ?? $sql;
+        }
+        return $sql;
+    }
+}

@@ -71,6 +71,19 @@ class AiMessage extends Model
         return $this->hasMany(self::class, 'reply_to_id');
     }
 
+    public function toolCalls(): HasMany
+    {
+        return $this->hasMany(AiToolCall::class, 'ai_message_id')
+            ->orderBy('round_number')
+            ->orderBy('id');
+    }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(AiAttachment::class, 'ai_message_id')
+            ->orderBy('id');
+    }
+
     public function scopeForUser(Builder $query, int|User $user): Builder
     {
         $userId = $user instanceof User ? $user->id : $user;

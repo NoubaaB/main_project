@@ -16,7 +16,7 @@ use App\Services\Ai\AiUiBlueprintService;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -35,13 +35,23 @@ beforeEach(function () {
 });
 
 /**
- * Create a mocked LmStudioClient backed by Guzzle MockHandler + request history capture.
+ * Create a mocked UnslothClient backed by Guzzle MockHandler + request history capture.
  *
  * @param array<int, Response> $responses
  * @param array<int, array<string, mixed>> $history
  */
-function makeMockedLmClient(array $responses, array &$history = []): LmStudioClient
-{
+function makeMockedUnslothClient(
+    array $responses,
+    array &$history = [],
+    string $apiKey = 'sk-unsloth-test-key-4a84d230',
+    string $defaultModel = 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+    int $timeout = 60
+): UnslothClient {
+    config()->set('services.unsloth.url', 'http://192.168.1.160:8888');
+    config()->set('services.unsloth.api_url', 'http://192.168.1.160:8888/v1');
+    config()->set('services.unsloth.port', 8888);
+    config()->set('services.unsloth.api_key', $apiKey);
+
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
     $stack->push(Middleware::history($history));
@@ -50,12 +60,12 @@ function makeMockedLmClient(array $responses, array &$history = []): LmStudioCli
         'http_errors' => false,
     ]);
 
-    return new LmStudioClient(
+    return new UnslothClient(
         $guzzle,
-        'http://192.168.1.160:1234',
-        'http://192.168.1.160:1234/v1',
-        'qwen/qwen4-35b-a3b',
-        60
+        'http://192.168.1.160:8888',
+        'http://192.168.1.160:8888/v1',
+        $defaultModel,
+        $timeout
     );
 }
 
@@ -123,7 +133,7 @@ function parseSseFrames(string $raw): array
     return $frames;
 }
 
-function buildSseChunkPayload(array $delta, ?string $finishReason = null, string $model = 'qwen/qwen4-35b-a3b', ?array $usage = null): string
+function buildSseChunkPayload(array $delta, ?string $finishReason = null, string $model = 'lmstudio-community/Qwen4-35B-A3B-GGUF', ?array $usage = null): string
 {
     $event = [
         'id' => 'chatcmpl-test',
@@ -144,112 +154,136 @@ function buildSseChunkPayload(array $delta, ?string $finishReason = null, string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. LM STUDIO LIVE DISCOVERY, EMBEDDING EXCLUSION, ALIASES & MODEL LOADING
+// 1. UNSLOTH STUDIO LIVE DISCOVERY, EMBEDDING EXCLUSION, ALIASES & MODEL LOADING
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('LmStudioClient discovers live LLMs from /api/v1/models, excludes embeddings, resolves aliases, and loads models cleanly', function () {
+test('UnslothClient discovers live LLMs from /v1/models + /api/inference/status, excludes embeddings, resolves aliases, and loads models cleanly', function () {
     $history = [];
-    $lm = makeMockedLmClient([
-        // 1. /api/v1/models discovery
+    $unsloth = makeMockedUnslothClient([
+        // 1. GET /v1/models discovery
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
+            'object' => 'list',
+            'data' => [
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen3.8-27b',
-                    'display_name' => 'Qwen 3.8 27B',
-                    'architecture' => 'qwen3',
-                    'quantization' => ['name' => 'Q4_K_M'],
-                    'params_string' => '27B',
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'object' => 'model',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 32768,
                     'max_context_length' => 32768,
-                    'loaded_instances' => [],
-                    'capabilities' => ['reasoning' => ['allowed_options' => ['off', 'low', 'medium', 'high']]],
+                    'display_name' => 'Qwen 3.8 27B',
                 ],
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen4-35b-a3b',
-                    'display_name' => 'Qwen4 35B A3B',
-                    'architecture' => 'qwen3_moe',
-                    'quantization' => ['name' => 'Q4_K_M'],
-                    'params_string' => '35B-A3B',
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'object' => 'model',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => true,
+                    'quant' => 'Q4_K_M',
+                    'native_context_length' => 65536,
                     'max_context_length' => 65536,
+                    'display_name' => 'Qwen4 35B A3B',
                     'loaded_instances' => [[
                         'id' => 'qwen35b',
-                        'engine' => 'llama.cpp',
+                        'engine' => 'unsloth-studio',
                         'config' => ['context_length' => 16384],
                     ]],
-                    'capabilities' => ['reasoning' => true, 'tool_use' => true],
                 ],
                 [
+                    'id' => 'qwen/qwen3-vl-8b',
                     'type' => 'vlm',
-                    'key' => 'qwen/qwen3-vl-8b',
-                    'display_name' => 'Qwen3 VL 8B',
+                    'object' => 'model',
+                    'owned_by' => 'unsloth-studio',
                     'max_context_length' => 32768,
-                    'loaded_instances' => [],
                     'capabilities' => ['vision' => true, 'tool_use' => true],
                 ],
                 [
+                    'id' => 'text-embedding-nomic-embed-text-v1.5',
                     'type' => 'embedding',
-                    'key' => 'text-embedding-nomic-embed-text-v1.5',
-                    'display_name' => 'Nomic Embed Text v1.5',
                     'architecture' => 'nomic-bert',
                 ],
                 [
+                    'id' => 'BAAI/bge-large-en-v1.5',
                     'type' => 'llm',
-                    'key' => 'BAAI/bge-large-en-v1.5',
-                    'display_name' => 'BGE Large',
                 ],
                 [
+                    'id' => 'BAAI/bge-reranker-v2-m3',
                     'type' => 'rerank',
-                    'key' => 'BAAI/bge-reranker-v2-m3',
                 ],
             ],
         ])),
-        // 2. loadModel() refresh lookup
+        // 2. GET /api/inference/status enrichment
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'qwen35b',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'serving' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 16384,
+            'max_context_length' => 65536,
+            'supports_reasoning' => true,
+            'supports_tools' => true,
+            'reasoning_effort_options' => ['off', 'low', 'medium', 'high'],
+        ])),
+        // 3-4. loadModel() refresh lookup for already-loaded Qwen4
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen4-35b-a3b',
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'loaded' => true,
                     'loaded_instances' => [['id' => 'qwen35b', 'config' => ['context_length' => 16384]]],
                 ],
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen3.8-27b',
-                    'loaded_instances' => [],
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'loaded' => false,
                     'max_context_length' => 32768,
                 ],
             ],
         ])),
-        // 3. loadModel() refresh lookup before POST /api/v1/models/load for unloaded qwen3.8-27b
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'qwen35b',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 16384,
+        ])),
+        // 5-6. loadModel() refresh lookup before POST /api/inference/load for unloaded Qwen3.8
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen4-35b-a3b',
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'loaded' => true,
                     'loaded_instances' => [['id' => 'qwen35b', 'config' => ['context_length' => 16384]]],
                 ],
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen3.8-27b',
-                    'loaded_instances' => [],
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
                     'max_context_length' => 32768,
                 ],
             ],
         ])),
-        // 4. POST /api/v1/models/load response
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'type' => 'llm',
-            'instance_id' => 'qwen/qwen3.8-27b',
+            'load_in_flight' => false,
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+        ])),
+        // 7. POST /api/inference/load response
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'status' => 'loaded',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'instance_id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'load_time_seconds' => 1.45,
-            'load_config' => ['context_length' => 32768],
+            'context_length' => 32768,
         ])),
     ], $history);
 
-    $models = $lm->listLlmModels(true);
+    $models = $unsloth->listLlmModels(true);
     expect($models)->toHaveCount(3);
     expect(array_column($models, 'id'))->toBe([
-        'qwen/qwen4-35b-a3b',
-        'qwen/qwen3.8-27b',
+        'lmstudio-community/Qwen4-35B-A3B-GGUF',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
         'qwen/qwen3-vl-8b',
     ]);
     expect($models[0]['is_loaded'])->toBeTrue();
@@ -258,131 +292,154 @@ test('LmStudioClient discovers live LLMs from /api/v1/models, excludes embedding
     expect($models[0]['thinking_modes'])->toBe(['off', 'low', 'medium', 'high']);
     expect($models[2]['supports_vision'])->toBeTrue();
 
-    // Alias resolution: slug & loaded instance alias -> canonical ID
-    expect($lm->resolveModelIdAlias('qwen4-35b-a3b'))->toBe('qwen/qwen4-35b-a3b');
-    expect($lm->resolveModelIdAlias('qwen35b'))->toBe('qwen/qwen4-35b-a3b');
-    expect($lm->resolveModelIdAlias('qwen3.8-27b'))->toBe('qwen/qwen3.8-27b');
+    // Alias resolution: slug, legacy ID & loaded instance alias -> canonical ID
+    expect($unsloth->resolveModelIdAlias('qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF');
+    expect($unsloth->resolveModelIdAlias('qwen35b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF');
+    expect($unsloth->resolveModelIdAlias('qwen3.8-27b'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF');
 
-    // Already-loaded model returns immediately without POST /load
-    $already = $lm->loadModel('qwen/qwen4-35b-a3b');
+    // Already-loaded model returns immediately without POST /api/inference/load
+    $already = $unsloth->loadModel('lmstudio-community/Qwen4-35B-A3B-GGUF');
     expect($already['loaded'])->toBeTrue()
         ->and($already['already_loaded'])->toBeTrue()
         ->and($already['instance_id'])->toBe('qwen35b');
 
-    // Unloaded model triggers POST /api/v1/models/load
-    $loaded = $lm->loadModel('qwen/qwen3.8-27b', 32768);
+    // Unloaded model triggers POST /api/inference/load
+    $loaded = $unsloth->loadModel('lmstudio-community/Qwen3.8-27B-GGUF', 32768);
     expect($loaded['loaded'])->toBeTrue()
         ->and($loaded['already_loaded'])->toBeFalse()
-        ->and($loaded['model'])->toBe('qwen/qwen3.8-27b')
+        ->and($loaded['model'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
         ->and($loaded['context_length'])->toBe(32768)
         ->and($loaded['load_time_ms'])->toBe(1450);
 
+    // Only Unsloth endpoints called (never /api/v0 or /api/v1)
+    expect((string) $history[6]['request']->getUri())->toContain('/api/inference/load');
+    foreach ($history as $entry) {
+        $uri = (string) $entry['request']->getUri();
+        expect($uri)->not->toContain('/api/v0/')
+            ->and($uri)->not->toContain('/api/v1/');
+    }
+
     // Embedding load strictly throws InvalidArgumentException
-    expect(fn () => $lm->loadModel('text-embedding-nomic-embed-text-v1.5'))
+    expect(fn () => $unsloth->loadModel('text-embedding-nomic-embed-text-v1.5'))
         ->toThrow(InvalidArgumentException::class);
 });
 
-test('LmStudioClient falls back across /api/v0/models, /v1/models, and lms ls CLI while strictly excluding embeddings', function () {
-    // 1. /api/v1/models 404 -> /api/v0/models 200
-    $history = [];
-    $lmV0 = makeMockedLmClient([
+test('UnslothClient falls back from /v1/models to /api/inference/models and /api/inference/status while strictly excluding embeddings', function () {
+    // 1. /v1/models 404 -> /api/inference/models 200 + /api/inference/status 200
+    $historyFallback = [];
+    $unslothFallback = makeMockedUnslothClient([
         new Response(404, [], 'Not Found'),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'data' => [
-                ['id' => 'qwen/qwen4-35b-a3b', 'type' => 'llm', 'state' => 'loaded', 'max_context_length' => 32768],
+            'models' => [
+                ['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'type' => 'llm', 'max_context_length' => 32768],
                 ['id' => 'text-embedding-nomic-embed-text-v1.5', 'type' => 'embeddings'],
             ],
         ])),
-    ], $history);
-
-    $v0Models = $lmV0->listLlmModels(true);
-    expect($v0Models)->toHaveCount(1)
-        ->and($v0Models[0]['id'])->toBe('qwen/qwen4-35b-a3b')
-        ->and($v0Models[0]['is_loaded'])->toBeTrue();
-
-    // 2. /api/v1/models 404 -> /api/v0/models 404 -> /v1/models 200
-    $historyOpenAi = [];
-    $lmOpenAi = makeMockedLmClient([
-        new Response(404, [], 'Not Found'),
-        new Response(404, [], 'Not Found'),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 32768,
+        ])),
+    ], $historyFallback);
+
+    $fallbackModels = $unslothFallback->listLlmModels(true);
+    expect($fallbackModels)->toHaveCount(1)
+        ->and($fallbackModels[0]['id'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($fallbackModels[0]['is_loaded'])->toBeTrue();
+    expect($historyFallback)->toHaveCount(3)
+        ->and((string) $historyFallback[0]['request']->getUri())->toContain('/v1/models')
+        ->and((string) $historyFallback[1]['request']->getUri())->toContain('/api/inference/models')
+        ->and((string) $historyFallback[2]['request']->getUri())->toContain('/api/inference/status');
+
+    // 2. /v1/models returns 200 with only embedding models -> strictly excluded
+    $historyEmbedOnly = [];
+    $unslothEmbedOnly = makeMockedUnslothClient([
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
             'data' => [
-                ['id' => 'qwen/qwen3.8-27b', 'object' => 'model'],
                 ['id' => 'nomic-ai/nomic-embed-text-v1.5', 'object' => 'model'],
+                ['id' => 'BAAI/bge-reranker-v2-m3', 'object' => 'model'],
             ],
         ])),
-    ], $historyOpenAi);
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'loaded' => [],
+        ])),
+    ], $historyEmbedOnly);
 
-    $openAiModels = $lmOpenAi->listLlmModels(true);
-    expect($openAiModels)->toHaveCount(1)
-        ->and($openAiModels[0]['id'])->toBe('qwen/qwen3.8-27b');
+    expect($unslothEmbedOnly->listLlmModels(true))->toBe([])
+        ->and($unslothEmbedOnly->getLastDiscoveryError())->not->toBeEmpty();
 
-    // 3. All HTTP down -> lms ls plain-text table CLI fallback
-    $lmCli = makeMockedLmClient([
+    // 3. All Unsloth discovery endpoints down (500) -> returns [] with discovery error (no CLI fallback)
+    $historyDown = [];
+    $unslothDown = makeMockedUnslothClient([
         new Response(500, [], 'Server Down'),
         new Response(500, [], 'Server Down'),
         new Response(500, [], 'Server Down'),
-    ]);
-    $lmCli->setLmsCommandRunner(function (array $args): ?string {
-        if ($args === ['ls', '--json']) {
-            return null;
-        }
-        return implode("\n", [
-            'MODEL                                    PARAMS   ARCH     QUANT    STATE',
-            'qwen/qwen4-35b-a3b                       35B      qwen3    Q4_K_M   LOADED',
-            'qwen/qwen3.8-27b                         27B      qwen3    Q4_K_M   NOT_LOADED',
-            'text-embedding-nomic-embed-text-v1.5     137M     nomic    F16      EMBEDDING',
-        ]);
-    });
+    ], $historyDown);
 
-    $cliModels = $lmCli->listLlmModels(true);
-    expect(array_column($cliModels, 'id'))->toBe([
-        'qwen/qwen4-35b-a3b',
-        'qwen/qwen3.8-27b',
-    ]);
-    expect($cliModels[0]['is_loaded'])->toBeTrue();
-    expect($cliModels[1]['is_loaded'])->toBeFalse();
+    expect($unslothDown->listLlmModels(true))->toBe([])
+        ->and($unslothDown->getLastDiscoveryError())->toContain('/v1/models')
+        ->and($unslothDown->getLastDiscoveryError())->toContain('/api/inference/models');
 });
 
 test('GET /api/ai/models, POST /api/ai/models/load, and Role/User index live AI model sync enforce permissions & exclude embeddings', function () {
-    $lm = makeMockedLmClient([
-        // GET /api/ai/models?refresh=1
+    $unsloth = makeMockedUnslothClient([
+        // GET /api/ai/models?refresh=1 -> /v1/models + /api/inference/status
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
-                ['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'display_name' => 'Qwen4 35B A3B', 'loaded_instances' => [['id' => 'qwen35b']]],
-                ['type' => 'llm', 'key' => 'qwen/qwen3.8-27b', 'display_name' => 'Qwen 3.8 27B', 'loaded_instances' => []],
-                ['type' => 'embedding', 'key' => 'text-embedding-nomic-embed-text-v1.5'],
+            'object' => 'list',
+            'data' => [
+                ['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'display_name' => 'Qwen4 35B A3B', 'loaded' => true],
+                ['id' => 'lmstudio-community/Qwen3.8-27B-GGUF', 'display_name' => 'Qwen 3.8 27B', 'loaded' => false],
+                ['id' => 'text-embedding-nomic-embed-text-v1.5', 'type' => 'embedding'],
             ],
         ])),
-        // POST /api/ai/models/load -> discovery inside loadModel()
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
-                ['type' => 'llm', 'key' => 'qwen/qwen3.8-27b', 'loaded_instances' => [], 'max_context_length' => 32768],
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+        ])),
+        // POST /api/ai/models/load -> discovery inside loadModel() (/v1/models + /api/inference/status)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                ['id' => 'lmstudio-community/Qwen3.8-27B-GGUF', 'loaded' => false, 'max_context_length' => 32768],
             ],
         ])),
-        // POST /api/v1/models/load returns 404 -> triggers warmup chat/completions fallback
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'loaded' => [],
+        ])),
+        // POST /api/inference/load returns 404 -> triggers warmup /v1/chat/completions fallback
         new Response(404, [], 'Not Found'),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen3.8-27b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [['message' => ['content' => 'ok']]],
         ])),
-        // GET /api/roles live sync
+        // GET /api/admin/roles -> User::allAiModelsWithLiveUnsloth() (/v1/models + /api/inference/status)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
-                ['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]],
-                ['type' => 'embedding', 'key' => 'text-embedding-nomic-embed-text-v1.5'],
+            'object' => 'list',
+            'data' => [
+                ['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true],
+                ['id' => 'text-embedding-nomic-embed-text-v1.5', 'type' => 'embedding'],
             ],
         ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+        ])),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $unsloth);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
 
     $modelsRes = $this->getJson('/api/ai/models?refresh=1')->assertOk();
     $ids = array_column($modelsRes->json('models'), 'id');
-    expect($ids)->toContain('qwen/qwen4-35b-a3b')
-        ->and($ids)->toContain('qwen/qwen3.8-27b')
+    expect($ids)->toContain('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($ids)->toContain('lmstudio-community/Qwen3.8-27B-GGUF')
         ->and($ids)->not->toContain('text-embedding-nomic-embed-text-v1.5');
     expect($modelsRes->json('can_select_model'))->toBeTrue();
 
@@ -390,22 +447,24 @@ test('GET /api/ai/models, POST /api/ai/models/load, and Role/User index live AI 
     $loadRes = $this->postJson('/api/ai/models/load', ['model' => 'qwen3.8-27b'])->assertOk();
     expect($loadRes->json('ok'))->toBeTrue()
         ->and($loadRes->json('loaded'))->toBeTrue()
-        ->and($loadRes->json('model'))->toBe('qwen/qwen3.8-27b');
+        ->and($loadRes->json('model'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF');
 
     // Reject embedding load
     $this->postJson('/api/ai/models/load', ['model' => 'text-embedding-nomic-embed-text-v1.5'])
         ->assertStatus(422);
 
-    // Role index sync excludes embeddings & includes live LLM
+    // Role index sync (User::allAiModelsWithLiveUnsloth) excludes embeddings, includes live LLM & populates unsloth.known_live_model_ids
     $rolesRes = $this->getJson('/api/admin/roles')->assertOk();
     $allAiIds = array_column($rolesRes->json('all_ai_models'), 'id');
-    expect($allAiIds)->toContain('qwen/qwen4-35b-a3b')
-        ->and($allAiIds)->not->toContain('text-embedding-nomic-embed-text-v1.5');
+    expect($allAiIds)->toContain('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and($allAiIds)->not->toContain('text-embedding-nomic-embed-text-v1.5')
+        ->and(Cache::get('unsloth.known_live_model_ids'))->toContain('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(UnslothClient::CACHE_KEY_MODELS)->toBe('unsloth.llm_models');
 
     // Restricted user without ai.select_model gets 403 on model load
     $basicUser = createRoleUser(['ai_prompt.view']);
     Sanctum::actingAs($basicUser);
-    $this->postJson('/api/ai/models/load', ['model' => 'qwen/qwen3.8-27b'])
+    $this->postJson('/api/ai/models/load', ['model' => 'lmstudio-community/Qwen3.8-27B-GGUF'])
         ->assertStatus(403)
         ->assertJsonPath('required_permission', 'ai.select_model');
 
@@ -432,23 +491,37 @@ test('POST /api/ai/chat/stream streams thinking_delta -> thinking_done -> answer
     ]);
 
     $history = [];
-    $lm = makeMockedLmClient([
-        // ensureModelLoadedIfNeeded -> listLlmModels()
+    $lm = makeMockedUnslothClient([
+        // ensureModelLoadedIfNeeded -> listLlmModels() (/v1/models + /api/inference/status)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
-                ['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]],
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'loaded' => true,
+                    'loaded_instances' => [['id' => 'qwen35b']],
+                ],
             ],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'qwen35b',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'supports_tools' => false,
+            'supports_reasoning' => true,
         ])),
         // streamChat() SSE response
         new Response(200, ['Content-Type' => 'text/event-stream'], $sseStreamBody),
     ], $history);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
 
     $response = $this->post('/api/ai/chat/stream', [
         'message' => 'Hello Jupiter AI, give me an overview of Dakhla operations',
+        'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
         'thinking_mode' => 'high',
         'incognito' => false,
     ]);
@@ -489,9 +562,9 @@ test('POST /api/ai/chat/stream streams thinking_delta -> thinking_done -> answer
         ->and($doneFrame['data']['thinking_mode'])->toBe('high')
         ->and($doneFrame['data']['conversation_id'])->not->toBeNull();
 
-    // Outgoing LM Studio payload used reasoning_effort=high & instance alias qwen35b
-    $chatReqBody = json_decode((string) $history[1]['request']->getBody(), true);
-    expect($chatReqBody['reasoning_effort'])->toBe('high')
+    // Outgoing Unsloth payload used reasoning_effort=xhigh & instance alias qwen35b
+    $chatReqBody = json_decode((string) $history[2]['request']->getBody(), true);
+    expect($chatReqBody['reasoning_effort'])->toBe('xhigh')
         ->and($chatReqBody['model'])->toBe('qwen35b');
 
     // DB persisted both user & assistant messages with reasoning
@@ -505,29 +578,29 @@ test('POST /api/ai/chat/stream streams thinking_delta -> thinking_done -> answer
 
 test('thinking_mode off/low/medium/high and reasoning_effort retry fallback with /no_think work cleanly', function () {
     $history = [];
-    $lm = makeMockedLmClient([
+    $lm = makeMockedUnslothClient([
         // Call 1 (off) -> 400 rejecting reasoning_effort
         new Response(400, ['Content-Type' => 'application/json'], json_encode([
             'error' => ['message' => 'Unknown field: reasoning_effort'],
         ])),
         // Retry 1 without reasoning_effort + /no_think
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Fast answer.']]],
         ])),
         // Call 2 (low)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => "<think>Short thought</think>\nLow answer."]]],
         ])),
         // Call 3 (medium)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Medium answer.', 'reasoning_content' => 'Medium CoT']]],
         ])),
         // Call 4 (high)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'High answer.', 'reasoning_content' => 'Deep CoT']]],
         ])),
     ], $history);
@@ -538,8 +611,12 @@ test('thinking_mode off/low/medium/high and reasoning_effort retry fallback with
 
     $firstPayload = json_decode((string) $history[0]['request']->getBody(), true);
     $retryPayload = json_decode((string) $history[1]['request']->getBody(), true);
-    expect($firstPayload['reasoning_effort'])->toBe('none')
+    expect(array_key_exists('reasoning_effort', $firstPayload))->toBeFalse()
+        ->and($firstPayload['enable_thinking'])->toBeFalse()
+        ->and($firstPayload['chat_template_kwargs'])->toBe(['enable_thinking' => false])
         ->and(array_key_exists('reasoning_effort', $retryPayload))->toBeFalse()
+        ->and(array_key_exists('enable_thinking', $retryPayload))->toBeFalse()
+        ->and(array_key_exists('chat_template_kwargs', $retryPayload))->toBeFalse()
         ->and($retryPayload['messages'][0]['content'])->toContain('/no_think');
 
     $resLow = $lm->chat([['role' => 'user', 'content' => 'Q']], null, ['thinking_mode' => 'low']);
@@ -553,33 +630,40 @@ test('thinking_mode off/low/medium/high and reasoning_effort retry fallback with
 
     $resHigh = $lm->chat([['role' => 'user', 'content' => 'Q']], null, ['thinking_mode' => 'high']);
     expect($resHigh['reasoning'])->toBe('Deep CoT');
-    expect(json_decode((string) $history[4]['request']->getBody(), true)['reasoning_effort'])->toBe('high');
+    expect(json_decode((string) $history[4]['request']->getBody(), true)['reasoning_effort'])->toBe('xhigh');
 });
 
 test('incognito mode persists zero DB rows while feedback, reply linking, single delete, and bulk delete work cleanly', function () {
-    $lm = makeMockedLmClient([
+    $lm = makeMockedUnslothClient([
         // 1. Incognito chat (populates inMemoryModels via listLlmModels + chat)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+            'object' => 'list',
+            'data' => [['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true, 'loaded_instances' => [['id' => 'qwen35b']]]],
         ])),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'supports_tools' => false,
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Incognito reply.', 'reasoning_content' => 'Secret thought']]],
         ])),
         // 2. Incognito stream (reuses cached inMemoryModels)
         new Response(200, ['Content-Type' => 'text/event-stream'], buildSseChunkPayload(['content' => 'Stream incognito'], 'stop') . "data: [DONE]\n\n"),
         // 3. Persistent turn 1
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'First answer about Dakhla fish.']]],
         ])),
         // 4. Persistent turn 2 (reply linking)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Follow-up answer.']]],
         ])),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
@@ -680,15 +764,22 @@ test('role permission gating hides thinking & SQL from unauthorized roles and ex
         "data: [DONE]\n\n",
     ]);
 
-    $lm = makeMockedLmClient([
+    $lm = makeMockedUnslothClient([
         // User WITHOUT view_thinking / view_sql:
-        // 1. ensureModelLoadedIfNeeded -> listLlmModels
+        // 1. ensureModelLoadedIfNeeded -> listLlmModels (/v1/models + /api/inference/status)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+            'object' => 'list',
+            'data' => [['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true, 'loaded_instances' => [['id' => 'qwen35b']]]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'supports_tools' => false,
         ])),
         // 2. SQL generation
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'SELECT COUNT(*) AS cnt FROM charges WHERE deleted_at IS NULL']]],
         ])),
         // 3. Stream answer with reasoning_content
@@ -697,13 +788,13 @@ test('role permission gating hides thinking & SQL from unauthorized roles and ex
         // User WITH view_thinking + view_sql (reuses cached inMemoryModels):
         // 4. SQL generation
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'SELECT COUNT(*) AS cnt FROM charges WHERE deleted_at IS NULL']]],
         ])),
         // 5. Stream answer with reasoning_content
         new Response(200, ['Content-Type' => 'text/event-stream'], $sseBody),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     // Restricted user: only ai_prompt.view + charges.view (NO ai.select_model, NO ai.view_thinking, NO ai.view_sql)
     $restricted = createRoleUser(['ai_prompt.view', 'charges.view']);
@@ -712,7 +803,7 @@ test('role permission gating hides thinking & SQL from unauthorized roles and ex
     // Cannot select non-default model
     $this->postJson('/api/ai/chat', [
         'message' => 'Hi',
-        'model' => 'qwen/qwen3.8-27b',
+        'model' => 'qwen/qwen4-35b-a3b',
     ])->assertStatus(403)->assertJsonPath('required_permission', 'ai.select_model');
 
     // Stream hides thinking_delta & sql events
@@ -825,27 +916,34 @@ test('ErpSchemaInspector enforces table RBAC, blocks write SQL, auto-repairs SQL
         ->and($casaHeader)->toContain('TVA 20%');
 
     // SQL self-correction retry via /api/ai/chat
-    $lm = makeMockedLmClient([
+    $lm = makeMockedUnslothClient([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+            'object' => 'list',
+            'data' => [['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true, 'loaded_instances' => [['id' => 'qwen35b']]]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'supports_tools' => false,
         ])),
         // Attempt 1 -> bad column error
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'SELECT nonexistent_col FROM charges']]],
         ])),
         // Attempt 2 -> repaired SQL succeeds
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'SELECT total_price, total_weight FROM charges WHERE deleted_at IS NULL']]],
         ])),
         // Final synthesis answer
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Total charges are 18,000 MAD (1,200 kg) with 0% Dakhla TVA.']]],
         ])),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
@@ -931,16 +1029,23 @@ test('AppRouteCatalogService validates permitted route buttons and AiUiBlueprint
         ->and($validated[3]['rows'])->toHaveCount(2);
 
     // End-to-end Excel workbook analysis synthesis via /api/ai/chat
-    $lm = makeMockedLmClient([
+    $lm = makeMockedUnslothClient([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+            'object' => 'list',
+            'data' => [['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true, 'loaded_instances' => [['id' => 'qwen35b']]]],
         ])),
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'supports_tools' => false,
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Analyzed the Excel reception sheet with 2 suppliers totaling 9,500 kg.']]],
         ])),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $excelRes = $this->postJson('/api/ai/chat', [
         'message' => 'Analyze this Excel sheet with KPI cards, a pie chart, and a table',
@@ -975,68 +1080,88 @@ test('AppRouteCatalogService validates permitted route buttons and AiUiBlueprint
 // 4. QA REGRESSION TESTS (#540): CONTEXT BUDGET, GUARDRAIL UNLOAD, UNITS & FENCES
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('LmStudioClient getModelContextLength and VRAM guardrail unload-and-retry work cleanly', function () {
+test('UnslothClient getModelContextLength and VRAM guardrail unload-and-retry work cleanly', function () {
     $history = [];
-    $lm = makeMockedLmClient([
-        // 1. listLlmModels(true) inside loadModel()
+    $unsloth = makeMockedUnslothClient([
+        // 1. listLlmModels(true) -> GET /v1/models
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
+            'object' => 'list',
+            'data' => [
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen4-35b-a3b',
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'loaded' => true,
                     'loaded_instances' => [['id' => 'qwen35b', 'config' => ['context_length' => 16384]]],
                     'max_context_length' => 65536,
                 ],
                 [
-                    'type' => 'llm',
-                    'key' => 'qwen/qwen3.8-27b',
-                    'loaded_instances' => [],
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'loaded' => false,
+                    'quant' => 'Q4_K_M',
                     'max_context_length' => 8192,
                 ],
             ],
         ])),
-        // 2. Initial POST /api/v1/models/load rejects with VRAM guardrail error
+        // 2. listLlmModels(true) -> GET /api/inference/status
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'model_identifier' => 'qwen35b',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 16384,
+        ])),
+        // 3. Initial POST /api/inference/load rejects with VRAM guardrail error
         new Response(400, ['Content-Type' => 'application/json'], json_encode([
             'error' => ['message' => 'Insufficient VRAM / system memory guardrail exceeded'],
         ])),
-        // 3. Automatic POST /api/v1/models/unload for loaded qwen35b
+        // 4. Automatic POST /api/inference/unload for loaded qwen35b
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'unloaded' => true,
+            'status' => 'unloaded',
+            'model' => 'qwen35b',
         ])),
-        // 4. Retry POST /api/v1/models/load succeeds
+        // 5. Retry POST /api/inference/load succeeds
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'instance_id' => 'qwen/qwen3.8-27b',
-            'load_config' => ['context_length' => 8192],
+            'status' => 'loaded',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'instance_id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'context_length' => 8192,
             'load_time_seconds' => 0.8,
         ])),
     ], $history);
 
-    $res = $lm->loadModel('qwen/qwen3.8-27b', 8192);
+    $res = $unsloth->loadModel('lmstudio-community/Qwen3.8-27B-GGUF', 8192);
 
     expect($res['loaded'])->toBeTrue()
         ->and($res['already_loaded'])->toBeFalse()
-        ->and($res['model'])->toBe('qwen/qwen3.8-27b')
+        ->and($res['model'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
         ->and($res['context_length'])->toBe(8192);
 
     // Verify unload was requested for qwen35b before retry load
-    expect((string) $history[2]['request']->getUri())->toContain('/api/v1/models/unload');
-    $unloadBody = json_decode((string) $history[2]['request']->getBody(), true);
-    expect($unloadBody['instance_id'])->toBe('qwen35b');
-    expect((string) $history[3]['request']->getUri())->toContain('/api/v1/models/load');
+    expect((string) $history[3]['request']->getUri())->toContain('/api/inference/unload');
+    $unloadBody = json_decode((string) $history[3]['request']->getBody(), true);
+    expect($unloadBody['model_path'])->toBe('qwen35b')
+        ->and($unloadBody['force_cancel_active'])->toBeTrue();
+    expect((string) $history[4]['request']->getUri())->toContain('/api/inference/load');
 
     // getModelContextLength inspects catalog cleanly without hidden requests
-    $lmCtx = makeMockedLmClient([
+    $unslothCtx = makeMockedUnslothClient([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [
-                ['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b', 'config' => ['context_length' => 16384]]]],
-                ['type' => 'llm', 'key' => 'qwen/qwen3.8-27b', 'loaded_instances' => [], 'max_context_length' => 8192],
+            'object' => 'list',
+            'data' => [
+                ['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true, 'loaded_instances' => [['id' => 'qwen35b', 'config' => ['context_length' => 16384]]]],
+                ['id' => 'lmstudio-community/Qwen3.8-27B-GGUF', 'loaded' => false, 'max_context_length' => 8192],
             ],
         ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 16384,
+        ])),
     ]);
-    $lmCtx->listLlmModels(true);
-    expect($lmCtx->getModelContextLength('qwen/qwen4-35b-a3b'))->toBe(16384)
-        ->and($lmCtx->getModelContextLength('qwen3.8-27b'))->toBe(8192)
-        ->and($lmCtx->getModelContextLength('missing/model'))->toBeNull();
+    $unslothCtx->listLlmModels(true);
+    expect($unslothCtx->getModelContextLength('lmstudio-community/Qwen4-35B-A3B-GGUF'))->toBe(16384)
+        ->and($unslothCtx->getModelContextLength('qwen3.8-27b'))->toBe(8192)
+        ->and($unslothCtx->getModelContextLength('missing/model'))->toBeNull();
 });
 
 test('ErpSchemaInspector stays within strict context char budget and AiAssistantController retries compact SQL on exceed_context_size_error', function () {
@@ -1063,15 +1188,23 @@ test('ErpSchemaInspector stays within strict context char budget and AiAssistant
 
     // Controller SQL overflow retry on 8192-ctx model
     $history = [];
-    $lm = makeMockedLmClient([
-        // 1. listLlmModels() -> 8192 ctx loaded model
+    $lm = makeMockedUnslothClient([
+        // 1. listLlmModels() -> 8192 ctx loaded model (/v1/models + /api/inference/status)
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [[
-                'type' => 'llm',
-                'key' => 'qwen/qwen4-35b-a3b',
+            'object' => 'list',
+            'data' => [[
+                'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                'loaded' => true,
                 'loaded_instances' => [['id' => 'qwen35b', 'config' => ['context_length' => 8192]]],
                 'max_context_length' => 8192,
             ]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'context_length' => 8192,
+            'supports_tools' => false,
         ])),
         // 2. First SQL call throws exceed_context_size_error (400)
         new Response(400, ['Content-Type' => 'application/json'], json_encode([
@@ -1079,16 +1212,16 @@ test('ErpSchemaInspector stays within strict context char budget and AiAssistant
         ])),
         // 3. Automatic compact SQL retry (maxChars=3500) succeeds
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'SELECT SUM(total_weight) AS total_kg, SUM(total_price) AS total_mad FROM charges WHERE deleted_at IS NULL']]],
         ])),
         // 4. Final synthesis answer
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
             'choices' => [['message' => ['content' => 'Today total charges are 1,200 kg for 24,000 MAD.']]],
         ])),
     ], $history);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
     Sanctum::actingAs($admin);
 
     $res = $this->postJson('/api/ai/chat', [
@@ -1099,8 +1232,8 @@ test('ErpSchemaInspector stays within strict context char budget and AiAssistant
         ->and($res->json('answer'))->toContain('24,000 MAD');
 
     // Verify retry SQL prompt was strictly smaller than initial SQL prompt
-    $firstSqlSys = json_decode((string) $history[1]['request']->getBody(), true)['messages'][0]['content'];
-    $retrySqlSys = json_decode((string) $history[2]['request']->getBody(), true)['messages'][0]['content'];
+    $firstSqlSys = json_decode((string) $history[2]['request']->getBody(), true)['messages'][0]['content'];
+    $retrySqlSys = json_decode((string) $history[3]['request']->getBody(), true)['messages'][0]['content'];
     expect(strlen($retrySqlSys))->toBeLessThan(strlen($firstSqlSys));
 });
 
@@ -1160,13 +1293,20 @@ test('POST /api/ai/chat/stream strips single-line and unclosed special fences cl
         "data: [DONE]\n\n",
     ]);
 
-    $lm = makeMockedLmClient([
+    $lm = makeMockedUnslothClient([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
+            'object' => 'list',
+            'data' => [['id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF', 'loaded' => true, 'loaded_instances' => [['id' => 'qwen35b']]]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen4-35B-A3B-GGUF'],
+            'supports_tools' => false,
         ])),
         new Response(200, ['Content-Type' => 'text/event-stream'], $sseStreamBody),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
@@ -1232,40 +1372,6 @@ test('AiUiBlueprintService extracts and strips bare unfenced ui-json, action-jso
 // 5. UNSLOTH STUDIO DISCOVERY, ALIASES, ASYNC LOAD, UNLOAD RBAC & BEARER AUTH
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Create a mocked Unsloth Studio LmStudioClient on port 8888 with Bearer sk-unsloth-* auth.
- *
- * @param array<int, Response> $responses
- * @param array<int, array<string, mixed>> $history
- */
-function makeMockedUnslothClient(
-    array $responses,
-    array &$history = [],
-    string $apiKey = 'sk-unsloth-test-key-4a84d230'
-): LmStudioClient {
-    config()->set('services.unsloth.url', 'http://192.168.1.160:8888');
-    config()->set('services.unsloth.api_url', 'http://192.168.1.160:8888/v1');
-    config()->set('services.unsloth.port', 8888);
-    config()->set('services.unsloth.api_key', $apiKey);
-    config()->set('services.unsloth.model', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
-
-    $mock = new MockHandler($responses);
-    $stack = HandlerStack::create($mock);
-    $stack->push(Middleware::history($history));
-    $guzzle = new Client([
-        'handler' => $stack,
-        'http_errors' => false,
-    ]);
-
-    return new LmStudioClient(
-        $guzzle,
-        'http://192.168.1.160:8888',
-        'http://192.168.1.160:8888/v1',
-        'lmstudio-community/Qwen4-35B-A3B-GGUF',
-        120
-    );
-}
-
 test('Unsloth Studio /v1/models + /api/inference/status discovery enriches metadata and resolves legacy aliases', function () {
     $history = [];
     $lm = makeMockedUnslothClient([
@@ -1319,7 +1425,7 @@ test('Unsloth Studio /v1/models + /api/inference/status discovery enriches metad
         ])),
     ], $history);
 
-    expect($lm->isUnslothBackend())->toBeTrue();
+    expect($lm)->toBeInstanceOf(UnslothClient::class);
 
     $models = $lm->listLlmModels(true);
     expect($models)->toHaveCount(2);
@@ -1349,7 +1455,7 @@ test('Unsloth Studio /v1/models + /api/inference/status discovery enriches metad
         ->and($history[0]['request']->getHeaderLine('Authorization'))->toBe('Bearer sk-unsloth-test-key-4a84d230')
         ->and($history[1]['request']->getHeaderLine('Authorization'))->toBe('Bearer sk-unsloth-test-key-4a84d230');
 
-    // Legacy slug & repo alias mapping across both LmStudioClient & User::resolveAiModelAlias
+    // Legacy slug & repo alias mapping across both UnslothClient & User::resolveAiModelAlias
     expect($lm->resolveModelIdAlias('qwen/qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
         ->and($lm->resolveModelIdAlias('qwen4-35b-a3b'))->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
         ->and($lm->resolveModelIdAlias('qwen/qwen3.8-27b'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
@@ -1502,7 +1608,7 @@ test('POST /api/ai/models/unload calls Unsloth /api/inference/unload and enforce
             'model' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
         ])),
     ], $history);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     // 1. Admin unloads via legacy alias -> resolves to Qwen4-35B-A3B-GGUF & calls Unsloth /api/inference/unload
     $admin = $this->createAdminUser();
@@ -1600,7 +1706,7 @@ test('Unsloth Studio OpenAI chat and SSE streaming pass Authorization Bearer sk-
         // 4. Stream POST /v1/chat/completions
         new Response(200, ['Content-Type' => 'text/event-stream'], $sseStreamBody),
     ], $history);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
@@ -1827,7 +1933,7 @@ test('Unsloth Studio GET /api/ai/models deduplicates bare-slug loaded runtime al
             'context_length' => 124672,
         ])),
     ], $history);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
@@ -1851,5 +1957,304 @@ test('Unsloth Studio GET /api/ai/models deduplicates bare-slug loaded runtime al
     expect($qwen4)->not->toBeNull()
         ->and($qwen4['is_loaded'])->toBeFalse()
         ->and($qwen4['tag'])->toBe('Unsloth Studio');
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. PHASE 1 UPGRADES: QWEN3.8 DEFAULT, DYNAMIC CAPABILITIES, TOOL CALLING & MULTIMODAL
+// ─────────────────────────────────────────────────────────────────────────────
+
+test('Default AI model is Qwen3.8-27B-GGUF and offline fallback reports capabilities_detected=false', function () {
+    expect(User::DEFAULT_AI_MODEL)->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(User::ALL_AI_MODELS[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(User::ALL_AI_MODELS[1])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['id'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['tag'])->toBe('Unsloth Studio • Default')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['capabilities_detected'])->toBeFalse()
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_tools'])->toBeNull()
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_vision'])->toBeNull()
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_reasoning'])->toBeNull()
+        ->and(User::ALL_AI_MODELS_DETAILS[1]['id'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
+        ->and(User::ALL_AI_MODELS_DETAILS[1]['tag'])->toBe('Unsloth Studio')
+        ->and(config('services.unsloth.known_models')[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and(config('services.lmstudio'))->toBeNull();
+
+    // Offline /api/ai/models fallback sets capabilities_detected=false, supports_tools=false, supports_vision=false
+    $offlineLm = makeMockedUnslothClient([
+        new Response(503, [], 'Unavailable'),
+        new Response(503, [], 'Unavailable'),
+        new Response(503, [], 'Unavailable'),
+    ]);
+    $this->app->instance(UnslothClient::class, $offlineLm);
+
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $res = $this->getJson('/api/ai/models?refresh=1')->assertOk();
+    expect($res->json('online'))->toBeFalse()
+        ->and($res->json('default_model'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($res->json('models.0.id'))->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
+        ->and($res->json('models.0.supports_tools'))->toBeFalse()
+        ->and($res->json('models.0.supports_vision'))->toBeFalse()
+        ->and($res->json('models.0.capabilities_detected'))->toBeFalse();
+});
+
+test('UnslothClient detectModelCapabilities parses Unsloth status & Jinja chat_template dynamically without hardcoding', function () {
+    $history = [];
+    $jinjaTemplate = "{%- if reasoning_effort in ['low', 'medium', 'xhigh'] %}<think>{% endif %}";
+    $lm = makeMockedUnslothClient([
+        // 1. GET /v1/models (no hardcoded capabilities on either entry)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [
+                [
+                    'id' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => true,
+                    'native_context_length' => 262144,
+                ],
+                [
+                    'id' => 'lmstudio-community/Qwen4-35B-A3B-GGUF',
+                    'owned_by' => 'unsloth-studio',
+                    'loaded' => false,
+                    'native_context_length' => 1048576,
+                ],
+            ],
+        ])),
+        // 2. GET /api/inference/status
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'model_identifier' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'loaded' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'serving' => ['lmstudio-community/Qwen3.8-27B-GGUF'],
+            'supports_tools' => true,
+            'is_vision' => true,
+            'supports_reasoning' => true,
+            'chat_template' => $jinjaTemplate,
+            'context_length' => 131072,
+            'max_context_length' => 262144,
+            'parallel_slots' => 2,
+        ])),
+    ], $history);
+
+    // listLlmModels(true) populates catalog AND caches lastUnslothStatus (2 HTTP calls total)
+    $models = $lm->listLlmModels(true);
+    expect($history)->toHaveCount(2);
+
+    $loadedEntry = collect($models)->firstWhere('id', 'lmstudio-community/Qwen3.8-27B-GGUF');
+    $unloadedEntry = collect($models)->firstWhere('id', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
+
+    expect($loadedEntry['capabilities_detected'])->toBeTrue()
+        ->and($loadedEntry['capabilities_source'])->toBe('unsloth_inference_status')
+        ->and($loadedEntry['parallel_slots'])->toBe(2)
+        ->and($loadedEntry['reasoning_effort_options'])->toBe(['low', 'medium', 'xhigh'])
+        ->and($loadedEntry['supports_tools'])->toBeTrue()
+        ->and($loadedEntry['supports_vision'])->toBeTrue()
+        ->and($loadedEntry['supports_reasoning'])->toBeTrue();
+
+    // Unloaded entry without payload capabilities must NOT default to true
+    expect($unloadedEntry['capabilities_detected'])->toBeFalse()
+        ->and($unloadedEntry['supports_tools'])->toBeFalse()
+        ->and($unloadedEntry['supports_vision'])->toBeFalse()
+        ->and($unloadedEntry['supports_reasoning'])->toBeFalse();
+
+    // detectModelCapabilities() reuses cached inMemoryModels + lastUnslothStatus with 0 extra HTTP round trips
+    $capsLoaded = $lm->detectModelCapabilities('lmstudio-community/Qwen3.8-27B-GGUF');
+    $capsUnloaded = $lm->detectModelCapabilities('lmstudio-community/Qwen4-35B-A3B-GGUF');
+    expect($history)->toHaveCount(2);
+
+    expect($capsLoaded)->toMatchArray([
+        'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+        'detected' => true,
+        'source' => 'unsloth_inference_status',
+        'is_loaded' => true,
+        'supports_tools' => true,
+        'supports_vision' => true,
+        'supports_reasoning' => true,
+        'reasoning_effort_options' => ['low', 'medium', 'xhigh'],
+        'context_length' => 131072,
+        'max_context_length' => 262144,
+        'parallel_slots' => 2,
+        'backend' => 'unsloth',
+    ]);
+
+    expect($capsUnloaded['detected'])->toBeFalse()
+        ->and($capsUnloaded['source'])->toBe('none')
+        ->and($capsUnloaded['is_loaded'])->toBeFalse()
+        ->and($capsUnloaded['supports_tools'])->toBeFalse()
+        ->and($capsUnloaded['supports_vision'])->toBeFalse()
+        ->and($capsUnloaded['supports_reasoning'])->toBeFalse();
+});
+
+test('UnslothClient supports sync/stream tool_calls, cancellation, multimodal payloads, /no_think array fallback, and static helpers', function () {
+    $history = [];
+    $toolsDef = [[
+        'type' => 'function',
+        'function' => [
+            'name' => 'query_charges',
+            'description' => 'Query Dakhla charges',
+            'parameters' => [
+                'type' => 'object',
+                'properties' => ['limit' => ['type' => 'integer']],
+            ],
+        ],
+    ]];
+
+    $sseToolBody = implode('', [
+        buildSseChunkPayload(['content' => '<think>Need to check charges']),
+        buildSseChunkPayload(['content' => '</think>']),
+        buildSseChunkPayload([
+            'tool_calls' => [[
+                'index' => 0,
+                'id' => 'call_stream_1',
+                'type' => 'function',
+                'function' => ['name' => 'query_charges', 'arguments' => '{"limit":'],
+            ]],
+        ]),
+        buildSseChunkPayload([
+            'tool_calls' => [[
+                'index' => 0,
+                'function' => ['arguments' => '5}'],
+            ]],
+        ], 'tool_calls'),
+        "data: [DONE]\n\n",
+    ]);
+
+    $sseAbortBody = implode('', [
+        buildSseChunkPayload(['content' => 'First chunk ']),
+        buildSseChunkPayload(['content' => 'Second chunk']),
+        "data: [DONE]\n\n",
+    ]);
+
+    $lm = makeMockedUnslothClient([
+        // 1. Sync chat rejects enable_thinking -> retries with /no_think on multimodal user message
+        new Response(400, ['Content-Type' => 'application/json'], json_encode([
+            'error' => ['message' => 'Unknown field: enable_thinking'],
+        ])),
+        // 2. Retry succeeds returning tool_calls (including invalid JSON edge case & duplicate/missing ID)
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'choices' => [[
+                'finish_reason' => 'tool_calls',
+                'message' => [
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [
+                        [
+                            'id' => 'call_1',
+                            'type' => 'function',
+                            'function' => ['name' => 'query_charges', 'arguments' => '{"limit":10}'],
+                        ],
+                        [
+                            'id' => 'call_1',
+                            'type' => 'function',
+                            'function' => ['name' => 'broken_tool', 'arguments' => '{invalid-json'],
+                        ],
+                    ],
+                ],
+            ]],
+        ])),
+        // 3. Stream chat with <think> + chunked tool_calls
+        new Response(200, ['Content-Type' => 'text/event-stream'], $sseToolBody),
+        // 4. Stream chat aborted cooperatively via shouldAbort
+        new Response(200, ['Content-Type' => 'text/event-stream'], $sseAbortBody),
+    ], $history);
+
+    $messages = [
+        [
+            'role' => 'system',
+            'content' => [
+                ['type' => 'text', 'text' => 'You are Jupiter ERP AI.'],
+                ['type' => 'image_url', 'image_url' => ['url' => 'https://example.com/ignored-in-system.png']],
+            ],
+        ],
+        UnslothClient::buildMultimodalUserMessage('Inspect this invoice', ['data:image/png;base64,AAAA']),
+    ];
+
+    $syncRes = $lm->chat($messages, null, [
+        'thinking_mode' => 'off',
+        'tools' => $toolsDef,
+        'tool_choice' => 'auto',
+        'parallel_tool_calls' => false,
+    ]);
+
+    expect($syncRes['has_tool_calls'])->toBeTrue()
+        ->and($syncRes['tool_calls'])->toHaveCount(2)
+        ->and($syncRes['tool_calls'][0]['id'])->toBe('call_1')
+        ->and($syncRes['tool_calls'][0]['arguments_valid'])->toBeTrue()
+        ->and($syncRes['tool_calls'][0]['arguments_decoded'])->toBe(['limit' => 10])
+        ->and($syncRes['tool_calls'][1]['id'])->not->toBe('call_1')
+        ->and($syncRes['tool_calls'][1]['arguments_valid'])->toBeFalse()
+        ->and($syncRes['tool_calls'][1]['arguments_error'])->not->toBeNull();
+
+    $initialPayload = json_decode((string) $history[0]['request']->getBody(), true);
+    $retriedPayload = json_decode((string) $history[1]['request']->getBody(), true);
+
+    // System message flattened to text (no images); user keeps multimodal content; tools attached
+    expect($initialPayload['messages'][0]['content'])->toBe('You are Jupiter ERP AI.')
+        ->and($initialPayload['messages'][1]['content'])->toBeArray()
+        ->and($initialPayload['messages'][1]['content'][1]['type'])->toBe('image_url')
+        ->and($initialPayload['tools'])->toHaveCount(1)
+        ->and($initialPayload['tool_choice'])->toBe('auto')
+        ->and($initialPayload['parallel_tool_calls'])->toBeFalse()
+        ->and($initialPayload['enable_thinking'])->toBeFalse()
+        ->and($initialPayload['chat_template_kwargs'])->toBe(['enable_thinking' => false]);
+
+    // Retry stripped thinking kwargs and appended /no_think into multimodal user text part
+    expect(array_key_exists('enable_thinking', $retriedPayload))->toBeFalse()
+        ->and(array_key_exists('chat_template_kwargs', $retriedPayload))->toBeFalse()
+        ->and($retriedPayload['messages'][1]['content'][0]['text'])->toContain('/no_think');
+
+    // Static multi-turn tool loop helpers
+    $nextTurnMessages = UnslothClient::appendToolRoundMessages(
+        $messages,
+        [$syncRes['tool_calls'][0]],
+        ['call_1' => ['rows' => [['total_price' => 12000]]]]
+    );
+    expect($nextTurnMessages)->toHaveCount(4)
+        ->and($nextTurnMessages[2]['role'])->toBe('assistant')
+        ->and($nextTurnMessages[2]['content'])->toBeNull()
+        ->and($nextTurnMessages[2]['tool_calls'][0]['id'])->toBe('call_1')
+        ->and($nextTurnMessages[3]['role'])->toBe('tool')
+        ->and($nextTurnMessages[3]['tool_call_id'])->toBe('call_1')
+        ->and($nextTurnMessages[3]['name'])->toBe('query_charges')
+        ->and($nextTurnMessages[3]['content'])->toContain('12000');
+
+    // Streaming tool_calls + callbacks
+    $toolDeltas = [];
+    $completedCalls = [];
+    $thinkingDoneCount = 0;
+    $streamRes = $lm->streamChat($nextTurnMessages, null, ['thinking_mode' => 'medium', 'tools' => $toolsDef], [
+        'onThinkingDone' => function () use (&$thinkingDoneCount): void {
+            $thinkingDoneCount++;
+        },
+        'onToolCallDelta' => function (array $chunk) use (&$toolDeltas): void {
+            $toolDeltas[] = $chunk;
+        },
+        'onToolCallsComplete' => function (array $calls) use (&$completedCalls): void {
+            $completedCalls = $calls;
+        },
+    ]);
+
+    expect($streamRes['reasoning'])->toBe('Need to check charges')
+        ->and($thinkingDoneCount)->toBe(1)
+        ->and($streamRes['has_tool_calls'])->toBeTrue()
+        ->and($streamRes['aborted'])->toBeFalse()
+        ->and($streamRes['tool_calls'])->toHaveCount(1)
+        ->and($streamRes['tool_calls'][0]['id'])->toBe('call_stream_1')
+        ->and($streamRes['tool_calls'][0]['function']['name'])->toBe('query_charges')
+        ->and($streamRes['tool_calls'][0]['arguments_decoded'])->toBe(['limit' => 5])
+        ->and($toolDeltas)->toHaveCount(2)
+        ->and($completedCalls)->toHaveCount(1);
+
+    // Cooperative stream cancellation via shouldAbort
+    $abortCheckCount = 0;
+    $abortRes = $lm->streamChat([['role' => 'user', 'content' => 'Abort test']], null, [], [
+        'shouldAbort' => function () use (&$abortCheckCount): bool {
+            $abortCheckCount++;
+            return $abortCheckCount >= 2;
+        },
+    ]);
+    expect($abortRes['aborted'])->toBeTrue();
 });
 

@@ -4,6 +4,7 @@ import axios from 'axios';
 import i18n from '@/plugins/i18n';
 import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
+import { useWebPush } from '@/stores/WebPush';
 
 const STORAGE_RECT_KEY = 'jupiter_ai_window_rect_v3';
 const STORAGE_FAB_KEY = 'jupiter_ai_fab_pos_v3';
@@ -58,7 +59,8 @@ function sanitizeModelEntry(raw, index = 0) {
       supports_reasoning: true,
       thinking_modes: ['off', 'low', 'medium', 'high'],
       supports_vision: false,
-      supports_tools: true,
+      supports_tools: false,
+      capabilities_detected: false,
       max_context_length: null,
       quantization: '',
       params_string: '',
@@ -98,7 +100,8 @@ function sanitizeModelEntry(raw, index = 0) {
     supports_reasoning: raw.supports_reasoning !== false,
     thinking_modes: thinkingModes,
     supports_vision: Boolean(raw.supports_vision),
-    supports_tools: raw.supports_tools !== false,
+    supports_tools: Boolean(raw.supports_tools),
+    capabilities_detected: Boolean(raw.capabilities_detected),
     max_context_length: raw.max_context_length ?? raw.native_context_length ?? raw.context_length ?? null,
     quantization: raw.quantization || raw.quant || '',
     params_string: raw.params_string || raw.params || '',
@@ -117,8 +120,92 @@ function stripSpecialFences(text, trim = true) {
   return trim ? cleaned.trimEnd() : cleaned;
 }
 
-function normalizeMessageRecord(raw) {
+function isSqlMetadataKey(key) {
+  return /(^|_)(sql|executed_sql|sql_summary|sql_queries|raw_sql|sql_query|query_sql)(_|$)/i.test(String(key || ''));
+}
+
+function stripSqlFromObject(obj, stripColumns = false) {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) {
+    return obj.map((item) => stripSqlFromObject(item, stripColumns));
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (isSqlMetadataKey(k)) continue;
+    if (stripColumns && String(k).toLowerCase() === 'columns') continue;
+    clean[k] = v && typeof v === 'object' ? stripSqlFromObject(v, stripColumns) : v;
+  }
+  return clean;
+}
+
+function scrubSqlErrorText(msg) {
+  if (msg === null || msg === undefined) return '';
+  let text = String(msg).trim();
+  if (!text) return '';
+  text = text
+    .replace(/\s*\(\s*Connection:\s*[^)]*?\bSQL:\s*[\s\S]*$/i, '')
+    .replace(/\s*\(\s*SQL:\s*[\s\S]*$/i, '')
+    .trim();
+  text = text
+    .replace(/\b(?:SELECT|WITH)\b[\s\S]*?\bFROM\b[\s\S]*/gi, '[SQL redacted]')
+    .replace(/\b(?:INSERT\s+INTO|UPDATE\s+[`"\w.]+\s+SET|DELETE\s+FROM)\b[\s\S]*/gi, '[SQL redacted]')
+    .replace(/\b(?:INNER|LEFT|RIGHT|CROSS)?\s*JOIN\s+[`"\w.]+[\s\S]*/gi, '[SQL redacted]')
+    .replace(/\bWHERE\s+[`"\w.]+\s*(?:=|!=|<>|<|>|IN\b|LIKE\b|IS\b)[\s\S]*/gi, '[SQL redacted]')
+    .trim();
+  if (!text || /\b(SELECT|FROM|JOIN|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|UNION)\b/i.test(text)) {
+    return tSafe('ai_tool_status_error', {}, 'Error');
+  }
+  return text;
+}
+
+function sanitizeToolArgsForView(args, allowSql) {
+  if (args === undefined || args === null) return null;
+  if (allowSql) return args;
+  if (typeof args === 'string') return '';
+  if (typeof args === 'object') return stripSqlFromObject(args, false);
+  return args;
+}
+
+function sanitizeToolResultSummaryForView(summary, allowSql) {
+  if (summary === undefined || summary === null) return null;
+  if (allowSql) return summary;
+  if (typeof summary === 'string') return '';
+  if (typeof summary === 'object') return stripSqlFromObject(summary, true);
+  return summary;
+}
+
+function sanitizeToolCallRecord(raw, allowSql = true) {
   if (!raw || typeof raw !== 'object') return null;
+  const cleaned = { ...raw };
+  if (!allowSql) {
+    delete cleaned.sql;
+    delete cleaned.executed_sql;
+    delete cleaned.sql_summary;
+    if (cleaned.arguments_preview !== undefined) {
+      cleaned.arguments_preview = sanitizeToolArgsForView(cleaned.arguments_preview, false);
+    }
+    if (cleaned.arguments !== undefined) {
+      cleaned.arguments = sanitizeToolArgsForView(cleaned.arguments, false);
+    }
+    if (cleaned.result_summary !== undefined) {
+      cleaned.result_summary = sanitizeToolResultSummaryForView(cleaned.result_summary, false);
+    }
+    if (cleaned.error_message) {
+      cleaned.error_message = scrubSqlErrorText(cleaned.error_message);
+    }
+  }
+  return cleaned;
+}
+
+function normalizeMessageRecord(raw, allowSql = true) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawTools = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
+  const rawAction = raw.action_payload || raw.action || null;
+  const rawMutationProposal = raw.mutation_proposal
+    || (rawAction && rawAction.kind === 'mutation_proposal' ? rawAction : null);
+  const normalizedActionPayload = rawMutationProposal
+    ? { ...rawMutationProposal, kind: 'mutation_proposal' }
+    : rawAction;
   return {
     id: raw.id ?? null,
     localId: raw.localId || `msg_${raw.id || Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -132,18 +219,29 @@ function normalizeMessageRecord(raw) {
     feedback: raw.feedback ?? null,
     reply_to_id: raw.reply_to_id ?? raw.reply_to?.id ?? null,
     reply_to: raw.reply_to || null,
-    sql_queries: Array.isArray(raw.sql_queries) ? raw.sql_queries : (raw.sql ? [raw.sql] : []),
+    agent_run_id: raw.agent_run_id || null,
+    tool_calls: rawTools.map((tc) => sanitizeToolCallRecord(tc, allowSql)).filter(Boolean),
+    sql_queries: allowSql
+      ? (Array.isArray(raw.sql_queries) ? raw.sql_queries : (raw.sql ? [raw.sql] : []))
+      : [],
     ui_components: Array.isArray(raw.ui_components)
       ? raw.ui_components
       : (Array.isArray(raw.ui) ? raw.ui : (Array.isArray(raw.ui_blocks) ? raw.ui_blocks : [])),
-    action_payload: raw.action_payload || raw.action || null,
+    mutation_proposal: rawMutationProposal || null,
+    action_payload: normalizedActionPayload,
     trigger_payload: raw.trigger_payload || raw.trigger || null,
     excel_meta: raw.excel_meta || null,
+    attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
     created_at: raw.created_at || new Date().toISOString(),
     isStreaming: Boolean(raw.isStreaming),
     isThinking: Boolean(raw.isThinking),
     stage: raw.stage || null,
     stageLabel: raw.stageLabel || '',
+    error_message: raw.error_message
+      ? (allowSql ? String(raw.error_message) : scrubSqlErrorText(raw.error_message))
+      : '',
+    vision_not_supported: Boolean(raw.vision_not_supported),
+    available_vision_models: Array.isArray(raw.available_vision_models) ? raw.available_vision_models : [],
     thinkingCollapsed: raw.thinkingCollapsed ?? true,
   };
 }
@@ -191,7 +289,7 @@ export const useAiChat = defineStore('aiChat', () => {
   const switchingModel = ref(false);
   const loadingModelTarget = ref('');
   const unloadingModel = ref('');
-  const defaultModel = ref('lmstudio-community/Qwen4-35B-A3B-GGUF');
+  const defaultModel = ref('lmstudio-community/Qwen3.8-27B-GGUF');
   const selectedModel = ref(localStorage.getItem(STORAGE_MODEL_KEY) || '');
   const thinkingMode = ref(localStorage.getItem(STORAGE_THINKING_KEY) || 'medium');
   const modelFeedback = ref({ show: false, message: '', color: '#42A5F5' });
@@ -201,6 +299,11 @@ export const useAiChat = defineStore('aiChat', () => {
     view_thinking: null,
     view_sql: null,
   });
+
+  /* ── Native Agent Tools & Execution History ──────── */
+  const availableTools = ref([]);
+  const toolHistory = ref([]);
+  const loadingToolHistory = ref(false);
 
   /* ── Conversation & Message State ────────────────── */
   const incognito = ref(false);
@@ -214,8 +317,16 @@ export const useAiChat = defineStore('aiChat', () => {
   const streaming = ref(false);
   const abortController = ref(null);
   const replyToMessage = ref(null);
-  const autoExecuteCrud = ref(false);
   const lastExcelData = ref(null);
+
+  /* ── Multimodal Attachments State ────────────────── */
+  const MAX_ATTACHMENTS_PER_TURN = 5;
+  const MAX_IMAGES_PER_TURN = 3;
+  const pendingAttachments = ref([]);
+  const uploadingAttachments = ref(false);
+  const attachmentError = ref('');
+  const attachmentBlobCache = ref({});
+  const attachmentBlobPromises = new Map();
 
   /* ── Multi-Select Mode ───────────────────────────── */
   const multiSelectMode = ref(false);
@@ -232,6 +343,96 @@ export const useAiChat = defineStore('aiChat', () => {
   const loadingTriggerLogs = ref({});
   const triggersLoadedOnce = ref(false);
 
+  /* ── Proactive AI Agent State ────────────────────── */
+  const proactiveAlerts = ref([]);
+  const proactiveReports = ref([]);
+  const proactiveLatestRuns = ref([]);
+  const proactiveCounts = ref({
+    total: 0,
+    unread: 0,
+    critical: 0,
+    warning: 0,
+    info: 0,
+  });
+  const proactiveStatus = ref({
+    enabled: false,
+    effective_enabled: false,
+    allow_in_production: false,
+    event_driven_enabled: false,
+    daily_report_enabled: false,
+    daily_report_email_enabled: false,
+    unsloth_narrative_enabled: false,
+    environment: '',
+    mutations_enabled: false,
+    execution_allowed: false,
+    cooldown_minutes: 240,
+  });
+  const proactiveLoading = ref(false);
+  const proactiveReportsLoading = ref(false);
+  const proactiveRunning = ref(false);
+  const proactiveGeneratingReport = ref(false);
+  const proactivePanelOpen = ref(false);
+  const proactiveLoadedOnce = ref(false);
+  const proactiveAlertActionId = ref(null);
+  const proactivePreparingProposalId = ref(null);
+  const proactiveExportingReportId = ref(null);
+  const proactiveFilters = ref({
+    severity: 'all',
+    category: 'all',
+    unreadOnly: false,
+    includeDismissed: false,
+  });
+
+  /* ── Stage 6 Change Intelligence, Push Preferences & Deep-Link State ── */
+  const defaultPushPreferences = () => ({
+    in_app_enabled: true,
+    push_enabled: true,
+    min_push_severity: 'warning',
+    quiet_hours_enabled: false,
+    quiet_hours_start: '22:00',
+    quiet_hours_end: '07:00',
+    quiet_hours_timezone: 'Africa/Casablanca',
+    muted_modules: [],
+    muted_tables: [],
+  });
+  const pushPreferences = ref(defaultPushPreferences());
+  const pushPreferencesLoading = ref(false);
+  const pushPreferencesSaving = ref(false);
+  const pushPreferencesLoadedOnce = ref(false);
+  const pushDevices = computed(() => useWebPush().devices);
+  const proactiveObservability = ref(null);
+  const proactiveObservabilityLoading = ref(false);
+  const activeAlertDetail = ref(null);
+  const activeAlertDetailLoading = ref(false);
+  const deepLinkAccessDenied = ref(false);
+  const deepLinkAccessDeniedMessage = ref('');
+  const lastSnackbarAlert = ref(null);
+
+  /* ── Stage 4B / 4D / 4E / 4F Mutation Safety & Execution State ── */
+  const mutationStatus = ref({
+    enabled: false,
+    stage: '4f_shipping_pilot',
+    execution_allowed: false,
+    allowed_modules: ['spare_parts'],
+    permissions: {},
+  });
+  const activeMutationProposal = ref(null);
+  const mutationActionLoading = ref(false);
+  const mutationExecuting = ref(false);
+  const mutationActionError = ref('');
+  const lastMutationExecutionResult = ref(null);
+
+  /* ── AI Data Entry Batch Engine State (Wave 2B) ───── */
+  // Cache of server-authoritative batch status payloads keyed by batch uuid (numeric id as fallback).
+  const dataEntryBatches = ref({});
+  const dataEntryBatchLoading = ref({});
+  const dataEntryActionLoading = ref(false);
+  const dataEntryActionBatchId = ref(null);
+  const dataEntryActionKind = ref('');
+  const dataEntryKeyAlias = {};
+  const dataEntryNotified = {};
+  const dataEntryPollers = {};
+
   /* ── Rule 5 Summary Snackbar State ───────────────── */
   const summarySnackbar = ref({
     show: false,
@@ -243,6 +444,8 @@ export const useAiChat = defineStore('aiChat', () => {
     actor: '',
     realtime: false,
     progress: 100,
+    actionType: null,
+    alertUuid: null,
   });
   let snackbarTimer = null;
 
@@ -278,6 +481,11 @@ export const useAiChat = defineStore('aiChat', () => {
     );
   });
 
+  const currentModelSupportsVision = computed(() => Boolean(currentModelObj.value?.supports_vision));
+  const visionCapableModels = computed(() => models.value.filter((m) => Boolean(m.supports_vision)));
+  const hasPendingImageAttachment = computed(() => pendingAttachments.value.some((a) => a?.kind === 'image'));
+  const pendingImageCount = computed(() => pendingAttachments.value.filter((a) => a?.kind === 'image').length);
+
   const availableThinkingModes = computed(() => {
     const m = currentModelObj.value;
     if (m && Array.isArray(m.thinking_modes) && m.thinking_modes.length > 0) {
@@ -297,6 +505,40 @@ export const useAiChat = defineStore('aiChat', () => {
   const activeTriggerCount = computed(() =>
     triggers.value.filter((t) => Boolean(t.is_active)).length
   );
+
+  function isProactiveAlertRead(alert) {
+    return Boolean(alert?.is_read || alert?.read_at || alert?.state?.read_at || alert?.user_state?.read_at);
+  }
+
+  function isProactiveAlertDismissed(alert) {
+    return Boolean(alert?.is_dismissed || alert?.dismissed_at || alert?.state?.dismissed_at || alert?.user_state?.dismissed_at);
+  }
+
+  const proactiveUnreadCount = computed(() => Number(proactiveCounts.value?.unread ?? 0));
+
+  const proactiveCriticalUnreadCount = computed(() => {
+    if (proactiveCounts.value?.unread_critical !== undefined) {
+      return Number(proactiveCounts.value.unread_critical);
+    }
+    const list = proactiveAlerts.value || [];
+    if (list.length > 0) {
+      return list.filter(
+        (a) => String(a?.severity || '').toLowerCase() === 'critical'
+          && !isProactiveAlertRead(a)
+          && !isProactiveAlertDismissed(a)
+      ).length;
+    }
+    return (Number(proactiveCounts.value?.unread || 0) > 0 && Number(proactiveCounts.value?.critical || 0) > 0)
+      ? Number(proactiveCounts.value.critical)
+      : 0;
+  });
+
+  const proactiveEffectiveEnabled = computed(() => {
+    if (proactiveStatus.value?.effective_enabled !== undefined) {
+      return Boolean(proactiveStatus.value.effective_enabled);
+    }
+    return Boolean(proactiveStatus.value?.enabled);
+  });
 
   const selectedCount = computed(() => selectedMessageIds.value.length);
 
@@ -328,15 +570,28 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  function setActiveTab(tab = 'chat') {
+    activeTab.value = tab;
+    proactivePanelOpen.value = tab === 'proactive';
+  }
+
   function openWidget(tab = 'chat') {
     isOpen.value = true;
-    activeTab.value = tab;
+    setActiveTab(tab);
     fetchModels(false);
+    fetchAvailableTools();
+    fetchMutationStatus();
     if (!incognito.value && conversations.value.length === 0) {
       fetchConversations();
     }
     if (tab === 'triggers' || !triggersLoadedOnce.value) {
       fetchTriggers();
+    }
+    if (tab === 'proactive') {
+      fetchProactiveAlerts();
+      fetchProactiveReports({ silent: true });
+    } else if (!proactiveLoadedOnce.value) {
+      fetchProactiveAlerts(null, { silent: true });
     }
   }
 
@@ -389,6 +644,8 @@ export const useAiChat = defineStore('aiChat', () => {
       actor: opts.actor || auth().user?.name || '',
       realtime: Boolean(opts.realtime),
       progress: 100,
+      actionType: opts.actionType || null,
+      alertUuid: opts.alertUuid || null,
     };
 
     snackbarTimer = setInterval(() => {
@@ -623,9 +880,10 @@ export const useAiChat = defineStore('aiChat', () => {
       messages.value = [];
     }
     replyToMessage.value = null;
+    attachmentError.value = '';
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
-    activeTab.value = 'chat';
+    setActiveTab('chat');
   }
 
   async function selectConversation(conversationId) {
@@ -634,16 +892,17 @@ export const useAiChat = defineStore('aiChat', () => {
       incognito.value = false;
     }
     activeConversationId.value = conversationId;
-    activeTab.value = 'chat';
+    setActiveTab('chat');
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
     replyToMessage.value = null;
+    attachmentError.value = '';
     loadingMessages.value = true;
 
     try {
       const { data } = await axios.get(`/api/ai/conversations/${conversationId}/messages`);
       const list = Array.isArray(data?.messages) ? data.messages : (Array.isArray(data) ? data : []);
-      messages.value = list.map((m) => normalizeMessageRecord(m)).filter(Boolean);
+      messages.value = list.map((m) => normalizeMessageRecord(m, canViewSql.value)).filter(Boolean);
     } catch (err) {
       console.warn('[aiChat] selectConversation failed:', err);
       messages.value = [];
@@ -658,6 +917,7 @@ export const useAiChat = defineStore('aiChat', () => {
       await axios.delete(`/api/ai/conversations/${conversationId}`);
       conversations.value = conversations.value.filter((c) => Number(c.id) !== Number(conversationId));
       if (Number(activeConversationId.value) === Number(conversationId)) {
+        revokeAttachmentsInMessages(messages.value);
         activeConversationId.value = null;
         messages.value = [];
       }
@@ -680,6 +940,7 @@ export const useAiChat = defineStore('aiChat', () => {
   async function clearAllConversations() {
     try {
       await axios.delete('/api/ai/conversations');
+      revokeAttachmentsInMessages(messages.value);
       conversations.value = [];
       activeConversationId.value = null;
       messages.value = [];
@@ -699,6 +960,82 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  /* ── Native Tools & Execution History API ────────── */
+  async function fetchAvailableTools() {
+    try {
+      const { data } = await axios.get('/api/ai/tools');
+      const list = Array.isArray(data?.tools) ? data.tools : (Array.isArray(data) ? data : []);
+      availableTools.value = list;
+      return list;
+    } catch (err) {
+      console.warn('[aiChat] fetchAvailableTools failed:', err);
+      return [];
+    }
+  }
+
+  async function fetchToolHistory(params = {}) {
+    loadingToolHistory.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/tool-calls', { params });
+      const list = Array.isArray(data?.tool_calls)
+        ? data.tool_calls
+        : (Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []));
+      toolHistory.value = list.map((tc) => sanitizeToolCallRecord(tc, canViewSql.value)).filter(Boolean);
+      return data;
+    } catch (err) {
+      console.warn('[aiChat] fetchToolHistory failed:', err);
+      return null;
+    } finally {
+      loadingToolHistory.value = false;
+    }
+  }
+
+  function upsertToolCall(assistantMsg, incoming) {
+    if (!assistantMsg || !incoming || typeof incoming !== 'object') return;
+    const list = Array.isArray(assistantMsg.tool_calls) ? [...assistantMsg.tool_calls] : [];
+    const cleanIncoming = sanitizeToolCallRecord(
+      Object.fromEntries(Object.entries(incoming).filter(([, v]) => v !== undefined)),
+      canViewSql.value
+    );
+    if (!cleanIncoming) return;
+
+    let idx = -1;
+    if (cleanIncoming.tool_call_id) {
+      idx = list.findIndex((t) => t.tool_call_id && t.tool_call_id === cleanIncoming.tool_call_id);
+    }
+    if (idx < 0 && cleanIncoming.id) {
+      idx = list.findIndex((t) => t.id && t.id === cleanIncoming.id);
+    }
+    if (idx < 0 && cleanIncoming.index !== undefined && cleanIncoming.index !== null) {
+      idx = list.findIndex(
+        (t) =>
+          t.index !== undefined &&
+          t.index === cleanIncoming.index &&
+          (cleanIncoming.round_number === undefined || t.round_number === cleanIncoming.round_number)
+      );
+    }
+    if (idx < 0 && cleanIncoming.tool_name) {
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        const item = list[i];
+        if (
+          item.tool_name === cleanIncoming.tool_name &&
+          ['running', 'pending'].includes(item.status) &&
+          (cleanIncoming.round_number === undefined || item.round_number === cleanIncoming.round_number)
+        ) {
+          idx = i;
+          break;
+        }
+      }
+    }
+
+    if (idx >= 0) {
+      list.splice(idx, 1, { ...list[idx], ...cleanIncoming });
+    } else {
+      list.push(cleanIncoming);
+    }
+    assistantMsg.tool_calls = list;
+  }
+
   /* ── SSE Streaming Chat ──────────────────────────── */
   function stopStreaming() {
     if (abortController.value) {
@@ -708,12 +1045,21 @@ export const useAiChat = defineStore('aiChat', () => {
     streaming.value = false;
     const targetList = incognito.value ? incognitoMessages.value : messages.value;
     const last = targetList[targetList.length - 1];
-    if (last && last.role === 'assistant' && last.isStreaming) {
-      last.isStreaming = false;
-      last.isThinking = false;
-      last.stage = 'aborted';
-      if (!last.content) {
-        last.content = tSafe('ai_stream_aborted', {}, 'Generation stopped.');
+    if (last && last.role === 'assistant') {
+      if (Array.isArray(last.tool_calls) && last.tool_calls.length > 0) {
+        last.tool_calls = last.tool_calls.map((tc) =>
+          tc && (tc.status === 'running' || tc.status === 'pending')
+            ? { ...tc, status: 'aborted' }
+            : tc
+        );
+      }
+      if (last.isStreaming) {
+        last.isStreaming = false;
+        last.isThinking = false;
+        last.stage = 'aborted';
+        if (!last.content) {
+          last.content = tSafe('ai_stream_aborted', {}, 'Generation stopped.');
+        }
       }
     }
   }
@@ -732,8 +1078,15 @@ export const useAiChat = defineStore('aiChat', () => {
         }
         if (data.user_message_id) userMsg.id = data.user_message_id;
         if (data.assistant_message_id) assistantMsg.id = data.assistant_message_id;
+        if (data.agent_run_id) assistantMsg.agent_run_id = data.agent_run_id;
         if (data.model) assistantMsg.model_id = data.model;
         if (data.thinking_mode) assistantMsg.thinking_mode = data.thinking_mode;
+        if (Array.isArray(data.attachments)) {
+          userMsg.attachments = data.attachments;
+        }
+        if (Array.isArray(data.available_tools)) {
+          availableTools.value = data.available_tools;
+        }
         if (data.permissions && typeof data.permissions === 'object') {
           if (data.permissions.select_model !== undefined) serverPermissions.value.select_model = Boolean(data.permissions.select_model);
           if (data.permissions.view_thinking !== undefined) serverPermissions.value.view_thinking = Boolean(data.permissions.view_thinking);
@@ -748,7 +1101,7 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stageLabel = data.label || data.message || '';
         if (st === 'thinking') {
           assistantMsg.isThinking = true;
-        } else if (st === 'synthesizing' || st === 'answering') {
+        } else if (st === 'synthesizing' || st === 'answering' || st === 'running_tools') {
           assistantMsg.isThinking = false;
         }
         if (st === 'loading_model') {
@@ -758,6 +1111,47 @@ export const useAiChat = defineStore('aiChat', () => {
           switchingModel.value = false;
           loadingModelTarget.value = '';
         }
+        break;
+      }
+
+      case 'tool_start': {
+        if (switchingModel.value) {
+          switchingModel.value = false;
+          loadingModelTarget.value = '';
+        }
+        assistantMsg.isThinking = false;
+        assistantMsg.stage = 'running_tools';
+        assistantMsg.stageLabel = data.label || data.stage_label || '';
+        upsertToolCall(assistantMsg, {
+          tool_call_id: data.tool_call_id ?? null,
+          id: data.id ?? null,
+          index: data.index ?? null,
+          tool_name: data.tool_name || data.name || '',
+          round_number: data.round_number !== undefined ? Number(data.round_number) : 1,
+          status: 'running',
+          arguments_preview: sanitizeToolArgsForView(
+            data.arguments_preview ?? data.arguments ?? null,
+            canViewSql.value
+          ),
+        });
+        break;
+      }
+
+      case 'tool_result': {
+        assistantMsg.isThinking = false;
+        upsertToolCall(assistantMsg, {
+          tool_call_id: data.tool_call_id ?? null,
+          id: data.id ?? null,
+          index: data.index ?? null,
+          tool_name: data.tool_name || data.name || '',
+          round_number: data.round_number !== undefined ? Number(data.round_number) : undefined,
+          status: data.status || (data.error_message ? 'error' : 'success'),
+          permission_granted: data.permission_granted !== undefined ? Boolean(data.permission_granted) : undefined,
+          row_count: data.row_count !== undefined && data.row_count !== null ? Number(data.row_count) : null,
+          duration_ms: data.duration_ms !== undefined && data.duration_ms !== null ? Number(data.duration_ms) : null,
+          result_summary: sanitizeToolResultSummaryForView(data.result_summary ?? null, canViewSql.value),
+          error_message: data.error_message ?? null,
+        });
         break;
       }
 
@@ -839,14 +1233,28 @@ export const useAiChat = defineStore('aiChat', () => {
         break;
       }
 
+      case 'mutation_proposal': {
+        const prop = data.proposal || data.mutation_proposal || data;
+        if (prop && typeof prop === 'object') {
+          assistantMsg.mutation_proposal = prop;
+          assistantMsg.action_payload = { ...prop, kind: 'mutation_proposal' };
+        }
+        break;
+      }
+
       case 'action':
       case 'action_payload': {
         const act = data.action_payload || data.action || data;
+        if (act && act.kind === 'mutation_proposal') {
+          assistantMsg.mutation_proposal = act;
+          assistantMsg.action_payload = { ...act, kind: 'mutation_proposal' };
+          break;
+        }
         assistantMsg.action_payload = act;
         const sb = act?.snackbar || act?.summary_snackbar;
         if ((act?.status === 'executed' || act?.executed) && sb) {
           showSummarySnackbar({
-            title: sb.title || tSafe('ai_action_success', {}, 'AI Operation Executed'),
+            title: sb.title || tSafe('ai_action_success', {}, 'Action completed'),
             subtitle: act.message || sb.subtitle || '',
             icon: sb.icon || 'mdi-check-decagram',
             color: sb.color || '#42A5F5',
@@ -887,25 +1295,56 @@ export const useAiChat = defineStore('aiChat', () => {
       case 'done': {
         assistantMsg.isStreaming = false;
         assistantMsg.isThinking = false;
-        assistantMsg.stage = 'done';
+        assistantMsg.stage = data.aborted ? 'aborted' : 'done';
         switchingModel.value = false;
         loadingModelTarget.value = '';
         if (assistantMsg.content) {
           assistantMsg.content = stripSpecialFences(assistantMsg.content);
         }
+        const resolvedRunId = data.agent_run_id || data.message?.agent_run_id || null;
+        if (resolvedRunId) {
+          assistantMsg.agent_run_id = resolvedRunId;
+        }
         if (data.message && typeof data.message === 'object') {
-          const srv = normalizeMessageRecord(data.message);
+          const srv = normalizeMessageRecord(data.message, canViewSql.value);
           if (srv) {
             assistantMsg.id = srv.id ?? assistantMsg.id;
             assistantMsg.created_at = srv.created_at || assistantMsg.created_at;
+            if (srv.agent_run_id) assistantMsg.agent_run_id = srv.agent_run_id;
             if (srv.content && !assistantMsg.content) assistantMsg.content = srv.content;
             if (srv.reasoning && !assistantMsg.reasoning && canViewThinking.value) assistantMsg.reasoning = srv.reasoning;
             if (srv.thinking_ms) assistantMsg.thinking_ms = srv.thinking_ms;
             if (srv.sql_queries?.length && canViewSql.value) assistantMsg.sql_queries = srv.sql_queries;
             if (srv.ui_components?.length && !assistantMsg.ui_components?.length) assistantMsg.ui_components = srv.ui_components;
+            if (srv.mutation_proposal && !assistantMsg.mutation_proposal) assistantMsg.mutation_proposal = srv.mutation_proposal;
             if (srv.action_payload && !assistantMsg.action_payload) assistantMsg.action_payload = srv.action_payload;
             if (srv.trigger_payload && !assistantMsg.trigger_payload) assistantMsg.trigger_payload = srv.trigger_payload;
           }
+        }
+        const topLevelProp = data.mutation_proposal || data.message?.mutation_proposal || null;
+        if (topLevelProp && typeof topLevelProp === 'object') {
+          if (!assistantMsg.mutation_proposal) {
+            assistantMsg.mutation_proposal = topLevelProp;
+          }
+          if (!assistantMsg.action_payload || assistantMsg.action_payload.kind !== 'mutation_proposal') {
+            assistantMsg.action_payload = { ...topLevelProp, kind: 'mutation_proposal' };
+          }
+        }
+        const rawDoneTools = Array.isArray(data.tool_calls) && data.tool_calls.length > 0
+          ? data.tool_calls
+          : (Array.isArray(data.message?.tool_calls) && data.message.tool_calls.length > 0
+            ? data.message.tool_calls
+            : null);
+        if (rawDoneTools) {
+          assistantMsg.tool_calls = rawDoneTools
+            .map((tc) => sanitizeToolCallRecord(tc, canViewSql.value))
+            .filter(Boolean);
+        } else if (Array.isArray(assistantMsg.tool_calls) && assistantMsg.tool_calls.length > 0) {
+          assistantMsg.tool_calls = assistantMsg.tool_calls.map((tc) =>
+            tc && (tc.status === 'running' || tc.status === 'pending')
+              ? { ...tc, status: data.aborted ? 'aborted' : 'success' }
+              : tc
+          );
         }
         if (data.conversation && !incognito.value) {
           upsertConversation(data.conversation);
@@ -921,10 +1360,21 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stage = 'error';
         switchingModel.value = false;
         loadingModelTarget.value = '';
+        if (Array.isArray(assistantMsg.tool_calls) && assistantMsg.tool_calls.length > 0) {
+          assistantMsg.tool_calls = assistantMsg.tool_calls.map((tc) =>
+            tc && (tc.status === 'running' || tc.status === 'pending')
+              ? { ...tc, status: 'error' }
+              : tc
+          );
+        }
+        if (data.vision_not_supported) {
+          assistantMsg.vision_not_supported = true;
+          assistantMsg.available_vision_models = Array.isArray(data.available_vision_models)
+            ? data.available_vision_models
+            : [];
+        }
         const errText = data.message || data.error || tSafe('an_error_occurred', {}, 'An error occurred');
-        assistantMsg.content = assistantMsg.content
-          ? `${assistantMsg.content}\n\n> **Error:** ${errText}`
-          : `**Error:** ${errText}`;
+        assistantMsg.error_message = canViewSql.value ? String(errText) : scrubSqlErrorText(errText);
         break;
       }
 
@@ -943,10 +1393,292 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
-  async function sendMessage({ text, excelData = null, excelMeta = null, autoExecute = null } = {}) {
+  /* ── Multimodal Attachment Actions ───────────────── */
+  function revokeAttachmentBlob(uuid) {
+    if (!uuid || !attachmentBlobCache.value[uuid]) return;
+    try {
+      URL.revokeObjectURL(attachmentBlobCache.value[uuid]);
+    } catch {
+      // ignore revoke error
+    }
+    const next = { ...attachmentBlobCache.value };
+    delete next[uuid];
+    attachmentBlobCache.value = next;
+  }
+
+  function revokeAttachmentsInMessages(msgList) {
+    if (!Array.isArray(msgList)) return;
+    for (const msg of msgList) {
+      const atts = Array.isArray(msg?.attachments) ? msg.attachments : [];
+      for (const att of atts) {
+        if (att?.uuid) {
+          revokeAttachmentBlob(String(att.uuid));
+        }
+      }
+    }
+  }
+
+  function resetUserSessionState() {
+    for (const uuid of Object.keys(attachmentBlobCache.value || {})) {
+      revokeAttachmentBlob(uuid);
+    }
+    attachmentBlobPromises.clear();
+    pendingAttachments.value = [];
+    uploadingAttachments.value = false;
+    attachmentError.value = '';
+    messages.value = [];
+    incognitoMessages.value = [];
+    conversations.value = [];
+    activeConversationId.value = null;
+    toolHistory.value = [];
+    replyToMessage.value = null;
+    lastExcelData.value = null;
+    selectedMessageIds.value = [];
+    multiSelectMode.value = false;
+    stopAllDataEntryPolling();
+    dataEntryBatches.value = {};
+    dataEntryBatchLoading.value = {};
+    dataEntryActionLoading.value = false;
+    dataEntryActionBatchId.value = null;
+    dataEntryActionKind.value = '';
+    for (const k of Object.keys(dataEntryNotified)) delete dataEntryNotified[k];
+    for (const k of Object.keys(dataEntryKeyAlias)) delete dataEntryKeyAlias[k];
+    mutationStatus.value = {
+      enabled: false,
+      stage: '4f_shipping_pilot',
+      execution_allowed: false,
+      allowed_modules: ['spare_parts'],
+      permissions: {},
+    };
+    activeMutationProposal.value = null;
+    mutationActionLoading.value = false;
+    mutationExecuting.value = false;
+    mutationActionError.value = '';
+    lastMutationExecutionResult.value = null;
+    proactiveAlerts.value = [];
+    proactiveReports.value = [];
+    proactiveLatestRuns.value = [];
+    proactiveCounts.value = {
+      total: 0,
+      unread: 0,
+      critical: 0,
+      warning: 0,
+      info: 0,
+    };
+    proactiveStatus.value = {
+      enabled: false,
+      effective_enabled: false,
+      allow_in_production: false,
+      event_driven_enabled: false,
+      daily_report_enabled: false,
+      daily_report_email_enabled: false,
+      unsloth_narrative_enabled: false,
+      environment: '',
+      mutations_enabled: false,
+      execution_allowed: false,
+      cooldown_minutes: 240,
+    };
+    proactiveLoading.value = false;
+    proactiveReportsLoading.value = false;
+    proactiveRunning.value = false;
+    proactiveGeneratingReport.value = false;
+    proactivePanelOpen.value = false;
+    proactiveLoadedOnce.value = false;
+    proactiveAlertActionId.value = null;
+    proactivePreparingProposalId.value = null;
+    proactiveExportingReportId.value = null;
+    pushPreferences.value = defaultPushPreferences();
+    pushPreferencesLoading.value = false;
+    pushPreferencesSaving.value = false;
+    pushPreferencesLoadedOnce.value = false;
+    proactiveObservability.value = null;
+    proactiveObservabilityLoading.value = false;
+    activeAlertDetail.value = null;
+    activeAlertDetailLoading.value = false;
+    deepLinkAccessDenied.value = false;
+    deepLinkAccessDeniedMessage.value = '';
+    lastSnackbarAlert.value = null;
+    proactiveFilters.value = {
+      severity: 'all',
+      category: 'all',
+      unreadOnly: false,
+      includeDismissed: false,
+    };
+  }
+
+  async function loadAttachmentPreviewUrl(attachment) {
+    if (!attachment || attachment.kind !== 'image' || !attachment.uuid) return null;
+    const uuid = String(attachment.uuid);
+    if (attachmentBlobCache.value[uuid]) {
+      return attachmentBlobCache.value[uuid];
+    }
+    if (attachmentBlobPromises.has(uuid)) {
+      return attachmentBlobPromises.get(uuid);
+    }
+
+    const url = attachment.preview_url || `/api/ai/attachments/${encodeURIComponent(uuid)}/preview`;
+    const promise = axios
+      .get(url, { responseType: 'blob' })
+      .then((res) => {
+        const objUrl = URL.createObjectURL(res.data);
+        attachmentBlobCache.value = { ...attachmentBlobCache.value, [uuid]: objUrl };
+        return objUrl;
+      })
+      .catch(() => null)
+      .finally(() => {
+        attachmentBlobPromises.delete(uuid);
+      });
+
+    attachmentBlobPromises.set(uuid, promise);
+    return promise;
+  }
+
+  async function downloadAttachment(attachment) {
+    if (!attachment?.uuid) return;
+    const uuid = String(attachment.uuid);
+    const url = attachment.download_url || `/api/ai/attachments/${encodeURIComponent(uuid)}/download`;
+    try {
+      const res = await axios.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = attachment.original_name || `attachment-${uuid}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }, 1500);
+    } catch (err) {
+      attachmentError.value = err?.response?.data?.message || tSafe('ai_attachment_upload_failed', {}, 'Failed to download file');
+    }
+  }
+
+  async function uploadAttachments(fileList) {
+    const incoming = Array.from(fileList || []).filter(Boolean);
+    if (incoming.length === 0) return [];
+
+    attachmentError.value = '';
+    if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_TURN) {
+      attachmentError.value = tSafe(
+        'ai_attachment_max_files',
+        { max: MAX_ATTACHMENTS_PER_TURN },
+        `Maximum ${MAX_ATTACHMENTS_PER_TURN} files per message.`
+      );
+      return [];
+    }
+
+    const uploaded = [];
+    uploadingAttachments.value = true;
+    try {
+      for (const file of incoming) {
+        if (pendingAttachments.value.length >= MAX_ATTACHMENTS_PER_TURN) {
+          attachmentError.value = tSafe(
+            'ai_attachment_max_files',
+            { max: MAX_ATTACHMENTS_PER_TURN },
+            `Maximum ${MAX_ATTACHMENTS_PER_TURN} files per message.`
+          );
+          break;
+        }
+        const fd = new FormData();
+        fd.append('file', file);
+        if (!incognito.value && activeConversationId.value) {
+          fd.append('conversation_id', String(activeConversationId.value));
+        }
+        fd.append('incognito', incognito.value ? '1' : '0');
+
+        const { data } = await axios.post('/api/ai/attachments', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        if (data?.ok && data?.attachment) {
+          const att = data.attachment;
+          if (!pendingAttachments.value.some((p) => p.uuid === att.uuid)) {
+            pendingAttachments.value.push(att);
+          }
+          uploaded.push(att);
+          if (att.kind === 'image') {
+            loadAttachmentPreviewUrl(att);
+          }
+        }
+      }
+
+      if (uploaded.length > 0) {
+        const currentImages = pendingAttachments.value.filter((a) => a.kind === 'image').length;
+        if (currentImages > MAX_IMAGES_PER_TURN) {
+          attachmentError.value = tSafe(
+            'ai_attachment_max_files',
+            { max: MAX_IMAGES_PER_TURN },
+            `Maximum ${MAX_IMAGES_PER_TURN} images per turn.`
+          );
+        }
+        showSummarySnackbar({
+          title: tSafe('ai_attachment_uploaded_title', {}, 'File Uploaded'),
+          subtitle: uploaded.map((u) => u.original_name).join(', '),
+          icon: 'mdi-paperclip-check',
+          color: '#42A5F5',
+        });
+      }
+    } catch (err) {
+      attachmentError.value = err?.response?.data?.message
+        || tSafe('ai_attachment_upload_failed', {}, 'Failed to upload file');
+    } finally {
+      uploadingAttachments.value = false;
+    }
+
+    return uploaded;
+  }
+
+  async function removePendingAttachment(uuid, deleteOnServer = true) {
+    if (!uuid) return;
+    const item = pendingAttachments.value.find((a) => a.uuid === uuid);
+    pendingAttachments.value = pendingAttachments.value.filter((a) => a.uuid !== uuid);
+    revokeAttachmentBlob(uuid);
+
+    if (deleteOnServer) {
+      try {
+        await axios.delete(`/api/ai/attachments/${encodeURIComponent(uuid)}`);
+        showSummarySnackbar({
+          title: tSafe('ai_attachment_removed_title', {}, 'Attachment Removed'),
+          subtitle: item?.original_name || uuid,
+          icon: 'mdi-paperclip-remove',
+          color: '#42A5F5',
+        });
+      } catch {
+        // ignore best-effort cleanup error
+      }
+    }
+  }
+
+  function clearPendingAttachments(deleteOnServer = false) {
+    const items = [...pendingAttachments.value];
+    pendingAttachments.value = [];
+    attachmentError.value = '';
+    for (const item of items) {
+      if (!item?.uuid) continue;
+      revokeAttachmentBlob(item.uuid);
+      if (deleteOnServer) {
+        axios.delete(`/api/ai/attachments/${encodeURIComponent(item.uuid)}`).catch(() => {});
+      }
+    }
+  }
+
+  async function sendMessage({ text, excelData = null, excelMeta = null, attachmentUuids = null, attachments = null } = {}) {
     const cleanText = String(text || '').trim();
-    if (!cleanText && !excelData) return;
+    const turnAttachments = Array.isArray(attachments) ? [...attachments] : [...pendingAttachments.value];
+    const turnAttachmentUuids = Array.isArray(attachmentUuids)
+      ? attachmentUuids.filter(Boolean)
+      : turnAttachments.map((a) => a?.uuid).filter(Boolean);
+
+    if (!cleanText && !excelData && turnAttachmentUuids.length === 0) return;
     if (streaming.value) return;
+
+    const restoredDrafts = [...turnAttachments];
+    pendingAttachments.value = [];
+    attachmentError.value = '';
 
     const targetList = incognito.value ? incognitoMessages.value : messages.value;
     const replySnapshot = replyToMessage.value
@@ -966,6 +1698,7 @@ export const useAiChat = defineStore('aiChat', () => {
       reply_to_id: replySnapshot?.id ?? null,
       reply_to: replySnapshot,
       excel_meta: excelMeta,
+      attachments: turnAttachments,
       model_id: selectedModel.value,
       created_at: new Date().toISOString(),
     });
@@ -996,7 +1729,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
     replyToMessage.value = null;
     streaming.value = true;
-    activeTab.value = 'chat';
+    setActiveTab('chat');
 
     const controller = new AbortController();
     abortController.value = controller;
@@ -1019,7 +1752,6 @@ export const useAiChat = defineStore('aiChat', () => {
         thinking_mode: thinkingMode.value,
         incognito: incognito.value,
         reply_to_id: replySnapshot?.id ?? null,
-        auto_execute: autoExecute ?? autoExecuteCrud.value,
         lang: i18n?.global?.locale?.value || localStorage.getItem('language') || 'en',
       };
 
@@ -1028,6 +1760,9 @@ export const useAiChat = defineStore('aiChat', () => {
         lastExcelData.value = excelData;
       }
       if (excelMeta) bodyPayload.excel_meta = excelMeta;
+      if (turnAttachmentUuids.length > 0) {
+        bodyPayload.attachment_uuids = turnAttachmentUuids;
+      }
 
       const response = await fetch('/api/ai/chat/stream', {
         method: 'POST',
@@ -1038,11 +1773,28 @@ export const useAiChat = defineStore('aiChat', () => {
 
       if (!response.ok) {
         let errMessage = `HTTP ${response.status}`;
+        let errJson = null;
         try {
-          const errJson = await response.json();
+          errJson = await response.json();
           errMessage = errJson?.message || errMessage;
         } catch {
           // ignore non-json error body
+        }
+        if (errJson?.vision_not_supported) {
+          if (pendingAttachments.value.length === 0 && restoredDrafts.length > 0) {
+            pendingAttachments.value = restoredDrafts;
+          }
+          applySseEvent(
+            'error',
+            {
+              message: errMessage,
+              vision_not_supported: true,
+              available_vision_models: errJson.available_vision_models || [],
+            },
+            reactiveUserMsg,
+            reactiveAssistantMsg
+          );
+          return;
         }
         throw new Error(errMessage);
       }
@@ -1109,18 +1861,39 @@ export const useAiChat = defineStore('aiChat', () => {
       }
       flushFrame();
 
+      if (reactiveAssistantMsg.vision_not_supported && pendingAttachments.value.length === 0 && restoredDrafts.length > 0) {
+        pendingAttachments.value = restoredDrafts;
+      }
+
       if (!incognito.value && activeConversationId.value) {
         fetchConversations();
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        applySseEvent('error', { message: err?.message || 'Streaming failed' }, reactiveUserMsg, reactiveAssistantMsg);
+        applySseEvent(
+          'error',
+          { message: err?.message || tSafe('ai_streaming_failed', {}, 'Streaming failed') },
+          reactiveUserMsg,
+          reactiveAssistantMsg
+        );
       }
     } finally {
       reactiveAssistantMsg.isStreaming = false;
       reactiveAssistantMsg.isThinking = false;
-      if (!reactiveAssistantMsg.stage || reactiveAssistantMsg.stage === 'thinking' || reactiveAssistantMsg.stage === 'answering') {
+      if (
+        !reactiveAssistantMsg.stage
+        || reactiveAssistantMsg.stage === 'thinking'
+        || reactiveAssistantMsg.stage === 'answering'
+        || reactiveAssistantMsg.stage === 'running_tools'
+      ) {
         reactiveAssistantMsg.stage = 'done';
+      }
+      if (Array.isArray(reactiveAssistantMsg.tool_calls) && reactiveAssistantMsg.tool_calls.length > 0) {
+        reactiveAssistantMsg.tool_calls = reactiveAssistantMsg.tool_calls.map((tc) =>
+          tc && (tc.status === 'running' || tc.status === 'pending')
+            ? { ...tc, status: 'aborted' }
+            : tc
+        );
       }
       switchingModel.value = false;
       loadingModelTarget.value = '';
@@ -1159,6 +1932,7 @@ export const useAiChat = defineStore('aiChat', () => {
     const targetList = incognito.value ? incognitoMessages : messages;
 
     if (!message.id || incognito.value) {
+      revokeAttachmentsInMessages([message]);
       targetList.value = targetList.value.filter((m) => m.localId !== message.localId);
       selectedMessageIds.value = selectedMessageIds.value.filter((id) => id !== (message.id || message.localId));
       showSummarySnackbar({
@@ -1172,6 +1946,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
     try {
       await axios.delete(`/api/ai/messages/${message.id}`);
+      revokeAttachmentsInMessages([message]);
       targetList.value = targetList.value.filter((m) => Number(m.id) !== Number(message.id));
       selectedMessageIds.value = selectedMessageIds.value.filter((id) => Number(id) !== Number(message.id));
       showSummarySnackbar({
@@ -1254,6 +2029,10 @@ export const useAiChat = defineStore('aiChat', () => {
       }
 
       const dbIdSet = new Set(dbIds);
+      const removedMsgs = targetList.value.filter(
+        (m) => (m.id ? dbIdSet.has(Number(m.id)) : localOnlySet.has(m.localId))
+      );
+      revokeAttachmentsInMessages(removedMsgs);
       targetList.value = targetList.value.filter(
         (m) => !(m.id ? dbIdSet.has(Number(m.id)) : localOnlySet.has(m.localId))
       );
@@ -1297,85 +2076,29 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function executeAction(message) {
-    if (!message || !message.action_payload) return;
-    const action = message.action_payload;
-    const spec = (action.spec && typeof action.spec === 'object') ? action.spec : action;
-    action.executing = true;
-    try {
-      const payload = {
-        action: spec,
-        message_id: message.id,
-      };
-      if (spec.from_excel && lastExcelData.value) {
-        payload.excel_data = lastExcelData.value;
-      }
-      const { data } = await axios.post('/api/ai/actions/execute', payload);
+    const retiredMsg = tSafe(
+      'ai_legacy_crud_retired_desc',
+      {},
+      'Direct SQL/CRUD execution is permanently retired. Use Stage 4B domain-service mutation proposals for verified updates.'
+    );
 
-      const affected = Number(data?.affected_count ?? data?.affected_rows ?? 1);
-      const sb = data?.snackbar || data?.summary_snackbar || {};
+    if (message && message.action_payload) {
       message.action_payload = {
-        ...action,
-        ...data,
-        status: data?.permission_denied ? 'unauthorized' : (data?.ok === false ? 'failed' : 'executed'),
+        ...message.action_payload,
         executing: false,
-        affected_count: affected,
+        status: 'retired',
+        error_message: retiredMsg,
       };
-
-      if (!data?.permission_denied && data?.ok !== false) {
-        emitModelChangesFromAction({ ...action, ...data, affected_count: affected });
-      }
-
-      const op = String(action.operation || data?.operation || 'update').toLowerCase();
-      const titleKey = op === 'insert'
-        ? 'ai_snackbar_title_insert'
-        : (op === 'delete' ? 'ai_snackbar_title_delete' : 'ai_snackbar_title_update');
-
-      showSummarySnackbar({
-        title: tSafe(titleKey, {}, sb.title || 'AI Operation Executed'),
-        subtitle: data?.message || action.summary || '',
-        icon: sb.icon || (op === 'delete' ? 'mdi-delete-check' : 'mdi-check-decagram'),
-        color: sb.color || (op === 'delete' ? '#EF5350' : '#42A5F5'),
-        actor: sb.actor_name,
-        realtime: true,
-        details: [
-          {
-            label: tSafe('ai_crud_target_table', {}, 'Table'),
-            value: data?.table || action.table || '',
-            icon: 'mdi-table',
-          },
-          {
-            label: tSafe('affected_rows', {}, 'Affected Rows'),
-            value: String(affected),
-            icon: 'mdi-layers-triple',
-          },
-          Number(data?.total_weight || sb.total_weight || 0) > 0
-            ? { label: tSafe('total_weight', {}, 'Total Weight'), value: `${data?.total_weight ?? sb.total_weight} Kg`, icon: 'mdi-weight-kilogram' }
-            : null,
-          Number(data?.total_price || sb.total_price || 0) > 0
-            ? { label: tSafe('total_price', {}, 'Total Price'), value: `${data?.total_price ?? sb.total_price} Dh`, icon: 'mdi-cash' }
-            : null,
-        ].filter((d) => d && d.value),
-      });
-    } catch (err) {
-      const status = err?.response?.status;
-      const errData = err?.response?.data || {};
-      message.action_payload = {
-        ...action,
-        executing: false,
-        status: (status === 403 || errData.permission_denied) ? 'unauthorized' : 'failed',
-        error_message: errData.message || err?.message || 'Execution failed',
-        required_permission: errData.required_permission || action.required_permission,
-      };
-
-      showSummarySnackbar({
-        title: (status === 403 || errData.permission_denied)
-          ? tSafe('ai_crud_unauthorized_title', {}, 'Permission Denied')
-          : tSafe('ai_crud_failed_title', {}, 'Operation Failed'),
-        subtitle: message.action_payload.error_message,
-        icon: 'mdi-shield-alert-outline',
-        color: 'error',
-      });
     }
+
+    showSummarySnackbar({
+      title: tSafe('ai_legacy_crud_retired_title', {}, 'Legacy CRUD Execution Retired'),
+      subtitle: retiredMsg,
+      icon: 'mdi-shield-lock-outline',
+      color: 'error',
+    });
+
+    return { ok: false, retired: true, message: retiredMsg };
   }
 
   function cancelAction(message) {
@@ -1384,6 +2107,1390 @@ export const useAiChat = defineStore('aiChat', () => {
       ...message.action_payload,
       status: 'cancelled',
     };
+  }
+
+  /* ── Stage 4B Mutation Safety & Execution Actions ── */
+  function extractDataEntryBatchKey(batch) {
+    if (!batch || typeof batch !== 'object') return '';
+    if (batch.uuid) return String(batch.uuid);
+    if (batch.id !== undefined && batch.id !== null) return String(batch.id);
+    return '';
+  }
+
+  function resolveDataEntryBatchKey(batchOrId) {
+    if (!batchOrId) return '';
+    if (typeof batchOrId === 'object') {
+      const k = extractDataEntryBatchKey(batchOrId);
+      return dataEntryKeyAlias[k] || k;
+    }
+    const raw = String(batchOrId).trim();
+    return dataEntryKeyAlias[raw] || raw;
+  }
+
+  function getDataEntryBatch(batchOrId) {
+    const key = resolveDataEntryBatchKey(batchOrId);
+    return key ? (dataEntryBatches.value[key] || null) : null;
+  }
+
+  function extractDataEntryBatchFromPayload(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    const candidate = payload.batch
+      ?? payload.data_entry_batch
+      ?? payload.execution_result?.data_entry_batch
+      ?? payload.execution_result?.batch
+      ?? payload.result?.data_entry_batch
+      ?? payload.result?.batch
+      ?? payload.proposal?.data_entry_batch
+      ?? payload.proposal?.preview_summary?.data_entry_batch
+      ?? payload.preview_summary?.data_entry_batch
+      ?? null;
+    if (candidate && typeof candidate === 'object') return candidate;
+    if (payload.target_table && (payload.uuid || payload.id) && payload.total_rows !== undefined) {
+      return payload;
+    }
+    return null;
+  }
+
+  function isDataEntryBatchActive(batch) {
+    if (!batch || typeof batch !== 'object') return false;
+    const st = String(batch.status || '').toLowerCase();
+    if (['queued', 'running', 'validating'].includes(st)) return true;
+    const totalChunks = Number(batch.total_chunks || 0);
+    const processedChunks = Number(batch.processed_chunks || 0);
+    return ['queued', 'running'].includes(st) && totalChunks > 0 && processedChunks < totalChunks;
+  }
+
+  function normalizeDataEntryBatch(raw, prev = null) {
+    if (!raw || typeof raw !== 'object') return prev;
+    const merged = { ...(prev || {}), ...raw };
+    const totalChunks = Number(merged.total_chunks ?? 0);
+    const processedChunks = Number(merged.processed_chunks ?? 0);
+    let progressPct = Number(merged.progress_percentage);
+    if (!Number.isFinite(progressPct)) {
+      if (totalChunks > 0) {
+        progressPct = Math.min(100, Math.round((processedChunks / totalChunks) * 10000) / 100);
+      } else {
+        const st = String(merged.status || '').toLowerCase();
+        progressPct = ['completed', 'partial_completed', 'rolled_back'].includes(st) ? 100 : 0;
+      }
+    }
+    return {
+      ...merged,
+      total_rows: Number(merged.total_rows ?? 0),
+      valid_rows: Number(merged.valid_rows ?? 0),
+      invalid_rows: Number(merged.invalid_rows ?? 0),
+      total_chunks: totalChunks,
+      processed_chunks: processedChunks,
+      progress_percentage: progressPct,
+      inserted_count: Number(merged.inserted_count ?? 0),
+      updated_count: Number(merged.updated_count ?? 0),
+      skipped_count: Number(merged.skipped_count ?? 0),
+      failed_count: Number(merged.failed_count ?? 0),
+      rolled_back_count: Number(merged.rolled_back_count ?? 0),
+      is_synthetic: Boolean(merged.is_synthetic),
+      warnings: Array.isArray(merged.warnings)
+        ? merged.warnings
+        : (Array.isArray(merged.warnings_json) ? merged.warnings_json : []),
+      validation_summary: merged.validation_summary ?? merged.validation_summary_json ?? [],
+      preview_sample: Array.isArray(merged.preview_sample)
+        ? merged.preview_sample
+        : (Array.isArray(merged.preview_sample_json) ? merged.preview_sample_json : []),
+      chunk_errors: Array.isArray(merged.chunk_errors) ? merged.chunk_errors : [],
+    };
+  }
+
+  function batchMatchesProposal(proposal, batch) {
+    if (!proposal || typeof proposal !== 'object' || !batch) return false;
+    if (batch.proposal_id && proposal.id && Number(proposal.id) === Number(batch.proposal_id)) return true;
+    const pb = proposal.data_entry_batch || proposal.preview_summary?.data_entry_batch;
+    if (pb) {
+      if (batch.uuid && pb.uuid && String(pb.uuid) === String(batch.uuid)) return true;
+      if (batch.id && pb.id && Number(pb.id) === Number(batch.id)) return true;
+    }
+    return false;
+  }
+
+  function syncDataEntryBatchAcrossProposals(batch) {
+    if (!batch) return;
+    const applyToProposal = (prop) => {
+      if (!batchMatchesProposal(prop, batch)) return prop;
+      const next = {
+        ...prop,
+        data_entry_batch: batch,
+      };
+      if (next.preview_summary && typeof next.preview_summary === 'object' && next.preview_summary.data_entry_batch) {
+        next.preview_summary = {
+          ...next.preview_summary,
+          data_entry_batch: batch,
+        };
+      }
+      if (next.execution_result && typeof next.execution_result === 'object' && next.execution_result.data_entry_batch) {
+        next.execution_result = {
+          ...next.execution_result,
+          data_entry_batch: batch,
+        };
+      }
+      return next;
+    };
+
+    if (activeMutationProposal.value && batchMatchesProposal(activeMutationProposal.value, batch)) {
+      activeMutationProposal.value = applyToProposal(activeMutationProposal.value);
+    }
+
+    const syncList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const msg of list) {
+        if (!msg) continue;
+        if (msg.mutation_proposal && batchMatchesProposal(msg.mutation_proposal, batch)) {
+          msg.mutation_proposal = applyToProposal(msg.mutation_proposal);
+        }
+        if (msg.action_payload?.kind === 'mutation_proposal' && batchMatchesProposal(msg.action_payload, batch)) {
+          msg.action_payload = { ...applyToProposal(msg.action_payload), kind: 'mutation_proposal' };
+        }
+      }
+    };
+    syncList(messages.value);
+    syncList(incognitoMessages.value);
+  }
+
+  function upsertDataEntryBatch(rawBatch, { syncProposals = true } = {}) {
+    if (!rawBatch || typeof rawBatch !== 'object') return null;
+    const rawKey = extractDataEntryBatchKey(rawBatch);
+    if (!rawKey) return null;
+    if (rawBatch.uuid && rawBatch.id !== undefined && rawBatch.id !== null) {
+      dataEntryKeyAlias[String(rawBatch.id)] = String(rawBatch.uuid);
+      const idOnlyKey = String(rawBatch.id);
+      if (idOnlyKey !== String(rawBatch.uuid) && dataEntryBatches.value[idOnlyKey] && !dataEntryBatches.value[String(rawBatch.uuid)]) {
+        dataEntryBatches.value[String(rawBatch.uuid)] = dataEntryBatches.value[idOnlyKey];
+        delete dataEntryBatches.value[idOnlyKey];
+      }
+    }
+    const key = resolveDataEntryBatchKey(rawBatch);
+    const normalized = normalizeDataEntryBatch(rawBatch, dataEntryBatches.value[key] || null);
+    dataEntryBatches.value = {
+      ...dataEntryBatches.value,
+      [key]: normalized,
+    };
+    if (syncProposals) {
+      syncDataEntryBatchAcrossProposals(normalized);
+    }
+    return normalized;
+  }
+
+  function stopDataEntryPolling(batchId) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (key && dataEntryPollers[key]) {
+      clearInterval(dataEntryPollers[key]);
+      delete dataEntryPollers[key];
+    }
+    const raw = batchId ? String(batchId) : '';
+    if (raw && dataEntryPollers[raw]) {
+      clearInterval(dataEntryPollers[raw]);
+      delete dataEntryPollers[raw];
+    }
+  }
+
+  function stopAllDataEntryPolling() {
+    for (const k of Object.keys(dataEntryPollers)) {
+      clearInterval(dataEntryPollers[k]);
+      delete dataEntryPollers[k];
+    }
+  }
+
+  function startDataEntryPolling(batchId, intervalMs = 2000) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key || dataEntryPollers[key]) return;
+    dataEntryPollers[key] = setInterval(async () => {
+      if (dataEntryBatchLoading.value[key]) return;
+      const res = await fetchDataEntryBatchStatus(key, { silent: true });
+      const latest = res?.batch || dataEntryBatches.value[key];
+      if (!res?.ok || !isDataEntryBatchActive(latest)) {
+        stopDataEntryPolling(key);
+      }
+    }, intervalMs);
+  }
+
+  function dataEntryStatusColor(status) {
+    const st = String(status || '').toLowerCase();
+    if (st === 'completed') return '#22c55e';
+    if (st === 'partial_completed') return '#f59e0b';
+    if (st === 'failed' || st === 'rolled_back') return '#ef4444';
+    return '#42A5F5';
+  }
+
+  function dataEntryStatusIcon(status) {
+    const st = String(status || '').toLowerCase();
+    if (st === 'completed') return 'mdi-check-decagram-outline';
+    if (st === 'partial_completed') return 'mdi-alert-outline';
+    if (st === 'rolled_back') return 'mdi-undo-variant';
+    if (st === 'failed') return 'mdi-alert-circle-outline';
+    if (st === 'queued' || st === 'running') return 'mdi-progress-clock';
+    return 'mdi-database-import-outline';
+  }
+
+  function notifyDataEntryBatchStateChange(batch, { force = false, actor = '', realtime = false, subtitle = '' } = {}) {
+    if (!batch || typeof batch !== 'object') return;
+    const key = extractDataEntryBatchKey(batch) || 'batch';
+    const st = String(batch.status || '').toLowerCase();
+    const sig = `${key}:${st}:${batch.processed_chunks ?? 0}:${batch.rolled_back_count ?? 0}`;
+    if (!force && dataEntryNotified[key] === sig) return;
+    dataEntryNotified[key] = sig;
+
+    const statusText = tSafe(`ai_mutation_data_entry_status_${st}`, {}, st || 'updated');
+    const shortHash = batch.canonical_hash
+      ? `${String(batch.canonical_hash).slice(0, 10)}…`
+      : '';
+
+    showSummarySnackbar({
+      title: tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated'),
+      subtitle: subtitle
+        || batch.error_summary
+        || (st === 'partial_completed'
+          ? tSafe('ai_mutation_data_entry_partial_warning', {}, 'Partial completion: committed chunks are persisted while remaining or failed chunks require resume or review.')
+          : `${batch.target_table || ''} · ${statusText}`),
+      icon: dataEntryStatusIcon(st),
+      color: dataEntryStatusColor(st),
+      actor: actor || auth().user?.name || '',
+      realtime: Boolean(realtime),
+      details: [
+        batch.target_table
+          ? { label: tSafe('ai_mutation_data_entry_target_table', {}, 'Target Table'), value: String(batch.target_table), icon: 'mdi-table' }
+          : null,
+        { label: tSafe('ai_mutation_data_entry_status_label', {}, 'Batch Status'), value: statusText, icon: dataEntryStatusIcon(st) },
+        {
+          label: tSafe('ai_mutation_data_entry_progress_chunks', {}, 'Chunks Processed'),
+          value: `${batch.processed_chunks ?? 0} / ${batch.total_chunks ?? 0}`,
+          icon: 'mdi-view-grid-plus-outline',
+        },
+        { label: tSafe('ai_mutation_data_entry_inserted', {}, 'Inserted'), value: String(batch.inserted_count ?? 0), icon: 'mdi-plus-circle-outline' },
+        Number(batch.updated_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_updated', {}, 'Updated'), value: String(batch.updated_count), icon: 'mdi-pencil-outline' }
+          : null,
+        Number(batch.skipped_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_skipped', {}, 'Skipped'), value: String(batch.skipped_count), icon: 'mdi-debug-step-over' }
+          : null,
+        Number(batch.failed_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_failed', {}, 'Failed'), value: String(batch.failed_count), icon: 'mdi-alert-circle-outline' }
+          : null,
+        Number(batch.rolled_back_count ?? 0) > 0
+          ? { label: tSafe('ai_mutation_data_entry_rolled_back_count', {}, 'Compensated Rows'), value: String(batch.rolled_back_count), icon: 'mdi-undo-variant' }
+          : null,
+        shortHash
+          ? { label: tSafe('ai_mutation_data_entry_hash_label', {}, 'Batch Hash'), value: shortHash, icon: 'mdi-fingerprint' }
+          : null,
+      ].filter(Boolean),
+    });
+  }
+
+  async function fetchDataEntryBatchStatus(batchId, { silent = true } = {}) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key) return { ok: false };
+    const prevStatus = String(dataEntryBatches.value[key]?.status || '').toLowerCase();
+    dataEntryBatchLoading.value = { ...dataEntryBatchLoading.value, [key]: true };
+    if (!silent) mutationActionError.value = '';
+    try {
+      const { data } = await axios.get(`/api/ai/data-entry/batches/${encodeURIComponent(key)}`);
+      const rawBatch = extractDataEntryBatchFromPayload(data);
+      const batch = rawBatch ? upsertDataEntryBatch(rawBatch) : null;
+      if (data?.proposal && typeof data.proposal === 'object') {
+        syncMutationProposalAcrossMessages(data.proposal, batch ? { data_entry_batch: batch } : {}, false);
+      }
+      if (batch) {
+        const nextStatus = String(batch.status || '').toLowerCase();
+        if (
+          ['queued', 'running', 'validating'].includes(prevStatus)
+          && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(nextStatus)
+        ) {
+          notifyDataEntryBatchStateChange(batch, { realtime: true });
+        }
+        if (!isDataEntryBatchActive(batch)) {
+          stopDataEntryPolling(key);
+        }
+      }
+      return { ok: true, batch, data };
+    } catch (err) {
+      if (!silent) {
+        return handleStage4bError(err, null, {
+          fallbackMsgKey: 'an_error_occurred',
+          fallbackMsg: 'An error occurred',
+        });
+      }
+      return { ok: false, message: err?.response?.data?.message || err?.message || '' };
+    } finally {
+      const nextLoading = { ...dataEntryBatchLoading.value };
+      delete nextLoading[key];
+      dataEntryBatchLoading.value = nextLoading;
+    }
+  }
+
+  async function resumeDataEntryBatch(batchId) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key) return { ok: false };
+    dataEntryActionLoading.value = true;
+    dataEntryActionBatchId.value = key;
+    dataEntryActionKind.value = 'resume';
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.post(`/api/ai/data-entry/batches/${encodeURIComponent(key)}/resume`);
+      const rawBatch = extractDataEntryBatchFromPayload(data);
+      const batch = rawBatch ? upsertDataEntryBatch(rawBatch) : (await fetchDataEntryBatchStatus(key, { silent: true }))?.batch;
+      if (data?.proposal && typeof data.proposal === 'object') {
+        syncMutationProposalAcrossMessages(data.proposal, batch ? { data_entry_batch: batch } : {}, true);
+      }
+      if (batch) {
+        notifyDataEntryBatchStateChange(batch, {
+          force: true,
+          actor: auth().user?.name || '',
+          realtime: true,
+          subtitle: data?.message || '',
+        });
+        mitt.emit('model-changed', {
+          model: 'AiDataEntryBatch',
+          action: 'updated',
+          record_id: Number(batch.id || 0),
+          record_data: batch,
+          _local: true,
+        });
+        if (isDataEntryBatchActive(batch)) {
+          startDataEntryPolling(extractDataEntryBatchKey(batch) || key);
+        }
+      }
+      return { ok: true, batch, data };
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'Failed to resume data entry batch',
+      });
+    } finally {
+      dataEntryActionLoading.value = false;
+      dataEntryActionBatchId.value = null;
+      dataEntryActionKind.value = '';
+    }
+  }
+
+  async function rollbackDataEntryBatch(batchId) {
+    const key = resolveDataEntryBatchKey(batchId);
+    if (!key) return { ok: false };
+    dataEntryActionLoading.value = true;
+    dataEntryActionBatchId.value = key;
+    dataEntryActionKind.value = 'rollback';
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.post(`/api/ai/data-entry/batches/${encodeURIComponent(key)}/rollback`);
+      const rawBatch = extractDataEntryBatchFromPayload(data);
+      const batch = rawBatch ? upsertDataEntryBatch(rawBatch) : (await fetchDataEntryBatchStatus(key, { silent: true }))?.batch;
+      if (data?.proposal && typeof data.proposal === 'object') {
+        syncMutationProposalAcrossMessages(data.proposal, batch ? { data_entry_batch: batch } : {}, true);
+      }
+      stopDataEntryPolling(key);
+      if (batch) {
+        notifyDataEntryBatchStateChange(batch, {
+          force: true,
+          actor: auth().user?.name || '',
+          realtime: true,
+          subtitle: data?.message || '',
+        });
+        mitt.emit('model-changed', {
+          model: 'AiDataEntryBatch',
+          action: 'updated',
+          record_id: Number(batch.id || 0),
+          record_data: batch,
+          _local: true,
+        });
+      }
+      return { ok: true, batch, data };
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'Failed to rollback data entry batch',
+      });
+    } finally {
+      dataEntryActionLoading.value = false;
+      dataEntryActionBatchId.value = null;
+      dataEntryActionKind.value = '';
+    }
+  }
+
+  function syncMutationProposalAcrossMessages(proposal, extra = {}, setActive = false) {
+    if (!proposal || typeof proposal !== 'object' || !proposal.uuid) return;
+    const rawBatch = extra.data_entry_batch
+      || proposal.data_entry_batch
+      || proposal.preview_summary?.data_entry_batch
+      || proposal.execution_result?.data_entry_batch
+      || null;
+    const cachedBatch = rawBatch ? upsertDataEntryBatch(rawBatch, { syncProposals: false }) : null;
+    const merged = {
+      ...proposal,
+      ...extra,
+      ...(cachedBatch ? { data_entry_batch: cachedBatch } : {}),
+    };
+    if (cachedBatch && isDataEntryBatchActive(cachedBatch)) {
+      startDataEntryPolling(extractDataEntryBatchKey(cachedBatch));
+    }
+    if (setActive || activeMutationProposal.value?.uuid === proposal.uuid) {
+      activeMutationProposal.value = {
+        ...(activeMutationProposal.value?.uuid === proposal.uuid ? activeMutationProposal.value : {}),
+        ...merged,
+      };
+    }
+
+    const syncList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const msg of list) {
+        if (!msg) continue;
+        if (msg.mutation_proposal?.uuid === proposal.uuid) {
+          msg.mutation_proposal = { ...msg.mutation_proposal, ...merged };
+        }
+        if (msg.action_payload?.kind === 'mutation_proposal' && msg.action_payload?.uuid === proposal.uuid) {
+          msg.action_payload = { ...msg.action_payload, ...merged, kind: 'mutation_proposal' };
+        }
+        if (
+          proposal.ai_message_id
+          && Number(msg.id) === Number(proposal.ai_message_id)
+          && !msg.mutation_proposal
+        ) {
+          msg.mutation_proposal = { ...merged };
+          if (!msg.action_payload) {
+            msg.action_payload = { ...merged, kind: 'mutation_proposal' };
+          }
+        }
+      }
+    };
+
+    syncList(messages.value);
+    syncList(incognitoMessages.value);
+  }
+
+  function handleStage4bError(err, uuid, {
+    fallbackMsgKey = 'an_error_occurred',
+    fallbackMsg = 'An error occurred',
+    fallbackTitleKey = 'ai_mutation_snackbar_error_title',
+    fallbackTitle = 'Safety Preview Blocked',
+    setExecutionResult = false,
+    showSnackbar = true,
+  } = {}) {
+    const status = err?.response?.status;
+    const errData = err?.response?.data || {};
+    const code = String(errData?.code || '');
+    const firstValidationErr = errData?.errors && typeof errData.errors === 'object'
+      ? Object.values(errData.errors).flat().find(Boolean)
+      : '';
+    const errMsg = errData.message || firstValidationErr || err?.message || tSafe(fallbackMsgKey, {}, fallbackMsg);
+
+    mutationActionError.value = errMsg;
+    if (setExecutionResult) {
+      lastMutationExecutionResult.value = { ok: false, status, ...errData };
+    }
+
+    if (status === 423) {
+      if (code === 'kill_switch_blocked' || code === 'kill_switch_disabled') {
+        mutationStatus.value = {
+          ...mutationStatus.value,
+          enabled: false,
+          execution_allowed: false,
+        };
+      } else if (code === 'execution_disabled') {
+        mutationStatus.value = {
+          ...mutationStatus.value,
+          execution_allowed: false,
+        };
+      }
+    }
+
+    const extraSync = {
+      ...(errData.audit_ref ? { audit_ref: errData.audit_ref } : {}),
+      ...(setExecutionResult ? { execution_result: lastMutationExecutionResult.value } : {}),
+    };
+
+    if (errData.proposal && typeof errData.proposal === 'object') {
+      syncMutationProposalAcrossMessages(errData.proposal, extraSync, true);
+    } else if (status === 409 && uuid && activeMutationProposal.value?.uuid === uuid) {
+      const nextStatus = code === 'proposal_expired'
+        ? 'expired'
+        : (code === 'proposal_cancelled' ? 'cancelled' : 'conflict');
+      syncMutationProposalAcrossMessages(
+        activeMutationProposal.value,
+        {
+          status: nextStatus,
+          error_message: errMsg,
+          ...extraSync,
+        },
+        true
+      );
+    }
+
+    if (showSnackbar) {
+      let title = tSafe(fallbackTitleKey, {}, fallbackTitle);
+      let icon = 'mdi-shield-alert-outline';
+      let color = 'error';
+
+      if (status === 423) {
+        if (code === 'execution_disabled') {
+          title = tSafe('ai_mutation_snackbar_execute_blocked_title', {}, 'Execution Blocked');
+          icon = 'mdi-shield-lock-outline';
+          color = 'warning';
+        } else {
+          title = tSafe('ai_mutation_kill_switch_title', {}, 'AI Mutations Disabled');
+          icon = 'mdi-power-plug-off-outline';
+          color = 'warning';
+        }
+      } else if (status === 409) {
+        if (code === 'proposal_expired') {
+          title = tSafe('ai_mutation_expired_label', {}, 'Expired');
+          icon = 'mdi-timer-off-outline';
+        } else {
+          title = tSafe('ai_mutation_snackbar_conflict_title', {}, 'Concurrency Conflict (409)');
+          icon = 'mdi-source-branch-sync';
+        }
+        color = 'warning';
+      } else if (status === 422 && code === 'challenge_failed') {
+        title = tSafe('ai_mutation_challenge_failed_title', {}, 'Challenge Verification Failed');
+        icon = 'mdi-shield-key-outline';
+        color = 'error';
+      }
+
+      showSummarySnackbar({
+        title,
+        subtitle: errMsg,
+        icon,
+        color,
+        details: errData.audit_ref
+          ? [{ label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(errData.audit_ref), icon: 'mdi-file-document-check-outline' }]
+          : [],
+      });
+    }
+
+    return { ok: false, message: errMsg, status, code, data: errData };
+  }
+
+  async function fetchMutationStatus() {
+    try {
+      const { data } = await axios.get('/api/ai/mutations/status');
+      mutationStatus.value = {
+        enabled: Boolean(data?.enabled),
+        stage: String(data?.stage || '4f_shipping_pilot'),
+        execution_allowed: Boolean(data?.execution_allowed),
+        allowed_modules: Array.isArray(data?.allowed_modules) ? data.allowed_modules : ['spare_parts'],
+        permissions: (data?.permissions && typeof data.permissions === 'object') ? data.permissions : {},
+      };
+      return mutationStatus.value;
+    } catch (err) {
+      const status = err?.response?.status;
+      const errData = err?.response?.data || {};
+      if (status === 423) {
+        mutationStatus.value = {
+          ...mutationStatus.value,
+          enabled: (errData?.code === 'kill_switch_blocked' || errData?.code === 'kill_switch_disabled')
+            ? false
+            : mutationStatus.value.enabled,
+          execution_allowed: false,
+        };
+      }
+      console.warn('[aiChat] fetchMutationStatus failed:', err);
+      return mutationStatus.value;
+    }
+  }
+
+  function openMutationPreview(proposal) {
+    mutationActionError.value = '';
+    lastMutationExecutionResult.value = proposal?.execution_result || null;
+    const rawBatch = extractDataEntryBatchFromPayload(proposal);
+    const cachedBatch = rawBatch ? upsertDataEntryBatch(rawBatch, { syncProposals: false }) : null;
+    activeMutationProposal.value = proposal
+      ? {
+          ...proposal,
+          ...(cachedBatch ? { data_entry_batch: cachedBatch } : {}),
+        }
+      : null;
+    const batchKey = extractDataEntryBatchKey(cachedBatch);
+    if (batchKey && isDataEntryBatchActive(cachedBatch)) {
+      fetchDataEntryBatchStatus(batchKey, { silent: true });
+      startDataEntryPolling(batchKey);
+    }
+  }
+
+  function closeMutationPreview() {
+    activeMutationProposal.value = null;
+    mutationActionLoading.value = false;
+    mutationExecuting.value = false;
+    mutationActionError.value = '';
+    lastMutationExecutionResult.value = null;
+  }
+
+  async function proposeChargeMutation({
+    action_name,
+    payload,
+    duplicate_policy = 'reject',
+    conversation_id = null,
+    ai_message_id = null,
+    agent_run_id = null,
+    idempotency_key = null,
+    summary = '',
+  } = {}) {
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const requestBody = {
+        module_key: 'charges',
+        action_name,
+        payload: payload ?? {},
+        duplicate_policy: duplicate_policy || 'reject',
+      };
+      if (conversation_id !== null && conversation_id !== undefined) {
+        requestBody.conversation_id = conversation_id;
+      }
+      if (ai_message_id !== null && ai_message_id !== undefined) {
+        requestBody.ai_message_id = ai_message_id;
+      }
+      if (agent_run_id !== null && agent_run_id !== undefined) {
+        requestBody.agent_run_id = agent_run_id;
+      }
+      if (idempotency_key !== null && idempotency_key !== undefined && String(idempotency_key).trim() !== '') {
+        requestBody.idempotency_key = String(idempotency_key).trim();
+      }
+      if (summary !== null && summary !== undefined && String(summary).trim() !== '') {
+        requestBody.summary = String(summary).trim();
+      }
+
+      const { data } = await axios.post('/api/ai/mutations/charges/proposals', requestBody);
+      let proposal = data?.proposal || (data?.uuid ? data : null);
+
+      if (proposal?.uuid) {
+        syncMutationProposalAcrossMessages(proposal, {}, true);
+        if (!proposal.preview_summary) {
+          const refreshed = await fetchMutationProposal(proposal.uuid);
+          if (refreshed?.proposal) {
+            proposal = refreshed.proposal;
+          }
+        }
+        openMutationPreview(proposal);
+      }
+
+      const fin = proposal?.preview_summary?.financial_summary;
+      const totalTtc = fin?.total_ttc;
+      const currency = fin?.currency || 'MAD';
+      const actionLabel = proposal?.action_name || action_name || '';
+
+      showSummarySnackbar({
+        title: tSafe(
+          'ai_mutation_charges_snackbar_staged',
+          {},
+          'Charges financial proposal staged for human confirmation'
+        ),
+        subtitle: proposal?.preview_summary?.summary_text || summary || actionLabel,
+        icon: 'mdi-shield-check-outline',
+        color: '#42A5F5',
+        actor: auth().user?.name || '',
+        details: [
+          { label: tSafe('ai_mutation_module', {}, 'Module'), value: proposal?.module_key || 'charges', icon: 'mdi-view-grid-outline' },
+          actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+          totalTtc !== undefined && totalTtc !== null
+            ? {
+                label: tSafe('ai_mutation_charges_total_ttc', {}, 'Total (TTC)'),
+                value: `${Number(totalTtc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                icon: 'mdi-cash-multiple',
+              }
+            : null,
+        ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'An error occurred',
+        fallbackTitleKey: 'ai_mutation_snackbar_error_title',
+        fallbackTitle: 'Safety Preview Blocked',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
+  async function proposeProductionMutation({
+    action_name,
+    payload,
+    duplicate_policy = 'reject',
+    conversation_id = null,
+    ai_message_id = null,
+    agent_run_id = null,
+    idempotency_key = null,
+    summary = '',
+  } = {}) {
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const requestBody = {
+        module_key: 'production',
+        action_name,
+        payload: payload ?? {},
+        duplicate_policy: duplicate_policy || 'reject',
+      };
+      if (conversation_id !== null && conversation_id !== undefined) {
+        requestBody.conversation_id = conversation_id;
+      }
+      if (ai_message_id !== null && ai_message_id !== undefined) {
+        requestBody.ai_message_id = ai_message_id;
+      }
+      if (agent_run_id !== null && agent_run_id !== undefined) {
+        requestBody.agent_run_id = agent_run_id;
+      }
+      if (idempotency_key !== null && idempotency_key !== undefined && String(idempotency_key).trim() !== '') {
+        requestBody.idempotency_key = String(idempotency_key).trim();
+      }
+      if (summary !== null && summary !== undefined && String(summary).trim() !== '') {
+        requestBody.summary = String(summary).trim();
+      }
+
+      const { data } = await axios.post('/api/ai/mutations/production/proposals', requestBody);
+      let proposal = data?.proposal || (data?.uuid ? data : null);
+
+      if (proposal?.uuid) {
+        syncMutationProposalAcrossMessages(proposal, {}, true);
+        if (!proposal.preview_summary) {
+          const refreshed = await fetchMutationProposal(proposal.uuid);
+          if (refreshed?.proposal) {
+            proposal = refreshed.proposal;
+          }
+        }
+        openMutationPreview(proposal);
+      }
+
+      const prodSum = proposal?.preview_summary?.production_summary;
+      const totalWeight = prodSum?.total_weight_kg ?? prodSum?.total_weight;
+      const totalPrice = prodSum?.total_price_mad ?? prodSum?.total_price;
+      const currency = prodSum?.currency || 'MAD';
+      const actionLabel = proposal?.action_name || action_name || '';
+
+      showSummarySnackbar({
+        title: tSafe(
+          'ai_mutation_production_snackbar_staged',
+          {},
+          'Production proposal staged for human confirmation'
+        ),
+        subtitle: proposal?.preview_summary?.summary_text || summary || actionLabel,
+        icon: 'mdi-factory',
+        color: '#00897B',
+        actor: auth().user?.name || '',
+        details: [
+          { label: tSafe('ai_mutation_module', {}, 'Module'), value: proposal?.module_key || 'production', icon: 'mdi-view-grid-outline' },
+          actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+          totalWeight !== undefined && totalWeight !== null
+            ? {
+                label: tSafe('ai_mutation_production_total_weight', {}, 'Total Output Weight'),
+                value: `${Number(totalWeight).toLocaleString()} Kg`,
+                icon: 'mdi-scale',
+              }
+            : null,
+          totalPrice !== undefined && totalPrice !== null
+            ? {
+                label: tSafe('ai_mutation_production_total_value', {}, 'Total Value (MAD)'),
+                value: `${Number(totalPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                icon: 'mdi-cash-multiple',
+              }
+            : null,
+        ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'An error occurred',
+        fallbackTitleKey: 'ai_mutation_snackbar_error_title',
+        fallbackTitle: 'Safety Preview Blocked',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
+  async function proposeShippingMutation({
+    action_name,
+    payload,
+    duplicate_policy = 'reject',
+    conversation_id = null,
+    ai_message_id = null,
+    agent_run_id = null,
+    idempotency_key = null,
+    summary = '',
+  } = {}) {
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const requestBody = {
+        module_key: 'shippings',
+        action_name,
+        payload: payload ?? {},
+        duplicate_policy: duplicate_policy || 'reject',
+      };
+      if (conversation_id !== null && conversation_id !== undefined) {
+        requestBody.conversation_id = conversation_id;
+      }
+      if (ai_message_id !== null && ai_message_id !== undefined) {
+        requestBody.ai_message_id = ai_message_id;
+      }
+      if (agent_run_id !== null && agent_run_id !== undefined) {
+        requestBody.agent_run_id = agent_run_id;
+      }
+      if (idempotency_key !== null && idempotency_key !== undefined && String(idempotency_key).trim() !== '') {
+        requestBody.idempotency_key = String(idempotency_key).trim();
+      }
+      if (summary !== null && summary !== undefined && String(summary).trim() !== '') {
+        requestBody.summary = String(summary).trim();
+      }
+
+      const { data } = await axios.post('/api/ai/mutations/shippings/proposals', requestBody);
+      let proposal = data?.proposal || (data?.uuid ? data : null);
+
+      if (proposal?.uuid) {
+        syncMutationProposalAcrossMessages(proposal, {}, true);
+        if (!proposal.preview_summary) {
+          const refreshed = await fetchMutationProposal(proposal.uuid);
+          if (refreshed?.proposal) {
+            proposal = refreshed.proposal;
+          }
+        }
+        openMutationPreview(proposal);
+      }
+
+      const shipSum = proposal?.preview_summary?.shipping_summary;
+      const fin = proposal?.preview_summary?.financial_summary;
+      const totalTtc = shipSum?.total_ttc ?? fin?.total_ttc;
+      const totalWeight = shipSum?.total_weight_kg ?? fin?.total_weight_kg;
+      const currency = shipSum?.currency || fin?.currency || 'MAD';
+      const actionLabel = proposal?.action_name || action_name || '';
+
+      showSummarySnackbar({
+        title: tSafe(
+          'ai_mutation_shipping_snackbar_staged',
+          {},
+          'Shipping financial proposal staged for human confirmation'
+        ),
+        subtitle: proposal?.preview_summary?.summary_text || summary || actionLabel,
+        icon: 'mdi-truck-fast-outline',
+        color: '#4643a0',
+        actor: auth().user?.name || '',
+        details: [
+          { label: tSafe('ai_mutation_module', {}, 'Module'), value: proposal?.module_key || 'shippings', icon: 'mdi-view-grid-outline' },
+          actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+          totalWeight !== undefined && totalWeight !== null
+            ? {
+                label: tSafe('ai_mutation_shipping_total_weight', {}, 'Total Shipped Weight'),
+                value: `${Number(totalWeight).toLocaleString()} Kg`,
+                icon: 'mdi-scale',
+              }
+            : null,
+          totalTtc !== undefined && totalTtc !== null
+            ? {
+                label: tSafe('ai_mutation_shipping_total_ttc', {}, 'Total (TTC)'),
+                value: `${Number(totalTtc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                icon: 'mdi-cash-multiple',
+              }
+            : null,
+        ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, null, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'An error occurred',
+        fallbackTitleKey: 'ai_mutation_snackbar_error_title',
+        fallbackTitle: 'Safety Preview Blocked',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
+  async function fetchMutationProposal(uuid) {
+    if (!uuid) return { ok: false };
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.get(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}`);
+      const proposal = data?.proposal || (data?.uuid ? data : null);
+      const batchObj = extractDataEntryBatchFromPayload(data) || extractDataEntryBatchFromPayload(proposal);
+      if (proposal) {
+        if (data?.execution_result || proposal.execution_result) {
+          lastMutationExecutionResult.value = data?.execution_result || proposal.execution_result;
+        }
+        syncMutationProposalAcrossMessages(
+          proposal,
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            ...(batchObj ? { data_entry_batch: batchObj } : {}),
+          },
+          true
+        );
+      } else if (batchObj) {
+        upsertDataEntryBatch(batchObj);
+      }
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, uuid, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'An error occurred',
+        showSnackbar: false,
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
+  async function confirmMutationProposal(uuid, { proposal_hash, acknowledged, challenge_phrase } = {}) {
+    if (!uuid) return { ok: false };
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const payload = {
+        proposal_hash: proposal_hash ?? activeMutationProposal.value?.proposal_hash ?? '',
+        acknowledged: Boolean(acknowledged),
+      };
+      if (challenge_phrase !== undefined && challenge_phrase !== null && String(challenge_phrase).trim() !== '') {
+        payload.challenge_phrase = String(challenge_phrase).trim();
+      }
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/confirm`, payload);
+      const updatedProposal = data?.proposal || (activeMutationProposal.value
+        ? { ...activeMutationProposal.value, status: 'confirmed' }
+        : null);
+      const batchObj = extractDataEntryBatchFromPayload(data) || extractDataEntryBatchFromPayload(updatedProposal);
+      if (updatedProposal) {
+        syncMutationProposalAcrossMessages(
+          updatedProposal,
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            ...(batchObj ? { data_entry_batch: batchObj } : {}),
+          },
+          true
+        );
+      }
+
+      const sb = data?.snackbar || {};
+      const modLabel = updatedProposal?.module_key || sb.module_key || '';
+      const modLower = String(modLabel).toLowerCase();
+      const isCharges = modLower === 'charges';
+      const isProduction = modLower === 'production';
+      const isShipping = modLower === 'shippings';
+      const isDataEntry = modLower === 'data_entry';
+      const actionLabel = updatedProposal?.action_name || sb.action_name || '';
+      const targetCount = updatedProposal?.target_count ?? sb.target_count;
+      const isExecutable = Boolean(updatedProposal?.executable ?? sb.executable);
+      showSummarySnackbar({
+        title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Proposal Confirmed'),
+        subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Confirmation recorded in audit log.'),
+        icon: sb.icon || (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : (isDataEntry ? 'mdi-database-import-outline' : 'mdi-shield-check-outline'))),
+        color: sb.color || (isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')))),
+        actor: sb.actor_name || sb.actor || auth().user?.name || '',
+        realtime: Boolean(sb.realtime),
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : [
+              modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+              actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+              targetCount !== undefined ? { label: tSafe('ai_mutation_target_count', {}, 'Targets'), value: String(targetCount), icon: 'mdi-layers-triple-outline' } : null,
+              data?.audit_ref ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(data.audit_ref), icon: 'mdi-file-document-check-outline' } : null,
+            ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, uuid, {
+        fallbackMsgKey: 'ai_mutation_confirm_failed',
+        fallbackMsg: 'Failed to confirm mutation preview',
+        fallbackTitleKey: 'ai_mutation_snackbar_error_title',
+        fallbackTitle: 'Safety Preview Blocked',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
+  }
+
+  async function executeMutationProposal(uuid, { proposal_hash } = {}) {
+    if (!uuid) return { ok: false };
+    mutationExecuting.value = true;
+    mutationActionError.value = '';
+    try {
+      const payload = {
+        proposal_hash: proposal_hash ?? activeMutationProposal.value?.proposal_hash ?? '',
+      };
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/execute`, payload);
+      lastMutationExecutionResult.value = data || null;
+
+      const updatedProposal = data?.proposal || (activeMutationProposal.value
+        ? {
+            ...activeMutationProposal.value,
+            status: data?.queued ? 'queued' : (data?.executed ? 'executed' : activeMutationProposal.value.status),
+          }
+        : null);
+
+      const batchObj = extractDataEntryBatchFromPayload(data) || extractDataEntryBatchFromPayload(updatedProposal);
+      const cachedBatch = batchObj ? upsertDataEntryBatch(batchObj, { syncProposals: false }) : null;
+
+      if (updatedProposal) {
+        syncMutationProposalAcrossMessages(
+          updatedProposal,
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            ...(cachedBatch ? { data_entry_batch: cachedBatch } : {}),
+            execution_result: data,
+          },
+          true
+        );
+      }
+
+      const sb = data?.snackbar || {};
+      const modLabel = updatedProposal?.module_key || sb.module_key || 'spare_parts';
+      const modLower = String(modLabel).toLowerCase();
+      const isCharges = modLower === 'charges';
+      const isProduction = modLower === 'production';
+      const isShipping = modLower === 'shippings';
+      const isDataEntry = modLower === 'data_entry' || Boolean(cachedBatch);
+      const actionLabel = updatedProposal?.action_name || sb.action_name || '';
+      const affectedCount = data?.affected_count ?? updatedProposal?.target_count ?? sb.affected_count;
+      const auditRef = data?.audit_ref || updatedProposal?.audit_ref || sb.audit_ref || '';
+      const movementObj = data?.movement || data?.spare_part_movement || data?.result?.movement || null;
+      const partObj = data?.spare_part || data?.result?.spare_part || null;
+      const chargeObj = data?.charge || data?.result?.charge || null;
+      const productionObj = data?.production || data?.result?.production || data?.execution_result?.production || null;
+      const shippingObj = data?.shipping || data?.result?.shipping || data?.execution_result?.shipping || null;
+      const movementRef = movementObj?.reference || data?.movement_reference || '';
+      const partRef = partObj?.reference || data?.spare_part_reference || '';
+
+      if (cachedBatch && (data?.queued || isDataEntryBatchActive(cachedBatch))) {
+        const bKey = extractDataEntryBatchKey(cachedBatch);
+        if (bKey) startDataEntryPolling(bKey);
+      }
+
+      if (data?.executed && !data?.idempotent_replay) {
+        if (isDataEntry) {
+          if (cachedBatch) {
+            notifyDataEntryBatchStateChange(cachedBatch, {
+              force: true,
+              actor: sb.actor_name || sb.actor || auth().user?.name || '',
+              realtime: true,
+              subtitle: sb.subtitle || data?.message || '',
+            });
+            mitt.emit('model-changed', {
+              model: 'AiDataEntryBatch',
+              action: 'updated',
+              record_id: Number(cachedBatch.id || 0),
+              record_data: cachedBatch,
+              _local: true,
+            });
+          } else {
+            showSummarySnackbar({
+              title: sb.title || tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated'),
+              subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_data_entry_subtitle', {}, 'Server-validated, chunked, and auditable batch data entry'),
+              icon: sb.icon || 'mdi-database-import-outline',
+              color: sb.color || '#22c55e',
+              actor: sb.actor_name || sb.actor || auth().user?.name || '',
+              realtime: true,
+              details: [
+                modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+              ].filter(Boolean),
+            });
+          }
+        } else if (isProduction) {
+          const prodAction = updatedProposal?.action_name === 'cancel_draft_production'
+            ? 'deleted'
+            : (['create_draft_production', 'bulk_create_draft_productions'].includes(updatedProposal?.action_name)
+                ? 'created'
+                : 'updated');
+          mitt.emit('model-changed', {
+            model: 'Production',
+            action: prodAction,
+            record_id: Number(productionObj?.id || data?.production_id || data?.result?.production_id || 0),
+            record_data: productionObj || data?.result || { affected_count: affectedCount },
+            _local: true,
+          });
+
+          const prodSum = updatedProposal?.preview_summary?.production_summary;
+          const resultWeight = productionObj?.total_weight ?? data?.result?.total_weight ?? prodSum?.total_weight_kg;
+          const resultPrice = productionObj?.total_price ?? data?.result?.total_price ?? prodSum?.total_price_mad;
+          const currency = prodSum?.currency || 'MAD';
+
+          showSummarySnackbar({
+            title: sb.title || tSafe(
+              'ai_mutation_production_snackbar_executed',
+              { action: actionLabel || 'production' },
+              `Production proposal executed safely (${actionLabel || 'production'})`
+            ),
+            subtitle: sb.subtitle || data?.message || tSafe(
+              'ai_mutation_production_no_ledger_notice',
+              {},
+              'All weights, secondary packaging costs, equilibrium metrics, and warehouse stock effects are recomputed server-side. No invoice, payment, or ledger entry is posted automatically.'
+            ),
+            icon: sb.icon || 'mdi-factory',
+            color: '#00897B',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  resultWeight !== undefined && resultWeight !== null
+                    ? {
+                        label: tSafe('ai_mutation_production_total_weight', {}, 'Total Output Weight'),
+                        value: `${Number(resultWeight).toLocaleString()} Kg`,
+                        icon: 'mdi-scale',
+                      }
+                    : null,
+                  resultPrice !== undefined && resultPrice !== null
+                    ? {
+                        label: tSafe('ai_mutation_production_total_value', {}, 'Total Value (MAD)'),
+                        value: `${Number(resultPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                        icon: 'mdi-cash-multiple',
+                      }
+                    : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        } else if (isShipping) {
+          const shippingAction = updatedProposal?.action_name === 'cancel_draft_shipping'
+            ? 'deleted'
+            : (['create_draft_shipping', 'bulk_create_draft_shippings'].includes(updatedProposal?.action_name)
+                ? 'created'
+                : 'updated');
+          mitt.emit('model-changed', {
+            model: 'Shipping',
+            action: shippingAction,
+            record_id: Number(shippingObj?.id || data?.shipping_id || data?.result?.shipping_id || 0),
+            record_data: shippingObj || data?.result || { affected_count: affectedCount },
+            _local: true,
+          });
+
+          const shipSum = updatedProposal?.preview_summary?.shipping_summary;
+          const fin = updatedProposal?.preview_summary?.financial_summary;
+          const resultWeight = shippingObj?.total_weight ?? data?.result?.total_weight ?? shipSum?.total_weight_kg ?? fin?.total_weight_kg;
+          const resultTtc = shippingObj?.total_ttc ?? data?.result?.total_ttc ?? shipSum?.total_ttc ?? fin?.total_ttc;
+          const currency = shipSum?.currency || fin?.currency || 'MAD';
+
+          showSummarySnackbar({
+            title: sb.title || tSafe(
+              'ai_mutation_shipping_snackbar_executed',
+              { action: actionLabel || 'shippings' },
+              `Shipping proposal executed safely (${actionLabel || 'shippings'})`
+            ),
+            subtitle: sb.subtitle || data?.message || tSafe(
+              'ai_mutation_shipping_no_ledger_notice',
+              {},
+              'All weights, MAD/TVA totals, client credit plafond checks, and warehouse stock-out effects are recomputed server-side. No client invoice, payment, or ledger entry is posted automatically.'
+            ),
+            icon: sb.icon || 'mdi-truck-fast-outline',
+            color: '#4643a0',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  resultWeight !== undefined && resultWeight !== null
+                    ? {
+                        label: tSafe('ai_mutation_shipping_total_weight', {}, 'Total Shipped Weight'),
+                        value: `${Number(resultWeight).toLocaleString()} Kg`,
+                        icon: 'mdi-scale',
+                      }
+                    : null,
+                  resultTtc !== undefined && resultTtc !== null
+                    ? {
+                        label: tSafe('ai_mutation_shipping_total_ttc', {}, 'Total (TTC)'),
+                        value: `${Number(resultTtc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                        icon: 'mdi-cash-multiple',
+                      }
+                    : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        } else if (isCharges) {
+          const chargeAction = updatedProposal?.action_name === 'cancel_draft_charge'
+            ? 'deleted'
+            : (['create_draft_charge', 'bulk_create_draft_charges'].includes(updatedProposal?.action_name)
+                ? 'created'
+                : 'updated');
+          mitt.emit('model-changed', {
+            model: 'Charge',
+            action: chargeAction,
+            record_id: Number(chargeObj?.id || data?.charge_id || 0),
+            record_data: chargeObj || data?.result || { affected_count: affectedCount },
+            _local: true,
+          });
+
+          const fin = updatedProposal?.preview_summary?.financial_summary;
+          const resultTtc = chargeObj?.total_ttc ?? data?.result?.total_ttc ?? fin?.total_ttc;
+          const currency = fin?.currency || 'MAD';
+
+          showSummarySnackbar({
+            title: sb.title || tSafe(
+              'ai_mutation_charges_snackbar_executed',
+              { action: actionLabel || 'charges' },
+              `Charges proposal executed safely (${actionLabel || 'charges'})`
+            ),
+            subtitle: sb.subtitle || data?.message || tSafe(
+              'ai_mutation_charges_no_ledger_notice',
+              {},
+              'Financial totals are recomputed server-side in MAD. No supplier invoice, payment, or ledger entry is posted automatically.'
+            ),
+            icon: sb.icon || 'mdi-check-decagram',
+            color: '#42A5F5',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  resultTtc !== undefined && resultTtc !== null
+                    ? {
+                        label: tSafe('ai_mutation_charges_total_ttc', {}, 'Total (TTC)'),
+                        value: `${Number(resultTtc).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`,
+                        icon: 'mdi-cash-multiple',
+                      }
+                    : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        } else {
+          const partAction = ['create_spare_part', 'bulk_create_spare_parts'].includes(updatedProposal?.action_name)
+            ? 'created'
+            : 'updated';
+          mitt.emit('model-changed', {
+            model: 'SparePart',
+            action: partAction,
+            record_id: Number(partObj?.id || data?.spare_part_id || 0),
+            record_data: partObj || data?.result || { affected_count: affectedCount },
+            _local: true,
+          });
+
+          if (movementObj || data?.movement_id) {
+            mitt.emit('model-changed', {
+              model: 'SparePartMovement',
+              action: 'created',
+              record_id: Number(movementObj?.id || data?.movement_id || 0),
+              record_data: movementObj || { reference: movementRef, spare_part: partObj || undefined },
+              _local: true,
+            });
+          }
+
+          showSummarySnackbar({
+            title: sb.title || tSafe('ai_mutation_snackbar_executed_title', {}, 'Spare Parts Action Executed'),
+            subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_executed_desc', {}, 'Changes committed atomically via Spare Parts Domain Service.'),
+            icon: sb.icon || 'mdi-check-decagram',
+            color: '#2563EB',
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+                  actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+                  partRef ? { label: tSafe('ai_mutation_part_ref', {}, 'Part Reference'), value: String(partRef), icon: 'mdi-barcode' } : null,
+                  movementRef ? { label: tSafe('movement', {}, 'Movement'), value: String(movementRef), icon: 'mdi-swap-horizontal' } : null,
+                  affectedCount !== undefined ? { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(affectedCount), icon: 'mdi-layers-triple-outline' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
+        }
+      } else if (!data?.idempotent_replay && !data?.already_in_flight && (data?.queued || updatedProposal?.status === 'queued')) {
+        if (isDataEntry && cachedBatch) {
+          notifyDataEntryBatchStateChange(cachedBatch, {
+            force: true,
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
+          });
+        } else {
+          showSummarySnackbar({
+            title: sb.title || (isDataEntry
+              ? tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated')
+              : tSafe('ai_mutation_snackbar_queued_title', {}, 'Spare Parts Action Queued')),
+            subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_queued_desc', {}, 'The confirmed proposal has been queued for background execution.'),
+            icon: sb.icon || (isDataEntry ? 'mdi-database-import-outline' : 'mdi-clock-fast'),
+            color: isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : '#2563EB')),
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: Boolean(sb.realtime),
+            details: [
+              modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+              actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+              auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+            ].filter(Boolean),
+          });
+        }
+      }
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, uuid, {
+        fallbackMsgKey: 'ai_mutation_execute_failed',
+        fallbackMsg: 'Failed to execute mutation proposal',
+        fallbackTitleKey: 'ai_mutation_snackbar_execute_blocked_title',
+        fallbackTitle: 'Execution Blocked',
+        setExecutionResult: true,
+      });
+    } finally {
+      mutationExecuting.value = false;
+    }
+  }
+
+  async function cancelMutationProposal(uuid, reason = '') {
+    if (!uuid) return { ok: false };
+    mutationActionLoading.value = true;
+    mutationActionError.value = '';
+    try {
+      const cleanReason = String(reason || '').trim();
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/cancel`, {
+        reason: cleanReason || undefined,
+      });
+      const updatedProposal = data?.proposal || (activeMutationProposal.value
+        ? { ...activeMutationProposal.value, status: 'cancelled', cancellation_reason: cleanReason }
+        : null);
+      if (updatedProposal) {
+        syncMutationProposalAcrossMessages(
+          updatedProposal,
+          data?.audit_ref ? { audit_ref: data.audit_ref } : {},
+          true
+        );
+      }
+
+      const sb = data?.snackbar || {};
+      const modLabel = updatedProposal?.module_key || sb.module_key || '';
+      const actionLabel = updatedProposal?.action_name || sb.action_name || '';
+      showSummarySnackbar({
+        title: sb.title || tSafe('ai_mutation_snackbar_cancelled_title', {}, 'Mutation Proposal Cancelled'),
+        subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_cancelled_desc', {}, 'Proposal cancelled safely. No database writes were performed.'),
+        icon: sb.icon || 'mdi-cancel',
+        color: sb.color || 'warning',
+        actor: sb.actor_name || sb.actor || auth().user?.name || '',
+        realtime: Boolean(sb.realtime),
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : [
+              modLabel ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: modLabel, icon: 'mdi-view-grid-outline' } : null,
+              actionLabel ? { label: tSafe('ai_mutation_action', {}, 'Action'), value: actionLabel, icon: 'mdi-lightning-bolt-outline' } : null,
+              data?.audit_ref ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(data.audit_ref), icon: 'mdi-file-document-check-outline' } : null,
+            ].filter(Boolean),
+      });
+
+      return data;
+    } catch (err) {
+      return handleStage4bError(err, uuid, {
+        fallbackMsgKey: 'ai_mutation_cancel_failed',
+        fallbackMsg: 'Failed to cancel mutation proposal',
+        fallbackTitleKey: 'error',
+        fallbackTitle: 'Error',
+      });
+    } finally {
+      mutationActionLoading.value = false;
+    }
   }
 
   /* ── Triggers & Watchers CRUD ────────────────────── */
@@ -1552,9 +3659,638 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  /* ── Proactive AI Agent Actions ──────────────────── */
+  function resolveProactiveAlertTitle(alert) {
+    if (!alert || typeof alert !== 'object') return '';
+    if (alert.title_i18n_key) {
+      const translated = tSafe(alert.title_i18n_key, alert.i18n_params || {}, '');
+      if (translated && translated !== alert.title_i18n_key) return translated;
+    }
+    return alert.title || '';
+  }
+
+  function resolveProactiveAlertSummary(alert) {
+    if (!alert || typeof alert !== 'object') return '';
+    if (alert.summary_i18n_key) {
+      const translated = tSafe(alert.summary_i18n_key, alert.i18n_params || {}, '');
+      if (translated && translated !== alert.summary_i18n_key) return translated;
+    }
+    return alert.summary || '';
+  }
+
+  async function fetchProactiveAlerts(overrideFilters = null, { silent = false } = {}) {
+    const f = overrideFilters && typeof overrideFilters === 'object'
+      ? { ...proactiveFilters.value, ...overrideFilters }
+      : proactiveFilters.value;
+    if (overrideFilters && typeof overrideFilters === 'object') {
+      proactiveFilters.value = f;
+    }
+
+    const params = {
+      unread_only: f.unreadOnly ? 1 : 0,
+      include_dismissed: f.includeDismissed ? 1 : 0,
+    };
+    if (f.severity && f.severity !== 'all') {
+      params.severity = f.severity;
+    }
+    if (f.category && f.category !== 'all') {
+      params.category = f.category;
+    }
+
+    proactiveLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/alerts', { params });
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      if (data?.counts && typeof data.counts === 'object') {
+        proactiveCounts.value = { ...proactiveCounts.value, ...data.counts };
+      }
+      proactiveAlerts.value = Array.isArray(data?.alerts) ? data.alerts : [];
+      if (Array.isArray(data?.latest_runs)) {
+        proactiveLatestRuns.value = data.latest_runs;
+      }
+      proactiveLoadedOnce.value = true;
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      if (errData?.status && typeof errData.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...errData.status };
+      }
+      if (!silent) {
+        showSummarySnackbar({
+          title: statusCode === 403
+            ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+            : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: errData?.message || err?.message || '',
+          icon: statusCode === 403 ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+          color: statusCode === 403 ? 'warning' : 'error',
+        });
+      }
+      return null;
+    } finally {
+      proactiveLoading.value = false;
+    }
+  }
+
+  async function runProactiveMonitors() {
+    if (proactiveRunning.value) return null;
+    proactiveRunning.value = true;
+    try {
+      const { data } = await axios.post('/api/ai/proactive/run');
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      await fetchProactiveAlerts(null, { silent: true });
+
+      const detected = Number(data?.alerts_detected ?? 0);
+      const created = Number(data?.alerts_created ?? 0);
+      const deduplicated = Number(data?.alerts_deduplicated ?? 0);
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_tab', {}, 'Proactive Agent'),
+        subtitle: tSafe(
+          'ai_proactive_snackbar_scan_done',
+          { detected, created, deduplicated },
+          `Monitor scan complete: ${detected} detected, ${created} new, ${deduplicated} deduplicated`
+        ),
+        icon: 'mdi-radar',
+        color: '#42A5F5',
+        details: [
+          { label: tSafe('ai_proactive_alerts_section', {}, 'Proactive Alerts'), value: `${detected} (${created} new)`, icon: 'mdi-bell-ring-outline' },
+        ],
+      });
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      const errCode = String(errData?.code || errData?.error || '');
+
+      if (errData?.status && typeof errData.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...errData.status };
+      }
+
+      if (statusCode === 403 && (errCode === 'proactive_disabled' || /disabled/i.test(String(errData?.message || '')))) {
+        proactiveStatus.value = {
+          ...proactiveStatus.value,
+          enabled: false,
+          effective_enabled: false,
+        };
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_kill_switch_off', {}, 'Proactive Monitoring Disabled'),
+          subtitle: errData?.message || tSafe('ai_proactive_kill_switch_hint', {}, 'Proactive AI monitoring is currently disabled.'),
+          icon: 'mdi-power-plug-off-outline',
+          color: 'warning',
+        });
+        return null;
+      }
+
+      showSummarySnackbar({
+        title: statusCode === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: statusCode === 403 ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+        color: statusCode === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveRunning.value = false;
+    }
+  }
+
+  async function markProactiveAlertRead(alertOrId, read = true) {
+    const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
+    if (!id) return null;
+    const alertObj = typeof alertOrId === 'object'
+      ? alertOrId
+      : proactiveAlerts.value.find((a) => Number(a.id) === Number(id));
+    proactiveAlertActionId.value = id;
+    try {
+      const { data } = await axios.post(`/api/ai/proactive/alerts/${id}/read`, { read: Boolean(read) });
+      await fetchProactiveAlerts(null, { silent: true });
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_read', {}, 'Alert read state updated'),
+        subtitle: resolveProactiveAlertTitle(alertObj),
+        icon: read ? 'mdi-email-open-outline' : 'mdi-email-mark-as-unread',
+        color: '#42A5F5',
+      });
+      return data;
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      showSummarySnackbar({
+        title: err?.response?.status === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: err?.response?.status === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveAlertActionId.value = null;
+    }
+  }
+
+  async function dismissProactiveAlert(alertOrId, snoozeHours = null) {
+    const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
+    if (!id) return null;
+    const alertObj = typeof alertOrId === 'object'
+      ? alertOrId
+      : proactiveAlerts.value.find((a) => Number(a.id) === Number(id));
+    proactiveAlertActionId.value = id;
+    try {
+      const payload = snoozeHours ? { snooze_hours: Number(snoozeHours) } : {};
+      const { data } = await axios.post(`/api/ai/proactive/alerts/${id}/dismiss`, payload);
+      await fetchProactiveAlerts(null, { silent: true });
+      showSummarySnackbar({
+        title: snoozeHours
+          ? tSafe('ai_proactive_snooze_4h', {}, 'Snooze 4h')
+          : tSafe('ai_proactive_snackbar_dismissed', {}, 'Alert dismissed'),
+        subtitle: resolveProactiveAlertTitle(alertObj),
+        icon: snoozeHours ? 'mdi-clock-outline' : 'mdi-check-circle-outline',
+        color: '#42A5F5',
+      });
+      return data;
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      showSummarySnackbar({
+        title: err?.response?.status === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: err?.response?.status === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveAlertActionId.value = null;
+    }
+  }
+
+  async function prepareProactiveProposal(alertOrId) {
+    const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
+    if (!id) return null;
+    proactivePreparingProposalId.value = id;
+    try {
+      const { data } = await axios.post(`/api/ai/proactive/alerts/${id}/prepare-proposal`);
+      if (data?.success && data?.proposal) {
+        await fetchProactiveAlerts(null, { silent: true });
+        openMutationPreview(data.proposal);
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_proposal_ready', {}, 'Mutation proposal staged for human confirmation'),
+          subtitle: data.proposal?.title || data.proposal?.action_name || '',
+          icon: 'mdi-shield-check-outline',
+          color: '#42A5F5',
+          details: data.proposal?.module_key
+            ? [{ label: tSafe('ai_mutation_module', {}, 'Module'), value: data.proposal.module_key, icon: 'mdi-view-grid-outline' }]
+            : [],
+        });
+      }
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      const errCode = String(errData?.code || errData?.error || '');
+      const isForbidden = statusCode === 403 || statusCode === 423 || ['mutations_disabled', 'permission_denied'].includes(errCode);
+      showSummarySnackbar({
+        title: isForbidden
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission or guardrail blocked proposal')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: isForbidden ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+        color: isForbidden ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactivePreparingProposalId.value = null;
+    }
+  }
+
+  async function fetchProactiveReports({ silent = false } = {}) {
+    proactiveReportsLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/reports');
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      proactiveReports.value = Array.isArray(data?.reports) ? data.reports : [];
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      if (!silent) {
+        showSummarySnackbar({
+          title: statusCode === 403
+            ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+            : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: errData?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: statusCode === 403 ? 'warning' : 'error',
+        });
+      }
+      return null;
+    } finally {
+      proactiveReportsLoading.value = false;
+    }
+  }
+
+  async function generateProactiveDailyReport() {
+    if (proactiveGeneratingReport.value) return null;
+    proactiveGeneratingReport.value = true;
+    try {
+      const { data } = await axios.post('/api/ai/proactive/reports/daily');
+      await fetchProactiveReports({ silent: true });
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_report_ready', {}, 'Daily operations digest generated'),
+        subtitle: data?.report?.title || data?.report?.report_date || '',
+        icon: 'mdi-file-chart-outline',
+        color: '#42A5F5',
+      });
+      return data;
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      const errData = err?.response?.data || {};
+      showSummarySnackbar({
+        title: statusCode === 403
+          ? tSafe('ai_proactive_permission_required', {}, 'Permission required')
+          : tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errData?.message || err?.message || '',
+        icon: statusCode === 403 ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline',
+        color: statusCode === 403 ? 'warning' : 'error',
+      });
+      return null;
+    } finally {
+      proactiveGeneratingReport.value = false;
+    }
+  }
+
+  async function exportProactiveReport(reportOrId, format = 'json') {
+    const id = typeof reportOrId === 'object' ? reportOrId?.id : reportOrId;
+    if (!id) return false;
+    const reportObj = typeof reportOrId === 'object'
+      ? reportOrId
+      : proactiveReports.value.find((r) => Number(r.id) === Number(id));
+    const safeFormat = ['json', 'markdown', 'csv'].includes(format) ? format : 'json';
+    const ext = safeFormat === 'markdown' ? 'md' : safeFormat;
+
+    proactiveExportingReportId.value = `${id}:${safeFormat}`;
+    try {
+      const res = await axios.get(`/api/ai/proactive/reports/${id}/export`, {
+        params: { format: safeFormat },
+        responseType: 'blob',
+      });
+      const disposition = String(res?.headers?.['content-disposition'] || '');
+      const nameMatch = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+      const fallbackDate = reportObj?.report_date ? String(reportObj.report_date).slice(0, 10) : String(id);
+      const filename = nameMatch?.[1]
+        ? decodeURIComponent(nameMatch[1])
+        : `jupiter-proactive-report-${fallbackDate}.${ext}`;
+
+      const blobUrl = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }, 1500);
+      return true;
+    } catch (err) {
+      let errMsg = err?.message || '';
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const txt = await err.response.data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.message) errMsg = parsed.message;
+        } catch {
+          // ignore blob parse error
+        }
+      } else if (err?.response?.data?.message) {
+        errMsg = err.response.data.message;
+      }
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: errMsg,
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return false;
+    } finally {
+      proactiveExportingReportId.value = null;
+    }
+  }
+
+  function buildProactiveAlertPrompt(alert) {
+    if (!alert) return '';
+    const title = resolveProactiveAlertTitle(alert);
+    const summary = resolveProactiveAlertSummary(alert);
+    const parts = [
+      `Analyze this proactive ERP alert and recommend safe read-only checks or next steps:`,
+      title ? `- Alert: ${title}` : '',
+      summary ? `- Summary: ${summary}` : '',
+      alert.severity ? `- Severity: ${alert.severity}` : '',
+      alert.category ? `- Category: ${alert.category}` : '',
+      alert.module_key ? `- Module: ${alert.module_key}` : '',
+      alert.metrics ? `- Metrics: ${JSON.stringify(alert.metrics)}` : '',
+    ].filter(Boolean);
+    return parts.join('\n');
+  }
+
+  async function askAiAboutProactiveAlert(alert) {
+    const prompt = buildProactiveAlertPrompt(alert);
+    if (!prompt) return;
+    setActiveTab('chat');
+    await sendMessage({ text: prompt });
+  }
+
+  /* ── Stage 6 Change Intelligence, Push Preferences & Deep-Link Actions ── */
+  function normalizePushPreferences(raw) {
+    const defaults = defaultPushPreferences();
+    if (!raw || typeof raw !== 'object') return defaults;
+    const sev = String(raw.min_push_severity || defaults.min_push_severity).toLowerCase();
+    return {
+      in_app_enabled: raw.in_app_enabled !== undefined ? Boolean(raw.in_app_enabled) : defaults.in_app_enabled,
+      push_enabled: raw.push_enabled !== undefined ? Boolean(raw.push_enabled) : defaults.push_enabled,
+      min_push_severity: ['info', 'warning', 'critical'].includes(sev) ? sev : defaults.min_push_severity,
+      quiet_hours_enabled: Boolean(raw.quiet_hours_enabled),
+      quiet_hours_start: raw.quiet_hours_start || defaults.quiet_hours_start,
+      quiet_hours_end: raw.quiet_hours_end || defaults.quiet_hours_end,
+      quiet_hours_timezone: raw.quiet_hours_timezone || defaults.quiet_hours_timezone,
+      muted_modules: Array.isArray(raw.muted_modules) ? raw.muted_modules.map(String) : [],
+      muted_tables: Array.isArray(raw.muted_tables) ? raw.muted_tables.map(String) : [],
+    };
+  }
+
+  async function fetchPushPreferences({ silent = true } = {}) {
+    pushPreferencesLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/preferences');
+      const prefs = data?.preferences || data?.data || data;
+      pushPreferences.value = normalizePushPreferences(prefs);
+      pushPreferencesLoadedOnce.value = true;
+      return pushPreferences.value;
+    } catch (err) {
+      if (!silent) {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: err?.response?.data?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: 'error',
+        });
+      }
+      return pushPreferences.value;
+    } finally {
+      pushPreferencesLoading.value = false;
+    }
+  }
+
+  async function savePushPreferences(payload = null) {
+    pushPreferencesSaving.value = true;
+    try {
+      const normalized = normalizePushPreferences(payload || pushPreferences.value);
+      const requestBody = {
+        ...normalized,
+        quiet_hours_start: normalized.quiet_hours_enabled ? normalized.quiet_hours_start : (normalized.quiet_hours_start || null),
+        quiet_hours_end: normalized.quiet_hours_enabled ? normalized.quiet_hours_end : (normalized.quiet_hours_end || null),
+      };
+      const { data } = await axios.put('/api/ai/proactive/preferences', requestBody);
+      const updated = data?.preferences || data?.data || requestBody;
+      pushPreferences.value = normalizePushPreferences(updated);
+      pushPreferencesLoadedOnce.value = true;
+      showSummarySnackbar({
+        title: tSafe('ai.proactive.pushSettings.preferencesSaved', {}, 'Alert and push preferences saved.'),
+        subtitle: '',
+        icon: 'mdi-bell-check-outline',
+        color: '#42A5F5',
+      });
+      return { ok: true, preferences: pushPreferences.value };
+    } catch (err) {
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: err?.response?.data?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, error: err?.response?.data?.message || err?.message || '' };
+    } finally {
+      pushPreferencesSaving.value = false;
+    }
+  }
+
+  async function fetchProactiveObservability({ silent = true } = {}) {
+    proactiveObservabilityLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/observability');
+      const obs = data?.observability || data;
+      proactiveObservability.value = obs || null;
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      return proactiveObservability.value;
+    } catch (err) {
+      if (!silent) {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: err?.response?.data?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: 'error',
+        });
+      }
+      return null;
+    } finally {
+      proactiveObservabilityLoading.value = false;
+    }
+  }
+
+  function clearDeepLinkAccessDenied() {
+    deepLinkAccessDenied.value = false;
+    deepLinkAccessDeniedMessage.value = '';
+  }
+
+  function clearActiveAlertDetail() {
+    activeAlertDetail.value = null;
+  }
+
+  function dismissLastSnackbarAlert() {
+    if (lastSnackbarAlert.value) {
+      lastSnackbarAlert.value = { ...lastSnackbarAlert.value, show: false };
+    }
+  }
+
+  async function openAlertByUuid(alertUuid) {
+    const cleanUuid = String(alertUuid || '').trim();
+    if (!cleanUuid) return { ok: false };
+
+    clearDeepLinkAccessDenied();
+    activeAlertDetailLoading.value = true;
+
+    if (!isOpen.value) {
+      openWidget('proactive');
+    } else {
+      setActiveTab('proactive');
+      if (!proactiveLoadedOnce.value) {
+        fetchProactiveAlerts(null, { silent: true });
+      }
+    }
+
+    try {
+      const { data } = await axios.get(`/api/ai/proactive/alerts/${encodeURIComponent(cleanUuid)}`);
+      const alert = data?.alert || data?.data || (data && typeof data === 'object' && (data.id || data.alert_uuid) ? data : null);
+      if (alert && typeof alert === 'object') {
+        const verifiedRoute = data?.target_route ?? alert?.target_route ?? alert?.route_path ?? null;
+        const detailedAlert = {
+          ...alert,
+          evaluation: data?.evaluation ?? alert?.evaluation ?? null,
+          deliveries: Array.isArray(data?.deliveries) ? data.deliveries : (alert?.deliveries ?? []),
+          target_route: verifiedRoute,
+        };
+        activeAlertDetail.value = detailedAlert;
+        const idx = proactiveAlerts.value.findIndex(
+          (a) => (a.alert_uuid && a.alert_uuid === detailedAlert.alert_uuid) || (a.id && Number(a.id) === Number(detailedAlert.id))
+        );
+        if (idx >= 0) {
+          proactiveAlerts.value.splice(idx, 1, { ...proactiveAlerts.value[idx], ...detailedAlert });
+        } else {
+          proactiveAlerts.value.unshift(detailedAlert);
+        }
+        return { ok: true, alert: activeAlertDetail.value, target_route: verifiedRoute };
+      }
+      return { ok: false };
+    } catch (err) {
+      const status = err?.response?.status;
+      activeAlertDetail.value = null;
+      if (status === 403) {
+        deepLinkAccessDenied.value = true;
+        deepLinkAccessDeniedMessage.value = err?.response?.data?.message
+          || tSafe(
+            'ai.proactive.changeIntelligence.accessDeniedBody',
+            {},
+            'You no longer have permission or warehouse scope access to view this record or alert details.'
+          );
+
+        const removedAlerts = proactiveAlerts.value.filter(
+          (a) => String(a?.alert_uuid || '').trim() === cleanUuid
+        );
+        if (removedAlerts.length > 0) {
+          proactiveAlerts.value = proactiveAlerts.value.filter(
+            (a) => String(a?.alert_uuid || '').trim() !== cleanUuid
+          );
+          const nextCounts = { ...proactiveCounts.value };
+          for (const removed of removedAlerts) {
+            if (typeof nextCounts.total === 'number') {
+              nextCounts.total = Math.max(0, nextCounts.total - 1);
+            }
+            const isUnread = !isProactiveAlertRead(removed) && !isProactiveAlertDismissed(removed);
+            if (isUnread && typeof nextCounts.unread === 'number') {
+              nextCounts.unread = Math.max(0, nextCounts.unread - 1);
+            }
+            const sev = String(removed?.severity || '').toLowerCase();
+            if (sev === 'critical') {
+              if (typeof nextCounts.critical === 'number') {
+                nextCounts.critical = Math.max(0, nextCounts.critical - 1);
+              }
+              if (isUnread && typeof nextCounts.unread_critical === 'number') {
+                nextCounts.unread_critical = Math.max(0, nextCounts.unread_critical - 1);
+              }
+            } else if (sev === 'warning' && typeof nextCounts.warning === 'number') {
+              nextCounts.warning = Math.max(0, nextCounts.warning - 1);
+            } else if (sev === 'info' && typeof nextCounts.info === 'number') {
+              nextCounts.info = Math.max(0, nextCounts.info - 1);
+            }
+          }
+          proactiveCounts.value = nextCounts;
+        }
+
+        if (String(lastSnackbarAlert.value?.alert_uuid || '').trim() === cleanUuid) {
+          dismissLastSnackbarAlert();
+        }
+
+        return { ok: false, status: 403, accessDenied: true };
+      }
+
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: err?.response?.data?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, status, accessDenied: false };
+    } finally {
+      activeAlertDetailLoading.value = false;
+    }
+  }
+
+  async function handleAlertDeepLinkFromQuery() {
+    if (typeof window === 'undefined') return false;
+    try {
+      const url = new URL(window.location.href);
+      const alertUuid = url.searchParams.get('ai_alert');
+      if (!alertUuid || !alertUuid.trim()) return false;
+
+      const cleanUuid = alertUuid.trim();
+      url.searchParams.delete('ai_alert');
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, '', nextUrl || '/');
+
+      await openAlertByUuid(cleanUuid);
+      return true;
+    } catch (err) {
+      console.warn('[aiChat] Failed to process ?ai_alert deep-link:', err);
+      return false;
+    }
+  }
+
   function handleRealtimeEvent(wsData) {
     if (!wsData) return;
-    const model = wsData.model;
+    const rawModel = String(wsData.model || wsData.model_class || wsData.type || '');
+    const model = rawModel.split(/[\\/]/).pop();
     const rd = (wsData.record_data && typeof wsData.record_data === 'object') ? wsData.record_data : {};
 
     if (model === 'AiTriggerAlert') {
@@ -1568,7 +4304,7 @@ export const useAiChat = defineStore('aiChat', () => {
         subtitle: rd.message || '',
         icon: 'mdi-robot-excited-outline',
         color: 'warning',
-        actor: wsData.user_name || 'AI Assistant',
+        actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
         realtime: true,
         details: [
           rd.current_value !== undefined
@@ -1587,8 +4323,121 @@ export const useAiChat = defineStore('aiChat', () => {
       } else if (triggersLoadedOnce.value) {
         fetchTriggers();
       }
+    } else if (model === 'AiProactiveAlert') {
+      fetchProactiveAlerts(null, { silent: true });
+      if (isOpen.value && activeTab.value === 'proactive') {
+        fetchProactiveObservability({ silent: true });
+      }
+
+      if (!wsData._local && wsData.action !== 'deleted') {
+        const prefs = pushPreferences.value || {};
+        const inAppEnabled = prefs.in_app_enabled !== false;
+        const alertModule = String(rd.module_key || rd.module || '').toLowerCase();
+        const mutedModules = Array.isArray(prefs.muted_modules)
+          ? prefs.muted_modules.map((m) => String(m).toLowerCase())
+          : [];
+        const isMutedModule = alertModule && mutedModules.includes(alertModule);
+
+        if (inAppEnabled && !isMutedModule) {
+          const alertTitle = resolveProactiveAlertTitle(rd)
+            || tSafe('ai_proactive_alerts_section', {}, 'Proactive Alerts');
+          const alertSummary = resolveProactiveAlertSummary(rd);
+          const sev = String(rd.severity || '').toLowerCase();
+          const alertUuid = rd.alert_uuid || null;
+          const isAlertCenterVisible = isOpen.value && activeTab.value === 'proactive';
+
+          lastSnackbarAlert.value = {
+            show: !isAlertCenterVisible,
+            id: rd.id || wsData.record_id || null,
+            alert_uuid: alertUuid,
+            title: alertTitle,
+            subtitle: alertSummary,
+            severity: sev || 'info',
+            category: rd.category || '',
+            module_key: rd.module_key || rd.module || '',
+            operation: rd.operation || '',
+            target_route: rd.target_route || rd.route_path || '',
+            actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+            timestamp: Date.now(),
+          };
+
+          showSummarySnackbar({
+            title: tSafe(
+              'ai_proactive_snackbar_realtime_alert',
+              { title: alertTitle },
+              `New proactive alert: ${alertTitle}`
+            ),
+            subtitle: alertSummary,
+            icon: sev === 'critical' ? 'mdi-alert-octagon-outline' : 'mdi-bell-alert-outline',
+            color: sev === 'critical' ? 'error' : (sev === 'warning' || sev === 'high' || sev === 'medium' ? 'warning' : '#42A5F5'),
+            actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+            realtime: true,
+            actionType: isAlertCenterVisible ? null : 'open_proactive_alert',
+            alertUuid,
+            details: [
+              (rd.module_key || rd.module)
+                ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: rd.module_key || rd.module, icon: 'mdi-view-grid-outline' }
+                : null,
+              rd.operation
+                ? { label: tSafe('ai.proactive.changeIntelligence.filterOperation', {}, 'Operation'), value: rd.operation, icon: 'mdi-swap-horizontal' }
+                : null,
+              rd.severity
+                ? { label: tSafe(`ai_proactive_sev_${sev}`, {}, rd.severity), value: String(rd.severity).toUpperCase(), icon: 'mdi-alert-outline' }
+                : null,
+            ].filter(Boolean),
+          });
+        }
+      }
+    } else if (model === 'AiProactiveAlertState') {
+      fetchProactiveAlerts(null, { silent: true });
+    } else if (model === 'AiProactiveReport') {
+      fetchProactiveReports({ silent: true });
+      if (!wsData._local && wsData.action === 'created') {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_report_ready', {}, 'Daily operations digest generated'),
+          subtitle: rd.title || rd.report_date || '',
+          icon: 'mdi-file-chart-outline',
+          color: '#42A5F5',
+          actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+          realtime: true,
+        });
+      }
+    } else if (model === 'AiMutationProposal') {
+      if (rd?.uuid) {
+        syncMutationProposalAcrossMessages(rd, {}, false);
+      }
+      if (!wsData._local && wsData.snackbar) {
+        showSummarySnackbar({
+          ...wsData.snackbar,
+          actor: wsData.user_name || wsData.snackbar.actor || '',
+          realtime: true,
+        });
+      }
+    } else if (model === 'AiDataEntryBatch') {
+      const batchPayload = extractDataEntryBatchFromPayload(rd) || (rd && (rd.uuid || rd.id) ? rd : null);
+      const cachedBatch = batchPayload ? upsertDataEntryBatch(batchPayload) : null;
+      if (cachedBatch && !isDataEntryBatchActive(cachedBatch)) {
+        stopDataEntryPolling(extractDataEntryBatchKey(cachedBatch));
+      }
+      if (!wsData._local) {
+        if (wsData.snackbar) {
+          showSummarySnackbar({
+            ...wsData.snackbar,
+            actor: wsData.user_name || wsData.snackbar.actor || '',
+            realtime: true,
+          });
+        } else if (cachedBatch && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(String(cachedBatch.status || '').toLowerCase())) {
+          notifyDataEntryBatchStateChange(cachedBatch, {
+            actor: wsData.user_name || '',
+            realtime: true,
+          });
+        }
+      }
     } else if ((model === 'Role' || model === 'User') && !wsData._local) {
       fetchModels(false);
+      fetchAvailableTools();
+      fetchMutationStatus();
+      fetchProactiveAlerts(null, { silent: true });
     }
   }
 
@@ -1611,6 +4460,10 @@ export const useAiChat = defineStore('aiChat', () => {
     thinkingMode,
     modelFeedback,
     lmOnline,
+    // Native Agent Tools
+    availableTools,
+    toolHistory,
+    loadingToolHistory,
     // Conversations & messages
     incognito,
     conversations,
@@ -1623,7 +4476,11 @@ export const useAiChat = defineStore('aiChat', () => {
     currentMessages,
     streaming,
     replyToMessage,
-    autoExecuteCrud,
+    // Multimodal Attachments
+    pendingAttachments,
+    uploadingAttachments,
+    attachmentError,
+    attachmentBlobCache,
     // Multi-select
     multiSelectMode,
     selectedMessageIds,
@@ -1638,6 +4495,51 @@ export const useAiChat = defineStore('aiChat', () => {
     triggerLogs,
     loadingTriggerLogs,
     activeTriggerCount,
+    // Proactive AI Agent
+    proactiveAlerts,
+    proactiveReports,
+    proactiveLatestRuns,
+    proactiveCounts,
+    proactiveStatus,
+    proactiveLoading,
+    proactiveReportsLoading,
+    proactiveRunning,
+    proactiveGeneratingReport,
+    proactivePanelOpen,
+    proactiveLoadedOnce,
+    proactiveAlertActionId,
+    proactivePreparingProposalId,
+    proactiveExportingReportId,
+    proactiveFilters,
+    proactiveUnreadCount,
+    proactiveCriticalUnreadCount,
+    proactiveEffectiveEnabled,
+    // Stage 6 Change Intelligence, Push Preferences & Deep-Link State
+    pushPreferences,
+    pushPreferencesLoading,
+    pushPreferencesSaving,
+    pushPreferencesLoadedOnce,
+    pushDevices,
+    proactiveObservability,
+    proactiveObservabilityLoading,
+    activeAlertDetail,
+    activeAlertDetailLoading,
+    deepLinkAccessDenied,
+    deepLinkAccessDeniedMessage,
+    lastSnackbarAlert,
+    // Stage 4B Mutation Safety & Execution
+    mutationStatus,
+    activeMutationProposal,
+    mutationActionLoading,
+    mutationExecuting,
+    mutationActionError,
+    lastMutationExecutionResult,
+    // AI Data Entry Batch Engine
+    dataEntryBatches,
+    dataEntryBatchLoading,
+    dataEntryActionLoading,
+    dataEntryActionBatchId,
+    dataEntryActionKind,
     // Summary snackbar
     summarySnackbar,
     // Getters
@@ -1645,12 +4547,17 @@ export const useAiChat = defineStore('aiChat', () => {
     canViewThinking,
     canViewSql,
     currentModelObj,
+    currentModelSupportsVision,
+    visionCapableModels,
+    hasPendingImageAttachment,
+    pendingImageCount,
     availableThinkingModes,
     filteredConversations,
     // Actions
     saveWindowRect,
     saveFabPosition,
     toggleSidebar,
+    setActiveTab,
     openWidget,
     closeWidget,
     toggleWidget,
@@ -1659,6 +4566,8 @@ export const useAiChat = defineStore('aiChat', () => {
     showSummarySnackbar,
     closeSummarySnackbar,
     fetchModels,
+    fetchAvailableTools,
+    fetchToolHistory,
     selectAndLoadModel,
     unloadModel,
     fetchConversations,
@@ -1667,6 +4576,12 @@ export const useAiChat = defineStore('aiChat', () => {
     deleteConversation,
     clearAllConversations,
     sendMessage,
+    uploadAttachments,
+    removePendingAttachment,
+    clearPendingAttachments,
+    loadAttachmentPreviewUrl,
+    downloadAttachment,
+    resetUserSessionState,
     stopStreaming,
     submitFeedback,
     setReplyTarget,
@@ -1678,12 +4593,48 @@ export const useAiChat = defineStore('aiChat', () => {
     bulkDeleteSelectedMessages,
     executeAction,
     cancelAction,
+    fetchMutationStatus,
+    openMutationPreview,
+    closeMutationPreview,
+    proposeChargeMutation,
+    proposeProductionMutation,
+    proposeShippingMutation,
+    fetchMutationProposal,
+    confirmMutationProposal,
+    executeMutationProposal,
+    cancelMutationProposal,
+    getDataEntryBatch,
+    fetchDataEntryBatchStatus,
+    resumeDataEntryBatch,
+    rollbackDataEntryBatch,
     fetchTriggers,
     createTrigger,
     toggleTrigger,
     evaluateTrigger,
     deleteTrigger,
     fetchTriggerLogs,
+    isProactiveAlertRead,
+    isProactiveAlertDismissed,
+    resolveProactiveAlertTitle,
+    resolveProactiveAlertSummary,
+    buildProactiveAlertPrompt,
+    fetchProactiveAlerts,
+    runProactiveMonitors,
+    markProactiveAlertRead,
+    dismissProactiveAlert,
+    prepareProactiveProposal,
+    fetchProactiveReports,
+    generateProactiveDailyReport,
+    exportProactiveReport,
+    askAiAboutProactiveAlert,
+    fetchPushPreferences,
+    savePushPreferences,
+    fetchProactiveObservability,
+    openAlertByUuid,
+    handleAlertDeepLinkFromQuery,
+    clearDeepLinkAccessDenied,
+    clearActiveAlertDetail,
+    dismissLastSnackbarAlert,
     handleRealtimeEvent,
   };
 });

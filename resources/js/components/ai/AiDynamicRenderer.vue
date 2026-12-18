@@ -1,5 +1,11 @@
 <template>
-  <div class="ai-dynamic-renderer" :class="{ 'ai-dynamic-renderer--compact': compact }">
+  <div
+    class="ai-dynamic-renderer"
+    :class="{
+      'ai-dynamic-renderer--compact': compact,
+      'ai-dynamic-renderer--dark': isDark,
+    }"
+  >
     <!-- Skeleton Loader State (Zero CLS) -->
     <div v-if="loading" class="d-flex flex-column ga-3">
       <v-row dense style="row-gap: 4px;">
@@ -44,14 +50,20 @@
                 class="ai-kpi-card rounded-xl border pa-4 h-100"
                 :class="{ 'ai-kpi-card--clickable': Boolean(card.route) }"
                 elevation="0"
+                :role="card.route ? 'button' : undefined"
+                :tabindex="card.route ? 0 : undefined"
                 @click="card.route ? handleNavigate(card.route) : null"
+                @keydown.enter.space.prevent="card.route ? handleNavigate(card.route) : null"
               >
                 <div class="d-flex align-start justify-space-between ga-3">
                   <div class="min-w-0 flex-grow-1">
-                    <div class="text-caption text-medium-emphasis font-weight-medium text-truncate">
+                    <div
+                      class="text-caption text-medium-emphasis font-weight-medium ai-kpi-label"
+                      :title="card.label"
+                    >
                       {{ card.label }}
                     </div>
-                    <div class="text-subtitle-1 font-weight-bold text-high-emphasis mt-2 text-truncate" style="line-height: 1.25;">
+                    <div class="text-subtitle-1 font-weight-bold text-high-emphasis mt-2 ai-kpi-value">
                       {{ card.formattedValue }}
                     </div>
                   </div>
@@ -73,7 +85,7 @@
                     </v-icon>
                     {{ card.trend }}
                   </v-chip>
-                  <span v-if="card.subtitle" class="text-caption text-medium-emphasis text-truncate">
+                  <span v-if="card.subtitle" class="text-caption text-medium-emphasis ai-kpi-subtitle" :title="card.subtitle">
                     {{ card.subtitle }}
                   </span>
                 </div>
@@ -130,7 +142,7 @@
               </div>
             </div>
 
-            <div class="d-flex align-center ga-3 flex-wrap">
+            <div class="d-flex align-center ga-2 ga-sm-3 flex-wrap w-100 w-sm-auto">
               <v-text-field
                 v-if="comp.searchable && comp.rows.length > 0"
                 v-model="tableSearch[comp.id]"
@@ -143,7 +155,6 @@
                 hide-details
                 clearable
                 prepend-inner-icon="mdi-magnify"
-                style="min-width: 170px; max-width: 240px;"
               />
               <v-btn
                 v-if="comp.rows.length > 0"
@@ -189,24 +200,24 @@
                 :color="getStatusChipColor(value)"
                 class="font-weight-medium"
               >
-                {{ formatTableCell(value, col) }}
+                {{ formatTableCell(value, col, comp.currencyLabel) }}
               </v-chip>
               <span
                 v-else
-                :class="col.align === 'end' ? 'font-weight-medium text-no-wrap' : ''"
+                :class="col.align === 'end' ? 'font-weight-medium text-no-wrap ai-table-cell-num' : 'ai-table-cell-text'"
               >
-                {{ formatTableCell(value, col) }}
+                {{ formatTableCell(value, col, comp.currencyLabel) }}
               </span>
             </template>
           </v-data-table>
 
           <div
             v-if="comp.summary && Object.keys(comp.summary).length > 0"
-            class="d-flex align-center flex-wrap ga-3 px-4 py-3 border-t text-caption"
+            class="d-flex align-center flex-wrap ga-3 px-4 py-3 border-t text-caption ai-table-summary"
           >
-            <div v-for="(val, key) in comp.summary" :key="`${comp.id}-sum-${key}`" class="d-flex align-center ga-2">
+            <div v-for="(val, key) in comp.summary" :key="`${comp.id}-sum-${key}`" class="d-flex align-center flex-wrap ga-1 min-w-0">
               <span class="text-medium-emphasis">{{ formatKeyTitle(key) }}:</span>
-              <strong class="text-high-emphasis">{{ formatSummaryVal(val, key) }}</strong>
+              <strong class="text-high-emphasis">{{ formatSummaryVal(val, key, comp.currencyLabel) }}</strong>
             </div>
           </div>
         </v-card>
@@ -279,9 +290,9 @@
               class="ai-compare-row rounded-xl border pa-3"
             >
               <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
-                <div class="d-flex align-center ga-2">
-                  <v-icon size="16" color="#42A5F5">{{ row.icon }}</v-icon>
-                  <span class="text-body-2 font-weight-bold text-high-emphasis">{{ row.label }}</span>
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <v-icon size="16" color="#42A5F5" class="flex-shrink-0">{{ row.icon }}</v-icon>
+                  <span class="text-body-2 font-weight-bold text-high-emphasis ai-compare-label">{{ row.label }}</span>
                 </div>
                 <v-chip
                   size="x-small"
@@ -416,6 +427,7 @@ import {
   formatAiMetricValue,
   normalizeUiComponentsList,
   resolveSafeRoute,
+  toFiniteNumber,
 } from '@/utils/aiComponentCompiler.js';
 
 const VUETIFY_TAG_MAP = {
@@ -509,8 +521,62 @@ const tableSearch = reactive({});
 
 const isDark = computed(() => Boolean(theme?.global?.current?.value?.dark));
 
+function resolvePreferredCurrencyLabel(hintText = '') {
+  const hint = String(hintText || '');
+  if (/\bdh\b|\bdirham/i.test(hint) && !/\bmad\b/i.test(hint)) {
+    return 'DH';
+  }
+  return 'MAD';
+}
+
 const normalizedComponents = computed(() => {
-  return normalizeUiComponentsList(props.components, isDark.value);
+  const list = normalizeUiComponentsList(props.components, isDark.value);
+  return list.map((comp) => {
+    if (comp.type === 'kpi_cards') {
+      const sectionHint = `${comp.title || ''} ${comp.subtitle || ''}`;
+      return {
+        ...comp,
+        cards: comp.cards.map((card) => {
+          if (card.unit !== 'currency') return card;
+          const currencyLabel = resolvePreferredCurrencyLabel(`${card.label || ''} ${card.subtitle || ''} ${sectionHint}`);
+          const numericVal = typeof card.value === 'number' ? card.value : toFiniteNumber(card.value, NaN);
+          if (Number.isFinite(numericVal) && /\b(?:DH|MAD)\b$/i.test(String(card.formattedValue || ''))) {
+            return {
+              ...card,
+              formattedValue: formatAiMetricValue(numericVal, 'currency', { currencyLabel }),
+            };
+          }
+          return card;
+        }),
+      };
+    }
+
+    if (comp.type === 'data_table') {
+      const colHints = (comp.headers || []).map((h) => `${h.key || ''} ${h.title || ''}`).join(' ');
+      const currencyLabel = resolvePreferredCurrencyLabel(`${comp.title || ''} ${comp.subtitle || ''} ${colHints}`);
+      return { ...comp, currencyLabel };
+    }
+
+    if (comp.type === 'comparison_grid') {
+      const sectionHint = `${comp.title || ''} ${comp.subtitle || ''}`;
+      return {
+        ...comp,
+        rows: comp.rows.map((row) => {
+          if (row.unit !== 'currency') return row;
+          const currencyLabel = resolvePreferredCurrencyLabel(`${row.label || ''} ${sectionHint}`);
+          const opts = { currencyLabel };
+          return {
+            ...row,
+            leftFormatted: formatAiMetricValue(row.leftValue, 'currency', opts),
+            rightFormatted: formatAiMetricValue(row.rightValue, 'currency', opts),
+            deltaFormatted: `${row.delta > 0 ? '+' : ''}${formatAiMetricValue(row.delta, 'currency', opts)}`,
+          };
+        }),
+      };
+    }
+
+    return comp;
+  });
 });
 
 function kpiSmCols(count) {
@@ -543,14 +609,15 @@ function getStatusChipColor(value) {
   return '#42A5F5';
 }
 
-function formatTableCell(value, col) {
+function formatTableCell(value, col, currencyLabel = 'MAD') {
   if (value === null || value === undefined || value === '') return '—';
   if (typeof value === 'boolean') return value ? '✓' : '—';
+  const currencyOpts = { currencyLabel };
   if (col.format && col.format !== 'text') {
-    return formatAiMetricValue(value, col.format);
+    return formatAiMetricValue(value, col.format, currencyOpts);
   }
   if (typeof value === 'number') {
-    return formatAiMetricValue(value, col.unit || 'number');
+    return formatAiMetricValue(value, col.unit || 'number', currencyOpts);
   }
   return String(value);
 }
@@ -559,9 +626,9 @@ function formatKeyTitle(key) {
   return String(key || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
-function formatSummaryVal(val, key) {
+function formatSummaryVal(val, key, currencyLabel = 'MAD') {
   if (typeof val === 'number') {
-    return formatAiMetricValue(val, detectUnitFromHint(String(key), 'number'));
+    return formatAiMetricValue(val, detectUnitFromHint(String(key), 'number'), { currencyLabel });
   }
   return String(val ?? '—');
 }
@@ -620,35 +687,110 @@ function exportTableCsv(comp) {
 .ai-kpi-card {
   background: rgba(var(--v-theme-surface), 0.92);
   border-color: rgba(var(--v-theme-on-surface), 0.09) !important;
+  min-width: 0;
+  max-width: 100%;
   transition:
     border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
     transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
     box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+.ai-dynamic-renderer--dark .ai-ui-card,
+.ai-dynamic-renderer--dark .ai-kpi-card {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(66, 165, 245, 0.22) !important;
+}
+
 .ai-kpi-card--clickable {
   cursor: pointer;
+}
+
+.ai-kpi-card--clickable:focus-visible {
+  outline: 2px solid #42A5F5;
+  outline-offset: 2px;
 }
 
 .ai-kpi-card--clickable:active {
   transform: scale(0.97);
 }
 
+.ai-kpi-label {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-kpi-value {
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-kpi-subtitle {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.3;
+}
+
 .ai-compare-row {
   background: rgba(var(--v-theme-on-surface), 0.02);
   border-color: rgba(var(--v-theme-on-surface), 0.07) !important;
+  min-width: 0;
+}
+
+.ai-dynamic-renderer--dark .ai-compare-row {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(66, 165, 245, 0.18) !important;
+}
+
+.ai-compare-label,
+.ai-ui-alert,
+.ai-table-summary {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ai-ui-btn,
 .ai-route-btn {
+  max-width: 100%;
   transition:
     transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
     box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+.ai-route-btn {
+  height: auto !important;
+  min-height: 30px;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+
+.ai-route-btn :deep(.v-btn__content) {
+  white-space: normal;
+  text-align: start;
+  line-height: 1.3;
+}
+
 .ai-ui-btn:active,
 .ai-route-btn:active {
   transform: scale(0.97);
+}
+
+.ai-table-search {
+  min-width: 140px;
+  max-width: 240px;
+  flex: 1 1 150px;
+}
+
+.ai-data-table :deep(.v-table__wrapper) {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
 }
 
 .ai-data-table :deep(th) {
@@ -661,6 +803,26 @@ function exportTableCsv(comp) {
 .ai-data-table :deep(td) {
   font-size: 12.5px !important;
   padding: 8px 14px !important;
+}
+
+.ai-table-cell-text {
+  display: inline-block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 90px;
+  max-width: 260px;
+  line-height: 1.35;
+}
+
+.ai-table-cell-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-data-table :deep(.v-data-table-footer) {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
 }
 
 .text-ai-input :deep(.v-field--focused .v-field__outline) {

@@ -12,6 +12,19 @@ class Role extends Model
 {
     use HasFactory, SoftDeletes;
 
+    /**
+     * High-risk AI mutation permissions that require explicit role opt-in
+     * (never granted implicitly via super-admin bypass or wildcard *.manage).
+     */
+    public const AI_MUTATION_PERMISSIONS = [
+        'ai.mutations.propose',
+        'ai.mutations.execute',
+        'ai.mutations.bulk',
+        'ai.mutations.high_impact',
+        'ai.mutations.delete',
+        'ai.mutations.view_audit',
+    ];
+
     protected $fillable = ['name', 'is_super_admin', 'permissions', 'allowed_ai_models', 'default_ai_model'];
 
     protected $casts = [
@@ -21,16 +34,29 @@ class Role extends Model
     ];
 
     /**
+     * Determine whether a permission key requires explicit opt-in (no super-admin or wildcard bypass).
+     */
+    public static function isExplicitOptInPermission(string $key): bool
+    {
+        return str_starts_with($key, 'ai.mutations.')
+            || in_array($key, self::AI_MUTATION_PERMISSIONS, true);
+    }
+
+    /**
      * Check if this role has a specific permission.
-     * Super admins bypass all checks.
+     * Super admins bypass standard checks, except explicit opt-in permissions.
      */
     public function hasPermission(string $key): bool
     {
+        $perms = is_array($this->permissions) ? $this->permissions : [];
+
+        if (self::isExplicitOptInPermission($key)) {
+            return in_array($key, $perms, true);
+        }
+
         if ($this->is_super_admin) {
             return true;
         }
-
-        $perms = $this->permissions ?? [];
 
         if (in_array($key, $perms, true)) {
             return true;
@@ -60,6 +86,7 @@ class Role extends Model
             'ai.select_model',
             'ai.view_thinking',
             'ai.view_sql',
+            ...self::AI_MUTATION_PERMISSIONS,
 
             // User & Role Management
             'users.manage',
@@ -186,6 +213,7 @@ class Role extends Model
             'dashboard' => ['dashboard.view'],
             'user_statistics' => ['user_statistics.view'],
             'ai_prompt' => ['ai_prompt.view', 'ai.select_model', 'ai.view_thinking', 'ai.view_sql'],
+            'ai_mutations' => self::AI_MUTATION_PERMISSIONS,
             'user_management' => ['users.manage', 'users.roles'],
             'charges' => [
                 'charges.view',

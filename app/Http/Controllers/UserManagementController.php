@@ -74,7 +74,7 @@ class UserManagementController extends Controller
 
         return response()->json([
             'users' => $users,
-            'all_ai_models' => User::allAiModelsWithLiveLmStudio(),
+            'all_ai_models' => User::allAiModelsWithLiveUnsloth(),
         ]);
     }
 
@@ -239,7 +239,7 @@ class UserManagementController extends Controller
      */
     private function normalizeAndValidateAiModels(?array $allowedModels, ?string $defaultModel): array|JsonResponse
     {
-        $liveIds = array_values(array_column(User::allAiModelsWithLiveLmStudio(), 'id'));
+        $liveIds = array_values(array_column(User::allAiModelsWithLiveUnsloth(), 'id'));
         $result = User::normalizeAiModelAssignments($allowedModels, $defaultModel, $liveIds);
         if (!$result['ok']) {
             return response()->json([

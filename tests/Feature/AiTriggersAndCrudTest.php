@@ -8,12 +8,16 @@ use App\Models\Charge;
 use App\Models\ChargeCategory;
 use App\Models\Notification;
 use App\Models\Role;
+use App\Models\StaticCharge;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Observers\ModelChangeObserver;
+use App\Services\Ai\AiCrudExecutorService;
 use App\Services\Ai\AiTriggerEvaluatorService;
-use App\Services\Ai\LmStudioClient;
+use App\Services\Ai\AppRouteCatalogService;
+use App\Services\Ai\ErpSchemaInspector;
+use App\Services\Ai\UnslothClient;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -28,25 +32,57 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     Cache::flush();
     ModelChangeObserver::resetMutes();
+    config()->set('services.unsloth.probe_local_models', false);
+    config()->set('services.unsloth.preflight_status_check', false);
 });
 
 afterEach(function () {
     ModelChangeObserver::resetMutes();
 });
 
-function aiTrigMockLm(array $responses): LmStudioClient
+function aiTrigMockLm(array $responses): UnslothClient
 {
     $mock = new MockHandler($responses);
     $stack = HandlerStack::create($mock);
     $guzzle = new Client(['handler' => $stack, 'http_errors' => false]);
 
-    return new LmStudioClient(
+    return new UnslothClient(
         $guzzle,
-        'http://192.168.1.160:1234',
-        'http://192.168.1.160:1234/v1',
-        'qwen/qwen4-35b-a3b',
+        'http://192.168.1.160:8888',
+        'http://192.168.1.160:8888/v1',
+        'lmstudio-community/Qwen3.8-27B-GGUF',
         60
     );
+}
+
+/**
+ * Standard Unsloth Studio /v1/models + /api/inference/status discovery pair.
+ *
+ * @return array<int, Response>
+ */
+function aiTrigUnslothDiscoveryResponses(string $modelId = 'lmstudio-community/Qwen3.8-27B-GGUF'): array
+{
+    return [
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'object' => 'list',
+            'data' => [[
+                'id' => $modelId,
+                'owned_by' => 'unsloth-studio',
+                'loaded' => true,
+            ]],
+        ])),
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'load_in_flight' => false,
+            'active_model' => $modelId,
+            'model_identifier' => $modelId,
+            'loaded' => [$modelId],
+            'supports_tools' => false,
+            'is_vision' => false,
+            'supports_reasoning' => false,
+            'context_length' => 124672,
+            'max_context_length' => 262144,
+        ])),
+    ];
 }
 
 /**
@@ -78,274 +114,343 @@ function seedChargeDependencies(): array
 // 1. UNLIMITED ROLE-GATED CRUD (>100 ROWS WITHOUT CAP, RBAC 403, NOTIFICATIONS)
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('unlimited AI CRUD blocks unauthorized roles with 403 and protects forbidden system tables', function () {
-    [$cat, $supplier] = seedChargeDependencies();
-
-    $charge = Charge::create([
-        'date' => date('Y-m-d'),
-        'charge_category_id' => $cat->id,
-        'supplier_id' => $supplier->id,
-        'total_weight' => 1000,
-        'total_price' => 10000,
+test('legacy /api/ai/actions/execute and action-json auto_execute are retired (410) across roles and tables with zero DB mutations', function () {
+    $staticCharge = StaticCharge::create([
+        'name_en' => 'Electricity Fixed Fee',
+        'name_fr' => 'Frais Électricité',
+        'name_es' => 'Tarifa Eléctrica',
+        'amount' => 2500,
+        'date_range_type' => 'all_time',
+        'is_active' => true,
     ]);
 
-    // User has charges.view, charges.create, charges.edit — but NO charges.delete
-    $noDeleteUser = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit']);
-    Sanctum::actingAs($noDeleteUser);
+    // User without settings.static_charges gets 410 legacy_crud_retired from /api/ai/actions/execute
+    $unauthorizedUser = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
+    Sanctum::actingAs($unauthorizedUser);
 
     $blockRes = $this->postJson('/api/ai/actions/execute', [
         'operation' => 'delete',
-        'table' => 'charges',
-        'where' => [
-            'month' => (int) date('n'),
-            'year' => (int) date('Y'),
-        ],
+        'table' => 'static_charges',
+        'where' => ['id' => $staticCharge->id],
     ]);
 
-    $blockRes->assertStatus(403)
+    $blockRes->assertStatus(410)
         ->assertJsonPath('ok', false)
-        ->assertJsonPath('permission_denied', true)
-        ->assertJsonPath('required_permission', 'charges.delete');
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    // Charge must still exist
-    expect(Charge::where('id', $charge->id)->exists())->toBeTrue();
+    expect(StaticCharge::where('id', $staticCharge->id)->exists())->toBeTrue();
 
-    // Chat proposing ```action-json delete on charges marks action_payload unauthorized (403)
-    $lm = aiTrigMockLm([
+    // Chat proposing ```action-json delete on static_charges with auto_execute=true never executes
+    $lm = aiTrigMockLm(array_merge(aiTrigUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
-                    'content' => "Prepared delete action.\n```action-json\n{\"operation\":\"delete\",\"table\":\"charges\",\"where\":{\"month\":" . (int) date('n') . ",\"year\":" . (int) date('Y') . "},\"summary\":\"Delete this month charges\"}\n```",
+                    'content' => "Prepared delete action.\n```action-json\n{\"operation\":\"delete\",\"table\":\"static_charges\",\"where\":{\"id\":{$staticCharge->id}},\"summary\":\"Delete static charge\"}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     $chatRes = $this->postJson('/api/ai/chat', [
-        'message' => 'Delete all charges from this month',
+        'message' => 'Delete electricity static charge',
         'auto_execute' => true,
     ])->assertOk();
 
-    expect($chatRes->json('action_payload.status'))->toBe('unauthorized')
-        ->and($chatRes->json('action_payload.permission_denied'))->toBeTrue()
-        ->and($chatRes->json('action_payload.executed'))->toBeFalse()
-        ->and(Charge::where('id', $charge->id)->exists())->toBeTrue();
+    expect($chatRes->json('action_payload.executed'))->toBeFalse()
+        ->and($chatRes->json('action_payload.code'))->toBe('legacy_crud_retired')
+        ->and($chatRes->json('action_payload.legacy_retired'))->toBeTrue()
+        ->and(StaticCharge::where('id', $staticCharge->id)->exists())->toBeTrue();
 
-    // Even Super Admin cannot mutate forbidden system/AI tables via AI CRUD
+    // Super Admin also receives 410 legacy_crud_retired across forbidden, transactional, and unmapped tables
     $admin = $this->createAdminUser();
     Sanctum::actingAs($admin);
 
-    foreach (['users', 'roles', 'ai_triggers', 'notifications'] as $forbiddenTable) {
+    foreach (['users', 'roles', 'ai_triggers', 'notifications', 'mail_settings', 'password_reset_logs', 'ai_tool_calls', 'websockets_statistics_entries'] as $forbiddenTable) {
         $this->postJson('/api/ai/actions/execute', [
             'operation' => 'delete',
             'table' => $forbiddenTable,
             'allow_all' => true,
-        ])->assertStatus(403)->assertJsonPath('permission_denied', true);
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
+    }
+
+    foreach (['charges', 'detail_charges', 'productions', 'shippings', 'supplier_invoices', 'client_invoices', 'warehouse_balances', 'fortnight_activities'] as $txTable) {
+        $this->postJson('/api/ai/actions/execute', [
+            'operation' => 'insert',
+            'table' => $txTable,
+            'data' => ['description' => 'Should be blocked'],
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
+    }
+
+    foreach (['company_settings', 'record_issues'] as $unmappedTable) {
+        $this->postJson('/api/ai/actions/execute', [
+            'operation' => 'update',
+            'table' => $unmappedTable,
+            'allow_all' => true,
+            'set' => ['id' => 1],
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
     }
 });
 
-test('unlimited AI CRUD executes >100 bulk inserts, updates, Excel imports, and monthly deletes with ModelChanged + Notification + invoice lock protection', function () {
-    [$cat, $supplier] = seedChargeDependencies();
+test('legacy /api/ai/actions/execute returns 410 legacy_crud_retired on charges and static_charges bulk or Excel payloads with zero DB mutations', function () {
+    // (a) Transactional tables (charges) return 410 legacy_crud_retired with zero DB mutations
+    $chargesActor = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit', 'charges.delete']);
+    Sanctum::actingAs($chargesActor);
 
-    $actor = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create', 'charges.edit', 'charges.delete']);
-    $peerViewer = aiTrigRoleUser(['charges.view']);
-    $nonViewer = aiTrigRoleUser(['shippings.view']);
+    foreach (['insert', 'update', 'delete'] as $op) {
+        $this->postJson('/api/ai/actions/execute', [
+            'operation' => $op,
+            'table' => 'charges',
+            'data' => ['total_weight' => 100, 'total_price' => 1000],
+            'set' => ['description' => 'Blocked'],
+            'allow_all' => true,
+        ])->assertStatus(410)
+            ->assertJsonPath('ok', false)
+            ->assertJsonPath('executed', false)
+            ->assertJsonPath('code', 'legacy_crud_retired')
+            ->assertJsonPath('legacy_retired', true);
+    }
 
-    // Prior month charge that must NOT be deleted when deleting current month
-    $priorMonthDate = now()->subMonthNoOverflow()->format('Y-m-d');
-    $priorCharge = Charge::create([
-        'date' => $priorMonthDate,
-        'charge_category_id' => $cat->id,
-        'supplier_id' => $supplier->id,
-        'total_weight' => 500,
-        'total_price' => 5000,
-    ]);
+    $this->assertDatabaseCount('charges', 0);
 
-    // Current-month invoice-locked charge that must be safely skipped on AI delete
-    $invoice = SupplierInvoice::create([
-        'date' => date('Y-m-d'),
-        'due_date' => now()->addDays(15)->format('Y-m-d'),
-        'payment_delay_days' => 15,
-        'tracking_numbers' => ['INV-LOCK-01'],
-        'type_invoice' => 'local',
-        'total_price' => 9000,
-        'tax_percentage' => 0,
-        'tva_amount' => 0,
-        'subtotal_ht' => 9000,
-        'total_ttc' => 9000,
-        'total_weight' => 900,
-        'supplier_id' => $supplier->id,
-    ]);
-    $lockedCharge = Charge::create([
-        'date' => date('Y-m-d'),
-        'charge_category_id' => $cat->id,
-        'supplier_id' => $supplier->id,
-        'total_weight' => 900,
-        'total_price' => 9000,
-        'invoice_id' => $invoice->id,
+    // (b) Non-transactional table static_charges also returns 410 legacy_crud_retired for insert, update, delete, and Excel payloads
+    $actor = aiTrigRoleUser(['ai_prompt.view', 'settings.static_charges']);
+
+    $keepCharge = StaticCharge::create([
+        'name_en' => 'Preserved Inactive Fee',
+        'name_fr' => 'Frais Inactif Conservé',
+        'name_es' => 'Cargo Inactivo Conservado',
+        'amount' => 500,
+        'date_range_type' => 'all_time',
+        'is_active' => false,
     ]);
 
     Sanctum::actingAs($actor);
     Event::fake([ModelChanged::class]);
 
-    // 1. Bulk insert 135 charges in one AI action (>100 without any row cap)
-    $insertRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
-        'table' => 'charges',
+        'table' => 'static_charges',
         'repeat_count' => 135,
         'data' => [
-            'date' => date('Y-m-d'),
-            'charge_category_id' => $cat->id,
-            'supplier_id' => $supplier->id,
-            'total_weight' => 100,
-            'total_price' => 1000,
-            'description' => 'Bulk AI reception',
+            'name_en' => 'Bulk AI Static Charge',
+            'name_fr' => 'Charge Fixe IA',
+            'name_es' => 'Cargo Fijo IA',
+            'amount' => 1000,
+            'date_range_type' => 'all_time',
+            'description' => 'Bulk AI static fee',
+            'is_active' => true,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($insertRes->json('ok'))->toBeTrue()
-        ->and($insertRes->json('executed'))->toBeTrue()
-        ->and($insertRes->json('affected_count'))->toBe(135)
-        ->and($insertRes->json('affected_ids'))->toHaveCount(135)
-        ->and((float) $insertRes->json('total_weight'))->toBe(13500.0)
-        ->and((float) $insertRes->json('total_price'))->toBe(135000.0)
-        ->and($insertRes->json('snackbar.show'))->toBeTrue()
-        ->and($insertRes->json('snackbar.color'))->toBe('#42A5F5')
-        ->and($insertRes->json('snackbar.route_path'))->toBe('/charges/list_charge');
-
-    // 135 new + 1 locked + 1 prior month = 137 active charges
-    expect(Charge::count())->toBe(137);
-
-    // Peer with charges.view receives Notification; actor & nonViewer do NOT
-    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'Charge')->where('action', 'created')->count())->toBe(1);
-    expect(Notification::where('user_id', $actor->id)->where('type', 'Charge')->count())->toBe(0);
-    expect(Notification::where('user_id', $nonViewer->id)->where('type', 'Charge')->count())->toBe(0);
-
-    // ModelChanged bulk summary broadcast was dispatched
-    $dispatched = Event::dispatched(ModelChanged::class)->map(fn ($args) => $args[0]);
-    $createdEvent = $dispatched->first(fn (ModelChanged $e) => $e->model === 'Charge' && $e->action === 'created');
-    expect($createdEvent)->not->toBeNull()
-        ->and($createdEvent->recordData['affected_count'])->toBe(135)
-        ->and($createdEvent->recordData['is_bulk_summary'])->toBeTrue();
-
-    // 2. Bulk update all un-invoiced charges of current month (135 rows)
-    $updateRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'update',
-        'table' => 'charges',
-        'where' => [
-            'month' => (int) date('n'),
-            'year' => (int) date('Y'),
-        ],
-        'set' => [
-            'description' => 'Updated month batch',
-        ],
-    ])->assertOk();
+        'table' => 'static_charges',
+        'where' => ['id' => $keepCharge->id],
+        'set' => ['description' => 'Should not update'],
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($updateRes->json('affected_count'))->toBe(135)
-        ->and($updateRes->json('skipped_count'))->toBe(1);
-    expect(Charge::where('description', 'Updated month batch')->count())->toBe(135);
-    expect($lockedCharge->fresh()->description)->toBeNull();
-
-    // 3. Bulk delete all un-invoiced charges for current month (135 rows deleted, 1 locked skipped, 1 prior month preserved)
-    $deleteRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'delete',
-        'table' => 'charges',
-        'where' => [
-            'month' => (int) date('n'),
-            'year' => (int) date('Y'),
-        ],
-    ])->assertOk();
+        'table' => 'static_charges',
+        'where' => ['id' => $keepCharge->id],
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($deleteRes->json('affected_count'))->toBe(135)
-        ->and($deleteRes->json('skipped_count'))->toBe(1)
-        ->and($deleteRes->json('snackbar.show'))->toBeTrue()
-        ->and($deleteRes->json('snackbar.affected_count'))->toBe(135);
-
-    expect(Charge::count())->toBe(2); // lockedCharge + priorCharge remain
-    expect(Charge::where('id', $priorCharge->id)->exists())->toBeTrue();
-    expect(Charge::where('id', $lockedCharge->id)->exists())->toBeTrue();
-
-    expect(Notification::where('user_id', $peerViewer->id)->where('type', 'Charge')->where('action', 'deleted')->count())->toBe(1);
-    expect(AuditLog::where('auditable_type', 'Charge')->where('action', 'deleted')->count())->toBeGreaterThanOrEqual(1);
-
-    // 4. Bulk import 115 rows directly from Excel payload (`from_excel: true`)
     $excelRows = [];
-    for ($i = 1; $i <= 115; $i++) {
-        $excelRows[] = ['weight' => 50, 'price' => 400, 'notes' => "Excel Row {$i}"];
+    for ($i = 1; $i <= 10; $i++) {
+        $excelRows[] = [
+            'name_en' => "Excel Static {$i}",
+            'amount' => 400,
+            'notes' => "Excel Static Row {$i}",
+        ];
     }
 
-    $excelImportRes = $this->postJson('/api/ai/actions/execute', [
+    $this->postJson('/api/ai/actions/execute', [
         'operation' => 'insert',
-        'table' => 'charges',
+        'table' => 'static_charges',
         'from_excel' => true,
         'defaults' => [
-            'date' => date('Y-m-d'),
-            'charge_category_id' => $cat->id,
-            'supplier_id' => $supplier->id,
+            'date_range_type' => 'all_time',
+            'is_active' => true,
         ],
         'excel_data' => [
-            'file_name' => 'bulk_charges.xlsx',
+            'file_name' => 'bulk_static_charges.xlsx',
             'rows' => $excelRows,
         ],
-    ])->assertOk();
+    ])->assertStatus(410)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('executed', false)
+        ->assertJsonPath('code', 'legacy_crud_retired')
+        ->assertJsonPath('legacy_retired', true);
 
-    expect($excelImportRes->json('affected_count'))->toBe(115);
-    expect(Charge::where('description', 'like', 'Excel Row %')->count())->toBe(115);
+    expect(StaticCharge::count())->toBe(1)
+        ->and($keepCharge->fresh()->description)->toBeNull()
+        ->and(Notification::where('type', 'StaticCharge')->count())->toBe(0)
+        ->and(AuditLog::where('auditable_type', 'StaticCharge')->where('action', '!=', 'created')->count())->toBe(0);
+
+    Event::assertNotDispatched(ModelChanged::class);
 });
 
-test('POST /api/ai/chat with auto_execute=true executes authorized CRUD immediately', function () {
-    [$cat, $supplier] = seedChargeDependencies();
-
-    $actor = aiTrigRoleUser(['ai_prompt.view', 'charges.view', 'charges.create']);
+test('POST /api/ai/chat with auto_execute=true retires legacy action-json for static_charges and charges with zero DB mutations', function () {
+    $actor = aiTrigRoleUser(['ai_prompt.view', 'charges.create', 'settings.static_charges']);
     Sanctum::actingAs($actor);
 
     $actionJson = json_encode([
         'operation' => 'insert',
-        'table' => 'charges',
+        'table' => 'static_charges',
         'records' => [[
-            'date' => date('Y-m-d'),
-            'charge_category_id' => $cat->id,
-            'supplier_id' => $supplier->id,
-            'total_weight' => 2500,
-            'total_price' => 22500,
-            'description' => 'Auto-executed AI charge',
+            'name_en' => 'Auto-executed Static Fee',
+            'name_fr' => 'Frais Fixe Auto',
+            'name_es' => 'Cargo Fijo Auto',
+            'amount' => 2500,
+            'date_range_type' => 'all_time',
+            'description' => 'Auto-executed AI static charge',
+            'is_active' => true,
         ]],
-        'summary' => 'Insert 1 charge for 2500 kg',
+        'summary' => 'Insert 1 static charge of 2500 DH',
     ]);
 
-    $lm = aiTrigMockLm([
+    $blockedTxActionJson = json_encode([
+        'operation' => 'insert',
+        'table' => 'charges',
+        'records' => [['total_weight' => 2500, 'total_price' => 22500]],
+        'summary' => 'Insert 1 charge',
+    ]);
+
+    $lm = aiTrigMockLm(array_merge(aiTrigUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
-                    'content' => "Inserted your charge.\n```action-json\n{$actionJson}\n```",
+                    'content' => "Prepared static charge.\n```action-json\n{$actionJson}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+        new Response(200, ['Content-Type' => 'application/json'], json_encode([
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
+            'choices' => [[
+                'message' => [
+                    'content' => "Prepared charge insert.\n```action-json\n{$blockedTxActionJson}\n```",
+                ],
+            ]],
+        ])),
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     $res = $this->postJson('/api/ai/chat', [
-        'message' => 'Create a new charge of 2500 kg at 22500 DH today',
+        'message' => 'Create a new static charge of 2500 DH',
         'auto_execute' => true,
     ])->assertOk();
 
-    expect($res->json('action_payload.status'))->toBe('executed')
-        ->and($res->json('action_payload.executed'))->toBeTrue()
-        ->and($res->json('action_payload.affected_count'))->toBe(1);
+    expect($res->json('action_payload.executed'))->toBeFalse()
+        ->and($res->json('action_payload.legacy_retired'))->toBeTrue()
+        ->and($res->json('action_payload.code'))->toBe('legacy_crud_retired');
 
-    $this->assertDatabaseHas('charges', [
-        'description' => 'Auto-executed AI charge',
-        'total_weight' => 2500,
-    ]);
+    $this->assertDatabaseCount('static_charges', 0);
+
+    $blockedRes = $this->postJson('/api/ai/chat', [
+        'message' => 'Create a new charge of 2500 kg',
+        'auto_execute' => true,
+    ])->assertOk();
+
+    expect($blockedRes->json('action_payload.executed'))->toBeFalse()
+        ->and($blockedRes->json('action_payload.legacy_retired'))->toBeTrue()
+        ->and($blockedRes->json('action_payload.code'))->toBe('legacy_crud_retired');
+
+    $this->assertDatabaseCount('charges', 0);
+});
+
+test('Phase 1 security upgrades enforce strict default-deny in ErpSchemaInspector, route catalog permissions, and routes/api.php RBAC', function () {
+    $inspector = app(ErpSchemaInspector::class);
+    $crud = app(AiCrudExecutorService::class);
+    $catalog = app(AppRouteCatalogService::class);
+    $admin = $this->createAdminUser();
+    $userManager = aiTrigRoleUser(['ai_prompt.view', 'users.manage']);
+    $spareViewer = aiTrigRoleUser(['ai_prompt.view', 'spare_parts.view']);
+
+    // 1. ErpSchemaInspector blocked/mapped/default-deny checks
+    foreach (['', 'password_reset_logs', 'mail_settings', 'ai_tool_calls', 'websockets_statistics_entries', 'sqlite_master', 'sqlite_schema', 'pma__bookmark', 'information_schema', 'mysql', 'performance_schema', 'sys'] as $blocked) {
+        expect($inspector->isBlockedTable($blocked))->toBeTrue()
+            ->and($inspector->getRequiredPermissionsForTable($blocked))->toBe([])
+            ->and($inspector->canUserViewTable($admin, $blocked))->toBeFalse();
+    }
+
+    expect($inspector->isMappedTable('quality_control_items'))->toBeTrue()
+        ->and($inspector->isMappedTable('spare_part_invoice_items'))->toBeTrue()
+        ->and($inspector->isMappedTable('invoice_layout_settings'))->toBeTrue()
+        ->and($inspector->getTablePermissionMap())->toHaveKey('quality_control_items')
+        ->and($inspector->getRequiredPermissionsForTable('unmapped_custom_table'))->toBe([])
+        ->and($inspector->canUserViewTable($admin, 'unmapped_custom_table'))->toBeFalse()
+        ->and($inspector->canUserViewTable($userManager, 'charges'))->toBeFalse()
+        ->and($inspector->canUserViewTable($userManager, 'users'))->toBeTrue();
+
+    // SQL validation blocks metadata schemas and blocked tables
+    $sqlMeta = $inspector->validateReadOnlySql($admin, 'SELECT * FROM information_schema.tables');
+    expect($sqlMeta['ok'])->toBeFalse()
+        ->and($sqlMeta['permission_denied'])->toBeTrue();
+
+    $sqlMail = $inspector->validateReadOnlySql($admin, 'SELECT * FROM mail_settings');
+    expect($sqlMail['ok'])->toBeFalse()
+        ->and($sqlMail['permission_denied'])->toBeTrue();
+
+    // Redacted columns scrubbed on query results
+    $redactedQuery = $inspector->executeSafeReadQuery($admin, "SELECT id, email, password, remember_token, 'secret_tok' AS api_token, 'smtp_pw' AS smtp_password FROM users LIMIT 1");
+    expect($redactedQuery['ok'])->toBeTrue()
+        ->and($redactedQuery['rows'][0])->not->toHaveKey('password')
+        ->and($redactedQuery['rows'][0])->not->toHaveKey('remember_token')
+        ->and($redactedQuery['rows'][0])->not->toHaveKey('api_token')
+        ->and($redactedQuery['rows'][0])->not->toHaveKey('smtp_password');
+
+    // 2. AiCrudExecutorService transactional helper check
+    expect($crud->isTransactionalTable('charges'))->toBeTrue()
+        ->and($crud->isTransactionalTable('spare_parts'))->toBeFalse()
+        ->and($crud->isTransactionalTable('static_charges'))->toBeFalse();
+
+    // 3. AppRouteCatalogService includes granular warehouse & storage invoice route gates
+    $allRoutes = $catalog->getAllRoutes(true);
+    $byName = collect($allRoutes)->keyBy('name');
+    expect($byName->get('warehouses_company')['permission'] ?? null)->toBe('warehouses.view')
+        ->and($byName->get('warehouses_client')['permission'] ?? null)->toBe('warehouses.view')
+        ->and($byName->get('warehouses_packaging')['permission'] ?? null)->toBe('warehouses.view')
+        ->and($byName->get('warehouses_wap_analytics')['permission'] ?? null)->toBe('warehouses.view')
+        ->and($byName->get('storage_invoices')['permission'] ?? null)->toBe('warehouses.storage_invoices');
+
+    // 4. routes/api.php RBAC checks
+    Sanctum::actingAs($spareViewer);
+    $this->getJson('/api/company-settings')->assertOk();
+    $this->putJson('/api/company-settings', ['company_name' => 'Unauthorized'])->assertStatus(403);
+    $this->getJson('/api/audit-logs')->assertStatus(403);
+    $this->postJson('/api/quality-control', [])->assertStatus(403);
+    $this->getJson('/api/workforces')->assertOk();
+    $this->getJson('/api/sections')->assertOk();
+    $this->postJson('/api/workforces', ['full_name' => 'Blocked'])->assertStatus(403);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -374,7 +479,7 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
 
     $lm = aiTrigMockLm([
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => json_encode([
@@ -393,7 +498,7 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
             ]],
         ])),
     ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    $this->app->instance(UnslothClient::class, $lm);
 
     Event::fake([ModelChanged::class]);
 
@@ -505,20 +610,17 @@ test('POST /api/ai/chat trigger-json, ai:evaluate-triggers command, pause/resume
         'cooldown_minutes' => 60,
     ]);
 
-    $lm = aiTrigMockLm([
+    $lm = aiTrigMockLm(array_merge(aiTrigUnslothDiscoveryResponses(), [
         new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'models' => [['type' => 'llm', 'key' => 'qwen/qwen4-35b-a3b', 'loaded_instances' => [['id' => 'qwen35b']]]],
-        ])),
-        new Response(200, ['Content-Type' => 'application/json'], json_encode([
-            'model' => 'qwen/qwen4-35b-a3b',
+            'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
             'choices' => [[
                 'message' => [
                     'content' => "Trigger configured.\n```trigger-json\n{$trigSpecJson}\n```",
                 ],
             ]],
         ])),
-    ]);
-    $this->app->instance(LmStudioClient::class, $lm);
+    ]));
+    $this->app->instance(UnslothClient::class, $lm);
 
     Sanctum::actingAs($owner);
 

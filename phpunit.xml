@@ -29,5 +29,13 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="AI_MUTATIONS_ENABLED" value="false"/>
+        <env name="AI_MUTATIONS_EXECUTION_ALLOWED" value="false"/>
+        <env name="AI_PROACTIVE_ENABLED" value="false"/>
+        <env name="AI_PROACTIVE_EVENT_DRIVEN_ENABLED" value="false"/>
+        <env name="AI_PROACTIVE_DAILY_REPORT_ENABLED" value="false"/>
+        <env name="AI_PROACTIVE_CHANGE_INTELLIGENCE_ENABLED" value="false"/>
+        <env name="AI_PROACTIVE_CHANGE_AI_ENABLED" value="false"/>
+        <env name="AI_PROACTIVE_WEB_PUSH_ENABLED" value="false"/>
     </php>
 </phpunit>

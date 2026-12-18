@@ -27,21 +27,147 @@ function urlBase64ToUint8Array(base64String) {
 
 export const useWebPush = defineStore('webPush', () => {
   /* ── State ────────────────────────────────────── */
-  const isSupported    = ref(false);
-  const permission     = ref('default'); // 'default' | 'granted' | 'denied'
-  const isSubscribed   = ref(false);
-  const deviceCount    = ref(0);
-  const loading        = ref(false);
-  const vapidPublicKey = ref(null);
-  const registration   = ref(null);
-  const currentSub     = ref(null);
+  const isSupported        = ref(false);
+  const permission         = ref('default'); // 'default' | 'granted' | 'denied'
+  const isSubscribed       = ref(false);
+  const deviceCount        = ref(0);
+  const devices            = ref([]);
+  const devicesLoading     = ref(false);
+  const revokingDeviceId   = ref(null);
+  const loading            = ref(false);
+  const vapidPublicKey     = ref(null);
+  const registration       = ref(null);
+  const currentSub         = ref(null);
+  const pendingAiAlertUuid = ref(null);
+
+  let swBridgeRegistered = false;
+  let openAiAlertHandler = null;
 
   /* ── Getters ──────────────────────────────────── */
   const isEnabled = computed(() => permission.value === 'granted' && isSubscribed.value);
   const isBlocked = computed(() => permission.value === 'denied');
   const needsPermission = computed(() => permission.value === 'default');
+  const isSecureOrigin = computed(() => {
+    if (typeof window === 'undefined') return true;
+    const host = window.location.hostname || '';
+    return Boolean(
+      window.isSecureContext ||
+      window.location.protocol === 'https:' ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '[::1]'
+    );
+  });
+  const isIosSafari = computed(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+    const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
+    return isIos && isSafari;
+  });
+  const isStandalonePwa = computed(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.navigator?.standalone === true
+    );
+  });
+  const needsIosHomeScreenPwa = computed(() => isIosSafari.value && !isStandalonePwa.value);
 
   /* ── Actions ─────────────────────────────────── */
+
+  function extractAlertUuidFromMessage(msg) {
+    if (!msg || typeof msg !== 'object') return null;
+    if (msg.alert_uuid) return String(msg.alert_uuid);
+    if (msg.notificationData?.alert_uuid) return String(msg.notificationData.alert_uuid);
+    if (msg.url) {
+      try {
+        const parsed = new URL(msg.url, window.location.origin);
+        const param = parsed.searchParams.get('ai_alert');
+        if (param) return param;
+      } catch {
+        // ignore invalid url
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Register a single Service Worker postMessage bridge for deep-links and push rotation.
+   */
+  function registerServiceWorkerMessageBridge(onOpenAiAlert = null) {
+    if (typeof onOpenAiAlert === 'function') {
+      openAiAlertHandler = onOpenAiAlert;
+      if (pendingAiAlertUuid.value) {
+        const queuedUuid = pendingAiAlertUuid.value;
+        pendingAiAlertUuid.value = null;
+        try {
+          openAiAlertHandler(queuedUuid);
+        } catch (err) {
+          console.warn('[WebPush] Failed to flush pending AI alert deep-link:', err);
+        }
+      }
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker || swBridgeRegistered) {
+      return;
+    }
+
+    swBridgeRegistered = true;
+    navigator.serviceWorker.addEventListener('message', async (event) => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'OPEN_AI_ALERT') {
+        const alertUuid = extractAlertUuidFromMessage(msg);
+        if (typeof openAiAlertHandler === 'function') {
+          try {
+            openAiAlertHandler(alertUuid, msg);
+          } catch (err) {
+            console.warn('[WebPush] openAiAlertHandler error:', err);
+          }
+        } else if (alertUuid) {
+          pendingAiAlertUuid.value = alertUuid;
+          if (msg.url) {
+            router.push(msg.url).catch(() => {});
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'RESUBSCRIBE_PUSH') {
+        try {
+          const auth = useAuth();
+          if (!auth.is_auth) return;
+          const reg = registration.value || (await navigator.serviceWorker.ready);
+          registration.value = reg;
+          const sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            currentSub.value = sub;
+            isSubscribed.value = true;
+            await registerSubWithBackend(sub);
+            await fetchDevices();
+          } else if (Notification.permission === 'granted') {
+            await subscribe();
+          }
+        } catch (err) {
+          console.warn('[WebPush] Failed to re-subscribe after pushsubscriptionchange:', err);
+        }
+        return;
+      }
+
+      if (msg.type === 'NAVIGATE_TO' && msg.url) {
+        try {
+          const parsed = new URL(msg.url, window.location.origin);
+          if (parsed.origin === window.location.origin) {
+            router.push(`${parsed.pathname}${parsed.search}${parsed.hash}`).catch(() => {});
+          }
+        } catch (e) {
+          console.warn('[WebPush] Failed to navigate from notification message:', e);
+        }
+      }
+    });
+  }
 
   /**
    * Initialize Web Push detection and current subscription state.
@@ -49,30 +175,22 @@ export const useWebPush = defineStore('webPush', () => {
   async function init() {
     if (typeof window === 'undefined') return;
 
-    isSupported.value = (
+    isSupported.value = Boolean(
+      isSecureOrigin.value &&
       'serviceWorker' in navigator &&
       'PushManager' in window &&
       'Notification' in window
     );
 
-    if (!isSupported.value) {
-      console.log('[WebPush] Web push notifications not supported in this browser.');
-      return;
+    if ('Notification' in window) {
+      permission.value = Notification.permission;
     }
 
-    permission.value = Notification.permission;
+    registerServiceWorkerMessageBridge();
 
-    // Listen for service worker navigation messages from notification clicks
-    if (navigator.serviceWorker) {
-      navigator.serviceWorker.addEventListener('message', (event) => {
-        if (event.data && event.data.type === 'NAVIGATE_TO' && event.data.url) {
-          try {
-            router.push(event.data.url).catch(() => {});
-          } catch (e) {
-            console.warn('[WebPush] Failed to navigate from notification message:', e);
-          }
-        }
-      });
+    if (!isSupported.value) {
+      console.log('[WebPush] Web push notifications not supported in this browser/origin.');
+      return;
     }
 
     try {
@@ -83,6 +201,7 @@ export const useWebPush = defineStore('webPush', () => {
         currentSub.value = sub;
         isSubscribed.value = true;
       } else {
+        currentSub.value = null;
         isSubscribed.value = false;
       }
 
@@ -93,6 +212,7 @@ export const useWebPush = defineStore('webPush', () => {
         if (sub && deviceCount.value === 0) {
           await registerSubWithBackend(sub);
         }
+        await fetchDevices();
       }
     } catch (err) {
       console.warn('[WebPush] Error during init:', err);
@@ -130,12 +250,105 @@ export const useWebPush = defineStore('webPush', () => {
    */
   async function checkBackendStatus() {
     try {
-      const { data } = await axios.get('/api/webpush/status');
+      const { data } = await axios.get('/api/webpush/status', {
+        params: currentSub.value?.endpoint ? { endpoint: currentSub.value.endpoint } : {},
+      });
       if (data && data.status) {
         deviceCount.value = data.device_count || 0;
+        if (Array.isArray(data.devices)) {
+          devices.value = data.devices;
+        }
       }
     } catch (err) {
       console.warn('[WebPush] checkBackendStatus failed:', err);
+    }
+  }
+
+  /**
+   * Update local browser permission/subscription state and refresh backend status.
+   */
+  async function updateStatus() {
+    if (typeof window === 'undefined') return;
+    if ('Notification' in window) {
+      permission.value = Notification.permission;
+    }
+    if ('serviceWorker' in navigator && 'PushManager' in window) {
+      try {
+        const reg = registration.value || (await navigator.serviceWorker.ready);
+        registration.value = reg;
+        const sub = await reg.pushManager.getSubscription();
+        currentSub.value = sub;
+        isSubscribed.value = Boolean(sub);
+      } catch {
+        // ignore service worker inspection failures
+      }
+    }
+    await checkBackendStatus();
+  }
+
+  /**
+   * Fetch authenticated user's registered Web Push devices.
+   */
+  async function fetchDevices() {
+    const auth = useAuth();
+    if (!auth.is_auth) return [];
+    devicesLoading.value = true;
+    try {
+      const params = currentSub.value?.endpoint ? { endpoint: currentSub.value.endpoint } : {};
+      const { data } = await axios.get('/api/webpush/devices', { params });
+      const list = Array.isArray(data?.devices)
+        ? data.devices
+        : (Array.isArray(data?.data) ? data.data : []);
+      devices.value = list;
+      deviceCount.value = list.length;
+      return list;
+    } catch (err) {
+      console.warn('[WebPush] fetchDevices failed:', err);
+      return devices.value;
+    } finally {
+      devicesLoading.value = false;
+    }
+  }
+
+  /**
+   * Revoke a specific Web Push device subscription owned by the current user.
+   */
+  async function revokeDevice(id) {
+    if (!id) return false;
+    revokingDeviceId.value = id;
+    try {
+      const target = devices.value.find((d) => Number(d.id) === Number(id));
+      await axios.delete(`/api/webpush/devices/${encodeURIComponent(id)}`);
+
+      if (target?.is_current && currentSub.value) {
+        try {
+          await currentSub.value.unsubscribe();
+        } catch {
+          // ignore browser unsubscribe error if already removed
+        }
+        currentSub.value = null;
+        isSubscribed.value = false;
+      }
+
+      devices.value = devices.value.filter((d) => Number(d.id) !== Number(id));
+      deviceCount.value = Math.max(0, devices.value.length);
+
+      const main = useMain();
+      const translated = i18n.global.t('ai.proactive.pushSettings.deviceRevoked');
+      main.snackbar = {
+        action_command: true,
+        action_command_icon: 'mdi-bell-off-outline',
+        action_command_icon_color: '#42A5F5',
+        action_command_text: (translated && translated !== 'ai.proactive.pushSettings.deviceRevoked')
+          ? translated
+          : 'Device push subscription revoked.',
+      };
+      return true;
+    } catch (err) {
+      console.error('[WebPush] revokeDevice error:', err);
+      return false;
+    } finally {
+      revokingDeviceId.value = null;
     }
   }
 
@@ -222,7 +435,10 @@ export const useWebPush = defineStore('webPush', () => {
       });
 
       isSubscribed.value = true;
-      deviceCount.value++;
+      await fetchDevices();
+      if (deviceCount.value === 0) {
+        deviceCount.value = 1;
+      }
 
       const main = useMain();
       main.snackbar = {
@@ -275,7 +491,7 @@ export const useWebPush = defineStore('webPush', () => {
 
       isSubscribed.value = false;
       currentSub.value = null;
-      deviceCount.value = Math.max(0, deviceCount.value - 1);
+      await fetchDevices();
 
       const main = useMain();
       main.snackbar = {
@@ -572,20 +788,34 @@ export const useWebPush = defineStore('webPush', () => {
     permission,
     isSubscribed,
     deviceCount,
+    devices,
+    devicesLoading,
+    revokingDeviceId,
     loading,
     vapidPublicKey,
     registration,
+    currentSub,
     // Getters
     isEnabled,
     isBlocked,
     needsPermission,
+    isSecureOrigin,
+    isIosSafari,
+    isStandalonePwa,
+    needsIosHomeScreenPwa,
     // Actions
     init,
+    registerServiceWorkerMessageBridge,
     checkBackendStatus,
+    refreshStatus: checkBackendStatus,
+    updateStatus,
+    fetchDevices,
+    revokeDevice,
     fetchVapidKey,
     subscribe,
     unsubscribe,
     sendTestNotification,
+    sendTest: sendTestNotification,
     showDesktopNotification,
     notifyModelChange,
   };

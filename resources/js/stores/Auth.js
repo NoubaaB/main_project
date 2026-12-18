@@ -27,6 +27,11 @@ import { useCompanySettings } from "./CompanySettings";
 import { useCustomChart } from "./CustomChart";
 import { useStaticCharge } from "./StaticCharge";
 
+function hasExplicitAiMutationPermission(state, key) {
+  if (!state.user?.role || state.user.is_active === false) return false;
+  return Array.isArray(state.user.role.permissions) && state.user.role.permissions.includes(key);
+}
+
 export const useAuth = defineStore("Auth", {
   state: () => {
     return {
@@ -76,6 +81,11 @@ export const useAuth = defineStore("Auth", {
         localStorage.removeItem("token");
       } catch (_) {}
       delete axios.defaults.headers.common["Authorization"];
+      import("./aiChat")
+        .then(({ useAiChat }) => {
+          useAiChat().resetUserSessionState();
+        })
+        .catch(() => {});
     },
     attemp: async function () {
       const storedToken = localStorage.getItem("token");
@@ -233,6 +243,9 @@ export const useAuth = defineStore("Auth", {
       return state.user.can_recover_password !== false;
     },
     hasPermission: (state) => (key) => {
+      if (String(key || '').startsWith('ai.mutations.')) {
+        return hasExplicitAiMutationPermission(state, key);
+      }
       if (!state.user?.role) return false;
       if (state.user.role.is_super_admin) return true;
       const perms = state.user.role.permissions || [];
@@ -245,6 +258,12 @@ export const useAuth = defineStore("Auth", {
       }
       return perms.includes(key);
     },
+    canProposeAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.propose'),
+    canExecuteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.execute'),
+    canBulkAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.bulk'),
+    canHighImpactAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.high_impact'),
+    canDeleteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.delete'),
+    canViewAiMutationAudit: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.view_audit'),
     canSelectAIModel: (state) => {
       if (!state.user) return false;
       if (state.user.role?.is_super_admin === true) return true;
