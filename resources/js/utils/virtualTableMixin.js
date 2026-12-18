@@ -43,12 +43,23 @@ export default {
     },
   },
   methods: {
+    cancelVirtualTableRafs() {
+      if (this._scrollRaf != null) {
+        cancelAnimationFrame(this._scrollRaf);
+        this._scrollRaf = null;
+      }
+      if (this._resizeRaf != null) {
+        cancelAnimationFrame(this._resizeRaf);
+        this._resizeRaf = null;
+      }
+    },
     onTableScroll(e) {
-      if (this._scrollRaf) cancelAnimationFrame(this._scrollRaf);
+      if (this._scrollRaf != null) cancelAnimationFrame(this._scrollRaf);
       const target = e && e.target;
       if (!target) return;
       const st = target.scrollTop;
       this._scrollRaf = requestAnimationFrame(() => {
+        this._scrollRaf = null;
         this.tableScrollTop = st;
       });
     },
@@ -65,17 +76,24 @@ export default {
         this.tableContainerHeight = this.$refs.tableWrap.clientHeight || 600;
         if (typeof window !== 'undefined' && window.ResizeObserver) {
           this._resizeObserver = new ResizeObserver((entries) => {
+            let nextHeight = null;
             for (const entry of entries) {
               if (entry.target === this.$refs.tableWrap) {
-                const newHeight = Math.round(entry.contentRect.height);
+                const candidate = Math.round(entry.contentRect.height);
                 // Only update when vertical height actually changes (ignores sidebar width animations)
-                if (newHeight > 0 && Math.abs(newHeight - this.tableContainerHeight) >= 2) {
-                  if (this._resizeRaf) cancelAnimationFrame(this._resizeRaf);
-                  this._resizeRaf = requestAnimationFrame(() => {
-                    this.tableContainerHeight = newHeight;
-                  });
+                if (candidate > 0 && Math.abs(candidate - this.tableContainerHeight) >= 2) {
+                  nextHeight = candidate;
                 }
               }
+            }
+            if (nextHeight !== null) {
+              if (this._resizeRaf != null) cancelAnimationFrame(this._resizeRaf);
+              this._resizeRaf = requestAnimationFrame(() => {
+                this._resizeRaf = null;
+                if (this.$refs.tableWrap && this.$refs.tableWrap.isConnected) {
+                  this.tableContainerHeight = nextHeight;
+                }
+              });
             }
           });
           this._resizeObserver.observe(this.$refs.tableWrap);
@@ -83,9 +101,11 @@ export default {
       }
     });
   },
+  deactivated() {
+    this.cancelVirtualTableRafs();
+  },
   beforeUnmount() {
-    if (this._scrollRaf) cancelAnimationFrame(this._scrollRaf);
-    if (this._resizeRaf) cancelAnimationFrame(this._resizeRaf);
+    this.cancelVirtualTableRafs();
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;

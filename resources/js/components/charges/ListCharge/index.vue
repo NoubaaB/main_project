@@ -1881,6 +1881,28 @@ export default {
   overflow: hidden !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+  transition: left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1));
+}
+.app-drawer-rail .lc-fullscreen-mode {
+  transition-duration: var(--nav-drawer-close-ms, 300ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lc-fullscreen-mode,
+  .app-drawer-rail .lc-fullscreen-mode {
+    transition: left 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+}
+.app-drawer-mobile .lc-fullscreen-mode,
+.app-drawer-mobile.app-drawer-rail .lc-fullscreen-mode {
+  left: 0 !important;
+  transition: none !important;
+}
+@media (max-width: 959.98px) {
+  .lc-fullscreen-mode,
+  .app-drawer-rail .lc-fullscreen-mode {
+    left: 0 !important;
+    transition: none !important;
+  }
 }
 .lc-fullscreen-mode .lc-toolbar {
   flex-shrink: 0;

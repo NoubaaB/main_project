@@ -132,22 +132,37 @@ export default {
     this.$nextTick(() => {
       this.updateIndicator();
       // Second tick to account for font rendering or DOM settlements
-      setTimeout(() => {
-        this.updateIndicator();
+      this._initTimer = setTimeout(() => {
+        this._initTimer = null;
+        this.scheduleIndicatorUpdate();
       }, 50);
     });
 
     if (window.ResizeObserver && this.$refs.containerRef) {
       this.resizeObserver = new ResizeObserver(() => {
-        this.updateIndicator();
+        this.scheduleIndicatorUpdate();
       });
       this.resizeObserver.observe(this.$refs.containerRef);
     }
-    window.addEventListener('resize', this.onWindowResize);
+    window.addEventListener('resize', this.onWindowResize, { passive: true });
+  },
+  activated() {
+    this.$nextTick(() => {
+      this.scheduleIndicatorUpdate();
+    });
+  },
+  deactivated() {
+    this.cancelIndicatorRaf();
   },
   beforeUnmount() {
+    this.cancelIndicatorRaf();
+    if (this._initTimer) {
+      clearTimeout(this._initTimer);
+      this._initTimer = null;
+    }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
+      this.resizeObserver = null;
     }
     window.removeEventListener('resize', this.onWindowResize);
   },
@@ -206,15 +221,30 @@ export default {
         this.$emit('change', val);
       }
     },
+    cancelIndicatorRaf() {
+      if (this._indicatorRaf !== null && this._indicatorRaf !== undefined && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(this._indicatorRaf);
+        this._indicatorRaf = null;
+      }
+    },
+    scheduleIndicatorUpdate() {
+      if (typeof window === 'undefined') return;
+      this.cancelIndicatorRaf();
+      this._indicatorRaf = window.requestAnimationFrame(() => {
+        this._indicatorRaf = null;
+        this.updateIndicator();
+      });
+    },
     onWindowResize() {
-      this.updateIndicator();
+      this.scheduleIndicatorUpdate();
     },
     updateIndicator() {
       const container = this.$refs.containerRef;
       const activeBtn = this.buttonRefs.get(this.modelValue);
 
-      if (!container || !activeBtn) {
+      if (!container || !activeBtn || !container.isConnected) {
         this.isIndicatorReady = false;
+        this._lastIndicatorKey = null;
         return;
       }
 
@@ -230,6 +260,12 @@ export default {
       const top = btnRect.top - containerRect.top;
       const width = btnRect.width;
       const height = btnRect.height;
+
+      const indicatorKey = `${left}|${top}|${width}|${height}|${this.color}`;
+      if (this.isIndicatorReady && this._lastIndicatorKey === indicatorKey) {
+        return;
+      }
+      this._lastIndicatorKey = indicatorKey;
 
       this.indicatorStyle = {
         transform: `translate3d(${left}px, ${top}px, 0)`,

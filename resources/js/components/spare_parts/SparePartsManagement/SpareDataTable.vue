@@ -2411,12 +2411,40 @@ tbody .sp-dt-col-pin {
   box-sizing: border-box !important;
   overflow: hidden !important;
   border-radius: 0 !important;
+  transition: left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1));
 }
 
-.sp-dt-fullscreen-in-dialog {
+.app-drawer-rail .sp-dt-fullscreen-mode {
+  transition-duration: var(--nav-drawer-close-ms, 300ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-dt-fullscreen-mode,
+  .app-drawer-rail .sp-dt-fullscreen-mode {
+    transition: left 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+}
+
+.app-drawer-mobile .sp-dt-fullscreen-mode,
+.app-drawer-mobile.app-drawer-rail .sp-dt-fullscreen-mode {
+  left: 0 !important;
+  transition: none !important;
+}
+
+@media (max-width: 959.98px) {
+  .sp-dt-fullscreen-mode,
+  .app-drawer-rail .sp-dt-fullscreen-mode {
+    left: 0 !important;
+    transition: none !important;
+  }
+}
+
+.sp-dt-fullscreen-mode.sp-dt-fullscreen-in-dialog,
+.app-drawer-rail .sp-dt-fullscreen-mode.sp-dt-fullscreen-in-dialog {
   top: 0 !important;
   left: 0 !important;
   z-index: 2600 !important;
+  transition: none !important;
 }
 
 .sp-dt-fullscreen-mode .sp-dt-toolbar,

@@ -1,8 +1,6 @@
 <template>
   <v-app-bar
-    style="z-index: 1002"
     height="58"
-    width="100vw"
     flat
     :class="['systembar-premium', main.is_dark ? 'systembar-dark' : 'systembar-light']"
     elevation="0"
@@ -17,7 +15,7 @@
           color="primary"
           size="36"
           class="systembar-nav-toggle-btn"
-          @click.prevent="main.sidebar_mini = !main.sidebar_mini"
+          @click.prevent="toggleSidebar"
         >
           <v-icon size="19" class="systembar-nav-toggle-icon">{{ main.sidebar_mini ? 'mdi-menu' : 'mdi-menu-open' }}</v-icon>
           <v-tooltip activator="parent" location="bottom">
@@ -1546,6 +1544,13 @@ export default {
     }
   },
   methods: {
+    toggleSidebar() {
+      if (typeof this.main.toggleSidebar === 'function') {
+        this.main.toggleSidebar();
+      } else {
+        this.main.sidebar_mini = !this.main.sidebar_mini;
+      }
+    },
     t(key) {
       const fallbacks = {
         core_analytics: this.lang === 'es' ? 'Analítica e IA' : this.lang === 'fr' ? 'Analytique et IA' : 'Analytics & AI',
@@ -1840,8 +1845,52 @@ export default {
    SystemBar - Redesigned Modern Top Bar
    ============================================================ */
 .systembar-premium {
+  z-index: 1000 !important;
   border: none !important;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+    width var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+    transform var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease !important;
+}
+
+.app-drawer-rail .systembar-premium {
+  transition-duration:
+    var(--nav-drawer-close-ms, 300ms),
+    var(--nav-drawer-close-ms, 300ms),
+    var(--nav-drawer-close-ms, 300ms),
+    200ms,
+    200ms,
+    200ms !important;
+}
+
+.app-drawer-mobile .systembar-premium {
+  left: 0 !important;
+  width: 100% !important;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .systembar-premium,
+  .app-drawer-rail .systembar-premium {
+    transition:
+      left 240ms cubic-bezier(0.42, 0, 0.58, 1),
+      width 240ms cubic-bezier(0.42, 0, 0.58, 1),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease !important;
+  }
+  .app-drawer-mobile .systembar-premium {
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease !important;
+  }
 }
 
 .systembar-light {
@@ -1865,20 +1914,24 @@ export default {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 0 16px;
+  min-width: 0;
+  padding: 0 14px;
   height: 58px;
-  gap: 16px;
+  gap: 12px;
+  overflow: hidden;
 }
 
 /* ---------- Left ---------- */
 .systembar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .systembar-nav-toggle-btn {
+  flex-shrink: 0;
   border-radius: 12px !important;
   transition: transform 120ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
               background-color 180ms ease,
@@ -1911,7 +1964,13 @@ export default {
   }
   .systembar-nav-toggle-btn:hover,
   .systembar-nav-toggle-btn:active,
-  .systembar-nav-toggle-btn:hover .systembar-nav-toggle-icon {
+  .systembar-nav-toggle-btn:hover .systembar-nav-toggle-icon,
+  .stepper-action-btn:hover:not(:disabled),
+  .systembar-context-interactive:hover,
+  .systembar-context-interactive:hover .context-dropdown-arrow,
+  .search-trigger-light:hover,
+  .search-trigger-dark:hover,
+  .dock-btn:hover {
     transform: none !important;
   }
 }
@@ -1919,28 +1978,43 @@ export default {
 .systembar-context-pill {
   display: flex;
   align-items: center;
+  min-width: 0;
+  max-width: clamp(140px, 24vw, 300px);
+  overflow: hidden;
   padding: 4px 12px;
   border-radius: 9999px;
   border: 1px solid transparent;
   font-size: 0.82rem;
   font-weight: 500;
   user-select: none;
-  transition: all 0.3s ease;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .context-section {
   font-weight: 600;
   opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.context-page {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* ---------- Navigation History Stepper Cluster ---------- */
 .systembar-stepper-cluster {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   border-radius: 12px;
   padding: 2px 4px;
   gap: 2px;
-  transition: all 0.2s ease;
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .stepper-light {
@@ -1955,7 +2029,7 @@ export default {
 
 .stepper-action-btn {
   border-radius: 8px !important;
-  transition: all 0.15s ease !important;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity 150ms ease !important;
   color: rgba(var(--v-theme-on-surface), 0.75) !important;
 }
 
@@ -2142,7 +2216,7 @@ export default {
   cursor: pointer;
   outline: none;
   font-family: inherit;
-  transition: all 0.2s ease;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .systembar-context-interactive:hover {
@@ -2174,21 +2248,24 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 1;
+  flex: 1 1 140px;
+  min-width: 0;
   max-width: 440px;
 }
 
 .systembar-search-trigger {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
+  gap: 8px;
+  padding: 6px 12px;
   border-radius: 9999px;
   border: 1px solid;
   cursor: pointer;
   outline: none;
-  transition: all 0.25s ease;
+  overflow: hidden;
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   font-family: inherit;
   font-size: 0.84rem;
 }
@@ -2234,6 +2311,7 @@ export default {
 .search-trigger-badge {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
   font-size: 0.7rem;
   opacity: 0.65;
@@ -2287,7 +2365,7 @@ export default {
   padding: 3px 6px;
   border-radius: 9999px;
   border: 1px solid;
-  transition: all 0.3s ease;
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .dock-light {
@@ -2302,7 +2380,7 @@ export default {
 
 .dock-btn {
   border-radius: 50% !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) !important;
 }
 
 .dock-btn:hover {
@@ -2335,7 +2413,8 @@ export default {
   border: none;
   cursor: pointer;
   outline: none;
-  transition: all 0.2s ease;
+  max-width: 170px;
+  transition: background-color 180ms ease, color 180ms ease;
   font-family: inherit;
 }
 
@@ -2364,6 +2443,10 @@ export default {
 .user-trigger-name {
   font-size: 0.82rem;
   font-weight: 600;
+  max-width: 110px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Panels */
@@ -2537,7 +2620,7 @@ export default {
   border: none;
   background: transparent;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 160ms ease, color 160ms ease;
   width: 100%;
   text-align: left;
   color: inherit;
@@ -2578,7 +2661,7 @@ export default {
 /* Notifications */
 .webpush-bar {
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), .06);
-  transition: all 0.2s ease;
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 .webpush-bar--light {
   background: rgba(66, 165, 245, 0.05);
@@ -2728,9 +2811,122 @@ export default {
 
 .issues-dropdown-item {
   background: rgba(128, 128, 128, 0.03);
-  transition: all 0.2s ease;
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 .issues-dropdown-item:hover {
   background: rgba(128, 128, 128, 0.08);
+}
+
+/* ---------- Responsive Overflow Guards (No Right-Edge Cropping) ---------- */
+@media (max-width: 1360px) {
+  .app-drawer-expanded .systembar-context-pill {
+    max-width: 185px;
+  }
+  .app-drawer-expanded .context-section,
+  .app-drawer-expanded .context-separator {
+    display: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .app-drawer-expanded .systembar-context-pill,
+  .app-drawer-expanded .version-dock-btn {
+    display: none !important;
+  }
+  .app-drawer-expanded .search-trigger-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .systembar-context-pill {
+    max-width: 170px;
+  }
+  .context-section,
+  .context-separator {
+    display: none;
+  }
+  .search-trigger-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .systembar-inner {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .systembar-left {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .systembar-context-pill,
+  .version-dock-btn {
+    display: none !important;
+  }
+}
+
+@media (max-width: 540px) {
+  .systembar-inner {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .systembar-left {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .systembar-stepper-cluster {
+    padding: 2px;
+    gap: 0;
+  }
+  .systembar-center {
+    flex: 0 1 auto;
+  }
+  .systembar-search-trigger {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .search-trigger-text {
+    display: none;
+  }
+  .systembar-dock {
+    gap: 2px;
+    padding: 3px 4px;
+  }
+  .systembar-dock .dock-btn {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+  }
+  .user-profile-trigger {
+    padding: 3px;
+    gap: 0;
+  }
+  .user-trigger-name,
+  .user-trigger-arrow {
+    display: none !important;
+  }
+}
+
+@media (max-width: 440px) {
+  .systembar-inner {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .systembar-left {
+    gap: 4px;
+  }
+  .stepper-action-btn {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+  }
+  #sys-nav-back,
+  #sys-nav-forward,
+  .stepper-sep {
+    display: none !important;
+  }
 }
 </style>

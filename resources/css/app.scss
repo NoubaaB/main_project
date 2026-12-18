@@ -148,24 +148,9 @@ input[type="datetime-local"]::placeholder {
   --table-pin-shadow-right: -3px 0 8px -2px rgba(0, 0, 0, 0.12);
 }
 
-/* =========================================================================
- * FLUID 60FPS HARDWARE-ACCELERATED NAVIGATION DRAWER & MAIN LAYOUT
- * ========================================================================= */
-.v-navigation-drawer,
-.pro-nav-drawer {
-  transition: width 0.28s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.2s ease, border-color 0.2s ease !important;
-  will-change: width;
-  transform: translateZ(0);
-  backface-visibility: hidden;
-}
-
+/* Keep horizontal overflow clipped inside Vuetify navigation drawer content */
 .v-navigation-drawer__content {
   overflow-x: hidden !important;
-}
-
-.v-main {
-  transition: padding-left 0.28s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
-  will-change: padding-left;
 }
 
 .fab_speed_dial {
@@ -375,228 +360,6 @@ input[type="number"],
   --vc-highlight-solid-content-color: #ffffff;
   --vc-dot-bg: #06b6d4;
   --vc-bar-bg: #06b6d4;
-}
-
-/* =========================================================================
- * NAVIGATION DRAWER & GLOBAL OVERLAYS & TOOLTIPS (Theme & Contrast System)
- * ========================================================================= */
-.pro-nav-tooltip,
-.v-overlay__content.pro-nav-tooltip,
-.cyber-tooltip-dark,
-.v-overlay__content.cyber-tooltip-dark {
-  padding: 0 !important;
-  border-radius: 12px !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
-  pointer-events: auto !important;
-  background: rgba(15, 23, 42, 0.96) !important;
-  color: #F8FAFC !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
-}
-
-.pro-nav-tooltip--light,
-.v-overlay__content.pro-nav-tooltip--light,
-.v-theme--light .pro-nav-tooltip,
-.pro-nav-tooltip.theme-light,
-.cyber-tooltip-light,
-.v-overlay__content.cyber-tooltip-light {
-  background: rgba(255, 255, 255, 0.98) !important;
-  color: #0F172A !important;
-  border: 1px solid rgba(15, 23, 42, 0.12) !important;
-  box-shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.04) !important;
-}
-
-/* Base tooltip text defaults when not overridden by theme color */
-.pro-nav-tooltip .pro-tooltip-default-text {
-  color: #F8FAFC;
-}
-.pro-nav-tooltip--light .pro-tooltip-default-text,
-.v-theme--light .pro-nav-tooltip .pro-tooltip-default-text {
-  color: #0F172A;
-}
-
-/* ── Single Leaf & Sub-Nav Tooltip Card ── */
-.pro-single-tooltip-card,
-.pro-subnav-tooltip-card {
-  display: flex !important;
-  align-items: center !important;
-  gap: 12px !important;
-  padding: 8px 14px !important;
-  min-height: 44px !important;
-  white-space: nowrap !important;
-  user-select: none !important;
-  box-sizing: border-box !important;
-}
-
-.pro-single-tooltip-icon-box {
-  width: 28px !important;
-  height: 28px !important;
-  border-radius: 8px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  border: 1px solid !important;
-  flex-shrink: 0 !important;
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
-}
-
-.pro-tooltip-text-col {
-  display: flex !important;
-  flex-direction: column !important;
-  justify-content: center !important;
-  gap: 2px !important;
-  min-width: 0 !important;
-}
-
-.pro-tooltip-title-row {
-  display: flex !important;
-  align-items: center !important;
-  gap: 7px !important;
-}
-
-.pro-tooltip-theme-title {
-  font-size: 13px !important;
-  font-weight: 700 !important;
-  line-height: 1.25 !important;
-  letter-spacing: 0.15px !important;
-}
-
-.pro-tooltip-parent-tag {
-  font-size: 11px !important;
-  font-weight: 500 !important;
-  line-height: 1.2 !important;
-  opacity: 0.9 !important;
-}
-
-.pro-subnav-tooltip-badge {
-  font-size: 9.5px !important;
-  font-weight: 700 !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.5px !important;
-  padding: 2px 8px !important;
-  border-radius: 999px !important;
-  border: 1px solid transparent !important;
-  margin-left: 10px !important;
-  flex-shrink: 0 !important;
-}
-
-/* ── Group Card (Parent Nav with Sub-Navs) ── */
-.pro-group-tooltip-card {
-  padding: 12px 14px !important;
-  min-width: 230px !important;
-  max-width: 300px !important;
-  user-select: none !important;
-  box-sizing: border-box !important;
-}
-
-.pro-group-tooltip-header {
-  display: flex !important;
-  align-items: center !important;
-  gap: 12px !important;
-  padding-bottom: 9px !important;
-  border-bottom: 1px solid transparent !important;
-}
-
-.pro-group-tooltip-header-icon-box {
-  width: 32px !important;
-  height: 32px !important;
-  border-radius: 8px !important;
-  border: 1px solid !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  flex-shrink: 0 !important;
-}
-
-.pro-group-tooltip-title {
-  font-size: 13.5px !important;
-  font-weight: 700 !important;
-  line-height: 1.25 !important;
-  letter-spacing: 0.15px !important;
-}
-
-.pro-group-tooltip-subtitle {
-  font-size: 11px !important;
-  font-weight: 500 !important;
-  line-height: 1.2 !important;
-  margin-top: 1px !important;
-}
-
-.pro-group-tooltip-badge {
-  font-size: 10.5px !important;
-  font-weight: 700 !important;
-  padding: 2px 8px !important;
-  border-radius: 999px !important;
-  border: 1px solid !important;
-  margin-left: auto !important;
-  flex-shrink: 0 !important;
-}
-
-.pro-group-tooltip-divider {
-  width: 100% !important;
-  height: 1px !important;
-  border-top-width: 1px !important;
-  border-top-style: solid !important;
-  margin: 6px 0 8px 0 !important;
-}
-
-.pro-group-tooltip-list {
-  display: flex !important;
-  flex-direction: column !important;
-  gap: 4px !important;
-}
-
-.pro-group-tooltip-item {
-  display: flex !important;
-  align-items: center !important;
-  gap: 11px !important;
-  padding: 7px 10px !important;
-  border-radius: 8px !important;
-  transition: background-color 0.14s ease, transform 0.14s ease !important;
-  text-decoration: none !important;
-}
-.pro-group-tooltip-item:hover {
-  background-color: var(--child-hover-bg, rgba(255, 255, 255, 0.08)) !important;
-  transform: translateX(3px) !important;
-}
-.pro-group-tooltip-item.is-active {
-  background-color: var(--child-active-bg, rgba(255, 255, 255, 0.14)) !important;
-}
-
-.pro-group-tooltip-child-icon {
-  width: 26px !important;
-  height: 26px !important;
-  border-radius: 7px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  border: 1px solid !important;
-  flex-shrink: 0 !important;
-}
-
-.pro-group-tooltip-child-title {
-  font-size: 12.5px !important;
-  font-weight: 600 !important;
-  line-height: 1.25 !important;
-  letter-spacing: 0.1px !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  flex: 1 !important;
-}
-
-.pro-group-tooltip-active-dot {
-  width: 7px !important;
-  height: 7px !important;
-  border-radius: 50% !important;
-  margin-left: auto !important;
-  flex-shrink: 0 !important;
-}
-
-.pro-group-tooltip-arrow {
-  margin-left: auto !important;
-  flex-shrink: 0 !important;
 }
 
 /* Global Vuetify 3 generic tooltip content fallback */
@@ -839,58 +602,45 @@ input[type="number"],
 }
 
 /* =========================================================================
- * NAVIGATION DRAWER SLEEK SCROLLBAR SYSTEM (UNIVERSAL & COMPONENTS)
- * Ultra-sleek 4px rounded pill scrollbar matching NavigationDrawer exactly
+ * SLEEK 4PX SCROLLBAR SYSTEM (Explicit Containers, Zero Universal * Hover)
  * ========================================================================= */
-
-/* Universal Scrollbar Engine */
-*,
-*::before,
-*::after {
-  scrollbar-width: thin !important;
-  scrollbar-color: rgba(0, 0, 0, 0.12) transparent !important;
-}
-
-*:hover {
-  scrollbar-color: rgba(0, 0, 0, 0.32) transparent !important;
-}
-
 ::-webkit-scrollbar {
-  width: 4px !important;
-  height: 4px !important;
+  width: 4px;
+  height: 4px;
 }
 
 ::-webkit-scrollbar-button {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent !important;
-  margin: 2px 0 !important;
+  background: transparent;
+  margin: 2px 0;
 }
 
 ::-webkit-scrollbar-corner {
-  background: transparent !important;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12) !important;
-  border-radius: 999px !important;
-  transition: background 0.2s ease, opacity 0.2s ease !important;
+  background: rgba(0, 0, 0, 0.12);
+  border-radius: 999px;
+  transition: background 0.2s ease, opacity 0.2s ease;
 }
 
-*:hover::-webkit-scrollbar-thumb,
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.32) !important;
+  background: rgba(0, 0, 0, 0.32);
 }
 
 ::-webkit-scrollbar-thumb:active {
-  background: rgba(0, 0, 0, 0.55) !important;
+  background: rgba(0, 0, 0, 0.55);
 }
 
 /* Explicit Table Wrappers, Overlays, and Container Classes */
+html,
+body,
 .lc-table-wrap,
 .lp-table-wrap,
 .ls-table-wrap,
@@ -911,7 +661,6 @@ input[type="number"],
 .lc-detail-group,
 .lp-detail-group,
 .ls-detail-group,
-.v-navigation-drawer__content,
 .v-card-text,
 .v-overlay-container,
 .v-list,
@@ -924,46 +673,46 @@ input[type="number"],
 .ai-history-scroll,
 .ai-triggers-panel,
 .ai-md-table-wrap {
-  scrollbar-width: thin !important;
-  scrollbar-color: rgba(0, 0, 0, 0.12) transparent !important;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.12) transparent;
 
   &:hover {
-    scrollbar-color: rgba(0, 0, 0, 0.32) transparent !important;
+    scrollbar-color: rgba(0, 0, 0, 0.32) transparent;
   }
 
   &::-webkit-scrollbar {
-    width: 4px !important;
-    height: 4px !important;
+    width: 4px;
+    height: 4px;
   }
 
   &::-webkit-scrollbar-button {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   &::-webkit-scrollbar-track {
-    background: transparent !important;
-    margin: 2px 0 !important;
+    background: transparent;
+    margin: 2px 0;
   }
 
   &::-webkit-scrollbar-corner {
-    background: transparent !important;
+    background: transparent;
   }
 
   &::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.12) !important;
-    border-radius: 999px !important;
-    transition: background 0.2s ease, opacity 0.2s ease !important;
+    background: rgba(0, 0, 0, 0.12);
+    border-radius: 999px;
+    transition: background 0.2s ease, opacity 0.2s ease;
   }
 
   &:hover::-webkit-scrollbar-thumb,
   &::-webkit-scrollbar-thumb:hover {
-    background: rgba(0, 0, 0, 0.32) !important;
+    background: rgba(0, 0, 0, 0.32);
   }
 
   &::-webkit-scrollbar-thumb:active {
-    background: rgba(0, 0, 0, 0.55) !important;
+    background: rgba(0, 0, 0, 0.55);
   }
 }
 
@@ -971,28 +720,19 @@ input[type="number"],
 .theme-dark,
 .v-theme--dark,
 [data-theme="dark"] {
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.32);
+  }
+
+  ::-webkit-scrollbar-thumb:active {
+    background: rgba(255, 255, 255, 0.55);
+  }
+
   &,
-  * {
-    scrollbar-color: rgba(255, 255, 255, 0.12) transparent !important;
-
-    &:hover {
-      scrollbar-color: rgba(255, 255, 255, 0.32) transparent !important;
-    }
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12) !important;
-  }
-
-  *:hover::-webkit-scrollbar-thumb,
-  *::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.32) !important;
-  }
-
-  *::-webkit-scrollbar-thumb:active {
-    background: rgba(255, 255, 255, 0.55) !important;
-  }
-
   .lc-table-wrap,
   .lp-table-wrap,
   .ls-table-wrap,
@@ -1013,7 +753,6 @@ input[type="number"],
   .lc-detail-group,
   .lp-detail-group,
   .ls-detail-group,
-  .v-navigation-drawer__content,
   .v-card-text,
   .v-overlay-container,
   .v-list,
@@ -1026,23 +765,23 @@ input[type="number"],
   .ai-history-scroll,
   .ai-triggers-panel,
   .ai-md-table-wrap {
-    scrollbar-color: rgba(255, 255, 255, 0.12) transparent !important;
+    scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
 
     &:hover {
-      scrollbar-color: rgba(255, 255, 255, 0.32) transparent !important;
+      scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
     }
 
     &::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.12) !important;
+      background: rgba(255, 255, 255, 0.12);
     }
 
     &:hover::-webkit-scrollbar-thumb,
     &::-webkit-scrollbar-thumb:hover {
-      background: rgba(255, 255, 255, 0.32) !important;
+      background: rgba(255, 255, 255, 0.32);
     }
 
     &::-webkit-scrollbar-thumb:active {
-      background: rgba(255, 255, 255, 0.55) !important;
+      background: rgba(255, 255, 255, 0.55);
     }
   }
 }
@@ -1162,6 +901,31 @@ input[type="number"],
     border-top: none;
     border-right: none;
     border-bottom: none;
+    transition:
+      left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+      box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1),
+      border-color 200ms cubic-bezier(0.23, 1, 0.32, 1),
+      border-radius 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+.app-drawer-rail .ai-shell-window.ai-shell--expanded {
+  transition-duration:
+    var(--nav-drawer-close-ms, 300ms),
+    200ms,
+    200ms,
+    220ms;
+}
+
+.app-drawer-mobile .ai-shell-window.ai-shell--expanded {
+  left: 0 !important;
+  transition: none !important;
+}
+
+@media (max-width: 959.98px) {
+  .ai-shell-window.ai-shell--expanded {
+    left: 0 !important;
+    transition: none !important;
   }
 }
 
@@ -1494,6 +1258,22 @@ input[type="number"],
   .ai-shell-window,
   .ai-shell-window.ai-shell--animating {
     transition: none !important;
+  }
+
+  .ai-shell-window.ai-shell--expanded,
+  .app-drawer-rail .ai-shell-window.ai-shell--expanded {
+    transition: left 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+
+  .app-drawer-mobile .ai-shell-window.ai-shell--expanded {
+    transition: none !important;
+  }
+
+  @media (max-width: 959.98px) {
+    .ai-shell-window.ai-shell--expanded,
+    .app-drawer-rail .ai-shell-window.ai-shell--expanded {
+      transition: none !important;
+    }
   }
 
   .ai-shell-header-btn,
