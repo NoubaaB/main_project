@@ -19,3 +19,5 @@ yarn-error.log
 /.zed
 *.sql
 /scratch
+.env
+*_PROMPT.md
