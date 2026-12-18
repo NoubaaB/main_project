@@ -271,6 +271,8 @@ export default {
             warehouse_id: d.warehouse_id,
             warehouse_operation: d.warehouse_operation,
             truck_id: d.truck_id,
+            selected_balance_id: d.selected_balance_id ?? null,
+            entry_bon: d.entry_bon ?? null,
           })),
           total_price: shipping.total_price,
           total_weight: shipping.total_weight,
@@ -323,7 +325,7 @@ export default {
         sessionStorage.removeItem('detail_shippings_draft');
         this.showSnackbarFromSnapshot(snapshot);
         this.$router.push({ name: 'list_shipping' });
-      } catch (err) { this.main.add_snackbar({ show: true, message: this.$t('shipping_update_failed'), color: 'error' }); }
+      } catch (err) { this.main.add_snackbar({ show: true, message: err.response?.data?.message || this.$t('shipping_update_failed'), color: 'error' }); }
       this.submitting = false;
     },
   },

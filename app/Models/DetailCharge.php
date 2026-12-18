@@ -13,7 +13,8 @@ class DetailCharge extends Model
     protected $fillable = [
         'charge_id', 'detail_charge_category_id', 'article_description',
         'stockable_type', 'stockable_id', 'weight', 'unit_price', 'total_price',
-        'weight_invoice', 'package_type_id', 'nbr_box', 'warehouse_id', 'warehouse_operation', 'truck_id', 'supplier_id',
+        'weight_invoice', 'package_type_id', 'nbr_box', 'warehouse_id', 'warehouse_operation',
+        'selected_balance_id', 'entry_bon', 'truck_id', 'supplier_id',
     ];
 
     protected $casts = [
@@ -22,6 +23,7 @@ class DetailCharge extends Model
         'unit_price' => 'decimal:2',
         'total_price' => 'decimal:2',
         'nbr_box' => 'decimal:2',
+        'selected_balance_id' => 'integer',
     ];
 
     public function charge()
@@ -47,6 +49,11 @@ class DetailCharge extends Model
     public function warehouse()
     {
         return $this->belongsTo(Warehouse::class);
+    }
+
+    public function selectedBalance()
+    {
+        return $this->belongsTo(WarehouseBalance::class, 'selected_balance_id');
     }
 
     public function truck()

@@ -308,6 +308,8 @@ export default {
             warehouse_id: d.warehouse_id,
             warehouse_operation: d.warehouse_operation,
             truck_id: d.truck_id,
+            selected_balance_id: d.selected_balance_id ?? null,
+            entry_bon: d.entry_bon ?? null,
           })),
           total_price: prod.total_price,
           total_weight: prod.total_weight,

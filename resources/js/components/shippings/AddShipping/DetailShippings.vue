@@ -70,9 +70,50 @@
       <!-- Add Detail Entry Form -->
       <div v-if="entryForms[group.category.id]" class="detail-entry-grid mb-3">
         <v-row dense>
-          <!-- === WAREHOUSE-FIRST FLOW (allow_warehouse + stock_out) === -->
+          <!-- === STAGE 7 LOT-TRACKED FLOW (allow_warehouse + stock_out: Fish Type first -> Entry Bon) === -->
           <template v-if="isWhFlow(group.category)">
-            <!-- Step 1: Warehouse / Chamber -->
+            <!-- Step 1: Fish Type / Article FIRST -->
+            <v-col cols="12" sm="6">
+              <v-autocomplete
+                v-model="entryForms[group.category.id].stockable_id"
+                :items="getStockOpts(group.category)"
+                :label="$t('lot_step1_fish_type')"
+                chips
+                density="compact"
+                variant="outlined"
+                rounded
+                color="#4643a0"
+                class="text-shipping"
+                hide-details
+                clearable
+                prepend-inner-icon="mdi-fish"
+                @update:modelValue="onWhArticleChange(group.category)"
+              >
+                <template #chip="{ item }">
+                  <v-chip color="#4643a0" closable variant="tonal" @click:close="clearWhArticle(group.category)">
+                    {{ item.title }}
+                  </v-chip>
+                </template>
+              </v-autocomplete>
+            </v-col>
+
+            <!-- Step 2: Entry Bon / Lot Selector (live remaining from ledger, no auto-FIFO) -->
+            <v-col cols="12" sm="6">
+              <LotBonSelector
+                v-model="entryForms[group.category.id].selected_balance_id"
+                :stockable-type="group.category.article_type"
+                :stockable-id="entryForms[group.category.id].stockable_id"
+                :warehouse-id="entryForms[group.category.id].warehouse_id"
+                :requested-qty="getRequestedQty(group.category)"
+                :local-deductions="localDeductions"
+                :refresh-trigger="warehouseStore.lotVersion"
+                color="#4643a0"
+                :label="$t('lot_step2_entry_bon')"
+                @lot-selected="lot => onLotSelected(group.category, lot)"
+              />
+            </v-col>
+
+            <!-- Optional Warehouse / Chamber Filter (auto-filled from selected lot or linked client chamber) -->
             <v-col cols="12">
               <div class="chamber-selector-box pa-2 px-3 rounded-lg" :class="{ 'chamber-selector-box--linked': whSelectData.linkedChambers.length > 0 }">
                 <div v-if="whSelectData.linkedChambers.length > 0" class="d-flex align-center flex-wrap ga-1 mb-2">
@@ -206,109 +247,7 @@
               </div>
             </v-col>
 
-            <!-- Step 2: Article (filtered by warehouse stock) -->
-            <v-col cols="12" sm="6" v-if="entryForms[group.category.id].warehouse_id">
-              <v-autocomplete
-                v-model="entryForms[group.category.id].stockable_id"
-                :items="getWhArticleOpts(group.category)"
-                :label="$t('type_article')"
-                chips
-                density="compact"
-                variant="outlined"
-                rounded
-                color="#4643a0"
-                class="text-shipping"
-                hide-details
-                prepend-inner-icon="mdi-package-variant"
-                :loading="balLoading[group.category.id]"
-                @update:modelValue="onWhArticleChange(group.category)"
-              >
-                <template #chip="{ item }">
-                  <v-chip color="#4643a0" closable variant="tonal" @click:close="clearWhArticle(group.category)">
-                    {{ item.title }}
-                  </v-chip>
-                </template>
-                <template #item="{ item, props: p }">
-                  <v-list-item v-bind="p">
-                    <template #append>
-                      <v-chip size="x-small" color="teal" variant="tonal" class="font-weight-bold">
-                        {{ item.raw.remainLabel }}
-                      </v-chip>
-                    </template>
-                  </v-list-item>
-                </template>
-                <template #no-data>
-                  <v-list-item v-if="!balLoading[group.category.id]">
-                    <v-list-item-title class="text-caption text-medium-emphasis">
-                      <v-icon size="14" class="mr-1">mdi-alert-circle-outline</v-icon>
-                      {{ $t('no_stock_in_warehouse') }}
-                    </v-list-item-title>
-                  </v-list-item>
-                </template>
-              </v-autocomplete>
-            </v-col>
-
-            <!-- Step 3: Tracking Number -->
-            <v-col cols="12" sm="6" v-if="entryForms[group.category.id].stockable_id && entryForms[group.category.id].warehouse_id">
-              <v-autocomplete
-                v-model="entryForms[group.category.id].selected_balance_id"
-                :items="getWhBalanceOpts(group.category)"
-                :label="$t('select_tracking_number')"
-                chips
-                density="compact"
-                variant="outlined"
-                rounded
-                color="#4643a0"
-                class="text-shipping"
-                hide-details
-                clearable
-                prepend-inner-icon="mdi-barcode"
-                @update:modelValue="onBalSelect(group.category)"
-              >
-                <template #chip="{ item }">
-                  <v-chip color="teal" closable variant="tonal" @click:close="clearBal(group.category)">
-                    {{ item.title }}
-                  </v-chip>
-                </template>
-                <template #item="{ item, props: p }">
-                  <v-list-item v-bind="p" :subtitle="item.raw.sub">
-                    <template #prepend>
-                      <v-icon size="18" color="teal" class="mr-2">mdi-package-variant</v-icon>
-                    </template>
-                  </v-list-item>
-                </template>
-                <template #no-data>
-                  <v-list-item>
-                    <v-list-item-title class="text-caption text-medium-emphasis">
-                      <v-icon size="14" class="mr-1">mdi-alert-circle-outline</v-icon>
-                      {{ $t('no_tracking_numbers_available') }}
-                    </v-list-item-title>
-                  </v-list-item>
-                </template>
-              </v-autocomplete>
-            </v-col>
-
-            <!-- Balance Info Strip -->
-            <v-col cols="12" v-if="getSelBal(group.category)" class="py-1">
-              <div class="d-flex align-center ga-2 px-2 py-1 rounded-lg bg-surface-variant flex-wrap text-caption">
-                <v-icon size="16" color="teal">mdi-information-outline</v-icon>
-                <span class="text-medium-emphasis">{{ $t('remaining_stock') }}:</span>
-                <v-chip size="x-small" color="teal" variant="tonal" class="font-weight-bold">
-                  {{ main.formatDisplayNumber(getSelBalRemain(group.category)) }} {{ getSelBalUnit(group.category) }}
-                </v-chip>
-                <span class="text-medium-emphasis ml-2">{{ $t('initial_stock') }}:</span>
-                <v-chip size="x-small" color="grey" variant="tonal">
-                  <template v-if="getSelBal(group.category).stockable_type === 'PackageType' && getSelBal(group.category).package_count > 0">
-                    {{ main.formatDisplayNumber(getSelBal(group.category).package_count) }} {{ $t('boxes') }}
-                  </template>
-                  <template v-else>
-                    {{ main.formatDisplayNumber(getSelBal(group.category).total_weight) }} Kg
-                  </template>
-                </v-chip>
-              </div>
-            </v-col>
-
-            <!-- Remaining fields after tracking selected -->
+            <!-- Remaining fields after entry bon selected -->
             <template v-if="entryForms[group.category.id].selected_balance_id || !isWhFlow(group.category)">
               <v-col cols="12" sm="6" v-if="group.category.allow_weight">
                 <v-text-field
@@ -759,7 +698,7 @@
                     variant="text"
                     size="x-small"
                     class="ml-1"
-                    :color="hasFilter(group.category.id, col.key) ? 'info' : 'grey'"
+                    :color="hasFilter(group.category.id, col.key) ? '#4643a0' : 'grey'"
                   >
                     <v-icon size="13">mdi-filter</v-icon>
                   </v-btn>
@@ -831,6 +770,14 @@
 
           <template #item.total_price="{ item }">
             <span class="font-weight-bold text-success fnm-currency-num">{{ main.formatDisplayNumber(item.total_price) }} {{ main.currency }}</span>
+          </template>
+
+          <template #item.entry_bon="{ item }">
+            <v-chip v-if="item.entry_bon || item.selected_balance_id" size="small" color="#4643a0" variant="tonal" class="font-weight-bold">
+              <v-icon size="12" class="mr-1">mdi-barcode</v-icon>
+              {{ item.entry_bon || `#${item.selected_balance_id}` }}
+            </v-chip>
+            <span v-else class="text-grey">—</span>
           </template>
 
           <template #item.warehouse="{ item }">
@@ -929,6 +876,7 @@ import { useMain } from '@/stores/Main';
 import { useDetailShippingCategory } from '@/stores/DetailShippingCategory';
 import { useAuth } from '@/stores/Auth';
 import { useWarehouse } from '@/stores/Warehouse';
+import LotBonSelector from '@/components/warehouses/shared/LotBonSelector.vue';
 import {
   buildGroupedWarehouseOptions,
   filterWarehousesByScope,
@@ -943,6 +891,7 @@ const MODULE_HEX = '#4643a0';
 
 export default {
   name: 'DetailShippings',
+  components: { LotBonSelector },
   data() {
     return {
       entryForms: {},
@@ -951,6 +900,7 @@ export default {
       selectedItems: {},
       whBalances: {},
       whBalancesWarehouseId: {},
+      selectedLots: {},
       balLoading: {},
       localDeductions: {},
       whScope: {},
@@ -1099,7 +1049,10 @@ export default {
         package_type_id: null,
         nbr_box: null,
         selected_balance_id: null,
+        entry_bon: null,
+        expected_lock_version: null,
       };
+      this.selectedLots[catId] = null;
       this.manualWhSelected[catId] = false;
       this.userClearedWh[catId] = false;
       this.autoSelectedWh[catId] = null;
@@ -1297,6 +1250,10 @@ export default {
       if (category.allow_price && (!category.allow_weight || !category.allow_unit_price) && (!f.total_price || f.total_price <= 0)) return false;
       if (category.allow_package_type && !f.package_type_id) return false;
       if (category.allow_warehouse && !f.warehouse_id) return false;
+      if (this.isWhFlow(category)) {
+        if (!f.selected_balance_id) return false;
+        if (this.isWtOver(category)) return false;
+      }
       return true;
     },
     onFormEnterKey(category) {
@@ -1326,6 +1283,8 @@ export default {
         package_type_id: f.package_type_id || (cat.article_type === 'PackageType' ? f.stockable_id : null),
         nbr_box: f.nbr_box,
         selected_balance_id: f.selected_balance_id,
+        entry_bon: f.entry_bon || this.selectedLots[cat.id]?.bonDisplay || this.selectedLots[cat.id]?.entry_bon || null,
+        expected_lock_version: f.expected_lock_version ?? this.selectedLots[cat.id]?.lock_version ?? null,
       });
 
       // Track local deduction for frontend sync
@@ -1364,6 +1323,8 @@ export default {
         package_type_id: item.package_type_id,
         nbr_box: item.nbr_box,
         selected_balance_id: item.selected_balance_id || null,
+        entry_bon: item.entry_bon || null,
+        expected_lock_version: item.expected_lock_version ?? null,
       };
       this.shippingStore.remove_detail(item._uid);
       if (item.warehouse_id && this.isWhFlow(cat)) {
@@ -1422,6 +1383,7 @@ export default {
       if (cat.allow_unit_price) h.push({ title: this.$t('unit_price'), key: 'unit_price', sortable: false });
       if (cat.allow_price) h.push({ title: this.$t('total_price'), key: 'total_price', sortable: false });
       if (cat.allow_warehouse) h.push({ title: this.$t('warehouse'), key: 'warehouse', sortable: false });
+      if (this.isWhFlow(cat)) h.push({ title: this.$t('lot_entry_bon'), key: 'entry_bon', sortable: false });
       h.push({ title: this.$t('actions'), key: 'actions', sortable: false, width: 144 });
       return h;
     },
@@ -1433,6 +1395,7 @@ export default {
       if (key === 'package_type') return item.package_type_id ? this.getPackageTypeName(item.package_type_id) : '';
       if (key === 'nbr_box') return item.nbr_box != null ? String(item.nbr_box) : '';
       if (key === 'warehouse') return item.warehouse_id ? this.getWarehouseDisplay(item.warehouse_id) : '';
+      if (key === 'entry_bon') return item.entry_bon || (item.selected_balance_id ? `#${item.selected_balance_id}` : '');
       if (['weight', 'weight_invoice', 'unit_price', 'total_price'].includes(key)) return item[key] != null ? String(item[key]) : '';
       return item[key] != null ? String(item[key]) : '';
     },
@@ -1583,12 +1546,42 @@ export default {
         };
       }).filter(o => o._remain > 0);
     },
+    getRequestedQty(category) {
+      const f = this.entryForms[category.id];
+      if (!f) return 0;
+      return (category.article_type === 'PackageType' && f.nbr_box > 0) ? (parseFloat(f.nbr_box) || 0) : (parseFloat(f.weight) || 0);
+    },
+    onLotSelected(category, lot) {
+      this.selectedLots[category.id] = lot || null;
+      const f = this.entryForms[category.id];
+      if (!f) return;
+      if (lot) {
+        f.entry_bon = lot.entry_bon || lot.bonDisplay || lot.reception_tracking_number || null;
+        f.expected_lock_version = lot.lock_version ?? null;
+        if (lot.warehouse_id && Number(f.warehouse_id || 0) !== Number(lot.warehouse_id)) {
+          f.warehouse_id = Number(lot.warehouse_id);
+          this.manualWhSelected[category.id] = true;
+          this.userClearedWh[category.id] = false;
+        }
+        if (category.article_type === 'PackageType') {
+          f.package_type_id = f.stockable_id;
+        }
+      } else {
+        f.entry_bon = null;
+        f.expected_lock_version = null;
+      }
+    },
     getSelBal(category) {
+      if (this.selectedLots[category.id]) return this.selectedLots[category.id];
       const f = this.entryForms[category.id];
       if (!f?.selected_balance_id) return null;
       return (this.whBalances[category.id] || []).find(b => b.id === f.selected_balance_id) || null;
     },
     getSelBalRemain(category) {
+      const lot = this.selectedLots[category.id];
+      if (lot && lot.effectiveRemaining != null) {
+        return Number(lot.effectiveRemaining);
+      }
       const bal = this.getSelBal(category);
       if (!bal) return 0;
       const ded = this._getDeduction(bal.id);
@@ -1601,6 +1594,8 @@ export default {
       return Math.max(0, parseFloat(bal.remaining_weight || 0) - ded);
     },
     getSelBalUnit(category) {
+      const lot = this.selectedLots[category.id];
+      if (lot?.unitLabel) return lot.unitLabel;
       const bal = this.getSelBal(category);
       if (!bal) return 'Kg';
       if (bal.stockable_type === 'PackageType') return this.$t('boxes');
@@ -1609,32 +1604,28 @@ export default {
     onWhChange(category) {
       const f = this.entryForms[category.id];
       if (f) {
-        f.stockable_id = null;
-        f.selected_balance_id = null;
-      }
-      if (f?.warehouse_id) {
-        this.fetchWhBalances(category);
-      } else {
-        this.whBalances[category.id] = [];
-        this.whBalancesWarehouseId[category.id] = null;
-        this.whBalances = { ...this.whBalances };
+        const selLot = this.selectedLots[category.id];
+        if (selLot && f.warehouse_id && Number(selLot.warehouse_id) !== Number(f.warehouse_id)) {
+          f.selected_balance_id = null;
+          f.entry_bon = null;
+          f.expected_lock_version = null;
+          this.selectedLots[category.id] = null;
+        }
       }
     },
     clearWh(category) {
       const f = this.entryForms[category.id];
       if (f) {
         f.warehouse_id = null;
-        f.stockable_id = null;
-        f.selected_balance_id = null;
       }
-      this.whBalances[category.id] = [];
-      this.whBalancesWarehouseId[category.id] = null;
-      this.whBalances = { ...this.whBalances };
     },
     onWhArticleChange(category) {
       const f = this.entryForms[category.id];
       if (f) {
         f.selected_balance_id = null;
+        f.entry_bon = null;
+        f.expected_lock_version = null;
+        this.selectedLots[category.id] = null;
         if (category.article_type === 'PackageType') {
           f.package_type_id = f.stockable_id;
         }
@@ -1645,6 +1636,9 @@ export default {
       if (f) {
         f.stockable_id = null;
         f.selected_balance_id = null;
+        f.entry_bon = null;
+        f.expected_lock_version = null;
+        this.selectedLots[category.id] = null;
       }
     },
     onBalSelect(category) {

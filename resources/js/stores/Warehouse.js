@@ -11,6 +11,8 @@ const HUB_SYNC_MODELS = new Set([
     "Warehouse",
     "WarehouseBalance",
     "WarehouseBalanceOperation",
+    "StockLot",
+    "StockLotMovement",
     "FishTypeWap",
     "Inventory",
     "WarehouseTransfer",
@@ -32,6 +34,7 @@ export const useWarehouse = defineStore("warehouse", {
         loading: false,
         categoriesLoading: false,
         hubVersion: 0,
+        lotVersion: 0,
     }),
     actions: {
         /**
@@ -44,6 +47,7 @@ export const useWarehouse = defineStore("warehouse", {
                 if (!data || !data.model) return;
                 if (HUB_SYNC_MODELS.has(data.model)) {
                     this.hubVersion += 1;
+                    this.lotVersion += 1;
                 }
                 if (data.model === "Warehouse") {
                     if (data.action === "deleted" && data.record_id) {
@@ -73,6 +77,11 @@ export const useWarehouse = defineStore("warehouse", {
                     );
                 }
             });
+        },
+
+        bumpLotVersion() {
+            this.lotVersion += 1;
+            this.hubVersion += 1;
         },
 
         async fetchWarehouses(params = {}) {

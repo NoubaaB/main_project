@@ -131,7 +131,16 @@
       />
     </div>
 
-    <!-- MODE 2: STATISTICS OVER TIME VIEW -->
+    <!-- MODE 2: LOT / BON LEDGER & STOCK ON ANY DAY VIEW -->
+    <div v-else-if="currentMode === 'lots'" class="wh-hub-lots-pane">
+      <StockLotLedgerPanel
+        :scope="scope"
+        :warehouses="scopedWarehouses"
+        :refresh-version="hubRefreshVersion"
+      />
+    </div>
+
+    <!-- MODE 3: STATISTICS OVER TIME VIEW -->
     <div v-else class="wh-hub-statistics-pane">
       <WarehouseStatisticsView
         :scope="scope"
@@ -291,6 +300,7 @@ import WarehouseBalanceTimelineDialog from './hub/WarehouseBalanceTimelineDialog
 import WarehouseArticleWapChartDialog from './hub/WarehouseArticleWapChartDialog.vue';
 import WarehouseHierarchyTable from './hub/WarehouseHierarchyTable.vue';
 import WarehouseStatisticsView from './hub/WarehouseStatisticsView.vue';
+import StockLotLedgerPanel from './hub/StockLotLedgerPanel.vue';
 
 defineOptions({ name: 'WarehouseDashboard' });
 
@@ -350,7 +360,7 @@ const activeState = computed(() => scopeCache[scope.value]);
 const currentMode = computed({
   get: () => activeState.value.mode,
   set: (val) => {
-    activeState.value.mode = val === 'statistics' ? 'statistics' : 'dashboard';
+    activeState.value.mode = ['dashboard', 'lots', 'statistics'].includes(val) ? val : 'dashboard';
   },
 });
 
@@ -460,6 +470,11 @@ const modeToggleItems = computed(() => [
     value: 'dashboard',
     label: tLabel('wh_mode_dashboard', 'Dashboard'),
     icon: 'mdi-view-dashboard-outline',
+  },
+  {
+    value: 'lots',
+    label: tLabel('wh_mode_lots', 'Lot Ledger'),
+    icon: 'mdi-barcode-scan',
   },
   {
     value: 'statistics',
@@ -791,6 +806,8 @@ const HUB_SYNC_MODELS = new Set([
   'Warehouse',
   'WarehouseBalance',
   'WarehouseBalanceOperation',
+  'StockLot',
+  'StockLotMovement',
   'FishTypeWap',
   'Inventory',
   'WarehouseTransfer',
@@ -911,6 +928,7 @@ onBeforeUnmount(() => {
 }
 
 .wh-hub-dashboard-pane,
+.wh-hub-lots-pane,
 .wh-hub-statistics-pane {
   display: flex;
   flex-direction: column;
