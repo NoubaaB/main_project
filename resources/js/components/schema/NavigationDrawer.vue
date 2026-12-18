@@ -16,6 +16,7 @@
     :class="[
       main.is_dark ? 'drawer-theme-dark' : 'drawer-theme-light',
       isRailMode ? 'drawer-is-rail' : 'drawer-is-expanded',
+      isRailMode && isRailSettled ? 'drawer-rail-settled' : '',
       isMobileViewport ? 'drawer-is-mobile' : 'drawer-is-desktop'
     ]"
     @click="handleDrawerClick"
@@ -170,7 +171,7 @@
               <div class="pro-item-active-bar" :style="{ backgroundColor: item.color }"></div>
               <div
                 class="pro-icon-box"
-                :style="{ backgroundColor: hexToRgba(item.color, isRouteActive(item.url) ? 0.22 : 0.1) }"
+                :style="getItemIconBoxStyle(item, isRouteActive(item.url))"
               >
                 <v-icon size="17" :color="item.color">{{ item.icon }}</v-icon>
               </div>
@@ -208,7 +209,7 @@
                 <div class="pro-item-active-bar" :style="{ backgroundColor: item.color }"></div>
                 <div
                   class="pro-icon-box"
-                  :style="{ backgroundColor: hexToRgba(item.color, isAnyChildActive(item) ? 0.22 : 0.1) }"
+                  :style="getItemIconBoxStyle(item, isAnyChildActive(item))"
                 >
                   <v-icon size="17" :color="item.color">{{ item.icon }}</v-icon>
                 </div>
@@ -216,10 +217,7 @@
                   <span class="pro-item-title">{{ item.title }}</span>
                   <span
                     class="pro-group-count-pill ml-auto mr-1"
-                    :style="{
-                      color: getAccessibleThemeColor(item.color, main.is_dark),
-                      backgroundColor: hexToRgba(item.color, main.is_dark ? 0.2 : 0.14)
-                    }"
+                    :style="getGroupCountPillStyle(item)"
                   >
                     {{ item.children.length }}
                   </span>
@@ -233,10 +231,10 @@
                 </div>
               </div>
 
-              <!-- Rail Mode Mini Sub-navs Column (Smooth CSS Grid Accordion) -->
+              <!-- Rail Mode Mini Sub-navs Column (Unfolds cleanly only after width settles at 70px) -->
               <div
                 class="pro-rail-subnavs-accordion"
-                :class="{ 'rail-subnavs-expanded': isRailMode && isGroupExpanded(item.id) }"
+                :class="{ 'rail-subnavs-expanded': isRailMode && isRailSettled && isGroupExpanded(item.id) }"
               >
                 <div class="pro-rail-subnavs-inner">
                   <div class="pro-rail-subnavs-col">
@@ -246,7 +244,7 @@
                       class="pro-rail-sub-item cursor-pointer"
                       :class="{ 'is-active': isRouteActive(child[2]) }"
                       role="link"
-                      :tabindex="isRailMode && isGroupExpanded(item.id) ? 0 : -1"
+                      :tabindex="isRailMode && isRailSettled && isGroupExpanded(item.id) ? 0 : -1"
                       :aria-label="child[1]"
                       :aria-current="isRouteActive(child[2]) ? 'page' : undefined"
                       @click.stop="handleRailSubItemClick(child[2])"
@@ -259,10 +257,7 @@
                     >
                       <div
                         class="pro-rail-sub-icon-box"
-                        :style="{
-                          backgroundColor: hexToRgba(getChildColor(child, item), isRouteActive(child[2]) ? 0.3 : 0.12),
-                          borderColor: isRouteActive(child[2]) ? getChildColor(child, item) : hexToRgba(getChildColor(child, item), 0.25)
-                        }"
+                        :style="getRailSubIconStyle(child, item, msIdx, isRouteActive(child[2]))"
                       >
                         <v-icon size="14" :color="getChildColor(child, item)">
                           {{ child[0] || 'mdi-circle-small' }}
@@ -296,7 +291,7 @@
                     <div class="pro-subnav-tree-line"></div>
                     <div
                       class="pro-subnav-icon-pill"
-                      :style="{ backgroundColor: hexToRgba(getChildColor(child, item), 0.12) }"
+                      :style="getSubIconPillStyle(child, item, cIdx)"
                     >
                       <v-icon size="13" :color="getChildColor(child, item)">
                         {{ child[0] || 'mdi-circle-small' }}
@@ -304,7 +299,7 @@
                     </div>
                     <span
                       class="pro-subnav-title"
-                      :style="{ color: isRouteActive(child[2]) ? getAccessibleThemeColor(getChildColor(child, item), main.is_dark) : (main.is_dark ? '#CBD5E1' : '#334155') }"
+                      :style="getSubTitleStyle(child, item, cIdx, isRouteActive(child[2]))"
                     >
                       {{ child[1] }}
                     </span>
@@ -542,18 +537,439 @@
 </template>
 
 <script>
+import { markRaw } from 'vue';
+import { useWebWorkerFn } from '@vueuse/core';
 import { useDashboardWaiter } from '@/stores/DashboardWaiter';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { useCompanySettings } from '@/stores/CompanySettings';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
 
+// ============================================================================
+// Pure, self-contained Web Worker functions (no external closures, no Proxies,
+// no localDependencies so Vite production minification cannot break fn.toString())
+// ============================================================================
+
+function processLogoPixelsWorker(pixels, w, h) {
+  if (!pixels || !w || !h || pixels.length < 4) {
+    return { changed: false, pixels: null };
+  }
+
+  const corners = [
+    0,
+    (w - 1) * 4,
+    (h - 1) * w * 4,
+    ((h - 1) * w + (w - 1)) * 4,
+  ];
+
+  let whiteCount = 0;
+  for (let c = 0; c < corners.length; c++) {
+    const idx = corners[c];
+    if (idx + 3 >= pixels.length) continue;
+    const r = pixels[idx];
+    const g = pixels[idx + 1];
+    const b = pixels[idx + 2];
+    const a = pixels[idx + 3];
+    if (a > 200 && r > 235 && g > 235 && b > 235) {
+      whiteCount++;
+    }
+  }
+
+  if (whiteCount < 3) {
+    return { changed: false, pixels: null };
+  }
+
+  for (let i = 0; i < pixels.length; i += 4) {
+    const r = pixels[i];
+    const g = pixels[i + 1];
+    const b = pixels[i + 2];
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (minC >= 248) {
+      pixels[i + 3] = 0;
+    } else if (minC >= 220) {
+      const factor = (minC - 220) / 28;
+      const nextAlpha = Math.round((1 - factor) * 255);
+      if (nextAlpha < pixels[i + 3]) {
+        pixels[i + 3] = nextAlpha;
+      }
+    }
+  }
+
+  return { changed: true, pixels };
+}
+
+function filterNavigationSectionsWorker(sections, rawQuery) {
+  const q = (rawQuery || '').trim().toLowerCase();
+  if (!Array.isArray(sections) || !q) {
+    return { sections: Array.isArray(sections) ? sections : [], expandedIds: [] };
+  }
+
+  const expandedIds = [];
+  const filtered = [];
+
+  for (let s = 0; s < sections.length; s++) {
+    const section = sections[s];
+    const items = section && Array.isArray(section.items) ? section.items : [];
+    const matchingItems = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item) continue;
+      const itemMatches = String(item.title || '').toLowerCase().includes(q);
+      if (Array.isArray(item.children)) {
+        const matchingChildren = [];
+        for (let c = 0; c < item.children.length; c++) {
+          const child = item.children[c];
+          if (child && String(child[1] || '').toLowerCase().includes(q)) {
+            matchingChildren.push(child);
+          }
+        }
+        if (matchingChildren.length > 0 || itemMatches) {
+          const nextChildren = matchingChildren.length > 0 ? matchingChildren : item.children;
+          matchingItems.push({
+            id: item.id,
+            icon: item.icon,
+            title: item.title,
+            color: item.color,
+            url: item.url,
+            perm: item.perm,
+            children: nextChildren,
+          });
+          if (nextChildren.length > 0 && item.id) {
+            expandedIds.push(item.id);
+          }
+        }
+      } else if (itemMatches) {
+        matchingItems.push(item);
+      }
+    }
+
+    if (matchingItems.length > 0) {
+      filtered.push({
+        id: section.id,
+        title: section.title,
+        items: matchingItems,
+      });
+    }
+  }
+
+  return { sections: filtered, expandedIds };
+}
+
+function computeNavStyleCacheWorker(descriptors, isDark) {
+  const normalizedIsDark = Boolean(isDark);
+
+  const hexToRgba = (hex, alpha) => {
+    if (!hex || typeof hex !== 'string') return `rgba(66, 165, 245, ${alpha})`;
+    if (hex.startsWith('rgb')) return hex;
+    let clean = hex.replace('#', '');
+    if (clean.length === 3) clean = clean.split('').map((x) => x + x).join('');
+    if (clean.length !== 6) return `rgba(66, 165, 245, ${alpha})`;
+    const num = parseInt(clean, 16);
+    const r = (num >> 16) & 255;
+    const g = (num >> 8) & 255;
+    const b = num & 255;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
+
+  const darkMap = {
+    '#4643a0': '#818CF8',
+    '#372e7d': '#818CF8',
+    '#6c66bb': '#9B98E8',
+    '#6d4c41': '#D7CCC8',
+    '#8d6e63': '#D7CCC8',
+    '#4e342e': '#BCAAA4',
+    '#00897b': '#2DD4BF',
+    '#00695c': '#2DD4BF',
+    '#26a69a': '#2DD4BF',
+    '#a21ee5': '#C084FC',
+    '#9742f5': '#C084FC',
+    '#7c3aed': '#A78BFA',
+    '#c015b4': '#E879F9',
+    '#8e24aa': '#D8B4FE',
+    '#d81b60': '#F472B6',
+    '#e65100': '#FB923C',
+    '#f57c00': '#FB923C',
+    '#00838f': '#22D3EE',
+    '#006064': '#22D3EE',
+    '#00acc1': '#22D3EE',
+    '#f9a825': '#FDE047',
+    '#f57f17': '#FDE047',
+    '#388e3c': '#4ADE80',
+    '#2e7d32': '#4ADE80',
+    '#546e7a': '#94A3B8',
+    '#42a5f5': '#38BDF8',
+    '#2196f3': '#60A5FA',
+    '#1e88e5': '#60A5FA',
+    '#1565c0': '#60A5FA',
+    '#2563eb': '#60A5FA',
+    '#1e40af': '#60A5FA',
+    '#0288d1': '#38BDF8',
+    '#3949ab': '#818CF8',
+    '#5c6bc0': '#A5B4FC',
+  };
+
+  const lightMap = {
+    '#4643a0': '#372e7d',
+    '#6c66bb': '#372e7d',
+    '#6d4c41': '#4E342E',
+    '#8d6e63': '#4E342E',
+    '#00897b': '#00695C',
+    '#26a69a': '#00695C',
+    '#a21ee5': '#7E22CE',
+    '#9742f5': '#7E22CE',
+    '#7c3aed': '#6D28D9',
+    '#c015b4': '#9333EA',
+    '#8e24aa': '#7E22CE',
+    '#d81b60': '#BE185D',
+    '#e65100': '#C2410C',
+    '#f57c00': '#C2410C',
+    '#00838f': '#0E7490',
+    '#006064': '#0E7490',
+    '#00acc1': '#0E7490',
+    '#f9a825': '#B45309',
+    '#f57f17': '#B45309',
+    '#388e3c': '#15803D',
+    '#2e7d32': '#15803D',
+    '#546e7a': '#334155',
+    '#42a5f5': '#0284C7',
+    '#2196f3': '#1D4ED8',
+    '#1e88e5': '#1D4ED8',
+    '#1565c0': '#1E40AF',
+    '#2563eb': '#1D4ED8',
+    '#0288d1': '#0369A1',
+    '#3949ab': '#312E81',
+    '#5c6bc0': '#4338CA',
+  };
+
+  const activeMap = normalizedIsDark ? darkMap : lightMap;
+  const accessibleColors = {};
+  const mapKeys = Object.keys(activeMap);
+  for (let k = 0; k < mapKeys.length; k++) {
+    const key = mapKeys[k];
+    accessibleColors[key] = activeMap[key];
+  }
+
+  const getAccessible = (hexColor) => {
+    if (!hexColor) return normalizedIsDark ? '#FFFFFF' : '#0F172A';
+    const lower = String(hexColor).toLowerCase();
+    if (accessibleColors[lower] === undefined) {
+      accessibleColors[lower] = activeMap[lower] || hexColor;
+    }
+    return accessibleColors[lower];
+  };
+
+  getAccessible('#42A5F5');
+
+  const itemStyles = {};
+  const childStyles = {};
+  const childBaseStyles = {};
+  const iconBoxActiveStyles = {};
+  const iconBoxInactiveStyles = {};
+  const countPillStyles = {};
+  const subIconBgStyles = {};
+  const railSubActiveStyles = {};
+  const railSubInactiveStyles = {};
+  const subTitleActiveStyles = {};
+  const routeToGroupMap = {};
+  const pillAlpha = normalizedIsDark ? 0.2 : 0.14;
+
+  const list = Array.isArray(descriptors) ? descriptors : [];
+  for (let i = 0; i < list.length; i++) {
+    const desc = list[i];
+    if (!desc) continue;
+    const c = desc.color || '#42A5F5';
+    const accessibleItemColor = getAccessible(c);
+
+    if (desc.id) {
+      itemStyles[desc.id] = {
+        '--accent-color': c,
+        '--accent-bg-active': hexToRgba(c, 0.14),
+        '--accent-bg-hover': hexToRgba(c, 0.08),
+      };
+      iconBoxActiveStyles[desc.id] = { backgroundColor: hexToRgba(c, 0.22) };
+      iconBoxInactiveStyles[desc.id] = { backgroundColor: hexToRgba(c, 0.1) };
+      countPillStyles[desc.id] = {
+        color: accessibleItemColor,
+        backgroundColor: hexToRgba(c, pillAlpha),
+      };
+    }
+
+    if (Array.isArray(desc.children)) {
+      for (let cIdx = 0; cIdx < desc.children.length; cIdx++) {
+        const childPair = desc.children[cIdx];
+        if (!childPair) continue;
+        const childRoute = childPair[0] || '';
+        const cc = childPair[1] || c;
+        const ccLower = String(cc).toLowerCase();
+        const accessibleChildColor = getAccessible(cc);
+
+        const styleEntry = {
+          '--child-color': cc,
+          '--child-bg-active': hexToRgba(cc, 0.14),
+          '--child-bg-hover': hexToRgba(cc, 0.07),
+          '--subnav-idx': cIdx,
+          '--subnav-delay-idx': cIdx < 6 ? cIdx : 6,
+        };
+
+        if (desc.id) {
+          const childKey = `${desc.id}::${childRoute}::${cIdx}`;
+          childStyles[childKey] = styleEntry;
+          subIconBgStyles[childKey] = { backgroundColor: hexToRgba(cc, 0.12) };
+          railSubActiveStyles[childKey] = {
+            backgroundColor: hexToRgba(cc, 0.3),
+            borderColor: cc,
+          };
+          railSubInactiveStyles[childKey] = {
+            backgroundColor: hexToRgba(cc, 0.12),
+            borderColor: hexToRgba(cc, 0.25),
+          };
+          subTitleActiveStyles[childKey] = { color: accessibleChildColor };
+          if (childRoute && !routeToGroupMap[childRoute]) {
+            routeToGroupMap[childRoute] = desc.id;
+          }
+        }
+
+        if (!childBaseStyles[ccLower]) {
+          childBaseStyles[ccLower] = {
+            '--child-color': cc,
+            '--child-bg-active': styleEntry['--child-bg-active'],
+            '--child-bg-hover': styleEntry['--child-bg-hover'],
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    isDark: normalizedIsDark,
+    itemStyles,
+    childStyles,
+    childBaseStyles,
+    iconBoxActiveStyles,
+    iconBoxInactiveStyles,
+    countPillStyles,
+    subIconBgStyles,
+    railSubActiveStyles,
+    railSubInactiveStyles,
+    subTitleActiveStyles,
+    accessibleColors,
+    routeToGroupMap,
+  };
+}
+
+const STATIC_SUBTITLE_INACTIVE_DARK = { color: '#CBD5E1' };
+const STATIC_SUBTITLE_INACTIVE_LIGHT = { color: '#334155' };
+let _syncColorMapFallback = { dark: null, light: null };
+
+function resolveAccessibleColorFallback(hexColor, isDark) {
+  const normalizedIsDark = Boolean(isDark);
+  if (!hexColor) return normalizedIsDark ? '#FFFFFF' : '#0F172A';
+  const key = normalizedIsDark ? 'dark' : 'light';
+  if (!_syncColorMapFallback[key]) {
+    _syncColorMapFallback[key] = computeNavStyleCacheWorker([], normalizedIsDark).accessibleColors;
+  }
+  const lower = String(hexColor).toLowerCase();
+  return _syncColorMapFallback[key][lower] || hexColor;
+}
+
+function serializeSectionsPlain(sections) {
+  if (!Array.isArray(sections)) return [];
+  return sections.map((section) => ({
+    id: section.id,
+    title: section.title,
+    items: Array.isArray(section.items)
+      ? section.items.map((item) => {
+          const copy = {
+            id: item.id,
+            icon: item.icon,
+            title: item.title,
+            color: item.color,
+            url: item.url,
+            perm: item.perm,
+          };
+          if (Array.isArray(item.children)) {
+            copy.children = item.children.map((child) => [
+              child[0],
+              child[1],
+              child[2],
+              child[3],
+              child[4],
+            ]);
+          }
+          return copy;
+        })
+      : [],
+  }));
+}
+
+function serializeStyleDescriptors(sections) {
+  const descriptors = [];
+  if (!Array.isArray(sections)) return descriptors;
+  for (let s = 0; s < sections.length; s++) {
+    const items = sections[s] && Array.isArray(sections[s].items) ? sections[s].items : [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item) continue;
+      const itemColor = item.color || '#42A5F5';
+      const children = [];
+      if (Array.isArray(item.children)) {
+        for (let c = 0; c < item.children.length; c++) {
+          const child = item.children[c];
+          if (!child) continue;
+          children.push([child[2] || '', child[4] || itemColor]);
+        }
+      }
+      descriptors.push({
+        id: item.id || '',
+        color: itemColor,
+        children,
+      });
+    }
+  }
+  return descriptors;
+}
+
 export default {
   name: 'NavigationDrawer',
+  setup() {
+    const {
+      workerFn: runLogoWorker,
+      workerStatus: logoWorkerStatus,
+      workerTerminate: terminateLogoWorker,
+    } = useWebWorkerFn(processLogoPixelsWorker);
+
+    const {
+      workerFn: runFilterWorker,
+      workerStatus: filterWorkerStatus,
+      workerTerminate: terminateFilterWorker,
+    } = useWebWorkerFn(filterNavigationSectionsWorker);
+
+    const {
+      workerFn: runStyleWorker,
+      workerStatus: styleWorkerStatus,
+      workerTerminate: terminateStyleWorker,
+    } = useWebWorkerFn(computeNavStyleCacheWorker);
+
+    return {
+      runLogoWorker,
+      logoWorkerStatus,
+      terminateLogoWorker,
+      runFilterWorker,
+      filterWorkerStatus,
+      terminateFilterWorker,
+      runStyleWorker,
+      styleWorkerStatus,
+      terminateStyleWorker,
+    };
+  },
   data() {
     return {
       persistedExpandedGroups: [],
       filterQuery: '',
+      workerFilteredSections: null,
+      navStyleCache: null,
+      isRailSettled: false,
       adaptiveLogoUrl: null,
       avatarLoadFailed: false,
       railTooltip: {
@@ -875,30 +1291,20 @@ export default {
         .filter(Boolean);
     },
 
+    styleSyncDeps() {
+      return {
+        sections: this.visibleSections,
+        isDark: Boolean(this.main?.is_dark),
+      };
+    },
+
     filteredSections() {
-      const q = (this.filterQuery || '').trim().toLowerCase();
+      const q = (this.filterQuery || '').trim();
       if (!q) return this.visibleSections;
-
-      return this.visibleSections
-        .map(section => {
-          const matchingItems = section.items
-            .map(item => {
-              const itemMatches = (item.title || '').toLowerCase().includes(q);
-              if (item.children) {
-                const matchingChildren = item.children.filter(child => (child[1] || '').toLowerCase().includes(q));
-                if (matchingChildren.length > 0 || itemMatches) {
-                  return { ...item, children: matchingChildren.length > 0 ? matchingChildren : item.children };
-                }
-                return null;
-              }
-              return itemMatches ? item : null;
-            })
-            .filter(Boolean);
-
-          if (matchingItems.length === 0) return null;
-          return { ...section, items: matchingItems };
-        })
-        .filter(Boolean);
+      if (this.workerFilteredSections !== null) {
+        return this.workerFilteredSections;
+      }
+      return this.visibleSections;
     }
   },
   watch: {
@@ -919,6 +1325,7 @@ export default {
       if (!val) {
         this.hideRailTooltip(true);
       }
+      this.syncRailSettledState(val);
     },
     'main.sidebar_mini'(val) {
       if (!val) {
@@ -931,18 +1338,34 @@ export default {
         this.main.setSidebarMini(true);
       }
     },
-    filterQuery(newVal) {
-      if (newVal && newVal.trim().length > 0) {
-        for (const sec of this.filteredSections) {
-          for (const item of sec.items) {
-            if (item.children && item.children.length > 0) {
-              if (!this.persistedExpandedGroups.includes(item.id)) {
-                this.persistedExpandedGroups.push(item.id);
-              }
-            }
-          }
-        }
+    visibleSections() {
+      const q = (this.filterQuery || '').trim();
+      if (q.length > 0) {
+        this.scheduleFilterWorker(q);
+      } else {
+        this.workerFilteredSections = null;
       }
+    },
+    styleSyncDeps: {
+      immediate: true,
+      handler(next) {
+        this.scheduleStyleWorker(next.sections, next.isDark);
+      }
+    },
+    filterQuery(newVal, oldVal) {
+      const q = (newVal || '').trim();
+      if (!q) {
+        this._filterJobSeq = (this._filterJobSeq || 0) + 1;
+        if (this.filterWorkerStatus === 'RUNNING') {
+          this.terminateFilterWorker('PENDING');
+        }
+        this.workerFilteredSections = null;
+        return;
+      }
+      if (q === (oldVal || '').trim() && this.workerFilteredSections !== null) {
+        return;
+      }
+      this.scheduleFilterWorker(q);
     },
     systemAvatarUrl: {
       immediate: true,
@@ -954,6 +1377,7 @@ export default {
   mounted() {
     this._isDestroyed = false;
     this._outsidePointerDown = null;
+    this.isRailSettled = this.isRailMode;
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('resize', this.onViewportResize, { passive: true });
     window.addEventListener('blur', this.onWindowBlur);
@@ -962,6 +1386,13 @@ export default {
   },
   beforeUnmount() {
     this._isDestroyed = true;
+    this._logoJobSeq = (this._logoJobSeq || 0) + 1;
+    this._filterJobSeq = (this._filterJobSeq || 0) + 1;
+    this._styleJobSeq = (this._styleJobSeq || 0) + 1;
+    this.clearRailSettleSync();
+    this.terminateLogoWorker('PENDING');
+    this.terminateFilterWorker('PENDING');
+    this.terminateStyleWorker('PENDING');
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('resize', this.onViewportResize);
     window.removeEventListener('blur', this.onWindowBlur);
@@ -975,6 +1406,73 @@ export default {
     }
   },
   methods: {
+    getDrawerElement() {
+      const rootEl = this.$refs.drawerRoot?.$el;
+      if (rootEl instanceof Element && rootEl.classList?.contains('pro-nav-drawer')) {
+        return rootEl;
+      }
+      if (rootEl?.parentElement) {
+        const scopedEl = rootEl.parentElement.querySelector('.pro-nav-drawer');
+        if (scopedEl) return scopedEl;
+      }
+      return typeof document !== 'undefined' ? document.querySelector('.pro-nav-drawer') : null;
+    },
+
+    clearRailSettleSync() {
+      if (this._railSettleTimer) {
+        clearTimeout(this._railSettleTimer);
+        this._railSettleTimer = null;
+      }
+      if (this._railSettleListener && this._railSettleEl) {
+        this._railSettleEl.removeEventListener('transitionend', this._railSettleListener);
+      }
+      this._railSettleListener = null;
+      this._railSettleEl = null;
+    },
+
+    syncRailSettledState(isRail) {
+      this.clearRailSettleSync();
+      if (!isRail || this._isDestroyed) {
+        this.isRailSettled = false;
+        return;
+      }
+
+      this.isRailSettled = false;
+      this.$nextTick(() => {
+        if (this._isDestroyed || !this.isRailMode) return;
+        const navEl = this.getDrawerElement();
+        if (!navEl) {
+          this.isRailSettled = true;
+          return;
+        }
+
+        const finishSettle = () => {
+          this.clearRailSettleSync();
+          if (!this._isDestroyed && this.isRailMode) {
+            this.isRailSettled = true;
+          }
+        };
+
+        const computed = typeof window !== 'undefined' ? window.getComputedStyle?.(navEl) : null;
+        const rawDuration = computed?.transitionDuration || '';
+        const hasZeroDuration = rawDuration === '0s' || rawDuration === '0ms';
+        const currentWidth = navEl.getBoundingClientRect?.().width || 0;
+        if (hasZeroDuration || (currentWidth > 0 && Math.abs(currentWidth - 70) < 0.75)) {
+          finishSettle();
+          return;
+        }
+
+        const onTransitionEnd = (event) => {
+          if (event.target !== navEl || event.propertyName !== 'width') return;
+          finishSettle();
+        };
+
+        this._railSettleEl = navEl;
+        this._railSettleListener = onTransitionEnd;
+        navEl.addEventListener('transitionend', onTransitionEnd);
+        this._railSettleTimer = setTimeout(finishSettle, 360);
+      });
+    },
     onDrawerModelUpdate(val) {
       if (this.isMobileViewport) {
         this.main.setSidebarMini(!val);
@@ -1497,7 +1995,30 @@ export default {
       return item.children.some(c => this.isRouteActive(c[2]));
     },
 
+    resolveEffectiveNavRoute() {
+      const name = this.$route?.name;
+      const tab = this.$route?.query?.tab;
+      if (name === 'list_charge' && tab === 'add') return 'add_charge';
+      if (name === 'list_shipping' && tab === 'add') return 'add_shipping';
+      if ((name === 'list_supplier_invoice' && tab === 'payment_orders') || name === 'view_supplier_payment_order') {
+        return 'supplier_payment_orders';
+      }
+      if (name === 'view_charge' || name === 'edit_charge') return 'list_charge';
+      if (name === 'view_shipping' || name === 'edit_shipping') return 'list_shipping';
+      if (name === 'view_supplier_invoice') return 'list_supplier_invoice';
+      return name;
+    },
+
     findAndOpenActiveGroup() {
+      const effectiveRoute = this.resolveEffectiveNavRoute();
+      const map = this.navStyleCache?.routeToGroupMap;
+      if (map && effectiveRoute) {
+        const groupId = map[effectiveRoute];
+        if (groupId && !this.persistedExpandedGroups.includes(groupId)) {
+          this.persistedExpandedGroups.push(groupId);
+        }
+        return;
+      }
       if (!this.visibleSections) return;
       for (const section of this.visibleSections) {
         for (const item of section.items) {
@@ -1528,11 +2049,38 @@ export default {
     },
 
     getItemAccentStyle(item) {
-      const c = item.color || '#42A5F5';
+      const cache = this.navStyleCache;
+      if (cache && cache.itemStyles && item && item.id && cache.itemStyles[item.id]) {
+        return cache.itemStyles[item.id];
+      }
+      const c = item?.color || '#42A5F5';
       return {
         '--accent-color': c,
         '--accent-bg-active': this.hexToRgba(c, 0.14),
         '--accent-bg-hover': this.hexToRgba(c, 0.08),
+      };
+    },
+
+    getItemIconBoxStyle(item, isActive) {
+      const cache = this.navStyleCache;
+      if (cache && item && item.id) {
+        const entry = isActive ? cache.iconBoxActiveStyles?.[item.id] : cache.iconBoxInactiveStyles?.[item.id];
+        if (entry) return entry;
+      }
+      const c = item?.color || '#42A5F5';
+      return { backgroundColor: this.hexToRgba(c, isActive ? 0.22 : 0.1) };
+    },
+
+    getGroupCountPillStyle(item) {
+      const isDark = Boolean(this.main?.is_dark);
+      const cache = this.navStyleCache;
+      if (cache && cache.isDark === isDark && item && item.id && cache.countPillStyles?.[item.id]) {
+        return cache.countPillStyles[item.id];
+      }
+      const c = item?.color || '#42A5F5';
+      return {
+        color: this.getAccessibleThemeColor(c, isDark),
+        backgroundColor: this.hexToRgba(c, isDark ? 0.2 : 0.14),
       };
     },
 
@@ -1541,6 +2089,25 @@ export default {
     },
 
     getChildAccentStyle(child, parentItem, index = 0) {
+      const cache = this.navStyleCache;
+      const parentId = parentItem?.id;
+      const childRoute = child?.[2] || '';
+      if (cache && parentId) {
+        const cacheKey = `${parentId}::${childRoute}::${index}`;
+        const cachedFull = cache.childStyles?.[cacheKey];
+        if (cachedFull) {
+          return cachedFull;
+        }
+        const c = this.getChildColor(child, parentItem);
+        const cachedBase = cache.childBaseStyles?.[String(c).toLowerCase()];
+        if (cachedBase) {
+          return {
+            ...cachedBase,
+            '--subnav-idx': index,
+            '--subnav-delay-idx': Math.min(index, 6),
+          };
+        }
+      }
       const c = this.getChildColor(child, parentItem);
       return {
         '--child-color': c,
@@ -1551,96 +2118,151 @@ export default {
       };
     },
 
+    getRailSubIconStyle(child, parentItem, index, isActive) {
+      const cache = this.navStyleCache;
+      const parentId = parentItem?.id;
+      const childRoute = child?.[2] || '';
+      if (cache && parentId) {
+        const cacheKey = `${parentId}::${childRoute}::${index}`;
+        const cached = isActive ? cache.railSubActiveStyles?.[cacheKey] : cache.railSubInactiveStyles?.[cacheKey];
+        if (cached) return cached;
+      }
+      const c = this.getChildColor(child, parentItem);
+      return {
+        backgroundColor: this.hexToRgba(c, isActive ? 0.3 : 0.12),
+        borderColor: isActive ? c : this.hexToRgba(c, 0.25),
+      };
+    },
+
+    getSubIconPillStyle(child, parentItem, index) {
+      const cache = this.navStyleCache;
+      const parentId = parentItem?.id;
+      const childRoute = child?.[2] || '';
+      if (cache && parentId) {
+        const cacheKey = `${parentId}::${childRoute}::${index}`;
+        const cached = cache.subIconBgStyles?.[cacheKey];
+        if (cached) return cached;
+      }
+      return { backgroundColor: this.hexToRgba(this.getChildColor(child, parentItem), 0.12) };
+    },
+
+    getSubTitleStyle(child, parentItem, index, isActive) {
+      const isDark = Boolean(this.main?.is_dark);
+      if (!isActive) {
+        return isDark ? STATIC_SUBTITLE_INACTIVE_DARK : STATIC_SUBTITLE_INACTIVE_LIGHT;
+      }
+      const cache = this.navStyleCache;
+      const parentId = parentItem?.id;
+      const childRoute = child?.[2] || '';
+      if (cache && cache.isDark === isDark && parentId) {
+        const cacheKey = `${parentId}::${childRoute}::${index}`;
+        const cached = cache.subTitleActiveStyles?.[cacheKey];
+        if (cached) return cached;
+      }
+      return { color: this.getAccessibleThemeColor(this.getChildColor(child, parentItem), isDark) };
+    },
+
     getAccessibleThemeColor(hexColor, isDark) {
-      if (!hexColor) return isDark ? '#FFFFFF' : '#0F172A';
-
-      const darkMap = {
-        '#4643a0': '#818CF8', // Shipping -> Luminous indigo
-        '#372e7d': '#818CF8',
-        '#6c66bb': '#9B98E8',
-        '#6d4c41': '#D7CCC8', // Inventory -> Light warm beige
-        '#8d6e63': '#D7CCC8',
-        '#4e342e': '#BCAAA4',
-        '#00897b': '#2DD4BF', // Production -> Luminous teal
-        '#00695c': '#2DD4BF',
-        '#26a69a': '#2DD4BF',
-        '#a21ee5': '#C084FC', // Warehouse -> Luminous purple
-        '#9742f5': '#C084FC',
-        '#7c3aed': '#A78BFA',
-        '#c015b4': '#E879F9',
-        '#8e24aa': '#D8B4FE',
-        '#d81b60': '#F472B6',
-        '#e65100': '#FB923C', // Invoices -> Vibrant orange
-        '#f57c00': '#FB923C',
-        '#00838f': '#22D3EE', // Client Invoices -> Vibrant cyan
-        '#006064': '#22D3EE',
-        '#00acc1': '#22D3EE',
-        '#f9a825': '#FDE047', // Transfer -> Vibrant yellow/amber
-        '#f57f17': '#FDE047',
-        '#388e3c': '#4ADE80', // Guano -> Vibrant emerald
-        '#2e7d32': '#4ADE80',
-        '#546e7a': '#94A3B8', // Package -> Slate
-        '#42a5f5': '#38BDF8', // Charge/Workforce -> Sky blue
-        '#2196f3': '#60A5FA',
-        '#1e88e5': '#60A5FA',
-        '#1565c0': '#60A5FA',
-        '#2563eb': '#60A5FA',
-        '#1e40af': '#60A5FA',
-        '#0288d1': '#38BDF8',
-        '#3949ab': '#818CF8',
-        '#5c6bc0': '#A5B4FC',
-      };
-
-      const lightMap = {
-        '#4643a0': '#372e7d',
-        '#6c66bb': '#372e7d',
-        '#6d4c41': '#4E342E',
-        '#8d6e63': '#4E342E',
-        '#00897b': '#00695C',
-        '#26a69a': '#00695C',
-        '#a21ee5': '#7E22CE',
-        '#9742f5': '#7E22CE',
-        '#7c3aed': '#6D28D9',
-        '#c015b4': '#9333EA',
-        '#8e24aa': '#7E22CE',
-        '#d81b60': '#BE185D',
-        '#e65100': '#C2410C',
-        '#f57c00': '#C2410C',
-        '#00838f': '#0E7490',
-        '#006064': '#0E7490',
-        '#00acc1': '#0E7490',
-        '#f9a825': '#B45309',
-        '#f57f17': '#B45309',
-        '#388e3c': '#15803D',
-        '#2e7d32': '#15803D',
-        '#546e7a': '#334155',
-        '#42a5f5': '#0284C7',
-        '#2196f3': '#1D4ED8',
-        '#1e88e5': '#1D4ED8',
-        '#1565c0': '#1E40AF',
-        '#2563eb': '#1D4ED8',
-        '#0288d1': '#0369A1',
-        '#3949ab': '#312E81',
-        '#5c6bc0': '#4338CA',
-      };
-
+      const normalizedIsDark = Boolean(isDark);
+      if (!hexColor) return normalizedIsDark ? '#FFFFFF' : '#0F172A';
       const lower = String(hexColor).toLowerCase();
-      if (isDark) {
-        return darkMap[lower] || hexColor;
-      } else {
-        return lightMap[lower] || hexColor;
+      const cache = this.navStyleCache;
+      if (cache && cache.isDark === normalizedIsDark && cache.accessibleColors) {
+        const cached = cache.accessibleColors[lower];
+        if (cached !== undefined) {
+          return cached;
+        }
+      }
+      return resolveAccessibleColorFallback(hexColor, normalizedIsDark);
+    },
+
+    async scheduleFilterWorker(rawQuery) {
+      const q = (rawQuery || '').trim();
+      const jobSeq = (this._filterJobSeq || 0) + 1;
+      this._filterJobSeq = jobSeq;
+
+      if (!q) {
+        if (this.filterWorkerStatus === 'RUNNING') {
+          this.terminateFilterWorker('PENDING');
+        }
+        this.workerFilteredSections = null;
+        return;
+      }
+
+      const plainSections = serializeSectionsPlain(this.visibleSections);
+      let result;
+      try {
+        if (typeof Worker !== 'function') {
+          throw new Error('Worker unavailable');
+        }
+        if (this.filterWorkerStatus === 'RUNNING') {
+          this.terminateFilterWorker('PENDING');
+        }
+        result = await this.runFilterWorker(plainSections, q);
+      } catch (e) {
+        if (this._isDestroyed || jobSeq !== this._filterJobSeq) return;
+        result = filterNavigationSectionsWorker(plainSections, q);
+      }
+
+      if (this._isDestroyed || jobSeq !== this._filterJobSeq) return;
+      if ((this.filterQuery || '').trim() !== q) return;
+
+      const nextSections = Array.isArray(result?.sections) ? result.sections : [];
+      this.workerFilteredSections = markRaw(nextSections);
+      const expandedIds = Array.isArray(result?.expandedIds) ? result.expandedIds : [];
+      for (let i = 0; i < expandedIds.length; i++) {
+        const id = expandedIds[i];
+        if (!this.persistedExpandedGroups.includes(id)) {
+          this.persistedExpandedGroups.push(id);
+        }
+      }
+    },
+
+    async scheduleStyleWorker(sections, isDark) {
+      const targetSections = sections || this.visibleSections;
+      const normalizedIsDark = Boolean(typeof isDark === 'boolean' ? isDark : this.main?.is_dark);
+      const jobSeq = (this._styleJobSeq || 0) + 1;
+      this._styleJobSeq = jobSeq;
+
+      const descriptors = serializeStyleDescriptors(targetSections);
+      let cache;
+      try {
+        if (typeof Worker !== 'function') {
+          throw new Error('Worker unavailable');
+        }
+        if (this.styleWorkerStatus === 'RUNNING') {
+          this.terminateStyleWorker('PENDING');
+        }
+        cache = await this.runStyleWorker(descriptors, normalizedIsDark);
+      } catch (e) {
+        if (this._isDestroyed || jobSeq !== this._styleJobSeq) return;
+        cache = computeNavStyleCacheWorker(descriptors, normalizedIsDark);
+      }
+
+      if (this._isDestroyed || jobSeq !== this._styleJobSeq) return;
+      if (cache) {
+        this.navStyleCache = markRaw(cache);
       }
     },
 
     processLogoForTheme(url) {
       const src = url || this.systemAvatarUrl;
+      const jobSeq = (this._logoJobSeq || 0) + 1;
+      this._logoJobSeq = jobSeq;
+
+      if (this.logoWorkerStatus === 'RUNNING') {
+        this.terminateLogoWorker('PENDING');
+      }
+
       if (!src) {
         this.adaptiveLogoUrl = null;
         return;
       }
+
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      img.onload = () => {
+      img.onload = async () => {
+        if (this._isDestroyed || jobSeq !== this._logoJobSeq) return;
         try {
           const w = img.naturalWidth || img.width;
           const h = img.naturalHeight || img.height;
@@ -1652,53 +2274,48 @@ export default {
           canvas.width = w;
           canvas.height = h;
           const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            this.adaptiveLogoUrl = src;
+            return;
+          }
           ctx.drawImage(img, 0, 0);
 
           const imgData = ctx.getImageData(0, 0, w, h);
-          const d = imgData.data;
+          const pixelCopy = new Uint8ClampedArray(imgData.data);
 
-          const corners = [
-            0,
-            (w - 1) * 4,
-            (h - 1) * w * 4,
-            ((h - 1) * w + (w - 1)) * 4,
-          ];
-
-          let whiteCount = 0;
-          for (const idx of corners) {
-            const r = d[idx];
-            const g = d[idx + 1];
-            const b = d[idx + 2];
-            const a = d[idx + 3];
-            if (a > 200 && r > 235 && g > 235 && b > 235) {
-              whiteCount++;
+          let result;
+          try {
+            if (typeof Worker !== 'function') {
+              throw new Error('Worker unavailable');
             }
+            if (this.logoWorkerStatus === 'RUNNING') {
+              this.terminateLogoWorker('PENDING');
+            }
+            result = await this.runLogoWorker(pixelCopy, w, h);
+          } catch (workerErr) {
+            if (this._isDestroyed || jobSeq !== this._logoJobSeq) return;
+            result = processLogoPixelsWorker(new Uint8ClampedArray(imgData.data), w, h);
           }
 
-          if (whiteCount >= 3) {
-            for (let i = 0; i < d.length; i += 4) {
-              const r = d[i];
-              const g = d[i + 1];
-              const b = d[i + 2];
-              const minC = Math.min(r, g, b);
-              if (minC >= 248) {
-                d[i + 3] = 0;
-              } else if (minC >= 220) {
-                const factor = (minC - 220) / (248 - 220);
-                d[i + 3] = Math.min(d[i + 3], Math.round((1 - factor) * 255));
-              }
-            }
+          if (this._isDestroyed || jobSeq !== this._logoJobSeq) return;
+
+          if (result && result.changed && result.pixels) {
+            imgData.data.set(result.pixels);
             ctx.putImageData(imgData, 0, 0);
             this.adaptiveLogoUrl = canvas.toDataURL('image/png');
           } else {
             this.adaptiveLogoUrl = src;
           }
         } catch (e) {
-          this.adaptiveLogoUrl = src;
+          if (!this._isDestroyed && jobSeq === this._logoJobSeq) {
+            this.adaptiveLogoUrl = src;
+          }
         }
       };
       img.onerror = () => {
-        this.adaptiveLogoUrl = src;
+        if (!this._isDestroyed && jobSeq === this._logoJobSeq) {
+          this.adaptiveLogoUrl = src;
+        }
       };
       img.src = src;
     },
@@ -1972,14 +2589,18 @@ export default {
   width: 249px;
   display: flex;
   align-items: center;
+  opacity: 1;
   transform-origin: left center;
-  transition: opacity 200ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
+  transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
 }
 .drawer-is-rail .pro-search-input-wrap {
-  opacity: 0;
+  opacity: 1;
   transform: none;
   pointer-events: none;
-  transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 185ms;
+}
+.drawer-is-rail.drawer-rail-settled .pro-search-input-wrap {
+  opacity: 0;
+  pointer-events: none;
 }
 .drawer-is-expanded .pro-search-input-wrap {
   opacity: 1;
@@ -2002,19 +2623,20 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
-}
-.drawer-is-expanded .pro-rail-search-box {
   opacity: 0;
-  transform: none;
   pointer-events: none;
   transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
 }
-.drawer-is-rail .pro-rail-search-box {
+.drawer-is-expanded .pro-rail-search-box,
+.drawer-is-rail:not(.drawer-rail-settled) .pro-rail-search-box {
+  opacity: 0;
+  transform: none;
+  pointer-events: none;
+}
+.drawer-is-rail.drawer-rail-settled .pro-rail-search-box {
   opacity: 1;
   transform: none;
   pointer-events: auto;
-  transition: opacity 140ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 140ms;
 }
 .pro-rail-search-btn {
   width: 38px;
@@ -2155,11 +2777,9 @@ export default {
   transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms,
               transform 140ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
 }
-.drawer-is-rail .pro-rail-micro-separator {
+.drawer-is-rail.drawer-rail-settled .pro-rail-micro-separator {
   opacity: 1;
   transform: translate(-50%, -50%) scaleX(1);
-  transition: opacity 150ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 130ms,
-              transform 170ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 130ms;
 }
 
 .pro-section-items-col {
@@ -2336,52 +2956,49 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  opacity: 0;
-  transition: padding-top 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 15ms,
-              padding-bottom 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 15ms,
-              opacity 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 15ms;
+  opacity: 1 !important;
+  transition: padding-top 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
+              padding-bottom 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
 }
 .pro-subnav-accordion.accordion-expanded .pro-subnav-inner {
   padding: 4px 0 4px 18px;
-  opacity: 1;
-  transition: padding-top 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              padding-bottom 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
+  opacity: 1 !important;
 }
 
 .pro-subnav-row {
   display: flex;
   align-items: center;
   height: 32px;
+  min-width: 224px;
+  width: 224px;
+  box-sizing: border-box;
+  white-space: nowrap;
   border-radius: 8px;
   padding: 0 8px;
   gap: 8px;
   position: relative;
-  opacity: 0;
+  opacity: 1 !important;
   transform: translateY(-4px);
   transition: transform 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
               background-color 150ms ease;
   transition-delay: 0ms;
   user-select: none;
 }
 
-/* Gentle ease-in-out cascading entrance when accordion expands */
+/* Gentle ease-in-out cascading slide with 100% solid visible text during expand */
 .pro-subnav-accordion.accordion-expanded .pro-subnav-row {
-  opacity: 1;
+  opacity: 1 !important;
   transform: translateY(0);
   transition: transform 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
               background-color 150ms ease;
-  transition-delay: calc(var(--subnav-delay-idx, 0) * 14ms + 16ms);
+  transition-delay: calc(var(--subnav-delay-idx, 0) * 10ms);
 }
 
-/* Collapse smoothly together with zero stagger delay */
+/* Keep 100% solid visible text while collapsing smoothly via CSS Grid curtain */
 .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-row {
-  opacity: 0;
-  transform: translateY(-4px);
+  opacity: 1 !important;
+  transform: translateY(0);
   transition: transform 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
               background-color 150ms ease;
   transition-delay: 0ms !important;
 }
@@ -2410,16 +3027,12 @@ export default {
   width: 1.5px;
   background: rgba(var(--v-border-color), 0.14);
   transform-origin: top;
-  transform: scaleY(0);
-  opacity: 0;
-  transition: transform 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 240ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
+  transform: scaleY(1);
+  opacity: 1;
 }
 .pro-subnav-accordion.accordion-expanded .pro-subnav-tree-line {
   transform: scaleY(1);
   opacity: 1;
-  transition: transform 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
 }
 
 .pro-subnav-icon-pill {
@@ -2631,48 +3244,57 @@ export default {
 
 .pro-brand-text-block,
 .pro-item-label-wrap,
-.pro-user-info-wrap,
+.pro-user-info-wrap {
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 1 !important;
+}
 .pro-section-title {
   white-space: nowrap;
   overflow: hidden;
-  transition: opacity 200ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
+  transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms;
 }
-.pro-collapse-btn,
 .pro-footer-actions {
   white-space: nowrap;
   overflow: hidden;
-  transition: opacity 200ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 0ms,
-              background-color 150ms ease;
+  opacity: 1 !important;
+  transition: background-color 150ms ease;
+}
+.pro-collapse-btn {
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 0.55;
+  transition: background-color 150ms ease;
 }
 
 .drawer-is-rail .pro-brand-text-block,
 .drawer-is-rail .pro-item-label-wrap,
-.drawer-is-rail .pro-user-info-wrap {
-  opacity: 0;
+.drawer-is-rail .pro-user-info-wrap,
+.drawer-is-rail .pro-footer-actions {
+  opacity: 1 !important;
   transform: none;
   pointer-events: none;
-  transition: opacity 110ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 185ms;
+}
+.drawer-is-rail .pro-collapse-btn {
+  opacity: 0.55;
+  transform: none;
+  pointer-events: none;
 }
 .drawer-is-rail .pro-section-title {
-  opacity: 0;
+  opacity: 0.55;
   transform: none;
   pointer-events: none;
-  transition: opacity 170ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 70ms;
 }
-.drawer-is-rail .pro-collapse-btn,
-.drawer-is-rail .pro-footer-actions {
+.drawer-is-rail.drawer-rail-settled .pro-section-title {
   opacity: 0;
-  transform: none;
   pointer-events: none;
-  transition: opacity 120ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 115ms,
-              background-color 150ms ease;
 }
 
 .drawer-is-expanded .pro-brand-text-block,
 .drawer-is-expanded .pro-item-label-wrap,
 .drawer-is-expanded .pro-user-info-wrap,
 .drawer-is-expanded .pro-footer-actions {
-  opacity: 1;
+  opacity: 1 !important;
   transform: none;
   pointer-events: auto;
 }
@@ -2690,15 +3312,14 @@ export default {
   transition: grid-template-rows 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
 }
 .drawer-is-rail .pro-subnav-inner {
-  opacity: 0;
+  opacity: 1 !important;
   padding: 0 0 0 18px;
-  transition: padding-top 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              padding-bottom 260ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-              opacity 130ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)) 140ms;
+  transition: padding-top 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
+              padding-bottom 280ms var(--nav-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1));
 }
 .drawer-is-rail .pro-subnav-accordion .pro-subnav-row {
-  opacity: 1;
-  transform: translateY(0);
+  opacity: 1 !important;
+  transform: translateY(0) !important;
   transition: background-color 150ms ease;
   transition-delay: 0ms !important;
 }
@@ -2812,47 +3433,65 @@ export default {
       border-color 180ms ease !important;
   }
   .pro-brand-text-block,
-  .pro-collapse-btn,
   .pro-item-label-wrap,
   .pro-user-info-wrap,
   .pro-footer-actions,
+  .drawer-is-rail .pro-brand-text-block,
+  .drawer-is-rail .pro-item-label-wrap,
+  .drawer-is-rail .pro-user-info-wrap,
+  .drawer-is-rail .pro-footer-actions {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: background-color 150ms ease !important;
+  }
+  .pro-collapse-btn,
+  .drawer-is-rail .pro-collapse-btn {
+    opacity: 0.55;
+    transform: none !important;
+    transition: background-color 150ms ease !important;
+  }
   .pro-section-title,
+  .drawer-is-rail .pro-section-title {
+    opacity: 0.55;
+    transform: none !important;
+    transition: opacity 110ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+  .drawer-is-rail.drawer-rail-settled .pro-section-title {
+    opacity: 0 !important;
+  }
   .pro-search-input-wrap,
+  .drawer-is-rail .pro-search-input-wrap {
+    opacity: 1;
+    transform: none !important;
+    transition: opacity 110ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+  .drawer-is-rail.drawer-rail-settled .pro-search-input-wrap {
+    opacity: 0 !important;
+  }
   .pro-rail-search-box,
   .drawer-is-expanded .pro-rail-search-box,
+  .drawer-is-rail:not(.drawer-rail-settled) .pro-rail-search-box {
+    opacity: 0;
+    transform: none !important;
+    transition: opacity 110ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+  .drawer-is-rail.drawer-rail-settled .pro-rail-search-box {
+    opacity: 1 !important;
+  }
   .pro-subnav-tree-line,
   .pro-rail-subnavs-col,
   .pro-rail-subnavs-accordion.rail-subnavs-expanded .pro-rail-subnavs-col {
     transform: none !important;
     transition: opacity 160ms cubic-bezier(0.42, 0, 0.58, 1) 0ms, background-color 150ms ease !important;
   }
-  .drawer-is-rail .pro-brand-text-block,
-  .drawer-is-rail .pro-item-label-wrap,
-  .drawer-is-rail .pro-user-info-wrap,
-  .drawer-is-rail .pro-search-input-wrap {
-    transform: none !important;
-    transition: opacity 95ms cubic-bezier(0.42, 0, 0.58, 1) 140ms !important;
-  }
-  .drawer-is-rail .pro-collapse-btn,
-  .drawer-is-rail .pro-footer-actions {
-    transform: none !important;
-    transition: opacity 95ms cubic-bezier(0.42, 0, 0.58, 1) 90ms, background-color 150ms ease !important;
-  }
-  .drawer-is-rail .pro-section-title {
-    transform: none !important;
-    transition: opacity 130ms cubic-bezier(0.42, 0, 0.58, 1) 60ms !important;
-  }
-  .drawer-is-rail .pro-rail-search-box {
-    transform: none !important;
-    transition: opacity 110ms cubic-bezier(0.42, 0, 0.58, 1) 115ms !important;
-  }
   .pro-rail-micro-separator {
+    opacity: 0;
     transform: translate(-50%, -50%) !important;
     transition: opacity 110ms cubic-bezier(0.42, 0, 0.58, 1) 0ms !important;
   }
-  .drawer-is-rail .pro-rail-micro-separator {
+  .drawer-is-rail.drawer-rail-settled .pro-rail-micro-separator {
+    opacity: 1 !important;
     transform: translate(-50%, -50%) !important;
-    transition: opacity 120ms cubic-bezier(0.42, 0, 0.58, 1) 105ms !important;
   }
   .pro-subnav-accordion,
   .pro-subnav-accordion.accordion-expanded,
@@ -2864,28 +3503,18 @@ export default {
   .drawer-is-rail .pro-subnav-accordion {
     transition: grid-template-rows 230ms cubic-bezier(0.42, 0, 0.58, 1) !important;
   }
-  .pro-subnav-inner {
-    transform: none !important;
-    transition:
-      opacity 220ms cubic-bezier(0.42, 0, 0.58, 1),
-      padding-top 240ms cubic-bezier(0.42, 0, 0.58, 1),
-      padding-bottom 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
-    transition-delay: 0ms !important;
-  }
+  .pro-subnav-inner,
   .drawer-is-rail .pro-subnav-inner {
+    opacity: 1 !important;
     transform: none !important;
     transition:
-      opacity 110ms cubic-bezier(0.42, 0, 0.58, 1) 110ms,
       padding-top 230ms cubic-bezier(0.42, 0, 0.58, 1),
       padding-bottom 230ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+    transition-delay: 0ms !important;
   }
   .pro-subnav-row,
   .pro-subnav-accordion.accordion-expanded .pro-subnav-row,
-  .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-row {
-    transform: none !important;
-    transition: opacity 220ms cubic-bezier(0.42, 0, 0.58, 1), background-color 150ms ease !important;
-    transition-delay: 0ms !important;
-  }
+  .pro-subnav-accordion:not(.accordion-expanded) .pro-subnav-row,
   .drawer-is-rail .pro-subnav-accordion .pro-subnav-row {
     opacity: 1 !important;
     transform: none !important;
