@@ -76,9 +76,8 @@ class DeliverAiAlertReverbJob implements ShouldQueue
 
         $module = (string) ($metrics['module'] ?? $alert->module_key);
         $tableName = (string) ($metrics['table_name'] ?? '');
-        $targetRoute = (string) ($metrics['target_route'] ?? $alert->route_path ?? '/main-dashboard');
 
-        $payload = [
+        $basePayload = [
             'id' => (int) $alert->id,
             'alert_uuid' => (string) $alert->alert_uuid,
             'monitor_key' => (string) $alert->monitor_key,
@@ -91,8 +90,8 @@ class DeliverAiAlertReverbJob implements ShouldQueue
             'record_count' => (int) ($metrics['record_count'] ?? 1),
             'title' => (string) $alert->title,
             'summary' => (string) $alert->summary,
-            'route_path' => $targetRoute,
-            'target_route' => $targetRoute,
+            'route_path' => null,
+            'target_route' => null,
             'status' => (string) $alert->status,
             'occurrence_count' => (int) $alert->occurrence_count,
             'created_at' => $alert->created_at?->toIso8601String() ?? now()->toIso8601String(),
@@ -101,6 +100,13 @@ class DeliverAiAlertReverbJob implements ShouldQueue
 
         foreach ($recipients as $user) {
             /** @var User $user */
+            if ($actorUserId !== null && (int) $user->id === $actorUserId) {
+                continue;
+            }
+            if (!$permissionGuard->canAccessAlert($user, $alert)) {
+                continue;
+            }
+
             $idempotencyKey = "reverb:{$alert->id}:user:{$user->id}";
 
             $delivery = AiAlertDelivery::firstOrCreate(
@@ -148,6 +154,22 @@ class DeliverAiAlertReverbJob implements ShouldQueue
                 ]);
                 continue;
             }
+
+            // Re-check actor exclusion + fresh explicit permissions/scope immediately before Reverb broadcast
+            if (($actorUserId !== null && (int) $user->id === $actorUserId)
+                || !$permissionGuard->canAccessAlert($user, $alert)) {
+                $delivery->update([
+                    'status' => AiAlertDelivery::STATUS_SKIPPED_PREF,
+                    'skip_reason' => 'permission_revoked',
+                ]);
+                continue;
+            }
+
+            $recipientRoute = $permissionGuard->resolveAuthorizedTargetRoute($user, $alert);
+            $payload = array_merge($basePayload, [
+                'route_path' => $recipientRoute,
+                'target_route' => $recipientRoute,
+            ]);
 
             try {
                 broadcast(new ModelChanged(

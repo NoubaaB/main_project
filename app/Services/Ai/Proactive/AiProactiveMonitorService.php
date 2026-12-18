@@ -17,6 +17,7 @@ use App\Models\SparePart;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
+use App\Services\Ai\Proactive\ChangeIntelligence\AiChangeModuleRegistry;
 use App\Services\Ai\Proactive\ChangeIntelligence\AiChangeUnslothEvaluator;
 use App\Services\InvoiceSettlementService;
 use Carbon\Carbon;
@@ -156,7 +157,7 @@ class AiProactiveMonitorService
             ];
         }
 
-        $stage6 = $this->buildStage6ObservabilitySnapshot();
+        $stage6 = $this->buildStage6ObservabilitySnapshot($user);
 
         return [
             'enabled' => (bool) config('ai_proactive.enabled', false),
@@ -638,7 +639,8 @@ class AiProactiveMonitorService
         $isMandatory = !empty($metrics['mandatory']);
         $isAiEvaluated = !empty($metrics['ai_evaluated']) || !empty($metrics['ai_invoked']);
         $sourceBadge = $isMandatory ? 'mandatory' : ($isAiEvaluated ? 'aiEvaluated' : 'deterministic');
-        $targetRoute = $alert->route_path ?: (isset($metrics['target_route']) ? (string) $metrics['target_route'] : null);
+        $verifiedRoute = $this->permissionGuard->resolveAuthorizedTargetRoute($user, $alert);
+        $metrics['target_route'] = $verifiedRoute;
 
         return [
             'id' => (int) $alert->id,
@@ -658,8 +660,8 @@ class AiProactiveMonitorService
             'i18n_params' => is_array($alert->i18n_params) ? $alert->i18n_params : [],
             'entity_type' => $alert->entity_type,
             'entity_id' => $alert->entity_id !== null ? (int) $alert->entity_id : null,
-            'route_path' => $alert->route_path,
-            'target_route' => $targetRoute,
+            'route_path' => $verifiedRoute,
+            'target_route' => $verifiedRoute,
             'operation' => $metrics['operation'] ?? null,
             'table_name' => $metrics['table_name'] ?? null,
             'record_count' => $recordCount,
@@ -697,13 +699,24 @@ class AiProactiveMonitorService
     /**
      * Build Stage 6 Change Intelligence & Web Push runtime/observability snapshot.
      *
+     * When `$user` is provided (API context), raw diagnostics (`last_error`, global counts)
+     * require explicit permissions and `last_change_evaluation` is strictly filtered to
+     * evaluations the user is authorized to view (zero Super Admin / Admin bypass).
+     *
      * @return array<string, mixed>
      */
-    public function buildStage6ObservabilitySnapshot(): array
+    public function buildStage6ObservabilitySnapshot(?User $user = null): array
     {
         $changeIntelEnabled = (bool) config('ai_proactive.change_intelligence.enabled', false);
         $changeAiEnabled = (bool) config('ai_proactive.change_intelligence.ai_enabled', false);
         $webPushEnabled = (bool) config('ai_proactive.web_push.enabled', false);
+
+        $hasDiagnosticAccess = $user === null
+            || $this->permissionGuard->hasExplicitPermissionOrAny($user, [
+                'settings.manage',
+                'users.manage',
+                'ai.mutations.view_audit',
+            ]);
 
         $pushSubscribersCount = 0;
         $usersWithPushCount = 0;
@@ -731,6 +744,10 @@ class AiProactiveMonitorService
             // Keep safe defaults
         }
 
+        if ($user !== null && !$hasDiagnosticAccess) {
+            $circuitBreaker['last_error'] = null;
+        }
+
         $lastEvaluation = null;
         $recentEvaluationsSummary = [
             'total' => 0,
@@ -744,10 +761,27 @@ class AiProactiveMonitorService
 
         try {
             if (Schema::hasTable('ai_change_evaluations')) {
-                $latest = AiChangeEvaluation::query()
-                    ->orderByDesc('evaluated_at')
-                    ->orderByDesc('id')
-                    ->first();
+                $latest = null;
+                if ($user === null) {
+                    $latest = AiChangeEvaluation::query()
+                        ->orderByDesc('evaluated_at')
+                        ->orderByDesc('id')
+                        ->first();
+                } else {
+                    $registry = app(AiChangeModuleRegistry::class);
+                    $recentRows = AiChangeEvaluation::query()
+                        ->orderByDesc('evaluated_at')
+                        ->orderByDesc('id')
+                        ->limit(50)
+                        ->get();
+
+                    foreach ($recentRows as $candidateEv) {
+                        if ($this->canUserViewEvaluationForSnapshot($user, $candidateEv, $registry)) {
+                            $latest = $candidateEv;
+                            break;
+                        }
+                    }
+                }
 
                 if ($latest !== null) {
                     $lastEvaluation = [
@@ -760,26 +794,49 @@ class AiProactiveMonitorService
                         'ai_invoked' => (bool) $latest->ai_invoked,
                         'evaluated_at' => ($latest->evaluated_at ?? $latest->created_at)?->toIso8601String(),
                     ];
-                } elseif (is_string(Cache::get('ai_change_last_evaluation_at'))) {
+                } elseif ($hasDiagnosticAccess && is_string(Cache::get('ai_change_last_evaluation_at'))) {
                     $lastEvaluation = [
                         'evaluated_at' => (string) Cache::get('ai_change_last_evaluation_at'),
                     ];
                 }
 
                 $since = now()->subHours(24);
-                $evalCounts = AiChangeEvaluation::query()
-                    ->where('created_at', '>=', $since)
-                    ->selectRaw('final_decision, COUNT(*) as cnt, SUM(CASE WHEN ai_invoked = 1 THEN 1 ELSE 0 END) as ai_cnt')
-                    ->groupBy('final_decision')
-                    ->get();
+                if ($user === null || $hasDiagnosticAccess) {
+                    $evalCounts = AiChangeEvaluation::query()
+                        ->where('created_at', '>=', $since)
+                        ->selectRaw('final_decision, COUNT(*) as cnt, SUM(CASE WHEN ai_invoked = 1 THEN 1 ELSE 0 END) as ai_cnt')
+                        ->groupBy('final_decision')
+                        ->get();
 
-                foreach ($evalCounts as $row) {
-                    $dec = (string) $row->final_decision;
-                    $cnt = (int) $row->cnt;
-                    $recentEvaluationsSummary['total'] += $cnt;
-                    $recentEvaluationsSummary['ai_invoked_count'] += (int) ($row->ai_cnt ?? 0);
-                    if (array_key_exists($dec, $recentEvaluationsSummary)) {
-                        $recentEvaluationsSummary[$dec] = $cnt;
+                    foreach ($evalCounts as $row) {
+                        $dec = (string) $row->final_decision;
+                        $cnt = (int) $row->cnt;
+                        $recentEvaluationsSummary['total'] += $cnt;
+                        $recentEvaluationsSummary['ai_invoked_count'] += (int) ($row->ai_cnt ?? 0);
+                        if (array_key_exists($dec, $recentEvaluationsSummary)) {
+                            $recentEvaluationsSummary[$dec] = $cnt;
+                        }
+                    }
+                } else {
+                    $registry = app(AiChangeModuleRegistry::class);
+                    $recentScoped = AiChangeEvaluation::query()
+                        ->where('created_at', '>=', $since)
+                        ->orderByDesc('id')
+                        ->limit(100)
+                        ->get();
+
+                    foreach ($recentScoped as $evRow) {
+                        if (!$this->canUserViewEvaluationForSnapshot($user, $evRow, $registry)) {
+                            continue;
+                        }
+                        $recentEvaluationsSummary['total']++;
+                        if ($evRow->ai_invoked) {
+                            $recentEvaluationsSummary['ai_invoked_count']++;
+                        }
+                        $dec = (string) $evRow->final_decision;
+                        if (array_key_exists($dec, $recentEvaluationsSummary)) {
+                            $recentEvaluationsSummary[$dec]++;
+                        }
                     }
                 }
             }
@@ -802,8 +859,14 @@ class AiProactiveMonitorService
         try {
             if (Schema::hasTable('ai_alert_deliveries')) {
                 $since = now()->subHours(24);
-                $rows = AiAlertDelivery::query()
-                    ->where('created_at', '>=', $since)
+                $deliveryQuery = AiAlertDelivery::query()
+                    ->where('created_at', '>=', $since);
+
+                if ($user !== null && !$hasDiagnosticAccess) {
+                    $deliveryQuery->where('user_id', $user->id);
+                }
+
+                $rows = $deliveryQuery
                     ->selectRaw('channel, status, COUNT(*) as cnt')
                     ->groupBy('channel', 'status')
                     ->get();
@@ -842,6 +905,48 @@ class AiProactiveMonitorService
             'recent_evaluations_summary' => $recentEvaluationsSummary,
             'delivery_stats_24h' => $deliveryStats24h,
         ];
+    }
+
+    private function canUserViewEvaluationForSnapshot(User $user, AiChangeEvaluation $ev, AiChangeModuleRegistry $registry): bool
+    {
+        $perms = $registry->permissionsFor((string) $ev->table_name);
+        if (empty($perms)) {
+            $module = strtolower(trim((string) $ev->module));
+            $perms = match ($module) {
+                'charges' => ['charges.view'],
+                'productions' => ['production.view'],
+                'quality_control' => ['quality_control.view', 'production.view'],
+                'shippings' => ['shippings.view'],
+                'warehouses' => ['warehouses.view'],
+                'warehouse_transfers' => ['warehouse_transfers.view'],
+                'inventory' => ['inventory.view'],
+                'spare_parts' => ['spare_parts.view'],
+                'client_invoices' => ['client_invoices.view', 'client_invoices.settlement', 'accounting.chef'],
+                'supplier_invoices' => ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'],
+                'accounting' => ['accounting.chef', 'supplier_invoices.view', 'client_invoices.view'],
+                'order_transfers' => ['order_transfers.view'],
+                'workforce' => ['workforce.view'],
+                'users' => ['users.manage'],
+                'settings' => ['settings.manage'],
+                default => [],
+            };
+        }
+
+        if (empty($perms) || !$this->permissionGuard->hasExplicitPermissionOrAny($user, $perms)) {
+            return false;
+        }
+
+        $payload = is_array($ev->sanitized_payload) ? $ev->sanitized_payload : [];
+        $scope = is_array($payload['scope_context'] ?? null) ? $payload['scope_context'] : [];
+
+        return $this->permissionGuard->canAccessScopeContext(
+            $user,
+            (string) $ev->module,
+            (string) $ev->table_name,
+            $scope,
+            null,
+            null
+        );
     }
 
     public function computeFingerprint(string $monitorKey, string $entityType, int|string $entityId): string
@@ -967,9 +1072,9 @@ class AiProactiveMonitorService
         $dueSoonDays = max(0, (int) config('ai_proactive.monitors.overdue_invoices.due_soon_days', 7));
 
         $scanSupplier = $actor === null
-            || $this->permissionGuard->hasPermissionOrAny($actor, ['supplier_invoices.view', 'supplier_invoices.settlement']);
+            || $this->permissionGuard->hasExplicitPermissionOrAny($actor, ['supplier_invoices.view', 'supplier_invoices.settlement']);
         $scanClient = $actor === null
-            || $this->permissionGuard->hasPermissionOrAny($actor, ['client_invoices.view', 'client_invoices.settlement', 'invoices.view']);
+            || $this->permissionGuard->hasExplicitPermissionOrAny($actor, ['client_invoices.view', 'client_invoices.settlement', 'invoices.view']);
 
         $dueSummary = $this->settlementService->getDueAlertsSummary(null);
         $candidates = [];
@@ -1329,13 +1434,19 @@ class AiProactiveMonitorService
                     continue;
                 }
 
+                $verifiedRoute = $this->permissionGuard->resolveAuthorizedTargetRoute($user, $alert);
+                $recipientPayload = array_merge($payload, [
+                    'route_path' => $verifiedRoute,
+                    'target_route' => $verifiedRoute,
+                ]);
+
                 try {
                     broadcast(new ModelChanged(
                         'AiProactiveAlert',
                         $action,
                         (int) $alert->id,
                         'Proactive AI Agent',
-                        $payload,
+                        $recipientPayload,
                         null,
                         (string) $alert->required_permission,
                         ['App.Models.User.' . $user->id]

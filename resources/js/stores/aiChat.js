@@ -4182,18 +4182,25 @@ export const useAiChat = defineStore('aiChat', () => {
 
     try {
       const { data } = await axios.get(`/api/ai/proactive/alerts/${encodeURIComponent(cleanUuid)}`);
-      const alert = data?.alert || data?.data || data;
+      const alert = data?.alert || data?.data || (data && typeof data === 'object' && (data.id || data.alert_uuid) ? data : null);
       if (alert && typeof alert === 'object') {
-        activeAlertDetail.value = alert;
+        const verifiedRoute = data?.target_route ?? alert?.target_route ?? alert?.route_path ?? null;
+        const detailedAlert = {
+          ...alert,
+          evaluation: data?.evaluation ?? alert?.evaluation ?? null,
+          deliveries: Array.isArray(data?.deliveries) ? data.deliveries : (alert?.deliveries ?? []),
+          target_route: verifiedRoute,
+        };
+        activeAlertDetail.value = detailedAlert;
         const idx = proactiveAlerts.value.findIndex(
-          (a) => (a.alert_uuid && a.alert_uuid === alert.alert_uuid) || (a.id && Number(a.id) === Number(alert.id))
+          (a) => (a.alert_uuid && a.alert_uuid === detailedAlert.alert_uuid) || (a.id && Number(a.id) === Number(detailedAlert.id))
         );
         if (idx >= 0) {
-          proactiveAlerts.value.splice(idx, 1, { ...proactiveAlerts.value[idx], ...alert });
+          proactiveAlerts.value.splice(idx, 1, { ...proactiveAlerts.value[idx], ...detailedAlert });
         } else {
-          proactiveAlerts.value.unshift(alert);
+          proactiveAlerts.value.unshift(detailedAlert);
         }
-        return { ok: true, alert };
+        return { ok: true, alert: activeAlertDetail.value, target_route: verifiedRoute };
       }
       return { ok: false };
     } catch (err) {
@@ -4207,15 +4214,54 @@ export const useAiChat = defineStore('aiChat', () => {
             {},
             'You no longer have permission or warehouse scope access to view this record or alert details.'
           );
-      } else {
-        showSummarySnackbar({
-          title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
-          subtitle: err?.response?.data?.message || err?.message || '',
-          icon: 'mdi-alert-circle-outline',
-          color: 'error',
-        });
+
+        const removedAlerts = proactiveAlerts.value.filter(
+          (a) => String(a?.alert_uuid || '').trim() === cleanUuid
+        );
+        if (removedAlerts.length > 0) {
+          proactiveAlerts.value = proactiveAlerts.value.filter(
+            (a) => String(a?.alert_uuid || '').trim() !== cleanUuid
+          );
+          const nextCounts = { ...proactiveCounts.value };
+          for (const removed of removedAlerts) {
+            if (typeof nextCounts.total === 'number') {
+              nextCounts.total = Math.max(0, nextCounts.total - 1);
+            }
+            const isUnread = !isProactiveAlertRead(removed) && !isProactiveAlertDismissed(removed);
+            if (isUnread && typeof nextCounts.unread === 'number') {
+              nextCounts.unread = Math.max(0, nextCounts.unread - 1);
+            }
+            const sev = String(removed?.severity || '').toLowerCase();
+            if (sev === 'critical') {
+              if (typeof nextCounts.critical === 'number') {
+                nextCounts.critical = Math.max(0, nextCounts.critical - 1);
+              }
+              if (isUnread && typeof nextCounts.unread_critical === 'number') {
+                nextCounts.unread_critical = Math.max(0, nextCounts.unread_critical - 1);
+              }
+            } else if (sev === 'warning' && typeof nextCounts.warning === 'number') {
+              nextCounts.warning = Math.max(0, nextCounts.warning - 1);
+            } else if (sev === 'info' && typeof nextCounts.info === 'number') {
+              nextCounts.info = Math.max(0, nextCounts.info - 1);
+            }
+          }
+          proactiveCounts.value = nextCounts;
+        }
+
+        if (String(lastSnackbarAlert.value?.alert_uuid || '').trim() === cleanUuid) {
+          dismissLastSnackbarAlert();
+        }
+
+        return { ok: false, status: 403, accessDenied: true };
       }
-      return { ok: false, status, accessDenied: status === 403 };
+
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: err?.response?.data?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, status, accessDenied: false };
     } finally {
       activeAlertDetailLoading.value = false;
     }

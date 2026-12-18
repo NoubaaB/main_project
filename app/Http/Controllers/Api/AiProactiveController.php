@@ -244,7 +244,9 @@ class AiProactiveController extends Controller
         }
 
         $formatted = $this->monitorService->formatAlertForUser($alert, $user, $alert->states->first());
-        $targetRoute = $formatted['target_route'] ?? $alert->route_path;
+        $targetRoute = $this->permissionGuard->resolveAuthorizedTargetRoute($user, $alert);
+        $formatted['route_path'] = $targetRoute;
+        $formatted['target_route'] = $targetRoute;
 
         $evaluation = null;
         if ($alert->evaluation !== null) {
@@ -424,9 +426,12 @@ class AiProactiveController extends Controller
             ], 403);
         }
 
-        $user->loadMissing('role');
-        $isSuperAdmin = $user->isSuperAdmin();
-        $snapshot = $this->monitorService->buildStage6ObservabilitySnapshot();
+        $hasDiagnosticAccess = $this->permissionGuard->hasExplicitPermissionOrAny($user, [
+            'settings.manage',
+            'users.manage',
+            'ai.mutations.view_audit',
+        ]);
+        $snapshot = $this->monitorService->buildStage6ObservabilitySnapshot($user);
 
         $registry = app(AiChangeModuleRegistry::class);
         $recentEvaluations = [];
@@ -440,7 +445,7 @@ class AiProactiveController extends Controller
                     ->get();
 
                 foreach ($rows as $ev) {
-                    if (!$isSuperAdmin && !$this->canUserViewEvaluation($user, $ev, $registry)) {
+                    if (!$this->canUserViewEvaluation($user, $ev, $registry)) {
                         continue;
                     }
 
@@ -473,7 +478,18 @@ class AiProactiveController extends Controller
 
         $userPushDevicesCount = 0;
         $userRecentDeliveries = [];
-        $userDeliverySummary24h = $snapshot['delivery_stats_24h'];
+        $emptyDeliverySummary = [
+            'total' => 0,
+            'reverb_sent' => 0,
+            'web_push_sent' => 0,
+            'web_push_failed' => 0,
+            'web_push_expired' => 0,
+            'skipped_pref' => 0,
+            'skipped_quiet' => 0,
+            'skipped_dedup' => 0,
+            'skipped_read' => 0,
+        ];
+        $userDeliverySummary24h = $hasDiagnosticAccess ? $snapshot['delivery_stats_24h'] : $emptyDeliverySummary;
 
         try {
             if (Schema::hasTable('push_subscriptions')) {
@@ -505,7 +521,7 @@ class AiProactiveController extends Controller
                     ];
                 })->values()->all();
 
-                if (!$isSuperAdmin) {
+                if (!$hasDiagnosticAccess) {
                     $userDeliverySummary24h = [
                         'total' => 0,
                         'reverb_sent' => 0,
@@ -547,13 +563,11 @@ class AiProactiveController extends Controller
             // Keep safe defaults
         }
 
-        $lastEvaluationAt = $isSuperAdmin
-            ? ($snapshot['last_change_evaluation']['evaluated_at'] ?? null)
-            : ($recentEvaluations[0]['evaluated_at'] ?? null);
+        $lastEvaluation = $recentEvaluations[0] ?? null;
+        $lastEvaluationAt = $lastEvaluation['evaluated_at'] ?? null;
 
         $circuitBreaker = $snapshot['circuit_breaker'];
-        if (!$isSuperAdmin) {
-            // Do not expose raw backend exception details to non-super-admin users
+        if (!$hasDiagnosticAccess) {
             $circuitBreaker['last_error'] = null;
         }
 
@@ -568,9 +582,9 @@ class AiProactiveController extends Controller
             'users_with_push_count' => $snapshot['users_with_push_count'],
             'user_push_devices_count' => $userPushDevicesCount,
             'last_evaluation_at' => $lastEvaluationAt,
-            'last_change_evaluation' => $isSuperAdmin ? $snapshot['last_change_evaluation'] : ($recentEvaluations[0] ?? null),
+            'last_change_evaluation' => $lastEvaluation,
             'delivery_summary_24h' => $userDeliverySummary24h,
-            'recent_evaluations_summary' => $isSuperAdmin ? $snapshot['recent_evaluations_summary'] : [
+            'recent_evaluations_summary' => $hasDiagnosticAccess ? $snapshot['recent_evaluations_summary'] : [
                 'total' => count($recentEvaluations),
             ],
             'user_recent_deliveries' => $userRecentDeliveries,
@@ -1003,7 +1017,6 @@ class AiProactiveController extends Controller
     {
         $registry = app(AiChangeModuleRegistry::class);
         $modules = [];
-        $isSuperAdmin = $user->isSuperAdmin();
 
         foreach ($registry->all() as $meta) {
             $mod = (string) ($meta['module'] ?? '');
@@ -1011,7 +1024,7 @@ class AiProactiveController extends Controller
                 continue;
             }
             $perms = array_values((array) ($meta['permissions'] ?? []));
-            if ($isSuperAdmin || (!empty($perms) && $this->permissionGuard->hasPermissionOrAny($user, $perms))) {
+            if (!empty($perms) && $this->permissionGuard->hasExplicitPermissionOrAny($user, $perms)) {
                 $modules[$mod] = true;
             }
         }
@@ -1047,16 +1060,20 @@ class AiProactiveController extends Controller
             };
         }
 
-        if (empty($perms) || !$this->permissionGuard->hasPermissionOrAny($user, $perms)) {
+        if (empty($perms) || !$this->permissionGuard->hasExplicitPermissionOrAny($user, $perms)) {
             return false;
         }
 
         $payload = is_array($ev->sanitized_payload) ? $ev->sanitized_payload : [];
         $scope = is_array($payload['scope_context'] ?? null) ? $payload['scope_context'] : [];
-        if (($scope['stock_type'] ?? null) === 'spare_parts' && !$this->permissionGuard->hasPermissionOrAny($user, 'spare_parts.view')) {
-            return false;
-        }
 
-        return true;
+        return $this->permissionGuard->canAccessScopeContext(
+            $user,
+            (string) $ev->module,
+            (string) $ev->table_name,
+            $scope,
+            null,
+            null
+        );
     }
 }

@@ -94,6 +94,13 @@ class DeliverAiAlertWebPushJob implements ShouldQueue
 
         foreach ($recipients as $user) {
             /** @var User $user */
+            if ($actorUserId !== null && (int) $user->id === $actorUserId) {
+                continue;
+            }
+            if (!$permissionGuard->canAccessAlert($user, $alert)) {
+                continue;
+            }
+
             /** @var AiUserAlertPreference $pref */
             $pref = $prefsByUser->get($user->id) ?? AiUserAlertPreference::defaultsForUser((int) $user->id);
 
@@ -171,6 +178,18 @@ class DeliverAiAlertWebPushJob implements ShouldQueue
             }
 
             if ($pendingSubs->isEmpty()) {
+                continue;
+            }
+
+            // Re-check actor exclusion + fresh explicit permissions/scope immediately before Web Push dispatch
+            if (($actorUserId !== null && (int) $user->id === $actorUserId)
+                || !$permissionGuard->canAccessAlert($user, $alert)) {
+                foreach ($deliveriesBySubId as $delivery) {
+                    $delivery->update([
+                        'status' => AiAlertDelivery::STATUS_SKIPPED_PREF,
+                        'skip_reason' => 'permission_revoked',
+                    ]);
+                }
                 continue;
             }
 

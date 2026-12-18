@@ -212,6 +212,8 @@
               rounded
               class="ai-proactive-btn text-white text-none font-weight-bold px-3"
               prepend-icon="mdi-open-in-new"
+              :loading="openingRecordKey === alertActionKey(store.activeAlertDetail)"
+              :disabled="store.activeAlertDetailLoading || openingRecordKey === alertActionKey(store.activeAlertDetail)"
               @click="openAlertRecord(store.activeAlertDetail)"
             >
               {{ $t('ai.proactive.changeIntelligence.openRecord') }}
@@ -802,6 +804,8 @@
                 rounded
                 class="ai-proactive-btn text-none font-weight-bold"
                 prepend-icon="mdi-open-in-new"
+                :loading="openingRecordKey === alertActionKey(alert)"
+                :disabled="openingRecordKey === alertActionKey(alert)"
                 @click="openAlertRecord(alert)"
               >
                 {{ isChangeAlert(alert) ? $t('ai.proactive.changeIntelligence.openRecord') : $t('ai_proactive_open_module') }}
@@ -1632,6 +1636,7 @@ const pushSectionOpen = ref(false);
 const observabilityOpen = ref(false);
 const selectedModuleFilter = ref('all');
 const selectedOperationFilter = ref('all');
+const openingRecordKey = ref('');
 
 const prefsForm = reactive({
   in_app_enabled: true,
@@ -1813,6 +1818,9 @@ function changeMeta(alert) {
   const metrics = (alert?.metrics && typeof alert.metrics === 'object') ? alert.metrics : {};
   const metadata = (alert?.metadata && typeof alert.metadata === 'object') ? alert.metadata : {};
   const evaluation = (alert?.evaluation && typeof alert.evaluation === 'object') ? alert.evaluation : {};
+  const hasExplicitTargetRoute = Boolean(
+    alert && typeof alert === 'object' && Object.prototype.hasOwnProperty.call(alert, 'target_route')
+  );
   return {
     operation: metrics.operation || metadata.operation || alert?.operation || '',
     tableName: metrics.table_name || metadata.table_name || alert?.table_name || '',
@@ -1824,20 +1832,46 @@ function changeMeta(alert) {
     evaluationUuid: metrics.evaluation_uuid || metadata.evaluation_uuid || evaluation.evaluation_uuid || '',
     ruleCode: metrics.rule_code || metadata.rule_code || '',
     actorName: metrics.actor_name || metadata.actor_name || evaluation.actor?.name || '',
-    targetRoute: metrics.target_route || metadata.target_route || alert?.route_path || '',
+    targetRoute: hasExplicitTargetRoute
+      ? (alert.target_route || '')
+      : (metrics.target_route || metadata.target_route || alert?.route_path || ''),
     changedFields: metrics.changed_fields ?? metadata.changed_fields ?? evaluation.sanitized_payload?.changed_fields ?? null,
     preDeleteSnapshot: metrics.pre_delete_snapshot ?? metadata.pre_delete_snapshot ?? null,
   };
 }
 
-function alertTargetRoute(alert) {
-  return changeMeta(alert).targetRoute || alert?.route_path || '';
+function alertActionKey(alert) {
+  return String(alert?.alert_uuid || alert?.id || '');
 }
 
-function openAlertRecord(alert) {
-  const route = alertTargetRoute(alert);
-  if (route) {
-    emit('navigate', route);
+function alertTargetRoute(alert) {
+  if (!alert || typeof alert !== 'object') return '';
+  if (Object.prototype.hasOwnProperty.call(alert, 'target_route')) {
+    return String(alert.target_route || '').trim();
+  }
+  return String(changeMeta(alert).targetRoute || alert?.route_path || '').trim();
+}
+
+async function openAlertRecord(alert) {
+  if (!alert) return;
+
+  const alertUuid = String(alert?.alert_uuid || '').trim();
+  if (alertUuid) {
+    openingRecordKey.value = alertActionKey(alert);
+    try {
+      const result = await store.openAlertByUuid(alertUuid);
+      if (result?.ok && result.target_route) {
+        emit('navigate', result.target_route);
+      }
+    } finally {
+      openingRecordKey.value = '';
+    }
+    return;
+  }
+
+  const fallbackRoute = alertTargetRoute(alert);
+  if (fallbackRoute) {
+    emit('navigate', fallbackRoute);
   }
 }
 
