@@ -22,6 +22,7 @@ class AiProactiveAlert extends Model
 
     public const SEVERITY_INFO = 'info';
     public const SEVERITY_LOW = 'low';
+    public const SEVERITY_WARNING = 'warning';
     public const SEVERITY_MEDIUM = 'medium';
     public const SEVERITY_HIGH = 'high';
     public const SEVERITY_CRITICAL = 'critical';
@@ -29,6 +30,20 @@ class AiProactiveAlert extends Model
     public const CATEGORY_LOW_SPARE_PARTS = 'low_spare_parts';
     public const CATEGORY_OVERDUE_INVOICES = 'overdue_invoices';
     public const CATEGORY_INVENTORY_DISCREPANCIES = 'inventory_discrepancies';
+    public const CATEGORY_CHANGE_INTELLIGENCE = 'change_intelligence';
+
+    /**
+     * @return array<int, string>
+     */
+    public static function categories(): array
+    {
+        return [
+            self::CATEGORY_LOW_SPARE_PARTS,
+            self::CATEGORY_OVERDUE_INVOICES,
+            self::CATEGORY_INVENTORY_DISCREPANCIES,
+            self::CATEGORY_CHANGE_INTELLIGENCE,
+        ];
+    }
 
     protected $table = 'ai_proactive_alerts';
 
@@ -97,6 +112,16 @@ class AiProactiveAlert extends Model
         return $this->hasMany(AiProactiveAlertState::class, 'alert_id');
     }
 
+    public function evaluation(): HasOne
+    {
+        return $this->hasOne(AiChangeEvaluation::class, 'ai_proactive_alert_id');
+    }
+
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(AiAlertDelivery::class, 'ai_proactive_alert_id');
+    }
+
     public function userState(int|User $user): HasOne
     {
         $userId = $user instanceof User ? $user->id : $user;
@@ -113,5 +138,10 @@ class AiProactiveAlert extends Model
     public function isInCooldown(): bool
     {
         return $this->cooldown_until !== null && $this->cooldown_until->isFuture();
+    }
+
+    public function isChangeIntelligence(): bool
+    {
+        return $this->category === self::CATEGORY_CHANGE_INTELLIGENCE;
     }
 }

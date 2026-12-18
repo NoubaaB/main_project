@@ -72,6 +72,9 @@ class DataEntryTableRegistry
         'ai_proactive_alerts',
         'ai_proactive_alert_states',
         'ai_proactive_reports',
+        'ai_change_evaluations',
+        'ai_alert_deliveries',
+        'ai_user_alert_preferences',
     ];
 
     /**

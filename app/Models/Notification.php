@@ -39,6 +39,9 @@ class Notification extends Model
                         $snapshot
                     );
                     $webPush->sendToUser($notification->user_id, $payload);
+                    $ctxModel = $notification->type ?: 'Notification';
+                    $ctxAction = $notification->action ?: 'created';
+                    $webPush->recordDomainPushDispatch([(int) $notification->user_id], "{$ctxModel}:{$ctxAction}:" . (int) $notification->record_id);
                 }
             } catch (\Throwable $e) {
                 \Log::warning('[Notification] WebPush dispatch failed on created: ' . $e->getMessage());

@@ -6,7 +6,9 @@ use App\Models\AiProactiveAlert;
 use App\Models\AiProactiveReport;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\Warehouse;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /**
  * Centralized RBAC & module-isolation guard for the Proactive AI Agent.
@@ -17,19 +19,87 @@ use Illuminate\Database\Eloquent\Builder;
 class AiProactivePermissionGuard
 {
     private const KNOWN_ALERT_PERMISSIONS = [
-        'spare_parts.view',
-        'supplier_invoices.view',
-        'supplier_invoices.view|supplier_invoices.settlement',
-        'client_invoices.view',
-        'client_invoices.view|client_invoices.settlement|invoices.view',
-        'invoices.view',
+        // Core & AI
+        'dashboard.view',
+        'user_statistics.view',
+        'ai_prompt.view',
+
+        // Charges & Purchases
+        'charges.view',
+        'charges.view|supplier_invoices.view|spare_parts.view|settings.manage',
+
+        // Production & Quality Control
+        'production.view',
+        'quality_control.view',
+        'quality_control.view|production.view',
+
+        // Shippings / Sales
+        'shippings.view',
+        'shippings.view|client_invoices.view|settings.manage',
+
+        // Warehouses & Storage
+        'warehouses.view',
+        'warehouses.view|inventory.view',
+        'warehouses.sejour_rates',
+        'warehouses.sejour_rates|warehouses.view',
+        'warehouses.storage_invoices',
+        'warehouses.storage_invoices|warehouses.view',
+        'warehouses.view|settings.packages',
+
+        // Warehouse Transfers & Inventory
+        'warehouse_transfers.view',
         'inventory.view',
         'inventories.view',
         'inventory.view|inventories.view',
-        'charges.view',
-        'production.view',
-        'shippings.view',
-        'warehouses.view',
+
+        // Spare Parts Storekeeper
+        'spare_parts.view',
+        'spare_parts.view|supplier_invoices.view|client_invoices.view',
+
+        // Invoices, Settlements & Accounting
+        'supplier_invoices.view',
+        'supplier_invoices.view|supplier_invoices.settlement',
+        'supplier_invoices.view|supplier_invoices.settlement|accounting.chef',
+        'client_invoices.view',
+        'client_invoices.view|client_invoices.settlement|invoices.view',
+        'client_invoices.view|client_invoices.settlement|accounting.chef',
+        'invoices.view',
+        'accounting.chef',
+        'accounting.chef|supplier_invoices.view|client_invoices.view',
+        'order_transfers.view',
+
+        // Workforce / HR
+        'workforce.view',
+        'workforce.view|workforce.absence',
+        'workforce.view|workforce.fortnight',
+        'workforce.view|workforce.corporals',
+        'workforce.view|workforce.teams',
+        'workforce.view|workforce.sections',
+        'workforce.fortnight|settings.fortnight|settings.manage',
+
+        // Users, Roles & Settings
+        'users.manage',
+        'users.manage|users.roles',
+        'users.manage|settings.company',
+        'settings.manage',
+        'settings.company|settings.manage',
+        'settings.cost_configuration|settings.manage',
+        'settings.static_charges|settings.manage',
+        'settings.charges|settings.manage',
+        'settings.production|settings.manage',
+        'settings.shippings|settings.manage',
+        'settings.warehouses|settings.manage',
+        'settings.inventory_categories|settings.manage',
+        'settings.transfer_categories|settings.manage',
+        'settings.fish|settings.manage',
+        'settings.fish|settings.manage|warehouses.view',
+        'settings.guano|settings.manage',
+        'settings.packages|settings.manage',
+        'settings.banks|settings.manage',
+        'settings.charts|settings.manage|dashboard.view',
+
+        // Record Issues
+        'charges.view|production.view|shippings.view|warehouses.view',
     ];
 
     private const SECTION_DEFAULT_PERMISSIONS = [
@@ -92,6 +162,168 @@ class AiProactivePermissionGuard
     }
 
     /**
+     * Extract normalized Stage 6 metadata bag from an AiProactiveAlert (stored in `metrics` or `metadata`).
+     *
+     * @return array<string, mixed>
+     */
+    public function extractAlertMetadata(AiProactiveAlert $alert): array
+    {
+        $metrics = is_array($alert->metrics) ? $alert->metrics : [];
+        $rawMeta = $alert->getAttribute('metadata');
+
+        if (is_array($rawMeta)) {
+            $metrics = array_merge($metrics, $rawMeta);
+        } elseif (is_array($metrics['metadata'] ?? null)) {
+            $metrics = array_merge($metrics, $metrics['metadata']);
+        }
+
+        return $metrics;
+    }
+
+    /**
+     * Verify record/warehouse/module scope isolation for an alert (e.g. spare_parts vs company/client/emballage
+     * warehouses, accounting vs client/supplier invoice scopes, and department/section scopes).
+     */
+    public function canAccessAlertRecordScope(User $user, AiProactiveAlert $alert): bool
+    {
+        if (!$this->isActiveUser($user)) {
+            return false;
+        }
+
+        $user->loadMissing('role');
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $meta = $this->extractAlertMetadata($alert);
+        $module = strtolower(trim((string) ($meta['module'] ?? $alert->module_key ?? '')));
+        $table = strtolower(trim((string) ($meta['table_name'] ?? '')));
+        $scopeContext = is_array($meta['scope_context'] ?? null) ? $meta['scope_context'] : [];
+
+        // Accounting & invoice module isolation
+        if ($module === 'accounting' || in_array($table, ['rapport_a_nouveaus', 'profit_and_loss_accounts'], true)) {
+            $partnerType = strtolower(trim((string) ($scopeContext['partner_type'] ?? '')));
+            if ($partnerType === 'client') {
+                if (!$this->hasPermissionOrAny($user, ['accounting.chef', 'client_invoices.view', 'client_invoices.settlement'])) {
+                    return false;
+                }
+            } elseif ($partnerType === 'supplier') {
+                if (!$this->hasPermissionOrAny($user, ['accounting.chef', 'supplier_invoices.view', 'supplier_invoices.settlement'])) {
+                    return false;
+                }
+            } elseif (!$this->hasPermissionOrAny($user, ['accounting.chef', 'supplier_invoices.view', 'client_invoices.view'])) {
+                return false;
+            }
+        } elseif (
+            $module === 'client_invoices'
+            || in_array($table, ['client_invoices', 'client_payments', 'client_fiscal_year_closings', 'client_fiscal_year_closing_lines'], true)
+        ) {
+            if (!$this->hasPermissionOrAny($user, ['client_invoices.view', 'client_invoices.settlement', 'accounting.chef'])) {
+                return false;
+            }
+        } elseif (
+            $module === 'supplier_invoices'
+            || in_array($table, [
+                'supplier_invoices',
+                'supplier_payments',
+                'supplier_payment_orders',
+                'supplier_payment_order_invoices',
+                'fiscal_year_closings',
+                'fiscal_year_closing_lines',
+            ], true)
+        ) {
+            if (!$this->hasPermissionOrAny($user, ['supplier_invoices.view', 'supplier_invoices.settlement', 'accounting.chef'])) {
+                return false;
+            }
+        }
+
+        // Warehouse / stock-type isolation
+        $warehouseIds = [];
+        foreach (['warehouse_id', 'source_warehouse_id', 'destination_warehouse_id'] as $whKey) {
+            if (isset($scopeContext[$whKey]) && is_numeric($scopeContext[$whKey]) && (int) $scopeContext[$whKey] > 0) {
+                $warehouseIds[] = (int) $scopeContext[$whKey];
+            }
+        }
+
+        $stockType = strtolower(trim((string) ($scopeContext['stock_type'] ?? $scopeContext['warehouse_type'] ?? '')));
+        $isCartonSource = !empty($scopeContext['is_carton_source']);
+
+        if ($stockType === '' && !empty($warehouseIds)) {
+            $wh = Warehouse::withTrashed()
+                ->select(['id', 'stock_type', 'warehouse_type', 'is_carton_source'])
+                ->find($warehouseIds[0]);
+
+            if ($wh !== null) {
+                $stockType = strtolower(trim((string) ($wh->stock_type ?: $wh->warehouse_type ?: '')));
+                $isCartonSource = $isCartonSource || (bool) $wh->is_carton_source;
+            }
+        }
+
+        if ($stockType !== '' || $isCartonSource) {
+            if ($stockType === 'spare_parts') {
+                if (!$this->hasPermissionOrAny($user, 'spare_parts.view')) {
+                    return false;
+                }
+            } elseif ($isCartonSource || in_array($stockType, ['emballage', 'packaging'], true)) {
+                $allowedPerms = in_array($table, ['warehouses', 'warehouse_balances', 'warehouse_balance_operations'], true)
+                    ? ['warehouses.view']
+                    : ['warehouses.view', 'settings.packages'];
+                if (!$this->hasPermissionOrAny($user, $allowedPerms)) {
+                    return false;
+                }
+            } elseif (in_array($stockType, ['third_party', 'client'], true)) {
+                $allowedPerms = ['warehouses.view', 'warehouses.storage_invoices', 'warehouses.sejour_rates'];
+                if (in_array($module, ['charges', 'productions', 'shippings', 'inventory', 'warehouse_transfers'], true)) {
+                    $allowedPerms = array_merge($allowedPerms, $this->moduleDefaultPermissions($module));
+                }
+                if (!$this->hasPermissionOrAny($user, $allowedPerms)) {
+                    return false;
+                }
+            } elseif (in_array($stockType, ['company', 'fishtype'], true)) {
+                $allowedPerms = ['warehouses.view'];
+                if (in_array($module, ['charges', 'productions', 'shippings', 'inventory', 'warehouse_transfers'], true)) {
+                    $allowedPerms = array_merge($allowedPerms, $this->moduleDefaultPermissions($module));
+                }
+                if (!$this->hasPermissionOrAny($user, $allowedPerms)) {
+                    return false;
+                }
+            }
+        }
+
+        // Check destination warehouse separately if transfer crosses into spare_parts or packaging
+        if (count($warehouseIds) > 1) {
+            $destWh = Warehouse::withTrashed()
+                ->select(['id', 'stock_type', 'is_carton_source'])
+                ->find($warehouseIds[1]);
+            if ($destWh !== null) {
+                $destType = strtolower(trim((string) ($destWh->stock_type ?? '')));
+                if ($destType === 'spare_parts' && !$this->hasPermissionOrAny($user, 'spare_parts.view')) {
+                    return false;
+                }
+                if ($destWh->is_carton_source && !$this->hasPermissionOrAny($user, ['warehouses.view', 'settings.packages'])) {
+                    return false;
+                }
+            }
+        }
+
+        // Section / department scope isolation
+        if (!empty($scopeContext['section_id']) && $module === 'workforce') {
+            if (!$this->hasPermissionOrAny($user, ['workforce.view', 'workforce.fortnight', 'workforce.sections'])) {
+                return false;
+            }
+        }
+
+        if (isset($scopeContext['department_id']) && $scopeContext['department_id'] !== null && $scopeContext['department_id'] !== '') {
+            $userDept = $user->getAttribute('department_id');
+            if ($userDept !== null && (int) $userDept !== (int) $scopeContext['department_id']) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Determine whether the user may view a specific proactive alert.
      */
     public function canAccessAlert(User $user, AiProactiveAlert $alert): bool
@@ -100,12 +332,48 @@ class AiProactivePermissionGuard
             return false;
         }
 
+        $meta = $this->extractAlertMetadata($alert);
+        $permissionCodes = array_values(array_filter(array_map(
+            static fn ($p): string => trim((string) $p),
+            (array) ($meta['permission_codes'] ?? [])
+        )));
         $required = trim((string) $alert->required_permission);
-        if ($required === '') {
+
+        $candidates = array_values(array_unique(array_merge(
+            $this->parsePermissions($required),
+            $permissionCodes
+        )));
+
+        if (empty($candidates)) {
             return false;
         }
 
-        return $this->hasPermissionOrAny($user, $required);
+        if (!$this->hasPermissionOrAny($user, $candidates)) {
+            return false;
+        }
+
+        return $this->canAccessAlertRecordScope($user, $alert);
+    }
+
+    /**
+     * Resolve all active users eligible to receive notifications for an alert,
+     * strictly excluding the acting user when provided.
+     *
+     * @return Collection<int, User>
+     */
+    public function resolveEligibleRecipientsForAlert(AiProactiveAlert $alert, ?int $excludeUserId = null): Collection
+    {
+        $query = User::query()
+            ->with('role')
+            ->where('is_active', true);
+
+        if ($excludeUserId !== null && $excludeUserId > 0) {
+            $query->where('id', '!=', $excludeUserId);
+        }
+
+        return $query->get()
+            ->filter(fn (User $user): bool => $this->canAccessAlert($user, $alert))
+            ->values();
     }
 
     /**
@@ -138,11 +406,35 @@ class AiProactivePermissionGuard
             }
         }
 
-        if (empty($allowedPermStrings)) {
+        $allowedSinglePerms = [];
+        foreach (Role::allPermissionKeys() as $singlePerm) {
+            if (!Role::isExplicitOptInPermission($singlePerm) && $this->hasPermissionOrAny($user, $singlePerm)) {
+                $allowedSinglePerms[] = $singlePerm;
+            }
+        }
+        $allowedSinglePerms = array_values(array_unique($allowedSinglePerms));
+
+        if (empty($allowedPermStrings) && empty($allowedSinglePerms)) {
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->whereIn('required_permission', $allowedPermStrings);
+        return $query->where(function (Builder $subQuery) use ($allowedPermStrings, $allowedSinglePerms): void {
+            $hasFirst = false;
+
+            if (!empty($allowedPermStrings)) {
+                $subQuery->whereIn('required_permission', $allowedPermStrings);
+                $hasFirst = true;
+            }
+
+            foreach ($allowedSinglePerms as $perm) {
+                if ($hasFirst) {
+                    $subQuery->orWhereJsonContains('metrics->permission_codes', $perm);
+                } else {
+                    $subQuery->whereJsonContains('metrics->permission_codes', $perm);
+                    $hasFirst = true;
+                }
+            }
+        });
     }
 
     /**
@@ -376,6 +668,21 @@ class AiProactivePermissionGuard
         }
 
         return true;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function moduleDefaultPermissions(string $module): array
+    {
+        return match ($module) {
+            'charges' => ['charges.view'],
+            'production', 'productions' => ['production.view'],
+            'shippings' => ['shippings.view'],
+            'inventory' => ['inventory.view', 'inventories.view'],
+            'warehouse_transfers' => ['warehouse_transfers.view'],
+            default => [],
+        };
     }
 
     /**

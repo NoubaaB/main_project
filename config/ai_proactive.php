@@ -82,4 +82,35 @@ return [
             explode(',', (string) env('AI_PROACTIVE_REPORT_RECIPIENTS', ''))
         ))),
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Real-time Change Intelligence & Web Push Alerting (Stage 6)
+    |--------------------------------------------------------------------------
+    |
+    | All runtime flags default to disabled (false). Web Push payloads always
+    | remain generic in lock-screen mode without sensitive domain values.
+    |
+    */
+    'change_intelligence' => [
+        'enabled' => (bool) env('AI_PROACTIVE_CHANGE_INTELLIGENCE_ENABLED', false),
+        'ai_enabled' => (bool) env('AI_PROACTIVE_CHANGE_AI_ENABLED', false),
+        'debounce_seconds' => (int) env('AI_PROACTIVE_CHANGE_DEBOUNCE_SECONDS', 5),
+        'max_batch_size' => (int) env('AI_PROACTIVE_CHANGE_MAX_BATCH_SIZE', 100),
+        'bulk_mute_threshold' => (int) env('AI_PROACTIVE_CHANGE_BULK_MUTE_THRESHOLD', 15),
+        'cooldown_seconds' => (int) env('AI_PROACTIVE_CHANGE_COOLDOWN_SECONDS', 180),
+        'evaluation_timeout_seconds' => (int) env('AI_PROACTIVE_CHANGE_TIMEOUT_SECONDS', 20),
+        'circuit_breaker_failure_threshold' => (int) env('AI_PROACTIVE_CIRCUIT_BREAKER_THRESHOLD', 3),
+        'circuit_breaker_cooldown_seconds' => (int) env('AI_PROACTIVE_CIRCUIT_BREAKER_COOLDOWN', 300),
+        'retention_days' => (int) env('AI_PROACTIVE_CHANGE_RETENTION_DAYS', 90),
+    ],
+
+    'web_push' => [
+        'enabled' => (bool) env('AI_PROACTIVE_WEB_PUSH_ENABLED', false),
+        'min_severity' => (string) env('AI_PROACTIVE_WEB_PUSH_MIN_SEVERITY', 'warning'),
+        'ttl_seconds' => (int) env('AI_PROACTIVE_WEB_PUSH_TTL', 3600),
+        'domain_dedup_window_seconds' => (int) env('AI_PROACTIVE_WEB_PUSH_DEDUP_SECONDS', 45),
+        'generic_lockscreen_mode' => true,
+        'click_through_param' => 'ai_alert',
+    ],
 ];

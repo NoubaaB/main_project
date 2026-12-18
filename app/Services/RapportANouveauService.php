@@ -550,6 +550,7 @@ class RapportANouveauService
                 $webPush = app(WebPushService::class);
                 $pushPayload = $webPush->buildModelPayload('RapportANouveau', 'updated', 0, $actorName, $summaryPayload);
                 $webPush->sendToUsers($chefIds, $pushPayload);
+                $webPush->recordDomainPushDispatch($chefIds, 'RapportANouveau:updated:0');
             } catch (\Throwable $e) {
                 Log::warning('[RapportANouveauService] Recalculate push failed: ' . $e->getMessage());
             }
@@ -759,6 +760,7 @@ class RapportANouveauService
                 $webPush = app(WebPushService::class);
                 $pushPayload = $webPush->buildModelPayload('RapportANouveau', $action, (int) $record->id, $actorName, $snapshot);
                 $webPush->sendToUsers($chefIds, $pushPayload);
+                $webPush->recordDomainPushDispatch($chefIds, "RapportANouveau:{$action}:" . (int) $record->id);
             } catch (\Throwable $e) {
                 Log::warning('[RapportANouveauService] Failed to persist/push Chef Accounting notification: ' . $e->getMessage());
             }

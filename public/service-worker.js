@@ -125,33 +125,57 @@ self.addEventListener('fetch', (event) => {
 
 // ─── Web Push Event Listener ───────────────────────────────────────
 self.addEventListener('push', (event) => {
-  console.log('[Service Worker] Web Push event received:', event);
-
-  let data = {};
+  let payload = {};
   if (event.data) {
     try {
-      data = event.data.json();
+      payload = event.data.json();
     } catch (e) {
-      data = {
-        title: 'Jupiter ERP Notification',
-        body: event.data.text()
-      };
+      const rawText = typeof event.data.text === 'function' ? event.data.text() : '';
+      try {
+        payload = rawText ? JSON.parse(rawText) : {};
+      } catch (parseErr) {
+        payload = {
+          title: 'Jupiter Operations Alert',
+          body: rawText || 'A new operational update is available in Jupiter ERP.',
+        };
+      }
     }
   }
 
-  const title = data.title || 'Jupiter ERP Notification';
+  if (!payload || typeof payload !== 'object') {
+    payload = {};
+  }
+
+  const rawData = (payload.data && typeof payload.data === 'object') ? payload.data : {};
+  const alertUuid = rawData.alert_uuid || payload.alert_uuid || null;
+  const severity = String(rawData.severity || payload.severity || 'info').toLowerCase();
+  const type = rawData.type || payload.type || (alertUuid ? 'ai_change_alert' : 'erp_notification');
+  const resolvedUrl = rawData.url || payload.url || (alertUuid ? `/?ai_alert=${encodeURIComponent(alertUuid)}` : '/');
+
+  const title = payload.title || 'Jupiter Operations Alert';
+  const isCritical = severity === 'critical';
+
   const options = {
-    body: data.body || 'New activity in Jupiter ERP',
-    icon: data.icon || '/images/jupiter-logo.png',
-    badge: data.badge || '/favicon.ico',
-    tag: data.tag || ('jupiter-' + Date.now()),
-    renotify: data.renotify !== false,
-    data: data.data || { url: '/' },
-    vibrate: [100, 50, 100],
-    actions: [
-      { action: 'open', title: 'Open' },
-      { action: 'dismiss', title: 'Dismiss' }
-    ]
+    body: payload.body || 'A new operational update is available in your Alert Center. Open Jupiter ERP to view.',
+    icon: payload.icon || '/pwa-192x192.png',
+    badge: payload.badge || '/favicon.ico',
+    tag: payload.tag || (alertUuid ? `ai-alert-${alertUuid}` : `jupiter-${Date.now()}`),
+    renotify: payload.renotify !== undefined ? Boolean(payload.renotify) : true,
+    requireInteraction: payload.requireInteraction !== undefined ? Boolean(payload.requireInteraction) : isCritical,
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : [100, 50, 100],
+    data: {
+      ...rawData,
+      url: resolvedUrl,
+      alert_uuid: alertUuid,
+      severity,
+      type,
+    },
+    actions: Array.isArray(payload.actions) && payload.actions.length > 0
+      ? payload.actions
+      : [
+          { action: 'open', title: 'Open' },
+          { action: 'dismiss', title: 'Dismiss' },
+        ],
   };
 
   event.waitUntil(
@@ -167,29 +191,105 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  const targetUrl = (event.notification.data && event.notification.data.url)
-    ? event.notification.data.url
-    : '/';
+  const notifData = (event.notification.data && typeof event.notification.data === 'object')
+    ? event.notification.data
+    : {};
+
+  let resolvedUrl = new URL('/', self.location.origin);
+  try {
+    const candidate = notifData.url
+      ? notifData.url
+      : (notifData.alert_uuid ? `/?ai_alert=${encodeURIComponent(notifData.alert_uuid)}` : '/');
+    const parsed = new URL(candidate, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      resolvedUrl = parsed;
+    }
+  } catch (e) {
+    resolvedUrl = new URL('/', self.location.origin);
+  }
+
+  const alertUuid = notifData.alert_uuid || resolvedUrl.searchParams.get('ai_alert') || null;
+  if (alertUuid && !resolvedUrl.searchParams.has('ai_alert')) {
+    resolvedUrl.searchParams.set('ai_alert', alertUuid);
+  }
+
+  const targetHref = resolvedUrl.href;
+  const targetRelative = `${resolvedUrl.pathname}${resolvedUrl.search}${resolvedUrl.hash}`;
+  const isAiAlert = Boolean(alertUuid) || notifData.type === 'ai_change_alert' || notifData.type === 'ai_proactive_alert';
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      // If a client window is already open, focus it and notify via message
       for (let i = 0; i < windowClients.length; i++) {
         const client = windowClients[i];
+        try {
+          const clientOrigin = new URL(client.url).origin;
+          if (clientOrigin !== self.location.origin) {
+            continue;
+          }
+        } catch (e) {
+          continue;
+        }
+
         if ('focus' in client) {
-          client.postMessage({
-            type: 'NAVIGATE_TO',
-            url: targetUrl,
-            notificationData: event.notification.data
-          });
+          if (isAiAlert) {
+            client.postMessage({
+              type: 'OPEN_AI_ALERT',
+              alert_uuid: alertUuid,
+              url: targetRelative,
+              notificationData: notifData,
+            });
+          } else {
+            client.postMessage({
+              type: 'NAVIGATE_TO',
+              url: targetRelative,
+              notificationData: notifData,
+            });
+          }
           return client.focus();
         }
       }
-      // If no open client exists, open a new window
+
       if (clients.openWindow) {
-        return clients.openWindow(targetUrl);
+        return clients.openWindow(targetHref);
       }
     })
+  );
+});
+
+// ─── Push Subscription Change Listener ─────────────────────────────
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      let newSubscriptionJson = null;
+      try {
+        const appServerKey = event.oldSubscription?.options?.applicationServerKey || null;
+        if (appServerKey && self.registration?.pushManager) {
+          const resub = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          });
+          newSubscriptionJson = typeof resub.toJSON === 'function' ? resub.toJSON() : null;
+        }
+      } catch (e) {
+        // Fallback: open client bridge will re-subscribe via WebPush store
+      }
+
+      const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (let i = 0; i < windowClients.length; i++) {
+        const client = windowClients[i];
+        try {
+          if (new URL(client.url).origin !== self.location.origin) {
+            continue;
+          }
+          client.postMessage({
+            type: 'RESUBSCRIBE_PUSH',
+            subscription: newSubscriptionJson,
+          });
+        } catch (e) {
+          // ignore invalid client URL
+        }
+      }
+    })()
   );
 });
 

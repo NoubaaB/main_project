@@ -162,6 +162,7 @@ trait BroadcastsModelChanges
                     $webPush = app(\App\Services\WebPushService::class);
                     $pushPayload = $webPush->buildModelPayload($model, $action, 0, $actorName, $summaryPayload);
                     $webPush->sendToUsers($eligibleUserIds, $pushPayload);
+                    $webPush->recordDomainPushDispatch($eligibleUserIds, "{$model}:{$action}:0");
                 } catch (\Throwable $pe) {
                     \Log::warning('[BroadcastsModelChanges] Failed to dispatch bulk summary web push: ' . $pe->getMessage());
                 }
@@ -246,6 +247,7 @@ trait BroadcastsModelChanges
                         $webPush = app(\App\Services\WebPushService::class);
                         $payload = $webPush->buildModelPayload($model, $action, $recordId, $actorName, $snapshot);
                         $webPush->sendToUsers($eligibleUserIds, $payload);
+                        $webPush->recordDomainPushDispatch($eligibleUserIds, "{$model}:{$action}:{$recordId}");
                     }
                 } catch (\Throwable $pe) {
                     \Log::warning('[BroadcastsModelChanges] Failed to dispatch web push: ' . $pe->getMessage());

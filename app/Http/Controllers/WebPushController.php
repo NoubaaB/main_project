@@ -96,15 +96,64 @@ class WebPushController extends Controller
     /**
      * Get current user's push notification subscription status.
      */
-    public function status(): JsonResponse
+    public function status(Request $request): JsonResponse
     {
-        $userId = Auth::id();
-        $count = PushSubscription::where('user_id', $userId)->count();
+        $userId = (int) Auth::id();
+        $currentEndpoint = trim((string) ($request->query('endpoint') ?: $request->header('X-Push-Endpoint', '')));
+        $devices = $this->serializeUserDevices($userId, $currentEndpoint);
 
         return response()->json([
             'status'        => true,
-            'is_subscribed' => $count > 0,
-            'device_count'  => $count,
+            'is_subscribed' => count($devices) > 0,
+            'device_count'  => count($devices),
+            'devices'       => $devices,
+        ]);
+    }
+
+    /**
+     * List the authenticated user's registered push devices with safe, masked fields only.
+     */
+    public function devices(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['status' => false, 'message' => 'Unauthorized'], 401);
+        }
+
+        $currentEndpoint = trim((string) ($request->query('endpoint') ?: $request->header('X-Push-Endpoint', '')));
+        $devices = $this->serializeUserDevices((int) $user->id, $currentEndpoint);
+
+        return response()->json([
+            'status'       => true,
+            'devices'      => $devices,
+            'device_count' => count($devices),
+        ]);
+    }
+
+    /**
+     * Revoke a specific push subscription owned by the authenticated user.
+     */
+    public function revokeDevice(Request $request, PushSubscription $subscription): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['status' => false, 'message' => 'Unauthorized'], 401);
+        }
+
+        if ((int) $subscription->user_id !== (int) $user->id) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'You do not have permission to revoke this push subscription.',
+            ], 403);
+        }
+
+        $deletedId = (int) $subscription->id;
+        $subscription->delete();
+
+        return response()->json([
+            'status'     => true,
+            'message'    => 'Device push subscription revoked successfully.',
+            'deleted_id' => $deletedId,
         ]);
     }
 
@@ -141,5 +190,82 @@ class WebPushController extends Controller
             'message'    => "Test notification dispatched to {$sentCount} device(s).",
             'sent_count' => $sentCount,
         ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function serializeUserDevices(int $userId, string $currentEndpoint = ''): array
+    {
+        return PushSubscription::query()
+            ->where('user_id', $userId)
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (PushSubscription $sub) use ($currentEndpoint): array {
+                $endpoint = (string) $sub->endpoint;
+                $isCurrent = $currentEndpoint !== '' && hash_equals($currentEndpoint, $endpoint);
+
+                return [
+                    'id'               => (int) $sub->id,
+                    'endpoint_hint'    => $this->maskEndpoint($endpoint),
+                    'user_agent'       => (string) ($sub->user_agent ?? ''),
+                    'device_label'     => $this->summarizeUserAgent((string) ($sub->user_agent ?? '')),
+                    'content_encoding' => (string) ($sub->content_encoding ?: 'aes128gcm'),
+                    'created_at'       => $sub->created_at?->toIso8601String(),
+                    'updated_at'       => $sub->updated_at?->toIso8601String(),
+                    'is_current'       => $isCurrent,
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    private function maskEndpoint(string $endpoint): string
+    {
+        $trimmed = trim($endpoint);
+        if ($trimmed === '') {
+            return 'unknown';
+        }
+
+        $host = parse_url($trimmed, PHP_URL_HOST) ?: 'push-endpoint';
+        $tail = strlen($trimmed) > 8 ? substr($trimmed, -8) : $trimmed;
+
+        return "{$host}…{$tail}";
+    }
+
+    private function summarizeUserAgent(string $ua): string
+    {
+        if (trim($ua) === '') {
+            return 'Unknown Device';
+        }
+
+        $browser = 'Browser';
+        if (str_contains($ua, 'Edg/')) {
+            $browser = 'Edge';
+        } elseif (str_contains($ua, 'OPR/') || str_contains($ua, 'Opera')) {
+            $browser = 'Opera';
+        } elseif (str_contains($ua, 'Chrome/') || str_contains($ua, 'CriOS/')) {
+            $browser = 'Chrome';
+        } elseif (str_contains($ua, 'Firefox/') || str_contains($ua, 'FxiOS/')) {
+            $browser = 'Firefox';
+        } elseif (str_contains($ua, 'Safari/')) {
+            $browser = 'Safari';
+        }
+
+        $os = 'Desktop';
+        if (str_contains($ua, 'iPhone') || str_contains($ua, 'iPad')) {
+            $os = 'iOS';
+        } elseif (str_contains($ua, 'Android')) {
+            $os = 'Android';
+        } elseif (str_contains($ua, 'Windows')) {
+            $os = 'Windows';
+        } elseif (str_contains($ua, 'Mac OS X') || str_contains($ua, 'Macintosh')) {
+            $os = 'macOS';
+        } elseif (str_contains($ua, 'Linux')) {
+            $os = 'Linux';
+        }
+
+        return "{$browser} on {$os}";
     }
 }

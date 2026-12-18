@@ -1681,6 +1681,7 @@ class ChargesDomainService
                     $webPush = app(WebPushService::class);
                     $pushPayload = $webPush->buildModelPayload($modelName, $action, 0, $actorName, $summaryPayload);
                     $webPush->sendToUsers($eligibleUserIds, $pushPayload);
+                    $webPush->recordDomainPushDispatch($eligibleUserIds, "{$modelName}:{$action}:0");
                 } catch (Throwable $pe) {
                     Log::warning('[ChargesDomainService] Bulk WebPush dispatch failed: ' . $pe->getMessage());
                 }

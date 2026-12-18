@@ -2,15 +2,55 @@
 
 namespace App\Services;
 
+use App\Models\AiProactiveAlert;
 use App\Models\PushSubscription;
 use App\Models\User;
+use App\Services\Ai\Proactive\ChangeIntelligence\AiChangeModuleRegistry;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
 
 class WebPushService
 {
+    /**
+     * In-memory cache of loaded webPush.generic.* translation maps per locale.
+     *
+     * @var array<string, array<string, string>>
+     */
+    protected static array $genericTranslationCache = [];
+
+    private const GENERIC_FALLBACK_TRANSLATIONS = [
+        'en' => [
+            'titleCritical' => 'Jupiter Critical Alert',
+            'titleWarning' => 'Jupiter Operations Alert',
+            'titleInfo' => 'Jupiter Activity Update',
+            'bodyCritical' => 'A critical operational change requires your immediate review. Open Jupiter ERP to inspect details.',
+            'bodyWarning' => 'A high-priority operational update requires your attention. Open Jupiter ERP to review details.',
+            'bodyInfo' => 'A new operational update is available in your Alert Center. Open Jupiter ERP to view.',
+            'actionOpen' => 'Open Jupiter ERP',
+        ],
+        'fr' => [
+            'titleCritical' => 'Alerte critique Jupiter',
+            'titleWarning' => 'Alerte opérationnelle Jupiter',
+            'titleInfo' => 'Mise à jour d\'activité Jupiter',
+            'bodyCritical' => 'Un changement opérationnel critique nécessite votre vérification immédiate. Ouvrez Jupiter ERP pour consulter les détails.',
+            'bodyWarning' => 'Une mise à jour opérationnelle prioritaire nécessite votre attention. Ouvrez Jupiter ERP pour consulter les détails.',
+            'bodyInfo' => 'Une nouvelle mise à jour opérationnelle est disponible dans votre centre d\'alertes. Ouvrez Jupiter ERP pour la consulter.',
+            'actionOpen' => 'Ouvrir Jupiter ERP',
+        ],
+        'es' => [
+            'titleCritical' => 'Alerta crítica de Jupiter',
+            'titleWarning' => 'Alerta operativa de Jupiter',
+            'titleInfo' => 'Actualización de actividad de Jupiter',
+            'bodyCritical' => 'Un cambio operativo crítico requiere su revisión inmediata. Abra Jupiter ERP para consultar los detalles.',
+            'bodyWarning' => 'Una actualización operativa prioritaria requiere su atención. Abra Jupiter ERP para ver los detalles.',
+            'bodyInfo' => 'Hay una nueva actualización operativa disponible en su Centro de alertas. Abra Jupiter ERP para verla.',
+            'actionOpen' => 'Abrir Jupiter ERP',
+        ],
+    ];
+
     protected ?WebPush $webPush = null;
 
     public function __construct()
@@ -80,9 +120,9 @@ class WebPushService
     /**
      * Send Web Push notification to multiple users.
      */
-    public function sendToUsers(array|Collection $userIds, array $payload): int
+    public function sendToUsers(array|Collection $userIds, array $payload, ?string $contextKey = null): int
     {
-        $ids = collect($userIds)->map(fn ($u) => is_numeric($u) ? (int)$u : $u->id)->unique()->all();
+        $ids = collect($userIds)->map(fn ($u) => is_numeric($u) ? (int) $u : $u->id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
 
         if (empty($ids)) {
             return 0;
@@ -94,7 +134,32 @@ class WebPushService
             return 0;
         }
 
-        return $this->sendToSubscriptions($subscriptions, $payload);
+        $report = $this->sendToSubscriptionsWithReport($subscriptions, $payload);
+
+        $dispatchedUserIds = $subscriptions
+            ->whereIn('id', $report['sent_ids'])
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (!empty($dispatchedUserIds)) {
+            if ($contextKey !== null && trim($contextKey) !== '') {
+                $this->recordDomainPushDispatch($dispatchedUserIds, $contextKey);
+            }
+
+            $payloadData = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+            $model = trim((string) ($payloadData['model'] ?? ''));
+            $action = trim((string) ($payloadData['action'] ?? ''));
+            $recordId = (int) ($payloadData['record_id'] ?? 0);
+
+            if ($model !== '' && $model !== 'System' && $action !== 'test') {
+                $this->recordModelDomainPushContext($dispatchedUserIds, $model, $action !== '' ? $action : 'updated', $recordId);
+            }
+        }
+
+        return (int) $report['sent_count'];
     }
 
     /**
@@ -133,11 +198,201 @@ class WebPushService
             // Build payload
             $payload = $this->buildModelPayload($model, $action, $recordId, $actorName, $recordData);
 
-            return $this->sendToUsers($eligibleUserIds, $payload);
+            $sent = $this->sendToUsers($eligibleUserIds, $payload);
+            $this->recordModelDomainPushContext($eligibleUserIds, $model, $action, $recordId);
+
+            return $sent;
         } catch (\Throwable $e) {
             Log::warning('[WebPushService] sendModelChangePush failed: ' . $e->getMessage());
             return 0;
         }
+    }
+
+    /**
+     * Build a strictly lock-screen-safe generic Web Push payload for an AI Change Intelligence alert.
+     *
+     * NEVER includes client/supplier names, monetary amounts, invoice/document numbers,
+     * stock balances, phone/email, or raw field diffs.
+     */
+    public function buildGenericAiAlertPayload(AiProactiveAlert $alert, string $locale = 'en'): array
+    {
+        $strings = $this->resolveGenericAlertStrings($locale);
+        $severity = strtolower(trim((string) $alert->severity));
+        $isCritical = in_array($severity, ['critical', 'high'], true);
+        $isWarning = in_array($severity, ['warning', 'medium'], true);
+
+        $title = $isCritical
+            ? $strings['titleCritical']
+            : ($isWarning ? $strings['titleWarning'] : $strings['titleInfo']);
+
+        $body = $isCritical
+            ? $strings['bodyCritical']
+            : ($isWarning ? $strings['bodyWarning'] : $strings['bodyInfo']);
+
+        $alertUuid = (string) $alert->alert_uuid;
+        $clickParam = trim((string) config('ai_proactive.web_push.click_through_param', 'ai_alert')) ?: 'ai_alert';
+
+        return [
+            'title' => $title,
+            'body' => $body,
+            'icon' => '/pwa-192x192.png',
+            'badge' => '/favicon.ico',
+            'tag' => "ai-alert-{$alertUuid}",
+            'renotify' => true,
+            'requireInteraction' => $severity === 'critical',
+            'actions' => [
+                [
+                    'action' => 'open',
+                    'title' => $strings['actionOpen'],
+                ],
+            ],
+            'data' => [
+                'type' => 'ai_change_alert',
+                'alert_uuid' => $alertUuid,
+                'severity' => $severity !== '' ? $severity : 'info',
+                'url' => "/?{$clickParam}={$alertUuid}",
+                'timestamp' => time() * 1000,
+            ],
+        ];
+    }
+
+    /**
+     * Record a recent domain push notification for a set of users so Stage 6 AI Web Push
+     * suppresses duplicate push notifications within the configured dedup window.
+     *
+     * @param array<int, int|string> $userIds
+     */
+    public function recordDomainPushDispatch(array $userIds, string $contextKey, ?int $ttlSeconds = null): void
+    {
+        $cleanKey = $this->normalizeDedupKey($contextKey);
+        if ($cleanKey === '') {
+            return;
+        }
+
+        $ids = collect($userIds)
+            ->map(static fn ($id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($ids)) {
+            return;
+        }
+
+        $ttl = max(1, $ttlSeconds ?? (int) config('ai_proactive.web_push.domain_dedup_window_seconds', 45));
+        $expiresAt = now()->addSeconds($ttl);
+        $nowTs = time();
+
+        $keysToRecord = $this->expandContextKeys($cleanKey);
+
+        foreach ($ids as $userId) {
+            foreach ($keysToRecord as $keyVariant) {
+                Cache::put($this->domainDedupCacheKey($userId, $keyVariant), $nowTs, $expiresAt);
+            }
+        }
+    }
+
+    /**
+     * Record canonical model/table/record context keys for a domain WebPush dispatch.
+     *
+     * @param array<int, int|string> $userIds
+     */
+    public function recordModelDomainPushContext(
+        array $userIds,
+        string $model,
+        string $action,
+        int $recordId,
+        ?int $ttlSeconds = null
+    ): void {
+        $cleanModel = trim($model);
+        $cleanAction = strtolower(trim($action)) ?: 'updated';
+        if ($cleanModel === '') {
+            return;
+        }
+
+        $this->recordDomainPushDispatch($userIds, "{$cleanModel}:{$cleanAction}:{$recordId}", $ttlSeconds);
+    }
+
+    /**
+     * Determine whether a domain service recently pushed a Web Push notification for this user & context.
+     */
+    public function wasRecentlyPushedByDomain(int $userId, string $contextKey, ?int $windowSeconds = null): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+
+        $cleanKey = $this->normalizeDedupKey($contextKey);
+        if ($cleanKey === '') {
+            return false;
+        }
+
+        $window = max(1, $windowSeconds ?? (int) config('ai_proactive.web_push.domain_dedup_window_seconds', 45));
+        $nowTs = time();
+
+        foreach ($this->expandContextKeys($cleanKey) as $keyVariant) {
+            $ts = Cache::get($this->domainDedupCacheKey($userId, $keyVariant));
+            if (is_numeric($ts) && ($nowTs - (int) $ts) <= $window) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check domain push deduplication for an AiProactiveAlert using both its dedup_key
+     * and its table/operation/record context.
+     */
+    public function wasAlertRecentlyPushedByDomain(int $userId, AiProactiveAlert $alert, ?int $windowSeconds = null): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+
+        $metrics = is_array($alert->metrics) ? $alert->metrics : [];
+        $dedupKey = trim((string) ($metrics['dedup_key'] ?? ''));
+        if ($dedupKey !== '' && $this->wasRecentlyPushedByDomain($userId, $dedupKey, $windowSeconds)) {
+            return true;
+        }
+
+        $tableName = strtolower(trim((string) ($metrics['table_name'] ?? '')));
+        if ($tableName === '' && $alert->entity_type) {
+            $tableName = $this->resolveTableFromModelOrAlias((string) $alert->entity_type);
+        }
+        if ($tableName === '') {
+            return false;
+        }
+
+        $operation = strtolower(trim((string) ($metrics['operation'] ?? 'updated')));
+        $mappedActions = match ($operation) {
+            'soft_deleted', 'hard_deleted', 'deleted' => ['deleted', $operation],
+            'created' => ['created'],
+            default => [$operation, 'updated'],
+        };
+
+        $recordId = (int) ($metrics['record_id'] ?? $alert->entity_id ?? 0);
+        $recordCount = (int) ($metrics['record_count'] ?? 1);
+
+        foreach (array_unique($mappedActions) as $act) {
+            if ($recordId > 0 && $this->wasRecentlyPushedByDomain($userId, "{$tableName}:{$act}:{$recordId}", $windowSeconds)) {
+                return true;
+            }
+            if ($recordCount > 1 && $this->wasRecentlyPushedByDomain($userId, "bulk:{$tableName}:{$act}", $windowSeconds)) {
+                return true;
+            }
+        }
+
+        if ($recordId > 0 && $this->wasRecentlyPushedByDomain($userId, "{$tableName}:{$recordId}", $windowSeconds)) {
+            return true;
+        }
+
+        if ($recordCount > 1 && $this->wasRecentlyPushedByDomain($userId, "bulk:{$tableName}", $windowSeconds)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -385,64 +640,275 @@ class WebPushService
      */
     protected function sendToSubscriptions(Collection $subscriptions, array $payload): int
     {
+        $report = $this->sendToSubscriptionsWithReport($subscriptions, $payload);
+
+        return (int) $report['sent_count'];
+    }
+
+    /**
+     * Send payload to a collection of PushSubscription models, purge expired ones (404/410),
+     * and return a detailed per-subscription delivery report.
+     *
+     * @return array{
+     *   sent_ids: array<int, int>,
+     *   failed: array<int, array<string, mixed>>,
+     *   expired_ids: array<int, int>,
+     *   sent_count: int,
+     *   failed_count: int
+     * }
+     */
+    public function sendToSubscriptionsWithReport(Collection $subscriptions, array $payload): array
+    {
+        $sentIds = [];
+        $failed = [];
+        $expiredIds = [];
+
+        if ($subscriptions->isEmpty()) {
+            return [
+                'sent_ids' => [],
+                'failed' => [],
+                'expired_ids' => [],
+                'sent_count' => 0,
+                'failed_count' => 0,
+            ];
+        }
+
         if (!$this->webPush) {
             $this->initWebPush();
             if (!$this->webPush) {
                 Log::warning('[WebPushService] WebPush client not available.');
-                return 0;
+                foreach ($subscriptions as $subModel) {
+                    $failed[] = [
+                        'subscription_id' => (int) $subModel->id,
+                        'endpoint_hint' => $this->maskEndpoint((string) $subModel->endpoint),
+                        'status_code' => null,
+                        'expired' => false,
+                        'reason' => 'WebPush client not available.',
+                    ];
+                }
+
+                return [
+                    'sent_ids' => [],
+                    'failed' => $failed,
+                    'expired_ids' => [],
+                    'sent_count' => 0,
+                    'failed_count' => count($failed),
+                ];
             }
         }
 
         $payloadJson = json_encode($payload);
         $queuedCount = 0;
+        $endpointToSubId = [];
 
         /** @var PushSubscription $subModel */
         foreach ($subscriptions as $subModel) {
             try {
                 $sub = $subModel->toWebPushSubscription();
                 $this->webPush->queueNotification($sub, $payloadJson);
+                $endpointToSubId[(string) $subModel->endpoint] = (int) $subModel->id;
                 $queuedCount++;
             } catch (\Throwable $e) {
                 Log::warning("[WebPushService] Invalid subscription ID {$subModel->id}: " . $e->getMessage());
+                $failed[] = [
+                    'subscription_id' => (int) $subModel->id,
+                    'endpoint_hint' => $this->maskEndpoint((string) $subModel->endpoint),
+                    'status_code' => null,
+                    'expired' => false,
+                    'reason' => $e->getMessage(),
+                ];
             }
         }
 
         if ($queuedCount === 0) {
-            return 0;
+            return [
+                'sent_ids' => [],
+                'failed' => $failed,
+                'expired_ids' => [],
+                'sent_count' => 0,
+                'failed_count' => count($failed),
+            ];
         }
-
-        $successfulSent = 0;
-        $expiredIds = [];
 
         try {
             foreach ($this->webPush->flush() as $report) {
                 $endpoint = $report->getRequest()->getUri()->__toString();
+                $subId = $endpointToSubId[$endpoint] ?? ($subscriptions->firstWhere('endpoint', $endpoint)?->id);
 
                 if ($report->isSuccess()) {
-                    $successfulSent++;
+                    if ($subId !== null) {
+                        $sentIds[] = (int) $subId;
+                    }
                 } else {
-                    $reason = $report->getReason();
+                    $reason = (string) $report->getReason();
+                    $statusCode = null;
+                    if (method_exists($report, 'getResponse') && $report->getResponse() !== null) {
+                        $statusCode = (int) $report->getResponse()->getStatusCode();
+                    }
+                    $isExpired = $report->isSubscriptionExpired() || in_array($statusCode, [404, 410], true);
+
                     Log::info("[WebPushService] Push failed for endpoint: {$endpoint}. Reason: {$reason}");
 
-                    if ($report->isSubscriptionExpired()) {
-                        // Mark for deletion
-                        $expired = $subscriptions->firstWhere('endpoint', $endpoint);
-                        if ($expired) {
-                            $expiredIds[] = $expired->id;
-                        }
+                    if ($isExpired && $subId !== null) {
+                        $expiredIds[] = (int) $subId;
                     }
+
+                    $failed[] = [
+                        'subscription_id' => $subId !== null ? (int) $subId : null,
+                        'endpoint_hint' => $this->maskEndpoint($endpoint),
+                        'status_code' => $statusCode,
+                        'expired' => $isExpired,
+                        'reason' => $reason,
+                    ];
                 }
             }
 
-            // Clean up expired or unregistered endpoints automatically
+            $expiredIds = array_values(array_unique($expiredIds));
             if (!empty($expiredIds)) {
                 PushSubscription::whereIn('id', $expiredIds)->delete();
                 Log::info('[WebPushService] Purged ' . count($expiredIds) . ' expired push subscriptions.');
             }
         } catch (\Throwable $e) {
             Log::warning('[WebPushService] Flush error: ' . $e->getMessage());
+            $failed[] = [
+                'subscription_id' => null,
+                'endpoint_hint' => null,
+                'status_code' => null,
+                'expired' => false,
+                'reason' => $e->getMessage(),
+            ];
         }
 
-        return $successfulSent;
+        $sentIds = array_values(array_unique($sentIds));
+
+        return [
+            'sent_ids' => $sentIds,
+            'failed' => $failed,
+            'expired_ids' => $expiredIds,
+            'sent_count' => count($sentIds),
+            'failed_count' => count($failed),
+        ];
+    }
+
+    /**
+     * Load lock-screen-safe generic alert strings for the requested locale with EN fallback.
+     *
+     * @return array<string, string>
+     */
+    protected function resolveGenericAlertStrings(string $locale): array
+    {
+        $cleanLocale = strtolower(trim($locale));
+        if (!in_array($cleanLocale, ['en', 'fr', 'es'], true)) {
+            $cleanLocale = 'en';
+        }
+
+        $fallback = self::GENERIC_FALLBACK_TRANSLATIONS[$cleanLocale] ?? self::GENERIC_FALLBACK_TRANSLATIONS['en'];
+
+        if (isset(self::$genericTranslationCache[$cleanLocale])) {
+            return self::$genericTranslationCache[$cleanLocale];
+        }
+
+        $loaded = [];
+        try {
+            $path = base_path("locals/{$cleanLocale}.json");
+            if (is_file($path)) {
+                $decoded = json_decode((string) file_get_contents($path), true);
+                if (is_array($decoded) && is_array($decoded['webPush']['generic'] ?? null)) {
+                    $loaded = $decoded['webPush']['generic'];
+                }
+            }
+        } catch (\Throwable) {
+            $loaded = [];
+        }
+
+        $resolved = [];
+        foreach ($fallback as $key => $defaultVal) {
+            $val = isset($loaded[$key]) && is_string($loaded[$key]) && trim($loaded[$key]) !== ''
+                ? trim($loaded[$key])
+                : $defaultVal;
+            $resolved[$key] = $val;
+        }
+
+        self::$genericTranslationCache[$cleanLocale] = $resolved;
+
+        return $resolved;
+    }
+
+    protected function domainDedupCacheKey(int $userId, string $contextKey): string
+    {
+        return 'ai_webpush:domain_dedup:' . $userId . ':' . sha1($contextKey);
+    }
+
+    protected function normalizeDedupKey(string $contextKey): string
+    {
+        return strtolower(trim($contextKey));
+    }
+
+    /**
+     * Expand a context key (e.g. "Charge:created:42" or "SupplierInvoiceDue:created:12")
+     * into canonical model/table/record dedup keys so domain callers and Stage 6 alerts align.
+     *
+     * @return array<int, string>
+     */
+    protected function expandContextKeys(string $cleanKey): array
+    {
+        $keys = [$cleanKey];
+        $parts = explode(':', $cleanKey);
+
+        if (count($parts) === 3) {
+            [$head, $action, $recordIdRaw] = $parts;
+            $table = $this->resolveTableFromModelOrAlias($head);
+            $recordId = is_numeric($recordIdRaw) ? (int) $recordIdRaw : null;
+
+            if ($table !== '') {
+                if ($recordId === 0) {
+                    $keys[] = "bulk:{$table}:{$action}";
+                    $keys[] = "bulk:{$table}";
+                    $keys[] = "bulk:{$head}:{$action}";
+                } elseif ($recordId !== null && $recordId > 0) {
+                    $keys[] = "{$table}:{$action}:{$recordId}";
+                    $keys[] = "{$table}:{$recordId}";
+                    $keys[] = "{$head}:{$recordId}";
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter($keys)));
+    }
+
+    protected function resolveTableFromModelOrAlias(string $name): string
+    {
+        $clean = strtolower(trim($name));
+        if ($clean === '') {
+            return '';
+        }
+
+        $aliases = [
+            'supplierinvoicedue' => 'supplier_invoices',
+            'clientinvoicedue' => 'client_invoices',
+            'aitriggeralert' => 'ai_triggers',
+        ];
+        if (isset($aliases[$clean])) {
+            return $aliases[$clean];
+        }
+
+        try {
+            return app(AiChangeModuleRegistry::class)->normalizeTableName($name);
+        } catch (\Throwable) {
+            return $clean;
+        }
+    }
+
+    protected function maskEndpoint(string $endpoint): ?string
+    {
+        $trimmed = trim($endpoint);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        $host = parse_url($trimmed, PHP_URL_HOST) ?: 'push-endpoint';
+        $tail = strlen($trimmed) > 8 ? substr($trimmed, -8) : $trimmed;
+
+        return "{$host}…{$tail}";
     }
 }

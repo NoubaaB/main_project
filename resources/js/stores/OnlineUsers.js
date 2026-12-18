@@ -16,6 +16,13 @@ const MODULE_PRIVATE_CHANNELS = [
 
 const WS_DEDUP_TTL_MS = 10000;
 const _recentWsEvents = new Map();
+const AI_SILENT_WS_MODELS = new Set([
+    'AiProactiveAlert',
+    'AiProactiveAlertState',
+    'AiProactiveReport',
+    'AiMutationProposal',
+    'AiDataEntryBatch',
+]);
 
 function buildWsDedupKey(data) {
     const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
@@ -292,9 +299,14 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 ? (isChefAccountingUser(auth, data) && data.action !== 'deleted')
                 : (!data.permission_key || (typeof auth.hasPermission === 'function' && auth.hasPermission(data.permission_key)));
 
+            const rawModel = String(data.model || '');
+            const normalizedModel = rawModel.split(/[\\/]/).pop();
+            const isAiSilentModel = AI_SILENT_WS_MODELS.has(normalizedModel);
+
             // Only show snackbar + notification to OTHER users, never for local optimistic emits or the actor.
             // Individual bulk part broadcasts (_is_bulk_part) update caches silently while is_bulk_summary fires ONE alert.
-            if (!isOwnAction && !isBulkPart) {
+            // AI-specific models are handled directly by aiChat.handleRealtimeEvent() via mitt to avoid duplicate snackbars.
+            if (!isOwnAction && !isBulkPart && !isAiSilentModel) {
                 const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
                 let shouldAlertUser = true;
 
@@ -413,8 +425,8 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 }
             }
 
-            // Always update local store list for single-record events (skip aggregate bulk summary row id=0)
-            if (!isBulkSummary) {
+            // Always update local store list for single-record events (skip aggregate bulk summary row id=0 and AI-managed models)
+            if (!isBulkSummary && !isAiSilentModel) {
                 this.updateLocalStore(data);
             }
 

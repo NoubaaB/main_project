@@ -82,6 +82,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Services\Ai\Proactive\AiProactiveMonitorService::class);
         $this->app->singleton(\App\Services\Ai\Proactive\AiProactiveReportService::class);
         $this->app->singleton(\App\Services\Ai\Proactive\AiProactiveProposalHandoffService::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeModuleRegistry::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeSanitizer::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeSignificanceEngine::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeUnslothEvaluator::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeCaptureService::class);
+        $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeEvaluationService::class);
     }
 
     /**
@@ -145,6 +151,25 @@ class AppServiceProvider extends ServiceProvider
             \App\Models\Inventory::class,
             \App\Models\DetailInventory::class,
         ];
+
+        $registry = $this->app->make(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeModuleRegistry::class);
+        $registryModels = method_exists($registry, 'observedModelClasses')
+            ? $registry->observedModelClasses()
+            : array_values(array_filter(array_map(
+                static function (array $meta): ?string {
+                    $modelName = (string) ($meta['model_name'] ?? '');
+                    if ($modelName === '') {
+                        return null;
+                    }
+                    $class = "App\\Models\\{$modelName}";
+                    return (class_exists($class) && is_subclass_of($class, \Illuminate\Database\Eloquent\Model::class))
+                        ? $class
+                        : null;
+                },
+                $registry->all()
+            )));
+
+        $observedModels = array_values(array_unique(array_merge($observedModels, $registryModels)));
 
         foreach ($observedModels as $model) {
             $model::observe(ModelChangeObserver::class);

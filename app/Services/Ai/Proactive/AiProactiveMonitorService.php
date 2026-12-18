@@ -4,16 +4,20 @@ namespace App\Services\Ai\Proactive;
 
 use App\Events\ModelChanged;
 use App\Jobs\RunProactiveMonitorJob;
+use App\Models\AiAlertDelivery;
+use App\Models\AiChangeEvaluation;
 use App\Models\AiProactiveAlert;
 use App\Models\AiProactiveAlertState;
 use App\Models\AiProactiveRun;
 use App\Models\AuditLog;
 use App\Models\ClientInvoice;
 use App\Models\Inventory;
+use App\Models\PushSubscription;
 use App\Models\SparePart;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
+use App\Services\Ai\Proactive\ChangeIntelligence\AiChangeUnslothEvaluator;
 use App\Services\InvoiceSettlementService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -152,6 +156,8 @@ class AiProactiveMonitorService
             ];
         }
 
+        $stage6 = $this->buildStage6ObservabilitySnapshot();
+
         return [
             'enabled' => (bool) config('ai_proactive.enabled', false),
             'runtime_allowed' => $runtime['allowed'],
@@ -166,7 +172,17 @@ class AiProactiveMonitorService
             'execution_allowed' => (bool) config('ai_mutations.execution_allowed', false) && !app()->environment('production'),
             'cooldown_minutes' => (int) config('ai_proactive.cooldown_minutes', 240),
             'daily_report_time' => (string) config('ai_proactive.daily_report_time', '07:30'),
+            'supported_categories' => AiProactiveAlert::categories(),
             'monitors' => $monitors,
+            'change_intelligence_enabled' => $stage6['change_intelligence_enabled'],
+            'change_ai_enabled' => $stage6['change_ai_enabled'],
+            'web_push_enabled' => $stage6['web_push_enabled'],
+            'push_subscribers_count' => $stage6['push_subscribers_count'],
+            'users_with_push_count' => $stage6['users_with_push_count'],
+            'last_change_evaluation' => $stage6['last_change_evaluation'],
+            'circuit_breaker' => $stage6['circuit_breaker'],
+            'recent_evaluations_summary' => $stage6['recent_evaluations_summary'],
+            'delivery_stats_24h' => $stage6['delivery_stats_24h'],
         ];
     }
 
@@ -617,12 +633,20 @@ class AiProactiveMonitorService
             }
         }
 
+        $metrics = is_array($alert->metrics) ? $alert->metrics : [];
+        $recordCount = (int) ($metrics['record_count'] ?? 1);
+        $isMandatory = !empty($metrics['mandatory']);
+        $isAiEvaluated = !empty($metrics['ai_evaluated']) || !empty($metrics['ai_invoked']);
+        $sourceBadge = $isMandatory ? 'mandatory' : ($isAiEvaluated ? 'aiEvaluated' : 'deterministic');
+        $targetRoute = $alert->route_path ?: (isset($metrics['target_route']) ? (string) $metrics['target_route'] : null);
+
         return [
             'id' => (int) $alert->id,
             'alert_uuid' => (string) $alert->alert_uuid,
             'run_id' => $alert->run_id !== null ? (int) $alert->run_id : null,
             'monitor_key' => (string) $alert->monitor_key,
             'category' => (string) $alert->category,
+            'is_change_intelligence' => $alert->isChangeIntelligence(),
             'severity' => (string) $alert->severity,
             'required_permission' => (string) $alert->required_permission,
             'module_key' => (string) $alert->module_key,
@@ -635,7 +659,17 @@ class AiProactiveMonitorService
             'entity_type' => $alert->entity_type,
             'entity_id' => $alert->entity_id !== null ? (int) $alert->entity_id : null,
             'route_path' => $alert->route_path,
-            'metrics' => is_array($alert->metrics) ? $alert->metrics : [],
+            'target_route' => $targetRoute,
+            'operation' => $metrics['operation'] ?? null,
+            'table_name' => $metrics['table_name'] ?? null,
+            'record_count' => $recordCount,
+            'is_bulk_grouped' => $recordCount > 1 || !empty($metrics['is_bulk_grouped']),
+            'source_badge' => $sourceBadge,
+            'changed_fields' => is_array($metrics['changed_fields'] ?? null) ? $metrics['changed_fields'] : [],
+            'pre_delete_snapshot' => is_array($metrics['pre_delete_snapshot'] ?? null) ? $metrics['pre_delete_snapshot'] : [],
+            'evaluation_uuid' => $metrics['evaluation_uuid'] ?? null,
+            'rule_code' => $metrics['rule_code'] ?? null,
+            'metrics' => $metrics,
             'recommended_action' => is_array($alert->recommended_action) ? $alert->recommended_action : null,
             'proposal_id' => $alert->proposal_id !== null ? (int) $alert->proposal_id : null,
             'proposal' => $proposalSummary,
@@ -657,6 +691,156 @@ class AiProactiveMonitorService
             'can_prepare_proposal' => $proposalCheck['allowed'],
             'proposal_prepare_reason' => $proposalCheck['reason'],
             'proposal_executable' => $proposalCheck['executable'],
+        ];
+    }
+
+    /**
+     * Build Stage 6 Change Intelligence & Web Push runtime/observability snapshot.
+     *
+     * @return array<string, mixed>
+     */
+    public function buildStage6ObservabilitySnapshot(): array
+    {
+        $changeIntelEnabled = (bool) config('ai_proactive.change_intelligence.enabled', false);
+        $changeAiEnabled = (bool) config('ai_proactive.change_intelligence.ai_enabled', false);
+        $webPushEnabled = (bool) config('ai_proactive.web_push.enabled', false);
+
+        $pushSubscribersCount = 0;
+        $usersWithPushCount = 0;
+        try {
+            if (Schema::hasTable('push_subscriptions')) {
+                $pushSubscribersCount = (int) PushSubscription::query()->count();
+                $usersWithPushCount = (int) PushSubscription::query()->distinct('user_id')->count('user_id');
+            }
+        } catch (Throwable) {
+            $pushSubscribersCount = 0;
+            $usersWithPushCount = 0;
+        }
+
+        $circuitBreaker = [
+            'open' => false,
+            'failures' => 0,
+            'threshold' => max(1, (int) config('ai_proactive.change_intelligence.circuit_breaker_failure_threshold', 3)),
+            'cooldown_seconds' => max(10, (int) config('ai_proactive.change_intelligence.circuit_breaker_cooldown_seconds', 300)),
+            'opened_until' => null,
+            'last_error' => null,
+        ];
+        try {
+            $circuitBreaker = app(AiChangeUnslothEvaluator::class)->circuitState();
+        } catch (Throwable) {
+            // Keep safe defaults
+        }
+
+        $lastEvaluation = null;
+        $recentEvaluationsSummary = [
+            'total' => 0,
+            'alert' => 0,
+            'ignored' => 0,
+            'deduped' => 0,
+            'circuit_open' => 0,
+            'error_fail_closed' => 0,
+            'ai_invoked_count' => 0,
+        ];
+
+        try {
+            if (Schema::hasTable('ai_change_evaluations')) {
+                $latest = AiChangeEvaluation::query()
+                    ->orderByDesc('evaluated_at')
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($latest !== null) {
+                    $lastEvaluation = [
+                        'evaluation_uuid' => (string) $latest->evaluation_uuid,
+                        'module' => (string) $latest->module,
+                        'table_name' => (string) $latest->table_name,
+                        'operation' => (string) $latest->operation,
+                        'final_decision' => (string) $latest->final_decision,
+                        'severity' => $latest->severity,
+                        'ai_invoked' => (bool) $latest->ai_invoked,
+                        'evaluated_at' => ($latest->evaluated_at ?? $latest->created_at)?->toIso8601String(),
+                    ];
+                } elseif (is_string(Cache::get('ai_change_last_evaluation_at'))) {
+                    $lastEvaluation = [
+                        'evaluated_at' => (string) Cache::get('ai_change_last_evaluation_at'),
+                    ];
+                }
+
+                $since = now()->subHours(24);
+                $evalCounts = AiChangeEvaluation::query()
+                    ->where('created_at', '>=', $since)
+                    ->selectRaw('final_decision, COUNT(*) as cnt, SUM(CASE WHEN ai_invoked = 1 THEN 1 ELSE 0 END) as ai_cnt')
+                    ->groupBy('final_decision')
+                    ->get();
+
+                foreach ($evalCounts as $row) {
+                    $dec = (string) $row->final_decision;
+                    $cnt = (int) $row->cnt;
+                    $recentEvaluationsSummary['total'] += $cnt;
+                    $recentEvaluationsSummary['ai_invoked_count'] += (int) ($row->ai_cnt ?? 0);
+                    if (array_key_exists($dec, $recentEvaluationsSummary)) {
+                        $recentEvaluationsSummary[$dec] = $cnt;
+                    }
+                }
+            }
+        } catch (Throwable) {
+            // Keep safe defaults
+        }
+
+        $deliveryStats24h = [
+            'total' => 0,
+            'reverb_sent' => 0,
+            'web_push_sent' => 0,
+            'web_push_failed' => 0,
+            'web_push_expired' => 0,
+            'skipped_pref' => 0,
+            'skipped_quiet' => 0,
+            'skipped_dedup' => 0,
+            'skipped_read' => 0,
+        ];
+
+        try {
+            if (Schema::hasTable('ai_alert_deliveries')) {
+                $since = now()->subHours(24);
+                $rows = AiAlertDelivery::query()
+                    ->where('created_at', '>=', $since)
+                    ->selectRaw('channel, status, COUNT(*) as cnt')
+                    ->groupBy('channel', 'status')
+                    ->get();
+
+                foreach ($rows as $row) {
+                    $channel = (string) $row->channel;
+                    $status = (string) $row->status;
+                    $cnt = (int) $row->cnt;
+                    $deliveryStats24h['total'] += $cnt;
+
+                    if ($channel === AiAlertDelivery::CHANNEL_REVERB && $status === AiAlertDelivery::STATUS_SENT) {
+                        $deliveryStats24h['reverb_sent'] += $cnt;
+                    } elseif ($channel === AiAlertDelivery::CHANNEL_WEB_PUSH && $status === AiAlertDelivery::STATUS_SENT) {
+                        $deliveryStats24h['web_push_sent'] += $cnt;
+                    } elseif ($channel === AiAlertDelivery::CHANNEL_WEB_PUSH && $status === AiAlertDelivery::STATUS_FAILED) {
+                        $deliveryStats24h['web_push_failed'] += $cnt;
+                    } elseif ($channel === AiAlertDelivery::CHANNEL_WEB_PUSH && $status === AiAlertDelivery::STATUS_EXPIRED) {
+                        $deliveryStats24h['web_push_expired'] += $cnt;
+                    } elseif (array_key_exists($status, $deliveryStats24h)) {
+                        $deliveryStats24h[$status] += $cnt;
+                    }
+                }
+            }
+        } catch (Throwable) {
+            // Keep safe defaults
+        }
+
+        return [
+            'change_intelligence_enabled' => $changeIntelEnabled,
+            'change_ai_enabled' => $changeAiEnabled,
+            'web_push_enabled' => $webPushEnabled,
+            'push_subscribers_count' => $pushSubscribersCount,
+            'users_with_push_count' => $usersWithPushCount,
+            'last_change_evaluation' => $lastEvaluation,
+            'circuit_breaker' => $circuitBreaker,
+            'recent_evaluations_summary' => $recentEvaluationsSummary,
+            'delivery_stats_24h' => $deliveryStats24h,
         ];
     }
 

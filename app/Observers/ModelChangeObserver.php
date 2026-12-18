@@ -3,10 +3,12 @@
 namespace App\Observers;
 
 use App\Events\ModelChanged;
+use App\Services\Ai\Proactive\ChangeIntelligence\AiChangeCaptureService;
 use App\Services\WarehouseCacheService;
 use App\Support\BroadcastPayloadHelper;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Log;
 
 class ModelChangeObserver
 {
@@ -33,6 +35,52 @@ class ModelChangeObserver
         'ai_proactive_alerts',
         'ai_proactive_alert_states',
         'ai_proactive_reports',
+        'ai_change_evaluations',
+        'ai_alert_deliveries',
+        'ai_user_alert_preferences',
+        'push_subscriptions',
+    ];
+
+    /**
+     * Models explicitly allowed to broadcast on the legacy ModelChanged channel.
+     * Newly observed security, payment, and detail models remain capture-only for Stage 6
+     * so sensitive rows never leak onto general broadcast channels.
+     *
+     * @var array<int, string>
+     */
+    private const LEGACY_BROADCAST_MODELS = [
+        'Charge',
+        'Shipping',
+        'Production',
+        'Supplier',
+        'Client',
+        'Ship',
+        'Truck',
+        'Workforce',
+        'Section',
+        'Corporal',
+        'FortnightActivity',
+        'Warehouse',
+        'WarehouseCategory',
+        'Origin',
+        'Fishery',
+        'FishFamily',
+        'FishType',
+        'FishProcessType',
+        'PackageType',
+        'GuanoType',
+        'Formula',
+        'ShippingCategory',
+        'ChargeCategory',
+        'ProductionCategory',
+        'WarehouseBalance',
+        'WarehouseBalanceOperation',
+        'WarehouseTransfer',
+        'WarehouseTransferCategory',
+        'QualityControl',
+        'SparePartCategory',
+        'SparePart',
+        'SparePartMovement',
     ];
 
     /**
@@ -100,10 +148,22 @@ class ModelChangeObserver
         self::$bulkMuteDepth++;
     }
 
+    public static function bulkMuteDepth(): int
+    {
+        return self::$bulkMuteDepth;
+    }
+
     public static function endBulkMute(): void
     {
         if (self::$bulkMuteDepth > 0) {
             self::$bulkMuteDepth--;
+            if (self::$bulkMuteDepth === 0) {
+                try {
+                    app(AiChangeCaptureService::class)->flushBulkBatches();
+                } catch (\Throwable $e) {
+                    Log::warning('[ModelChangeObserver] flushBulkBatches failed: ' . $e->getMessage());
+                }
+            }
         }
     }
 
@@ -128,6 +188,7 @@ class ModelChangeObserver
         self::$bulkMuteDepth = 0;
         self::$pendingTriggerTables = [];
         TransactionAfterCommit::reset();
+        AiChangeCaptureService::resetState();
     }
 
     private function broadcast(Model $model, string $action): void
@@ -136,7 +197,8 @@ class ModelChangeObserver
         $table = (string) $model->getTable();
         $modelId = $model->id ?? 0;
         $isTriggerOnly = in_array($modelName, self::TRIGGER_ONLY_MODELS, true);
-        $isMuted = $isTriggerOnly || self::isBulkMuted() || self::isMuted($modelName);
+        $isLegacyBroadcastAllowed = !$isTriggerOnly && in_array($modelName, self::LEGACY_BROADCAST_MODELS, true);
+        $isMuted = !$isLegacyBroadcastAllowed || self::isBulkMuted() || self::isMuted($modelName);
         $connectionName = $model->getConnectionName();
 
         $userName = 'System';
@@ -226,18 +288,46 @@ class ModelChangeObserver
         });
     }
 
+    private function captureAiChange(Model $model, string $lifecycle): void
+    {
+        try {
+            $actorId = auth()->check() ? (int) auth()->id() : null;
+            app(AiChangeCaptureService::class)->captureLifecycleEvent($model, $lifecycle, $actorId);
+        } catch (\Throwable $e) {
+            Log::warning("[ModelChangeObserver] AiChangeCaptureService({$lifecycle}) failed: " . $e->getMessage());
+        }
+    }
+
+    public function deleting(Model $model): void
+    {
+        try {
+            app(AiChangeCaptureService::class)->captureDeleting($model);
+        } catch (\Throwable $e) {
+            Log::warning('[ModelChangeObserver] AiChangeCaptureService(deleting) failed: ' . $e->getMessage());
+        }
+    }
+
     public function created(Model $model): void
     {
+        $this->captureAiChange($model, 'created');
         $this->broadcast($model, 'created');
     }
 
     public function updated(Model $model): void
     {
+        $this->captureAiChange($model, 'updated');
         $this->broadcast($model, 'updated');
     }
 
     public function deleted(Model $model): void
     {
+        $this->captureAiChange($model, 'deleted');
         $this->broadcast($model, 'deleted');
+    }
+
+    public function restored(Model $model): void
+    {
+        $this->captureAiChange($model, 'restored');
+        $this->broadcast($model, 'updated');
     }
 }

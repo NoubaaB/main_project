@@ -1287,6 +1287,18 @@
         </div>
       </div>
       <template #actions>
+        <v-btn
+          v-if="store.summarySnackbar.actionType === 'open_proactive_alert' && (!store.isOpen || store.activeTab !== 'proactive')"
+          variant="tonal"
+          size="small"
+          color="#42A5F5"
+          rounded="pill"
+          class="text-none font-weight-bold me-1"
+          prepend-icon="mdi-shield-search"
+          @click="handleViewSnackbarAlert"
+        >
+          {{ $t('ai.proactive.changeIntelligence.viewDetails') }}
+        </v-btn>
         <v-btn variant="text" size="small" icon="mdi-close" @click="store.closeSummarySnackbar()" />
       </template>
     </v-snackbar>
@@ -1295,12 +1307,13 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import { useAiChat } from '@/stores/aiChat';
+import { useWebPush } from '@/stores/WebPush';
 import { useAiExcelImporter, isSupportedSpreadsheetFile } from '@/composables/useAiExcelImporter';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiChatMessage from './AiChatMessage.vue';
@@ -1310,11 +1323,13 @@ import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
 import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
 import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
 
+const route = useRoute();
 const router = useRouter();
 const { t, locale } = useI18n();
 const auth = useAuth();
 const main = useMain();
 const store = useAiChat();
+const webPush = useWebPush();
 const excelImporter = useAiExcelImporter();
 
 const shellRef = ref(null);
@@ -2082,12 +2097,42 @@ function onModelChanged(data) {
   store.handleRealtimeEvent(data);
 }
 
+function handleViewSnackbarAlert() {
+  const alertUuid = store.summarySnackbar.alertUuid || store.lastSnackbarAlert?.alert_uuid || null;
+  store.closeSummarySnackbar();
+  store.dismissLastSnackbarAlert();
+  if (alertUuid) {
+    store.openAlertByUuid(alertUuid);
+  } else {
+    store.openWidget('proactive');
+  }
+}
+
+watch(
+  () => route.query?.ai_alert,
+  (val) => {
+    if (val) {
+      store.handleAlertDeepLinkFromQuery();
+    }
+  }
+);
+
 onMounted(() => {
   window.addEventListener('resize', handleWindowResize);
   window.addEventListener('keydown', handleGlobalKeydown);
   mitt.on('model-changed', onModelChanged);
   store.fetchTriggers();
   store.fetchProactiveAlerts(null, { silent: true });
+  store.fetchPushPreferences({ silent: true });
+  webPush.init();
+  webPush.registerServiceWorkerMessageBridge((alertUuid) => {
+    if (alertUuid) {
+      store.openAlertByUuid(alertUuid);
+    } else {
+      store.openWidget('proactive');
+    }
+  });
+  store.handleAlertDeepLinkFromQuery();
 });
 
 onBeforeUnmount(() => {

@@ -534,6 +534,8 @@ Route::middleware(["auth:sanctum"])->group(
         // ═══════════════════════════════════════════
         Route::get("webpush/vapid-public-key", [App\Http\Controllers\WebPushController::class, "vapidPublicKey"]);
         Route::get("webpush/status", [App\Http\Controllers\WebPushController::class, "status"]);
+        Route::get("webpush/devices", [App\Http\Controllers\WebPushController::class, "devices"]);
+        Route::delete("webpush/devices/{subscription}", [App\Http\Controllers\WebPushController::class, "revokeDevice"])->whereNumber('subscription');
         Route::post("webpush/subscribe", [App\Http\Controllers\WebPushController::class, "subscribe"]);
         Route::post("webpush/unsubscribe", [App\Http\Controllers\WebPushController::class, "unsubscribe"]);
         Route::post("webpush/test", [App\Http\Controllers\WebPushController::class, "testNotification"]);
@@ -708,10 +710,15 @@ Route::middleware(["auth:sanctum"])->group(
 
             // Proactive AI Agent (Read-Only Monitoring, Alerts, Reports & Proposal Handoff)
             Route::get('proactive/alerts', [AiProactiveController::class, 'alerts']);
+            Route::get('proactive/alerts/{alertUuid}', [AiProactiveController::class, 'showAlert'])
+                ->where('alertUuid', '[A-Za-z0-9\-]+');
             Route::post('proactive/run', [AiProactiveController::class, 'runMonitors']);
             Route::post('proactive/alerts/{alert}/read', [AiProactiveController::class, 'markRead'])->whereNumber('alert');
             Route::post('proactive/alerts/{alert}/dismiss', [AiProactiveController::class, 'dismiss'])->whereNumber('alert');
             Route::post('proactive/alerts/{alert}/prepare-proposal', [AiProactiveController::class, 'prepareProposal'])->whereNumber('alert');
+            Route::get('proactive/preferences', [AiProactiveController::class, 'preferences']);
+            Route::put('proactive/preferences', [AiProactiveController::class, 'updatePreferences']);
+            Route::get('proactive/observability', [AiProactiveController::class, 'observability']);
             Route::get('proactive/reports', [AiProactiveController::class, 'reports']);
             Route::post('proactive/reports/daily', [AiProactiveController::class, 'generateDailyReport']);
             Route::get('proactive/reports/{report}/export', [AiProactiveController::class, 'exportReport'])->whereNumber('report');

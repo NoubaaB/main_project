@@ -4,6 +4,7 @@ import axios from 'axios';
 import i18n from '@/plugins/i18n';
 import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
+import { useWebPush } from '@/stores/WebPush';
 
 const STORAGE_RECT_KEY = 'jupiter_ai_window_rect_v3';
 const STORAGE_FAB_KEY = 'jupiter_ai_fab_pos_v3';
@@ -382,6 +383,31 @@ export const useAiChat = defineStore('aiChat', () => {
     includeDismissed: false,
   });
 
+  /* ── Stage 6 Change Intelligence, Push Preferences & Deep-Link State ── */
+  const defaultPushPreferences = () => ({
+    in_app_enabled: true,
+    push_enabled: true,
+    min_push_severity: 'warning',
+    quiet_hours_enabled: false,
+    quiet_hours_start: '22:00',
+    quiet_hours_end: '07:00',
+    quiet_hours_timezone: 'Africa/Casablanca',
+    muted_modules: [],
+    muted_tables: [],
+  });
+  const pushPreferences = ref(defaultPushPreferences());
+  const pushPreferencesLoading = ref(false);
+  const pushPreferencesSaving = ref(false);
+  const pushPreferencesLoadedOnce = ref(false);
+  const pushDevices = computed(() => useWebPush().devices);
+  const proactiveObservability = ref(null);
+  const proactiveObservabilityLoading = ref(false);
+  const activeAlertDetail = ref(null);
+  const activeAlertDetailLoading = ref(false);
+  const deepLinkAccessDenied = ref(false);
+  const deepLinkAccessDeniedMessage = ref('');
+  const lastSnackbarAlert = ref(null);
+
   /* ── Stage 4B / 4D / 4E / 4F Mutation Safety & Execution State ── */
   const mutationStatus = ref({
     enabled: false,
@@ -418,6 +444,8 @@ export const useAiChat = defineStore('aiChat', () => {
     actor: '',
     realtime: false,
     progress: 100,
+    actionType: null,
+    alertUuid: null,
   });
   let snackbarTimer = null;
 
@@ -616,6 +644,8 @@ export const useAiChat = defineStore('aiChat', () => {
       actor: opts.actor || auth().user?.name || '',
       realtime: Boolean(opts.realtime),
       progress: 100,
+      actionType: opts.actionType || null,
+      alertUuid: opts.alertUuid || null,
     };
 
     snackbarTimer = setInterval(() => {
@@ -1457,6 +1487,17 @@ export const useAiChat = defineStore('aiChat', () => {
     proactiveAlertActionId.value = null;
     proactivePreparingProposalId.value = null;
     proactiveExportingReportId.value = null;
+    pushPreferences.value = defaultPushPreferences();
+    pushPreferencesLoading.value = false;
+    pushPreferencesSaving.value = false;
+    pushPreferencesLoadedOnce.value = false;
+    proactiveObservability.value = null;
+    proactiveObservabilityLoading.value = false;
+    activeAlertDetail.value = null;
+    activeAlertDetailLoading.value = false;
+    deepLinkAccessDenied.value = false;
+    deepLinkAccessDeniedMessage.value = '';
+    lastSnackbarAlert.value = null;
     proactiveFilters.value = {
       severity: 'all',
       category: 'all',
@@ -4009,6 +4050,197 @@ export const useAiChat = defineStore('aiChat', () => {
     await sendMessage({ text: prompt });
   }
 
+  /* ── Stage 6 Change Intelligence, Push Preferences & Deep-Link Actions ── */
+  function normalizePushPreferences(raw) {
+    const defaults = defaultPushPreferences();
+    if (!raw || typeof raw !== 'object') return defaults;
+    const sev = String(raw.min_push_severity || defaults.min_push_severity).toLowerCase();
+    return {
+      in_app_enabled: raw.in_app_enabled !== undefined ? Boolean(raw.in_app_enabled) : defaults.in_app_enabled,
+      push_enabled: raw.push_enabled !== undefined ? Boolean(raw.push_enabled) : defaults.push_enabled,
+      min_push_severity: ['info', 'warning', 'critical'].includes(sev) ? sev : defaults.min_push_severity,
+      quiet_hours_enabled: Boolean(raw.quiet_hours_enabled),
+      quiet_hours_start: raw.quiet_hours_start || defaults.quiet_hours_start,
+      quiet_hours_end: raw.quiet_hours_end || defaults.quiet_hours_end,
+      quiet_hours_timezone: raw.quiet_hours_timezone || defaults.quiet_hours_timezone,
+      muted_modules: Array.isArray(raw.muted_modules) ? raw.muted_modules.map(String) : [],
+      muted_tables: Array.isArray(raw.muted_tables) ? raw.muted_tables.map(String) : [],
+    };
+  }
+
+  async function fetchPushPreferences({ silent = true } = {}) {
+    pushPreferencesLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/preferences');
+      const prefs = data?.preferences || data?.data || data;
+      pushPreferences.value = normalizePushPreferences(prefs);
+      pushPreferencesLoadedOnce.value = true;
+      return pushPreferences.value;
+    } catch (err) {
+      if (!silent) {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: err?.response?.data?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: 'error',
+        });
+      }
+      return pushPreferences.value;
+    } finally {
+      pushPreferencesLoading.value = false;
+    }
+  }
+
+  async function savePushPreferences(payload = null) {
+    pushPreferencesSaving.value = true;
+    try {
+      const normalized = normalizePushPreferences(payload || pushPreferences.value);
+      const requestBody = {
+        ...normalized,
+        quiet_hours_start: normalized.quiet_hours_enabled ? normalized.quiet_hours_start : (normalized.quiet_hours_start || null),
+        quiet_hours_end: normalized.quiet_hours_enabled ? normalized.quiet_hours_end : (normalized.quiet_hours_end || null),
+      };
+      const { data } = await axios.put('/api/ai/proactive/preferences', requestBody);
+      const updated = data?.preferences || data?.data || requestBody;
+      pushPreferences.value = normalizePushPreferences(updated);
+      pushPreferencesLoadedOnce.value = true;
+      showSummarySnackbar({
+        title: tSafe('ai.proactive.pushSettings.preferencesSaved', {}, 'Alert and push preferences saved.'),
+        subtitle: '',
+        icon: 'mdi-bell-check-outline',
+        color: '#42A5F5',
+      });
+      return { ok: true, preferences: pushPreferences.value };
+    } catch (err) {
+      showSummarySnackbar({
+        title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+        subtitle: err?.response?.data?.message || err?.message || '',
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, error: err?.response?.data?.message || err?.message || '' };
+    } finally {
+      pushPreferencesSaving.value = false;
+    }
+  }
+
+  async function fetchProactiveObservability({ silent = true } = {}) {
+    proactiveObservabilityLoading.value = true;
+    try {
+      const { data } = await axios.get('/api/ai/proactive/observability');
+      const obs = data?.observability || data;
+      proactiveObservability.value = obs || null;
+      if (data?.status && typeof data.status === 'object') {
+        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+      }
+      return proactiveObservability.value;
+    } catch (err) {
+      if (!silent) {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: err?.response?.data?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: 'error',
+        });
+      }
+      return null;
+    } finally {
+      proactiveObservabilityLoading.value = false;
+    }
+  }
+
+  function clearDeepLinkAccessDenied() {
+    deepLinkAccessDenied.value = false;
+    deepLinkAccessDeniedMessage.value = '';
+  }
+
+  function clearActiveAlertDetail() {
+    activeAlertDetail.value = null;
+  }
+
+  function dismissLastSnackbarAlert() {
+    if (lastSnackbarAlert.value) {
+      lastSnackbarAlert.value = { ...lastSnackbarAlert.value, show: false };
+    }
+  }
+
+  async function openAlertByUuid(alertUuid) {
+    const cleanUuid = String(alertUuid || '').trim();
+    if (!cleanUuid) return { ok: false };
+
+    clearDeepLinkAccessDenied();
+    activeAlertDetailLoading.value = true;
+
+    if (!isOpen.value) {
+      openWidget('proactive');
+    } else {
+      setActiveTab('proactive');
+      if (!proactiveLoadedOnce.value) {
+        fetchProactiveAlerts(null, { silent: true });
+      }
+    }
+
+    try {
+      const { data } = await axios.get(`/api/ai/proactive/alerts/${encodeURIComponent(cleanUuid)}`);
+      const alert = data?.alert || data?.data || data;
+      if (alert && typeof alert === 'object') {
+        activeAlertDetail.value = alert;
+        const idx = proactiveAlerts.value.findIndex(
+          (a) => (a.alert_uuid && a.alert_uuid === alert.alert_uuid) || (a.id && Number(a.id) === Number(alert.id))
+        );
+        if (idx >= 0) {
+          proactiveAlerts.value.splice(idx, 1, { ...proactiveAlerts.value[idx], ...alert });
+        } else {
+          proactiveAlerts.value.unshift(alert);
+        }
+        return { ok: true, alert };
+      }
+      return { ok: false };
+    } catch (err) {
+      const status = err?.response?.status;
+      activeAlertDetail.value = null;
+      if (status === 403) {
+        deepLinkAccessDenied.value = true;
+        deepLinkAccessDeniedMessage.value = err?.response?.data?.message
+          || tSafe(
+            'ai.proactive.changeIntelligence.accessDeniedBody',
+            {},
+            'You no longer have permission or warehouse scope access to view this record or alert details.'
+          );
+      } else {
+        showSummarySnackbar({
+          title: tSafe('ai_proactive_snackbar_error', {}, 'Proactive agent request failed'),
+          subtitle: err?.response?.data?.message || err?.message || '',
+          icon: 'mdi-alert-circle-outline',
+          color: 'error',
+        });
+      }
+      return { ok: false, status, accessDenied: status === 403 };
+    } finally {
+      activeAlertDetailLoading.value = false;
+    }
+  }
+
+  async function handleAlertDeepLinkFromQuery() {
+    if (typeof window === 'undefined') return false;
+    try {
+      const url = new URL(window.location.href);
+      const alertUuid = url.searchParams.get('ai_alert');
+      if (!alertUuid || !alertUuid.trim()) return false;
+
+      const cleanUuid = alertUuid.trim();
+      url.searchParams.delete('ai_alert');
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, '', nextUrl || '/');
+
+      await openAlertByUuid(cleanUuid);
+      return true;
+    } catch (err) {
+      console.warn('[aiChat] Failed to process ?ai_alert deep-link:', err);
+      return false;
+    }
+  }
+
   function handleRealtimeEvent(wsData) {
     if (!wsData) return;
     const rawModel = String(wsData.model || wsData.model_class || wsData.type || '');
@@ -4047,31 +4279,68 @@ export const useAiChat = defineStore('aiChat', () => {
       }
     } else if (model === 'AiProactiveAlert') {
       fetchProactiveAlerts(null, { silent: true });
+      if (isOpen.value && activeTab.value === 'proactive') {
+        fetchProactiveObservability({ silent: true });
+      }
+
       if (!wsData._local && wsData.action !== 'deleted') {
-        const alertTitle = resolveProactiveAlertTitle(rd)
-          || tSafe('ai_proactive_alerts_section', {}, 'Proactive Alerts');
-        const alertSummary = resolveProactiveAlertSummary(rd);
-        const sev = String(rd.severity || '').toLowerCase();
-        showSummarySnackbar({
-          title: tSafe(
-            'ai_proactive_snackbar_realtime_alert',
-            { title: alertTitle },
-            `New proactive alert: ${alertTitle}`
-          ),
-          subtitle: alertSummary,
-          icon: sev === 'critical' ? 'mdi-alert-octagon-outline' : 'mdi-bell-alert-outline',
-          color: sev === 'critical' ? 'error' : (sev === 'warning' || sev === 'high' || sev === 'medium' ? 'warning' : '#42A5F5'),
-          actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
-          realtime: true,
-          details: [
-            rd.module_key
-              ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: rd.module_key, icon: 'mdi-view-grid-outline' }
-              : null,
-            rd.severity
-              ? { label: tSafe(`ai_proactive_sev_${sev}`, {}, rd.severity), value: String(rd.severity).toUpperCase(), icon: 'mdi-alert-outline' }
-              : null,
-          ].filter(Boolean),
-        });
+        const prefs = pushPreferences.value || {};
+        const inAppEnabled = prefs.in_app_enabled !== false;
+        const alertModule = String(rd.module_key || rd.module || '').toLowerCase();
+        const mutedModules = Array.isArray(prefs.muted_modules)
+          ? prefs.muted_modules.map((m) => String(m).toLowerCase())
+          : [];
+        const isMutedModule = alertModule && mutedModules.includes(alertModule);
+
+        if (inAppEnabled && !isMutedModule) {
+          const alertTitle = resolveProactiveAlertTitle(rd)
+            || tSafe('ai_proactive_alerts_section', {}, 'Proactive Alerts');
+          const alertSummary = resolveProactiveAlertSummary(rd);
+          const sev = String(rd.severity || '').toLowerCase();
+          const alertUuid = rd.alert_uuid || null;
+          const isAlertCenterVisible = isOpen.value && activeTab.value === 'proactive';
+
+          lastSnackbarAlert.value = {
+            show: !isAlertCenterVisible,
+            id: rd.id || wsData.record_id || null,
+            alert_uuid: alertUuid,
+            title: alertTitle,
+            subtitle: alertSummary,
+            severity: sev || 'info',
+            category: rd.category || '',
+            module_key: rd.module_key || rd.module || '',
+            operation: rd.operation || '',
+            target_route: rd.target_route || rd.route_path || '',
+            actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+            timestamp: Date.now(),
+          };
+
+          showSummarySnackbar({
+            title: tSafe(
+              'ai_proactive_snackbar_realtime_alert',
+              { title: alertTitle },
+              `New proactive alert: ${alertTitle}`
+            ),
+            subtitle: alertSummary,
+            icon: sev === 'critical' ? 'mdi-alert-octagon-outline' : 'mdi-bell-alert-outline',
+            color: sev === 'critical' ? 'error' : (sev === 'warning' || sev === 'high' || sev === 'medium' ? 'warning' : '#42A5F5'),
+            actor: wsData.user_name || tSafe('ai_assistant', {}, 'AI Assistant'),
+            realtime: true,
+            actionType: isAlertCenterVisible ? null : 'open_proactive_alert',
+            alertUuid,
+            details: [
+              (rd.module_key || rd.module)
+                ? { label: tSafe('ai_mutation_module', {}, 'Module'), value: rd.module_key || rd.module, icon: 'mdi-view-grid-outline' }
+                : null,
+              rd.operation
+                ? { label: tSafe('ai.proactive.changeIntelligence.filterOperation', {}, 'Operation'), value: rd.operation, icon: 'mdi-swap-horizontal' }
+                : null,
+              rd.severity
+                ? { label: tSafe(`ai_proactive_sev_${sev}`, {}, rd.severity), value: String(rd.severity).toUpperCase(), icon: 'mdi-alert-outline' }
+                : null,
+            ].filter(Boolean),
+          });
+        }
       }
     } else if (model === 'AiProactiveAlertState') {
       fetchProactiveAlerts(null, { silent: true });
@@ -4199,6 +4468,19 @@ export const useAiChat = defineStore('aiChat', () => {
     proactiveUnreadCount,
     proactiveCriticalUnreadCount,
     proactiveEffectiveEnabled,
+    // Stage 6 Change Intelligence, Push Preferences & Deep-Link State
+    pushPreferences,
+    pushPreferencesLoading,
+    pushPreferencesSaving,
+    pushPreferencesLoadedOnce,
+    pushDevices,
+    proactiveObservability,
+    proactiveObservabilityLoading,
+    activeAlertDetail,
+    activeAlertDetailLoading,
+    deepLinkAccessDenied,
+    deepLinkAccessDeniedMessage,
+    lastSnackbarAlert,
     // Stage 4B Mutation Safety & Execution
     mutationStatus,
     activeMutationProposal,
@@ -4299,6 +4581,14 @@ export const useAiChat = defineStore('aiChat', () => {
     generateProactiveDailyReport,
     exportProactiveReport,
     askAiAboutProactiveAlert,
+    fetchPushPreferences,
+    savePushPreferences,
+    fetchProactiveObservability,
+    openAlertByUuid,
+    handleAlertDeepLinkFromQuery,
+    clearDeepLinkAccessDenied,
+    clearActiveAlertDetail,
+    dismissLastSnackbarAlert,
     handleRealtimeEvent,
   };
 });
