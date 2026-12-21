@@ -33,12 +33,14 @@ class User extends Authenticatable
             'display_name' => 'Qwen3.8 27B',
             'quantization' => 'Q4_K_M',
             'max_context_length' => 262144,
-            'tag' => 'Unsloth Studio • Default',
+            'tag' => 'AI • Default',
             'type' => 'llm',
             'is_embedding' => false,
             'capabilities_detected' => false,
             'supports_reasoning' => null,
-            'thinking_modes' => ['off', 'low', 'medium', 'high'],
+            'reasoning_effort_options' => ['low', 'medium', 'xhigh'],
+            'thinking_modes' => ['off', 'low', 'medium', 'xhigh'],
+            'default_thinking_mode' => 'medium',
             'supports_vision' => null,
             'supports_tools' => null,
         ],
@@ -50,18 +52,20 @@ class User extends Authenticatable
             'display_name' => 'Qwen4 35B A3B',
             'quantization' => 'Q4_K_M',
             'max_context_length' => 1048576,
-            'tag' => 'Unsloth Studio',
+            'tag' => 'AI',
             'type' => 'llm',
             'is_embedding' => false,
             'capabilities_detected' => false,
             'supports_reasoning' => null,
+            'reasoning_effort_options' => ['low', 'medium', 'high'],
             'thinking_modes' => ['off', 'low', 'medium', 'high'],
+            'default_thinking_mode' => 'medium',
             'supports_vision' => null,
             'supports_tools' => null,
         ],
     ];
 
-    /** Legacy non-Unsloth-Studio defaults cleaned up gracefully when resolving fallback defaults. */
+    /** Legacy cloud defaults cleaned up gracefully when resolving fallback defaults. */
     private const LEGACY_CLOUD_AI_MODELS = [
         'gemini-4-carbon',
         'gemini-4-argon',
@@ -184,7 +188,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Get all supported non-embedding model IDs (merging cached live Unsloth Studio models without network I/O).
+     * Get all supported non-embedding model IDs (merging cached live AI Engine models without network I/O).
      */
     public static function allModelIds(): array
     {
@@ -379,6 +383,15 @@ class User extends Authenticatable
             }
             if (!isset($byId[$id])) {
                 $slug = (string) ($item['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
+                $thinkingModes = is_array($item['thinking_modes'] ?? null) && !empty($item['thinking_modes'])
+                    ? array_values($item['thinking_modes'])
+                    : ['off'];
+                $effortOpts = is_array($item['reasoning_effort_options'] ?? null)
+                    ? array_values($item['reasoning_effort_options'])
+                    : [];
+                $defaultThinking = is_string($item['default_thinking_mode'] ?? null) && in_array($item['default_thinking_mode'], $thinkingModes, true)
+                    ? $item['default_thinking_mode']
+                    : $thinkingModes[0];
                 $byId[$id] = array_merge([
                     'key' => $id,
                     'slug' => $slug,
@@ -387,7 +400,12 @@ class User extends Authenticatable
                     'is_loaded' => false,
                     'state' => 'not-loaded',
                     'is_embedding' => false,
-                ], $item);
+                ], $item, [
+                    'thinking_modes' => $thinkingModes,
+                    'default_thinking_mode' => $defaultThinking,
+                    'reasoning_effort_options' => $effortOpts,
+                    'thinking_mode_options' => UnslothClient::buildThinkingModeOptions($thinkingModes, $defaultThinking, $effortOpts),
+                ]);
             }
         }
 
@@ -395,7 +413,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Sync live non-embedding Unsloth Studio models for User & Role Management, falling back cleanly when offline.
+     * Sync live non-embedding AI Engine models for User & Role Management, falling back cleanly when offline.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -422,6 +440,22 @@ class User extends Authenticatable
             $slug = (string) ($item['slug'] ?? (str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id));
             $displayName = (string) ($item['display_name'] ?? $item['name'] ?? $slug);
             $isLoaded = !empty($item['is_loaded']);
+            $rawTag = trim((string) ($item['tag'] ?? ''));
+            $safeTag = ($rawTag === '' || preg_match('/unsloth|lm[\s_-]*studio/i', $rawTag))
+                ? ($isLoaded ? UnslothClient::TAG_LOADED : UnslothClient::TAG_AVAILABLE)
+                : $rawTag;
+            $thinkingModes = is_array($item['thinking_modes'] ?? null) && !empty($item['thinking_modes'])
+                ? array_values($item['thinking_modes'])
+                : ['off'];
+            $effortOpts = is_array($item['reasoning_effort_options'] ?? null)
+                ? array_values($item['reasoning_effort_options'])
+                : [];
+            $defaultThinking = is_string($item['default_thinking_mode'] ?? null) && in_array($item['default_thinking_mode'], $thinkingModes, true)
+                ? $item['default_thinking_mode']
+                : $thinkingModes[0];
+            $thinkingModeOptions = is_array($item['thinking_mode_options'] ?? null) && !empty($item['thinking_mode_options'])
+                ? array_values($item['thinking_mode_options'])
+                : UnslothClient::buildThinkingModeOptions($thinkingModes, $defaultThinking, $effortOpts);
 
             $clean[] = array_merge($item, [
                 'id' => $id,
@@ -431,7 +465,11 @@ class User extends Authenticatable
                 'display_name' => $displayName,
                 'is_loaded' => $isLoaded,
                 'state' => $isLoaded ? 'loaded' : 'not-loaded',
-                'tag' => (string) ($item['tag'] ?? ($isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio')),
+                'tag' => $safeTag,
+                'thinking_modes' => $thinkingModes,
+                'default_thinking_mode' => $defaultThinking,
+                'reasoning_effort_options' => $effortOpts,
+                'thinking_mode_options' => $thinkingModeOptions,
                 'is_embedding' => false,
             ]);
         }

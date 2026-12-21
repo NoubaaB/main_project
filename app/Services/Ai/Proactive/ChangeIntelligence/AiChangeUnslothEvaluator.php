@@ -196,7 +196,7 @@ class AiChangeUnslothEvaluator
                 aiInvoked: false,
                 aiModel: null,
                 aiVerdict: null,
-                aiError: 'Unsloth change evaluator circuit breaker is open; failing closed.',
+                aiError: 'AI change evaluator circuit breaker is open; failing closed.',
                 severity: 'info',
                 title: (string) ($deterministicResult['title'] ?? ''),
                 summary: (string) ($deterministicResult['summary'] ?? ''),
@@ -286,7 +286,7 @@ class AiChangeUnslothEvaluator
             : $modelName;
 
         if (empty($resp['ok']) || !is_array($resp['data'] ?? null)) {
-            $safeErr = $this->sanitizeError((string) ($resp['error'] ?? 'Unsloth Studio returned invalid or empty JSON.'));
+            $safeErr = $this->sanitizeError((string) ($resp['error'] ?? 'AI Engine returned invalid or empty JSON.'));
             $this->recordFailure($safeErr);
 
             return $this->buildEnvelope(
@@ -605,6 +605,7 @@ class AiChangeUnslothEvaluator
     {
         $clean = trim(preg_replace('/\s+/', ' ', $message) ?? $message);
         $clean = (string) $this->sanitizer->scrubRecursive($clean);
+        $clean = $this->unslothClient->sanitizeClientError($clean);
 
         return Str::limit($clean, 480, '…');
     }

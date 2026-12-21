@@ -298,7 +298,7 @@ class AiTriggerController extends Controller
     }
 
     /**
-     * Extract structured trigger specification from a natural-language request via Unsloth Studio.
+     * Extract structured trigger specification from a natural-language request via the AI Engine.
      *
      * @return array<string, mixed>|null
      */

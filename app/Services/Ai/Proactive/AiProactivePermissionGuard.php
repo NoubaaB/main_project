@@ -683,9 +683,13 @@ class AiProactivePermissionGuard
 
         $allSectionsAllowed = $canCenter && !empty($rawSections) && count($filteredSections) === count($rawSections);
 
+        $rawGeneratedVia = (string) ($report->generated_via ?? AiProactiveReport::GENERATED_DETERMINISTIC);
+        $isAiGenerated = in_array($rawGeneratedVia, [AiProactiveReport::GENERATED_AI, 'unsloth'], true);
+        $safeGeneratedVia = $isAiGenerated ? AiProactiveReport::GENERATED_AI : $rawGeneratedVia;
+
         if (!$canCenter || empty($filteredSections)) {
             $summaryMarkdown = "# {$report->title}\n\n_No module sections are authorized for your current permissions._";
-        } elseif ($allSectionsAllowed && $report->generated_via === AiProactiveReport::GENERATED_UNSLOTH && trim((string) $report->summary_markdown) !== '') {
+        } elseif ($allSectionsAllowed && $isAiGenerated && trim((string) $report->summary_markdown) !== '') {
             $summaryMarkdown = (string) $report->summary_markdown;
         } else {
             $summaryMarkdown = $this->buildFilteredMarkdown($report, $filteredSections);
@@ -698,7 +702,7 @@ class AiProactivePermissionGuard
             'subject' => (string) ($emailPreview['subject'] ?? $report->title),
             'recipient_count' => (int) ($emailPreview['recipient_count'] ?? 0),
             'sections' => array_keys($filteredSections),
-            'generated_via' => (string) ($report->generated_via ?? AiProactiveReport::GENERATED_DETERMINISTIC),
+            'generated_via' => $safeGeneratedVia,
         ];
 
         return [
@@ -715,7 +719,7 @@ class AiProactivePermissionGuard
             'metrics' => $filteredMetrics,
             'email_status' => (string) $report->email_status,
             'email_payload_preview' => $sanitizedEmailPreview,
-            'generated_via' => (string) ($report->generated_via ?? AiProactiveReport::GENERATED_DETERMINISTIC),
+            'generated_via' => $safeGeneratedVia,
             'authorized_section_count' => count($filteredSections),
             'created_at' => $report->created_at?->toIso8601String(),
             'updated_at' => $report->updated_at?->toIso8601String(),

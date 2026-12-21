@@ -71,7 +71,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Discover all non-embedding LLMs/VLMs from Unsloth Studio filtered by user RBAC authorization.
+     * Discover all non-embedding LLMs/VLMs from the AI Engine filtered by user RBAC authorization.
      */
     public function models(Request $request): JsonResponse
     {
@@ -87,8 +87,9 @@ class AiAssistantController extends Controller
             $discovered = $this->lm->listLlmModels($refresh);
             $online = !empty($discovered);
         } catch (Throwable $e) {
-            $error = $e->getMessage();
-            Log::warning('[AiAssistantController] Model discovery failed: ' . $error);
+            $rawError = $e->getMessage();
+            $error = $this->lm->sanitizeClientError($rawError);
+            Log::warning('[AiAssistantController] Model discovery failed: ' . $rawError);
         }
 
         $authorized = [];
@@ -133,6 +134,19 @@ class AiAssistantController extends Controller
                 ? substr($userDefaultRaw, strrpos($userDefaultRaw, '/') + 1)
                 : $userDefaultRaw;
             $label = (string) ($fallbackMeta['name'] ?? $slug);
+            $fallbackModes = is_array($fallbackMeta['thinking_modes'] ?? null) && !empty($fallbackMeta['thinking_modes'])
+                ? array_values($fallbackMeta['thinking_modes'])
+                : ['off', 'low', 'medium', 'high'];
+            $fallbackEfforts = is_array($fallbackMeta['reasoning_effort_options'] ?? null)
+                ? array_values($fallbackMeta['reasoning_effort_options'])
+                : array_values(array_filter(
+                    $fallbackModes,
+                    static fn (string $m): bool => in_array($m, UnslothClient::THINKING_EFFORT_ORDER, true)
+                ));
+            $fallbackDefaultMode = is_string($fallbackMeta['default_thinking_mode'] ?? null) && in_array($fallbackMeta['default_thinking_mode'], $fallbackModes, true)
+                ? $fallbackMeta['default_thinking_mode']
+                : (in_array('medium', $fallbackModes, true) ? 'medium' : $fallbackModes[0]);
+
             $authorized[] = [
                 'id' => $userDefaultRaw,
                 'key' => $userDefaultRaw,
@@ -141,17 +155,24 @@ class AiAssistantController extends Controller
                 'label' => $label,
                 'display_label' => $label,
                 'display_name' => $label,
+                'publisher' => null,
                 'type' => 'llm',
                 'is_loaded' => false,
                 'state' => 'not-loaded',
                 'is_default' => true,
                 'is_embedding' => false,
-                'supports_reasoning' => true,
-                'thinking_modes' => ['off', 'low', 'medium', 'high'],
+                'supports_reasoning' => count(array_filter($fallbackModes, static fn (string $m): bool => !in_array($m, UnslothClient::THINKING_OFF_MODES, true))) > 0,
+                'reasoning_style' => null,
+                'reasoning_always_on' => false,
+                'reasoning_effort_options' => $fallbackEfforts,
+                'thinking_modes' => $fallbackModes,
+                'default_thinking_mode' => $fallbackDefaultMode,
+                'thinking_mode_options' => UnslothClient::buildThinkingModeOptions($fallbackModes, $fallbackDefaultMode, $fallbackEfforts),
                 'supports_vision' => false,
                 'supports_tools' => false,
                 'capabilities_detected' => false,
-                'tag' => $online ? 'Unsloth Studio' : 'Fallback',
+                'capabilities_source' => null,
+                'tag' => $online ? UnslothClient::TAG_AVAILABLE : 'Fallback',
             ];
             $resolvedDefault = $userDefaultRaw;
         }
@@ -169,7 +190,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Load the selected LLM model into Unsloth Studio memory on demand.
+     * Load the selected LLM model into AI Engine memory on demand.
      */
     public function loadModel(Request $request): JsonResponse
     {
@@ -227,13 +248,13 @@ class AiAssistantController extends Controller
 
             return response()->json([
                 'ok' => false,
-                'message' => $e->getMessage(),
+                'message' => $this->lm->sanitizeClientError($e->getMessage()),
             ], 502);
         }
     }
 
     /**
-     * Unload an active LLM model from Unsloth Studio memory.
+     * Unload an active LLM model from AI Engine memory.
      */
     public function unloadModel(Request $request): JsonResponse
     {
@@ -287,7 +308,7 @@ class AiAssistantController extends Controller
 
             return response()->json([
                 'ok' => false,
-                'message' => $e->getMessage(),
+                'message' => $this->lm->sanitizeClientError($e->getMessage()),
             ], 502);
         }
     }
@@ -610,10 +631,11 @@ class AiAssistantController extends Controller
             $canViewSql = $user->canViewAISql();
 
             try {
-                // Step 1: Ensure selected model is loaded in Unsloth Studio (emitting loading_model stage if needed)
+                // Step 1: Ensure selected model is loaded in the AI Engine (emitting loading_model stage if needed)
                 $this->ensureModelLoadedIfNeeded($targetModel, function (array $stagePayload): void {
                     $this->emitSse('stage', $stagePayload);
                 });
+                $thinkingMode = $this->lm->resolveThinkingModeForModel($targetModel, $thinkingMode);
 
                 $visionCheck = $this->validateTurnVisionSupport($user, $targetModel, $attachments);
                 if ($visionCheck !== null) {
@@ -1287,7 +1309,7 @@ class AiAssistantController extends Controller
                     'usage' => $streamResult['usage'] ?? [],
                 ]);
             } catch (Throwable $e) {
-                $safeErr = $this->toolLogger->sanitizeError($e->getMessage());
+                $safeErr = $this->lm->sanitizeClientError($this->toolLogger->sanitizeError($e->getMessage()));
                 Log::error('[AiAssistantController] Stream pipeline error: ' . $safeErr, [
                     'user_id' => $user->id,
                     'model' => $targetModel,
@@ -1338,6 +1360,7 @@ class AiAssistantController extends Controller
 
         try {
             $this->ensureModelLoadedIfNeeded($targetModel);
+            $thinkingMode = $this->lm->resolveThinkingModeForModel($targetModel, $thinkingMode);
 
             $visionCheck = $this->validateTurnVisionSupport($user, $targetModel, $attachments);
             if ($visionCheck !== null) {
@@ -1582,7 +1605,7 @@ class AiAssistantController extends Controller
                 'usage' => $chatResult['usage'] ?? [],
             ]);
         } catch (Throwable $e) {
-            $safeErr = $this->toolLogger->sanitizeError($e->getMessage());
+            $safeErr = $this->lm->sanitizeClientError($this->toolLogger->sanitizeError($e->getMessage()));
             Log::error('[AiAssistantController] Chat failed: ' . $safeErr, [
                 'user_id' => $user->id,
                 'model' => $targetModel,
@@ -1684,7 +1707,7 @@ class AiAssistantController extends Controller
         $validated = $request->validate([
             'title' => 'nullable|string|max:255',
             'model_id' => 'nullable|string|max:200',
-            'thinking_mode' => 'nullable|string|max:20',
+            'thinking_mode' => 'nullable|string|in:off,none,on,minimal,low,medium,high,xhigh,max',
         ]);
 
         $requestedModel = trim((string) ($validated['model_id'] ?? ''));
@@ -1709,7 +1732,7 @@ class AiAssistantController extends Controller
             'user_id' => $user->id,
             'title' => trim((string) ($validated['title'] ?? '')) ?: 'New Conversation',
             'model_id' => $modelId,
-            'thinking_mode' => $this->lm->normalizeThinkingMode($validated['thinking_mode'] ?? 'medium'),
+            'thinking_mode' => $this->lm->resolveThinkingModeForModel($modelId, $validated['thinking_mode'] ?? 'medium'),
             'last_message_at' => now(),
         ]);
 
@@ -1990,7 +2013,7 @@ class AiAssistantController extends Controller
             'message' => 'nullable|string|max:20000',
             'conversation_id' => 'nullable|integer|min:1',
             'model' => 'nullable|string|max:200',
-            'thinking_mode' => 'nullable|string|max:20',
+            'thinking_mode' => 'nullable|string|in:off,none,on,minimal,low,medium,high,xhigh,max',
             'incognito' => 'nullable|boolean',
             'reply_to_id' => 'nullable|integer|min:1',
             'auto_execute' => 'nullable|boolean',
@@ -2110,7 +2133,8 @@ class AiAssistantController extends Controller
             $replyTo = AiMessage::forUser($user)->with('toolCalls')->find((int) $validated['reply_to_id']);
         }
 
-        $thinkingMode = $this->lm->normalizeThinkingMode(
+        $thinkingMode = $this->lm->resolveThinkingModeForModel(
+            $resolvedModel,
             $validated['thinking_mode'] ?? ($conversation?->thinking_mode ?? 'medium')
         );
 
@@ -2130,7 +2154,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Check whether the target LLM is already loaded in Unsloth Studio and auto-load it on demand.
+     * Check whether the target LLM is already loaded in the AI Engine and auto-load it on demand.
      */
     private function ensureModelLoadedIfNeeded(string $targetModel, ?callable $onStage = null): void
     {
@@ -2520,7 +2544,7 @@ class AiAssistantController extends Controller
                     }
                 }
             } catch (Throwable $e) {
-                $sqlErrors[] = 'SQL generation error: ' . $e->getMessage();
+                $sqlErrors[] = 'SQL generation error: ' . $this->lm->sanitizeClientError($e->getMessage());
                 Log::warning('[AiAssistantController] SQL generation step failed: ' . $e->getMessage());
             }
         }
@@ -2535,7 +2559,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Request a read-only SQL query from Unsloth Studio, automatically retrying once with a 3,500-char
+     * Request a read-only SQL query from the AI Engine, automatically retrying once with a 3,500-char
      * priority-table schema if the model rejects the prompt for context overflow.
      *
      * @param array<int, string> $priorityTables

@@ -772,7 +772,7 @@
                           color="#AD1457"
                           variant="tonal"
                         >
-                          {{ item.raw?.tag || 'Unsloth Studio' }}
+                          {{ item.raw?.tag || 'LLM' }}
                         </v-chip>
                       </div>
                     </template>
@@ -835,7 +835,7 @@
                             color="#AD1457"
                             variant="tonal"
                           >
-                            {{ item.raw?.tag || 'Unsloth Studio' }}
+                            {{ item.raw?.tag || 'LLM' }}
                           </v-chip>
                         </div>
                       </template>
@@ -1290,12 +1290,26 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
-const DEFAULT_AI_MODEL_ID = 'lmstudio-community/Qwen3.8-27B-GGUF';
+const DEFAULT_AI_MODEL_ID = '';
 const EMBEDDING_AI_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
-const FALLBACK_AI_MODELS = [
-  { id: 'lmstudio-community/Qwen3.8-27B-GGUF', slug: 'Qwen3.8-27B-GGUF', name: 'Qwen 3.8 27B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 262144, tag: 'Unsloth Studio • Default', type: 'llm', is_embedding: false },
-  { id: 'lmstudio-community/Qwen4-35B-A3B-GGUF', slug: 'Qwen4-35B-A3B-GGUF', name: 'Qwen4 35B A3B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 1048576, tag: 'Unsloth Studio', type: 'llm', is_embedding: false },
-];
+const INTERNAL_ENGINE_BRAND_RE = /\bstudio\b/i;
+const FALLBACK_AI_MODELS = [];
+
+function sanitizeAiModelTag(rawTag, raw = {}) {
+  const cleaned = String(rawTag || '').trim();
+  if (cleaned && !INTERNAL_ENGINE_BRAND_RE.test(cleaned)) {
+    return cleaned;
+  }
+  return raw?.supports_vision ? 'VLM' : 'LLM';
+}
+
+function sanitizeAiModelDisplayName(rawName, slug, id) {
+  const candidate = String(rawName || slug || id || '').trim();
+  if (candidate.includes('/')) {
+    return candidate.slice(candidate.lastIndexOf('/') + 1).replace(/[-_]gguf$/i, '').trim() || candidate;
+  }
+  return candidate;
+}
 
 function isEmbeddingAiModel(item) {
   if (!item) return false;
@@ -1321,7 +1335,7 @@ function filterNonEmbeddingAiModels(list) {
     seen.add(id);
     if (typeof raw === 'string') {
       const slug = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
-      clean.push({ id, slug, name: slug, tag: 'Unsloth Studio', type: 'llm', is_embedding: false });
+      clean.push({ id, slug, name: sanitizeAiModelDisplayName(slug, slug, id), tag: 'LLM', type: 'llm', is_embedding: false });
     } else {
       const slug = String(raw.slug || (id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id));
       const isLoaded = Boolean(
@@ -1331,16 +1345,15 @@ function filterNonEmbeddingAiModels(list) {
         || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0)
         || raw.state === 'loaded'
       );
-      const fallbackTag = isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
       clean.push({
         ...raw,
         id,
         slug,
-        name: String(raw.name || raw.display_name || raw.display_label || slug || id),
+        name: sanitizeAiModelDisplayName(raw.name || raw.display_name || raw.display_label, slug, id),
         is_loaded: isLoaded,
         quantization: String(raw.quantization || raw.quant || ''),
         max_context_length: raw.max_context_length ?? raw.native_context_length ?? raw.context_length ?? null,
-        tag: String(raw.tag || fallbackTag),
+        tag: sanitizeAiModelTag(raw.tag, raw),
         is_embedding: false,
       });
     }
@@ -1789,7 +1802,7 @@ export default {
         || item.slug === modelId
         || (targetNorm && (normalize(item.id) === targetNorm || normalize(item.slug) === targetNorm))
       ));
-      return m ? m.name : modelId;
+      return m ? m.name : String(modelId).replace(/^.*\//, '').replace(/[-_]gguf$/i, '');
     },
 
     _syncRoleCountsAndRefs() {
@@ -1971,7 +1984,7 @@ export default {
           role_id: this.userForm.role_id,
           can_select_ai_model: this.userForm.can_select_ai_model,
           allowed_ai_models: this.userForm.allowed_ai_models && this.userForm.allowed_ai_models.length ? this.userForm.allowed_ai_models : null,
-          default_ai_model: this.userForm.default_ai_model || this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID,
+          default_ai_model: this.userForm.default_ai_model || this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID || null,
           can_recover_password: Boolean(this.userForm.can_recover_password),
           daily_recovery_limit: Math.max(1, Math.min(500, Number(this.userForm.daily_recovery_limit || 10))),
         };

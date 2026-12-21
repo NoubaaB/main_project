@@ -170,10 +170,188 @@ function extractPositionalDateSyncMeta({ recordData = null, responseData = null,
 const STORAGE_RECT_KEY = 'jupiter_ai_window_rect_v3';
 const STORAGE_FAB_KEY = 'jupiter_ai_fab_pos_v3';
 const STORAGE_THINKING_KEY = 'jupiter_ai_thinking_mode_v3';
+const STORAGE_MODEL_THINKING_KEY = 'jupiter_ai_model_thinking_v1';
 const STORAGE_MODEL_KEY = 'jupiter_ai_selected_model_v3';
 const STORAGE_SIDEBAR_KEY = 'jupiter_ai_sidebar_open_v3';
 
 const EMBEDDING_MODEL_RE = /(?:embedding|embeddings|\bembed\b|nomic|(?:^|[\/_.-])bge[-_]?|(?:^|[\/_.-])e5[-_]?|rerank|minilm)/i;
+const INTERNAL_ENGINE_LABEL_RE = /\bstudio\b/i;
+
+const CANONICAL_THINKING_ORDER = Object.freeze([
+  'off',
+  'none',
+  'on',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
+
+const THINKING_OFF_SET = new Set(['off', 'none']);
+
+const THINKING_MODE_META = Object.freeze({
+  off: { value: 'off', label_key: 'thinking_off', short_label_key: 'ai_thinking_short_off', description_key: '', is_off: true },
+  none: { value: 'none', label_key: 'thinking_none', short_label_key: 'ai_thinking_short_none', description_key: '', is_off: true },
+  on: { value: 'on', label_key: 'thinking_on', short_label_key: 'ai_thinking_short_on', description_key: '', is_off: false },
+  minimal: { value: 'minimal', label_key: 'thinking_minimal', short_label_key: 'ai_thinking_short_minimal', description_key: '', is_off: false },
+  low: { value: 'low', label_key: 'thinking_low', short_label_key: 'ai_thinking_short_low', description_key: '', is_off: false },
+  medium: { value: 'medium', label_key: 'thinking_medium', short_label_key: 'ai_thinking_short_medium', description_key: '', is_off: false },
+  high: { value: 'high', label_key: 'thinking_high', short_label_key: 'ai_thinking_short_high', description_key: '', is_off: false },
+  xhigh: { value: 'xhigh', label_key: 'thinking_xhigh', short_label_key: 'ai_thinking_short_xhigh', description_key: '', is_off: false },
+  max: { value: 'max', label_key: 'thinking_max', short_label_key: 'ai_thinking_short_max', description_key: '', is_off: false },
+});
+
+const THINKING_CLOSENESS_MAP = Object.freeze({
+  off: ['off', 'none', 'minimal', 'low', 'on', 'medium', 'high', 'xhigh', 'max'],
+  none: ['none', 'off', 'minimal', 'low', 'on', 'medium', 'high', 'xhigh', 'max'],
+  on: ['on', 'medium', 'low', 'high', 'minimal', 'xhigh', 'max'],
+  minimal: ['minimal', 'low', 'on', 'medium', 'off', 'none', 'high', 'xhigh', 'max'],
+  low: ['low', 'minimal', 'on', 'medium', 'high', 'xhigh', 'max'],
+  medium: ['medium', 'on', 'high', 'low', 'minimal', 'xhigh', 'max'],
+  high: ['high', 'xhigh', 'max', 'on', 'medium', 'low', 'minimal'],
+  xhigh: ['xhigh', 'max', 'high', 'on', 'medium', 'low', 'minimal'],
+  max: ['max', 'xhigh', 'high', 'on', 'medium', 'low', 'minimal'],
+});
+
+function sanitizeWhiteLabelTag(rawTag, raw = {}) {
+  const cleaned = String(rawTag || '').trim();
+  if (cleaned && !INTERNAL_ENGINE_LABEL_RE.test(cleaned)) {
+    return cleaned;
+  }
+  return raw?.supports_vision ? 'VLM' : 'LLM';
+}
+
+function sanitizeDisplayLabel(rawLabel, fallback = '') {
+  const s = String(rawLabel || '').trim();
+  if (!s) return fallback;
+  if (s.includes('/')) {
+    return s.slice(s.lastIndexOf('/') + 1).trim() || fallback;
+  }
+  return s;
+}
+
+export function normalizeModelThinkingProfile(raw = {}) {
+  const backendOptsByVal = new Map();
+  if (Array.isArray(raw.thinking_mode_options)) {
+    for (const opt of raw.thinking_mode_options) {
+      if (!opt || typeof opt !== 'object') continue;
+      const val = String(opt.value || '').trim().toLowerCase();
+      if (!val) continue;
+      backendOptsByVal.set(val, opt);
+    }
+  }
+
+  let rawModes = [];
+  if (Array.isArray(raw.thinking_modes) && raw.thinking_modes.length > 0) {
+    rawModes = raw.thinking_modes;
+  } else if (backendOptsByVal.size > 0) {
+    rawModes = Array.from(backendOptsByVal.keys());
+  } else if (Array.isArray(raw.reasoning_effort_options) && raw.reasoning_effort_options.length > 0) {
+    rawModes = raw.reasoning_effort_options;
+  } else {
+    rawModes = raw.supports_reasoning === false ? ['off'] : ['off', 'low', 'medium', 'high'];
+  }
+
+  const seen = new Set();
+  const normalized = [];
+  for (const entry of rawModes) {
+    const val = String(entry || '').trim().toLowerCase();
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    normalized.push(val);
+  }
+
+  // Sort known canonical levels cleanly while keeping any unexpected custom value at the end
+  normalized.sort((a, b) => {
+    const ia = CANONICAL_THINKING_ORDER.indexOf(a);
+    const ib = CANONICAL_THINKING_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+
+  let modes = normalized.length > 0 ? normalized : ['off'];
+  const explicitlyUnsupported = raw.supports_reasoning === false;
+  if (explicitlyUnsupported) {
+    const offOnly = modes.filter((m) => THINKING_OFF_SET.has(m));
+    modes = offOnly.length > 0 ? [offOnly[0]] : ['off'];
+  }
+
+  const rawDefault = String(raw.default_thinking_mode || '').trim().toLowerCase();
+  const flaggedDefault = Array.from(backendOptsByVal.values()).find((o) => o.is_default === true)?.value;
+  let defaultMode = '';
+  if (rawDefault && modes.includes(rawDefault)) {
+    defaultMode = rawDefault;
+  } else if (flaggedDefault && modes.includes(String(flaggedDefault).toLowerCase())) {
+    defaultMode = String(flaggedDefault).toLowerCase();
+  } else {
+    defaultMode =
+      ['medium', 'on', 'low', 'high', 'minimal', 'off', 'none'].find((m) => modes.includes(m))
+      || modes[0]
+      || 'off';
+  }
+
+  const options = modes.map((val) => {
+    const backendOpt = backendOptsByVal.get(val);
+    const meta = THINKING_MODE_META[val] || {
+      value: val,
+      label_key: `thinking_${val}`,
+      short_label_key: `ai_thinking_short_${val}`,
+      description_key: '',
+      is_off: THINKING_OFF_SET.has(val),
+    };
+    const isOff = backendOpt?.is_off !== undefined ? Boolean(backendOpt.is_off) : Boolean(meta.is_off);
+    return {
+      value: val,
+      label_key: String(backendOpt?.label_key || meta.label_key),
+      short_label_key: String(backendOpt?.short_label_key || meta.short_label_key),
+      description_key: String(backendOpt?.description_key || meta.description_key || ''),
+      is_off: isOff,
+      is_default: backendOpt?.is_default !== undefined ? Boolean(backendOpt.is_default) : (val === defaultMode),
+      reasoning_effort:
+        backendOpt?.reasoning_effort !== undefined
+          ? backendOpt.reasoning_effort
+          : (isOff ? null : val),
+    };
+  });
+
+  const hasActiveMode = options.some((o) => !o.is_off);
+  const supportsReasoning = !explicitlyUnsupported && hasActiveMode;
+  const effortOptions = Array.isArray(raw.reasoning_effort_options) && raw.reasoning_effort_options.length > 0
+    ? raw.reasoning_effort_options.map((v) => String(v || '').trim().toLowerCase()).filter(Boolean)
+    : options.filter((o) => !o.is_off).map((o) => o.reasoning_effort || o.value);
+
+  return {
+    supports_reasoning: supportsReasoning,
+    thinking_modes: modes,
+    thinking_mode_options: options,
+    default_thinking_mode: defaultMode,
+    reasoning_effort_options: effortOptions,
+  };
+}
+
+export function resolveClosestThinkingMode(desiredMode, allowedModes, defaultMode = null) {
+  const allowed = Array.isArray(allowedModes)
+    ? allowedModes.map((m) => String(m || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (allowed.length === 0) return 'off';
+
+  const desired = String(desiredMode || '').trim().toLowerCase();
+  if (desired && allowed.includes(desired)) return desired;
+
+  const chain = THINKING_CLOSENESS_MAP[desired] || [];
+  for (const candidate of chain) {
+    if (allowed.includes(candidate)) return candidate;
+  }
+
+  const def = String(defaultMode || '').trim().toLowerCase();
+  if (def && allowed.includes(def)) return def;
+
+  return allowed[0];
+}
 
 function tSafe(key, params = {}, fallback = '') {
   try {
@@ -209,6 +387,7 @@ function sanitizeModelEntry(raw, index = 0) {
     const id = raw.trim();
     if (!id) return null;
     const slug = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
+    const thinkingProfile = normalizeModelThinkingProfile({ supports_reasoning: true });
     return {
       id,
       key: id,
@@ -217,8 +396,7 @@ function sanitizeModelEntry(raw, index = 0) {
       label: slug,
       display_label: slug,
       is_loaded: false,
-      supports_reasoning: true,
-      thinking_modes: ['off', 'low', 'medium', 'high'],
+      ...thinkingProfile,
       supports_vision: false,
       supports_tools: false,
       capabilities_detected: false,
@@ -236,20 +414,19 @@ function sanitizeModelEntry(raw, index = 0) {
   if (!id) return null;
 
   const slug = String(raw.slug || (id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id)).trim();
-  const displayLabel = String(
-    raw.display_label || raw.display_name || raw.label || raw.name || slug || `AI Model ${index + 1}`
-  ).trim();
-  const thinkingModes = Array.isArray(raw.thinking_modes) && raw.thinking_modes.length
-    ? raw.thinking_modes
-    : (raw.supports_reasoning === false ? ['off'] : ['off', 'low', 'medium', 'high']);
+  const displayLabel = sanitizeDisplayLabel(
+    raw.display_label || raw.display_name || raw.label || raw.name || slug || `AI Model ${index + 1}`,
+    slug || `AI Model ${index + 1}`
+  );
+  const thinkingProfile = normalizeModelThinkingProfile(raw);
 
   return {
     ...raw,
     id,
     key: String(raw.key || id),
     slug,
-    name: String(raw.name || displayLabel),
-    label: String(raw.label || displayLabel),
+    name: sanitizeDisplayLabel(raw.name || displayLabel, displayLabel),
+    label: sanitizeDisplayLabel(raw.label || displayLabel, displayLabel),
     display_label: displayLabel,
     is_loaded: Boolean(
       raw.is_loaded
@@ -258,8 +435,7 @@ function sanitizeModelEntry(raw, index = 0) {
       || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0)
       || raw.state === 'loaded'
     ),
-    supports_reasoning: raw.supports_reasoning !== false,
-    thinking_modes: thinkingModes,
+    ...thinkingProfile,
     supports_vision: Boolean(raw.supports_vision),
     supports_tools: Boolean(raw.supports_tools),
     capabilities_detected: Boolean(raw.capabilities_detected),
@@ -267,7 +443,7 @@ function sanitizeModelEntry(raw, index = 0) {
     quantization: raw.quantization || raw.quant || '',
     params_string: raw.params_string || raw.params || '',
     architecture: raw.architecture || raw.arch || '',
-    tag: raw.tag || (raw.owned_by === 'unsloth-studio' ? 'Unsloth Studio' : (raw.supports_vision ? 'VLM' : 'LLM')),
+    tag: sanitizeWhiteLabelTag(raw.tag, raw),
     is_embedding: false,
   };
 }
@@ -450,9 +626,17 @@ export const useAiChat = defineStore('aiChat', () => {
   const switchingModel = ref(false);
   const loadingModelTarget = ref('');
   const unloadingModel = ref('');
-  const defaultModel = ref('lmstudio-community/Qwen3.8-27B-GGUF');
+  const defaultModel = ref('');
   const selectedModel = ref(localStorage.getItem(STORAGE_MODEL_KEY) || '');
   const thinkingMode = ref(localStorage.getItem(STORAGE_THINKING_KEY) || 'medium');
+  const modelThinkingPrefs = ref((() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_MODEL_THINKING_KEY) || '{}');
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+      return {};
+    }
+  })());
   const modelFeedback = ref({ show: false, message: '', color: '#42A5F5' });
   const lmOnline = ref(true);
   const serverPermissions = ref({
@@ -522,7 +706,7 @@ export const useAiChat = defineStore('aiChat', () => {
     event_driven_enabled: false,
     daily_report_enabled: false,
     daily_report_email_enabled: false,
-    unsloth_narrative_enabled: false,
+    ai_narrative_enabled: false,
     environment: '',
     mutations_enabled: false,
     execution_allowed: false,
@@ -655,6 +839,20 @@ export const useAiChat = defineStore('aiChat', () => {
     return ['off', 'low', 'medium', 'high'];
   });
 
+  const availableThinkingModeOptions = computed(() => {
+    const m = currentModelObj.value;
+    if (m && Array.isArray(m.thinking_mode_options) && m.thinking_mode_options.length > 0) {
+      return m.thinking_mode_options;
+    }
+    return normalizeModelThinkingProfile({ thinking_modes: availableThinkingModes.value }).thinking_mode_options;
+  });
+
+  const supportsThinking = computed(() => {
+    const m = currentModelObj.value;
+    if (m && m.supports_reasoning === false) return false;
+    return availableThinkingModeOptions.value.some((o) => !o.is_off);
+  });
+
   const filteredConversations = computed(() => {
     const q = conversationSearch.value.trim().toLowerCase();
     if (!q) return conversations.value;
@@ -768,14 +966,72 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
-  function setThinkingMode(mode) {
-    const allowed = availableThinkingModes.value;
-    const next = allowed.includes(mode) ? mode : (allowed[0] || 'off');
+  function persistModelThinkingPref(modelObj, mode) {
+    const key = modelObj?.id || selectedModel.value;
+    if (!key || !mode) return;
+    modelThinkingPrefs.value = {
+      ...modelThinkingPrefs.value,
+      [key]: mode,
+    };
+    try {
+      localStorage.setItem(STORAGE_MODEL_THINKING_KEY, JSON.stringify(modelThinkingPrefs.value));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function reconcileThinkingModeForModel(modelObj = currentModelObj.value, { preferredMode = null } = {}) {
+    if (!modelObj || typeof modelObj !== 'object') return thinkingMode.value;
+    const allowed = Array.isArray(modelObj.thinking_modes) && modelObj.thinking_modes.length > 0
+      ? modelObj.thinking_modes
+      : ['off'];
+    const options = Array.isArray(modelObj.thinking_mode_options) && modelObj.thinking_mode_options.length > 0
+      ? modelObj.thinking_mode_options
+      : normalizeModelThinkingProfile(modelObj).thinking_mode_options;
+    const hasActive = modelObj.supports_reasoning !== false && options.some((o) => !o.is_off);
+
+    let next;
+    if (!hasActive) {
+      next = allowed[0] || 'off';
+    } else {
+      const explicitPref = String(preferredMode || '').trim().toLowerCase();
+      const savedPref = String(modelThinkingPrefs.value?.[modelObj.id] || '').trim().toLowerCase();
+      const currentVal = String(thinkingMode.value || '').trim().toLowerCase();
+
+      if (explicitPref && allowed.includes(explicitPref)) {
+        next = explicitPref;
+      } else if (savedPref && allowed.includes(savedPref)) {
+        next = savedPref;
+      } else if (currentVal && allowed.includes(currentVal)) {
+        next = currentVal;
+      } else {
+        next = resolveClosestThinkingMode(currentVal, allowed, modelObj.default_thinking_mode);
+      }
+    }
+
     thinkingMode.value = next;
     try {
       localStorage.setItem(STORAGE_THINKING_KEY, next);
     } catch {
       // ignore
+    }
+    return next;
+  }
+
+  function setThinkingMode(mode) {
+    const normalized = String(mode || '').trim().toLowerCase();
+    const allowed = availableThinkingModes.value;
+    const next = allowed.includes(normalized)
+      ? normalized
+      : resolveClosestThinkingMode(normalized, allowed, currentModelObj.value?.default_thinking_mode);
+    thinkingMode.value = next;
+    try {
+      localStorage.setItem(STORAGE_THINKING_KEY, next);
+    } catch {
+      // ignore
+    }
+    if (supportsThinking.value && currentModelObj.value) {
+      persistModelThinkingPref(currentModelObj.value, next);
     }
   }
 
@@ -871,6 +1127,9 @@ export const useAiChat = defineStore('aiChat', () => {
         }
       }
 
+      // Reconcile thinkingMode against the active model's actual capabilities
+      reconcileThinkingModeForModel(currentModelObj.value);
+
       if (refresh) {
         modelFeedback.value = {
           show: true,
@@ -885,7 +1144,7 @@ export const useAiChat = defineStore('aiChat', () => {
       if (refresh) {
         modelFeedback.value = {
           show: true,
-          message: err?.response?.data?.message || tSafe('ai_models_offline_fallback', {}, 'Unsloth Studio unreachable'),
+          message: err?.response?.data?.message || tSafe('ai_models_offline_fallback', {}, 'AI Engine unreachable'),
           color: 'warning',
         };
       }
@@ -914,7 +1173,8 @@ export const useAiChat = defineStore('aiChat', () => {
       } catch {
         // ignore
       }
-      setThinkingMode(prevThinkingMode);
+      const prevObj = models.value.find((m) => m.id === prevModel || m.slug === prevModel);
+      reconcileThinkingModeForModel(prevObj || currentModelObj.value, { preferredMode: prevThinkingMode });
     };
 
     selectedModel.value = resolvedId;
@@ -924,10 +1184,8 @@ export const useAiChat = defineStore('aiChat', () => {
       // ignore
     }
 
-    // Clamp thinkingMode if newly selected model doesn't support reasoning
-    if (targetObj && !targetObj.supports_reasoning) {
-      setThinkingMode('off');
-    }
+    // Reconcile thinkingMode to the newly selected model's actual supported levels
+    reconcileThinkingModeForModel(targetObj || currentModelObj.value);
 
     // If already loaded, no need to show heavy loader unless server confirms
     if (targetObj?.is_loaded) {
@@ -1064,6 +1322,8 @@ export const useAiChat = defineStore('aiChat', () => {
       const { data } = await axios.get(`/api/ai/conversations/${conversationId}/messages`);
       const list = Array.isArray(data?.messages) ? data.messages : (Array.isArray(data) ? data : []);
       messages.value = list.map((m) => normalizeMessageRecord(m, canViewSql.value)).filter(Boolean);
+      const convThinkingMode = data?.conversation?.thinking_mode || null;
+      reconcileThinkingModeForModel(currentModelObj.value, { preferredMode: convThinkingMode });
     } catch (err) {
       console.warn('[aiChat] selectConversation failed:', err);
       messages.value = [];
@@ -1633,7 +1893,7 @@ export const useAiChat = defineStore('aiChat', () => {
       event_driven_enabled: false,
       daily_report_enabled: false,
       daily_report_email_enabled: false,
-      unsloth_narrative_enabled: false,
+      ai_narrative_enabled: false,
       environment: '',
       mutations_enabled: false,
       execution_allowed: false,
@@ -1876,8 +2136,8 @@ export const useAiChat = defineStore('aiChat', () => {
       reply_to_id: null,
       created_at: new Date().toISOString(),
       isStreaming: true,
-      isThinking: thinkingMode.value !== 'off',
-      stage: thinkingMode.value !== 'off' ? 'thinking' : 'answering',
+      isThinking: supportsThinking.value && !THINKING_OFF_SET.has(String(thinkingMode.value || 'off').toLowerCase()),
+      stage: (supportsThinking.value && !THINKING_OFF_SET.has(String(thinkingMode.value || 'off').toLowerCase())) ? 'thinking' : 'answering',
       thinkingCollapsed: false,
     });
 
@@ -5043,6 +5303,8 @@ export const useAiChat = defineStore('aiChat', () => {
     hasPendingImageAttachment,
     pendingImageCount,
     availableThinkingModes,
+    availableThinkingModeOptions,
+    supportsThinking,
     filteredConversations,
     // Actions
     saveWindowRect,
@@ -5053,12 +5315,14 @@ export const useAiChat = defineStore('aiChat', () => {
     closeWidget,
     toggleWidget,
     setThinkingMode,
+    reconcileThinkingModeForModel,
     toggleIncognito,
     showSummarySnackbar,
     closeSummarySnackbar,
     fetchModels,
     fetchAvailableTools,
     fetchToolHistory,
+    selectModel: selectAndLoadModel,
     selectAndLoadModel,
     unloadModel,
     fetchConversations,

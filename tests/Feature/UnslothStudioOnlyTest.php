@@ -478,7 +478,7 @@ test('detectModelCapabilities returns backend=unsloth and dynamically reflects s
     $capsTrue = $toolsEnabledClient->detectModelCapabilities('lmstudio-community/Qwen3.8-27B-GGUF', true);
     expect($capsTrue['backend'])->toBe('unsloth')
         ->and($capsTrue['detected'])->toBeTrue()
-        ->and($capsTrue['source'])->toBe('unsloth_inference_status')
+        ->and($capsTrue['source'])->toBe('engine_status')
         ->and($capsTrue['supports_tools'])->toBeTrue()
         ->and($capsTrue['supports_reasoning'])->toBeTrue()
         ->and($capsTrue['context_length'])->toBe(65536);
@@ -505,7 +505,7 @@ test('detectModelCapabilities returns backend=unsloth and dynamically reflects s
     $capsFalse = $toolsDisabledClient->detectModelCapabilities('lmstudio-community/Qwen3.8-27B-GGUF', true);
     expect($capsFalse['backend'])->toBe('unsloth')
         ->and($capsFalse['detected'])->toBeTrue()
-        ->and($capsFalse['source'])->toBe('unsloth_inference_status')
+        ->and($capsFalse['source'])->toBe('engine_status')
         ->and($capsFalse['supports_tools'])->toBeFalse()
         ->and($capsFalse['supports_vision'])->toBeTrue()
         ->and($capsFalse['supports_reasoning'])->toBeFalse()
@@ -586,20 +586,20 @@ test('fail-closed error modes handle ConnectException, HTTP 500, empty catalog, 
 
     expect($externalClient->isEndpointAllowed())->toBeFalse();
     expect(fn () => $externalClient->listLlmModels(true))
-        ->toThrow(\RuntimeException::class, 'UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true');
+        ->toThrow(\RuntimeException::class, 'External AI provider endpoint is blocked');
     expect(fn () => $externalClient->chat([['role' => 'user', 'content' => 'Hi']]))
-        ->toThrow(\RuntimeException::class, 'UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true');
+        ->toThrow(\RuntimeException::class, 'External AI provider endpoint is blocked');
     expect(fn () => $externalClient->streamChat([['role' => 'user', 'content' => 'Hi']]))
-        ->toThrow(\RuntimeException::class, 'UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true');
+        ->toThrow(\RuntimeException::class, 'External AI provider endpoint is blocked');
     expect(fn () => $externalClient->loadModel('lmstudio-community/Qwen3.8-27B-GGUF'))
-        ->toThrow(\RuntimeException::class, 'UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true');
+        ->toThrow(\RuntimeException::class, 'External AI provider endpoint is blocked');
     expect(fn () => $externalClient->unloadModel('lmstudio-community/Qwen3.8-27B-GGUF'))
-        ->toThrow(\RuntimeException::class, 'UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true');
+        ->toThrow(\RuntimeException::class, 'External AI provider endpoint is blocked');
 
     $extHealth = $externalClient->healthCheck();
     expect($extHealth['online'])->toBeFalse()
         ->and($extHealth['backend'])->toBe('unsloth')
-        ->and($extHealth['error'])->toContain('UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true');
+        ->and($extHealth['error'])->toContain('External AI provider endpoint is blocked');
 });
 
 test('production AI mutation defaults remain strictly disabled for stage 4b spare parts pilot', function () {

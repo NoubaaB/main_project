@@ -82,7 +82,10 @@ class AiAgentOrchestrator
         }
 
         $stream = (bool) ($options['stream'] ?? false);
-        $thinkingMode = $this->lm->normalizeThinkingMode((string) ($options['thinking_mode'] ?? 'medium'));
+        $thinkingMode = $this->lm->resolveThinkingModeForModel(
+            $resolvedModel,
+            (string) ($options['thinking_mode'] ?? 'medium')
+        );
         $incognito = (bool) ($options['incognito'] ?? false);
         $conversationId = (!$incognito && isset($options['conversation_id'])) ? (int) $options['conversation_id'] : null;
         $aiMessageId = (!$incognito && isset($options['ai_message_id'])) ? (int) $options['ai_message_id'] : null;

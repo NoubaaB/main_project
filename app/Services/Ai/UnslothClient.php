@@ -19,6 +19,13 @@ class UnslothClient
     public const CACHE_KEY_MODELS = 'unsloth.llm_models';
     public const CACHE_TTL_SECONDS = 30;
 
+    public const CANONICAL_THINKING_MODES = ['off', 'none', 'on', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    public const THINKING_EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    public const THINKING_OFF_MODES = ['off', 'none'];
+    public const TAG_LOADED = 'AI • Loaded';
+    public const TAG_DEFAULT = 'AI • Default';
+    public const TAG_AVAILABLE = 'AI';
+
     protected Client $client;
     protected bool $hasCustomClient;
     protected bool $explicitBaseUrls;
@@ -124,7 +131,7 @@ class UnslothClient
             return;
         }
         if (!$this->isEndpointAllowed()) {
-            $message = 'External AI provider endpoint is blocked unless UNSLOTH_ALLOW_EXTERNAL_PROVIDER=true is explicitly authorized.';
+            $message = 'External AI provider endpoint is blocked by server security policy.';
             $this->lastDiscoveryError = $message;
             throw new \RuntimeException($message);
         }
@@ -154,18 +161,578 @@ class UnslothClient
     }
 
     /**
-     * Normalize thinking mode into ['off', 'low', 'medium', 'high'].
+     * Normalize any user or runtime thinking mode alias into its canonical key while preserving all supported levels.
      */
     public function normalizeThinkingMode(?string $mode): string
     {
         $clean = strtolower(trim((string) ($mode ?? 'medium')));
 
         return match ($clean) {
-            'off', 'none', 'disabled', 'false', '0' => 'off',
-            'low', 'minimal' => 'low',
-            'high', 'xhigh', 'max', 'deep' => 'high',
+            'off', 'disabled', 'false', '0' => 'off',
+            'none' => 'none',
+            'on', 'enabled', 'true', '1', 'auto' => 'on',
+            'minimal', 'min' => 'minimal',
+            'low' => 'low',
+            'medium', 'med', 'balanced' => 'medium',
+            'high' => 'high',
+            'xhigh', 'x-high', 'extra_high', 'extra-high', 'very_high', 'deep' => 'xhigh',
+            'max', 'maximum', 'full' => 'max',
             default => 'medium',
         };
+    }
+
+    /**
+     * Reconcile a requested thinking mode against a specific model's supported thinking_modes,
+     * falling back cleanly to the closest supported tier without throwing on unsupported values.
+     *
+     * @param array<int, string> $thinkingModes
+     */
+    public function reconcileThinkingModeForModel(?string $requestedMode, array $thinkingModes, ?string $defaultMode = null): string
+    {
+        $allowed = [];
+        foreach ($thinkingModes as $rawMode) {
+            if (!is_string($rawMode) || trim($rawMode) === '') {
+                continue;
+            }
+            $norm = $this->normalizeThinkingMode($rawMode);
+            if (in_array($norm, self::CANONICAL_THINKING_MODES, true) && !in_array($norm, $allowed, true)) {
+                $allowed[] = $norm;
+            }
+        }
+
+        if (empty($allowed)) {
+            return 'off';
+        }
+
+        $fallbackDefault = ($defaultMode !== null && trim($defaultMode) !== '')
+            ? $this->normalizeThinkingMode($defaultMode)
+            : $allowed[0];
+        if (!in_array($fallbackDefault, $allowed, true)) {
+            $fallbackDefault = $allowed[0];
+        }
+
+        if ($requestedMode === null || trim($requestedMode) === '') {
+            return $fallbackDefault;
+        }
+
+        $requested = $this->normalizeThinkingMode($requestedMode);
+        if (in_array($requested, $allowed, true)) {
+            return $requested;
+        }
+
+        // Off-family reconciliation ('off' <-> 'none', or lowest active mode if reasoning_always_on)
+        if (in_array($requested, self::THINKING_OFF_MODES, true)) {
+            if (in_array('off', $allowed, true)) {
+                return 'off';
+            }
+            if (in_array('none', $allowed, true)) {
+                return 'none';
+            }
+            foreach (['minimal', 'low', 'on', 'medium', 'high', 'xhigh', 'max'] as $lowest) {
+                if (in_array($lowest, $allowed, true)) {
+                    return $lowest;
+                }
+            }
+
+            return $allowed[0];
+        }
+
+        $nonOff = array_values(array_filter(
+            $allowed,
+            static fn (string $m): bool => !in_array($m, self::THINKING_OFF_MODES, true)
+        ));
+
+        if (empty($nonOff)) {
+            return $allowed[0];
+        }
+
+        if ($nonOff === ['on']) {
+            return 'on';
+        }
+
+        if ($requested === 'on') {
+            if (!in_array($fallbackDefault, self::THINKING_OFF_MODES, true)) {
+                return $fallbackDefault;
+            }
+            foreach (['medium', 'low', 'high', 'minimal', 'xhigh', 'max'] as $pref) {
+                if (in_array($pref, $nonOff, true)) {
+                    return $pref;
+                }
+            }
+
+            return $nonOff[0];
+        }
+
+        $ranks = [
+            'minimal' => 1,
+            'low' => 2,
+            'medium' => 3,
+            'high' => 4,
+            'xhigh' => 5,
+            'max' => 6,
+        ];
+
+        $targetRank = $ranks[$requested] ?? 3;
+        $bestMode = $nonOff[0];
+        $bestDistance = PHP_INT_MAX;
+
+        foreach ($nonOff as $candidate) {
+            if (!isset($ranks[$candidate])) {
+                continue;
+            }
+            $dist = abs($ranks[$candidate] - $targetRank);
+            if ($dist < $bestDistance) {
+                $bestDistance = $dist;
+                $bestMode = $candidate;
+            } elseif ($dist === $bestDistance) {
+                // On equidistant tie: high+ requests prefer the higher tier (e.g. high -> xhigh on Qwen3.8),
+                // while lower requests prefer the lower tier unless fallbackDefault matches.
+                if ($targetRank >= 4 && ($ranks[$candidate] > ($ranks[$bestMode] ?? 0))) {
+                    $bestMode = $candidate;
+                } elseif ($targetRank < 4 && $candidate === $fallbackDefault) {
+                    $bestMode = $candidate;
+                }
+            }
+        }
+
+        return $bestMode;
+    }
+
+    /**
+     * Resolve and clamp a requested thinking mode against a known model's detected profile
+     * (reads in-memory/cached catalog only, never issuing extra HTTP requests).
+     */
+    public function resolveThinkingModeForModel(?string $modelId, ?string $requestedMode = null): string
+    {
+        $clean = trim((string) ($modelId ?? ''));
+        $entry = $this->findKnownModelEntry($clean !== '' ? $clean : $this->defaultModel);
+
+        if (is_array($entry) && !empty($entry['capabilities_detected']) && !empty($entry['thinking_modes']) && is_array($entry['thinking_modes'])) {
+            return $this->reconcileThinkingModeForModel(
+                $requestedMode,
+                $entry['thinking_modes'],
+                is_string($entry['default_thinking_mode'] ?? null) ? $entry['default_thinking_mode'] : null
+            );
+        }
+
+        return $this->normalizeThinkingMode($requestedMode ?? 'medium');
+    }
+
+    /**
+     * Build structured UI/API thinking_mode_options metadata for an ordered list of canonical modes.
+     *
+     * @param array<int, string> $thinkingModes
+     * @param array<int, string> $reasoningEffortOptions
+     * @return array<int, array{
+     *   value: string,
+     *   label_key: string,
+     *   short_label_key: string,
+     *   description_key: ?string,
+     *   is_off: bool,
+     *   is_default: bool,
+     *   reasoning_effort: ?string
+     * }>
+     */
+    public static function buildThinkingModeOptions(
+        array $thinkingModes,
+        string $defaultThinkingMode,
+        array $reasoningEffortOptions = []
+    ): array {
+        $effortLookup = array_flip($reasoningEffortOptions);
+        $options = [];
+
+        foreach ($thinkingModes as $mode) {
+            $clean = strtolower(trim((string) $mode));
+            if ($clean === '' || !in_array($clean, self::CANONICAL_THINKING_MODES, true)) {
+                continue;
+            }
+
+            $isOff = in_array($clean, self::THINKING_OFF_MODES, true);
+            $reasoningEffort = null;
+            if (isset($effortLookup[$clean])) {
+                $reasoningEffort = $clean;
+            } elseif (in_array($clean, self::THINKING_EFFORT_ORDER, true)) {
+                $reasoningEffort = $clean;
+            }
+
+            $options[] = [
+                'value' => $clean,
+                'label_key' => 'thinking_' . $clean,
+                'short_label_key' => 'ai_thinking_short_' . $clean,
+                'description_key' => null,
+                'is_off' => $isOff,
+                'is_default' => ($clean === $defaultThinkingMode),
+                'reasoning_effort' => $reasoningEffort,
+            ];
+        }
+
+        return $options;
+    }
+
+    /**
+     * Resolve exact per-model thinking capabilities dynamically from runtime status, catalog metadata, and Jinja chat_template.
+     *
+     * @param array<string, mixed> $meta
+     * @return array{
+     *   supports_reasoning: bool,
+     *   reasoning_style: ?string,
+     *   reasoning_always_on: bool,
+     *   reasoning_effort_options: array<int, string>,
+     *   thinking_modes: array<int, string>,
+     *   default_thinking_mode: string,
+     *   thinking_mode_options: array<int, array<string, mixed>>
+     * }
+     */
+    public function resolveModelThinkingProfile(array $meta): array
+    {
+        $templateMeta = (!empty($meta['chat_template']) && is_string($meta['chat_template']))
+            ? $this->parseThinkingTemplateMetadata($meta['chat_template'])
+            : [
+                'reasoning_effort_options' => [],
+                'has_enable_thinking' => false,
+                'has_think_tags' => false,
+                'default_reasoning_effort' => null,
+            ];
+
+        $reasoningStyle = isset($meta['reasoning_style']) && is_string($meta['reasoning_style']) && trim($meta['reasoning_style']) !== ''
+            ? strtolower(trim($meta['reasoning_style']))
+            : null;
+        $reasoningAlwaysOn = !empty($meta['reasoning_always_on']);
+
+        $rawEffortLists = [
+            $meta['reasoning_effort_levels'] ?? null,
+            $meta['reasoning_effort_options'] ?? null,
+            $meta['supported_reasoning_efforts'] ?? null,
+            $meta['reasoning_options'] ?? null,
+            $templateMeta['reasoning_effort_options'],
+        ];
+
+        $normalizedEfforts = [];
+        foreach ($rawEffortLists as $list) {
+            if (!is_array($list) || empty($list)) {
+                continue;
+            }
+            $cleaned = $this->normalizeAndOrderThinkingTokens($list);
+            if (!empty($cleaned)) {
+                $normalizedEfforts = $cleaned;
+                break;
+            }
+        }
+
+        $explicitThinkingModes = [];
+        if (!empty($meta['explicit_thinking_modes']) && is_array($meta['explicit_thinking_modes'])) {
+            $explicitThinkingModes = $this->normalizeAndOrderThinkingTokens($meta['explicit_thinking_modes']);
+        }
+
+        $hasNonOffInExplicit = !empty(array_filter(
+            $explicitThinkingModes,
+            static fn (string $m): bool => !in_array($m, self::THINKING_OFF_MODES, true)
+        ));
+        $hasNonOffInEfforts = !empty(array_filter(
+            $normalizedEfforts,
+            static fn (string $m): bool => !in_array($m, self::THINKING_OFF_MODES, true)
+        ));
+
+        if (array_key_exists('supports_reasoning', $meta) && is_bool($meta['supports_reasoning'])) {
+            $supportsReasoning = $meta['supports_reasoning'];
+        } elseif ($hasNonOffInExplicit || $hasNonOffInEfforts || $templateMeta['has_enable_thinking']) {
+            $supportsReasoning = true;
+        } else {
+            $supportsReasoning = false;
+        }
+
+        $thinkingModes = ['off'];
+        $reasoningEffortOptions = [];
+
+        if (!$supportsReasoning) {
+            $thinkingModes = ['off'];
+            $reasoningEffortOptions = [];
+        } elseif (!empty($explicitThinkingModes)) {
+            $modes = $explicitThinkingModes;
+            if ($reasoningAlwaysOn) {
+                $modes = array_values(array_filter(
+                    $modes,
+                    static fn (string $m): bool => !in_array($m, self::THINKING_OFF_MODES, true)
+                ));
+            }
+            $thinkingModes = !empty($modes) ? $modes : ['on'];
+            $reasoningEffortOptions = array_values(array_filter(
+                $thinkingModes,
+                static fn (string $m): bool => in_array($m, self::THINKING_EFFORT_ORDER, true) || $m === 'none'
+            ));
+        } elseif (!empty($normalizedEfforts)) {
+            $effortTiers = array_values(array_filter(
+                $normalizedEfforts,
+                static fn (string $m): bool => in_array($m, self::THINKING_EFFORT_ORDER, true)
+            ));
+            $hasExplicitNone = in_array('none', $normalizedEfforts, true);
+            $hasExplicitOff = in_array('off', $normalizedEfforts, true);
+            $usesEnableThinking = $templateMeta['has_enable_thinking']
+                || ($reasoningStyle !== null && str_contains($reasoningStyle, 'enable_thinking'));
+
+            $modes = [];
+            if (!$reasoningAlwaysOn) {
+                if ($hasExplicitNone && !$hasExplicitOff && !$usesEnableThinking) {
+                    $modes[] = 'none';
+                } else {
+                    $modes[] = 'off';
+                }
+            }
+
+            foreach ($effortTiers as $tier) {
+                if (!in_array($tier, $modes, true)) {
+                    $modes[] = $tier;
+                }
+            }
+
+            if (empty($modes)) {
+                $modes = $reasoningAlwaysOn ? ['on'] : ['off', 'on'];
+            }
+
+            $thinkingModes = $modes;
+            $reasoningEffortOptions = array_values(array_filter(
+                $thinkingModes,
+                static fn (string $m): bool => in_array($m, self::THINKING_EFFORT_ORDER, true)
+                    || ($m === 'none' && $hasExplicitNone)
+            ));
+        } else {
+            // Supports reasoning without explicit non-empty effort levels
+            $isExplicitBinary = in_array($reasoningStyle, ['enable_thinking', 'boolean', 'toggle', 'tag', 'think_tag'], true)
+                || $templateMeta['has_enable_thinking']
+                || $templateMeta['has_think_tags']
+                || !empty($meta['has_explicit_empty_effort_levels']);
+
+            if ($isExplicitBinary) {
+                $thinkingModes = $reasoningAlwaysOn ? ['on'] : ['off', 'on'];
+                $reasoningEffortOptions = [];
+                if ($reasoningStyle === null && $templateMeta['has_enable_thinking']) {
+                    $reasoningStyle = 'enable_thinking';
+                }
+            } elseif ($reasoningStyle !== null && str_contains($reasoningStyle, 'effort')) {
+                $reasoningEffortOptions = ['low', 'medium', 'high'];
+                $thinkingModes = $reasoningAlwaysOn
+                    ? ['low', 'medium', 'high']
+                    : ['off', 'low', 'medium', 'high'];
+            } else {
+                // Minimal runtime status reporting only supports_reasoning=true without style/template/levels
+                $reasoningEffortOptions = [];
+                $thinkingModes = $reasoningAlwaysOn
+                    ? ['low', 'medium', 'high']
+                    : ['off', 'low', 'medium', 'high'];
+            }
+        }
+
+        // Determine default_thinking_mode guaranteed to be in $thinkingModes
+        $defaultThinkingMode = $thinkingModes[0];
+        if ($supportsReasoning) {
+            $runtimeDefault = isset($meta['reasoning_effort_default']) && is_string($meta['reasoning_effort_default']) && trim($meta['reasoning_effort_default']) !== ''
+                ? $this->normalizeThinkingMode($meta['reasoning_effort_default'])
+                : null;
+
+            if ($runtimeDefault !== null && in_array($runtimeDefault, $thinkingModes, true)) {
+                $defaultThinkingMode = $runtimeDefault;
+            } else {
+                $picked = null;
+                foreach (['medium', 'on', 'low', 'high', 'xhigh', 'minimal', 'max'] as $candidate) {
+                    if (in_array($candidate, $thinkingModes, true)) {
+                        $picked = $candidate;
+                        break;
+                    }
+                }
+                $defaultThinkingMode = $picked ?? $thinkingModes[0];
+            }
+        }
+
+        return [
+            'supports_reasoning' => $supportsReasoning,
+            'reasoning_style' => $reasoningStyle,
+            'reasoning_always_on' => $reasoningAlwaysOn,
+            'reasoning_effort_options' => array_values($reasoningEffortOptions),
+            'thinking_modes' => array_values($thinkingModes),
+            'default_thinking_mode' => $defaultThinkingMode,
+            'thinking_mode_options' => self::buildThinkingModeOptions(
+                $thinkingModes,
+                $defaultThinkingMode,
+                $reasoningEffortOptions
+            ),
+        ];
+    }
+
+    /**
+     * Sanitize error text for safe client/UI consumption: strips internal engine vendor names,
+     * environment variable names, and private/local host URLs & ports.
+     */
+    public function sanitizeClientError(string $message): string
+    {
+        $clean = trim($message);
+        if ($clean === '') {
+            return 'AI Engine request failed.';
+        }
+
+        // Strip internal env var disclosures
+        $clean = (string) preg_replace(
+            '/\bUNSLOTH_[A-Z0-9_]+(?:=[^\s.,;)]+)?/i',
+            'server security policy',
+            $clean
+        );
+
+        // Strip internal URLs (http(s)://host:port/...) and raw local/RFC1918 IP:port patterns
+        $clean = (string) preg_replace(
+            '#https?://[^\s\'"<>,;)\]]+#i',
+            'AI Engine',
+            $clean
+        );
+        $clean = (string) preg_replace(
+            '/\b(?:127\.0\.0\.1|localhost|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d{2,5})?\b/i',
+            'AI Engine',
+            $clean
+        );
+
+        // Scrub vendor/runtime branding (preserve model slug after lmstudio-community/ or unsloth/)
+        $clean = (string) preg_replace('/\b(?:lmstudio-community|lmstudio|unsloth)\//i', '', $clean);
+        $clean = (string) preg_replace('/\bUnsloth(?:\s+Studio)?\b/i', 'AI Engine', $clean);
+        $clean = (string) preg_replace('/\bLM[\s_-]*Studio\b/i', 'AI Engine', $clean);
+        $clean = (string) preg_replace('/\blmstudio\b/i', 'AI Engine', $clean);
+
+        // Collapse awkward duplicates created by substitutions
+        $clean = (string) preg_replace('/\bAI Engine(?:\s+(?:at|on|to)\s+AI Engine)+\b/i', 'AI Engine', $clean);
+        $clean = (string) preg_replace('/\bAI Engine(?:\s+AI Engine)+\b/i', 'AI Engine', $clean);
+        $clean = (string) preg_replace('/\s{2,}/', ' ', $clean);
+
+        return trim($clean);
+    }
+
+    /**
+     * Format a model identifier cleanly for user-facing error messages without exposing vendor repo prefixes.
+     */
+    protected function formatModelDisplayForError(string $modelId): string
+    {
+        $clean = trim($modelId);
+        if ($clean === '') {
+            return 'AI model';
+        }
+        if (str_contains($clean, '/')) {
+            $prefix = substr($clean, 0, strpos($clean, '/'));
+            if (preg_match('/unsloth|lm[\s_-]*studio/i', $prefix)) {
+                return substr($clean, strrpos($clean, '/') + 1);
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Scrub vendor-branded publishers from public API model payloads.
+     */
+    protected function sanitizePublisher(?string $publisher): ?string
+    {
+        $clean = trim((string) ($publisher ?? ''));
+        if ($clean === '' || preg_match('/unsloth|lm[\s_-]*studio/i', $clean)) {
+            return null;
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Scrub vendor-branded engine names from loaded instance metadata.
+     */
+    protected function sanitizeEngineName(?string $engine): string
+    {
+        $clean = trim((string) ($engine ?? ''));
+        if ($clean === '' || preg_match('/unsloth|lm[\s_-]*studio/i', $clean)) {
+            return 'ai-engine';
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Scrub vendor-branded prefixes from model display names.
+     */
+    protected function sanitizeDisplayName(string $name, string $fallbackSlug): string
+    {
+        $clean = trim($name);
+        if ($clean !== '' && str_contains($clean, '/')) {
+            $prefix = substr($clean, 0, strpos($clean, '/'));
+            if (preg_match('/unsloth|lm[\s_-]*studio/i', $prefix)) {
+                $clean = trim(substr($clean, strrpos($clean, '/') + 1));
+            }
+        }
+
+        return $clean !== '' ? $clean : $this->humanizeModelName($fallbackSlug);
+    }
+
+    /**
+     * Normalize raw thinking/effort tokens and sort them in canonical ascending order.
+     *
+     * @param array<int, mixed> $tokens
+     * @return array<int, string>
+     */
+    protected function normalizeAndOrderThinkingTokens(array $tokens): array
+    {
+        $seen = [];
+        foreach ($tokens as $raw) {
+            if (!is_scalar($raw)) {
+                continue;
+            }
+            $str = strtolower(trim((string) $raw));
+            if ($str === '') {
+                continue;
+            }
+            // Only accept recognized thinking/effort tokens (do not turn arbitrary noise into 'medium')
+            $mapped = match ($str) {
+                'off', 'disabled', 'false', '0' => 'off',
+                'none' => 'none',
+                'on', 'enabled', 'true', '1' => 'on',
+                'minimal', 'min' => 'minimal',
+                'low' => 'low',
+                'medium', 'med', 'balanced' => 'medium',
+                'high' => 'high',
+                'xhigh', 'x-high', 'extra_high', 'extra-high', 'very_high' => 'xhigh',
+                'max', 'maximum', 'full' => 'max',
+                default => null,
+            };
+            if ($mapped !== null) {
+                $seen[$mapped] = true;
+            }
+        }
+
+        $ordered = [];
+        foreach (self::CANONICAL_THINKING_MODES as $canonical) {
+            if (isset($seen[$canonical])) {
+                $ordered[] = $canonical;
+            }
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Lookup a model entry from in-memory or cached catalog without performing network I/O.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function findKnownModelEntry(string $canonical, ?string $execution = null): ?array
+    {
+        $catalog = $this->inMemoryModels;
+        if ($catalog === null && !$this->hasCustomClient) {
+            $cached = $this->safeCacheGet(self::CACHE_KEY_MODELS);
+            if (is_array($cached) && !empty($cached)) {
+                $catalog = $cached;
+            }
+        }
+
+        if (!is_array($catalog) || empty($catalog)) {
+            return null;
+        }
+
+        $matched = $this->findModelInCatalog($canonical, $catalog);
+        if ($matched === null && $execution !== null && $execution !== '') {
+            $matched = $this->findModelInCatalog($execution, $catalog);
+        }
+
+        return $matched;
     }
 
     /**
@@ -248,8 +815,8 @@ class UnslothClient
                 $errors[] = '/api/inference/status: ' . $statusResp['error'];
             }
             $this->lastDiscoveryError = !empty($errors)
-                ? 'Unsloth Studio discovery failed (' . implode('; ', $errors) . ').'
-                : "Unsloth Studio at {$this->rootUrl} is unreachable or returned no LLM models.";
+                ? $this->sanitizeClientError('AI Engine discovery failed (' . implode('; ', $errors) . ').')
+                : 'AI Engine is unreachable or returned no models.';
         }
 
         $models = $this->sortModels(array_values($discovered));
@@ -446,8 +1013,13 @@ class UnslothClient
         $isLoaded = (bool) ($matched['is_loaded'] ?? false);
         $supportsTools = false;
         $supportsVision = false;
-        $supportsReasoning = false;
+        $supportsReasoning = null;
+        $reasoningStyle = is_string($matched['reasoning_style'] ?? null) ? $matched['reasoning_style'] : null;
+        $reasoningAlwaysOn = (bool) ($matched['reasoning_always_on'] ?? false);
+        $reasoningEffortDefault = null;
         $reasoningEffortOptions = [];
+        $explicitThinkingModes = [];
+        $chatTemplate = null;
         $contextLength = isset($matched['loaded_context_length']) && (int) $matched['loaded_context_length'] > 0
             ? (int) $matched['loaded_context_length']
             : null;
@@ -469,7 +1041,7 @@ class UnslothClient
             $status = $this->lastUnslothStatus;
             $isLoaded = true;
             $detected = true;
-            $source = 'unsloth_inference_status';
+            $source = 'engine_status';
 
             if (array_key_exists('supports_tools', $status)) {
                 $supportsTools = (bool) $status['supports_tools'];
@@ -485,23 +1057,43 @@ class UnslothClient
                 $supportsVision = (bool) ($matched['supports_vision'] ?? false);
             }
 
-            $templateOpts = (!empty($status['chat_template']) && is_string($status['chat_template']))
-                ? $this->parseReasoningEffortOptionsFromChatTemplate($status['chat_template'])
-                : [];
-            if (!empty($status['reasoning_effort_options']) && is_array($status['reasoning_effort_options'])) {
-                $templateOpts = array_values(array_map('strval', $status['reasoning_effort_options']));
+            if (!empty($status['chat_template']) && is_string($status['chat_template'])) {
+                $chatTemplate = $status['chat_template'];
+            }
+            if (!empty($status['reasoning_style']) && is_string($status['reasoning_style'])) {
+                $reasoningStyle = trim($status['reasoning_style']);
+            }
+            if (array_key_exists('reasoning_always_on', $status)) {
+                $reasoningAlwaysOn = (bool) $status['reasoning_always_on'];
+            }
+            if (!empty($status['reasoning_effort_default']) && is_string($status['reasoning_effort_default'])) {
+                $reasoningEffortDefault = trim($status['reasoning_effort_default']);
+            }
+            if (!empty($status['thinking_modes']) && is_array($status['thinking_modes'])) {
+                $explicitThinkingModes = array_values(array_map('strval', $status['thinking_modes']));
             }
 
-            $reasoningEffortOptions = !empty($templateOpts)
-                ? $templateOpts
+            $statusEffortRaw = null;
+            $hasExplicitEmptyEffortLevels = false;
+            foreach (['reasoning_effort_levels', 'reasoning_effort_options', 'supported_reasoning_efforts'] as $effortKey) {
+                if (array_key_exists($effortKey, $status) && is_array($status[$effortKey])) {
+                    if (!empty($status[$effortKey])) {
+                        $statusEffortRaw = array_values(array_map('strval', $status[$effortKey]));
+                    } else {
+                        $hasExplicitEmptyEffortLevels = true;
+                    }
+                    break;
+                }
+            }
+
+            $reasoningEffortOptions = is_array($statusEffortRaw)
+                ? $statusEffortRaw
                 : (is_array($matched['reasoning_effort_options'] ?? null) ? $matched['reasoning_effort_options'] : []);
 
             if (array_key_exists('supports_reasoning', $status)) {
                 $supportsReasoning = (bool) $status['supports_reasoning'];
-            } elseif (!empty($reasoningEffortOptions)) {
-                $supportsReasoning = true;
-            } elseif ($matched !== null && !empty($matched['capabilities_detected'])) {
-                $supportsReasoning = (bool) ($matched['supports_reasoning'] ?? false);
+            } elseif ($matched !== null && !empty($matched['capabilities_detected']) && array_key_exists('supports_reasoning', $matched)) {
+                $supportsReasoning = (bool) $matched['supports_reasoning'];
             }
 
             if (isset($status['context_length']) && (int) $status['context_length'] > 0) {
@@ -520,13 +1112,38 @@ class UnslothClient
         if (!$detected && $matched !== null && !empty($matched['capabilities_detected'])) {
             $detected = true;
             $source = (string) ($matched['capabilities_source'] ?? 'model_catalog');
+            if (strcasecmp($source, 'unsloth_inference_status') === 0) {
+                $source = 'engine_status';
+            }
             $supportsTools = (bool) ($matched['supports_tools'] ?? false);
             $supportsVision = (bool) ($matched['supports_vision'] ?? false);
             $supportsReasoning = (bool) ($matched['supports_reasoning'] ?? false);
+            $reasoningStyle = is_string($matched['reasoning_style'] ?? null) ? $matched['reasoning_style'] : null;
+            $reasoningAlwaysOn = (bool) ($matched['reasoning_always_on'] ?? false);
             $reasoningEffortOptions = is_array($matched['reasoning_effort_options'] ?? null)
                 ? $matched['reasoning_effort_options']
                 : (is_array($matched['reasoning_options'] ?? null) ? $matched['reasoning_options'] : []);
+            if (!empty($matched['thinking_modes']) && is_array($matched['thinking_modes'])) {
+                $explicitThinkingModes = $matched['thinking_modes'];
+            }
         }
+
+        $profileInput = [
+            'reasoning_style' => $reasoningStyle,
+            'reasoning_always_on' => $reasoningAlwaysOn,
+            'reasoning_effort_options' => $reasoningEffortOptions,
+            'reasoning_effort_default' => $reasoningEffortDefault,
+            'explicit_thinking_modes' => $explicitThinkingModes,
+            'has_explicit_empty_effort_levels' => $hasExplicitEmptyEffortLevels ?? false,
+            'chat_template' => $chatTemplate,
+        ];
+        if (is_bool($supportsReasoning)) {
+            $profileInput['supports_reasoning'] = $supportsReasoning;
+        } elseif (!$detected) {
+            $profileInput['supports_reasoning'] = false;
+        }
+
+        $thinkingProfile = $this->resolveModelThinkingProfile($profileInput);
 
         $result = [
             'model' => $canonical,
@@ -535,8 +1152,13 @@ class UnslothClient
             'is_loaded' => $isLoaded,
             'supports_tools' => $supportsTools,
             'supports_vision' => $supportsVision,
-            'supports_reasoning' => $supportsReasoning,
-            'reasoning_effort_options' => array_values($reasoningEffortOptions),
+            'supports_reasoning' => $thinkingProfile['supports_reasoning'],
+            'reasoning_style' => $thinkingProfile['reasoning_style'],
+            'reasoning_always_on' => $thinkingProfile['reasoning_always_on'],
+            'reasoning_effort_options' => $thinkingProfile['reasoning_effort_options'],
+            'thinking_modes' => $thinkingProfile['thinking_modes'],
+            'default_thinking_mode' => $thinkingProfile['default_thinking_mode'],
+            'thinking_mode_options' => $thinkingProfile['thinking_mode_options'],
             'context_length' => $contextLength,
             'max_context_length' => $maxContextLength,
             'parallel_slots' => $parallelSlots,
@@ -702,8 +1324,11 @@ class UnslothClient
             }
         }
 
+        $targetDisplay = $this->formatModelDisplayForError($targetKey);
         throw new \RuntimeException(
-            $resp['error'] ?: "Failed to load Unsloth Studio model '{$targetKey}' (HTTP {$resp['status']})."
+            $resp['error']
+                ? $this->sanitizeClientError((string) $resp['error'])
+                : "Failed to load AI model '{$targetDisplay}' (HTTP {$resp['status']})."
         );
     }
 
@@ -762,9 +1387,10 @@ class UnslothClient
         $targetIsLoading = !empty(array_intersect($matchTargets, $loadingLower));
 
         if (!$targetIsLoading) {
-            $otherModel = $loadingRaw[0] ?? 'another model';
+            $otherModel = $this->formatModelDisplayForError($loadingRaw[0] ?? 'another model');
+            $targetDisplay = $this->formatModelDisplayForError($targetKey);
             throw new \RuntimeException(
-                "Unsloth Studio is currently busy loading '{$otherModel}'. Wait for it to finish or restart Unsloth Studio before loading '{$targetKey}'."
+                "AI Engine is currently busy loading '{$otherModel}'. Wait for it to finish or restart the AI Engine before loading '{$targetDisplay}'."
             );
         }
 
@@ -830,7 +1456,8 @@ class UnslothClient
                 }
 
                 if (!$inFlight && empty($st['loading']) && !$isTargetLoaded) {
-                    throw new \RuntimeException("Unsloth Studio stopped loading '{$targetKey}' before it became active.");
+                    $targetDisplay = $this->formatModelDisplayForError($targetKey);
+                    throw new \RuntimeException("AI Engine stopped loading '{$targetDisplay}' before it became active.");
                 }
             }
 
@@ -844,9 +1471,10 @@ class UnslothClient
         $stalledNote = ($initialBytesLoaded !== null && $lastBytesLoaded <= $initialBytesLoaded)
             ? ' (load progress stalled with bytes_loaded unchanged)'
             : '';
+        $targetDisplay = $this->formatModelDisplayForError($targetKey);
 
         throw new \RuntimeException(
-            "Unsloth Studio is already loading '{$targetKey}' and did not finish within 20s{$stalledNote}. Wait for it to complete or restart Unsloth Studio."
+            "AI Engine is already loading '{$targetDisplay}' and did not finish within 20s{$stalledNote}. Wait for it to complete or restart the AI Engine."
         );
     }
 
@@ -938,13 +1566,13 @@ class UnslothClient
 
                 if (!empty($st['_deferred_error']) && is_array($st['_deferred_error'])) {
                     $errMsg = $this->extractDetailMessage($st['_deferred_error']['detail'] ?? null)
-                        ?: 'Unsloth model load failed.';
-                    throw new \RuntimeException($errMsg);
+                        ?: 'AI model load failed.';
+                    throw new \RuntimeException($this->sanitizeClientError($errMsg));
                 }
 
                 if (!empty($st['error'])) {
-                    $errMsg = is_string($st['error']) ? trim($st['error']) : ($st['error']['message'] ?? 'Unsloth model load failed.');
-                    throw new \RuntimeException((string) $errMsg);
+                    $errMsg = is_string($st['error']) ? trim($st['error']) : ($st['error']['message'] ?? 'AI model load failed.');
+                    throw new \RuntimeException($this->sanitizeClientError((string) $errMsg));
                 }
 
                 $inFlight = !empty($st['load_in_flight']);
@@ -968,7 +1596,8 @@ class UnslothClient
                 }
 
                 if ($sawInFlight && !$inFlight && empty($st['loading']) && !$isTargetLoaded) {
-                    throw new \RuntimeException("Unsloth Studio stopped loading '{$targetKey}' before it became active.");
+                    $targetDisplay = $this->formatModelDisplayForError($targetKey);
+                    throw new \RuntimeException("AI Engine stopped loading '{$targetDisplay}' before it became active.");
                 }
             }
 
@@ -979,7 +1608,8 @@ class UnslothClient
             usleep($pollIntervalUs);
         }
 
-        throw new \RuntimeException("Timed out waiting for Unsloth Studio to load model '{$targetKey}'.");
+        $targetDisplay = $this->formatModelDisplayForError($targetKey);
+        throw new \RuntimeException("Timed out waiting for AI Engine to load model '{$targetDisplay}'.");
     }
 
     /**
@@ -1071,7 +1701,7 @@ class UnslothClient
             ?? (isset($data['max_context_length']) && (int) $data['max_context_length'] > 0 ? (int) $data['max_context_length'] : null)
             ?? ($matched['max_context_length'] ?? null);
 
-        $loadedTag = 'Unsloth Studio • Loaded';
+        $loadedTag = self::TAG_LOADED;
 
         $priorModels = $this->inMemoryModels;
         $this->clearModelCache();
@@ -1090,7 +1720,7 @@ class UnslothClient
                     if (empty($entry['loaded_instances'])) {
                         $entry['loaded_instances'] = [[
                             'id' => $instanceId,
-                            'engine' => 'unsloth-studio',
+                            'engine' => 'ai-engine',
                             'config' => $resolvedCtx !== null ? ['context_length' => (int) $resolvedCtx] : [],
                         ]];
                     }
@@ -1200,8 +1830,11 @@ class UnslothClient
         );
 
         if (!$resp['ok']) {
+            $cleanDisplay = $this->formatModelDisplayForError($clean);
             throw new \RuntimeException(
-                $resp['error'] ?: "Failed to unload model instance '{$clean}' (HTTP {$resp['status']})."
+                $resp['error']
+                    ? $this->sanitizeClientError((string) $resp['error'])
+                    : "Failed to unload model instance '{$cleanDisplay}' (HTTP {$resp['status']})."
             );
         }
 
@@ -1228,7 +1861,7 @@ class UnslothClient
                     $entry['is_loaded'] = !empty($instances);
                     $entry['state'] = !empty($instances) ? 'loaded' : 'not-loaded';
                     $entry['instance_id'] = $instances[0]['id'] ?? null;
-                    $entry['tag'] = !empty($instances) ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
+                    $entry['tag'] = !empty($instances) ? self::TAG_LOADED : self::TAG_AVAILABLE;
                     if (empty($instances)) {
                         $entry['loaded_context_length'] = null;
                     }
@@ -1269,7 +1902,7 @@ class UnslothClient
                 ], $loaded)),
                 'error' => $online
                     ? null
-                    : ($this->lastDiscoveryError ?: "Unsloth Studio at {$this->rootUrl} is unreachable or returned no LLM models."),
+                    : ($this->lastDiscoveryError ?: 'AI Engine is unreachable or returned no models.'),
             ];
         } catch (\Throwable $e) {
             return [
@@ -1280,7 +1913,7 @@ class UnslothClient
                 'default_model' => $this->defaultModel,
                 'models_count' => 0,
                 'loaded_models' => [],
-                'error' => $e->getMessage(),
+                'error' => $this->sanitizeClientError($e->getMessage()),
             ];
         }
     }
@@ -1308,9 +1941,13 @@ class UnslothClient
     public function chat(array $messages, ?string $model = null, array $options = []): array
     {
         $this->assertEndpointAllowed();
-        $thinkingMode = $this->normalizeThinkingMode($options['thinking_mode'] ?? 'medium');
         $resolved = $this->resolveExecutionTarget($model);
-        $payload = $this->buildChatPayload($messages, $resolved['execution'], $thinkingMode, $options, false);
+        $matchedModel = $this->findKnownModelEntry($resolved['canonical'], $resolved['execution']);
+        $thinkingMode = $this->resolveThinkingModeForModel(
+            $resolved['canonical'],
+            isset($options['thinking_mode']) ? (string) $options['thinking_mode'] : 'medium'
+        );
+        $payload = $this->buildChatPayload($messages, $resolved['execution'], $thinkingMode, $options, false, $matchedModel);
 
         $startedAt = microtime(true);
         $resp = $this->sendChatRequestWithRetry($payload, $thinkingMode, false);
@@ -1430,9 +2067,13 @@ class UnslothClient
     public function streamChat(array $messages, ?string $model = null, array $options = [], array $callbacks = []): array
     {
         $this->assertEndpointAllowed();
-        $thinkingMode = $this->normalizeThinkingMode($options['thinking_mode'] ?? 'medium');
         $resolved = $this->resolveExecutionTarget($model);
-        $payload = $this->buildChatPayload($messages, $resolved['execution'], $thinkingMode, $options, true);
+        $matchedModel = $this->findKnownModelEntry($resolved['canonical'], $resolved['execution']);
+        $thinkingMode = $this->resolveThinkingModeForModel(
+            $resolved['canonical'],
+            isset($options['thinking_mode']) ? (string) $options['thinking_mode'] : 'medium'
+        );
+        $payload = $this->buildChatPayload($messages, $resolved['execution'], $thinkingMode, $options, true, $matchedModel);
 
         $onThinkingDelta = $callbacks['onThinkingDelta'] ?? null;
         $onThinkingDone = $callbacks['onThinkingDone'] ?? null;
@@ -2145,10 +2786,11 @@ class UnslothClient
     }
 
     /**
-     * Build OpenAI-compatible /v1/chat/completions payload.
+     * Build OpenAI-compatible /v1/chat/completions payload with dynamic per-model thinking mapping.
      *
      * @param array<int, array<string, mixed>> $messages
      * @param array<string, mixed> $options
+     * @param array<string, mixed>|null $modelEntry
      * @return array<string, mixed>
      */
     protected function buildChatPayload(
@@ -2156,7 +2798,8 @@ class UnslothClient
         string $model,
         string $thinkingMode,
         array $options,
-        bool $stream
+        bool $stream,
+        ?array $modelEntry = null
     ): array {
         $payload = [
             'model' => $model,
@@ -2164,21 +2807,67 @@ class UnslothClient
             'stream' => $stream,
         ];
 
-        if ($thinkingMode === 'off') {
+        $hasDetectedProfile = is_array($modelEntry) && !empty($modelEntry['capabilities_detected']);
+        $modelSupportsReasoning = $hasDetectedProfile ? !empty($modelEntry['supports_reasoning']) : null;
+        $modelThinkingModes = $hasDetectedProfile && is_array($modelEntry['thinking_modes'] ?? null)
+            ? array_values($modelEntry['thinking_modes'])
+            : [];
+        $modelEffortOptions = $hasDetectedProfile && is_array($modelEntry['reasoning_effort_options'] ?? null)
+            ? array_values($modelEntry['reasoning_effort_options'])
+            : [];
+        $reasoningStyle = $hasDetectedProfile && is_string($modelEntry['reasoning_style'] ?? null)
+            ? strtolower(trim($modelEntry['reasoning_style']))
+            : null;
+
+        if ($hasDetectedProfile && $modelSupportsReasoning === false) {
+            // Non-reasoning model: omit reasoning_effort / enable_thinking completely
+        } elseif ($thinkingMode === 'off') {
             $payload['enable_thinking'] = false;
             $payload['chat_template_kwargs'] = ['enable_thinking' => false];
+        } elseif ($thinkingMode === 'none') {
+            $payload['reasoning_effort'] = 'none';
+            if ($reasoningStyle !== null && str_contains($reasoningStyle, 'enable_thinking')) {
+                $payload['enable_thinking'] = false;
+                $payload['chat_template_kwargs'] = ['enable_thinking' => false];
+            }
+        } elseif ($thinkingMode === 'on') {
+            $payload['enable_thinking'] = true;
+            $payload['chat_template_kwargs'] = ['enable_thinking' => true];
         } else {
-            $payload['reasoning_effort'] = match ($thinkingMode) {
-                'low' => 'low',
-                'high' => 'xhigh',
-                default => 'medium',
-            };
+            // Effort tier: minimal | low | medium | high | xhigh | max
+            $isBinaryOnlyModel = $hasDetectedProfile && (
+                in_array($reasoningStyle, ['enable_thinking', 'boolean', 'toggle', 'tag', 'think_tag'], true)
+                || $modelThinkingModes === ['off', 'on']
+                || $modelThinkingModes === ['on']
+            );
+
+            if ($isBinaryOnlyModel) {
+                // Binary thinking model (no effort levels): enable thinking cleanly without invalid effort string
+                $payload['enable_thinking'] = true;
+                $payload['chat_template_kwargs'] = ['enable_thinking' => true];
+            } elseif ($hasDetectedProfile && !empty($modelEffortOptions)) {
+                $effort = $this->reconcileThinkingModeForModel($thinkingMode, $modelEffortOptions);
+                $payload['reasoning_effort'] = $effort;
+                if ($reasoningStyle !== null && str_contains($reasoningStyle, 'enable_thinking')) {
+                    $payload['enable_thinking'] = true;
+                    $payload['chat_template_kwargs'] = ['enable_thinking' => true];
+                }
+            } else {
+                // Unknown or minimal profile: preserve exact canonical effort level (with Qwen3.8/Qwen4 high->xhigh compatibility)
+                $modelProbe = is_array($modelEntry) ? (string) ($modelEntry['id'] ?? $model) : $model;
+                $payload['reasoning_effort'] = ($thinkingMode === 'high' && preg_match('/qwen(?:3\.8|4)/i', $modelProbe))
+                    ? 'xhigh'
+                    : $thinkingMode;
+            }
         }
+
+        $isThinkingOff = in_array($thinkingMode, self::THINKING_OFF_MODES, true)
+            || ($hasDetectedProfile && $modelSupportsReasoning === false);
 
         if (isset($options['temperature'])) {
             $payload['temperature'] = (float) $options['temperature'];
         } else {
-            $payload['temperature'] = $thinkingMode === 'off' ? 0.2 : 0.3;
+            $payload['temperature'] = $isThinkingOff ? 0.2 : 0.3;
         }
 
         if (!empty($options['max_tokens'])) {
@@ -2426,7 +3115,9 @@ class UnslothClient
         }
 
         throw new \RuntimeException(
-            $resp['error'] ?: "Unsloth Studio chat request failed (HTTP {$resp['status']})."
+            $resp['error']
+                ? $this->sanitizeClientError((string) $resp['error'])
+                : "AI Engine chat request failed (HTTP {$resp['status']})."
         );
     }
 
@@ -2488,7 +3179,7 @@ class UnslothClient
 
             throw new \RuntimeException($this->extractHttpErrorMessage($errBody, $status), 0, $e);
         } catch (GuzzleException $e) {
-            throw new \RuntimeException('Unsloth Studio streaming request failed: ' . $e->getMessage(), 0, $e);
+            throw new \RuntimeException('AI Engine streaming request failed: ' . $this->sanitizeClientError($e->getMessage()), 0, $e);
         }
     }
 
@@ -2512,7 +3203,7 @@ class UnslothClient
     {
         unset($payload['reasoning_effort'], $payload['enable_thinking'], $payload['chat_template_kwargs']);
 
-        if ($thinkingMode === 'off' && !empty($payload['messages']) && is_array($payload['messages'])) {
+        if (in_array($thinkingMode, self::THINKING_OFF_MODES, true) && !empty($payload['messages']) && is_array($payload['messages'])) {
             for ($i = count($payload['messages']) - 1; $i >= 0; $i--) {
                 if (($payload['messages'][$i]['role'] ?? '') === 'user') {
                     $content = $payload['messages'][$i]['content'] ?? '';
@@ -2679,7 +3370,7 @@ class UnslothClient
             if ($isLoaded) {
                 $entry['is_loaded'] = true;
                 $entry['state'] = 'loaded';
-                $entry['tag'] = 'Unsloth Studio • Loaded';
+                $entry['tag'] = self::TAG_LOADED;
                 $instanceId = $entry['instance_id'] ?: ($modelIdentifier !== '' ? $modelIdentifier : ($activeModel !== '' ? $activeModel : $entry['id']));
                 $entry['instance_id'] = $instanceId;
 
@@ -2690,7 +3381,7 @@ class UnslothClient
                 if (empty($entry['loaded_instances'])) {
                     $entry['loaded_instances'] = [[
                         'id' => $instanceId,
-                        'engine' => 'unsloth-studio',
+                        'engine' => 'ai-engine',
                         'config' => !empty($entry['loaded_context_length'])
                             ? ['context_length' => (int) $entry['loaded_context_length']]
                             : [],
@@ -2700,35 +3391,67 @@ class UnslothClient
 
             if ($isActive || ($isListedLoaded && empty($activeIdsLower))) {
                 $entry['capabilities_detected'] = true;
-                $entry['capabilities_source'] = 'unsloth_inference_status';
+                $entry['capabilities_source'] = 'engine_status';
 
                 if ($statusMaxCtx !== null && empty($entry['max_context_length'])) {
                     $entry['max_context_length'] = $statusMaxCtx;
                 }
 
-                $templateOpts = (!empty($status['chat_template']) && is_string($status['chat_template']))
-                    ? $this->parseReasoningEffortOptionsFromChatTemplate($status['chat_template'])
-                    : [];
-                if (!empty($status['reasoning_effort_options']) && is_array($status['reasoning_effort_options'])) {
-                    $templateOpts = array_values(array_map('strval', $status['reasoning_effort_options']));
+                $statusEffortRaw = null;
+                $hasExplicitEmptyEffortLevels = false;
+                foreach (['reasoning_effort_levels', 'reasoning_effort_options', 'supported_reasoning_efforts'] as $effortKey) {
+                    if (array_key_exists($effortKey, $status) && is_array($status[$effortKey])) {
+                        if (!empty($status[$effortKey])) {
+                            $statusEffortRaw = array_values(array_map('strval', $status[$effortKey]));
+                        } else {
+                            $hasExplicitEmptyEffortLevels = true;
+                        }
+                        break;
+                    }
                 }
-                if (!empty($templateOpts)) {
-                    $entry['reasoning_effort_options'] = $templateOpts;
-                    $entry['reasoning_options'] = $templateOpts;
-                } elseif (!isset($entry['reasoning_effort_options']) || !is_array($entry['reasoning_effort_options'])) {
-                    $entry['reasoning_effort_options'] = [];
+
+                $profileInput = [
+                    'reasoning_style' => (!empty($status['reasoning_style']) && is_string($status['reasoning_style']))
+                        ? trim($status['reasoning_style'])
+                        : ($entry['reasoning_style'] ?? null),
+                    'reasoning_always_on' => array_key_exists('reasoning_always_on', $status)
+                        ? (bool) $status['reasoning_always_on']
+                        : !empty($entry['reasoning_always_on']),
+                    'reasoning_effort_levels' => $statusEffortRaw,
+                    'reasoning_effort_options' => is_array($entry['reasoning_effort_options'] ?? null)
+                        ? $entry['reasoning_effort_options']
+                        : [],
+                    'reasoning_effort_default' => (!empty($status['reasoning_effort_default']) && is_string($status['reasoning_effort_default']))
+                        ? trim($status['reasoning_effort_default'])
+                        : null,
+                    'explicit_thinking_modes' => (!empty($status['thinking_modes']) && is_array($status['thinking_modes']))
+                        ? array_values(array_map('strval', $status['thinking_modes']))
+                        : [],
+                    'has_explicit_empty_effort_levels' => $hasExplicitEmptyEffortLevels,
+                    'chat_template' => (!empty($status['chat_template']) && is_string($status['chat_template']))
+                        ? $status['chat_template']
+                        : null,
+                ];
+                if (array_key_exists('supports_reasoning', $status)) {
+                    $profileInput['supports_reasoning'] = (bool) $status['supports_reasoning'];
                 }
+
+                $thinkingProfile = $this->resolveModelThinkingProfile($profileInput);
+
+                $entry['supports_reasoning'] = $thinkingProfile['supports_reasoning'];
+                $entry['reasoning_style'] = $thinkingProfile['reasoning_style'];
+                $entry['reasoning_always_on'] = $thinkingProfile['reasoning_always_on'];
+                $entry['reasoning_effort_options'] = $thinkingProfile['reasoning_effort_options'];
+                $entry['reasoning_options'] = !empty($thinkingProfile['reasoning_effort_options'])
+                    ? $thinkingProfile['reasoning_effort_options']
+                    : null;
+                $entry['thinking_modes'] = $thinkingProfile['thinking_modes'];
+                $entry['default_thinking_mode'] = $thinkingProfile['default_thinking_mode'];
+                $entry['thinking_mode_options'] = $thinkingProfile['thinking_mode_options'];
 
                 if (isset($status['parallel_slots']) && is_numeric($status['parallel_slots'])) {
                     $entry['parallel_slots'] = (int) $status['parallel_slots'];
                 }
-
-                if (array_key_exists('supports_reasoning', $status)) {
-                    $entry['supports_reasoning'] = (bool) $status['supports_reasoning'];
-                } elseif (!empty($entry['reasoning_effort_options'])) {
-                    $entry['supports_reasoning'] = true;
-                }
-                $entry['thinking_modes'] = !empty($entry['supports_reasoning']) ? ['off', 'low', 'medium', 'high'] : ['off'];
 
                 if (array_key_exists('supports_tools', $status)) {
                     $entry['supports_tools'] = (bool) $status['supports_tools'];
@@ -2807,7 +3530,7 @@ class UnslothClient
             if (!empty($entry['is_loaded']) && empty($entry['loaded_instances'])) {
                 $entry['loaded_instances'] = [[
                     'id' => $entry['instance_id'] ?: $id,
-                    'engine' => 'unsloth-studio',
+                    'engine' => 'ai-engine',
                     'config' => !empty($entry['loaded_context_length'])
                         ? ['context_length' => (int) $entry['loaded_context_length']]
                         : [],
@@ -2817,7 +3540,7 @@ class UnslothClient
             $canonical = $catalog[$targetKey];
             $merged = $this->mergeModelEntries($canonical, $entry);
             $merged['slug'] = $canonical['slug'] ?? $merged['slug'];
-            $merged['publisher'] = $canonical['publisher'] ?? $merged['publisher'];
+            $merged['publisher'] = $this->sanitizePublisher($canonical['publisher'] ?? $merged['publisher'] ?? null);
             $merged['is_default'] = !empty($canonical['is_default']) || !empty($entry['is_default']);
 
             if (!empty($canonical['instance_id']) || !empty($entry['instance_id'])) {
@@ -2852,14 +3575,15 @@ class UnslothClient
         }
 
         $slug = str_contains($id, '/') ? substr($id, strrpos($id, '/') + 1) : $id;
-        $displayName = $displayProbe !== '' ? $displayProbe : $this->humanizeModelName($slug);
+        $displayName = $this->sanitizeDisplayName($displayProbe, $slug);
 
         $rawType = strtolower(trim((string) ($raw['type'] ?? $raw['model_type'] ?? 'llm')));
         $type = in_array($rawType, ['vlm', 'llm'], true) ? $rawType : 'llm';
 
-        $publisher = isset($raw['publisher']) && is_string($raw['publisher']) && trim($raw['publisher']) !== ''
+        $rawPublisher = isset($raw['publisher']) && is_string($raw['publisher']) && trim($raw['publisher']) !== ''
             ? trim($raw['publisher'])
             : (str_contains($id, '/') ? substr($id, 0, strpos($id, '/')) : null);
+        $publisher = $this->sanitizePublisher($rawPublisher);
 
         $architecture = isset($raw['architecture']) && is_string($raw['architecture'])
             ? trim($raw['architecture'])
@@ -2906,7 +3630,7 @@ class UnslothClient
                 }
                 $loadedInstances[] = [
                     'id' => $instId,
-                    'engine' => $inst['engine'] ?? null,
+                    'engine' => $this->sanitizeEngineName(is_string($inst['engine'] ?? null) ? $inst['engine'] : null),
                     'config' => $cfg,
                 ];
             }
@@ -2933,7 +3657,7 @@ class UnslothClient
         if ($isLoaded && empty($loadedInstances)) {
             $loadedInstances[] = [
                 'id' => $id,
-                'engine' => 'unsloth-studio',
+                'engine' => 'ai-engine',
                 'config' => $loadedCtx !== null ? ['context_length' => $loadedCtx] : [],
             ];
         }
@@ -2943,8 +3667,13 @@ class UnslothClient
         $capabilities = $raw['capabilities'] ?? null;
         $supportsVision = $type === 'vlm';
         $supportsTools = false;
-        $supportsReasoning = false;
+        $supportsReasoning = null;
+        $reasoningStyle = null;
+        $reasoningAlwaysOn = false;
+        $reasoningEffortDefault = null;
         $reasoningOptions = [];
+        $explicitThinkingModes = [];
+        $chatTemplate = null;
         $capabilitiesDetected = ($type === 'vlm');
         $capabilitiesSource = $capabilitiesDetected ? 'model_catalog' : null;
         $parallelSlots = isset($raw['parallel_slots']) && is_numeric($raw['parallel_slots'])
@@ -2980,7 +3709,16 @@ class UnslothClient
                 if (is_bool($rCap)) {
                     $supportsReasoning = $rCap;
                 } elseif (is_array($rCap)) {
-                    $allowed = $rCap['allowed_options'] ?? $rCap['options'] ?? [];
+                    if (array_key_exists('always_on', $rCap)) {
+                        $reasoningAlwaysOn = (bool) $rCap['always_on'];
+                    }
+                    if (!empty($rCap['style']) && is_string($rCap['style'])) {
+                        $reasoningStyle = trim($rCap['style']);
+                    }
+                    if (!empty($rCap['default']) && is_string($rCap['default'])) {
+                        $reasoningEffortDefault = trim($rCap['default']);
+                    }
+                    $allowed = $rCap['allowed_options'] ?? $rCap['options'] ?? $rCap['levels'] ?? [];
                     if (is_array($allowed) && !empty($allowed)) {
                         $reasoningOptions = array_values(array_map('strval', $allowed));
                         $nonOff = array_filter($reasoningOptions, fn ($opt) => !in_array(strtolower($opt), ['off', 'none', 'false'], true));
@@ -3015,31 +3753,54 @@ class UnslothClient
             $capabilitiesDetected = true;
             $capabilitiesSource ??= 'model_catalog';
         }
-        if (!empty($raw['reasoning_effort_options']) && is_array($raw['reasoning_effort_options'])) {
-            $reasoningOptions = array_values(array_map('strval', $raw['reasoning_effort_options']));
-            if (!array_key_exists('supports_reasoning', $raw) && !empty($reasoningOptions)) {
-                $supportsReasoning = true;
+        if (!empty($raw['reasoning_style']) && is_string($raw['reasoning_style'])) {
+            $reasoningStyle = trim($raw['reasoning_style']);
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
+        }
+        if (array_key_exists('reasoning_always_on', $raw)) {
+            $reasoningAlwaysOn = (bool) $raw['reasoning_always_on'];
+            $capabilitiesDetected = true;
+            $capabilitiesSource ??= 'model_catalog';
+        }
+        if (!empty($raw['reasoning_effort_default']) && is_string($raw['reasoning_effort_default'])) {
+            $reasoningEffortDefault = trim($raw['reasoning_effort_default']);
+        }
+        foreach (['reasoning_effort_levels', 'reasoning_effort_options', 'supported_reasoning_efforts'] as $effortKey) {
+            if (!empty($raw[$effortKey]) && is_array($raw[$effortKey])) {
+                $reasoningOptions = array_values(array_map('strval', $raw[$effortKey]));
+                $capabilitiesDetected = true;
+                $capabilitiesSource ??= 'model_catalog';
+                break;
             }
+        }
+        if (!empty($raw['thinking_modes']) && is_array($raw['thinking_modes'])) {
+            $explicitThinkingModes = array_values(array_map('strval', $raw['thinking_modes']));
             $capabilitiesDetected = true;
             $capabilitiesSource ??= 'model_catalog';
         }
         if (!empty($raw['chat_template']) && is_string($raw['chat_template'])) {
-            $parsedTemplateOpts = $this->parseReasoningEffortOptionsFromChatTemplate($raw['chat_template']);
-            if (!empty($parsedTemplateOpts)) {
-                if (empty($reasoningOptions)) {
-                    $reasoningOptions = $parsedTemplateOpts;
-                }
-                if (!array_key_exists('supports_reasoning', $raw)) {
-                    $supportsReasoning = true;
-                }
-            }
+            $chatTemplate = $raw['chat_template'];
             $capabilitiesDetected = true;
             $capabilitiesSource ??= 'model_catalog';
         }
 
-        $thinkingModes = $supportsReasoning ? ['off', 'low', 'medium', 'high'] : ['off'];
+        $profileInput = [
+            'reasoning_style' => $reasoningStyle,
+            'reasoning_always_on' => $reasoningAlwaysOn,
+            'reasoning_effort_options' => $reasoningOptions,
+            'reasoning_effort_default' => $reasoningEffortDefault,
+            'explicit_thinking_modes' => $explicitThinkingModes,
+            'chat_template' => $chatTemplate,
+        ];
+        if (is_bool($supportsReasoning)) {
+            $profileInput['supports_reasoning'] = $supportsReasoning;
+        }
+
+        $thinkingProfile = $this->resolveModelThinkingProfile($profileInput);
+
         $isDefault = strcasecmp($id, $this->defaultModel) === 0;
-        $tag = $isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
+        $tag = $isLoaded ? self::TAG_LOADED : self::TAG_AVAILABLE;
 
         return [
             'id' => $id,
@@ -3062,10 +3823,16 @@ class UnslothClient
             'is_embedding' => false,
             'capabilities_detected' => $capabilitiesDetected,
             'capabilities_source' => $capabilitiesSource,
-            'supports_reasoning' => $supportsReasoning,
-            'reasoning_options' => !empty($reasoningOptions) ? $reasoningOptions : null,
-            'reasoning_effort_options' => $reasoningOptions,
-            'thinking_modes' => $thinkingModes,
+            'supports_reasoning' => $thinkingProfile['supports_reasoning'],
+            'reasoning_style' => $thinkingProfile['reasoning_style'],
+            'reasoning_always_on' => $thinkingProfile['reasoning_always_on'],
+            'reasoning_options' => !empty($thinkingProfile['reasoning_effort_options'])
+                ? $thinkingProfile['reasoning_effort_options']
+                : null,
+            'reasoning_effort_options' => $thinkingProfile['reasoning_effort_options'],
+            'thinking_modes' => $thinkingProfile['thinking_modes'],
+            'default_thinking_mode' => $thinkingProfile['default_thinking_mode'],
+            'thinking_mode_options' => $thinkingProfile['thinking_mode_options'],
             'supports_vision' => $supportsVision,
             'supports_tools' => $supportsTools,
             'parallel_slots' => $parallelSlots,
@@ -3119,40 +3886,98 @@ class UnslothClient
         $supportsVision = !empty($base['supports_vision']) || !empty($incoming['supports_vision']);
         $supportsTools = !empty($base['supports_tools']) || !empty($incoming['supports_tools']);
         $capabilitiesDetected = !empty($base['capabilities_detected']) || !empty($incoming['capabilities_detected']);
-        $reasoningEffortOptions = !empty($incoming['reasoning_effort_options'])
-            ? $incoming['reasoning_effort_options']
-            : ($base['reasoning_effort_options'] ?? []);
-        $tag = $isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
+        $incomingDetected = !empty($incoming['capabilities_detected']);
+        $preferredSource = $incomingDetected ? $incoming : (!empty($base['capabilities_detected']) ? $base : $incoming);
+
+        $reasoningStyle = $preferredSource['reasoning_style'] ?? $incoming['reasoning_style'] ?? $base['reasoning_style'] ?? null;
+        $reasoningAlwaysOn = (bool) ($preferredSource['reasoning_always_on'] ?? ($incoming['reasoning_always_on'] ?? $base['reasoning_always_on'] ?? false));
+        $reasoningEffortOptions = !empty($preferredSource['reasoning_effort_options'])
+            ? $preferredSource['reasoning_effort_options']
+            : (!empty($incoming['reasoning_effort_options']) ? $incoming['reasoning_effort_options'] : ($base['reasoning_effort_options'] ?? []));
+
+        $explicitThinkingModes = [];
+        if ($incomingDetected && !empty($incoming['thinking_modes']) && is_array($incoming['thinking_modes'])) {
+            $explicitThinkingModes = $incoming['thinking_modes'];
+        } elseif (!empty($base['capabilities_detected']) && !empty($base['thinking_modes']) && is_array($base['thinking_modes'])) {
+            $explicitThinkingModes = $base['thinking_modes'];
+        }
+
+        $thinkingProfile = $this->resolveModelThinkingProfile([
+            'supports_reasoning' => $supportsReasoning,
+            'reasoning_style' => is_string($reasoningStyle) ? $reasoningStyle : null,
+            'reasoning_always_on' => $reasoningAlwaysOn,
+            'reasoning_effort_options' => is_array($reasoningEffortOptions) ? $reasoningEffortOptions : [],
+            'explicit_thinking_modes' => $explicitThinkingModes,
+            'reasoning_effort_default' => is_string($preferredSource['default_thinking_mode'] ?? null)
+                ? $preferredSource['default_thinking_mode']
+                : null,
+        ]);
+
+        $capSource = $incoming['capabilities_source'] ?? $base['capabilities_source'] ?? null;
+        if (is_string($capSource) && strcasecmp($capSource, 'unsloth_inference_status') === 0) {
+            $capSource = 'engine_status';
+        }
+        $tag = $isLoaded ? self::TAG_LOADED : self::TAG_AVAILABLE;
 
         return array_merge($base, array_filter($incoming, fn ($v) => $v !== null && $v !== '' && $v !== []), [
             'id' => $base['id'],
             'key' => $base['key'],
+            'publisher' => $this->sanitizePublisher($base['publisher'] ?? $incoming['publisher'] ?? null),
             'is_loaded' => $isLoaded,
             'state' => $isLoaded ? 'loaded' : 'not-loaded',
             'loaded_instances' => $instances,
             'instance_id' => $base['instance_id'] ?? $incoming['instance_id'] ?? null,
             'capabilities_detected' => $capabilitiesDetected,
-            'capabilities_source' => $incoming['capabilities_source'] ?? $base['capabilities_source'] ?? null,
-            'supports_reasoning' => $supportsReasoning,
+            'capabilities_source' => $capSource,
+            'supports_reasoning' => $thinkingProfile['supports_reasoning'],
+            'reasoning_style' => $thinkingProfile['reasoning_style'],
+            'reasoning_always_on' => $thinkingProfile['reasoning_always_on'],
             'supports_vision' => $supportsVision,
             'supports_tools' => $supportsTools,
-            'reasoning_effort_options' => $reasoningEffortOptions,
+            'reasoning_options' => !empty($thinkingProfile['reasoning_effort_options'])
+                ? $thinkingProfile['reasoning_effort_options']
+                : null,
+            'reasoning_effort_options' => $thinkingProfile['reasoning_effort_options'],
             'parallel_slots' => $incoming['parallel_slots'] ?? $base['parallel_slots'] ?? null,
-            'thinking_modes' => $supportsReasoning ? ['off', 'low', 'medium', 'high'] : ['off'],
+            'thinking_modes' => $thinkingProfile['thinking_modes'],
+            'default_thinking_mode' => $thinkingProfile['default_thinking_mode'],
+            'thinking_mode_options' => $thinkingProfile['thinking_mode_options'],
             'tag' => $tag,
         ]);
     }
 
     /**
-     * Parse allowed `reasoning_effort` values dynamically from a GGUF Jinja chat_template string.
+     * Parse allowed `reasoning_effort` values dynamically from a GGUF Jinja chat_template string
+     * (sorted in canonical ascending order).
      *
      * @return array<int, string>
      */
     protected function parseReasoningEffortOptionsFromChatTemplate(?string $chatTemplate): array
     {
+        return $this->parseThinkingTemplateMetadata($chatTemplate)['reasoning_effort_options'];
+    }
+
+    /**
+     * Parse thinking controls (`reasoning_effort`, `enable_thinking`, `<think>`, defaults)
+     * from a model's Jinja chat_template string.
+     *
+     * @return array{
+     *   reasoning_effort_options: array<int, string>,
+     *   has_enable_thinking: bool,
+     *   has_think_tags: bool,
+     *   default_reasoning_effort: ?string
+     * }
+     */
+    protected function parseThinkingTemplateMetadata(?string $chatTemplate): array
+    {
         $tpl = trim((string) ($chatTemplate ?? ''));
         if ($tpl === '') {
-            return [];
+            return [
+                'reasoning_effort_options' => [],
+                'has_enable_thinking' => false,
+                'has_think_tags' => false,
+                'default_reasoning_effort' => null,
+            ];
         }
 
         $found = [];
@@ -3189,15 +4014,26 @@ class UnslothClient
             }
         }
 
-        $allowedValid = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-        $ordered = [];
-        foreach ($found as $opt) {
-            if (in_array($opt, $allowedValid, true) && !in_array($opt, $ordered, true)) {
-                $ordered[] = $opt;
+        $defaultEffort = null;
+        if (preg_match('/reasoning_effort\s*\|\s*default\(\s*[\'"]([a-z0-9_-]+)[\'"]\s*\)/i', $tpl, $defMatch)) {
+            $candidate = strtolower(trim($defMatch[1]));
+            $orderedDef = $this->normalizeAndOrderThinkingTokens([$candidate]);
+            if (!empty($orderedDef)) {
+                $defaultEffort = $orderedDef[0];
+                $found[] = $defaultEffort;
             }
         }
 
-        return $ordered;
+        $ordered = $this->normalizeAndOrderThinkingTokens($found);
+        $hasEnableThinking = (bool) preg_match('/\benable_thinking\b/i', $tpl);
+        $hasThinkTags = (bool) preg_match('/<think>|<\/think>/i', $tpl);
+
+        return [
+            'reasoning_effort_options' => $ordered,
+            'has_enable_thinking' => $hasEnableThinking,
+            'has_think_tags' => $hasThinkTags,
+            'default_reasoning_effort' => $defaultEffort,
+        ];
     }
 
     /**

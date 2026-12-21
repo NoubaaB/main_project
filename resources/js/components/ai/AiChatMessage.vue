@@ -384,6 +384,16 @@
                                   : $t('reasoning_process'))
                           }}
                         </span>
+                        <v-chip
+                          v-if="thinkingModeBadge"
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="font-weight-bold flex-shrink-0"
+                        >
+                          <v-icon start size="12">{{ thinkingModeBadge.icon }}</v-icon>
+                          {{ thinkingModeBadge.label }}
+                        </v-chip>
                       </div>
                       <v-btn
                         type="button"
@@ -1988,9 +1998,35 @@ const stageText = computed(() => {
   }
 });
 
+const THINKING_SHORT_KEY_MAP = Object.freeze({
+  off: 'ai_thinking_short_off',
+  none: 'ai_thinking_short_none',
+  on: 'ai_thinking_short_on',
+  minimal: 'ai_thinking_short_minimal',
+  low: 'ai_thinking_short_low',
+  medium: 'ai_thinking_short_medium',
+  high: 'ai_thinking_short_high',
+  xhigh: 'ai_thinking_short_xhigh',
+  max: 'ai_thinking_short_max',
+});
+
+const thinkingModeBadge = computed(() => {
+  const mode = String(props.message?.thinking_mode || '').trim().toLowerCase();
+  if (!mode || mode === 'off' || mode === 'none') return null;
+  const key = THINKING_SHORT_KEY_MAP[mode];
+  const label = key ? t(key) : mode;
+  let icon = 'mdi-head-lightbulb-outline';
+  if (mode === 'low') icon = 'mdi-brain';
+  else if (mode === 'medium') icon = 'mdi-head-lightbulb';
+  else if (mode === 'high') icon = 'mdi-creation';
+  else if (mode === 'xhigh' || mode === 'max') icon = 'mdi-flare';
+  return { icon, label };
+});
+
 function formatModelShort(id) {
-  const s = String(id || '');
-  return s.includes('/') ? s.slice(s.lastIndexOf('/') + 1) : s;
+  const s = String(id || '').trim();
+  if (!s) return '';
+  return (!s.includes(' ') && s.includes('/')) ? s.slice(s.lastIndexOf('/') + 1).trim() : s;
 }
 
 /* ── Safe Lightweight Markdown -> Sanitized HTML ─── */
