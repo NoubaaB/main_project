@@ -32,6 +32,10 @@ function hasExplicitAiMutationPermission(state, key) {
   return Array.isArray(state.user.role.permissions) && state.user.role.permissions.includes(key);
 }
 
+let _bootstrapRefreshTimer = null;
+let _bootstrapRefreshPromise = null;
+let _bootstrapRefreshResolvers = [];
+
 export const useAuth = defineStore("Auth", {
   state: () => {
     return {
@@ -172,6 +176,68 @@ export const useAuth = defineStore("Auth", {
       this.custom_chart.list = response.data.custom_charts || [];
       // Static charges
       this.static_charge.list = response.data.static_charges || [];
+    },
+    /**
+     * Debounced + coalesced refresh of all bootstrap reference Pinia stores (and current user permissions)
+     * via `/api/me` after bulk WebSocket / AI Data Entry updates.
+     */
+    refreshBootstrapLists: function ({ force = false, delayMs = 250 } = {}) {
+      if (!this.token || !this.user) {
+        return Promise.resolve(null);
+      }
+
+      if (_bootstrapRefreshPromise && !force) {
+        return _bootstrapRefreshPromise;
+      }
+
+      const executeFetch = () => {
+        if (_bootstrapRefreshTimer) {
+          clearTimeout(_bootstrapRefreshTimer);
+          _bootstrapRefreshTimer = null;
+        }
+        const pendingResolvers = _bootstrapRefreshResolvers;
+        _bootstrapRefreshResolvers = [];
+
+        const req = axios.get("/api/me")
+          .then((response) => {
+            if (response?.data) {
+              if (response.data.user) {
+                this.user = response.data.user;
+              }
+              this.init_local_store(response);
+            }
+            return response?.data ?? null;
+          })
+          .catch((err) => {
+            console.warn("[Auth] refreshBootstrapLists failed:", err);
+            return null;
+          })
+          .finally(() => {
+            if (_bootstrapRefreshPromise === req) {
+              _bootstrapRefreshPromise = null;
+            }
+          });
+
+        _bootstrapRefreshPromise = req;
+        req.then((val) => {
+          pendingResolvers.forEach((resolve) => resolve(val));
+        });
+        return req;
+      };
+
+      if (force || delayMs <= 0) {
+        return executeFetch();
+      }
+
+      return new Promise((resolve) => {
+        _bootstrapRefreshResolvers.push(resolve);
+        if (_bootstrapRefreshTimer) {
+          clearTimeout(_bootstrapRefreshTimer);
+        }
+        _bootstrapRefreshTimer = setTimeout(() => {
+          executeFetch();
+        }, delayMs);
+      });
     },
     set_user: function (user) {
       this.user = user;

@@ -42,6 +42,11 @@ class SparePartDataEntryAdapter implements DataEntryAdapterInterface
         return 'spare_parts';
     }
 
+    public function modelName(): string
+    {
+        return 'SparePart';
+    }
+
     public function moduleKey(): string
     {
         return 'spare_parts';

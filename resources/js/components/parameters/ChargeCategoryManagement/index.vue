@@ -434,15 +434,19 @@ export default {
     clearAllColumnFilters() { this.columnFilters = {}; },
     _onModelChanged(data) {
       if (!data) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
       if (model !== 'ChargeCategory') return;
-      if (isBulk || (action !== 'deleted' && !recordData)) {
+      if (isBulk || isBulkSummary || (requiresRefresh && !recordId) || (action !== 'deleted' && !recordData)) {
         this.fetchCategories(true);
         return;
       }
       this._lastWsSeq = getWsReconnectSeq();
       const payload = { action, record_id: recordId, record_data: recordData };
-      patchUnscopedList(this.categories, payload);
+      const res = patchUnscopedList(this.categories, payload);
+      if (res.needsFullRefresh) {
+        this.fetchCategories(true);
+        return;
+      }
       if (this.chargeCategoryStore.list !== this.categories && Array.isArray(this.chargeCategoryStore.list)) {
         patchUnscopedList(this.chargeCategoryStore.list, payload);
       }

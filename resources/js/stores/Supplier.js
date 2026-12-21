@@ -1,9 +1,11 @@
 import axios from "axios";
 import { defineStore } from "pinia";
 import mitt from "@/plugins/mitt";
+import { extractWsPayload } from "@/utils/wsTablePatch.js";
 import { useWarehouse } from "./Warehouse";
 
 let _supplierSyncBound = false;
+let _suppliersFetchInFlight = null;
 
 export const useSupplier = defineStore("supplier", {
     state: () => ({
@@ -27,18 +29,32 @@ export const useSupplier = defineStore("supplier", {
             _supplierSyncBound = true;
             mitt.on("model-changed", (data) => {
                 if (!data || data.model !== "Supplier") return;
-                if (data.action === "deleted" && data.record_id) {
-                    this.list = this.list.filter((s) => Number(s.id) !== Number(data.record_id));
-                } else if (data.record_data && typeof data.record_data === "object") {
-                    const s = data.record_data;
-                    const idx = this.list.findIndex((item) => Number(item.id) === Number(s.id));
-                    if (idx !== -1) {
-                        this.list[idx] = { ...this.list[idx], ...s };
-                    } else if (data.action === "created") {
-                        this.list.push(s);
-                    }
-                    this._syncLinkedWarehouses(s);
+                const { action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = extractWsPayload(data);
+                if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
+                    this.fetchSuppliers();
+                    return;
                 }
+                if (action === "deleted") {
+                    if (recordId) {
+                        this.list = this.list.filter((s) => Number(s.id) !== recordId);
+                    } else {
+                        this.fetchSuppliers();
+                    }
+                    return;
+                }
+                const targetId = recordId || Number(recordData?.id || 0);
+                if (!recordData || typeof recordData !== "object" || !targetId) {
+                    this.fetchSuppliers();
+                    return;
+                }
+                const s = { ...recordData, id: targetId };
+                const idx = this.list.findIndex((item) => Number(item.id) === targetId);
+                if (idx !== -1) {
+                    this.list[idx] = { ...this.list[idx], ...s };
+                } else if (action === "created") {
+                    this.list.push(s);
+                }
+                this._syncLinkedWarehouses(s);
             });
         },
         _syncLinkedWarehouses(supplier, extraWarehouse = null) {
@@ -86,17 +102,22 @@ export const useSupplier = defineStore("supplier", {
         },
         async fetchSuppliers() {
             this.initSync();
+            if (_suppliersFetchInFlight) return _suppliersFetchInFlight;
             this.loading = true;
-            try {
-                const res = await axios.get("/api/suppliers");
-                this.list = res.data.suppliers || [];
-                return this.list;
-            } catch (e) {
-                console.error("[useSupplier] fetch error:", e);
-                return [];
-            } finally {
-                this.loading = false;
-            }
+            _suppliersFetchInFlight = (async () => {
+                try {
+                    const res = await axios.get("/api/suppliers");
+                    this.list = res.data.suppliers || [];
+                    return this.list;
+                } catch (e) {
+                    console.error("[useSupplier] fetch error:", e);
+                    return [];
+                } finally {
+                    this.loading = false;
+                    _suppliersFetchInFlight = null;
+                }
+            })();
+            return _suppliersFetchInFlight;
         },
         async add(name) {
             this.initSync();

@@ -16,6 +16,7 @@ use App\Services\Ai\Mutations\DataEntryMutationCatalog;
 use App\Services\Ai\Mutations\ProductionProposalBuilder;
 use App\Services\Ai\Mutations\ShippingsProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
+use App\Support\BroadcastPayloadHelper;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -551,12 +552,13 @@ class AiMutationFoundationController extends Controller
     private function broadcastProposalChange(User $user, string $action, int $proposalId, array $payload): void
     {
         try {
+            $wirePayload = BroadcastPayloadHelper::compact('AiMutationProposal', $payload);
             broadcast(new ModelChanged(
                 'AiMutationProposal',
                 $action,
                 $proposalId,
                 $user->name,
-                $payload,
+                $wirePayload,
                 $user->id,
                 'ai.mutations.propose',
                 ['App.Models.User.' . $user->id]

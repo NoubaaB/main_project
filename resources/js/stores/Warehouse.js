@@ -1,11 +1,14 @@
 import axios from "axios";
 import { defineStore } from "pinia";
 import mitt from "@/plugins/mitt";
+import { extractWsPayload } from "@/utils/wsTablePatch.js";
 import { useClient } from "./Client";
 import { useSupplier } from "./Supplier";
 import { normalizeStockType } from "@/utils/warehouseSelectHelper";
 
 let _warehouseSyncBound = false;
+let _warehousesFetchInFlight = null;
+let _categoriesFetchInFlight = null;
 
 const HUB_SYNC_MODELS = new Set([
     "Warehouse",
@@ -45,36 +48,49 @@ export const useWarehouse = defineStore("warehouse", {
             _warehouseSyncBound = true;
             mitt.on("model-changed", (data) => {
                 if (!data || !data.model) return;
-                if (HUB_SYNC_MODELS.has(data.model)) {
+                const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = extractWsPayload(data);
+                if (HUB_SYNC_MODELS.has(model)) {
                     this.hubVersion += 1;
                     this.lotVersion += 1;
                 }
-                if (data.model === "Warehouse") {
-                    if (data.action === "deleted" && data.record_id) {
-                        this.removeWarehouse(data.record_id);
-                    } else if (data.record_data && typeof data.record_data === "object") {
-                        this.upsertWarehouse(data.record_data);
+                if (model === "Warehouse") {
+                    if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
+                        this.fetchWarehouses();
+                    } else if (action === "deleted") {
+                        if (recordId) {
+                            this.removeWarehouse(recordId);
+                        } else {
+                            this.fetchWarehouses();
+                        }
+                    } else if (recordData && typeof recordData === "object" && (recordId || Number(recordData.id || 0))) {
+                        this.upsertWarehouse({ ...recordData, id: recordId || Number(recordData.id) });
                     } else {
                         this.fetchWarehouses();
                     }
-                } else if (data.model === "WarehouseCategory") {
+                } else if (model === "WarehouseCategory") {
                     this.fetchCategories(true);
-                } else if (data.model === "SejourRate") {
+                } else if (model === "SejourRate") {
                     this.fetchWarehouses();
-                } else if (data.model === "Client" && data.action === "deleted" && data.record_id) {
-                    const cid = Number(data.record_id);
-                    this.list = this.list.map((w) =>
-                        Number(w.client_id) === cid
-                            ? { ...w, client_id: null, client: null }
-                            : w
-                    );
-                } else if (data.model === "Supplier" && data.action === "deleted" && data.record_id) {
-                    const sid = Number(data.record_id);
-                    this.list = this.list.map((w) =>
-                        Number(w.supplier_id) === sid
-                            ? { ...w, supplier_id: null, supplier: null }
-                            : w
-                    );
+                } else if (model === "Client" && action === "deleted") {
+                    if (isBulk || isBulkSummary || !recordId) {
+                        this.fetchWarehouses();
+                    } else {
+                        this.list = this.list.map((w) =>
+                            Number(w.client_id) === recordId
+                                ? { ...w, client_id: null, client: null }
+                                : w
+                        );
+                    }
+                } else if (model === "Supplier" && action === "deleted") {
+                    if (isBulk || isBulkSummary || !recordId) {
+                        this.fetchWarehouses();
+                    } else {
+                        this.list = this.list.map((w) =>
+                            Number(w.supplier_id) === recordId
+                                ? { ...w, supplier_id: null, supplier: null }
+                                : w
+                        );
+                    }
                 }
             });
         },
@@ -86,20 +102,33 @@ export const useWarehouse = defineStore("warehouse", {
 
         async fetchWarehouses(params = {}) {
             this.initSync();
-            this.loading = true;
-            try {
-                const res = await axios.get("/api/warehouses", { params });
-                const warehouses = res.data.warehouses || [];
-                if (!params || Object.keys(params).length === 0) {
-                    this.list = warehouses;
-                }
-                return warehouses;
-            } catch (e) {
-                console.error("[useWarehouse] fetch error:", e);
-                return [];
-            } finally {
-                this.loading = false;
+            const isDefaultQuery = !params || Object.keys(params).length === 0;
+            if (isDefaultQuery && _warehousesFetchInFlight) {
+                return _warehousesFetchInFlight;
             }
+            this.loading = true;
+            const task = (async () => {
+                try {
+                    const res = await axios.get("/api/warehouses", { params });
+                    const warehouses = res.data.warehouses || [];
+                    if (isDefaultQuery) {
+                        this.list = warehouses;
+                    }
+                    return warehouses;
+                } catch (e) {
+                    console.error("[useWarehouse] fetch error:", e);
+                    return [];
+                } finally {
+                    this.loading = false;
+                    if (isDefaultQuery) {
+                        _warehousesFetchInFlight = null;
+                    }
+                }
+            })();
+            if (isDefaultQuery) {
+                _warehousesFetchInFlight = task;
+            }
+            return task;
         },
 
         async fetchCategories(force = false) {
@@ -107,17 +136,24 @@ export const useWarehouse = defineStore("warehouse", {
             if (!force && Array.isArray(this.categories) && this.categories.length > 0) {
                 return this.categories;
             }
-            this.categoriesLoading = true;
-            try {
-                const res = await axios.get("/api/warehouse-categories");
-                this.categories = res.data.warehouse_categories || res.data.categories || [];
-                return this.categories;
-            } catch (e) {
-                console.error("[useWarehouse] fetchCategories error:", e);
-                return [];
-            } finally {
-                this.categoriesLoading = false;
+            if (_categoriesFetchInFlight) {
+                return _categoriesFetchInFlight;
             }
+            this.categoriesLoading = true;
+            _categoriesFetchInFlight = (async () => {
+                try {
+                    const res = await axios.get("/api/warehouse-categories");
+                    this.categories = res.data.warehouse_categories || res.data.categories || [];
+                    return this.categories;
+                } catch (e) {
+                    console.error("[useWarehouse] fetchCategories error:", e);
+                    return [];
+                } finally {
+                    this.categoriesLoading = false;
+                    _categoriesFetchInFlight = null;
+                }
+            })();
+            return _categoriesFetchInFlight;
         },
 
         upsertWarehouse(warehouse) {

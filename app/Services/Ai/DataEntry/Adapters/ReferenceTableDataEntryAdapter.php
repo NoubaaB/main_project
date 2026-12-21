@@ -351,6 +351,11 @@ class ReferenceTableDataEntryAdapter implements DataEntryAdapterInterface
         return strtolower(trim($this->table));
     }
 
+    public function modelName(): string
+    {
+        return class_basename((string) $this->definition['model']);
+    }
+
     public function moduleKey(): string
     {
         return (string) $this->definition['module'];

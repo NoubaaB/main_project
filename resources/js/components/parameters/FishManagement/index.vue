@@ -1229,16 +1229,19 @@ export default {
     getProcessColumnOptions(key) { const set = new Set(); this.processTypesList.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
     _onModelChanged(data) {
       if (!data) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
+      const isBulkEvent = Boolean(isBulk || isBulkSummary || (requiresRefresh && !recordId));
       const isRemote = !isLocal && this._isActive && data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id);
       if (model === 'FishFamily') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
           this.fetchFamilies();
         } else {
           this._lastWsSeq = getWsReconnectSeq();
           const payload = { action, record_id: recordId, record_data: recordData };
-          patchUnscopedList(this.families, payload);
-          if (this.fishFamilyStore.list !== this.families && Array.isArray(this.fishFamilyStore.list)) {
+          const res = patchUnscopedList(this.families, payload);
+          if (res.needsFullRefresh) {
+            this.fetchFamilies();
+          } else if (this.fishFamilyStore.list !== this.families && Array.isArray(this.fishFamilyStore.list)) {
             patchUnscopedList(this.fishFamilyStore.list, payload);
           }
         }
@@ -1246,14 +1249,17 @@ export default {
         return;
       }
       if (model === 'FishType') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
           this.fetchTypes();
           this.fetchFamilies();
         } else {
           this._lastWsSeq = getWsReconnectSeq();
           const payload = { action, record_id: recordId, record_data: recordData };
-          patchUnscopedList(this.fishTypes, payload);
-          if (this.fishTypeStore.list !== this.fishTypes && Array.isArray(this.fishTypeStore.list)) {
+          const res = patchUnscopedList(this.fishTypes, payload);
+          if (res.needsFullRefresh) {
+            this.fetchTypes();
+            this.fetchFamilies();
+          } else if (this.fishTypeStore.list !== this.fishTypes && Array.isArray(this.fishTypeStore.list)) {
             patchUnscopedList(this.fishTypeStore.list, payload);
           }
         }
@@ -1261,13 +1267,15 @@ export default {
         return;
       }
       if (model === 'FishProcessType') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
           this.fetchProcessTypes();
         } else {
           this._lastWsSeq = getWsReconnectSeq();
           const payload = { action, record_id: recordId, record_data: recordData };
-          patchUnscopedList(this.processTypesList, payload);
-          if (this.fishProcessTypeStore.list !== this.processTypesList && Array.isArray(this.fishProcessTypeStore.list)) {
+          const res = patchUnscopedList(this.processTypesList, payload);
+          if (res.needsFullRefresh) {
+            this.fetchProcessTypes();
+          } else if (this.fishProcessTypeStore.list !== this.processTypesList && Array.isArray(this.fishProcessTypeStore.list)) {
             patchUnscopedList(this.fishProcessTypeStore.list, payload);
           }
         }
@@ -1275,19 +1283,21 @@ export default {
         return;
       }
       if (model === 'Warehouse') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
           this.fetchWarehouses();
         } else if (this.warehousesList.length) {
-          patchUnscopedList(this.warehousesList, { action, record_id: recordId, record_data: recordData });
+          const res = patchUnscopedList(this.warehousesList, { action, record_id: recordId, record_data: recordData });
+          if (res.needsFullRefresh) this.fetchWarehouses();
         }
         return;
       }
       if (model === 'FishTypeWap') {
         if (this.selectedFishTypeForWap) {
-          if (isBulk || (action !== 'deleted' && !recordData)) {
+          if (isBulkEvent || (action !== 'deleted' && !recordData)) {
             this.fetchWapRules(this.selectedFishTypeForWap.id);
           } else if (action === 'deleted' || Number(recordData?.fish_type_id) === Number(this.selectedFishTypeForWap.id)) {
-            patchUnscopedList(this.wapsList, { action, record_id: recordId, record_data: recordData });
+            const res = patchUnscopedList(this.wapsList, { action, record_id: recordId, record_data: recordData });
+            if (res.needsFullRefresh) this.fetchWapRules(this.selectedFishTypeForWap.id);
           }
         }
         if (isRemote) {
@@ -1302,6 +1312,7 @@ export default {
       try {
         const res = await axios.get('/api/fish-families');
         this.families = res.data.fish_families || [];
+        this.fishFamilyStore.list = this.families;
       } catch (e) { console.error(e); }
       this.loadingFamilies = false;
     },
@@ -1350,6 +1361,7 @@ export default {
       try {
         const res = await axios.get('/api/fish-types');
         this.fishTypes = res.data.fish_types || [];
+        this.fishTypeStore.list = this.fishTypes;
       } catch (e) { console.error(e); }
       this.loadingTypes = false;
     },

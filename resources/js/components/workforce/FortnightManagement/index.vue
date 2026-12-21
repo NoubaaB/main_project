@@ -3018,6 +3018,7 @@
 
 <script>
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
 import { useWorkforce } from '@/stores/Workforce';
 import { useCorporal } from '@/stores/Corporal';
 import { useSection } from '@/stores/Section';
@@ -3051,6 +3052,7 @@ export default {
       _loadedMonthKey: '',
       _lastWsSeq: 0,
       _fortnightDirty: false,
+      _pendingFullActivitiesSync: false,
       _wsSyncTimer: null,
       initialLoading: true,
       activitiesLoading: false,
@@ -3793,11 +3795,15 @@ export default {
     const monthKey = this._getMonthKey();
     if (!this._hasLoaded || this._loadedMonthKey !== monthKey || this._fortnightDirty || hasMissedWsSince(this._lastWsSeq)) {
       this._fortnightDirty = false;
+      this._pendingFullActivitiesSync = false;
       await Promise.all([
         this.loadActivities(),
         this.loadSummary(),
         this.loadBreakdown(),
       ]);
+      if (this.dayDetailDialog && this.dayDetailDate) {
+        await this.refreshDayDetail();
+      }
       this._loadedMonthKey = monthKey;
       this._hasLoaded = true;
       this._lastWsSeq = getWsReconnectSeq();
@@ -3805,7 +3811,11 @@ export default {
   },
   deactivated() {
     this._isActive = false;
-    clearTimeout(this._wsSyncTimer);
+    if (this._wsSyncTimer) {
+      clearTimeout(this._wsSyncTimer);
+      this._wsSyncTimer = null;
+      this._fortnightDirty = true;
+    }
   },
   beforeUnmount() {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
@@ -3923,20 +3933,35 @@ export default {
         this._fortnightDirty = true;
         return;
       }
+      if (includeActivitiesAndSummary) {
+        this._pendingFullActivitiesSync = true;
+      }
       clearTimeout(this._wsSyncTimer);
-      this._wsSyncTimer = setTimeout(() => {
+      this._wsSyncTimer = setTimeout(async () => {
+        this._wsSyncTimer = null;
+        const runFull = Boolean(this._pendingFullActivitiesSync || includeActivitiesAndSummary);
+        this._pendingFullActivitiesSync = false;
         if (!this._isActive) {
           this._fortnightDirty = true;
           return;
         }
-        if (includeActivitiesAndSummary) {
-          this.loadActivities();
-        } else if (this.noWorkforceSelected) {
-          this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1);
+        try {
+          await Promise.all([
+            runFull
+              ? this.loadActivities()
+              : (this.noWorkforceSelected
+                  ? this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1)
+                  : Promise.resolve()),
+            this.loadSummary(),
+            this.loadBreakdown(),
+          ]);
+          if (runFull && this.dayDetailDialog && this.dayDetailDate) {
+            await this.refreshDayDetail();
+          }
+          this._lastWsSeq = getWsReconnectSeq();
+        } catch (err) {
+          console.error('[FortnightManagement] Deferred sync failed:', err);
         }
-        this.loadSummary();
-        this.loadBreakdown();
-        this._lastWsSeq = getWsReconnectSeq();
       }, 450);
     },
     _patchFortnightSummaryDelta(ymd, deltaPrice, deltaCount) {
@@ -3956,22 +3981,79 @@ export default {
      */
     handleModelChanged(data) {
       if (!data) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
       const relevantModels = ['FortnightActivity', 'Corporal', 'Section', 'Workforce', 'Team'];
       if (!relevantModels.includes(model)) return;
 
+      const source = String(recordData?.source ?? data?.source ?? '').toLowerCase();
+      const isOwnActor = Boolean(
+        isLocal ||
+        data?._isOwnAction ||
+        (data?.actor_id && Number(data.actor_id) === Number(useAuth().user?.id || 0))
+      );
+      const isBulkEvent = Boolean(
+        isBulk ||
+        isBulkSummary ||
+        source === 'ai_data_entry' ||
+        (requiresRefresh && !recordId) ||
+        Boolean(recordData?.requires_refresh || data?.requires_refresh)
+      );
+
       if (model === 'FortnightActivity') {
         const activeYm = this._getMonthKey();
-        if (isBulk) {
+        if (isBulkEvent) {
           this._scheduleDeferredBreakdownSync(true);
-          if (!isLocal && this._isActive) {
+          if (!isOwnActor && this._isActive) {
+            const rd = recordData || {};
+            const insertedCount = Number(rd.inserted_count ?? 0);
+            const updatedCount = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
+            const deletedCount = Number(rd.deleted_count ?? 0);
+            const rolledBackCount = Number(rd.rolled_back_count ?? 0);
+            const affectedCount = Number(
+              rd.affected_count ?? (insertedCount + updatedCount + deletedCount + rolledBackCount)
+            );
+            const moduleLabel = this.$t('fortnight_activities');
+            const countParts = [];
+            if (rolledBackCount > 0) {
+              countParts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBackCount, module: moduleLabel }));
+            } else {
+              if (insertedCount > 0) {
+                countParts.push(this.$t('bulk_ws_summary_created', { count: insertedCount, module: moduleLabel }));
+              }
+              if (updatedCount > 0) {
+                countParts.push(
+                  insertedCount > 0
+                    ? this.$t('bulk_ws_summary_updated_count', { count: updatedCount })
+                    : this.$t('bulk_ws_summary_records', { count: updatedCount, module: moduleLabel })
+                );
+              }
+              if (deletedCount > 0) {
+                countParts.push(this.$t('bulk_ws_summary_deleted', { count: deletedCount, module: moduleLabel }));
+              }
+              if (!countParts.length && affectedCount > 0) {
+                countParts.push(this.$t('bulk_ws_summary_synced', { count: affectedCount, module: moduleLabel }));
+              }
+            }
+            const isAiSource = source === 'ai_data_entry' || source === 'ai_mutation' || Boolean(rd.ai_mutation);
+            const actorName = data?.user_name || data?.actor_name || rd.user_name || this.$t('system');
+            const affectedMonths = Array.isArray(rd.affected_months) && rd.affected_months.length
+              ? rd.affected_months.slice(0, 3).join(', ')
+              : (normalizeYmd(rd.date || data?.date) || '');
+            const totalAmt = rd.total_price ?? rd.price ?? data?.price;
             this.triggerSummarySnackbar({
-              title: this.$t('realtime_sync') || 'Real-time Update',
-              workforce: data?.workforce_name || '',
-              date: data?.date || '',
-              amount: data?.price ? `${this.formatNumber(data.price)} ${this.main.currency || 'DH'}` : '',
-              icon: 'mdi-sync',
-              iconColor: '#42A5F5',
+              title: isAiSource
+                ? `${this.$t('ai_ws_summary_prefix')} • ${this.$t('realtime_sync')}`
+                : this.$t('realtime_sync'),
+              workforce: actorName,
+              workforceLabel: this.$t('updated_by'),
+              workforceIcon: isAiSource ? 'mdi-robot-outline' : 'mdi-account-circle-outline',
+              date: affectedMonths,
+              days: countParts.length
+                ? countParts.join(' • ')
+                : this.$t('bulk_ws_summary_module_synced', { module: moduleLabel }),
+              amount: totalAmt ? `${this.formatNumber(totalAmt)} ${this.main.currency || 'DH'}` : '',
+              icon: rolledBackCount > 0 ? 'mdi-undo-variant' : (isAiSource ? 'mdi-creation-outline' : 'mdi-sync'),
+              iconColor: rolledBackCount > 0 ? 'warning' : '#42A5F5',
             });
           }
           return;
@@ -4068,7 +4150,7 @@ export default {
           this._scheduleDeferredBreakdownSync(true);
         }
 
-        if (!isLocal && this._isActive && matchesWorkforceFilter) {
+        if (!isOwnActor && this._isActive && matchesWorkforceFilter) {
           this.triggerSummarySnackbar({
             title: this.$t('realtime_sync') || 'Real-time Update',
             workforce: recordData?.workforce?.full_name || data?.workforce_name || '',
@@ -4082,22 +4164,14 @@ export default {
       }
 
       // OnlineUsers.js already patches Workforce / Section / Corporal / Team stores on WS;
-      // only do a full store fetch if explicitly bulk/refresh, then debounce breakdown refresh.
-      if (isBulk) {
+      // only do a full store fetch if explicitly bulk/refresh, then debounce refresh cleanly.
+      if (isBulkEvent) {
         if (model === 'Workforce') this.workforceStore.fetch();
         if (model === 'Section') this.sectionStore.fetch();
         if (model === 'Corporal') this.corporalStore.fetch();
         if (model === 'Team') this.teamStore.fetch();
       }
-      if (this._isActive) {
-        clearTimeout(this._wsSyncTimer);
-        this._wsSyncTimer = setTimeout(() => {
-          this.loadBreakdown();
-          this._lastWsSeq = getWsReconnectSeq();
-        }, 450);
-      } else {
-        this._fortnightDirty = true;
-      }
+      this._scheduleDeferredBreakdownSync(isBulkEvent || model === 'Workforce');
     },
     formatNumber(n) {
       if (this.main.formatDisplayNumber) return this.main.formatDisplayNumber(n);
@@ -5502,12 +5576,11 @@ export default {
           // Fetch aggregated daily totals for all workforces
           this.activityStore.activities = [];
           await this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1);
-          return;
+        } else {
+          // Fetch activities for ALL selected workforces for the full month
+          this.activityStore.dailyTotals = [];
+          await this.activityStore.fetchActivities(this.effectiveWorkforceIds, this.currentYear, this.currentMonth + 1);
         }
-
-        // Fetch activities for ALL selected workforces for the full month
-        this.activityStore.dailyTotals = [];
-        await this.activityStore.fetchActivities(this.effectiveWorkforceIds, this.currentYear, this.currentMonth + 1);
         this._loadedMonthKey = this._getMonthKey();
         this._hasLoaded = true;
         this._lastWsSeq = getWsReconnectSeq();

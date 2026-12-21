@@ -33,6 +33,11 @@ class FortnightActivityDataEntryAdapter implements DataEntryAdapterInterface
         return 'fortnight_activities';
     }
 
+    public function modelName(): string
+    {
+        return 'FortnightActivity';
+    }
+
     public function moduleKey(): string
     {
         return 'workforce';

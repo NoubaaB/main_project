@@ -698,9 +698,10 @@ export default {
     },
     _onMC(d) {
       if (!d) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(d);
+      const isBulkEvent = Boolean(isBulk || isBulkSummary || (requiresRefresh && !recordId));
       if (model === 'Section') {
-        if (isBulk) {
+        if (isBulkEvent) {
           this.fetchData(true);
           return;
         }
@@ -722,7 +723,7 @@ export default {
         }
         return;
       }
-      if (model === 'Corporal' && isBulk) {
+      if (model === 'Corporal' && isBulkEvent) {
         this.fetchData(true);
       }
     },

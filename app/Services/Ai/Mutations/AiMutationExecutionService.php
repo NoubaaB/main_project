@@ -1222,7 +1222,15 @@ class AiMutationExecutionService
                 default => $this->domainService,
             };
 
-            // Post-commit WebSocket / Notification / AuditLog dispatch (DB transaction is already committed)
+            // Post-commit WebSocket / Notification / AuditLog dispatch (DB transaction is already committed).
+            // Pass $toOthers = false so the actor's own SPA tab (where AI Assistant ran the HTTP call)
+            // also receives the real-time domain ModelChanged event to sync open/keep-alive module pages.
+            $aiWireMeta = [
+                'source' => 'ai_mutation',
+                'ai_mutation' => true,
+                'proposal_uuid' => (string) $executedProposal->uuid,
+            ];
+
             foreach ($txResult['single_broadcasts'] as $b) {
                 $broadcaster->broadcastChangeAsActor(
                     $user,
@@ -1230,24 +1238,39 @@ class AiMutationExecutionService
                     $b['action'],
                     (int) $b['record_id'],
                     $b['after'],
-                    $b['before']
+                    $b['before'],
+                    [],
+                    false,
+                    $aiWireMeta
                 );
             }
 
             if (is_array($txResult['bulk_summary'])) {
                 $bs = $txResult['bulk_summary'];
+                $bulkSummaryData = array_merge($bs['summary_data'], [
+                    'is_bulk_summary' => true,
+                    'requires_refresh' => true,
+                    'source' => 'ai_mutation',
+                    'ai_mutation' => true,
+                    'proposal_uuid' => (string) $executedProposal->uuid,
+                ]);
                 $broadcaster->dispatchBulkConsolidatedSummary(
                     $user,
                     $bs['model_name'],
                     $bs['action'],
-                    $bs['summary_data'],
-                    $bs['audit_records']
+                    $bulkSummaryData,
+                    $bs['audit_records'],
+                    false
                 );
                 if (($isCharges || $isProduction || $isShippings) && !empty($bs['summary_data']['warehouse_touched'])) {
                     $broadcaster->broadcastChangeAsActor($user, 'WarehouseBalance', 'updated', 0, [
                         'is_bulk_summary' => true,
+                        'requires_refresh' => true,
                         'warehouse_touched' => true,
-                    ]);
+                        'source' => 'ai_mutation',
+                        'ai_mutation' => true,
+                        'proposal_uuid' => (string) $executedProposal->uuid,
+                    ], [], [], false);
                 }
             }
 

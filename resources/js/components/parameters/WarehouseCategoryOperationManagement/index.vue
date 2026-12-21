@@ -403,15 +403,19 @@ export default {
     clearAllColumnFilters() { this.columnFilters = {}; },
     _onModelChanged(data) {
       if (!data) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
       if (model !== 'WarehouseCategory') return;
-      if (isBulk || (action !== 'deleted' && !recordData)) {
+      if (isBulk || isBulkSummary || (requiresRefresh && !recordId) || (action !== 'deleted' && !recordData)) {
         this.fetchItems(true);
         return;
       }
       this._lastWsSeq = getWsReconnectSeq();
       const payload = { action, record_id: recordId, record_data: recordData };
-      patchUnscopedList(this.items, payload);
+      const res = patchUnscopedList(this.items, payload);
+      if (res.needsFullRefresh) {
+        this.fetchItems(true);
+        return;
+      }
       if (this.wcoStore.list !== this.items && Array.isArray(this.wcoStore.list)) {
         patchUnscopedList(this.wcoStore.list, payload);
       }

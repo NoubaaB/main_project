@@ -3,14 +3,19 @@ import mitt from '@/plugins/mitt.js';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useClient } from '@/stores/Client';
 import { useSupplier } from '@/stores/Supplier';
+import { useAuth } from '@/stores/Auth';
 import { useI18n } from '@/plugins/i18n';
+import { getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 const WAREHOUSE_SYNC_KEY = Symbol('WarehouseSync');
 
 const MODEL_WORKSPACE_MAP = {
   Warehouse: ['company', 'clients', 'explorers', 'intelligence'],
+  WarehouseCategory: ['company', 'clients', 'explorers', 'intelligence'],
   WarehouseBalance: ['company', 'clients', 'explorers', 'intelligence'],
   WarehouseBalanceOperation: ['company', 'clients', 'explorers', 'intelligence'],
+  StockLot: ['company', 'clients', 'explorers', 'intelligence'],
+  StockLotMovement: ['company', 'clients', 'explorers', 'intelligence'],
   Inventory: ['company', 'clients', 'explorers', 'intelligence'],
   WarehouseTransfer: ['company', 'clients', 'explorers', 'intelligence'],
   WarehouseStockReset: ['company', 'clients', 'explorers', 'intelligence'],
@@ -32,6 +37,7 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
   const warehouseStore = useWarehouse();
   const clientStore = useClient();
   const supplierStore = useSupplier();
+  const authStore = useAuth();
   const { t, te } = useI18n();
 
   const safeT = (key, fallback) => {
@@ -43,10 +49,12 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
   };
 
   const activeWorkspace = ref(initialWorkspace);
+  const isActive = ref(true);
   const staleWorkspaces = ref(new Set());
   const lastSyncAt = ref(null);
   const syncLoading = ref(false);
   const refreshCallbacks = new Map();
+  let lastWsSeq = getWsReconnectSeq();
 
   // Rule 5 Summary Snackbar state
   const summarySnackbar = reactive({
@@ -63,6 +71,7 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
   // Coalescing buffer for WS events (1000ms window)
   let coalesceTimer = null;
   const bufferedEvents = new Map();
+  const bufferedRemoteEvents = new Map();
   let bufferedPartnerModels = new Set();
   let listenerBound = false;
 
@@ -213,19 +222,45 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
     }
   });
 
+  function markWorkspacesStale(workspaceKeys = []) {
+    if (!workspaceKeys || !workspaceKeys.length) return;
+    const next = new Set(staleWorkspaces.value);
+    let changed = false;
+    workspaceKeys.forEach((k) => {
+      if (k && !next.has(k)) {
+        next.add(k);
+        changed = true;
+      }
+    });
+    if (changed) {
+      staleWorkspaces.value = next;
+    }
+  }
+
   function flushCoalescedEvents() {
     coalesceTimer = null;
     if (bufferedEvents.size === 0) return;
 
     const affected = new Set();
-    const parts = [];
-    bufferedEvents.forEach((count, model) => {
+    bufferedEvents.forEach((_, model) => {
       (MODEL_WORKSPACE_MAP[model] || []).forEach((ws) => affected.add(ws));
-      parts.push(count > 1 ? `${model} ×${count}` : model);
+    });
+    const remoteParts = [];
+    bufferedRemoteEvents.forEach((count, model) => {
+      remoteParts.push(count > 1 ? `${model} ×${count}` : model);
     });
     const partnerModels = new Set(bufferedPartnerModels);
     bufferedEvents.clear();
+    bufferedRemoteEvents.clear();
     bufferedPartnerModels.clear();
+
+    // If hub is deactivated in <keep-alive>, mark ALL affected workspaces stale
+    // (including activeWorkspace) so onActivated() flushes cleanly when the user returns.
+    if (!isActive.value) {
+      markWorkspacesStale([...affected]);
+      partnerModels.forEach((m) => bufferedPartnerModels.add(m));
+      return;
+    }
 
     // Mark inactive workspaces stale instead of background refetching them
     const nextStale = new Set(staleWorkspaces.value);
@@ -250,18 +285,41 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
       runWorkspaceRefresh(activeWorkspace.value, { silent: true });
     }
 
+    lastWsSeq = getWsReconnectSeq();
     lastSyncAt.value = new Date().toISOString();
-    triggerSummarySnackbar({
-      title: safeT('stock_updated_notification', 'Real-Time Stock Sync'),
-      message: parts.join(', '),
-      color: '#a21ee5',
-      icon: 'mdi-sync',
-    });
+    if (remoteParts.length > 0) {
+      triggerSummarySnackbar({
+        title: safeT('stock_updated_notification', 'Real-Time Stock Sync'),
+        message: remoteParts.join(', '),
+        color: '#a21ee5',
+        icon: 'mdi-sync',
+      });
+    }
   }
 
   function onModelChanged(d) {
     if (!d || !d.model || !ALL_RELEVANT_MODELS.has(d.model)) return;
+
+    if (!isActive.value) {
+      // Keep-alive tab is currently inactive: mark affected workspaces stale without
+      // firing background fetches or hidden snackbars; flushed on onActivated().
+      markWorkspacesStale(MODEL_WORKSPACE_MAP[d.model] || []);
+      if (d.model === 'Client' || d.model === 'Supplier') {
+        bufferedPartnerModels.add(d.model);
+      }
+      return;
+    }
+
+    const isOwnActor = Boolean(
+      d?._local ||
+      d?._isOwnAction ||
+      (d?.actor_id && Number(d.actor_id) === Number(authStore.user?.id || 0))
+    );
+
     bufferedEvents.set(d.model, (bufferedEvents.get(d.model) || 0) + 1);
+    if (!isOwnActor) {
+      bufferedRemoteEvents.set(d.model, (bufferedRemoteEvents.get(d.model) || 0) + 1);
+    }
     if (d.model === 'Client' || d.model === 'Supplier') {
       bufferedPartnerModels.add(d.model);
     }
@@ -270,6 +328,48 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
       clearTimeout(coalesceTimer);
     }
     coalesceTimer = setTimeout(flushCoalescedEvents, 1000);
+  }
+
+  function setActive(active) {
+    const nextActive = Boolean(active);
+    if (!nextActive) {
+      isActive.value = false;
+      if (coalesceTimer) {
+        clearTimeout(coalesceTimer);
+        coalesceTimer = null;
+      }
+      if (bufferedEvents.size > 0) {
+        const pendingAffected = new Set();
+        bufferedEvents.forEach((_, model) => {
+          (MODEL_WORKSPACE_MAP[model] || []).forEach((ws) => pendingAffected.add(ws));
+        });
+        bufferedEvents.clear();
+        bufferedRemoteEvents.clear();
+        markWorkspacesStale([...pendingAffected]);
+      }
+      return;
+    }
+
+    isActive.value = true;
+    if (hasMissedWsSince(lastWsSeq)) {
+      markWorkspacesStale(['company', 'clients', 'explorers', 'intelligence']);
+      lastWsSeq = getWsReconnectSeq();
+    }
+
+    if (bufferedPartnerModels.size > 0) {
+      const partnersToRefresh = new Set(bufferedPartnerModels);
+      bufferedPartnerModels.clear();
+      if (partnersToRefresh.has('Client') && typeof clientStore.fetchClients === 'function') {
+        clientStore.fetchClients();
+      }
+      if (partnersToRefresh.has('Supplier') && typeof supplierStore.fetchSuppliers === 'function') {
+        supplierStore.fetchSuppliers();
+      }
+    }
+
+    if (isWorkspaceStale(activeWorkspace.value)) {
+      runWorkspaceRefresh(activeWorkspace.value, { silent: true });
+    }
   }
 
   function bindSyncListeners() {
@@ -296,6 +396,8 @@ function createWarehouseSyncState(initialWorkspace = 'company') {
 
   return {
     activeWorkspace,
+    isActive,
+    setActive,
     staleWorkspaces,
     isWorkspaceStale,
     markWorkspaceStale,
@@ -327,14 +429,16 @@ export function provideWarehouseSync(initialWorkspace = 'company') {
   provide(WAREHOUSE_SYNC_KEY, state);
 
   onMounted(() => {
+    state.setActive(true);
     state.bindSyncListeners();
     state.ensureWarehousesLoaded(false);
   });
   onActivated(() => {
     state.bindSyncListeners();
+    state.setActive(true);
   });
   onDeactivated(() => {
-    state.unbindSyncListeners();
+    state.setActive(false);
   });
   onBeforeUnmount(() => {
     state.cleanup();
@@ -350,8 +454,16 @@ export function useWarehouseSync() {
   const localState = createWarehouseSyncState('company');
   if (getCurrentInstance()) {
     onMounted(() => {
+      localState.setActive(true);
       localState.bindSyncListeners();
       localState.ensureWarehousesLoaded(false);
+    });
+    onActivated(() => {
+      localState.bindSyncListeners();
+      localState.setActive(true);
+    });
+    onDeactivated(() => {
+      localState.setActive(false);
     });
     onBeforeUnmount(() => {
       localState.cleanup();

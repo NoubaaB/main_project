@@ -18,6 +18,11 @@ interface DataEntryAdapterInterface
     public function tableName(): string;
 
     /**
+     * Canonical PascalCase Eloquent model basename used for ModelChanged real-time sync.
+     */
+    public function modelName(): string;
+
+    /**
      * Domain module key for authorization and audit attribution.
      */
     public function moduleKey(): string;

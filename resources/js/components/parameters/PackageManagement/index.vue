@@ -803,6 +803,7 @@
 import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
 import { usePackageType } from '@/stores/PackageType';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
@@ -813,6 +814,7 @@ export default {
       _isActive: true,
       _hasLoaded: false,
       _lastWsSeq: 0,
+      _wsDirty: false,
       items: [], loading: false,
       search: '',
       dialog: false, editing: null, saving: false,
@@ -922,7 +924,8 @@ export default {
   },
   activated() {
     this._isActive = true;
-    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+    if (!this._hasLoaded || this._wsDirty || hasMissedWsSince(this._lastWsSeq)) {
+      this._wsDirty = false;
       this.fetchItems(true);
     }
   },
@@ -951,20 +954,38 @@ export default {
     },
     _onMC(d) {
       if (!d) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(d);
+      const isOtherActor = Number(d.actor_id || 0) !== Number(useAuth().user?.id || 0);
       if (model === 'PackageType') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
-          this.fetchItems(true);
+        if (isBulk || isBulkSummary || (requiresRefresh && !recordId) || (action !== 'deleted' && !recordData)) {
+          if (this._isActive) {
+            this.fetchItems(true);
+          } else {
+            this._wsDirty = true;
+          }
+          if (!isLocal && this._isActive && isOtherActor) {
+            const actor = d.user_name || this.$t('system');
+            this.triggerSummarySnackbar(
+              `${this.$t('realtime_sync')}: ${this.$t('package_type')}`,
+              this.$t('ai_snackbar_updated_by', { user: actor }),
+              'info'
+            );
+          }
           return;
         }
         this._lastWsSeq = getWsReconnectSeq();
         const payload = { action, record_id: recordId, record_data: recordData };
-        patchUnscopedList(this.items, payload);
+        const res = patchUnscopedList(this.items, payload);
+        if (res.needsFullRefresh) {
+          if (this._isActive) this.fetchItems(true);
+          else this._wsDirty = true;
+          return;
+        }
         const pkgStore = usePackageType();
         if (pkgStore.list !== this.items && Array.isArray(pkgStore.list)) {
           patchUnscopedList(pkgStore.list, payload);
         }
-        if (!isLocal && this._isActive && action && d.user_id !== this.main.user?.id) {
+        if (!isLocal && this._isActive && action && isOtherActor) {
           const actionText = action === 'created' ? this.$t('created') : action === 'updated' ? this.$t('updated') : this.$t('deleted');
           this.triggerSummarySnackbar(
             `${this.$t('package_type')}: ${actionText}`,
@@ -974,12 +995,15 @@ export default {
         }
       }
       if (model === 'PackageSecondaryConfig' && this.selectedPackage) {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulk || isBulkSummary || (requiresRefresh && !recordId) || (action !== 'deleted' && !recordData)) {
           this.fetchSecondaryRules();
         } else if (action === 'deleted' || Number(recordData?.package_type_id) === Number(this.selectedPackage.id)) {
-          patchUnscopedList(this.secondaryRulesList, { action, record_id: recordId, record_data: recordData });
+          const res = patchUnscopedList(this.secondaryRulesList, { action, record_id: recordId, record_data: recordData });
+          if (res.needsFullRefresh) {
+            this.fetchSecondaryRules();
+          }
         }
-        if (!isLocal && this._isActive && action && d.user_id !== this.main.user?.id) {
+        if (!isLocal && this._isActive && action && isOtherActor) {
           const actionText = action === 'created' ? this.$t('created') : action === 'updated' ? this.$t('updated') : this.$t('deleted');
           this.triggerSummarySnackbar(
             `${this.$t('secondary_packaging_config')}: ${actionText}`,
@@ -998,6 +1022,7 @@ export default {
         this.items = r.data.package_types || [];
         usePackageType().list = this.items;
         this._hasLoaded = true;
+        this._wsDirty = false;
         this._lastWsSeq = getWsReconnectSeq();
       } catch (e) { console.error(e); }
       this.loading = false;
