@@ -524,7 +524,7 @@
                 <!-- Day of week headers -->
                 <div class="fnm-cal-dow" v-for="d in dayLabels" :key="d">{{ d }}</div>
 
-                <!-- Skeleton Loading Calendar Cells (Shown during activities loading) -->
+                <!-- Skeleton Loading Calendar Cells (Shown ONLY on initial load / month or filter change) -->
                 <template v-if="isActivitiesLoading">
                   <div
                     v-for="s in 35"
@@ -532,27 +532,26 @@
                     class="fnm-cal-cell fnm-cal-cell--skeleton"
                   >
                     <div class="fnm-cal-day-header">
-                      <v-skeleton-loader
-                        class="app-skel-transparent fnm-cal-skel-avatar"
-                        type="avatar"
-                        width="22"
-                        height="22"
-                      ></v-skeleton-loader>
+                      <span class="fnm-cell-skel-bone fnm-cell-skel-day-badge"></span>
                     </div>
-                    <div class="fnm-cal-activities pa-1 d-flex flex-column ga-1">
-                      <v-skeleton-loader
-                        class="app-skel-transparent fnm-cal-skel-pill"
-                        type="text"
-                        width="88%"
-                        height="18"
-                      ></v-skeleton-loader>
-                      <v-skeleton-loader
-                        v-if="s % 2 === 0"
-                        class="app-skel-transparent fnm-cal-skel-pill"
-                        type="text"
-                        width="66%"
-                        height="18"
-                      ></v-skeleton-loader>
+                    <div class="fnm-cal-activities fnm-cell-skel-wrap">
+                      <div v-if="noWorkforceSelected" class="fnm-cell-skel-summary">
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-summary-amt"></span>
+                        <div class="fnm-cell-skel-summary-meta">
+                          <span class="fnm-cell-skel-bone fnm-cell-skel-summary-cnt"></span>
+                          <span class="fnm-cell-skel-bone fnm-cell-skel-summary-arrow"></span>
+                        </div>
+                      </div>
+                      <template v-else>
+                        <div class="fnm-cell-skel-pill">
+                          <span class="fnm-cell-skel-bone fnm-cell-skel-pill-dot"></span>
+                          <span class="fnm-cell-skel-bone fnm-cell-skel-pill-bar" style="width: 72%"></span>
+                        </div>
+                        <div v-if="s % 2 === 0" class="fnm-cell-skel-pill">
+                          <span class="fnm-cell-skel-bone fnm-cell-skel-pill-dot"></span>
+                          <span class="fnm-cell-skel-bone fnm-cell-skel-pill-bar" style="width: 56%"></span>
+                        </div>
+                      </template>
                     </div>
                   </div>
                 </template>
@@ -561,27 +560,35 @@
                 <template v-else>
                   <div
                     v-for="(cell, idx) in calendarCells"
-                    :key="idx"
+                    :key="cell.dateStr || ('pad-' + idx)"
+                    :data-date="cell.dateStr || undefined"
                     class="fnm-cal-cell"
-                  :class="{
-                    'fnm-cal-cell--empty': !cell.day,
-                    'fnm-cal-cell--today': cell.isToday,
-                    'fnm-cal-cell--outside': cell.isOutside,
-                    'fnm-cal-cell--future': cell.isFuture,
-                    'fnm-cal-cell--multi': cell.activities && cell.activities.length >= 2,
-                    'fnm-cal-cell--active-half': cell.inActiveHalf,
-                    'fnm-cal-cell--summary': cell.isSummary,
-                    'fnm-cal-cell--ms-selected': multiSelectMode && selectedDates.includes(cell.dateStr)
-                  }"
-                  @click="cell.day && !cell.isOutside && !cell.isFuture ? handleCellClick(cell) : null"
-                >
+                    :class="{
+                      'fnm-cal-cell--empty': !cell.day,
+                      'fnm-cal-cell--today': cell.isToday,
+                      'fnm-cal-cell--outside': cell.isOutside,
+                      'fnm-cal-cell--future': cell.isFuture,
+                      'fnm-cal-cell--multi': cell.activities && cell.activities.length >= 2,
+                      'fnm-cal-cell--active-half': cell.inActiveHalf,
+                      'fnm-cal-cell--summary': cell.isSummary,
+                      'fnm-cal-cell--ms-selected': multiSelectMode && selectedDates.includes(cell.dateStr),
+                      'fnm-cal-cell--syncing': !cell.isOutside && isCellSyncing(cell.dateStr),
+                      'fnm-cal-cell--just-synced': !cell.isOutside && isCellJustSynced(cell.dateStr)
+                    }"
+                    @click="cell.day && !cell.isOutside && !cell.isFuture && !isCellSyncing(cell.dateStr) ? handleCellClick(cell) : null"
+                  >
                   <div v-if="cell.day" class="fnm-cal-day-header">
                     <div class="fnm-cal-day-num" :class="{ 'fnm-cal-day-selected': isSelectedDate(cell) }">
                       {{ cell.day }}
                       <span v-if="cell.monthLabel" class="fnm-cal-month-label">{{ cell.monthLabel }}</span>
                     </div>
+                    <span
+                      v-if="!cell.isOutside && isCellSyncing(cell.dateStr)"
+                      class="fnm-cell-sync-dot"
+                      aria-hidden="true"
+                    ></span>
                     <!-- Cell header actions: View Day Detail + Delete cell -->
-                    <div class="fnm-cell-header-actions" v-if="cell.activities && cell.activities.length && !cell.isOutside && !cell.isFuture">
+                    <div class="fnm-cell-header-actions" v-else-if="cell.activities && cell.activities.length && !cell.isOutside && !cell.isFuture">
                       <v-btn
                         icon
                         size="18"
@@ -609,8 +616,33 @@
                     </div>
                   </div>
 
+                  <!-- Positional Per-Cell Skeleton (ONLY for affected date(s); all other cells stay rendered & interactive) -->
+                  <div
+                    v-if="cell.day && !cell.isOutside && isCellSyncing(cell.dateStr)"
+                    class="fnm-cal-activities fnm-cell-skel-wrap"
+                    aria-busy="true"
+                  >
+                    <div v-if="cell.isSummary" class="fnm-cell-skel-summary">
+                      <span class="fnm-cell-skel-bone fnm-cell-skel-summary-amt"></span>
+                      <div class="fnm-cell-skel-summary-meta">
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-summary-cnt"></span>
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-summary-arrow"></span>
+                      </div>
+                    </div>
+                    <template v-else>
+                      <div class="fnm-cell-skel-pill">
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-pill-dot"></span>
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-pill-bar" style="width: 74%"></span>
+                      </div>
+                      <div class="fnm-cell-skel-pill">
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-pill-dot"></span>
+                        <span class="fnm-cell-skel-bone fnm-cell-skel-pill-bar" style="width: 58%"></span>
+                      </div>
+                    </template>
+                  </div>
+
                   <!-- Activities in cell (normal mode: workforce selected) -->
-                  <div v-if="cell.activities && cell.activities.length && !cell.isSummary" class="fnm-cal-activities">
+                  <div v-else-if="cell.activities && cell.activities.length && !cell.isSummary" class="fnm-cal-activities">
                     <div
                       v-for="act in cell.activities.slice(0, 3)"
                       :key="act.id"
@@ -666,7 +698,7 @@
                   </div>
 
                   <!-- Summary mode: no workforce selected - show aggregated total -->
-                  <div v-if="cell.isSummary && cell.summaryData" class="fnm-cal-activities">
+                  <div v-else-if="cell.isSummary && cell.summaryData" class="fnm-cal-activities">
                     <div class="fnm-summary-chip" @click.stop="openDayDetail(cell)">
                       <div class="fnm-summary-chip-amount-row">
                         <span class="fnm-summary-sigma">Σ</span>
@@ -2973,7 +3005,7 @@
       elevation="12"
       min-width="360"
       max-width="440"
-      @update:modelValue="val => { if (!val) clearInterval(snackbarTimer); }"
+      @update:modelValue="val => { if (!val) clearSnackbarTimer(); }"
     >
       <v-progress-linear :model-value="snackbarProgress" color="#42A5F5" height="3" class="mb-2" rounded></v-progress-linear>
       <div class="d-flex align-center mb-2">
@@ -3035,7 +3067,6 @@ import { gqlToggleWorkforcePayment, gqlBulkToggleWorkforcePayments } from '@/ser
 import {
   normalizeYmd,
   extractWsPayload,
-  patchUnscopedList,
   getWsReconnectSeq,
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
@@ -3054,6 +3085,12 @@ export default {
       _fortnightDirty: false,
       _pendingFullActivitiesSync: false,
       _wsSyncTimer: null,
+      _positionalSyncTimer: null,
+      _pendingPositionalDates: null,
+      _dirtyCellDates: null,
+      _justSyncedTimers: null,
+      syncingCellDates: {},
+      justSyncedCellDates: {},
       initialLoading: true,
       activitiesLoading: false,
       summaryLoading: false,
@@ -3112,7 +3149,7 @@ export default {
       exporting: false,
       companySettings: {},
       editDialog: false,
-      editForm: { id: null, section_id: null, corporal_id: null, price: 0 },
+      editForm: { id: null, date: '', section_id: null, corporal_id: null, price: 0 },
       editSaving: false,
       breakdownTab: 'workforces',
       breakdownPeriod: 'month',
@@ -3718,12 +3755,14 @@ export default {
   },
   watch: {
     fortnightPeriod() {
+      this._clearPositionalCellStates();
       this.loadActivities();
       this.loadSummary();
       this.loadBreakdown();
     },
     selectedWorkforceIds() {
       if (this.activityEntryMode === 'workforces') {
+        this._clearPositionalCellStates();
         this.loadActivities();
         this.loadSummary();
         this.loadBreakdown();
@@ -3731,22 +3770,26 @@ export default {
     },
     selectedTeamIds() {
       if (this.activityEntryMode === 'teams') {
+        this._clearPositionalCellStates();
         this.loadActivities();
         this.loadSummary();
         this.loadBreakdown();
       }
     },
     activityEntryMode() {
+      this._clearPositionalCellStates();
       this.loadActivities();
       this.loadSummary();
       this.loadBreakdown();
     },
     currentMonth() {
+      this._clearPositionalCellStates();
       this.loadActivities();
       this.loadSummary();
       this.loadBreakdown();
     },
     currentYear() {
+      this._clearPositionalCellStates();
       this.loadActivities();
       this.loadSummary();
       this.loadBreakdown();
@@ -3793,9 +3836,14 @@ export default {
   async activated() {
     this._isActive = true;
     const monthKey = this._getMonthKey();
-    if (!this._hasLoaded || this._loadedMonthKey !== monthKey || this._fortnightDirty || hasMissedWsSince(this._lastWsSeq)) {
+    const needsInitialOrMonthLoad = !this._hasLoaded || this._loadedMonthKey !== monthKey;
+    const needsFullSilentSync = this._fortnightDirty || hasMissedWsSince(this._lastWsSeq);
+
+    if (needsInitialOrMonthLoad) {
       this._fortnightDirty = false;
       this._pendingFullActivitiesSync = false;
+      if (this._dirtyCellDates) this._dirtyCellDates.clear();
+      this._clearPositionalCellStates();
       await Promise.all([
         this.loadActivities(),
         this.loadSummary(),
@@ -3807,6 +3855,23 @@ export default {
       this._loadedMonthKey = monthKey;
       this._hasLoaded = true;
       this._lastWsSeq = getWsReconnectSeq();
+    } else if (needsFullSilentSync) {
+      this._fortnightDirty = false;
+      this._pendingFullActivitiesSync = false;
+      if (this._dirtyCellDates) this._dirtyCellDates.clear();
+      await Promise.all([
+        this.loadActivities({ silent: true }),
+        this.loadSummary({ silent: true }),
+        this.loadBreakdown({ silent: true }),
+      ]);
+      if (this.dayDetailDialog && this.dayDetailDate) {
+        await this.refreshDayDetail();
+      }
+      this._lastWsSeq = getWsReconnectSeq();
+    } else if (this._dirtyCellDates && this._dirtyCellDates.size > 0) {
+      const pendingDates = [...this._dirtyCellDates];
+      this._dirtyCellDates.clear();
+      await this.syncCellsPositionally(pendingDates);
     }
   },
   deactivated() {
@@ -3816,17 +3881,35 @@ export default {
       this._wsSyncTimer = null;
       this._fortnightDirty = true;
     }
+    if (this._positionalSyncTimer) {
+      clearTimeout(this._positionalSyncTimer);
+      this._positionalSyncTimer = null;
+      if (this._pendingPositionalDates && this._pendingPositionalDates.size > 0) {
+        const queued = [...this._pendingPositionalDates];
+        this._pendingPositionalDates.clear();
+        this._unmarkCellsSyncing(queued, { flashJustSynced: false });
+        if (!this._dirtyCellDates) this._dirtyCellDates = new Set();
+        queued.forEach((d) => this._dirtyCellDates.add(d));
+      }
+    }
   },
   beforeUnmount() {
-    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
+    this.clearSnackbarTimer();
     clearTimeout(this._wsSyncTimer);
+    this._clearPositionalCellStates();
     if (this._onModelChanged) {
       mitt.off('model-changed', this._onModelChanged);
     }
   },
   methods: {
+    clearSnackbarTimer() {
+      if (this.snackbarTimer) {
+        window.clearInterval(this.snackbarTimer);
+        this.snackbarTimer = null;
+      }
+    },
     triggerSummarySnackbar({ title, workforce = '', workforceLabel = '', workforceIcon = '', section = '', corporal = '', date = '', days = '', amount = '', icon = 'mdi-check-circle', iconColor = 'success' }) {
-      clearInterval(this.snackbarTimer);
+      this.clearSnackbarTimer();
       this.summarySnackbar = {
         show: true,
         title,
@@ -3842,10 +3925,10 @@ export default {
         iconColor,
       };
       this.snackbarProgress = 100;
-      this.snackbarTimer = setInterval(() => {
+      this.snackbarTimer = window.setInterval(() => {
         this.snackbarProgress -= 1.25;
         if (this.snackbarProgress <= 0) {
-          clearInterval(this.snackbarTimer);
+          this.clearSnackbarTimer();
           this.summarySnackbar.show = false;
         }
       }, 100);
@@ -3928,6 +4011,215 @@ export default {
     _getMonthKey() {
       return `${this.currentYear}-${String(this.currentMonth + 1).padStart(2, '0')}`;
     },
+    isCellSyncing(dateStr) {
+      return Boolean(dateStr && Number(this.syncingCellDates?.[dateStr] || 0) > 0);
+    },
+    isCellJustSynced(dateStr) {
+      return Boolean(dateStr && this.justSyncedCellDates?.[dateStr]);
+    },
+    _getVisibleCalendarDateSet() {
+      const set = new Set();
+      for (const c of (this.calendarCells || [])) {
+        if (c && !c.isOutside && c.dateStr) {
+          set.add(c.dateStr);
+        }
+      }
+      return set;
+    },
+    _clearPositionalCellStates() {
+      if (this._positionalSyncTimer) {
+        clearTimeout(this._positionalSyncTimer);
+        this._positionalSyncTimer = null;
+      }
+      if (this._pendingPositionalDates) {
+        this._pendingPositionalDates.clear();
+      }
+      if (this._justSyncedTimers) {
+        Object.values(this._justSyncedTimers).forEach((t) => clearTimeout(t));
+        this._justSyncedTimers = {};
+      }
+      this.syncingCellDates = {};
+      this.justSyncedCellDates = {};
+    },
+    _markCellsSyncing(dates) {
+      if (!dates || !dates.length) return;
+      const next = { ...this.syncingCellDates };
+      for (const d of dates) {
+        next[d] = Number(next[d] || 0) + 1;
+      }
+      this.syncingCellDates = next;
+
+      let justChanged = false;
+      const nextJust = { ...this.justSyncedCellDates };
+      for (const d of dates) {
+        if (nextJust[d]) {
+          delete nextJust[d];
+          justChanged = true;
+        }
+        if (this._justSyncedTimers && this._justSyncedTimers[d]) {
+          clearTimeout(this._justSyncedTimers[d]);
+          delete this._justSyncedTimers[d];
+        }
+      }
+      if (justChanged) {
+        this.justSyncedCellDates = nextJust;
+      }
+    },
+    _unmarkCellsSyncing(dates, { flashJustSynced = true } = {}) {
+      if (!dates || !dates.length) return;
+      const next = { ...this.syncingCellDates };
+      const finishedDates = [];
+      for (const d of dates) {
+        const remaining = Math.max(0, Number(next[d] || 0) - 1);
+        if (remaining <= 0) {
+          delete next[d];
+          finishedDates.push(d);
+        } else {
+          next[d] = remaining;
+        }
+      }
+      this.syncingCellDates = next;
+
+      if (flashJustSynced && finishedDates.length) {
+        const prefersReduced = typeof window !== 'undefined'
+          && typeof window.matchMedia === 'function'
+          && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!prefersReduced) {
+          if (!this._justSyncedTimers) this._justSyncedTimers = {};
+          const nextJust = { ...this.justSyncedCellDates };
+          for (const d of finishedDates) {
+            nextJust[d] = true;
+            if (this._justSyncedTimers[d]) clearTimeout(this._justSyncedTimers[d]);
+            this._justSyncedTimers[d] = setTimeout(() => {
+              if (this.justSyncedCellDates && this.justSyncedCellDates[d]) {
+                const cleaned = { ...this.justSyncedCellDates };
+                delete cleaned[d];
+                this.justSyncedCellDates = cleaned;
+              }
+              if (this._justSyncedTimers) delete this._justSyncedTimers[d];
+            }, 900);
+          }
+          this.justSyncedCellDates = nextJust;
+        }
+      }
+    },
+    async syncCellsPositionally(dates, {
+      refreshSummary = true,
+      refreshBreakdown = true,
+      refreshDayDetailIfOpen = true,
+      minSkeletonMs = 240,
+      alreadyMarkedSyncing = false,
+    } = {}) {
+      const visibleSet = this._getVisibleCalendarDateSet();
+      const targetDates = [...new Set(
+        (Array.isArray(dates) ? dates : [dates])
+          .map((d) => normalizeYmd(d))
+          .filter((d) => d && visibleSet.has(d))
+      )].sort();
+
+      if (!targetDates.length) {
+        return;
+      }
+
+      if (!alreadyMarkedSyncing) {
+        this._markCellsSyncing(targetDates);
+      }
+
+      const startTs = Date.now();
+      const targetDateSet = new Set(targetDates);
+      let refreshRes = null;
+      try {
+        const fetchTask = typeof this.activityStore.refreshDates === 'function'
+          ? this.activityStore.refreshDates(targetDates, {
+              year: this.currentYear,
+              month: this.currentMonth + 1,
+              workforceIds: this.noWorkforceSelected ? [] : [...this.effectiveWorkforceIds],
+              noWorkforceSelected: this.noWorkforceSelected,
+            })
+          : this.loadActivities({ silent: true });
+
+        refreshRes = await fetchTask;
+
+        if (!refreshRes?.stale) {
+          const remainingMs = minSkeletonMs - (Date.now() - startTs);
+          if (remainingMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, remainingMs));
+          }
+        }
+      } catch (err) {
+        console.error('[FortnightManagement] Positional cell sync failed:', err);
+      } finally {
+        this._unmarkCellsSyncing(targetDates, { flashJustSynced: !refreshRes?.stale });
+      }
+
+      if (refreshRes?.stale) {
+        return;
+      }
+
+      this._lastWsSeq = getWsReconnectSeq();
+
+      const followUpTasks = [];
+      if (refreshSummary) followUpTasks.push(this.loadSummary({ silent: true }));
+      if (refreshBreakdown) followUpTasks.push(this.loadBreakdown({ silent: true }));
+      if (
+        refreshDayDetailIfOpen &&
+        this.dayDetailDialog &&
+        this.dayDetailDate &&
+        targetDateSet.has(normalizeYmd(this.dayDetailDate))
+      ) {
+        followUpTasks.push(this.refreshDayDetail());
+      }
+      if (followUpTasks.length) {
+        await Promise.allSettled(followUpTasks);
+      }
+    },
+    _queuePositionalCellSync(dates) {
+      const visibleSet = this._getVisibleCalendarDateSet();
+      const validDates = [...new Set(
+        (Array.isArray(dates) ? dates : [dates])
+          .map((d) => normalizeYmd(d))
+          .filter((d) => d && visibleSet.has(d))
+      )];
+      if (!validDates.length) return;
+
+      if (!this._isActive) {
+        if (!this._dirtyCellDates) this._dirtyCellDates = new Set();
+        validDates.forEach((d) => this._dirtyCellDates.add(d));
+        return;
+      }
+
+      if (!this._pendingPositionalDates) this._pendingPositionalDates = new Set();
+      const newlyQueued = [];
+      for (const d of validDates) {
+        if (!this._pendingPositionalDates.has(d)) {
+          this._pendingPositionalDates.add(d);
+          newlyQueued.push(d);
+        }
+      }
+      if (newlyQueued.length) {
+        this._markCellsSyncing(newlyQueued);
+      }
+
+      clearTimeout(this._positionalSyncTimer);
+      this._positionalSyncTimer = setTimeout(() => {
+        this._positionalSyncTimer = null;
+        const batchDates = [...this._pendingPositionalDates];
+        this._pendingPositionalDates.clear();
+        if (!batchDates.length) return;
+        if (!this._isActive) {
+          this._unmarkCellsSyncing(batchDates, { flashJustSynced: false });
+          if (!this._dirtyCellDates) this._dirtyCellDates = new Set();
+          batchDates.forEach((d) => this._dirtyCellDates.add(d));
+          return;
+        }
+        this.syncCellsPositionally(batchDates, {
+          refreshSummary: true,
+          refreshBreakdown: true,
+          refreshDayDetailIfOpen: true,
+          alreadyMarkedSyncing: true,
+        });
+      }, 120);
+    },
     _scheduleDeferredBreakdownSync(includeActivitiesAndSummary = false) {
       if (!this._isActive) {
         this._fortnightDirty = true;
@@ -3948,12 +4240,12 @@ export default {
         try {
           await Promise.all([
             runFull
-              ? this.loadActivities()
+              ? this.loadActivities({ silent: true })
               : (this.noWorkforceSelected
-                  ? this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1)
+                  ? this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1, { silent: true })
                   : Promise.resolve()),
-            this.loadSummary(),
-            this.loadBreakdown(),
+            this.loadSummary({ silent: true }),
+            this.loadBreakdown({ silent: true }),
           ]);
           if (runFull && this.dayDetailDialog && this.dayDetailDate) {
             await this.refreshDayDetail();
@@ -3964,20 +4256,64 @@ export default {
         }
       }, 450);
     },
-    _patchFortnightSummaryDelta(ymd, deltaPrice, deltaCount) {
-      const s = this.activityStore.summary;
-      if (!s || !ymd || (deltaPrice === 0 && deltaCount === 0)) return;
-      const day = Number(ymd.slice(8, 10));
-      const targetKey = day <= 15 ? 'first_fortnight' : 'second_fortnight';
-      const bucket = s[targetKey];
-      if (bucket) {
-        bucket.total = Math.max(0, Math.round((Number(bucket.total || 0) + deltaPrice) * 100) / 100);
+    _triggerBulkFortnightSummarySnackbar(data, rd, source, affectedDates = []) {
+      const insertedCount = Number(rd.inserted_count ?? 0);
+      const updatedCount = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
+      const deletedCount = Number(rd.deleted_count ?? 0);
+      const rolledBackCount = Number(rd.rolled_back_count ?? 0);
+      const affectedCount = Number(
+        rd.affected_count ?? (insertedCount + updatedCount + deletedCount + rolledBackCount)
+      );
+      const moduleLabel = this.$t('fortnight_activities');
+      const countParts = [];
+      if (rolledBackCount > 0) {
+        countParts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBackCount, module: moduleLabel }));
+      } else {
+        if (insertedCount > 0) {
+          countParts.push(this.$t('bulk_ws_summary_created', { count: insertedCount, module: moduleLabel }));
+        }
+        if (updatedCount > 0) {
+          countParts.push(
+            insertedCount > 0
+              ? this.$t('bulk_ws_summary_updated_count', { count: updatedCount })
+              : this.$t('bulk_ws_summary_records', { count: updatedCount, module: moduleLabel })
+          );
+        }
+        if (deletedCount > 0) {
+          countParts.push(this.$t('bulk_ws_summary_deleted', { count: deletedCount, module: moduleLabel }));
+        }
+        if (!countParts.length && affectedCount > 0) {
+          countParts.push(this.$t('bulk_ws_summary_synced', { count: affectedCount, module: moduleLabel }));
+        }
       }
-      s.month_total = Math.max(0, Math.round((Number(s.month_total || 0) + deltaPrice) * 100) / 100);
+      const isAiSource = source === 'ai_data_entry' || source === 'ai_mutation' || Boolean(rd.ai_mutation);
+      const actorName = data?.user_name || data?.actor_name || rd.user_name || this.$t('system');
+      const dateSummary = affectedDates.length
+        ? (affectedDates.length <= 3 ? affectedDates.join(', ') : `${affectedDates[0]} → ${affectedDates[affectedDates.length - 1]}`)
+        : (Array.isArray(rd.affected_months) && rd.affected_months.length
+            ? rd.affected_months.slice(0, 3).join(', ')
+            : (normalizeYmd(rd.date || data?.date) || ''));
+      const totalAmt = rd.total_price ?? rd.price ?? data?.price;
+      this.triggerSummarySnackbar({
+        title: isAiSource
+          ? `${this.$t('ai_ws_summary_prefix')} • ${this.$t('realtime_sync')}`
+          : this.$t('realtime_sync'),
+        workforce: actorName,
+        workforceLabel: this.$t('updated_by'),
+        workforceIcon: isAiSource ? 'mdi-robot-outline' : 'mdi-account-circle-outline',
+        date: dateSummary,
+        days: countParts.length
+          ? countParts.join(' • ')
+          : this.$t('bulk_ws_summary_module_synced', { module: moduleLabel }),
+        amount: totalAmt ? `${this.formatNumber(totalAmt)} ${this.main.currency || 'DH'}` : '',
+        icon: rolledBackCount > 0 ? 'mdi-undo-variant' : (isAiSource ? 'mdi-creation-outline' : 'mdi-sync'),
+        iconColor: rolledBackCount > 0 ? 'warning' : '#42A5F5',
+      });
     },
     /**
      * Handle real-time model change events from AI Assistant or WebSocket.
-     * Surgically patches FortnightActivity records matching active YYYY-MM in memory.
+     * Positionally syncs ONLY affected calendar cells (showing per-cell skeletons)
+     * without wiping unrelated cells into full-calendar loading states.
      */
     handleModelChanged(data) {
       if (!data) return;
@@ -3985,7 +4321,8 @@ export default {
       const relevantModels = ['FortnightActivity', 'Corporal', 'Section', 'Workforce', 'Team'];
       if (!relevantModels.includes(model)) return;
 
-      const source = String(recordData?.source ?? data?.source ?? '').toLowerCase();
+      const rd = (recordData && typeof recordData === 'object') ? recordData : {};
+      const source = String(rd.source ?? data?.source ?? '').toLowerCase();
       const isOwnActor = Boolean(
         isLocal ||
         data?._isOwnAction ||
@@ -3996,175 +4333,104 @@ export default {
         isBulkSummary ||
         source === 'ai_data_entry' ||
         (requiresRefresh && !recordId) ||
-        Boolean(recordData?.requires_refresh || data?.requires_refresh)
+        Boolean(rd.requires_refresh || data?.requires_refresh)
       );
 
       if (model === 'FortnightActivity') {
         const activeYm = this._getMonthKey();
-        if (isBulkEvent) {
-          this._scheduleDeferredBreakdownSync(true);
-          if (!isOwnActor && this._isActive) {
-            const rd = recordData || {};
-            const insertedCount = Number(rd.inserted_count ?? 0);
-            const updatedCount = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
-            const deletedCount = Number(rd.deleted_count ?? 0);
-            const rolledBackCount = Number(rd.rolled_back_count ?? 0);
-            const affectedCount = Number(
-              rd.affected_count ?? (insertedCount + updatedCount + deletedCount + rolledBackCount)
-            );
-            const moduleLabel = this.$t('fortnight_activities');
-            const countParts = [];
-            if (rolledBackCount > 0) {
-              countParts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBackCount, module: moduleLabel }));
-            } else {
-              if (insertedCount > 0) {
-                countParts.push(this.$t('bulk_ws_summary_created', { count: insertedCount, module: moduleLabel }));
-              }
-              if (updatedCount > 0) {
-                countParts.push(
-                  insertedCount > 0
-                    ? this.$t('bulk_ws_summary_updated_count', { count: updatedCount })
-                    : this.$t('bulk_ws_summary_records', { count: updatedCount, module: moduleLabel })
-                );
-              }
-              if (deletedCount > 0) {
-                countParts.push(this.$t('bulk_ws_summary_deleted', { count: deletedCount, module: moduleLabel }));
-              }
-              if (!countParts.length && affectedCount > 0) {
-                countParts.push(this.$t('bulk_ws_summary_synced', { count: affectedCount, module: moduleLabel }));
-              }
-            }
-            const isAiSource = source === 'ai_data_entry' || source === 'ai_mutation' || Boolean(rd.ai_mutation);
-            const actorName = data?.user_name || data?.actor_name || rd.user_name || this.$t('system');
-            const affectedMonths = Array.isArray(rd.affected_months) && rd.affected_months.length
-              ? rd.affected_months.slice(0, 3).join(', ')
-              : (normalizeYmd(rd.date || data?.date) || '');
-            const totalAmt = rd.total_price ?? rd.price ?? data?.price;
-            this.triggerSummarySnackbar({
-              title: isAiSource
-                ? `${this.$t('ai_ws_summary_prefix')} • ${this.$t('realtime_sync')}`
-                : this.$t('realtime_sync'),
-              workforce: actorName,
-              workforceLabel: this.$t('updated_by'),
-              workforceIcon: isAiSource ? 'mdi-robot-outline' : 'mdi-account-circle-outline',
-              date: affectedMonths,
-              days: countParts.length
-                ? countParts.join(' • ')
-                : this.$t('bulk_ws_summary_module_synced', { module: moduleLabel }),
-              amount: totalAmt ? `${this.formatNumber(totalAmt)} ${this.main.currency || 'DH'}` : '',
-              icon: rolledBackCount > 0 ? 'mdi-undo-variant' : (isAiSource ? 'mdi-creation-outline' : 'mdi-sync'),
-              iconColor: rolledBackCount > 0 ? 'warning' : '#42A5F5',
-            });
-          }
-          return;
+        const existingAct = recordId
+          ? (this.activityStore.activities || []).find((a) => Number(a?.id) === recordId) || null
+          : null;
+        const prevYmd = normalizeYmd(existingAct?.date);
+
+        const rawDates = [];
+        if (Array.isArray(rd.affected_dates)) rawDates.push(...rd.affected_dates);
+        if (Array.isArray(data?.affected_dates)) rawDates.push(...data.affected_dates);
+        if (rd.date) rawDates.push(rd.date);
+        if (rd.old_date) rawDates.push(rd.old_date);
+        if (data?.date) rawDates.push(data.date);
+        if (data?.old_date) rawDates.push(data.old_date);
+        if (prevYmd) rawDates.push(prevYmd);
+
+        const allAffectedDates = [...new Set(rawDates.map((d) => normalizeYmd(d)).filter(Boolean))].sort();
+        const visibleSet = this._getVisibleCalendarDateSet();
+        const visibleDates = allAffectedDates.filter((d) => visibleSet.has(d));
+        const isDatesTruncated = Boolean(rd.affected_dates_truncated || data?.affected_dates_truncated);
+
+        const payloadWfIds = [];
+        if (Array.isArray(rd.workforce_ids)) payloadWfIds.push(...rd.workforce_ids);
+        else if (Array.isArray(data?.workforce_ids)) payloadWfIds.push(...data.workforce_ids);
+        const singleWfId = Number(rd.workforce_id ?? data?.workforce_id ?? existingAct?.workforce_id ?? 0);
+        if (singleWfId > 0) payloadWfIds.push(singleWfId);
+        const normalizedWfIds = [...new Set(payloadWfIds.map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+
+        let matchesWorkforceFilter = true;
+        if (!this.noWorkforceSelected && normalizedWfIds.length > 0 && !existingAct) {
+          const selectedSet = new Set((this.effectiveWorkforceIds || []).map(Number));
+          matchesWorkforceFilter = normalizedWfIds.some((id) => selectedSet.has(id));
         }
 
-        const ymd = normalizeYmd(recordData?.date || data?.date);
-        const existingIdx = recordId
-          ? (this.activityStore.activities || []).findIndex(a => Number(a?.id) === recordId)
-          : -1;
-        const prevAct = existingIdx !== -1 ? { ...this.activityStore.activities[existingIdx] } : null;
-        const prevYmd = normalizeYmd(prevAct?.date);
-        const inActiveMonth = Boolean((ymd && ymd.startsWith(activeYm)) || (prevYmd && prevYmd.startsWith(activeYm)));
-
-        if (!inActiveMonth && existingIdx === -1) {
-          // Record belongs to another month/year — do nothing
-          return;
-        }
-
-        const wfId = Number(recordData?.workforce_id || prevAct?.workforce_id || 0);
-        const matchesWorkforceFilter = this.noWorkforceSelected
-          || !wfId
-          || this.effectiveWorkforceIds.some(id => Number(id) === wfId)
-          || existingIdx !== -1;
-
-        if (action === 'deleted') {
-          if (existingIdx !== -1) {
-            this.activityStore.activities.splice(existingIdx, 1);
-            this._patchFortnightSummaryDelta(prevYmd || ymd, -Number(prevAct.price || 0), -1);
-          }
-          if (this.dayDetailDialog && (!ymd || ymd === this.dayDetailDate)) {
-            patchUnscopedList(this.dayDetailActivities, data);
-          }
-          if (this.noWorkforceSelected && (ymd || prevYmd)) {
-            const targetYmd = ymd || prevYmd;
-            const dtIdx = (this.activityStore.dailyTotals || []).findIndex(dt => dt.date === targetYmd);
-            if (dtIdx !== -1 && recordData?.price !== undefined) {
-              const cur = this.activityStore.dailyTotals[dtIdx];
-              const nextTotal = Math.max(0, Math.round((Number(cur.total_price || 0) - Number(recordData.price || 0)) * 100) / 100);
-              const nextCount = Math.max(0, Number(cur.count || 0) - 1);
-              if (nextCount === 0) this.activityStore.dailyTotals.splice(dtIdx, 1);
-              else this.activityStore.dailyTotals.splice(dtIdx, 1, { ...cur, total_price: nextTotal, count: nextCount });
-            }
-          }
-          this._scheduleDeferredBreakdownSync(false);
-        } else if (recordData) {
-          if (ymd && !ymd.startsWith(activeYm)) {
-            if (existingIdx !== -1) {
-              this.activityStore.activities.splice(existingIdx, 1);
-              this._patchFortnightSummaryDelta(prevYmd, -Number(prevAct.price || 0), -1);
-            }
-            if (this.dayDetailDialog && prevYmd === this.dayDetailDate) {
-              const dIdx = this.dayDetailActivities.findIndex(a => Number(a?.id) === recordId);
-              if (dIdx !== -1) this.dayDetailActivities.splice(dIdx, 1);
-            }
-            this._scheduleDeferredBreakdownSync(false);
+        // Case 1: Specific visible dates identified (and not truncated) -> true positional cell sync
+        if (!isDatesTruncated && allAffectedDates.length > 0) {
+          if (!visibleDates.length) {
+            // All affected dates belong to other month(s) — skip cleanly
             return;
           }
 
-          if (!this.noWorkforceSelected && matchesWorkforceFilter) {
-            patchUnscopedList(this.activityStore.activities, data, {
-              mapFn: (r) => ({ ...r, date: normalizeYmd(r.date) || r.date }),
-            });
-            if (prevAct) {
-              this._patchFortnightSummaryDelta(prevYmd || ymd, Number(recordData.price || 0) - Number(prevAct.price || 0), 0);
+          if (!matchesWorkforceFilter) {
+            // Unrelated worker(s) while filtered: do NOT skeleton/update filtered calendar cells,
+            // only keep open day-detail modal fresh if it's currently viewing one of those dates.
+            if (this.dayDetailDialog && this.dayDetailDate && visibleDates.includes(normalizeYmd(this.dayDetailDate))) {
+              this.refreshDayDetail();
+            }
+            return;
+          }
+
+          this._queuePositionalCellSync(visibleDates);
+
+          if (!isOwnActor && this._isActive) {
+            if (isBulkEvent || visibleDates.length > 1) {
+              this._triggerBulkFortnightSummarySnackbar(data, rd, source, visibleDates);
             } else {
-              this._patchFortnightSummaryDelta(ymd, Number(recordData.price || 0), 1);
-            }
-          } else if (this.noWorkforceSelected && ymd) {
-            if (action === 'created') {
-              const dtIdx = (this.activityStore.dailyTotals || []).findIndex(dt => dt.date === ymd);
-              const addPrice = Number(recordData.price || 0);
-              if (dtIdx !== -1) {
-                const cur = this.activityStore.dailyTotals[dtIdx];
-                this.activityStore.dailyTotals.splice(dtIdx, 1, {
-                  ...cur,
-                  total_price: Math.round((Number(cur.total_price || 0) + addPrice) * 100) / 100,
-                  count: Number(cur.count || 0) + 1,
-                });
-              } else {
-                this.activityStore.dailyTotals.push({ date: ymd, total_price: addPrice, count: 1 });
-              }
-              this._patchFortnightSummaryDelta(ymd, addPrice, 1);
+              const displayYmd = normalizeYmd(rd.date || data?.date) || visibleDates[0] || '';
+              this.triggerSummarySnackbar({
+                title: this.$t('realtime_sync'),
+                workforce: rd.workforce?.full_name || data?.workforce_name || data?.user_name || '',
+                workforceLabel: rd.workforce?.full_name || data?.workforce_name ? this.$t('workforce') : this.$t('updated_by'),
+                date: displayYmd,
+                amount: (rd.price ?? data?.price)
+                  ? `${this.formatNumber(rd.price ?? data?.price)} ${this.main.currency || 'DH'}`
+                  : '',
+                icon: action === 'deleted' ? 'mdi-delete-outline' : 'mdi-sync',
+                iconColor: action === 'deleted' ? 'error' : '#42A5F5',
+              });
             }
           }
-
-          if (this.dayDetailDialog && ymd === this.dayDetailDate) {
-            patchUnscopedList(this.dayDetailActivities, data, {
-              mapFn: (r) => ({ ...r, date: normalizeYmd(r.date) || r.date }),
-            });
-          }
-
-          this._scheduleDeferredBreakdownSync(false);
-        } else {
-          this._scheduleDeferredBreakdownSync(true);
+          return;
         }
 
-        if (!isOwnActor && this._isActive && matchesWorkforceFilter) {
-          this.triggerSummarySnackbar({
-            title: this.$t('realtime_sync') || 'Real-time Update',
-            workforce: recordData?.workforce?.full_name || data?.workforce_name || '',
-            date: ymd || data?.date || '',
-            amount: (recordData?.price ?? data?.price) ? `${this.formatNumber(recordData?.price ?? data?.price)} ${this.main.currency || 'DH'}` : '',
-            icon: 'mdi-sync',
-            iconColor: '#42A5F5',
-          });
+        // Case 2: Generic or truncated bulk event with no specific date list -> silent background refresh (NEVER 35-cell skeleton)
+        if (
+          Array.isArray(rd.affected_months) &&
+          rd.affected_months.length > 0 &&
+          !rd.affected_months.includes(activeYm)
+        ) {
+          return;
+        }
+
+        if (!matchesWorkforceFilter) {
+          return;
+        }
+
+        this._scheduleDeferredBreakdownSync(true);
+        if (!isOwnActor && this._isActive) {
+          this._triggerBulkFortnightSummarySnackbar(data, rd, source, []);
         }
         return;
       }
 
       // OnlineUsers.js already patches Workforce / Section / Corporal / Team stores on WS;
-      // only do a full store fetch if explicitly bulk/refresh, then debounce refresh cleanly.
+      // only do a full store fetch if explicitly bulk/refresh, then debounce silent refresh cleanly.
       if (isBulkEvent) {
         if (model === 'Workforce') this.workforceStore.fetch();
         if (model === 'Section') this.sectionStore.fetch();
@@ -5241,12 +5507,10 @@ export default {
           iconColor: 'error',
         });
 
-        // Reset selection and reload
+        // Reset selection and positionally sync ONLY deleted dates
         this.selectedDates = [];
         this.multiSelectMode = false;
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        await this.syncCellsPositionally(dates);
       } catch (e) {
         console.error(e);
         this.notification.push({ title: this.$t('error'), message: this.$t('workforce_delete_error'), icon: 'mdi-alert-circle', color: 'error' });
@@ -5404,10 +5668,7 @@ export default {
         this.dayDetailAddForm.price = 0;
         this.dayDetailShowAddForm = false;
 
-        await this.refreshDayDetail();
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        await this.syncCellsPositionally([this.dayDetailDate]);
       } catch (e) {
         console.error(e);
       }
@@ -5457,10 +5718,7 @@ export default {
 
         this.dayDetailEditingId = null;
 
-        await this.refreshDayDetail();
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        await this.syncCellsPositionally([normalizeYmd(act.date), normalizeYmd(this.dayDetailDate)].filter(Boolean));
       } catch (e) {
         console.error(e);
       }
@@ -5479,12 +5737,11 @@ export default {
           this.online.notifySuccess(this.$t('all_activities_deleted') || 'All day activities deleted successfully');
         }
 
+        const targetDate = this.dayDetailDate;
         this.dayDetailActivities = [];
         this.dayDetailDialog = false;
 
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        await this.syncCellsPositionally([targetDate], { refreshDayDetailIfOpen: false });
       } catch (e) {
         console.error(e);
       }
@@ -5516,9 +5773,16 @@ export default {
           fields,
         });
 
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        const targetDate = normalizeYmd(act.date) || normalizeYmd(this.dayDetailDate);
+        if (targetDate) {
+          await this.syncCellsPositionally([targetDate], { refreshDayDetailIfOpen: false });
+        } else {
+          await Promise.all([
+            this.loadActivities({ silent: true }),
+            this.loadSummary({ silent: true }),
+            this.loadBreakdown({ silent: true }),
+          ]);
+        }
 
         if (!this.dayDetailActivities.length) {
           this.dayDetailDialog = false;
@@ -5569,28 +5833,36 @@ export default {
     onWorkforceChange() {
       // loadActivities triggered by watcher on selectedWorkforceIds
     },
-    async loadActivities() {
-      this.activitiesLoading = true;
+    async loadActivities(options = {}) {
+      const silent = Boolean(options && options.silent);
+      if (!silent) {
+        this.activitiesLoading = true;
+      }
       try {
         if (this.noWorkforceSelected) {
           // Fetch aggregated daily totals for all workforces
-          this.activityStore.activities = [];
-          await this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1);
+          if (!silent) this.activityStore.activities = [];
+          await this.activityStore.fetchDailyTotals(this.currentYear, this.currentMonth + 1, { silent });
         } else {
           // Fetch activities for ALL selected workforces for the full month
-          this.activityStore.dailyTotals = [];
-          await this.activityStore.fetchActivities(this.effectiveWorkforceIds, this.currentYear, this.currentMonth + 1);
+          if (!silent) this.activityStore.dailyTotals = [];
+          await this.activityStore.fetchActivities(this.effectiveWorkforceIds, this.currentYear, this.currentMonth + 1, null, { silent });
         }
         this._loadedMonthKey = this._getMonthKey();
         this._hasLoaded = true;
         this._lastWsSeq = getWsReconnectSeq();
       } finally {
-        this.activitiesLoading = false;
+        if (!silent) {
+          this.activitiesLoading = false;
+        }
       }
     },
     /** Load summary - filters only by workforce(s) and month/year */
-    async loadSummary() {
-      this.summaryLoading = true;
+    async loadSummary(options = {}) {
+      const silent = Boolean(options && options.silent);
+      if (!silent) {
+        this.summaryLoading = true;
+      }
       try {
         const params = {
           year: this.currentYear,
@@ -5602,14 +5874,19 @@ export default {
           params.workforce_ids = this.effectiveWorkforceIds;
         }
 
-        await this.activityStore.fetchSummary(params);
+        await this.activityStore.fetchSummary(params, { silent });
       } finally {
-        this.summaryLoading = false;
+        if (!silent) {
+          this.summaryLoading = false;
+        }
       }
     },
     /** Load breakdown - same filter as summary */
-    async loadBreakdown() {
-      this.breakdownLoading = true;
+    async loadBreakdown(options = {}) {
+      const silent = Boolean(options && options.silent);
+      if (!silent) {
+        this.breakdownLoading = true;
+      }
       try {
         const params = {
           year: this.currentYear,
@@ -5618,9 +5895,11 @@ export default {
         if (this.effectiveWorkforceIds && this.effectiveWorkforceIds.length > 0) {
           params.workforce_ids = this.effectiveWorkforceIds;
         }
-        await this.activityStore.fetchBreakdown(params);
+        await this.activityStore.fetchBreakdown(params, { silent });
       } finally {
-        this.breakdownLoading = false;
+        if (!silent) {
+          this.breakdownLoading = false;
+        }
       }
     },
     /** Export activities to Excel - exports exactly what is displayed on screen */
@@ -5922,10 +6201,8 @@ export default {
           fields,
         });
 
-        // Reload activities, summary and breakdown
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        // Positionally sync ONLY the affected date cell, summary, and breakdown
+        await this.syncCellsPositionally([this.selectedDate]);
 
       } catch (e) {
         console.error('Error submitting activity:', e);
@@ -5937,6 +6214,7 @@ export default {
     editActivity(act) {
       this.editForm = {
         id: act.id,
+        date: normalizeYmd(act.date) || '',
         section_id: act.section_id,
         corporal_id: act.corporal_id,
         price: parseFloat(act.price) || 0,
@@ -5977,13 +6255,18 @@ export default {
           iconColor: '#42A5F5',
         });
 
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
-
-        // Refresh day detail dialog if open
-        if (this.dayDetailDialog && this.dayDetailDate) {
-          this.dayDetailActivities = await this.activityStore.fetchActivitiesByDate(this.dayDetailDate);
+        const editDates = [normalizeYmd(this.editForm.date), normalizeYmd(updatedAct?.date)].filter(Boolean);
+        if (editDates.length) {
+          await this.syncCellsPositionally(editDates);
+        } else {
+          await Promise.all([
+            this.loadActivities({ silent: true }),
+            this.loadSummary({ silent: true }),
+            this.loadBreakdown({ silent: true }),
+          ]);
+          if (this.dayDetailDialog && this.dayDetailDate) {
+            await this.refreshDayDetail();
+          }
         }
       } catch (e) {
         console.error(e);
@@ -6019,9 +6302,16 @@ export default {
           iconColor: 'error',
         });
 
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        const delDate = normalizeYmd(act.date);
+        if (delDate) {
+          await this.syncCellsPositionally([delDate]);
+        } else {
+          await Promise.all([
+            this.loadActivities({ silent: true }),
+            this.loadSummary({ silent: true }),
+            this.loadBreakdown({ silent: true }),
+          ]);
+        }
       } catch (e) {
         console.error(e);
       }
@@ -6060,10 +6350,8 @@ export default {
           iconColor: 'error',
         });
 
-        // Reload
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        // Positionally sync ONLY the deleted date cell
+        await this.syncCellsPositionally([this.selectedDate]);
       } catch (e) {
         console.error(e);
         this.notification.push({ title: this.$t('error'), message: this.$t('workforce_delete_error'), icon: 'mdi-alert-circle', color: 'error' });
@@ -6110,10 +6398,8 @@ export default {
           iconColor: 'error',
         });
 
-        // Reload
-        await this.loadActivities();
-        await this.loadSummary();
-        await this.loadBreakdown();
+        // Positionally sync ONLY the cleared cell
+        await this.syncCellsPositionally([cell.dateStr]);
       } catch (e) {
         console.error(e);
         this.notification.push({ title: this.$t('error'), message: this.$t('workforce_delete_error'), icon: 'mdi-alert-circle', color: 'error' });
@@ -8920,15 +9206,230 @@ export default {
   background: rgba(66, 165, 245, 0.08) !important;
 }
 
-/* Skeleton Loaders Styling in Fortnight Management */
+/* Skeleton Loaders & Positional Cell Sync Styling (Light + Dark Theme-Matched) */
+@keyframes fnm-cell-skel-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+@keyframes fnm-cell-sync-dot-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+@keyframes fnm-cell-just-synced-ring {
+  0% {
+    box-shadow: inset 0 0 0 1.5px rgba(66, 165, 245, 0.72);
+    background-color: rgba(66, 165, 245, 0.12);
+  }
+  70% {
+    box-shadow: inset 0 0 0 1px rgba(66, 165, 245, 0.22);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px rgba(66, 165, 245, 0);
+  }
+}
+
+/* Initial full-calendar skeleton cells: blend seamlessly into .fnm-cal-card (no opaque mismatch) */
 .fnm-cal-cell--skeleton {
   pointer-events: none !important;
   cursor: default !important;
-  background: var(--app-surface, #FFFFFF) !important;
+  background: transparent !important;
 }
 .v-theme--dark .fnm-cal-cell--skeleton {
-  background: var(--app-surface, #131B2E) !important;
+  background: transparent !important;
+  border-right-color: rgba(66, 165, 245, 0.10) !important;
+  border-bottom-color: rgba(66, 165, 245, 0.10) !important;
 }
+
+/* Positional per-cell syncing state (ONLY the affected cell(s); outweighs --multi in Light & Dark) */
+.fnm-cal-cell.fnm-cal-cell--syncing,
+.fnm-cal-cell.fnm-cal-cell--multi.fnm-cal-cell--syncing {
+  background: rgba(66, 165, 245, 0.05) !important;
+  box-shadow: inset 0 0 0 1px rgba(66, 165, 245, 0.34);
+  cursor: progress !important;
+}
+.v-theme--dark .fnm-cal-cell.fnm-cal-cell--syncing,
+.v-theme--dark .fnm-cal-cell.fnm-cal-cell--multi.fnm-cal-cell--syncing {
+  background: rgba(66, 165, 245, 0.07) !important;
+  box-shadow: inset 0 0 0 1px rgba(66, 165, 245, 0.42);
+}
+
+/* Brief subtle Workforce blue highlight after positional cell sync completes */
+.fnm-cal-cell--just-synced {
+  animation: fnm-cell-just-synced-ring 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Tiny syncing pulse dot in .fnm-cal-day-header while cell refreshes */
+.fnm-cell-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #42A5F5;
+  box-shadow: 0 0 6px rgba(66, 165, 245, 0.55);
+  animation: fnm-cell-sync-dot-pulse 1.1s ease-in-out infinite;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+/* Custom zero-CLS theme-adaptive calendar cell skeleton bones (zero Vuetify grey wrapper) */
+.fnm-cell-skel-wrap {
+  pointer-events: none;
+  user-select: none;
+}
+.fnm-cell-skel-bone {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  background: rgba(15, 23, 42, 0.08);
+}
+.fnm-cell-skel-bone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: fnm-cell-skel-shimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Day number badge bone (used only in initial full-calendar skeleton) */
+.fnm-cell-skel-day-badge {
+  width: 24px;
+  height: 18px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.07);
+}
+.v-theme--dark .fnm-cell-skel-day-badge {
+  background: rgba(148, 163, 184, 0.16);
+}
+.v-theme--dark .fnm-cell-skel-day-badge::after {
+  background: linear-gradient(
+    90deg,
+    rgba(144, 202, 249, 0) 0%,
+    rgba(144, 202, 249, 0.20) 50%,
+    rgba(144, 202, 249, 0) 100%
+  );
+}
+
+/* Overview mode summary-chip skeleton (mirrors .fnm-summary-chip exact geometry) */
+.fnm-cell-skel-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 6px;
+  min-height: 38px;
+  border-radius: 7px;
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(21, 101, 192, 0.08);
+  border: 1px solid rgba(66, 165, 245, 0.20);
+}
+.fnm-cell-skel-summary .fnm-cell-skel-bone {
+  background: rgba(21, 101, 192, 0.14);
+}
+.fnm-cell-skel-summary-amt {
+  height: 12px;
+  width: 78%;
+  border-radius: 4px;
+}
+.fnm-cell-skel-summary-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.fnm-cell-skel-summary-cnt {
+  height: 13px;
+  width: 34%;
+  border-radius: 4px;
+}
+.fnm-cell-skel-summary-arrow {
+  height: 10px;
+  width: 10px;
+  border-radius: 3px;
+}
+.v-theme--dark .fnm-cell-skel-summary {
+  background: rgba(21, 101, 192, 0.22);
+  border-color: rgba(66, 165, 245, 0.28);
+}
+.v-theme--dark .fnm-cell-skel-summary .fnm-cell-skel-bone {
+  background: rgba(144, 202, 249, 0.16);
+}
+.v-theme--dark .fnm-cell-skel-summary .fnm-cell-skel-bone::after {
+  background: linear-gradient(
+    90deg,
+    rgba(144, 202, 249, 0) 0%,
+    rgba(144, 202, 249, 0.28) 50%,
+    rgba(144, 202, 249, 0) 100%
+  );
+}
+
+/* Workforce-selected mode activity-pill skeleton (mirrors 22px .fnm-cal-activity-pill exact geometry) */
+.fnm-cell-skel-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 5px;
+  height: 22px;
+  border-radius: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+.fnm-cell-skel-pill .fnm-cell-skel-bone {
+  background: rgba(15, 23, 42, 0.08);
+}
+.fnm-cell-skel-pill-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.fnm-cell-skel-pill-bar {
+  height: 10px;
+  border-radius: 4px;
+  flex: 0 1 auto;
+}
+.v-theme--dark .fnm-cell-skel-pill {
+  background: rgba(30, 41, 59, 0.78);
+  border-color: rgba(66, 165, 245, 0.16);
+}
+.v-theme--dark .fnm-cell-skel-pill .fnm-cell-skel-bone {
+  background: rgba(148, 163, 184, 0.18);
+}
+.v-theme--dark .fnm-cell-skel-pill .fnm-cell-skel-bone::after {
+  background: linear-gradient(
+    90deg,
+    rgba(96, 165, 250, 0) 0%,
+    rgba(96, 165, 250, 0.24) 50%,
+    rgba(96, 165, 250, 0) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fnm-cell-skel-bone::after,
+  .fnm-cell-sync-dot,
+  .fnm-cal-cell--just-synced {
+    animation: none !important;
+  }
+}
+
 .fnm-chip-skel {
   background: transparent !important;
   display: inline-block;

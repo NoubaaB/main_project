@@ -6,6 +6,7 @@ import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
 import { useWebPush } from '@/stores/WebPush';
+import { normalizeYmd } from '@/utils/wsTablePatch';
 
 const DATA_ENTRY_TABLE_TO_MODEL = Object.freeze({
   fortnight_activities: 'FortnightActivity',
@@ -69,6 +70,101 @@ function resolveProposalDomainAction(proposal) {
     return 'created';
   }
   return 'updated';
+}
+
+function extractPositionalDateSyncMeta({ recordData = null, responseData = null, batch = null, proposal = null } = {}) {
+  const dateSet = new Set();
+  const monthSet = new Set();
+  const wfSet = new Set();
+  let datesTruncated = false;
+
+  const addDate = (raw) => {
+    const ymd = normalizeYmd(raw);
+    if (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      dateSet.add(ymd);
+      monthSet.add(ymd.slice(0, 7));
+    }
+  };
+
+  const inspect = (obj, { allowSingleDate = false } = {}) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+
+    if (obj.affected_dates_truncated === true) {
+      datesTruncated = true;
+    }
+
+    if (Array.isArray(obj.affected_dates)) {
+      for (const d of obj.affected_dates) addDate(d);
+    }
+
+    if (allowSingleDate) {
+      if (obj.date) addDate(obj.date);
+      if (obj.old_date) addDate(obj.old_date);
+    }
+
+    if (Array.isArray(obj.affected_months)) {
+      for (const m of obj.affected_months) {
+        const s = String(m || '').trim();
+        if (/^\d{4}-\d{2}$/.test(s)) monthSet.add(s);
+      }
+    }
+
+    if (Array.isArray(obj.workforce_ids)) {
+      for (const id of obj.workforce_ids) {
+        const n = Number(id);
+        if (Number.isInteger(n) && n > 0) wfSet.add(n);
+      }
+    }
+
+    if (obj.workforce_id !== undefined && obj.workforce_id !== null) {
+      const n = Number(obj.workforce_id);
+      if (Number.isInteger(n) && n > 0) wfSet.add(n);
+    }
+  };
+
+  const inspectContainer = (src, { allowSingleDate = false } = {}) => {
+    if (!src || typeof src !== 'object') return;
+    inspect(src, { allowSingleDate });
+    if (src.execution_result && typeof src.execution_result === 'object') {
+      inspect(src.execution_result, { allowSingleDate: true });
+    }
+    if (src.result && typeof src.result === 'object') {
+      inspect(src.result, { allowSingleDate: true });
+    }
+    if (src.summary && typeof src.summary === 'object') {
+      inspect(src.summary, { allowSingleDate: false });
+    }
+    if (src.summary_meta && typeof src.summary_meta === 'object') {
+      inspect(src.summary_meta, { allowSingleDate: false });
+    }
+    if (src.meta && typeof src.meta === 'object') {
+      inspect(src.meta, { allowSingleDate: false });
+    }
+    if (src.preview_summary && typeof src.preview_summary === 'object') {
+      inspect(src.preview_summary, { allowSingleDate: false });
+    }
+  };
+
+  inspectContainer(recordData, { allowSingleDate: true });
+  inspectContainer(responseData, { allowSingleDate: false });
+  inspectContainer(batch, { allowSingleDate: false });
+  inspectContainer(proposal, { allowSingleDate: false });
+
+  const allDates = Array.from(dateSet).sort();
+  if (allDates.length > 31) {
+    datesTruncated = true;
+  }
+  const cappedDates = allDates.slice(0, 31);
+  const cappedMonths = Array.from(monthSet).sort().slice(0, 12);
+  const cappedWorkforceIds = Array.from(wfSet).slice(0, 30);
+
+  return {
+    ...(cappedDates.length > 0 || datesTruncated
+      ? { affected_dates: cappedDates, affected_dates_truncated: datesTruncated }
+      : {}),
+    ...(cappedMonths.length > 0 ? { affected_months: cappedMonths } : {}),
+    ...(cappedWorkforceIds.length > 0 ? { workforce_ids: cappedWorkforceIds } : {}),
+  };
 }
 
 const STORAGE_RECT_KEY = 'jupiter_ai_window_rect_v3';
@@ -2131,6 +2227,7 @@ export const useAiChat = defineStore('aiChat', () => {
     action = '',
     recordId = 0,
     recordData = {},
+    responseData = null,
     batch = null,
     proposal = null,
     source = null,
@@ -2173,8 +2270,16 @@ export const useAiChat = defineStore('aiChat', () => {
       action
       || (batch ? resolveDataEntryDomainAction(batch, { isRollback }) : resolveProposalDomainAction(proposal));
 
+    const positionalMeta = extractPositionalDateSyncMeta({
+      recordData: baseRd,
+      responseData,
+      batch,
+      proposal,
+    });
+
     const enrichedRecordData = {
       ...baseRd,
+      ...positionalMeta,
       source: resolvedSource,
       ai_mutation: true,
       requires_refresh: true,
@@ -2600,6 +2705,7 @@ export const useAiChat = defineStore('aiChat', () => {
             emitAiDomainModelSync({
               batch,
               proposal: data?.proposal || null,
+              responseData: data,
               isRollback: nextStatus === 'rolled_back',
               source: 'ai_data_entry',
             });
@@ -2664,6 +2770,7 @@ export const useAiChat = defineStore('aiChat', () => {
           emitAiDomainModelSync({
             batch,
             proposal: data?.proposal || null,
+            responseData: data,
             source: 'ai_data_entry',
           });
         }
@@ -2718,6 +2825,7 @@ export const useAiChat = defineStore('aiChat', () => {
           emitAiDomainModelSync({
             batch,
             proposal: data?.proposal || null,
+            responseData: data,
             action: 'deleted',
             recordData: {
               operation: 'rollback',
@@ -2844,6 +2952,7 @@ export const useAiChat = defineStore('aiChat', () => {
         emitAiDomainModelSync({
           batch: errBatch,
           proposal: errData.proposal || null,
+          responseData: errData,
           action: 'deleted',
           recordData: {
             operation: 'rollback',
@@ -2860,6 +2969,7 @@ export const useAiChat = defineStore('aiChat', () => {
         emitAiDomainModelSync({
           batch: errBatch,
           proposal: errData.proposal || null,
+          responseData: errData,
           source: 'ai_data_entry',
         });
       }
@@ -3461,6 +3571,7 @@ export const useAiChat = defineStore('aiChat', () => {
               emitAiDomainModelSync({
                 batch: cachedBatch,
                 proposal: updatedProposal,
+                responseData: data,
                 source: 'ai_data_entry',
               });
             }
@@ -3479,6 +3590,7 @@ export const useAiChat = defineStore('aiChat', () => {
                   inserted_count: Number(affectedCount || 0),
                 },
                 proposal: updatedProposal,
+                responseData: data,
                 source: 'ai_data_entry',
               });
             }
@@ -4794,6 +4906,7 @@ export const useAiChat = defineStore('aiChat', () => {
         ) {
           emitAiDomainModelSync({
             batch: cachedBatch,
+            responseData: rd,
             isRollback: batchStatus === 'rolled_back',
             source: 'ai_data_entry',
           });

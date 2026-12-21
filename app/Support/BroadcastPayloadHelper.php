@@ -22,6 +22,7 @@ class BroadcastPayloadHelper
 
     private const DATE_KEYS = [
         'date',
+        'old_date',
         'due_date',
         'effective_due_date',
         'execution_date',
@@ -100,11 +101,17 @@ class BroadcastPayloadHelper
         'proposal_uuid',
         'target_table',
         'operation',
+        'date',
+        'old_date',
+        'workforce_id',
+        'price',
         'inserted_count',
         'updated_count',
         'deleted_count',
         'rolled_back_count',
+        'delta_reverted',
         'affected_count',
+        'affected_dates_truncated',
         'detail_updated_count',
         'detail_added_count',
         'warehouse_touched',
@@ -193,6 +200,10 @@ class BroadcastPayloadHelper
         'action_name',
         'operation',
         'operation_type',
+        'date',
+        'old_date',
+        'workforce_id',
+        'price',
         'is_bulk_summary',
         'requires_refresh',
         'source',
@@ -203,7 +214,9 @@ class BroadcastPayloadHelper
         'updated_count',
         'deleted_count',
         'rolled_back_count',
+        'delta_reverted',
         'affected_count',
+        'affected_dates_truncated',
         'warehouse_touched',
         '_is_bulk_part',
     ];
@@ -222,14 +235,14 @@ class BroadcastPayloadHelper
         $escapedBudget = max(450, $maxEscapedBytes ?? self::MAX_ESCAPED_WIRE_BYTES);
 
         $modelName = class_basename($model);
+        $payload = self::normalizeDatesRecursive($recordData);
+
         $scalarBulkMeta = [];
         foreach (self::SCALAR_BULK_METADATA_KEYS as $metaKey) {
-            if (array_key_exists($metaKey, $recordData) && (is_scalar($recordData[$metaKey]) || $recordData[$metaKey] === null)) {
-                $scalarBulkMeta[$metaKey] = $recordData[$metaKey];
+            if (array_key_exists($metaKey, $payload) && (is_scalar($payload[$metaKey]) || $payload[$metaKey] === null)) {
+                $scalarBulkMeta[$metaKey] = $payload[$metaKey];
             }
         }
-
-        $payload = self::normalizeDatesRecursive($recordData);
 
         if ($modelName === 'SupplierInvoice' || $modelName === 'ClientInvoice') {
             $payload = self::slimInvoicePayload($modelName, $payload);
@@ -294,7 +307,7 @@ class BroadcastPayloadHelper
                 'tracking_numbers', 'reception_tracking_number', 'production_tracking_number',
                 'shipping_tracking_number', 'inventory_tracking_number', 'transfer_tracking_number',
                 'charge_ids', 'shipping_ids', 'production_ids', 'invoice_settlement', 'invoice_settlements',
-                'updated_ids', 'changed_fields', 'skipped_invoiced_ids', 'affected_ids', 'affected_months', 'workforce_ids',
+                'updated_ids', 'changed_fields', 'skipped_invoiced_ids', 'affected_ids', 'affected_dates', 'affected_months', 'workforce_ids',
             ], true)) {
                 unset($payload[$key]);
                 $candidate = array_merge($payload, $scalarBulkMeta);
@@ -304,8 +317,8 @@ class BroadcastPayloadHelper
             }
         }
 
-        // Pass 5: hard byte-cap guarantee — drop largest remaining arrays (including formerly whitelisted
-        // collections like huge invoice_settlements / updated_ids), then truncate long strings, then minimal stub.
+        // Pass 5: hard byte-cap guarantee — drop largest remaining arrays (keeping small positional
+        // affected_dates / workforce_ids as last resort), then truncate long strings, then minimal stub.
         $payload = array_merge($payload, $scalarBulkMeta);
         $payload['_ws_details_omitted'] = true;
         $payload['_truncated'] = true;
@@ -317,7 +330,13 @@ class BroadcastPayloadHelper
             }
         }
         arsort($arraySizes, SORT_NUMERIC);
-        foreach (array_keys($arraySizes) as $key) {
+        // Drop non-positional arrays first before ever touching affected_dates / workforce_ids
+        $positionalKeys = ['affected_dates', 'affected_months', 'workforce_ids'];
+        $orderedDropKeys = array_merge(
+            array_values(array_diff(array_keys($arraySizes), $positionalKeys)),
+            array_values(array_intersect(array_keys($arraySizes), $positionalKeys))
+        );
+        foreach ($orderedDropKeys as $key) {
             unset($payload[$key]);
             if (self::fitsWireBudget($payload, $rawBudget, $escapedBudget)) {
                 return $payload;

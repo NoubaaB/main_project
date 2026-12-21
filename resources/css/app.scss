@@ -430,15 +430,22 @@ input[type="number"],
 .v-theme--dark .skel-bone,
 .theme-dark .skel-bone,
 [data-theme="dark"] .skel-bone {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(148, 163, 184, 0.14);
 
   &::after {
     background: linear-gradient(
       90deg,
       rgba(255, 255, 255, 0) 0%,
-      rgba(255, 255, 255, 0.08) 50%,
+      rgba(148, 163, 184, 0.16) 50%,
       rgba(255, 255, 255, 0) 100%
     );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel-bone::after,
+  .v-skeleton-loader__bone::after {
+    animation: none !important;
   }
 }
 
@@ -584,8 +591,12 @@ input[type="number"],
   }
 }
 .app-skel-transparent .v-skeleton-loader,
+.v-skeleton-loader.app-skel-transparent,
+.v-theme--dark .app-skel-transparent,
+.v-theme--dark .v-skeleton-loader.app-skel-transparent,
 .app-skel-transparent {
   background: transparent !important;
+  box-shadow: none !important;
 }
 .app-skel-card {
   border-radius: 16px !important;

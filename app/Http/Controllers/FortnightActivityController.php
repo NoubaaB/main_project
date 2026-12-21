@@ -12,23 +12,31 @@ class FortnightActivityController extends Controller
 {
     use BroadcastsModelChanges;
     /**
-     * List activities for a workforce in a given fortnight period.
+     * List activities for a workforce in a given fortnight period,
+     * or scoped to specific `dates` (up to 31 `YYYY-MM-DD` strings) for positional cell sync.
      */
     public function index(Request $request): JsonResponse
     {
+        $parsedDates = $this->parseDateFilterList($request);
+
         $request->validate([
             'workforce_id' => 'nullable|exists:workforces,id',
             'workforce_ids' => 'nullable|array',
             'workforce_ids.*' => 'exists:workforces,id',
-            'year' => 'required|integer',
-            'month' => 'required|integer|min:1|max:12',
+            'year' => empty($parsedDates) ? 'required|integer' : 'nullable|integer',
+            'month' => empty($parsedDates) ? 'required|integer|min:1|max:12' : 'nullable|integer|min:1|max:12',
             'fortnight_period' => 'nullable|in:Q1,Q2',
         ]);
 
         $query = FortnightActivity::with(['section', 'corporal', 'workforce'])
-            ->whereYear('date', $request->year)
-            ->whereMonth('date', $request->month)
             ->orderBy('date');
+
+        if (!empty($parsedDates)) {
+            $query->whereIn(\DB::raw('DATE(date)'), $parsedDates);
+        } else {
+            $query->whereYear('date', $request->year)
+                ->whereMonth('date', $request->month);
+        }
 
         // Support multiple workforce_ids OR single workforce_id
         if ($request->has('workforce_ids') && is_array($request->workforce_ids) && count($request->workforce_ids) > 0) {
@@ -102,7 +110,18 @@ class FortnightActivityController extends Controller
             return FortnightActivity::create($data);
         });
         $activity->load(['section', 'corporal', 'workforce']);
-        $this->broadcastChange('FortnightActivity', 'created', $activity->id, $activity->toArray());
+
+        $ymd = $this->normalizeYmd($activity->date);
+        $broadcastData = $activity->toArray();
+        if ($ymd !== null) {
+            $broadcastData['date'] = $ymd;
+            $broadcastData['affected_dates'] = [$ymd];
+        }
+        if ($activity->workforce_id) {
+            $broadcastData['workforce_ids'] = [(int) $activity->workforce_id];
+        }
+
+        $this->broadcastChange('FortnightActivity', 'created', $activity->id, $broadcastData);
 
         return response()->json([
             'activity' => $activity
@@ -170,11 +189,37 @@ class FortnightActivityController extends Controller
         }
 
         $oldData = $activity->toArray();
+        $oldYmd = $this->normalizeYmd($activity->date);
         $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($activity, $data) {
             $activity->update($data);
         });
         $activity = $activity->fresh()->load(['section', 'corporal', 'workforce']);
-        $this->broadcastChange('FortnightActivity', 'updated', $activity->id, $activity->toArray(), $oldData);
+        $newYmd = $this->normalizeYmd($activity->date);
+
+        $affectedDates = [];
+        if ($oldYmd !== null) {
+            $affectedDates[] = $oldYmd;
+        }
+        if ($newYmd !== null && $newYmd !== $oldYmd) {
+            $affectedDates[] = $newYmd;
+        }
+        sort($affectedDates);
+
+        $broadcastData = $activity->toArray();
+        if ($newYmd !== null) {
+            $broadcastData['date'] = $newYmd;
+        }
+        if ($oldYmd !== null && $newYmd !== null && $oldYmd !== $newYmd) {
+            $broadcastData['old_date'] = $oldYmd;
+        }
+        if (!empty($affectedDates)) {
+            $broadcastData['affected_dates'] = array_values(array_unique($affectedDates));
+        }
+        if ($activity->workforce_id) {
+            $broadcastData['workforce_ids'] = [(int) $activity->workforce_id];
+        }
+
+        $this->broadcastChange('FortnightActivity', 'updated', $activity->id, $broadcastData, $oldData);
 
         return response()->json([
             'activity' => $activity
@@ -203,11 +248,23 @@ class FortnightActivityController extends Controller
             ], 422);
         }
 
-        $activityId = $activity->id;
+        $activityId = (int) $activity->id;
+        $ymd = $this->normalizeYmd($activity->date);
+        $oldData = $activity->toArray();
+        $deletePayload = [
+            'id' => $activityId,
+            'date' => $ymd,
+            'workforce_id' => $activity->workforce_id ? (int) $activity->workforce_id : null,
+            'workforce_ids' => $activity->workforce_id ? [(int) $activity->workforce_id] : [],
+            'price' => round((float) $activity->price, 2),
+            'affected_dates' => $ymd !== null ? [$ymd] : [],
+            'deleted_count' => 1,
+        ];
+
         $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($activity) {
             $activity->delete();
         });
-        $this->broadcastChange('FortnightActivity', 'deleted', $activityId);
+        $this->broadcastChange('FortnightActivity', 'deleted', $activityId, $deletePayload, $oldData);
 
         return response()->json(['message' => 'Activity deleted successfully'], 200);
     }
@@ -336,35 +393,100 @@ class FortnightActivityController extends Controller
             }
         }
 
+        // Collect exact affected dates, months, and workforces BEFORE deletion for positional cell sync
+        $allDatesSet = [];
+        foreach ($activitiesToDelete as $act) {
+            $ymd = $this->normalizeYmd($act->date);
+            if ($ymd !== null) {
+                $allDatesSet[$ymd] = true;
+            }
+        }
+        if (empty($allDatesSet)) {
+            foreach ($dates as $rawDate) {
+                $ymd = $this->normalizeYmd($rawDate);
+                if ($ymd !== null) {
+                    $allDatesSet[$ymd] = true;
+                }
+            }
+        }
+        $sortedDates = array_keys($allDatesSet);
+        sort($sortedDates);
+        $datesTruncated = count($sortedDates) > 31;
+        $cappedDates = $datesTruncated ? array_slice($sortedDates, 0, 31) : $sortedDates;
+
+        $monthsSet = [];
+        foreach ($sortedDates as $dStr) {
+            $monthsSet[substr($dStr, 0, 7)] = true;
+        }
+        $affectedMonths = array_slice(array_keys($monthsSet), 0, 12);
+
+        $wfIds = $activitiesToDelete->pluck('workforce_id')
+            ->filter(fn ($v) => !empty($v))
+            ->map(fn ($v) => (int) $v)
+            ->unique()
+            ->values()
+            ->all();
+        if (empty($wfIds) && $request->has('workforce_ids') && is_array($request->workforce_ids)) {
+            $wfIds = array_values(array_unique(array_filter(array_map('intval', $request->workforce_ids), fn ($v) => $v > 0)));
+        }
+
         $deleted = $this->withoutObserverBroadcast(['FortnightActivity'], function () use ($query) {
             return $query->delete();
         });
 
-        $this->broadcastChange('FortnightActivity', 'deleted', 0);
+        $bulkDeletePayload = [
+            'is_bulk_summary' => true,
+            'requires_refresh' => true,
+            'deleted_count' => (int) $deleted,
+            'affected_count' => (int) $deleted,
+            'affected_dates' => $cappedDates,
+            'affected_dates_truncated' => $datesTruncated,
+            'affected_months' => $affectedMonths,
+            'workforce_ids' => array_slice($wfIds, 0, 30),
+        ];
+
+        $this->broadcastChange('FortnightActivity', 'deleted', 0, $bulkDeletePayload);
 
         return response()->json([
             'message' => 'Activities deleted successfully',
             'deleted_count' => $deleted,
+            'affected_dates' => $cappedDates,
+            'affected_dates_truncated' => $datesTruncated,
         ], 200);
     }
 
     /**
-     * Get aggregated daily totals for a month across all workforces.
+     * Get aggregated daily totals for a month (or specific `dates[]` for positional cell sync).
      * Used to display the calendar overview when no specific workforce is selected.
      */
     public function dailyTotals(Request $request): JsonResponse
     {
+        $parsedDates = $this->parseDateFilterList($request);
+
         $request->validate([
-            'year' => 'required|integer',
-            'month' => 'required|integer|min:1|max:12',
+            'year' => empty($parsedDates) ? 'required|integer' : 'nullable|integer',
+            'month' => empty($parsedDates) ? 'required|integer|min:1|max:12' : 'nullable|integer|min:1|max:12',
+            'workforce_id' => 'nullable|exists:workforces,id',
+            'workforce_ids' => 'nullable|array',
+            'workforce_ids.*' => 'exists:workforces,id',
         ]);
 
-        $year = $request->year;
-        $month = $request->month;
+        $query = FortnightActivity::query();
 
-        $activities = FortnightActivity::query()
-            ->whereYear('date', $year)
-            ->whereMonth('date', $month)
+        if (!empty($parsedDates)) {
+            $query->whereIn(\DB::raw('DATE(date)'), $parsedDates);
+        } else {
+            $query->whereYear('date', $request->year)
+                ->whereMonth('date', $request->month);
+        }
+
+        if ($request->has('workforce_ids') && is_array($request->workforce_ids) && count($request->workforce_ids) > 0) {
+            $query->whereIn('workforce_id', $request->workforce_ids);
+        } elseif ($request->filled('workforce_id')) {
+            $query->where('workforce_id', $request->workforce_id);
+        }
+
+        $activities = $query
             ->selectRaw('DATE(date) as date_key, SUM(price) as total_price, COUNT(*) as activity_count')
             ->groupBy('date_key')
             ->orderBy('date_key')
@@ -903,5 +1025,68 @@ class FortnightActivityController extends Controller
             'grand_total' => round((float) $grandTotal, 2),
             'total_activities' => $activities->count(),
         ], 200);
+    }
+
+    /**
+     * Parse optional `dates` / `dates[]` query parameter (array or comma-separated string)
+     * into up to 31 unique sorted valid `YYYY-MM-DD` strings.
+     *
+     * @return array<int, string>
+     */
+    private function parseDateFilterList(Request $request): array
+    {
+        if (!$request->has('dates')) {
+            return [];
+        }
+
+        $raw = $request->input('dates');
+        if (is_string($raw)) {
+            $raw = array_filter(array_map('trim', explode(',', $raw)), fn ($v) => $v !== '');
+        }
+        if (!is_array($raw) || empty($raw)) {
+            return [];
+        }
+
+        if (count($raw) > 31) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'dates' => ['The dates filter may not contain more than 31 dates.'],
+            ]);
+        }
+
+        $valid = [];
+        foreach ($raw as $idx => $item) {
+            $str = trim((string) $item);
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $str, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    "dates.{$idx}" => ["Invalid date '{$str}'. Expected YYYY-MM-DD."],
+                ]);
+            }
+            $valid[$str] = true;
+        }
+
+        $dates = array_keys($valid);
+        sort($dates);
+
+        return $dates;
+    }
+
+    /**
+     * Normalize a Carbon / DateTime / ISO string into `YYYY-MM-DD`.
+     */
+    private function normalizeYmd(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d');
+        }
+        $str = trim((string) $value);
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $str, $m)) {
+            return $m[1];
+        }
+        $ts = strtotime($str);
+
+        return $ts !== false ? date('Y-m-d', $ts) : null;
     }
 }

@@ -53,8 +53,11 @@ extend type Query {
     ): FortnightSummaryResponse
 
     fortnightDailyTotals(
-        year: Int!
-        month: Int!
+        year: Int
+        month: Int
+        dates: [String]
+        workforce_ids: [Int]
+        workforce_id: Int
     ): [FortnightDailyTotal]
 
     fortnightActivities(
@@ -64,6 +67,7 @@ extend type Query {
         workforce_id: Int
         fortnight_period: String
         date: String
+        dates: [String]
     ): [FortnightActivity]
 
     fortnightActivitiesByDate(
@@ -534,6 +538,8 @@ type WorkforceAbsenceSetting {
 
 type BulkDeleteResponse {
     deleted_count: Int
+    affected_dates: [String]
+    affected_dates_truncated: Boolean
 }
 
 type WorkforcePaymentToggleResponse {
