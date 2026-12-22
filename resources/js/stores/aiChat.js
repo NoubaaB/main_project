@@ -10,6 +10,21 @@ import { normalizeYmd } from '@/utils/wsTablePatch';
 
 const DATA_ENTRY_TABLE_TO_MODEL = Object.freeze({
   fortnight_activities: 'FortnightActivity',
+  charges: 'Charge',
+  production: 'Production',
+  productions: 'Production',
+  shippings: 'Shipping',
+  clients: 'Client',
+  suppliers: 'Supplier',
+  categories: 'Category',
+  workforces: 'Workforce',
+  teams: 'Team',
+  workforce_movements: 'WorkforceMovement',
+  detail_inventories: 'DetailInventory',
+  warehouse_transfers: 'WarehouseTransfer',
+  banks: 'BankName',
+  bank_names: 'BankName',
+  static_charges: 'StaticCharge',
   sections: 'Section',
   corporals: 'Corporal',
   spare_parts: 'SparePart',
@@ -35,6 +50,35 @@ const AI_MODULE_KEY_TO_MODEL = Object.freeze({
   spare_parts: 'SparePart',
   workforce: 'FortnightActivity',
 });
+
+function resolveTrashModelName(proposal, responseData = null) {
+  const rs = responseData?.realtime_sync || responseData?.execution_result?.realtime_sync || responseData?.result?.realtime_sync || null;
+  const directModel =
+    rs?.model_name
+    || rs?.model
+    || responseData?.model_name
+    || proposal?.model_name
+    || proposal?.model
+    || proposal?.preview_summary?.model_name
+    || proposal?.execution_result?.model_name
+    || proposal?.normalized_payload?.model_name
+    || '';
+  if (directModel && typeof directModel === 'string') {
+    return directModel.trim().split(/[\\/]/).pop();
+  }
+  const rawEntity = String(
+    rs?.entity
+    || responseData?.entity
+    || proposal?.entity
+    || proposal?.preview_summary?.entity
+    || proposal?.normalized_payload?.entity
+    || proposal?.target_table
+    || ''
+  ).trim().toLowerCase();
+  if (!rawEntity) return '';
+  const cleanEntity = rawEntity.includes('.') ? rawEntity.split('.').pop().trim() : rawEntity;
+  return DATA_ENTRY_TABLE_TO_MODEL[cleanEntity] || AI_MODULE_KEY_TO_MODEL[cleanEntity] || '';
+}
 
 function resolveDataEntryModelName(batch) {
   if (!batch || typeof batch !== 'object') return '';
@@ -63,7 +107,10 @@ function resolveDataEntryDomainAction(batch, { isRollback = false } = {}) {
 function resolveProposalDomainAction(proposal) {
   const actionName = String(proposal?.action_name || '').toLowerCase();
   const opType = String(proposal?.operation_type || '').toLowerCase();
-  if (actionName.includes('cancel') || actionName.includes('delete') || opType === 'delete') {
+  if (actionName.includes('restore') || opType === 'restore') {
+    return 'created';
+  }
+  if (actionName.includes('cancel') || actionName.includes('delete') || opType === 'delete' || opType === 'soft_delete') {
     return 'deleted';
   }
   if (actionName.includes('create') || opType === 'create' || opType === 'insert') {
@@ -125,11 +172,20 @@ function extractPositionalDateSyncMeta({ recordData = null, responseData = null,
   const inspectContainer = (src, { allowSingleDate = false } = {}) => {
     if (!src || typeof src !== 'object') return;
     inspect(src, { allowSingleDate });
+    if (src.realtime_sync && typeof src.realtime_sync === 'object') {
+      inspect(src.realtime_sync, { allowSingleDate: true });
+    }
     if (src.execution_result && typeof src.execution_result === 'object') {
       inspect(src.execution_result, { allowSingleDate: true });
+      if (src.execution_result.realtime_sync && typeof src.execution_result.realtime_sync === 'object') {
+        inspect(src.execution_result.realtime_sync, { allowSingleDate: true });
+      }
     }
     if (src.result && typeof src.result === 'object') {
       inspect(src.result, { allowSingleDate: true });
+      if (src.result.realtime_sync && typeof src.result.realtime_sync === 'object') {
+        inspect(src.result.realtime_sync, { allowSingleDate: true });
+      }
     }
     if (src.summary && typeof src.summary === 'object') {
       inspect(src.summary, { allowSingleDate: false });
@@ -758,7 +814,7 @@ export const useAiChat = defineStore('aiChat', () => {
     enabled: false,
     stage: '4f_shipping_pilot',
     execution_allowed: false,
-    allowed_modules: ['spare_parts'],
+    allowed_modules: ['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash'],
     permissions: {},
   });
   const activeMutationProposal = ref(null);
@@ -2496,6 +2552,7 @@ export const useAiChat = defineStore('aiChat', () => {
     const resolvedModel =
       String(model || '').trim()
       || resolveDataEntryModelName(batch)
+      || resolveTrashModelName(proposal, responseData)
       || AI_MODULE_KEY_TO_MODEL[String(proposal?.module_key || '').trim().toLowerCase()]
       || '';
     if (!resolvedModel) return false;
@@ -3707,14 +3764,17 @@ export const useAiChat = defineStore('aiChat', () => {
       const isProduction = modLower === 'production';
       const isShipping = modLower === 'shippings';
       const isDataEntry = modLower === 'data_entry';
+      const opTypeLower = String(updatedProposal?.operation_type || '').toLowerCase();
+      const isTrash = modLower === 'trash' || ['soft_delete', 'restore'].includes(opTypeLower);
+      const isTrashRestore = isTrash && (opTypeLower === 'restore' || String(updatedProposal?.action_name || '').toLowerCase().includes('restore'));
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const targetCount = updatedProposal?.target_count ?? sb.target_count;
       const isExecutable = Boolean(updatedProposal?.executable ?? sb.executable);
       showSummarySnackbar({
         title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Proposal Confirmed'),
         subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Confirmation recorded in audit log.'),
-        icon: sb.icon || (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : (isDataEntry ? 'mdi-database-import-outline' : 'mdi-shield-check-outline'))),
-        color: sb.color || (isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')))),
+        icon: sb.icon || (isTrash ? (isTrashRestore ? 'mdi-restore' : 'mdi-trash-can-outline') : (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : (isDataEntry ? 'mdi-database-import-outline' : 'mdi-shield-check-outline')))),
+        color: sb.color || (isTrash ? (isTrashRestore ? '#10B981' : '#D97706') : (isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5'))))),
         actor: sb.actor_name || sb.actor || auth().user?.name || '',
         realtime: Boolean(sb.realtime),
         details: Array.isArray(sb.details) && sb.details.length > 0
@@ -3780,6 +3840,13 @@ export const useAiChat = defineStore('aiChat', () => {
       const isProduction = modLower === 'production';
       const isShipping = modLower === 'shippings';
       const isDataEntry = modLower === 'data_entry' || Boolean(cachedBatch);
+      const opTypeLower = String(updatedProposal?.operation_type || data?.realtime_sync?.operation_type || '').toLowerCase();
+      const isTrash = modLower === 'trash' || ['soft_delete', 'restore'].includes(opTypeLower);
+      const realtimeSync = (data?.realtime_sync && typeof data.realtime_sync === 'object')
+        ? data.realtime_sync
+        : ((data?.execution_result?.realtime_sync && typeof data.execution_result.realtime_sync === 'object')
+            ? data.execution_result.realtime_sync
+            : ((data?.result?.realtime_sync && typeof data.result.realtime_sync === 'object') ? data.result.realtime_sync : null));
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const affectedCount = data?.affected_count ?? updatedProposal?.target_count ?? sb.affected_count;
       const auditRef = data?.audit_ref || updatedProposal?.audit_ref || sb.audit_ref || '';
@@ -3809,7 +3876,8 @@ export const useAiChat = defineStore('aiChat', () => {
         if (bKey) startDataEntryPolling(bKey);
       }
 
-      if (data?.executed && !data?.idempotent_replay) {
+      const wasExecuted = Boolean(data?.executed || String(updatedProposal?.status || '').toLowerCase() === 'executed');
+      if (wasExecuted && !data?.idempotent_replay) {
         if (isDataEntry) {
           if (cachedBatch) {
             notifyDataEntryBatchStateChange(cachedBatch, {
@@ -3869,6 +3937,78 @@ export const useAiChat = defineStore('aiChat', () => {
               ].filter(Boolean),
             });
           }
+        } else if (isTrash) {
+          const isRestoreExec = Boolean(
+            realtimeSync?.restored
+            || opTypeLower === 'restore'
+            || String(actionLabel || '').toLowerCase().includes('restore')
+            || Number(realtimeSync?.restored_count ?? data?.restored_count ?? 0) > 0
+          );
+          const syncModel = resolveTrashModelName(updatedProposal, data);
+          const syncAction = realtimeSync?.action || (isRestoreExec ? 'created' : 'deleted');
+          const trashCount = Number(
+            (isRestoreExec
+              ? (realtimeSync?.restored_count ?? data?.restored_count ?? realtimeSync?.inserted_count)
+              : (realtimeSync?.deleted_count ?? data?.deleted_count))
+            ?? affectedCount
+            ?? 0
+          );
+          const trashEntityLabel =
+            updatedProposal?.preview_summary?.entity_label
+            || realtimeSync?.entity
+            || updatedProposal?.preview_summary?.entity
+            || syncModel
+            || 'records';
+
+          if (syncModel) {
+            emitAiDomainModelSync({
+              model: syncModel,
+              action: syncAction,
+              recordId: Number(realtimeSync?.record_id ?? 0) || 0,
+              recordData: {
+                ...(realtimeSync || {}),
+                is_bulk_summary: true,
+                requires_refresh: true,
+                source: 'ai_mutation',
+                ai_mutation: true,
+                affected_count: trashCount,
+                ...(isRestoreExec
+                  ? { restored: true, restored_count: trashCount, inserted_count: trashCount }
+                  : { restored: false, deleted_count: trashCount }),
+              },
+              responseData: data,
+              proposal: updatedProposal,
+              source: 'ai_mutation',
+            });
+          }
+
+          const syncedDates = Array.isArray(realtimeSync?.affected_dates)
+            ? realtimeSync.affected_dates
+            : (Array.isArray(updatedProposal?.preview_summary?.affected_dates) ? updatedProposal.preview_summary.affected_dates : []);
+          const dateDetail = syncedDates.length
+            ? (syncedDates.length <= 3 ? syncedDates.join(', ') : `${syncedDates[0]} → ${syncedDates[syncedDates.length - 1]}`)
+            : '';
+
+          showSummarySnackbar({
+            title: sb.title || (isRestoreExec
+              ? tSafe('ai_mutation_trash_snackbar_restored_title', {}, 'Restored from Trash')
+              : tSafe('ai_mutation_trash_snackbar_deleted_title', {}, 'Moved to Trash')),
+            subtitle: sb.subtitle || data?.message || (isRestoreExec
+              ? tSafe('ai_mutation_trash_snackbar_restored_desc', { count: trashCount, entity: trashEntityLabel }, `Restored ${trashCount} ${trashEntityLabel} record(s) from trash.`)
+              : tSafe('ai_mutation_trash_snackbar_deleted_desc', { count: trashCount, entity: trashEntityLabel }, `Moved ${trashCount} ${trashEntityLabel} record(s) to trash (recoverable).`)),
+            icon: sb.icon || (isRestoreExec ? 'mdi-restore' : 'mdi-trash-can-outline'),
+            color: sb.color || (isRestoreExec ? '#10B981' : '#D97706'),
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  { label: tSafe('ai_mutation_trash_entity_label', {}, 'Entity'), value: String(trashEntityLabel), icon: 'mdi-table' },
+                  { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(trashCount), icon: 'mdi-layers-triple-outline' },
+                  dateDetail ? { label: tSafe('ai_mutation_trash_dates_label', {}, 'Affected Dates'), value: dateDetail, icon: 'mdi-calendar-range' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
         } else if (isProduction) {
           const prodAction = updatedProposal?.action_name === 'cancel_draft_production'
             ? 'deleted'
@@ -4114,6 +4254,100 @@ export const useAiChat = defineStore('aiChat', () => {
         fallbackMsg: 'Failed to execute mutation proposal',
         fallbackTitleKey: 'ai_mutation_snackbar_execute_blocked_title',
         fallbackTitle: 'Execution Blocked',
+        setExecutionResult: true,
+      });
+    } finally {
+      mutationExecuting.value = false;
+    }
+  }
+
+  async function rollbackMutationProposal(uuid) {
+    if (!uuid) return { ok: false };
+    mutationExecuting.value = true;
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/rollback`);
+      lastMutationExecutionResult.value = data || null;
+
+      const updatedProposal = data?.proposal || activeMutationProposal.value;
+      if (updatedProposal) {
+        syncMutationProposalAcrossMessages(
+          updatedProposal,
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            execution_result: data,
+          },
+          true
+        );
+      }
+
+      const rs = (data?.realtime_sync && typeof data.realtime_sync === 'object') ? data.realtime_sync : null;
+      const syncModel = resolveTrashModelName(updatedProposal, data);
+      const isRestoredNow = Boolean(rs?.restored || Number(rs?.restored_count ?? data?.restored_count ?? 0) > 0 || rs?.action === 'created');
+      const count = Number(
+        (isRestoredNow ? (rs?.restored_count ?? data?.restored_count ?? rs?.inserted_count) : (rs?.deleted_count ?? data?.deleted_count))
+        ?? data?.affected_count
+        ?? updatedProposal?.target_count
+        ?? 0
+      );
+      const entityLabel =
+        updatedProposal?.preview_summary?.entity_label
+        || rs?.entity
+        || updatedProposal?.preview_summary?.entity
+        || syncModel
+        || 'records';
+
+      if (syncModel) {
+        emitAiDomainModelSync({
+          model: syncModel,
+          action: rs?.action || (isRestoredNow ? 'created' : 'deleted'),
+          recordId: Number(rs?.record_id ?? 0) || 0,
+          recordData: {
+            ...(rs || {}),
+            is_bulk_summary: true,
+            requires_refresh: true,
+            source: 'ai_mutation',
+            ai_mutation: true,
+            affected_count: count,
+            ...(isRestoredNow
+              ? { restored: true, restored_count: count, inserted_count: count }
+              : { restored: false, deleted_count: count }),
+          },
+          responseData: data,
+          proposal: updatedProposal,
+          source: 'ai_mutation',
+        });
+      }
+
+      const sb = data?.snackbar || {};
+      const syncedDates = Array.isArray(rs?.affected_dates) ? rs.affected_dates : [];
+      const dateDetail = syncedDates.length
+        ? (syncedDates.length <= 3 ? syncedDates.join(', ') : `${syncedDates[0]} → ${syncedDates[syncedDates.length - 1]}`)
+        : '';
+
+      showSummarySnackbar({
+        title: sb.title || (isRestoredNow
+          ? tSafe('ai_mutation_trash_snackbar_restored_title', {}, 'Restored from Trash')
+          : tSafe('ai_mutation_trash_snackbar_deleted_title', {}, 'Moved to Trash')),
+        subtitle: sb.subtitle || data?.message || (isRestoredNow
+          ? tSafe('ai_mutation_trash_snackbar_restored_desc', { count, entity: entityLabel }, `Restored ${count} ${entityLabel} record(s) from trash.`)
+          : tSafe('ai_mutation_trash_snackbar_deleted_desc', { count, entity: entityLabel }, `Moved ${count} ${entityLabel} record(s) to trash (recoverable).`)),
+        icon: sb.icon || (isRestoredNow ? 'mdi-restore' : 'mdi-trash-can-outline'),
+        color: sb.color || (isRestoredNow ? '#10B981' : '#D97706'),
+        actor: sb.actor_name || sb.actor || auth().user?.name || '',
+        realtime: true,
+        details: [
+          { label: tSafe('ai_mutation_trash_entity_label', {}, 'Entity'), value: String(entityLabel), icon: 'mdi-table' },
+          { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(count), icon: 'mdi-layers-triple-outline' },
+          dateDetail ? { label: tSafe('ai_mutation_trash_dates_label', {}, 'Affected Dates'), value: dateDetail, icon: 'mdi-calendar-range' } : null,
+        ].filter(Boolean),
+      });
+
+      return { ok: true, data };
+    } catch (err) {
+      return handleStage4bError(err, uuid, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'Failed to undo mutation action',
         setExecutionResult: true,
       });
     } finally {
@@ -5089,10 +5323,12 @@ export const useAiChat = defineStore('aiChat', () => {
       if (!wsData._local) {
         const propStatus = String(rd?.status || wsData.action || '').toLowerCase();
         const propMod = String(rd?.module_key || '').toLowerCase();
-        if (propStatus === 'executed' && propMod && propMod !== 'data_entry') {
+        const isTrashRolledBack = propMod === 'trash' && (propStatus === 'rolled_back' || String(wsData.action || '').toLowerCase() === 'rolled_back');
+        if ((propStatus === 'executed' || isTrashRolledBack) && propMod && propMod !== 'data_entry') {
           const actionNameLower = String(rd?.action_name || '').toLowerCase();
           const isBulkProp = Boolean(rd?.is_bulk) || actionNameLower.startsWith('bulk_');
           const propExecRes = rd?.execution_result || rd?.preview_summary?.execution_result || {};
+          const propRtSync = propExecRes?.realtime_sync || rd?.realtime_sync || null;
           const firstTarget = Array.isArray(rd?.target_identifiers) && rd.target_identifiers.length > 0
             ? rd.target_identifiers[0]
             : null;
@@ -5101,9 +5337,13 @@ export const useAiChat = defineStore('aiChat', () => {
               ? (firstTarget.id ?? firstTarget.charge_id ?? firstTarget.production_id ?? firstTarget.shipping_id ?? firstTarget.spare_part_id ?? 0)
               : (Number(firstTarget) || 0);
 
-          let propModel = AI_MODULE_KEY_TO_MODEL[propMod] || '';
+          let propModel = propMod === 'trash'
+            ? resolveTrashModelName(rd, propExecRes)
+            : (AI_MODULE_KEY_TO_MODEL[propMod] || '');
           let propRecordId = 0;
-          if (actionNameLower === 'bulk_spare_part_movements') {
+          if (propMod === 'trash') {
+            propRecordId = Number(propRtSync?.record_id ?? 0) || 0;
+          } else if (actionNameLower === 'bulk_spare_part_movements') {
             propModel = 'SparePartMovement';
             propRecordId = 0;
           } else if (!isBulkProp) {
@@ -5118,12 +5358,32 @@ export const useAiChat = defineStore('aiChat', () => {
             propRecordId = Number(rawSingleId || 0) || 0;
           }
 
-          emitAiDomainModelSync({
-            model: propModel,
-            recordId: propRecordId,
-            proposal: rd,
-            source: 'ai_mutation',
-          });
+          if (propModel) {
+            const trashMergedRd = propMod === 'trash'
+              ? {
+                  ...(rd && typeof rd === 'object' ? rd : {}),
+                  ...(propExecRes && typeof propExecRes === 'object' ? propExecRes : {}),
+                  ...(propRtSync && typeof propRtSync === 'object' ? propRtSync : {}),
+                  is_bulk_summary: true,
+                  requires_refresh: true,
+                }
+              : (propRtSync && typeof propRtSync === 'object' ? propRtSync : {});
+            const trashActionOverride = propMod === 'trash'
+              ? (propRtSync?.action || (isTrashRolledBack
+                  ? (actionNameLower.includes('restore') ? 'deleted' : 'created')
+                  : (actionNameLower.includes('restore') ? 'created' : 'deleted')))
+              : (propRtSync?.action || undefined);
+            emitAiDomainModelSync({
+              model: propModel,
+              action: trashActionOverride,
+              recordId: propRecordId,
+              recordData: trashMergedRd,
+              responseData: propExecRes,
+              proposal: rd,
+              source: 'ai_mutation',
+              isRollback: isTrashRolledBack,
+            });
+          }
 
           const propMovId = Number(propExecRes?.movement_id ?? propExecRes?.opening_movement_id ?? 0) || 0;
           if (propMod === 'spare_parts' && actionNameLower !== 'bulk_spare_part_movements' && propMovId > 0) {
@@ -5357,6 +5617,7 @@ export const useAiChat = defineStore('aiChat', () => {
     fetchMutationProposal,
     confirmMutationProposal,
     executeMutationProposal,
+    rollbackMutationProposal,
     cancelMutationProposal,
     getDataEntryBatch,
     fetchDataEntryBatchStatus,

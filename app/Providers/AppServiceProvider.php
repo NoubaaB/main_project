@@ -37,6 +37,7 @@ class AppServiceProvider extends ServiceProvider
                 \App\Services\Ai\Tools\InspectAttachmentTool::class,
                 \App\Services\Ai\Tools\AppNavigationTool::class,
                 \App\Services\Ai\Tools\RenderUiBlueprintTool::class,
+                \App\Services\Ai\Tools\ListSoftDeletedRecordsTool::class,
             ];
 
             foreach ($readOnlyToolClasses as $toolClass) {
@@ -63,6 +64,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Services\Ai\Mutations\ChargesProposalBuilder::class);
         $this->app->singleton(\App\Services\Ai\Mutations\ProductionProposalBuilder::class);
         $this->app->singleton(\App\Services\Ai\Mutations\ShippingsProposalBuilder::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\TrashDomainService::class);
+        $this->app->singleton(\App\Services\Ai\Mutations\TrashProposalBuilder::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiProposalToolRegistry::class, function ($app) {
             $registry = new \App\Services\Ai\Mutations\AiProposalToolRegistry(
                 $app->make(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class),
@@ -74,6 +77,7 @@ class AppServiceProvider extends ServiceProvider
             $registry->register($app->make(\App\Services\Ai\Tools\ProposeProductionMutationTool::class));
             $registry->register($app->make(\App\Services\Ai\Tools\ProposeShippingMutationTool::class));
             $registry->register($app->make(\App\Services\Ai\Mutations\Tools\ProposeDataEntryBatchTool::class));
+            $registry->register($app->make(\App\Services\Ai\Tools\ProposeTrashMutationTool::class));
 
             return $registry;
         });

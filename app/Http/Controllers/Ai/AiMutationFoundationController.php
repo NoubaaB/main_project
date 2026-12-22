@@ -16,6 +16,9 @@ use App\Services\Ai\Mutations\DataEntryMutationCatalog;
 use App\Services\Ai\Mutations\ProductionProposalBuilder;
 use App\Services\Ai\Mutations\ShippingsProposalBuilder;
 use App\Services\Ai\Mutations\SparePartsProposalBuilder;
+use App\Services\Ai\Mutations\TrashDomainService;
+use App\Services\Ai\Mutations\TrashMutationCatalog;
+use App\Services\Ai\Mutations\TrashProposalBuilder;
 use App\Support\BroadcastPayloadHelper;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,6 +39,8 @@ class AiMutationFoundationController extends Controller
     private ChargesProposalBuilder $chargesProposalBuilder;
     private ProductionProposalBuilder $productionProposalBuilder;
     private ShippingsProposalBuilder $shippingsProposalBuilder;
+    private TrashProposalBuilder $trashProposalBuilder;
+    private TrashDomainService $trashDomainService;
     private AiMutationAuditService $auditService;
     private AiDataEntryExecutionService $dataEntryExecutionService;
 
@@ -47,7 +52,9 @@ class AiMutationFoundationController extends Controller
         ?ChargesProposalBuilder $chargesProposalBuilder = null,
         ?ProductionProposalBuilder $productionProposalBuilder = null,
         ?ShippingsProposalBuilder $shippingsProposalBuilder = null,
-        ?AiDataEntryExecutionService $dataEntryExecutionService = null
+        ?AiDataEntryExecutionService $dataEntryExecutionService = null,
+        ?TrashProposalBuilder $trashProposalBuilder = null,
+        ?TrashDomainService $trashDomainService = null
     ) {
         $this->sparePartsProposalBuilder = $sparePartsProposalBuilder ?? app(SparePartsProposalBuilder::class);
         $this->auditService = $auditService ?? app(AiMutationAuditService::class);
@@ -55,6 +62,8 @@ class AiMutationFoundationController extends Controller
         $this->productionProposalBuilder = $productionProposalBuilder ?? app(ProductionProposalBuilder::class);
         $this->shippingsProposalBuilder = $shippingsProposalBuilder ?? app(ShippingsProposalBuilder::class);
         $this->dataEntryExecutionService = $dataEntryExecutionService ?? app(AiDataEntryExecutionService::class);
+        $this->trashProposalBuilder = $trashProposalBuilder ?? app(TrashProposalBuilder::class);
+        $this->trashDomainService = $trashDomainService ?? app(TrashDomainService::class);
     }
 
     /**
@@ -70,7 +79,7 @@ class AiMutationFoundationController extends Controller
             'enabled' => $this->guard->isKillSwitchEnabled(),
             'stage' => (string) config('ai_mutations.stage', '4f_shipping_pilot'),
             'execution_allowed' => $this->guard->isExecutionAllowedInCurrentStage(),
-            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges', 'production', 'shippings', 'data_entry'])),
+            'allowed_modules' => array_values((array) config('ai_mutations.allowed_modules', ['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash'])),
             'high_impact_row_threshold' => (int) config('ai_mutations.high_impact_row_threshold', 10),
             'sync_bulk_threshold' => (int) config('ai_mutations.sync_bulk_threshold', 10),
             'high_value_mad_threshold' => (float) config('ai_mutations.high_value_mad_threshold', 10000),
@@ -119,6 +128,17 @@ class AiMutationFoundationController extends Controller
         return $this->stageProposalWithBuilder(
             $request,
             fn (User $user): AiMutationProposal => $this->shippingsProposalBuilder->propose($user, $request->all(), $request)
+        );
+    }
+
+    /**
+     * Stage a server-validated Soft Delete or Trash Restore proposal in `awaiting_confirmation` state.
+     */
+    public function proposeTrash(Request $request): JsonResponse
+    {
+        return $this->stageProposalWithBuilder(
+            $request,
+            fn (User $user): AiMutationProposal => $this->trashProposalBuilder->propose($user, $request->all(), $request)
         );
     }
 
@@ -418,8 +438,33 @@ class AiMutationFoundationController extends Controller
         return response()->json($result, (int) ($result['status'] ?? 403));
     }
 
+    /**
+     * Roll back an executed governed trash proposal (`soft_delete` <-> `restore`) with real-time sync.
+     */
+    public function rollback(Request $request, string $uuid): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $proposal = $this->findOwnedProposalOrAuditDenied($user, $uuid, 'rollback', $request);
+        if (!$proposal) {
+            return response()->json(['ok' => false, 'message' => 'Proposal not found.'], 404);
+        }
+
+        $result = $this->trashDomainService->rollbackProposal($user, $proposal, $request);
+
+        if (!empty($result['ok']) && empty($result['idempotent_replay']) && is_array($result['proposal'] ?? null)) {
+            $this->broadcastProposalChange($user, 'rolled_back', (int) $proposal->id, $result['proposal']);
+        }
+
+        return response()->json($result, (int) ($result['status'] ?? ($result['ok'] ? 200 : 422)));
+    }
+
     private function resolveModuleColor(string $moduleKey, bool $isExecutable): string
     {
+        if ($moduleKey === TrashMutationCatalog::MODULE_KEY) {
+            return '#F59E0B';
+        }
         if ($moduleKey === 'spare_parts' && $isExecutable) {
             return '#2563EB';
         }

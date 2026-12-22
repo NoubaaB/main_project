@@ -625,6 +625,8 @@ Route::middleware(["auth:sanctum"])->group(
                 ->middleware('throttle:ai-attachment-upload');
             Route::post('shippings/proposals', [AiMutationFoundationController::class, 'proposeShippings'])
                 ->middleware('throttle:ai-attachment-upload');
+            Route::post('trash/proposals', [AiMutationFoundationController::class, 'proposeTrash'])
+                ->middleware('throttle:ai-attachment-upload');
             Route::get('proposals/{uuid}', [AiMutationFoundationController::class, 'show'])
                 ->middleware('throttle:ai-attachment-read');
             Route::post('proposals/{uuid}/confirm', [AiMutationFoundationController::class, 'confirm'])
@@ -632,6 +634,8 @@ Route::middleware(["auth:sanctum"])->group(
             Route::post('proposals/{uuid}/cancel', [AiMutationFoundationController::class, 'cancel'])
                 ->middleware('throttle:ai-attachment-upload');
             Route::post('proposals/{uuid}/execute', [AiMutationFoundationController::class, 'execute'])
+                ->middleware('throttle:ai-attachment-upload');
+            Route::post('proposals/{uuid}/rollback', [AiMutationFoundationController::class, 'rollback'])
                 ->middleware('throttle:ai-attachment-upload');
             Route::get('audit', [AiMutationFoundationController::class, 'auditLogs'])
                 ->middleware('throttle:ai-attachment-read');

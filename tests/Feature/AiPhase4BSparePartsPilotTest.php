@@ -1715,7 +1715,7 @@ it('Scenario 17, 18, 19, 20: blocks hard delete, raw SQL / generic Eloquent, out
     /** @var AiToolRegistry $readRegistry */
     $readRegistry = app(AiToolRegistry::class);
     $tools = $readRegistry->all();
-    expect($tools)->toHaveCount(10)
+    expect($tools)->toHaveCount(11)
         ->and(array_keys($tools))->toEqualCanonicalizing([
             'query_erp_database',
             'warehouse_stock_overview',
@@ -1727,6 +1727,7 @@ it('Scenario 17, 18, 19, 20: blocks hard delete, raw SQL / generic Eloquent, out
             'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
+            'list_soft_deleted_records',
         ]);
     foreach ($tools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();

@@ -22,6 +22,7 @@ final class AiMutationCatalogRegistry
         ProductionMutationCatalog::MODULE_KEY => ProductionMutationCatalog::class,
         ShippingsMutationCatalog::MODULE_KEY => ShippingsMutationCatalog::class,
         DataEntryMutationCatalog::MODULE_KEY => DataEntryMutationCatalog::class,
+        TrashMutationCatalog::MODULE_KEY => TrashMutationCatalog::class,
     ];
 
     /**

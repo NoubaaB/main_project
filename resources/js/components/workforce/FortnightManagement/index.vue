@@ -4257,18 +4257,22 @@ export default {
       }, 450);
     },
     _triggerBulkFortnightSummarySnackbar(data, rd, source, affectedDates = []) {
-      const insertedCount = Number(rd.inserted_count ?? 0);
+      const restoredCount = Number(rd.restored_count ?? 0);
+      const insertedCount = restoredCount > 0 ? 0 : Number(rd.inserted_count ?? 0);
       const updatedCount = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
       const deletedCount = Number(rd.deleted_count ?? 0);
       const rolledBackCount = Number(rd.rolled_back_count ?? 0);
       const affectedCount = Number(
-        rd.affected_count ?? (insertedCount + updatedCount + deletedCount + rolledBackCount)
+        rd.affected_count ?? (restoredCount + insertedCount + updatedCount + deletedCount + rolledBackCount)
       );
       const moduleLabel = this.$t('fortnight_activities');
       const countParts = [];
       if (rolledBackCount > 0) {
         countParts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBackCount, module: moduleLabel }));
       } else {
+        if (restoredCount > 0) {
+          countParts.push(this.$t('bulk_ws_summary_restored', { count: restoredCount, module: moduleLabel }));
+        }
         if (insertedCount > 0) {
           countParts.push(this.$t('bulk_ws_summary_created', { count: insertedCount, module: moduleLabel }));
         }
@@ -4294,6 +4298,18 @@ export default {
             ? rd.affected_months.slice(0, 3).join(', ')
             : (normalizeYmd(rd.date || data?.date) || ''));
       const totalAmt = rd.total_price ?? rd.price ?? data?.price;
+      const summaryIcon = rolledBackCount > 0
+        ? 'mdi-undo-variant'
+        : (restoredCount > 0
+            ? 'mdi-restore'
+            : (deletedCount > 0 && isAiSource
+                ? 'mdi-trash-can-outline'
+                : (isAiSource ? 'mdi-creation-outline' : 'mdi-sync')));
+      const summaryIconColor = rolledBackCount > 0
+        ? 'warning'
+        : (restoredCount > 0
+            ? '#10B981'
+            : (deletedCount > 0 && isAiSource ? '#D97706' : '#42A5F5'));
       this.triggerSummarySnackbar({
         title: isAiSource
           ? `${this.$t('ai_ws_summary_prefix')} • ${this.$t('realtime_sync')}`
@@ -4306,8 +4322,8 @@ export default {
           ? countParts.join(' • ')
           : this.$t('bulk_ws_summary_module_synced', { module: moduleLabel }),
         amount: totalAmt ? `${this.formatNumber(totalAmt)} ${this.main.currency || 'DH'}` : '',
-        icon: rolledBackCount > 0 ? 'mdi-undo-variant' : (isAiSource ? 'mdi-creation-outline' : 'mdi-sync'),
-        iconColor: rolledBackCount > 0 ? 'warning' : '#42A5F5',
+        icon: summaryIcon,
+        iconColor: summaryIconColor,
       });
     },
     /**
@@ -4332,6 +4348,7 @@ export default {
         isBulk ||
         isBulkSummary ||
         source === 'ai_data_entry' ||
+        source === 'ai_mutation' ||
         (requiresRefresh && !recordId) ||
         Boolean(rd.requires_refresh || data?.requires_refresh)
       );
@@ -4401,8 +4418,8 @@ export default {
                 amount: (rd.price ?? data?.price)
                   ? `${this.formatNumber(rd.price ?? data?.price)} ${this.main.currency || 'DH'}`
                   : '',
-                icon: action === 'deleted' ? 'mdi-delete-outline' : 'mdi-sync',
-                iconColor: action === 'deleted' ? 'error' : '#42A5F5',
+                icon: action === 'deleted' ? 'mdi-delete-outline' : ((action === 'restored' || Boolean(rd.restored)) ? 'mdi-restore' : 'mdi-sync'),
+                iconColor: action === 'deleted' ? 'error' : ((action === 'restored' || Boolean(rd.restored)) ? '#10B981' : '#42A5F5'),
               });
             }
           }

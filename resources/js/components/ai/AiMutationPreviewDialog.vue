@@ -20,11 +20,13 @@
           'ai-mut-modal--production': isProductionProposal,
           'ai-mut-modal--shippings': isShippingProposal,
           'ai-mut-modal--data-entry': isDataEntryProposal,
+          'ai-mut-modal--soft-delete': isSoftDeleteProposal,
+          'ai-mut-modal--restore': isRestoreProposal,
         },
       ]"
       :dir="isRtl ? 'rtl' : 'auto'"
     >
-      <!-- Sticky Header Hero (Charge #0D47A1..#42A5F5, Production #00695C..#26A69A, Shipping #372e7d..#6c66bb, or AI #1565C0..#42A5F5) -->
+      <!-- Sticky Header Hero (Charge #0D47A1..#42A5F5, Production #00695C..#26A69A, Shipping #372e7d..#6c66bb, Soft Delete Amber/Rose, Restore Emerald, or AI #1565C0..#42A5F5) -->
       <div
         class="ai-dialog-header ai-mut-hero flex-shrink-0"
         :class="{
@@ -32,22 +34,45 @@
           'ai-mut-hero--production': isProductionProposal,
           'ai-mut-hero--shippings': isShippingProposal,
           'ai-mut-hero--data-entry': isDataEntryProposal,
+          'ai-mut-hero--soft-delete': isSoftDeleteProposal,
+          'ai-mut-hero--restore': isRestoreProposal,
         }"
       >
         <div class="d-flex align-center justify-space-between flex-wrap ga-3">
           <div class="d-flex align-center ga-3 min-w-0">
             <div class="ai-mut-hero-icon flex-shrink-0">
               <v-icon size="24" color="white">
-                {{ isDataEntryProposal
-                  ? 'mdi-database-import-outline'
-                  : (isProductionProposal ? 'mdi-factory' : (isShippingProposal ? 'mdi-truck-fast-outline' : (isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline'))) }}
+                {{ isSoftDeleteProposal
+                  ? 'mdi-trash-can-outline'
+                  : (isRestoreProposal
+                      ? 'mdi-restore'
+                      : (isDataEntryProposal
+                          ? 'mdi-database-import-outline'
+                          : (isProductionProposal ? 'mdi-factory' : (isShippingProposal ? 'mdi-truck-fast-outline' : (isChargesProposal ? 'mdi-truck-check-outline' : 'mdi-shield-check-outline'))))) }}
               </v-icon>
             </div>
             <div class="min-w-0">
               <div class="d-flex align-center ga-2 flex-wrap">
                 <span class="ai-mut-hero-title text-truncate">
-                  {{ isDataEntryProposal ? $t('ai_mutation_data_entry_title') : $t('ai_mutation_preview_title') }}
+                  {{ isSoftDeleteProposal
+                    ? $t('ai_mutation_trash_soft_delete_title')
+                    : (isRestoreProposal
+                        ? $t('ai_mutation_trash_restore_title')
+                        : (isDataEntryProposal ? $t('ai_mutation_data_entry_title') : $t('ai_mutation_preview_title'))) }}
                 </span>
+
+                <!-- Recoverable Reassurance Chip for Soft Delete -->
+                <v-chip
+                  v-if="isSoftDeleteProposal"
+                  size="x-small"
+                  color="white"
+                  variant="flat"
+                  class="font-weight-bold"
+                  style="color: #B45309;"
+                >
+                  <v-icon start size="12" color="#B45309">mdi-restore-alert</v-icon>
+                  {{ $t('ai_mutation_trash_recoverable_badge') }}
+                </v-chip>
 
                 <!-- Module Chip -->
                 <v-chip
@@ -231,9 +256,43 @@
 
       <!-- Scrollable Body -->
       <v-card-text class="ai-dialog-body ai-scroll-pane ai-mut-body pa-4 pa-sm-5">
-        <!-- Dynamic Safety Banner: Data Entry Engine vs Stage 4F Shipping vs Stage 4E Production vs Stage 4D Charges vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
+        <!-- Dynamic Safety Banner: Soft Delete / Restore / Data Entry Engine / Stage 4F / 4E / 4D / 4B / 4A -->
         <v-alert
-          v-if="proposal?.executable && isDataEntryProposal"
+          v-if="proposal?.executable && isSoftDeleteProposal"
+          color="#D97706"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-trash-can-outline"
+          class="mb-3 ai-mut-stage-banner ai-mut-stage-banner--soft-delete"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_trash_soft_delete_banner_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_trash_soft_delete_banner_desc') }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-else-if="proposal?.executable && isRestoreProposal"
+          color="#10B981"
+          variant="tonal"
+          rounded="lg"
+          density="comfortable"
+          icon="mdi-restore"
+          class="mb-3 ai-mut-stage-banner ai-mut-stage-banner--restore"
+        >
+          <div class="font-weight-bold text-body-2">
+            {{ $t('ai_mutation_trash_restore_banner_title') }}
+          </div>
+          <div class="text-caption mt-1">
+            {{ $t('ai_mutation_trash_restore_banner_desc') }}
+          </div>
+        </v-alert>
+
+        <v-alert
+          v-else-if="proposal?.executable && isDataEntryProposal"
           color="#42A5F5"
           variant="tonal"
           rounded="lg"
@@ -406,8 +465,36 @@
               </div>
 
               <div class="d-flex align-center flex-wrap ga-2">
+                <template v-if="statusValue === 'executed' && isTrashProposal">
+                  <v-btn
+                    v-if="canRollbackTrashProposal"
+                    :color="isSoftDeleteProposal ? '#10B981' : '#D97706'"
+                    variant="tonal"
+                    size="small"
+                    rounded="pill"
+                    prepend-icon="mdi-undo-variant"
+                    class="text-none font-weight-bold px-3"
+                    :loading="rollingBackTrash"
+                    :disabled="isBusy || rollingBackTrash"
+                    @click="handleRollbackTrashProposal"
+                  >
+                    {{ $t('ai_mutation_trash_rollback_btn') }}
+                  </v-btn>
+                  <v-btn
+                    v-if="trashModuleRoute"
+                    :color="proposalAccentColor"
+                    variant="flat"
+                    size="small"
+                    rounded="pill"
+                    prepend-icon="mdi-open-in-new"
+                    class="text-none text-white font-weight-bold px-4"
+                    @click="emit('navigate', trashModuleRoute)"
+                  >
+                    {{ $t('ai_mutation_trash_open_module_btn') }}
+                  </v-btn>
+                </template>
                 <v-btn
-                  v-if="statusValue === 'executed' && isShippingProposal"
+                  v-else-if="statusValue === 'executed' && isShippingProposal"
                   color="#4643a0"
                   variant="flat"
                   size="small"
@@ -681,6 +768,135 @@
                 <v-icon start size="12">mdi-atom</v-icon>
                 {{ $t('ai_mutation_req_atomicity_mode', { mode: proposal.atomicity_mode }) }}
               </v-chip>
+            </div>
+          </div>
+
+          <!-- Governed Soft Delete / Trash Restore Preview Card (Summary Chips + Responsive Desktop Table / Mobile Cards) -->
+          <div v-if="isTrashProposal" class="mb-4">
+            <div
+              class="ai-mut-trash-card rounded-xl border pa-3 pa-sm-4"
+              :class="isRestoreProposal ? 'ai-mut-trash-card--restore' : 'ai-mut-trash-card--soft-delete'"
+            >
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <div class="text-caption font-weight-bold d-flex align-center ga-2">
+                  <v-icon size="17" :color="proposalAccentColor">
+                    {{ isRestoreProposal ? 'mdi-restore' : 'mdi-trash-can-outline' }}
+                  </v-icon>
+                  <span>{{ $t('ai_mutation_trash_preview_rows_title') }}</span>
+                </div>
+                <v-chip
+                  v-if="isSoftDeleteProposal"
+                  size="x-small"
+                  color="#D97706"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="12">mdi-restore-alert</v-icon>
+                  {{ $t('ai_mutation_trash_recoverable_badge') }}
+                </v-chip>
+              </div>
+
+              <!-- Summary Chips: Entity, Count, Affected Dates, Total Amount -->
+              <div class="d-flex align-center flex-wrap ga-2 mb-3">
+                <v-chip
+                  v-if="trashEntityLabel"
+                  size="small"
+                  :color="proposalAccentColor"
+                  variant="flat"
+                  class="font-weight-bold text-white"
+                >
+                  <v-icon start size="14">mdi-table</v-icon>
+                  {{ $t('ai_mutation_trash_entity_label') }}: {{ trashEntityLabel }}
+                </v-chip>
+                <v-chip
+                  size="small"
+                  :color="proposalAccentColor"
+                  variant="tonal"
+                  class="font-weight-bold ai-mut-mono"
+                >
+                  <v-icon start size="14">mdi-layers-triple-outline</v-icon>
+                  {{ $t('ai_mutation_target_count') }}: {{ trashTargetCount }}
+                </v-chip>
+                <v-chip
+                  v-if="trashAffectedDatesLabel"
+                  size="small"
+                  :color="proposalAccentColor"
+                  variant="outlined"
+                  class="font-weight-bold ai-mut-mono"
+                  dir="ltr"
+                >
+                  <v-icon start size="14">mdi-calendar-range</v-icon>
+                  {{ $t('ai_mutation_trash_dates_label') }}: {{ trashAffectedDatesLabel }}
+                </v-chip>
+                <v-chip
+                  v-if="trashTotalAmount !== null"
+                  size="small"
+                  :color="proposalAccentColor"
+                  variant="tonal"
+                  class="font-weight-bold ai-mut-mono"
+                  dir="ltr"
+                >
+                  <v-icon start size="14">mdi-cash-multiple</v-icon>
+                  {{ $t('ai_mutation_trash_total_amount') }}: {{ formatTrashAmount(trashTotalAmount) }} {{ trashCurrency }}
+                </v-chip>
+              </div>
+
+              <div v-if="trashSummaryText" class="text-body-2 mb-3">
+                {{ trashSummaryText }}
+              </div>
+
+              <!-- Mobile Stacked Cards (< 640px) -->
+              <div v-if="trashPreviewRows.length > 0 && isCompactViewport" class="d-flex flex-column ga-2">
+                <div
+                  v-for="(row, rIdx) in trashPreviewRows"
+                  :key="'trash-m-' + (row.id ?? rIdx)"
+                  class="ai-mut-trash-mobile-card rounded-lg border pa-3"
+                >
+                  <div class="d-flex align-center justify-space-between ga-2 mb-1">
+                    <span class="text-caption font-weight-bold ai-mut-mono" dir="ltr">#{{ row.id ?? '—' }}</span>
+                    <span v-if="row.date" class="text-caption text-medium-emphasis ai-mut-mono" dir="ltr">{{ row.date }}</span>
+                  </div>
+                  <div class="text-body-2 font-weight-semibold text-truncate mb-1">
+                    {{ row.label || '—' }}
+                  </div>
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2 text-caption">
+                    <span v-if="row.amount !== null" class="font-weight-bold ai-mut-mono" dir="ltr">
+                      {{ formatTrashAmount(row.amount) }} {{ row.currency || trashCurrency }}
+                    </span>
+                    <span v-if="isRestoreProposal && row.deleted_at" class="text-medium-emphasis ai-mut-mono" dir="ltr">
+                      {{ $t('ai_mutation_trash_deleted_at') }}: {{ formatDateTime(row.deleted_at) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Desktop Sticky-Header Table -->
+              <div v-else-if="trashPreviewRows.length > 0" class="ai-table-scroll rounded-lg border overflow-hidden">
+                <v-table density="compact" fixed-header max-height="260" class="ai-mut-trash-table">
+                  <thead>
+                    <tr>
+                      <th class="text-caption font-weight-bold">ID</th>
+                      <th class="text-caption font-weight-bold">{{ $t('date') }}</th>
+                      <th class="text-caption font-weight-bold">{{ $t('ai_mutation_trash_record_label') }}</th>
+                      <th v-if="trashHasAmounts" class="text-caption font-weight-bold text-end">{{ $t('amount') }}</th>
+                      <th v-if="isRestoreProposal" class="text-caption font-weight-bold">{{ $t('ai_mutation_trash_deleted_at') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, rIdx) in trashPreviewRows" :key="'trash-r-' + (row.id ?? rIdx)">
+                      <td class="text-caption font-weight-bold ai-mut-mono" dir="ltr">#{{ row.id ?? '—' }}</td>
+                      <td class="text-caption ai-mut-mono" dir="ltr">{{ row.date || '—' }}</td>
+                      <td class="text-caption font-weight-medium">{{ row.label || '—' }}</td>
+                      <td v-if="trashHasAmounts" class="text-caption font-weight-bold text-end ai-mut-mono" dir="ltr">
+                        {{ row.amount !== null ? `${formatTrashAmount(row.amount)} ${row.currency || trashCurrency}` : '—' }}
+                      </td>
+                      <td v-if="isRestoreProposal" class="text-caption text-medium-emphasis ai-mut-mono" dir="ltr">
+                        {{ row.deleted_at ? formatDateTime(row.deleted_at) : '—' }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </v-table>
+              </div>
             </div>
           </div>
 
@@ -2136,6 +2352,29 @@
           {{ $t('ai_mutation_execute_blocked_pill') }}
         </v-chip>
 
+        <!-- Governed Soft Delete / Restore Pill -->
+        <v-chip
+          v-else-if="isSoftDeleteProposal"
+          size="small"
+          color="#D97706"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-icon start size="14">mdi-trash-can-outline</v-icon>
+          {{ $t('ai_mutation_trash_recoverable_badge') }}
+        </v-chip>
+
+        <v-chip
+          v-else-if="isRestoreProposal"
+          size="small"
+          color="#10B981"
+          variant="tonal"
+          class="font-weight-bold"
+        >
+          <v-icon start size="14">mdi-restore</v-icon>
+          {{ $t('ai_mutation_trash_restore_title') }}
+        </v-chip>
+
         <!-- Data Entry Engine Pill when executable Data Entry -->
         <v-chip
           v-else-if="isDataEntryProposal"
@@ -2248,19 +2487,23 @@
           variant="flat"
           rounded="pill"
           size="small"
-          prepend-icon="mdi-play-circle-outline"
+          :prepend-icon="isSoftDeleteProposal ? 'mdi-trash-can-outline' : (isRestoreProposal ? 'mdi-restore' : 'mdi-play-circle-outline')"
           class="ai-mut-btn text-none text-white font-weight-bold px-4"
           :loading="executing"
           :disabled="isBusy || previewValidationErrors.length > 0"
           @click="handleExecute"
         >
-          {{ isDataEntryProposal
-            ? `${$t('submit')} · ${$t('ai_mutation_data_entry_title')}`
-            : (isProductionProposal
-                ? `${$t('submit')} · ${$t('production')}`
-                : (isShippingProposal
-                    ? `${$t('submit')} · ${$t('shippings')}`
-                    : (isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn')))) }}
+          {{ isSoftDeleteProposal
+            ? $t('ai_mutation_trash_execute_delete_btn')
+            : (isRestoreProposal
+                ? $t('ai_mutation_trash_execute_restore_btn')
+                : (isDataEntryProposal
+                    ? `${$t('submit')} · ${$t('ai_mutation_data_entry_title')}`
+                    : (isProductionProposal
+                        ? `${$t('submit')} · ${$t('production')}`
+                        : (isShippingProposal
+                            ? `${$t('submit')} · ${$t('shippings')}`
+                            : (isChargesProposal ? `${$t('submit')} · ${$t('charges')}` : $t('ai_mutation_execute_spare_parts_btn')))))) }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -2323,6 +2566,151 @@ const isProductionProposal = computed(() =>
 const isShippingProposal = computed(() =>
   String(props.proposal?.module_key || '').toLowerCase() === 'shippings'
 );
+
+const isTrashProposal = computed(() => {
+  const mod = String(props.proposal?.module_key || '').toLowerCase();
+  const op = String(props.proposal?.operation_type || '').toLowerCase();
+  const act = String(props.proposal?.action_name || '').toLowerCase();
+  return mod === 'trash' || ['soft_delete', 'restore'].includes(op) || act.startsWith('trash.');
+});
+
+const isRestoreProposal = computed(() => {
+  if (!isTrashProposal.value) return false;
+  const op = String(props.proposal?.operation_type || props.proposal?.preview_summary?.operation_type || '').toLowerCase();
+  const act = String(props.proposal?.action_name || '').toLowerCase();
+  return op === 'restore' || act.includes('restore');
+});
+
+const isSoftDeleteProposal = computed(() => isTrashProposal.value && !isRestoreProposal.value);
+
+const trashEntityKey = computed(() =>
+  String(
+    props.proposal?.preview_summary?.entity
+    || props.proposal?.normalized_payload?.entity
+    || effectiveExecutionResult.value?.realtime_sync?.entity
+    || ''
+  ).trim().toLowerCase()
+);
+
+const trashEntityLabel = computed(() =>
+  String(
+    props.proposal?.preview_summary?.entity_label
+    || props.proposal?.preview_summary?.model_name
+    || trashEntityKey.value
+    || ''
+  ).trim()
+);
+
+const trashCurrency = computed(() =>
+  String(props.proposal?.preview_summary?.currency || 'MAD')
+);
+
+const trashPreviewRows = computed(() => {
+  if (!isTrashProposal.value) return [];
+  const ps = props.proposal?.preview_summary || {};
+  const raw = Array.isArray(ps.rows)
+    ? ps.rows
+    : (Array.isArray(ps.records)
+        ? ps.records
+        : (Array.isArray(ps.before_snapshot) ? ps.before_snapshot : []));
+  return raw.slice(0, 50).map((r) => {
+    if (!r || typeof r !== 'object') return { id: null, date: '', label: String(r ?? ''), amount: null, currency: trashCurrency.value, deleted_at: null };
+    const amtRaw = r.amount ?? r.price ?? r.total_ttc ?? r.total_price ?? null;
+    const amt = amtRaw !== null && amtRaw !== undefined && amtRaw !== '' && Number.isFinite(Number(amtRaw))
+      ? Number(amtRaw)
+      : null;
+    return {
+      id: r.id ?? null,
+      date: r.date ? String(r.date).slice(0, 10) : '',
+      label: String(r.label || r.workforce_name || r.name || r.reference || r.title || '').trim() || `#${r.id ?? ''}`,
+      amount: amt,
+      currency: r.currency || trashCurrency.value,
+      deleted_at: r.deleted_at || null,
+    };
+  });
+});
+
+const trashTargetCount = computed(() =>
+  Number(props.proposal?.preview_summary?.target_count ?? props.proposal?.target_count ?? trashPreviewRows.value.length)
+);
+
+const trashHasAmounts = computed(() => trashPreviewRows.value.some((r) => r.amount !== null));
+
+const trashTotalAmount = computed(() => {
+  if (!isTrashProposal.value) return null;
+  const explicit = props.proposal?.preview_summary?.total_amount ?? props.proposal?.preview_summary?.total_price;
+  if (explicit !== undefined && explicit !== null && Number.isFinite(Number(explicit))) {
+    return Number(explicit);
+  }
+  if (!trashHasAmounts.value) return null;
+  return trashPreviewRows.value.reduce((acc, r) => acc + (r.amount ?? 0), 0);
+});
+
+const trashAffectedDatesLabel = computed(() => {
+  const ps = props.proposal?.preview_summary || {};
+  const list = Array.isArray(ps.affected_dates) && ps.affected_dates.length
+    ? ps.affected_dates
+    : [...new Set(trashPreviewRows.value.map((r) => r.date).filter(Boolean))].sort();
+  if (!list.length) return '';
+  return list.length <= 3 ? list.join(', ') : `${list[0]} → ${list[list.length - 1]} (${list.length})`;
+});
+
+const trashSummaryText = computed(() =>
+  String(props.proposal?.preview_summary?.summary || props.proposal?.summary || '').trim()
+);
+
+const trashModuleRoute = computed(() => {
+  const map = {
+    fortnight_activities: '/workforce/fortnight',
+    workforces: '/workforce/management',
+    teams: '/workforce/teams',
+    corporals: '/workforce/corporals',
+    sections: '/workforce/sections',
+    workforce_movements: '/workforce/absence-movement',
+    charges: '/charges',
+    production: '/production',
+    productions: '/production',
+    shippings: '/shippings',
+    spare_parts: '/spare-parts',
+    spare_part_categories: '/spare-parts/categories',
+    clients: '/parameters/client-management',
+    suppliers: '/parameters/supplier-management',
+    warehouses: '/warehouses',
+    warehouse_transfers: '/warehouse-transfers/list',
+    detail_inventories: '/inventory/list',
+    banks: '/parameters/bank-name-management',
+    bank_names: '/parameters/bank-name-management',
+    static_charges: '/parameters/static-charge-management',
+    fish_types: '/parameters/fish-management',
+    package_types: '/parameters/package-management',
+    guano_types: '/parameters/guano-management',
+  };
+  return map[trashEntityKey.value] || '';
+});
+
+const rollingBackTrash = ref(false);
+
+const canRollbackTrashProposal = computed(() => {
+  if (!isTrashProposal.value || statusValue.value !== 'executed' || !props.proposal?.uuid) return false;
+  if (effectiveExecutionResult.value?.rolled_back === true) return false;
+  return Boolean(props.executionAllowed);
+});
+
+async function handleRollbackTrashProposal() {
+  if (!canRollbackTrashProposal.value || rollingBackTrash.value) return;
+  rollingBackTrash.value = true;
+  try {
+    await store.rollbackMutationProposal(props.proposal.uuid);
+  } finally {
+    rollingBackTrash.value = false;
+  }
+}
+
+function formatTrashAmount(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0.00';
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 const rawDataEntryBatch = computed(() => {
   const p = props.proposal;
@@ -2588,6 +2976,8 @@ function isNumericOrCodeValue(val) {
 }
 
 const proposalAccentColor = computed(() => {
+  if (isSoftDeleteProposal.value) return '#D97706';
+  if (isRestoreProposal.value) return '#10B981';
   if (isDataEntryProposal.value) return '#42A5F5';
   if (isProductionProposal.value) return '#00897B';
   if (isShippingProposal.value) return '#4643a0';
@@ -2596,7 +2986,11 @@ const proposalAccentColor = computed(() => {
 });
 
 const dialogControlColor = computed(() =>
-  isProductionProposal.value ? '#00897B' : (isShippingProposal.value ? '#4643a0' : '#42A5F5')
+  isSoftDeleteProposal.value
+    ? '#D97706'
+    : (isRestoreProposal.value
+        ? '#10B981'
+        : (isProductionProposal.value ? '#00897B' : (isShippingProposal.value ? '#4643a0' : '#42A5F5')))
 );
 
 const stockImpactAccentColor = computed(() =>
@@ -4192,5 +4586,45 @@ function handleCancel() {
 .ai-mut-modal--dark .ai-mut-data-entry-sample-table th,
 .v-theme--dark .ai-mut-data-entry-sample-table th {
   background: rgba(66, 165, 245, 0.16);
+}
+
+/* ── Governed Soft Delete & Trash Restore Theme ── */
+.ai-mut-hero--soft-delete {
+  background: linear-gradient(135deg, #B45309 0%, #D97706 52%, #E11D48 100%);
+}
+
+.ai-mut-hero--restore {
+  background: linear-gradient(135deg, #047857 0%, #059669 52%, #10B981 100%);
+}
+
+.ai-mut-trash-card--soft-delete {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.04) 0%, rgba(225, 29, 72, 0.04) 100%);
+  border-color: rgba(217, 119, 6, 0.34) !important;
+}
+
+.ai-mut-trash-card--restore {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.04) 0%, rgba(16, 185, 129, 0.06) 100%);
+  border-color: rgba(16, 185, 129, 0.34) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-trash-card--soft-delete,
+.v-theme--dark .ai-mut-trash-card--soft-delete {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.14) 0%, rgba(225, 29, 72, 0.10) 100%);
+  border-color: rgba(251, 191, 36, 0.38) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-trash-card--restore,
+.v-theme--dark .ai-mut-trash-card--restore {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.14) 0%, rgba(16, 185, 129, 0.10) 100%);
+  border-color: rgba(52, 211, 153, 0.38) !important;
+}
+
+.ai-mut-trash-mobile-card {
+  background: var(--ai-surface, #FFFFFF);
+  border-color: var(--ai-border, rgba(15, 23, 42, 0.12)) !important;
+}
+
+.ai-mut-trash-table th {
+  white-space: nowrap;
 }
 </style>

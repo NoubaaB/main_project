@@ -95,7 +95,9 @@ class AiMutationExecutionService
             return app(AiDataEntryExecutionService::class)->executeProposal($user, $proposal, $request, $options);
         }
 
-        $syncThreshold = max(1, (int) config('ai_mutations.sync_bulk_threshold', 10));
+        $syncThreshold = (string) $proposal->module_key === TrashMutationCatalog::MODULE_KEY
+            ? max(1, (int) config('ai_mutations.trash.sync_threshold', 50))
+            : max(1, (int) config('ai_mutations.sync_bulk_threshold', 10));
         $shouldQueue = (bool) $proposal->is_bulk
             && (((int) $proposal->target_count > $syncThreshold) || !empty($options['async']));
 
@@ -1197,6 +1199,10 @@ class AiMutationExecutionService
                     'proposal' => $locked->fresh(),
                     'audit_ref' => $audit->audit_ref,
                     'execution_result' => $executionResult,
+                    'realtime_sync' => $outcome['realtime_sync'] ?? null,
+                    'entity_meta' => $outcome['entity_meta'] ?? null,
+                    'before_snapshot' => $outcome['before_snapshot'] ?? [],
+                    'after_snapshot' => $outcome['after_snapshot'] ?? [],
                     'single_broadcasts' => $outcome['single_broadcasts'] ?? [],
                     'bulk_summary' => $outcome['bulk_summary'] ?? null,
                     'message' => (string) ($outcome['message'] ?? 'Spare parts action executed successfully.'),
@@ -1212,6 +1218,7 @@ class AiMutationExecutionService
             $executionResult = $txResult['execution_result'];
             $auditRef = (string) $txResult['audit_ref'];
             $executedModuleKey = (string) $executedProposal->module_key;
+            $isTrash = $executedModuleKey === TrashMutationCatalog::MODULE_KEY;
             $isCharges = $executedModuleKey === ChargesMutationCatalog::MODULE_KEY;
             $isProduction = $executedModuleKey === ProductionMutationCatalog::MODULE_KEY;
             $isShippings = $executedModuleKey === ShippingsMutationCatalog::MODULE_KEY;
@@ -1221,6 +1228,16 @@ class AiMutationExecutionService
                 ShippingsMutationCatalog::MODULE_KEY => $this->shippingsDomainService,
                 default => $this->domainService,
             };
+
+            if ($isTrash && is_array($txResult['realtime_sync'] ?? null) && is_array($txResult['entity_meta'] ?? null)) {
+                app(TrashDomainService::class)->dispatchPostCommitEffects(
+                    $user,
+                    $txResult['realtime_sync'],
+                    $txResult['entity_meta'],
+                    is_array($txResult['before_snapshot'] ?? null) ? $txResult['before_snapshot'] : [],
+                    is_array($txResult['after_snapshot'] ?? null) ? $txResult['after_snapshot'] : []
+                );
+            }
 
             // Post-commit WebSocket / Notification / AuditLog dispatch (DB transaction is already committed).
             // Pass $toOthers = false so the actor's own SPA tab (where AI Assistant ran the HTTP call)
@@ -1274,7 +1291,8 @@ class AiMutationExecutionService
                 }
             }
 
-            return [
+            $isTrashRestore = $isTrash && strtolower((string) $executedProposal->operation_type) === 'restore';
+            $responsePayload = [
                 'ok' => true,
                 'status' => 200,
                 'executable' => true,
@@ -1287,10 +1305,12 @@ class AiMutationExecutionService
                 'message' => $txResult['message'],
                 'snackbar' => [
                     'show' => true,
-                    'title' => match ($executedModuleKey) {
-                        ChargesMutationCatalog::MODULE_KEY => 'Charges Action Executed',
-                        ProductionMutationCatalog::MODULE_KEY => 'Production Action Executed',
-                        ShippingsMutationCatalog::MODULE_KEY => 'Shippings Action Executed',
+                    'title' => match (true) {
+                        $isTrashRestore => 'Records Restored from Trash',
+                        $isTrash => 'Records Moved to Trash',
+                        $isCharges => 'Charges Action Executed',
+                        $isProduction => 'Production Action Executed',
+                        $isShippings => 'Shippings Action Executed',
                         default => 'Spare Parts Action Executed',
                     },
                     'subtitle' => $txResult['message'],
@@ -1299,21 +1319,31 @@ class AiMutationExecutionService
                     'executable' => true,
                     'executed' => true,
                     'actor_name' => $user->name,
-                    'color' => match ($executedModuleKey) {
-                        ChargesMutationCatalog::MODULE_KEY => '#42A5F5',
-                        ProductionMutationCatalog::MODULE_KEY => '#00897B',
-                        ShippingsMutationCatalog::MODULE_KEY => '#4643a0',
+                    'color' => match (true) {
+                        $isTrashRestore => '#10B981',
+                        $isTrash => '#F59E0B',
+                        $isCharges => '#42A5F5',
+                        $isProduction => '#00897B',
+                        $isShippings => '#4643a0',
                         default => '#2563EB',
                     },
-                    'icon' => match ($executedModuleKey) {
-                        ChargesMutationCatalog::MODULE_KEY => 'mdi-receipt-text-check',
-                        ProductionMutationCatalog::MODULE_KEY => 'mdi-factory',
-                        ShippingsMutationCatalog::MODULE_KEY => 'mdi-truck-fast-outline',
+                    'icon' => match (true) {
+                        $isTrashRestore => 'mdi-restore',
+                        $isTrash => 'mdi-delete-outline',
+                        $isCharges => 'mdi-receipt-text-check',
+                        $isProduction => 'mdi-factory',
+                        $isShippings => 'mdi-truck-fast-outline',
                         default => 'mdi-wrench-check',
                     },
                     'timestamp' => now()->toIso8601String(),
                 ],
             ];
+
+            if (is_array($txResult['realtime_sync'] ?? null)) {
+                $responsePayload['realtime_sync'] = $txResult['realtime_sync'];
+            }
+
+            return $responsePayload;
         } catch (ShippingConflictException $e) {
             $sanitizedMsg = $this->logger->sanitizeError($e->getMessage());
             $audit = $this->recordTerminalFailureState(
@@ -1589,6 +1619,10 @@ class AiMutationExecutionService
         $actionName = (string) $proposal->action_name;
         $payload = is_array($proposal->normalized_payload) ? $proposal->normalized_payload : [];
         $targetVersions = is_array($proposal->target_versions) ? $proposal->target_versions : [];
+
+        if ($moduleKey === TrashMutationCatalog::MODULE_KEY) {
+            return app(TrashDomainService::class)->executeAction($user, $proposal);
+        }
 
         if ($moduleKey === ShippingsMutationCatalog::MODULE_KEY) {
             return match ($actionName) {

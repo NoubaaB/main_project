@@ -806,9 +806,10 @@ it('guarantees AiToolRegistry still contains the exact 10 read-only tools and ze
         'inspect_attachment',
         'app_navigation',
         'render_ui_blueprint',
+        'list_soft_deleted_records',
     ];
 
-    expect($tools)->toHaveCount(10)
+    expect($tools)->toHaveCount(11)
         ->and(array_keys($tools))->toEqualCanonicalizing($expectedReadOnlyTools);
 
     foreach ($tools as $tool) {

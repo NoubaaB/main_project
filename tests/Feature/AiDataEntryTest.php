@@ -1075,12 +1075,12 @@ it('7b. records honest partial_completed on mid-batch failure, resumes to comple
 // 8. Prompt Builder & Registry Invariants
 // ─────────────────────────────────────────────────────────────────────────────
 
-it('8. verifies DakhlaFiscalPromptBuilder prompt updates, AiToolRegistry (10 read-only), AiProposalToolRegistry (5 proposal), and single GET audit route', function () {
+it('8. verifies DakhlaFiscalPromptBuilder prompt updates, AiToolRegistry (11 read-only), AiProposalToolRegistry (6 proposal), and single GET audit route', function () {
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $readTools = $readOnlyRegistry->all();
 
-    expect($readTools)->toHaveCount(10);
+    expect($readTools)->toHaveCount(11);
     foreach ($readTools as $t) {
         expect($t->isReadOnly())->toBeTrue();
     }
@@ -1090,13 +1090,14 @@ it('8. verifies DakhlaFiscalPromptBuilder prompt updates, AiToolRegistry (10 rea
     $proposalRegistry = app(AiProposalToolRegistry::class);
     $proposalTools = $proposalRegistry->all();
 
-    expect($proposalTools)->toHaveCount(5)
+    expect($proposalTools)->toHaveCount(6)
         ->and(array_keys($proposalTools))->toEqualCanonicalizing([
             'propose_spare_part_mutation',
             'propose_charge_mutation',
             'propose_production_mutation',
             'propose_shipping_mutation',
             'propose_data_entry_batch',
+            'propose_trash_mutation',
         ]);
 
     config()->set('ai_mutations.enabled', true);
