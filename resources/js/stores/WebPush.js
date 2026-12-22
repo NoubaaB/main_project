@@ -589,6 +589,43 @@ export const useWebPush = defineStore('webPush', () => {
     if (!eventData || permission.value !== 'granted') return;
 
     const auth = useAuth();
+    const isChargeReminder = eventData.model === 'charge_reminder' || eventData.model === 'ChargeReminder';
+    if (isChargeReminder) {
+      const actionLower = String(eventData.action || '');
+      if (actionLower !== 'threshold_reached' && actionLower !== 'triggered') {
+        return;
+      }
+      const rd = (eventData.record_data && typeof eventData.record_data === 'object') ? eventData.record_data : {};
+      const targetUserId = rd.target_user_id ?? rd.user_id ?? eventData.user_id ?? null;
+      // Strict owner-only enforcement with ZERO isSuperAdmin bypass
+      if (!auth.user?.id || targetUserId === null || targetUserId === undefined || Number(targetUserId) !== Number(auth.user.id)) {
+        return;
+      }
+      const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
+      if (!perms.includes('charges.view')) {
+        return;
+      }
+      if (eventData.permission_key && !perms.includes(eventData.permission_key)) {
+        return;
+      }
+      if (Array.isArray(rd.required_permissions) && !rd.required_permissions.every((p) => perms.includes(p))) {
+        return;
+      }
+      const recId = Number(rd.triggered_charge_id || rd.charge_id || eventData.record_id || 0);
+      const targetUrl = recId > 0 ? `/charges/view_charge/${recId}` : '/charges/list_charge?tab=reminders';
+      showDesktopNotification('Jupiter ERP • Charge Reminder', {
+        body: 'A monitored charge threshold has been reached. Open Jupiter ERP to review.',
+        tag: `jupiter-charge-reminder-${recId}-${Date.now()}`,
+        data: {
+          url: targetUrl,
+          model: eventData.model,
+          action: eventData.action || 'threshold_reached',
+          record_id: recId,
+        },
+      });
+      return;
+    }
+
     if (eventData.actor_id && auth.user && Number(eventData.actor_id) === Number(auth.user.id)) {
       return; // Never notify actor
     }

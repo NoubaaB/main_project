@@ -39,6 +39,7 @@ class ModelChangeObserver
         'ai_alert_deliveries',
         'ai_user_alert_preferences',
         'push_subscriptions',
+        'charge_reminders',
     ];
 
     /**
@@ -101,6 +102,13 @@ class ModelChangeObserver
      * @var array<string, array<string, bool>>
      */
     private static array $pendingTriggerTables = [];
+
+    /**
+     * Pending Charge IDs awaiting deduplicated Stage 8A reminder evaluation per active root transaction token.
+     *
+     * @var array<string, array<int, bool>>
+     */
+    private static array $pendingChargeReminderIds = [];
 
     public static function muteFor(array $models): void
     {
@@ -187,6 +195,7 @@ class ModelChangeObserver
         self::$mutedCounts = [];
         self::$bulkMuteDepth = 0;
         self::$pendingTriggerTables = [];
+        self::$pendingChargeReminderIds = [];
         TransactionAfterCommit::reset();
         AiChangeCaptureService::resetState();
     }
@@ -218,11 +227,11 @@ class ModelChangeObserver
 
         $shouldEvaluateTriggers = $table !== '' && !in_array($table, self::TRIGGER_EXCLUDED_TABLES, true);
         $shouldScheduleTrigger = false;
-        $txToken = null;
+        $txToken = ($shouldEvaluateTriggers || $model instanceof \App\Models\Charge || $model instanceof \App\Models\DetailCharge)
+            ? TransactionAfterCommit::currentRootTransactionToken($connectionName)
+            : null;
 
         if ($shouldEvaluateTriggers) {
-            $txToken = TransactionAfterCommit::currentRootTransactionToken($connectionName);
-
             if ($txToken === null) {
                 $shouldScheduleTrigger = true;
             } elseif (empty(self::$pendingTriggerTables[$txToken][$table])) {
@@ -231,6 +240,26 @@ class ModelChangeObserver
                 }
                 self::$pendingTriggerTables[$txToken][$table] = true;
                 $shouldScheduleTrigger = true;
+            }
+        }
+
+        $chargeReminderId = 0;
+        if ($model instanceof \App\Models\Charge && $action !== 'deleted') {
+            $chargeReminderId = (int) ($model->id ?? 0);
+        } elseif ($model instanceof \App\Models\DetailCharge) {
+            $chargeReminderId = (int) ($model->charge_id ?? 0);
+        }
+
+        $shouldEvaluateChargeReminder = false;
+        if ($chargeReminderId > 0) {
+            if ($txToken === null) {
+                $shouldEvaluateChargeReminder = true;
+            } elseif (empty(self::$pendingChargeReminderIds[$txToken][$chargeReminderId])) {
+                if (count(self::$pendingChargeReminderIds) > 100) {
+                    self::$pendingChargeReminderIds = array_slice(self::$pendingChargeReminderIds, -50, null, true);
+                }
+                self::$pendingChargeReminderIds[$txToken][$chargeReminderId] = true;
+                $shouldEvaluateChargeReminder = true;
             }
         }
 
@@ -245,6 +274,8 @@ class ModelChangeObserver
             $recordData,
             $table,
             $shouldScheduleTrigger,
+            $chargeReminderId,
+            $shouldEvaluateChargeReminder,
             $txToken
         ): void {
             if (!$isTriggerOnly) {
@@ -271,6 +302,21 @@ class ModelChangeObserver
                     app(\App\Services\Ai\Proactive\AiProactiveMonitorService::class)->scheduleEventMonitorsForTable($table);
                 } catch (\Throwable $e) {
                     report($e);
+                }
+            }
+
+            if ($shouldEvaluateChargeReminder && $chargeReminderId > 0) {
+                if ($txToken !== null) {
+                    unset(self::$pendingChargeReminderIds[$txToken][$chargeReminderId]);
+                    if (empty(self::$pendingChargeReminderIds[$txToken])) {
+                        unset(self::$pendingChargeReminderIds[$txToken]);
+                    }
+                }
+
+                try {
+                    app(\App\Services\Charges\ChargeReminderEvaluatorService::class)->evaluateForCharge($chargeReminderId);
+                } catch (\Throwable $e) {
+                    Log::warning("[ModelChangeObserver] ChargeReminder evaluation failed for charge #{$chargeReminderId}: " . $e->getMessage());
                 }
             }
 

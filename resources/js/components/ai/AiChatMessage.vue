@@ -1412,6 +1412,192 @@
                   </div>
                 </v-card>
 
+                <!-- Stage 8A AI Charge Reminder Confirmation Card -->
+                <v-card
+                  v-else-if="isChargeReminderProposal"
+                  class="rounded-xl border pa-3 pa-sm-4 mt-4 ai-action-card ai-mutation-proposal-card--charges"
+                  elevation="0"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                    <div class="d-flex align-center ga-3 min-w-0">
+                      <v-avatar size="32" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
+                        <v-icon size="18" color="#42A5F5">mdi-bell-ring-outline</v-icon>
+                      </v-avatar>
+                      <div class="min-w-0">
+                        <div class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
+                          {{ $t('charge_reminder_proposal_title') }}
+                        </div>
+                        <div class="text-caption ai-muted-text">
+                          <span class="font-weight-medium">
+                            {{ chargeReminderScopeLabel }}
+                          </span>
+                          <span v-if="chargeReminderProposal.owner_name">
+                            · {{ $t('charge_reminder_owner') }}: <strong>{{ chargeReminderProposal.owner_name }}</strong>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <v-chip
+                      size="x-small"
+                      :color="chargeReminderStatusMeta.color"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      <v-icon start size="12">{{ chargeReminderStatusMeta.icon }}</v-icon>
+                      {{ $t(chargeReminderStatusMeta.labelKey) }}
+                    </v-chip>
+                  </div>
+
+                  <div class="d-flex align-center flex-wrap ga-2 mb-3">
+                    <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                      <v-icon start size="12">{{ chargeReminderMetricIcon }}</v-icon>
+                      {{ chargeReminderMetricLabel }}
+                    </v-chip>
+                    <v-chip size="x-small" color="#42A5F5" variant="flat" class="text-white font-weight-bold ai-tabular" dir="ltr">
+                      <v-icon start size="12">mdi-gauge</v-icon>
+                      {{ $t('charge_reminder_threshold') }}: {{ chargeReminderProposal.operator || '>=' }} {{ chargeReminderFormattedThreshold }}
+                    </v-chip>
+                    <v-chip size="x-small" color="success" variant="tonal" class="font-weight-bold ai-tabular" dir="ltr">
+                      <v-icon start size="12">mdi-chart-line</v-icon>
+                      {{ $t('charge_reminder_current_value') }}: {{ chargeReminderFormattedCurrent }}
+                    </v-chip>
+                  </div>
+
+                  <div
+                    v-if="chargeReminderProposal.natural_prompt"
+                    class="text-caption ai-muted-text mb-3 px-3 py-2 rounded-lg border"
+                  >
+                    <v-icon size="13" color="#42A5F5" class="mr-1">mdi-format-quote-open</v-icon>
+                    <span>{{ chargeReminderProposal.natural_prompt }}</span>
+                  </div>
+
+                  <div
+                    v-if="chargeReminderProposal.status === 'confirmed'"
+                    class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2 px-3 py-2 rounded-lg border"
+                  >
+                    <span class="text-caption font-weight-bold text-success d-inline-flex align-center ga-1">
+                      <v-icon size="15" color="success">mdi-check-decagram-outline</v-icon>
+                      {{ $t('charge_reminder_proposal_confirmed_desc') }}
+                    </span>
+                    <v-btn
+                      size="x-small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      rounded="pill"
+                      prepend-icon="mdi-bell-ring-outline"
+                      class="text-none font-weight-bold"
+                      @click.stop="$emit('navigate', '/charges/list_charge?tab=reminders')"
+                    >
+                      {{ $t('my_reminders') }}
+                    </v-btn>
+                  </div>
+
+                  <div
+                    v-if="chargeReminderProposal.status === 'awaiting_confirmation'"
+                    class="d-flex align-center justify-end flex-wrap ga-2 pt-2 border-t"
+                  >
+                    <v-btn
+                      type="button"
+                      size="small"
+                      variant="tonal"
+                      color="red-lighten-1"
+                      rounded="pill"
+                      class="text-none font-weight-bold"
+                      prepend-icon="mdi-close-circle-outline"
+                      :disabled="chargeReminderActionLoading"
+                      @click.stop="$emit('cancel-charge-reminder', { message, proposal_uuid: chargeReminderProposal.proposal_uuid })"
+                    >
+                      {{ $t('cancel') }}
+                    </v-btn>
+                    <v-btn
+                      type="button"
+                      size="small"
+                      variant="flat"
+                      color="#42A5F5"
+                      rounded="pill"
+                      class="ai-pressable text-none text-white font-weight-bold px-4"
+                      prepend-icon="mdi-bell-check-outline"
+                      :loading="chargeReminderActionLoading"
+                      @click.stop="$emit('confirm-charge-reminder', { message, proposal_uuid: chargeReminderProposal.proposal_uuid })"
+                    >
+                      {{ $t('charge_reminder_confirm_btn') }}
+                    </v-btn>
+                  </div>
+                </v-card>
+
+                <!-- Stage 8A AI Charge Reminder Event Card -->
+                <v-card
+                  v-else-if="isChargeReminderEvent"
+                  class="rounded-xl border pa-3 pa-sm-4 mt-4 ai-action-card ai-mutation-proposal-card--charges"
+                  elevation="0"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                    <div class="d-flex align-center ga-3 min-w-0">
+                      <v-avatar
+                        size="32"
+                        rounded="lg"
+                        :color="chargeReminderEvent.operation === 'cancelled' ? 'red-lighten-1' : '#42A5F5'"
+                        variant="tonal"
+                        class="flex-shrink-0"
+                      >
+                        <v-icon size="18" :color="chargeReminderEvent.operation === 'cancelled' ? 'red-lighten-1' : '#42A5F5'">
+                          {{ chargeReminderEvent.operation === 'cancelled' ? 'mdi-bell-cancel-outline' : 'mdi-bell-check-outline' }}
+                        </v-icon>
+                      </v-avatar>
+                      <div class="min-w-0">
+                        <div class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
+                          {{
+                            chargeReminderEvent.snackbar?.title ||
+                            (chargeReminderEvent.operation === 'cancelled'
+                              ? $t('charge_reminder_snackbar_cancelled_title')
+                              : $t('charge_reminder_snackbar_created_title'))
+                          }}
+                        </div>
+                        <div class="text-caption ai-muted-text">
+                          {{ chargeReminderEventScopeLabel }}
+                        </div>
+                      </div>
+                    </div>
+
+                    <v-chip
+                      size="x-small"
+                      :color="chargeReminderEvent.operation === 'cancelled' ? 'red-lighten-1' : '#42A5F5'"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      {{
+                        chargeReminderEvent.operation === 'cancelled'
+                          ? $t('charge_reminder_status_cancelled')
+                          : $t('charge_reminder_status_active')
+                      }}
+                    </v-chip>
+                  </div>
+
+                  <div v-if="chargeReminderEvent.reminder" class="d-flex align-center justify-space-between flex-wrap ga-2">
+                    <div class="d-flex align-center flex-wrap ga-2">
+                      <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                        {{ resolveReminderMetricLabel(chargeReminderEvent.reminder.metric) }}
+                      </v-chip>
+                      <v-chip size="x-small" color="#42A5F5" variant="flat" class="text-white font-weight-bold ai-tabular" dir="ltr">
+                        {{ chargeReminderEvent.reminder.operator || '>=' }}
+                        {{ formatReminderVal(chargeReminderEvent.reminder.threshold_value, chargeReminderEvent.reminder.unit, chargeReminderEvent.reminder.metric) }}
+                      </v-chip>
+                    </div>
+                    <v-btn
+                      size="x-small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      rounded="pill"
+                      prepend-icon="mdi-bell-ring-outline"
+                      class="text-none font-weight-bold"
+                      @click.stop="$emit('navigate', '/charges/list_charge?tab=reminders')"
+                    >
+                      {{ $t('my_reminders') }}
+                    </v-btn>
+                  </div>
+                </v-card>
+
                 <!-- Legacy Direct CRUD Card (Permanently Retired - Read-Only Warning, NO Execute Button) -->
                 <v-card
                   v-else-if="message.action_payload"
@@ -1714,6 +1900,8 @@ const emit = defineEmits([
   'toggle-select',
   'cancel-action',
   'review-mutation-proposal',
+  'confirm-charge-reminder',
+  'cancel-charge-reminder',
   'open-triggers',
   'navigate',
   'prompt',
@@ -2373,6 +2561,108 @@ const foldedPreviewText = computed(() => {
     .replace(/[#>*_`|\-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+});
+
+/* ── Stage 8A Charge Reminder Card Helpers ───────── */
+const chargeReminderProposal = computed(() => {
+  const act = props.message.action_payload;
+  if (act && typeof act === 'object' && act.kind === 'charge_reminder_proposal') {
+    return act;
+  }
+  return null;
+});
+
+const isChargeReminderProposal = computed(() => Boolean(chargeReminderProposal.value));
+
+const chargeReminderEvent = computed(() => {
+  const act = props.message.action_payload;
+  if (act && typeof act === 'object' && act.kind === 'charge_reminder_event') {
+    return act;
+  }
+  return null;
+});
+
+const isChargeReminderEvent = computed(() => Boolean(chargeReminderEvent.value));
+
+const chargeReminderActionLoading = computed(() =>
+  Boolean(
+    chargeReminderProposal.value?.proposal_uuid &&
+    store.chargeReminderActionUuid === chargeReminderProposal.value.proposal_uuid
+  )
+);
+
+function resolveReminderMetricLabel(metric, fallback = '') {
+  if (metric === 'total_weight') return t('charge_reminder_metric_total_weight');
+  if (metric === 'total_price') return t('charge_reminder_metric_total_price');
+  if (metric === 'total_ttc') return t('charge_reminder_metric_total_ttc');
+  return fallback || metric || '—';
+}
+
+function formatReminderVal(val, unit, metric) {
+  if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) {
+    return '—';
+  }
+  const numStr = Number(val).toLocaleString(locale.value || undefined, { maximumFractionDigits: 2 });
+  const unitStr = (unit === 'kg' || unit === 'Kg' || metric === 'total_weight') ? 'Kg' : (unit || 'MAD');
+  return `${numStr} ${unitStr}`;
+}
+
+const chargeReminderMetricLabel = computed(() =>
+  resolveReminderMetricLabel(chargeReminderProposal.value?.metric, chargeReminderProposal.value?.metric_label)
+);
+
+const chargeReminderMetricIcon = computed(() => {
+  const m = chargeReminderProposal.value?.metric;
+  if (m === 'total_weight') return 'mdi-weight-kilogram';
+  if (m === 'total_ttc') return 'mdi-cash-check';
+  return 'mdi-cash';
+});
+
+const chargeReminderScopeLabel = computed(() => {
+  const p = chargeReminderProposal.value;
+  if (!p) return '—';
+  if (p.charge_label) return p.charge_label;
+  if (p.scope === 'specific' && p.charge_id) return `${t('charge')} #${p.charge_id}`;
+  return t('charge_reminder_scope_global');
+});
+
+const chargeReminderEventScopeLabel = computed(() => {
+  const r = chargeReminderEvent.value?.reminder;
+  if (!r) return '—';
+  if (r.scope === 'specific' && r.charge_id) {
+    return `${t('charge')} #${r.charge_id}`;
+  }
+  return t('charge_reminder_scope_global');
+});
+
+const chargeReminderFormattedThreshold = computed(() =>
+  formatReminderVal(
+    chargeReminderProposal.value?.threshold_value,
+    chargeReminderProposal.value?.unit,
+    chargeReminderProposal.value?.metric
+  )
+);
+
+const chargeReminderFormattedCurrent = computed(() =>
+  formatReminderVal(
+    chargeReminderProposal.value?.current_value,
+    chargeReminderProposal.value?.unit,
+    chargeReminderProposal.value?.metric
+  )
+);
+
+const chargeReminderStatusMeta = computed(() => {
+  const st = chargeReminderProposal.value?.status || 'awaiting_confirmation';
+  if (st === 'confirmed') {
+    return { color: 'success', icon: 'mdi-check-decagram-outline', labelKey: 'charge_reminder_status_confirmed' };
+  }
+  if (st === 'cancelled') {
+    return { color: 'red-lighten-1', icon: 'mdi-close-circle-outline', labelKey: 'charge_reminder_status_cancelled' };
+  }
+  if (st === 'expired') {
+    return { color: 'warning', icon: 'mdi-clock-alert-outline', labelKey: 'charge_reminder_status_expired' };
+  }
+  return { color: '#42A5F5', icon: 'mdi-bell-plus-outline', labelKey: 'charge_reminder_status_awaiting_confirmation' };
 });
 
 /* ── Stage 4B Mutation Proposal & Legacy Card Helpers ─ */

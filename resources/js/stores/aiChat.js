@@ -593,7 +593,7 @@ function sanitizeToolCallRecord(raw, allowSql = true) {
 function normalizeMessageRecord(raw, allowSql = true) {
   if (!raw || typeof raw !== 'object') return null;
   const rawTools = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
-  const rawAction = raw.action_payload || raw.action || null;
+  const rawAction = raw.action_payload || raw.action || (raw.charge_reminder_proposal ? { ...raw.charge_reminder_proposal, kind: 'charge_reminder_proposal' } : null) || null;
   const rawMutationProposal = raw.mutation_proposal
     || (rawAction && rawAction.kind === 'mutation_proposal' ? rawAction : null);
   const normalizedActionPayload = rawMutationProposal
@@ -822,6 +822,8 @@ export const useAiChat = defineStore('aiChat', () => {
   const mutationExecuting = ref(false);
   const mutationActionError = ref('');
   const lastMutationExecutionResult = ref(null);
+  const chargeReminderActionUuid = ref('');
+  const _handledChargeReminderEvents = new Set();
 
   /* ── AI Data Entry Batch Engine State (Wave 2B) ───── */
   // Cache of server-authoritative batch status payloads keyed by batch uuid (numeric id as fallback).
@@ -1719,12 +1721,48 @@ export const useAiChat = defineStore('aiChat', () => {
         break;
       }
 
+      case 'charge_reminder_proposal': {
+        const prop = data.proposal || data.action_payload || data;
+        if (prop && typeof prop === 'object') {
+          const payload = { ...prop, kind: 'charge_reminder_proposal' };
+          assistantMsg.action_payload = payload;
+          if (payload.proposal_uuid && ['confirmed', 'cancelled', 'expired'].includes(payload.status)) {
+            syncChargeReminderProposalAcrossMessages(payload.proposal_uuid, payload);
+          }
+        }
+        break;
+      }
+
+      case 'charge_reminder_event': {
+        const evt = data.event || data.action_payload || data;
+        if (evt && typeof evt === 'object') {
+          const payload = { ...evt, kind: 'charge_reminder_event' };
+          assistantMsg.action_payload = payload;
+          notifyChargeReminderEvent(payload);
+        }
+        break;
+      }
+
       case 'action':
       case 'action_payload': {
         const act = data.action_payload || data.action || data;
         if (act && act.kind === 'mutation_proposal') {
           assistantMsg.mutation_proposal = act;
           assistantMsg.action_payload = { ...act, kind: 'mutation_proposal' };
+          break;
+        }
+        if (act && act.kind === 'charge_reminder_proposal') {
+          const payload = { ...act, kind: 'charge_reminder_proposal' };
+          assistantMsg.action_payload = payload;
+          if (payload.proposal_uuid && ['confirmed', 'cancelled', 'expired'].includes(payload.status)) {
+            syncChargeReminderProposalAcrossMessages(payload.proposal_uuid, payload);
+          }
+          break;
+        }
+        if (act && act.kind === 'charge_reminder_event') {
+          const payload = { ...act, kind: 'charge_reminder_event' };
+          assistantMsg.action_payload = payload;
+          notifyChargeReminderEvent(payload);
           break;
         }
         assistantMsg.action_payload = act;
@@ -1797,6 +1835,9 @@ export const useAiChat = defineStore('aiChat', () => {
             if (srv.action_payload && !assistantMsg.action_payload) assistantMsg.action_payload = srv.action_payload;
             if (srv.trigger_payload && !assistantMsg.trigger_payload) assistantMsg.trigger_payload = srv.trigger_payload;
           }
+        }
+        if (assistantMsg.action_payload?.kind === 'charge_reminder_event') {
+          notifyChargeReminderEvent(assistantMsg.action_payload);
         }
         const topLevelProp = data.mutation_proposal || data.message?.mutation_proposal || null;
         if (topLevelProp && typeof topLevelProp === 'object') {
@@ -2715,6 +2756,254 @@ export const useAiChat = defineStore('aiChat', () => {
       ...message.action_payload,
       status: 'cancelled',
     };
+  }
+
+  /* ── Stage 8A AI Charge Reminders ─────────────────── */
+  function resolveChargeReminderMetricLabel(metric, fallbackLabel = '') {
+    if (metric === 'total_weight') return tSafe('charge_reminder_metric_total_weight', {}, 'Total Weight (Kg)');
+    if (metric === 'total_price') return tSafe('charge_reminder_metric_total_price', {}, 'Total Price HT');
+    if (metric === 'total_ttc') return tSafe('charge_reminder_metric_total_ttc', {}, 'Total TTC');
+    return fallbackLabel || metric || '—';
+  }
+
+  function resolveChargeReminderUnit(unit, metric) {
+    if (unit === 'kg' || unit === 'Kg' || metric === 'total_weight') return 'Kg';
+    return unit || 'MAD';
+  }
+
+  function resolveChargeReminderScopeLabel(source) {
+    if (!source || typeof source !== 'object') return '—';
+    if (source.charge_label) return String(source.charge_label);
+    const chargeId = source.charge_id;
+    if (source.scope === 'specific' && chargeId) {
+      return `${tSafe('charge', {}, 'Charge')} #${chargeId}`;
+    }
+    return tSafe('charge_reminder_scope_global', {}, 'Any Charge (Global)');
+  }
+
+  function buildChargeReminderDetails(source, statusLabel = '') {
+    if (!source || typeof source !== 'object') return [];
+    const metric = source.metric || 'total_weight';
+    const unit = resolveChargeReminderUnit(source.unit, metric);
+    const threshold = source.threshold_value !== undefined && source.threshold_value !== null
+      ? `${source.operator || '>='} ${source.threshold_value} ${unit}`
+      : '—';
+    return [
+      { label: tSafe('scope', {}, 'Scope'), value: resolveChargeReminderScopeLabel(source), icon: 'mdi-truck-delivery-outline' },
+      { label: tSafe('charge_reminder_metric_label', {}, 'Metric'), value: resolveChargeReminderMetricLabel(metric, source.metric_label), icon: 'mdi-tune-variant' },
+      { label: tSafe('charge_reminder_threshold', {}, 'Threshold'), value: threshold, icon: 'mdi-gauge' },
+      statusLabel ? { label: tSafe('status', {}, 'Status'), value: statusLabel, icon: 'mdi-tag-outline' } : null,
+    ].filter(Boolean);
+  }
+
+  function syncChargeReminderProposalAcrossMessages(proposalUuid, patch = {}) {
+    if (!proposalUuid) return;
+    const applyPatch = (list) => {
+      for (const msg of list) {
+        if (
+          msg?.action_payload?.kind === 'charge_reminder_proposal' &&
+          String(msg.action_payload.proposal_uuid) === String(proposalUuid)
+        ) {
+          msg.action_payload = {
+            ...msg.action_payload,
+            ...patch,
+            kind: 'charge_reminder_proposal',
+          };
+        }
+      }
+    };
+    applyPatch(messages.value);
+    applyPatch(incognitoMessages.value);
+  }
+
+  function notifyChargeReminderEvent(evtPayload) {
+    if (!evtPayload || typeof evtPayload !== 'object') return;
+    const reminder = evtPayload.reminder || {};
+    const sb = evtPayload.snackbar || {};
+    const op = String(evtPayload.operation || (reminder.status === 'cancelled' ? 'cancelled' : 'created')).toLowerCase();
+
+    if (evtPayload.proposal?.proposal_uuid) {
+      syncChargeReminderProposalAcrossMessages(evtPayload.proposal.proposal_uuid, {
+        ...evtPayload.proposal,
+        ...(reminder.id ? { created_reminder_id: reminder.id } : {}),
+      });
+    } else if (op === 'cancelled' && reminder.id) {
+      for (const list of [messages.value, incognitoMessages.value]) {
+        for (const m of list) {
+          if (
+            m?.action_payload?.kind === 'charge_reminder_proposal' &&
+            Number(m.action_payload.created_reminder_id || 0) === Number(reminder.id) &&
+            m.action_payload.status !== 'cancelled'
+          ) {
+            m.action_payload = { ...m.action_payload, status: 'cancelled' };
+          }
+        }
+      }
+    }
+
+    const dedupKey = `${op}:${reminder.id || ''}:${reminder.status || ''}:${sb.title || ''}`;
+    if (_handledChargeReminderEvents.has(dedupKey)) return;
+    _handledChargeReminderEvents.add(dedupKey);
+    if (_handledChargeReminderEvents.size > 100) {
+      const firstKey = _handledChargeReminderEvents.values().next().value;
+      if (firstKey) _handledChargeReminderEvents.delete(firstKey);
+    }
+
+    const isCancelled = op === 'cancelled';
+    const statusLabel = isCancelled
+      ? tSafe('charge_reminder_status_cancelled', {}, 'Cancelled')
+      : tSafe('charge_reminder_status_active', {}, 'Active');
+
+    showSummarySnackbar({
+      title: sb.title || (isCancelled
+        ? tSafe('charge_reminder_snackbar_cancelled_title', {}, 'Charge Reminder Cancelled')
+        : tSafe('charge_reminder_snackbar_created_title', {}, 'Charge Reminder Created')),
+      subtitle: sb.subtitle || '',
+      icon: isCancelled ? 'mdi-bell-cancel-outline' : 'mdi-bell-check-outline',
+      color: '#42A5F5',
+      actor: sb.actor_name || auth().user?.name || '',
+      details: Array.isArray(sb.details) && sb.details.length > 0
+        ? sb.details
+        : buildChargeReminderDetails(reminder, statusLabel),
+    });
+
+    if (reminder.id) {
+      mitt.emit('model-changed', {
+        model: 'ChargeReminder',
+        action: isCancelled ? 'cancelled' : 'created',
+        record_id: Number(reminder.id),
+        record_data: reminder,
+        _local: true,
+      });
+    }
+  }
+
+  async function confirmChargeReminderProposal(messageOrUuid, maybeUuid) {
+    const isStringArg = typeof messageOrUuid === 'string';
+    const msg = isStringArg ? null : messageOrUuid;
+    const proposalUuid = String(
+      maybeUuid ||
+      (isStringArg ? messageOrUuid : msg?.action_payload?.proposal_uuid) ||
+      ''
+    ).trim();
+    if (!proposalUuid || chargeReminderActionUuid.value) return { ok: false };
+
+    chargeReminderActionUuid.value = proposalUuid;
+    try {
+      const { data } = await axios.post(`/api/charge-reminders/proposals/${encodeURIComponent(proposalUuid)}/confirm`);
+      const reminder = data?.reminder || {};
+      const proposal = data?.proposal || {};
+      const sb = data?.snackbar || {};
+      const patch = {
+        ...proposal,
+        status: proposal.status || 'confirmed',
+        ...(reminder.id ? { created_reminder_id: reminder.id } : {}),
+      };
+
+      syncChargeReminderProposalAcrossMessages(proposalUuid, patch);
+      if (msg?.action_payload) {
+        msg.action_payload = { ...msg.action_payload, ...patch, kind: 'charge_reminder_proposal' };
+      }
+
+      const source = { ...(msg?.action_payload || {}), ...proposal, ...reminder };
+      showSummarySnackbar({
+        title: sb.title || tSafe('charge_reminder_snackbar_created_title', {}, 'Charge Reminder Created'),
+        subtitle: sb.subtitle || data?.message || '',
+        icon: 'mdi-bell-check-outline',
+        color: '#42A5F5',
+        actor: sb.actor_name || auth().user?.name || '',
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : buildChargeReminderDetails(source, tSafe('charge_reminder_status_active', {}, 'Active')),
+      });
+
+      mitt.emit('model-changed', {
+        model: 'ChargeReminder',
+        action: 'created',
+        record_id: Number(reminder.id || 0),
+        record_data: reminder,
+        _local: true,
+      });
+
+      return data;
+    } catch (err) {
+      const serverProposal = err?.response?.data?.proposal;
+      if (serverProposal) {
+        syncChargeReminderProposalAcrossMessages(proposalUuid, serverProposal);
+      }
+      showSummarySnackbar({
+        title: tSafe('error', {}, 'Error'),
+        subtitle: err?.response?.data?.message || tSafe('charge_reminder_confirm_failed', {}, 'Failed to confirm charge reminder proposal'),
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, error: err };
+    } finally {
+      chargeReminderActionUuid.value = '';
+    }
+  }
+
+  async function cancelChargeReminderProposal(messageOrUuid, maybeUuid) {
+    const isStringArg = typeof messageOrUuid === 'string';
+    const msg = isStringArg ? null : messageOrUuid;
+    const proposalUuid = String(
+      maybeUuid ||
+      (isStringArg ? messageOrUuid : msg?.action_payload?.proposal_uuid) ||
+      ''
+    ).trim();
+    if (!proposalUuid || chargeReminderActionUuid.value) return { ok: false };
+
+    chargeReminderActionUuid.value = proposalUuid;
+    try {
+      const { data } = await axios.post(`/api/charge-reminders/proposals/${encodeURIComponent(proposalUuid)}/cancel`);
+      const proposal = data?.proposal || {};
+      const sb = data?.snackbar || {};
+      const patch = {
+        ...proposal,
+        status: proposal.status || 'cancelled',
+      };
+
+      syncChargeReminderProposalAcrossMessages(proposalUuid, patch);
+      if (msg?.action_payload) {
+        msg.action_payload = { ...msg.action_payload, ...patch, kind: 'charge_reminder_proposal' };
+      }
+
+      const source = { ...(msg?.action_payload || {}), ...proposal };
+      showSummarySnackbar({
+        title: sb.title || tSafe('charge_reminder_snackbar_proposal_cancelled_title', {}, 'Proposal Cancelled'),
+        subtitle: sb.subtitle || data?.message || '',
+        icon: 'mdi-bell-cancel-outline',
+        color: '#42A5F5',
+        actor: sb.actor_name || auth().user?.name || '',
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : buildChargeReminderDetails(source, tSafe('charge_reminder_status_cancelled', {}, 'Cancelled')),
+      });
+
+      mitt.emit('model-changed', {
+        model: 'ChargeReminder',
+        action: 'cancelled',
+        record_id: Number(proposal?.created_reminder_id || 0),
+        record_data: proposal,
+        _local: true,
+      });
+
+      return data;
+    } catch (err) {
+      const serverProposal = err?.response?.data?.proposal;
+      if (serverProposal) {
+        syncChargeReminderProposalAcrossMessages(proposalUuid, serverProposal);
+      }
+      showSummarySnackbar({
+        title: tSafe('error', {}, 'Error'),
+        subtitle: err?.response?.data?.message || tSafe('charge_reminder_cancel_failed', {}, 'Failed to cancel charge reminder'),
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, error: err };
+    } finally {
+      chargeReminderActionUuid.value = '';
+    }
   }
 
   /* ── Stage 4B Mutation Safety & Execution Actions ── */
@@ -5608,6 +5897,9 @@ export const useAiChat = defineStore('aiChat', () => {
     bulkDeleteSelectedMessages,
     executeAction,
     cancelAction,
+    chargeReminderActionUuid,
+    confirmChargeReminderProposal,
+    cancelChargeReminderProposal,
     fetchMutationStatus,
     openMutationPreview,
     closeMutationPreview,

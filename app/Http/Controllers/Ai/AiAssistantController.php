@@ -24,6 +24,8 @@ use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Multimodal\AiFileIngestService;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
+use App\Services\Charges\ChargeReminderIntentService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,6 +46,7 @@ class AiAssistantController extends Controller
     private AiToolExecutionLogger $toolLogger;
     private AiFileIngestService $fileIngest;
     private AiMutationAuditService $mutationAudit;
+    private ChargeReminderIntentService $chargeReminderIntent;
 
     public function __construct(
         private UnslothClient $lm,
@@ -59,7 +62,8 @@ class AiAssistantController extends Controller
         ?AiToolExecutionLogger $toolLogger = null,
         ?AiFileIngestService $fileIngest = null,
         ?AiProposalToolRegistry $proposalToolRegistry = null,
-        ?AiMutationAuditService $mutationAudit = null
+        ?AiMutationAuditService $mutationAudit = null,
+        ?ChargeReminderIntentService $chargeReminderIntent = null
     ) {
         $this->orchestrator = $orchestrator ?? app(AiAgentOrchestrator::class);
         $this->toolRegistry = $toolRegistry ?? app(AiToolRegistry::class);
@@ -68,6 +72,7 @@ class AiAssistantController extends Controller
         $this->fileIngest = $fileIngest ?? app(AiFileIngestService::class);
         $this->proposalToolRegistry = $proposalToolRegistry ?? app(AiProposalToolRegistry::class);
         $this->mutationAudit = $mutationAudit ?? app(AiMutationAuditService::class);
+        $this->chargeReminderIntent = $chargeReminderIntent ?? app(ChargeReminderIntentService::class);
     }
 
     /**
@@ -605,6 +610,10 @@ class AiAssistantController extends Controller
         $prepared = $this->prepareChatContext($request);
         if ($prepared instanceof JsonResponse) {
             return $prepared;
+        }
+
+        if ($this->shouldHandleChargeReminderTurn($prepared)) {
+            return $this->handleChargeReminderChat($prepared, true);
         }
 
         return response()->stream(function () use ($prepared): void {
@@ -1337,6 +1346,10 @@ class AiAssistantController extends Controller
             return $prepared;
         }
 
+        if ($this->shouldHandleChargeReminderTurn($prepared)) {
+            return $this->handleChargeReminderChat($prepared, false);
+        }
+
         @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
 
         /** @var User $user */
@@ -1996,6 +2009,202 @@ class AiAssistantController extends Controller
                 'icon' => 'mdi-delete-sweep-outline',
                 'timestamp' => now()->toIso8601String(),
             ],
+        ]);
+    }
+
+    /**
+     * Determine whether the prepared turn should be routed deterministically to Stage 8A Charge Reminders.
+     *
+     * @param array<string, mixed> $prepared
+     */
+    private function shouldHandleChargeReminderTurn(array $prepared): bool
+    {
+        if (!empty($prepared['excel_data'])) {
+            return false;
+        }
+
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = (string) ($prepared['prompt'] ?? '');
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'] ?? null;
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'] ?? null;
+
+        return $this->chargeReminderIntent->looksLikeChargeReminderIntent($prompt, $conversation, $replyTo, $user);
+    }
+
+    /**
+     * Execute a deterministic, zero-LLM Stage 8A Charge Reminder chat turn (streamed SSE or JSON).
+     *
+     * @param array<string, mixed> $prepared
+     */
+    private function handleChargeReminderChat(array $prepared, bool $stream): StreamedResponse|JsonResponse
+    {
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = (string) $prepared['prompt'];
+        $incognito = (bool) $prepared['incognito'];
+        $targetModel = (string) $prepared['model'];
+        $thinkingMode = (string) $prepared['thinking_mode'];
+        $excelMeta = is_array($prepared['excel_meta'] ?? null) ? $prepared['excel_meta'] : [];
+        /** @var EloquentCollection<int, AiAttachment> $attachments */
+        $attachments = $prepared['attachments'];
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'] ?? null;
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'] ?? null;
+
+        try {
+            $result = $this->chargeReminderIntent->handleChatTurn($user, $prompt, $conversation, $replyTo);
+        } catch (AuthorizationException $e) {
+            return response()->json([
+                'ok' => false,
+                'permission_denied' => true,
+                'required_permission' => 'charges.view',
+                'message' => $e->getMessage(),
+            ], 403);
+        }
+
+        $userMessage = null;
+        if (!$incognito) {
+            if ($conversation === null) {
+                $conversation = AiConversation::create([
+                    'user_id' => $user->id,
+                    'title' => $this->deriveConversationTitle($prompt, $excelMeta, $attachments),
+                    'model_id' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'last_message_at' => now(),
+                ]);
+            }
+
+            $userMessage = AiMessage::create([
+                'conversation_id' => $conversation->id,
+                'user_id' => $user->id,
+                'reply_to_id' => $replyTo?->id,
+                'role' => 'user',
+                'content' => $prompt,
+                'model_id' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+            ]);
+
+            $this->attachTurnAttachments($attachments, $conversation, $userMessage);
+        }
+
+        $uiComponents = is_array($result['ui_components'] ?? null) ? $result['ui_components'] : [];
+        $actionPayload = is_array($result['action_payload'] ?? null) ? $result['action_payload'] : null;
+
+        $persisted = $this->finalizeTurnPersistence(
+            $user,
+            $conversation,
+            $incognito,
+            $targetModel,
+            $thinkingMode,
+            (string) ($result['content'] ?? ''),
+            null,
+            null,
+            [],
+            $uiComponents,
+            $actionPayload,
+            null
+        );
+
+        $formattedMsg = $persisted['message'];
+
+        if (!$stream) {
+            return response()->json([
+                'ok' => true,
+                'incognito' => $incognito,
+                'conversation_id' => $conversation?->id,
+                'conversation' => $persisted['conversation'],
+                'user_message_id' => $userMessage?->id,
+                'assistant_message_id' => $persisted['assistant_message_id'],
+                'message' => $formattedMsg,
+                'answer' => $formattedMsg['content'],
+                'intent' => $result['intent'],
+                'reasoning' => null,
+                'thinking_ms' => null,
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'sql_queries' => [],
+                'ui_components' => $formattedMsg['ui_components'],
+                'action_payload' => $formattedMsg['action_payload'],
+                'trigger_payload' => null,
+                'charge_reminder_proposal' => $result['charge_reminder_proposal'],
+                'charge_reminder_event' => $result['charge_reminder_event'],
+                'usage' => [],
+            ]);
+        }
+
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+
+        return response()->stream(function () use (
+            $user,
+            $conversation,
+            $userMessage,
+            $persisted,
+            $formattedMsg,
+            $result,
+            $uiComponents,
+            $incognito,
+            $targetModel,
+            $thinkingMode,
+            $canViewThinking,
+            $canViewSql
+        ): void {
+            $this->emitSse('meta', [
+                'conversation_id' => $conversation?->id,
+                'user_message_id' => $userMessage?->id,
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'incognito' => $incognito,
+                'intent' => $result['intent'],
+                'permissions' => [
+                    'select_model' => $user->canSelectAIModel(),
+                    'view_thinking' => $canViewThinking,
+                    'view_sql' => $canViewSql,
+                ],
+            ]);
+
+            $this->emitSse('thinking_done', [
+                'elapsed_ms' => 0,
+                'has_reasoning' => false,
+            ]);
+
+            $answerText = (string) ($formattedMsg['content'] ?? '');
+            if ($answerText !== '') {
+                $this->emitSse('answer_delta', ['delta' => $answerText]);
+            }
+
+            if (!empty($result['sse_event']) && is_array($result['sse_payload'] ?? null)) {
+                $this->emitSse((string) $result['sse_event'], $result['sse_payload']);
+            }
+
+            if (!empty($uiComponents)) {
+                $this->emitSse('ui', ['ui_components' => $uiComponents]);
+            }
+
+            $this->emitSse('done', [
+                'ok' => true,
+                'incognito' => $incognito,
+                'conversation_id' => $conversation?->id,
+                'conversation' => $persisted['conversation'],
+                'user_message_id' => $userMessage?->id,
+                'assistant_message_id' => $persisted['assistant_message_id'],
+                'message' => $formattedMsg,
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'charge_reminder_proposal' => $result['charge_reminder_proposal'],
+                'charge_reminder_event' => $result['charge_reminder_event'],
+                'usage' => [],
+            ]);
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=UTF-8',
+            'Cache-Control' => 'no-cache, no-transform',
+            'X-Accel-Buffering' => 'no',
+            'Connection' => 'keep-alive',
         ]);
     }
 

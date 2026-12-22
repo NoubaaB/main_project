@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Broadcast;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\TruckController;
 use App\Http\Controllers\ChargeController;
+use App\Http\Controllers\ChargeReminderController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\SupplierInvoiceController;
 use App\Http\Controllers\WarehouseController;
@@ -113,6 +114,14 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("charge/check-tracking-number", [ChargeController::class, "checkTrackingNumberUniqueness"]);
         Route::post("charge/check-onp-tracking-number", [ChargeController::class, "checkOnpTrackingNumberUniqueness"]);
         Route::get("charges/production-charges", [ChargeController::class, "get_production_charges"]);
+
+        // Charge Reminders (Stage 8A — strict ChargeReminderPermissionGuard with zero Super Admin bypass)
+        Route::get("charge-reminders", [ChargeReminderController::class, "index"]);
+        Route::post("charge-reminders", [ChargeReminderController::class, "store"]);
+        Route::post("charge-reminders/proposals/{proposalUuid}/confirm", [ChargeReminderController::class, "confirmProposal"]);
+        Route::post("charge-reminders/proposals/{proposalUuid}/cancel", [ChargeReminderController::class, "cancelProposal"]);
+        Route::post("charge-reminders/{reminder}/cancel", [ChargeReminderController::class, "cancel"])->whereNumber('reminder');
+        Route::delete("charge-reminders/{reminder}", [ChargeReminderController::class, "cancel"])->whereNumber('reminder');
 
         // Quality Control
         Route::get("quality-control/{production}", [App\Http\Controllers\QualityControlController::class, "show"])->middleware('check.permission:quality_control.view|production.view');
@@ -526,6 +535,7 @@ Route::middleware(["auth:sanctum"])->group(
         // ═══════════════════════════════════════════
         Route::get("notifications", [App\Http\Controllers\NotificationController::class, "index"]);
         Route::get("notifications/unread-count", [App\Http\Controllers\NotificationController::class, "unreadCount"]);
+        Route::get("notifications/{id}", [App\Http\Controllers\NotificationController::class, "show"])->whereNumber('id');
         Route::put("notifications/read-all", [App\Http\Controllers\NotificationController::class, "markAllAsRead"]);
         Route::put("notifications/{id}/read", [App\Http\Controllers\NotificationController::class, "markAsRead"]);
 

@@ -1173,6 +1173,31 @@
                       v-else-if="hasRichNotifDetails(notif)"
                       class="notif-item-details d-flex align-center flex-wrap ga-1.5 mt-1"
                     >
+                      <template v-if="notif.type === 'charge_reminder' || notif.type === 'ChargeReminder'">
+                        <v-chip
+                          v-if="notif.data?.metric"
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ $t(`charge_reminder_metric_${notif.data.metric}`) }}
+                        </v-chip>
+                        <span v-if="getNotifRef(notif)" class="notif-detail-pill">
+                          <v-icon size="11" class="mr-0.5" color="#42A5F5">mdi-truck-delivery-outline</v-icon>{{ getNotifRef(notif) }}
+                        </span>
+                        <span v-if="notif.data?.threshold_value !== undefined && notif.data?.threshold_value !== null" class="notif-detail-pill">
+                          {{ notif.data?.operator || '>=' }} {{ formatChargeReminderNotifVal(notif.data.threshold_value, notif.data?.unit, notif.data?.metric) }}
+                        </span>
+                        <span
+                          v-if="notif.data?.triggered_value !== undefined || notif.data?.actual_value !== undefined || notif.data?.current_value !== undefined"
+                          class="notif-detail-pill font-weight-bold"
+                          style="color: #42A5F5;"
+                        >
+                          {{ formatChargeReminderNotifVal(notif.data?.triggered_value ?? notif.data?.actual_value ?? notif.data?.current_value, notif.data?.unit, notif.data?.metric) }}
+                        </span>
+                      </template>
+                      <template v-else>
                       <span v-if="getNotifRef(notif)" class="notif-detail-pill">
                         <v-icon size="11" class="mr-0.5">mdi-file-document-outline</v-icon>{{ getNotifRef(notif) }}
                       </span>
@@ -1213,6 +1238,7 @@
                       >
                         {{ $t('payment_order_status_' + notif.data.status) }}
                       </v-chip>
+                      </template>
                     </div>
                     <div class="notif-item-meta">
                       <span v-if="notif.data && notif.data.due_date" class="mr-2">
@@ -1419,6 +1445,7 @@
 </template>
 
 <script>
+import axios from 'axios';
 import { useDashboardWaiter } from '@/stores/DashboardWaiter';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
@@ -1615,6 +1642,8 @@ export default {
         created: this.$t('created').toLowerCase(),
         updated: this.$t('updated').toLowerCase(),
         deleted: this.$t('deleted').toLowerCase(),
+        threshold_reached: this.$t('charge_reminder_action_threshold_reached').toLowerCase(),
+        triggered: this.$t('charge_reminder_action_threshold_reached').toLowerCase(),
         overdue: this.$t('overdue').toLowerCase(),
         due_today: this.$t('due_today').toLowerCase(),
         sent_to_bank: this.$t('payment_order_status_sent_to_bank').toLowerCase(),
@@ -1627,6 +1656,7 @@ export default {
     hasRichNotifDetails(notif) {
       const d = notif?.data;
       if (!d || typeof d !== 'object') return false;
+      if (d.redacted || notif.permission_denied) return false;
       return Boolean(
         d.is_bulk_summary ||
         this.getNotifRef(notif) ||
@@ -1635,7 +1665,9 @@ export default {
         notif.type === 'SupplierInvoiceDue' ||
         notif.type === 'ClientInvoiceDue' ||
         notif.type === 'SupplierPaymentOrder' ||
-        notif.type === 'RapportANouveau'
+        notif.type === 'RapportANouveau' ||
+        notif.type === 'charge_reminder' ||
+        notif.type === 'ChargeReminder'
       );
     },
     formatNotifBulkField(fieldKey) {
@@ -1687,6 +1719,12 @@ export default {
     },
     getNotifRef(notif) {
       const d = notif?.data || {};
+      if (notif?.type === 'charge_reminder' || notif?.type === 'ChargeReminder') {
+        if (d.charge_label) return d.charge_label;
+        if (d.charge_number) return d.charge_number;
+        const cid = d.triggered_charge_id || d.charge_id;
+        return cid ? `#${cid}` : '';
+      }
       if (d.order_number) return d.order_number;
       if (d.tracking) return d.tracking;
       if (d.tracking_number) return d.tracking_number;
@@ -1704,15 +1742,64 @@ export default {
       return d.partner_name || d.beneficiary_name || d.supplier_name || d.client_name || d.supplier || '';
     },
     getNotifAmount(notif) {
+      if (notif?.type === 'charge_reminder' || notif?.type === 'ChargeReminder') return null;
       const d = notif?.data || {};
       const val = d.remaining_amount ?? d.effective_amount ?? d.total_amount ?? d.total_ttc ?? d.price ?? d.total_price ?? null;
       return val !== null && val !== undefined && val !== '' ? Number(val) : null;
     },
-    onNotifClick(notif) {
-      if (!notif.read_at) {
-        this.notifCenter.markAsRead(notif.id);
+    formatChargeReminderNotifVal(val, unit, metric) {
+      if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) {
+        return '—';
       }
-      const route = this.notifCenter.getRouteForNotification(notif);
+      const unitStr = (unit === 'kg' || unit === 'Kg' || metric === 'total_weight') ? 'Kg' : (unit || 'MAD');
+      return `${this.main.formatDisplayNumber(Number(val))} ${unitStr}`;
+    },
+    async onNotifClick(notif) {
+      if (!notif) return;
+      let targetNotif = notif;
+
+      if (notif.type === 'charge_reminder' || notif.type === 'ChargeReminder') {
+        try {
+          let checkId = notif.id;
+          if (String(checkId).startsWith('rt_')) {
+            const listRes = await axios.get('/api/notifications', { params: { per_page: 15, page: 1 } });
+            const dbMatch = (listRes.data?.data || []).find((n) =>
+              (n.type === 'charge_reminder' || n.type === 'ChargeReminder') &&
+              Number(n.record_id || 0) === Number(notif.record_id || 0)
+            );
+            if (dbMatch?.id) {
+              checkId = dbMatch.id;
+            }
+          }
+
+          if (!String(checkId).startsWith('rt_')) {
+            const res = await axios.get(`/api/notifications/${encodeURIComponent(checkId)}`);
+            if (res?.data?.notification) {
+              targetNotif = res.data.notification;
+            }
+          } else {
+            // Fallback strict server permission verification when synthetic WS ID had no persisted notification row yet
+            await axios.get('/api/charge-reminders', { params: { status: 'active' } });
+          }
+        } catch (err) {
+          if (err?.response?.status === 403 || err?.response?.status === 404) {
+            this.notifMenuOpen = false;
+            this.main.add_snackbar({
+              show: true,
+              message: err.response?.data?.message || this.$t('charge_reminder_notification_forbidden'),
+              color: 'error',
+            });
+            this.notifCenter.fetchNotifications(1);
+            this.notifCenter.fetchUnreadCount();
+            return;
+          }
+        }
+      }
+
+      if (!targetNotif.read_at) {
+        this.notifCenter.markAsRead(targetNotif.id);
+      }
+      const route = this.notifCenter.getRouteForNotification(targetNotif);
       if (route) {
         this.notifMenuOpen = false;
         this.$router.push(route).catch(() => {});

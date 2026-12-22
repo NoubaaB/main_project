@@ -102,6 +102,19 @@
             <v-icon size="18">mdi-history</v-icon>
             <v-tooltip activator="parent" location="bottom">{{ $t('audit_log') }}</v-tooltip>
           </v-btn>
+
+          <v-btn
+            v-if="charge && canViewReminders"
+            variant="tonal"
+            color="white"
+            size="small"
+            rounded="pill"
+            prepend-icon="mdi-bell-ring-outline"
+            class="text-none font-weight-bold"
+            @click="$router.push({ name: 'list_charge', query: { tab: 'reminders' } })"
+          >
+            {{ $t('my_reminders') }}
+          </v-btn>
         </div>
       </div>
     </div>
@@ -486,6 +499,7 @@ export default {
     lang() { return this.main.lang?.code || 'en'; },
     canEdit() { return this.auth.hasPermission('charges.edit'); },
     canDelete() { return this.auth.hasPermission('charges.delete'); },
+    canViewReminders() { return this.auth.hasPermission('charges.view'); },
     isInvoiced() {
       return Boolean(this.charge?.invoice_id || this.charge?.supplier_invoice?.id);
     },

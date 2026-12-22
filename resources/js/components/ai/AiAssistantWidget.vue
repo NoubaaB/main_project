@@ -1311,6 +1311,8 @@
                     @toggle-box-expand="toggleMessageBoxExpand(msg)"
                     @cancel-action="store.cancelAction($event)"
                     @review-mutation-proposal="handleReviewMutationProposal"
+                    @confirm-charge-reminder="(p) => store.confirmChargeReminderProposal(p?.message, p?.proposal_uuid)"
+                    @cancel-charge-reminder="(p) => store.cancelChargeReminderProposal(p?.message, p?.proposal_uuid)"
                     @open-triggers="switchTab('triggers')"
                     @navigate="handleDynamicNavigate"
                     @prompt="sendQuickPrompt"
@@ -2849,8 +2851,13 @@ function handleTriggerNavigate(routePath) {
   router.push(routePath).catch(() => {});
 }
 
-function handleDynamicNavigate() {
+function handleDynamicNavigate(routeTarget) {
   if (store.isExpanded) store.isExpanded = false;
+  if (typeof routeTarget === 'string' && routeTarget.trim()) {
+    router.push(routeTarget.trim()).catch(() => {});
+  } else if (routeTarget && typeof routeTarget === 'object' && (routeTarget.name || routeTarget.path)) {
+    router.push(routeTarget).catch(() => {});
+  }
 }
 
 const canExecuteMutationProposal = computed(() => {

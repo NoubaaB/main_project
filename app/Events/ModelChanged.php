@@ -29,6 +29,8 @@ class ModelChanged implements ShouldBroadcast
         'AiProactiveAlert',
         'AiProactiveAlertState',
         'AiProactiveReport',
+        'ChargeReminder',
+        'charge_reminder',
     ];
 
     public string $model;

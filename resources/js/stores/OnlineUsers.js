@@ -127,6 +127,13 @@ function isDuplicateWsEvent(data) {
     return false;
 }
 
+function hasExplicitWsRolePermission(auth, permissionKey) {
+    if (!auth?.user) return false;
+    if (!permissionKey) return true;
+    const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
+    return perms.includes(permissionKey);
+}
+
 function formatBulkSummarySnackbar(data) {
     const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
     const t = (key, params) => {
@@ -511,12 +518,79 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
 
             const rawModel = String(data.model || '');
             const normalizedModel = rawModel.split(/[\\/]/).pop();
+            const isChargeReminderModel = normalizedModel === 'ChargeReminder' || normalizedModel === 'charge_reminder';
             const isAiSilentModel = AI_SILENT_WS_MODELS.has(normalizedModel);
+            const hasChargeReminderPerm = !isChargeReminderModel
+                ? hasPerm
+                : (
+                    hasExplicitWsRolePermission(auth, data.permission_key || 'charges.view') &&
+                    hasExplicitWsRolePermission(auth, 'charges.view') &&
+                    (!Array.isArray(rd.required_permissions) || rd.required_permissions.every((p) => hasExplicitWsRolePermission(auth, p)))
+                );
 
-            // Only show snackbar + notification to OTHER users, never for local optimistic emits or the actor.
-            // Individual bulk part broadcasts (_is_bulk_part) update caches silently while is_bulk_summary fires ONE alert.
-            // AI-specific models are handled directly by aiChat.handleRealtimeEvent() via mitt to avoid duplicate snackbars.
-            if (!isOwnAction && !isBulkPart && !isAiSilentModel) {
+            // Stage 8A: User-scoped ChargeReminder threshold alerts (strict owner-only, ZERO isSuperAdmin bypass, delivered even if actor === owner)
+            if (isChargeReminderModel && !isLocal && (data.action === 'threshold_reached' || data.action === 'triggered')) {
+                const targetUserId = rd.target_user_id ?? rd.user_id ?? data.user_id ?? null;
+                const isStrictOwner = Boolean(
+                    auth.user?.id &&
+                    targetUserId !== null &&
+                    targetUserId !== undefined &&
+                    Number(targetUserId) === Number(auth.user.id)
+                );
+                if (isStrictOwner && hasChargeReminderPerm) {
+                    const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
+                    const metricKey = rd.metric ? `charge_reminder_metric_${rd.metric}` : 'charge_reminder_metric_total_weight';
+                    const metricLabel = rd.metric_label || t(metricKey);
+                    const unit = (rd.unit === 'kg' || rd.unit === 'Kg' || rd.metric === 'total_weight') ? 'Kg' : (rd.unit || 'MAD');
+                    const actualVal = rd.triggered_value ?? rd.actual_value ?? rd.current_value ?? null;
+                    const scopeStr = rd.charge_label || rd.charge_number || (rd.charge_id ? `${t('charge')} #${rd.charge_id}` : t('charge_reminder_scope_global'));
+                    const alertTitle = rd.title || t('notification_charge_reminder');
+                    const thresholdText = rd.threshold_value !== undefined && rd.threshold_value !== null
+                        ? `${rd.operator || '>='} ${rd.threshold_value} ${unit}`
+                        : '';
+                    const actualText = actualVal !== null && actualVal !== undefined ? `${actualVal} ${unit}` : '—';
+                    const alertMsg = rd.message || `${scopeStr} — ${metricLabel}: ${actualText} (${thresholdText})`;
+
+                    this.showSnackbar(`${alertTitle}: ${alertMsg}`, '#42A5F5');
+
+                    try {
+                        const toastStore = useNotification();
+                        toastStore.push({
+                            title: alertTitle,
+                            message: rd.message || scopeStr,
+                            icon: 'mdi-bell-ring-outline',
+                            color: '#42A5F5',
+                            fields: [
+                                { label: t('scope'), value: scopeStr, icon: 'mdi-truck-delivery-outline' },
+                                { label: t('charge_reminder_metric_label'), value: metricLabel, icon: 'mdi-tune-variant' },
+                                actualVal !== null && actualVal !== undefined
+                                    ? { label: t('charge_reminder_current_value'), value: actualText, icon: 'mdi-chart-line' }
+                                    : null,
+                                thresholdText
+                                    ? { label: t('charge_reminder_threshold'), value: thresholdText, icon: 'mdi-gauge' }
+                                    : null,
+                            ].filter(Boolean),
+                            duration: 9000,
+                        });
+                    } catch (e) {
+                        console.warn('[WebSocket] Failed to push ChargeReminder toast:', e);
+                    }
+
+                    try {
+                        const notifCenter = useNotificationCenter();
+                        notifCenter.handleRealtimeNotification(data);
+                    } catch (e) {
+                        console.warn('[WebSocket] Failed to push ChargeReminder notification:', e);
+                    }
+
+                    try {
+                        const webPush = useWebPush();
+                        webPush.notifyModelChange(data);
+                    } catch (e) {
+                        console.warn('[WebPush] Failed to trigger ChargeReminder desktop notification:', e);
+                    }
+                }
+            } else if (!isOwnAction && !isBulkPart && !isAiSilentModel) {
                 const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
                 let shouldAlertUser = true;
 
@@ -611,6 +685,8 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                             this.showSnackbar(`${actor} ${actionLabel} ${catLabel}`, '#2563EB');
                         }
                     }
+                } else if (isChargeReminderModel) {
+                    shouldAlertUser = false;
                 } else {
                     const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
                     const actionLabel = actionLabels[data.action] || data.action;
