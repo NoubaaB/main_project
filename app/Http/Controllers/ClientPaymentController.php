@@ -58,6 +58,35 @@ class ClientPaymentController extends Controller
                 return ClientPayment::create($data);
             });
         });
+
+        // Stage 8B FEC: Non-fatal automatic draft entry generation (BQ/CA/OD journal) when FY mappings are confirmed
+        try {
+            $freshPayment = $payment->fresh();
+            if ($freshPayment) {
+                $postResult = app(\App\Services\Accounting\AccountingAutoPostingService::class)
+                    ->postClientPayment($freshPayment, $request->user());
+                if (($postResult['status'] ?? null) === 'created' && !empty($postResult['entry'])) {
+                    $entry = $postResult['entry'];
+                    broadcast(new \App\Events\ModelChanged(
+                        'AccountingEntry',
+                        'created',
+                        (int) ($entry['entry_number'] ?? 0),
+                        $request->user()?->name ?? 'System',
+                        [
+                            'fiscal_year' => (int) ($entry['fiscal_year'] ?? date('Y')),
+                            'entry_number' => (int) ($entry['entry_number'] ?? 0),
+                            'journal_code' => $entry['journal_code'] ?? 'BQ',
+                            'status' => $entry['status'] ?? 'draft',
+                        ],
+                        $request->user()?->id,
+                        \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
+                    ))->toOthers();
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC AutoPost] ClientPayment #' . $payment->id . ' skipped/failed: ' . $e->getMessage());
+        }
+
         $payment->load(self::PAYMENT_RELATIONS);
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
@@ -103,6 +132,21 @@ class ClientPaymentController extends Controller
                 $clientPayment->update($data);
             });
         });
+
+        // Stage 8B FEC Safeguard #5: Validated accounting entries remain 100% immutable (require OD extourne)
+        try {
+            $hasValidatedEntry = \App\Models\AccountingEntry::query()
+                ->where('source_type', \App\Models\AccountingEntry::SOURCE_CLIENT_PAYMENT)
+                ->where('source_id', (int) $clientPayment->id)
+                ->where('status', \App\Models\AccountingEntry::STATUS_VALIDATED)
+                ->exists();
+            if ($hasValidatedEntry) {
+                \Illuminate\Support\Facades\Log::warning("[FEC Immutability] ClientPayment #{$clientPayment->id} updated while a validated accounting entry exists; validated ledger entry left untouched (OD extourne required).");
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC Immutability] Check failed on ClientPayment #' . $clientPayment->id . ': ' . $e->getMessage());
+        }
+
         $clientPayment->load(self::PAYMENT_RELATIONS);
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
@@ -159,6 +203,23 @@ class ClientPaymentController extends Controller
         }
 
         $foundIds = $payments->pluck('id')->all();
+
+        // Stage 8B FEC Safeguard #5: Validated accounting entries remain 100% immutable (require OD extourne)
+        try {
+            $validatedPaymentIds = \App\Models\AccountingEntry::query()
+                ->where('source_type', \App\Models\AccountingEntry::SOURCE_CLIENT_PAYMENT)
+                ->whereIn('source_id', $foundIds)
+                ->where('status', \App\Models\AccountingEntry::STATUS_VALIDATED)
+                ->distinct()
+                ->pluck('source_id')
+                ->all();
+            if (!empty($validatedPaymentIds)) {
+                \Illuminate\Support\Facades\Log::warning('[FEC Immutability] ClientPayment(s) #' . implode(', #', $validatedPaymentIds) . ' deleted while validated accounting entries exist; validated ledger entries left untouched (OD extourne required).');
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC Immutability] Delete check failed on ClientPayment: ' . $e->getMessage());
+        }
+
         DB::transaction(function () use ($foundIds) {
             $this->withoutObserverBroadcast(['ClientPayment'], function () use ($foundIds) {
                 ClientPayment::whereIn('id', $foundIds)->delete();

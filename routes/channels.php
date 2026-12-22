@@ -45,6 +45,11 @@ Broadcast::channel('accounting', function ($user) {
         || app(\App\Services\RapportANouveauService::class)->isChefAccountingUser($user);
 });
 
+Broadcast::channel('accounting-fec', function ($user) {
+    return app(\App\Services\Accounting\AccountingFecPermissionGuard::class)
+        ->hasExplicitPermission($user, \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW);
+});
+
 Broadcast::channel('supplier-invoices', function ($user) {
     return (bool) ($user->is_active ?? true) && (
         $user->hasPermission('supplier_invoices.view')

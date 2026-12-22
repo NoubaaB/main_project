@@ -40,6 +40,13 @@ class ModelChangeObserver
         'ai_user_alert_preferences',
         'push_subscriptions',
         'charge_reminders',
+        'accounting_accounts',
+        'accounting_journals',
+        'accounting_account_mappings',
+        'accounting_entry_sequences',
+        'accounting_entries',
+        'accounting_fec_settings',
+        'accounting_fec_exports',
     ];
 
     /**

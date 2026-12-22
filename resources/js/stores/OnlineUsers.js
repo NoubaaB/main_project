@@ -127,8 +127,16 @@ function isDuplicateWsEvent(data) {
     return false;
 }
 
+const ACCOUNTING_FEC_WS_MODELS = new Set([
+    'AccountingEntry',
+    'AccountingAccount',
+    'AccountingAccountMapping',
+    'AccountingFecSetting',
+    'AccountingFecExport',
+]);
+
 function hasExplicitWsRolePermission(auth, permissionKey) {
-    if (!auth?.user) return false;
+    if (!auth?.user || auth.user.is_active === false) return false;
     if (!permissionKey) return true;
     const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
     return perms.includes(permissionKey);
@@ -273,6 +281,7 @@ import { useSupplierPayment } from '@/stores/SupplierPayment';
 import { useClientPayment } from '@/stores/ClientPayment';
 import { useDueInvoices } from '@/stores/DueInvoices';
 import { useSparePart } from '@/stores/SparePart';
+import { useAccountingFec, ACCOUNTING_FEC_SOURCE_MODELS } from '@/stores/AccountingFec';
 
 export const useOnlineUsers = defineStore('OnlineUsers', {
     state: () => ({
@@ -360,6 +369,9 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             }
             if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('client_invoices.view')) {
                 targets.push('accounting');
+            }
+            if (hasExplicitWsRolePermission(auth, 'accounting.fec.view')) {
+                targets.push('accounting-fec');
             }
             if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('supplier_invoices.settlement')) {
                 targets.push('supplier-invoices');
@@ -519,7 +531,14 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             const rawModel = String(data.model || '');
             const normalizedModel = rawModel.split(/[\\/]/).pop();
             const isChargeReminderModel = normalizedModel === 'ChargeReminder' || normalizedModel === 'charge_reminder';
+            const isAccountingFecModel = ACCOUNTING_FEC_WS_MODELS.has(normalizedModel);
             const isAiSilentModel = AI_SILENT_WS_MODELS.has(normalizedModel);
+            const hasAccountingFecPerm = !isAccountingFecModel
+                ? hasPerm
+                : (
+                    hasExplicitWsRolePermission(auth, 'accounting.fec.view') &&
+                    (!data.permission_key || hasExplicitWsRolePermission(auth, data.permission_key))
+                );
             const hasChargeReminderPerm = !isChargeReminderModel
                 ? hasPerm
                 : (
@@ -651,6 +670,28 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                             console.warn('[WebSocket] Failed to push AiTriggerAlert toast:', e);
                         }
                     }
+                } else if (isAccountingFecModel) {
+                    shouldAlertUser = Boolean(hasAccountingFecPerm);
+                    if (shouldAlertUser) {
+                        const actor = data.user_name || t('system');
+                        const fy = rd.fiscal_year ? ` (${rd.fiscal_year})` : '';
+                        const fecLabelMap = {
+                            AccountingEntry: t('fec_ws_model_entry'),
+                            AccountingAccount: t('fec_ws_model_account'),
+                            AccountingAccountMapping: t('fec_ws_model_mapping'),
+                            AccountingFecSetting: t('fec_ws_model_setting'),
+                            AccountingFecExport: t('fec_ws_model_export'),
+                        };
+                        const modelLabel = fecLabelMap[normalizedModel] || t('accounting_fec');
+                        const refHint = rd.entry_number
+                            ? ` #${rd.entry_number}`
+                            : (rd.filename ? ` — ${rd.filename}` : (rd.code ? ` ${rd.code}` : ''));
+                        const countHint = rd.created_entries !== undefined
+                            ? ` • +${Number(rd.created_entries)}`
+                            : (rd.updated_count !== undefined ? ` • ${Number(rd.updated_count)}` : '');
+                        const actionLabel = data.action || 'updated';
+                        this.showSnackbar(`${actor}: ${modelLabel}${refHint}${fy}${countHint} (${actionLabel})`, '#7B1FA2');
+                    }
                 } else if (isBulkSummary) {
                     if (hasPerm) {
                         const isAiSource = rd.source === 'ai_data_entry' || rd.source === 'ai_mutation' || Boolean(rd.ai_mutation);
@@ -713,7 +754,7 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             }
 
             // Always update local Pinia stores (both single-record patches and bulk summary refetches)
-            if (!isAiSilentModel) {
+            if (!isAiSilentModel && (!isAccountingFecModel || hasAccountingFecPerm)) {
                 this.updateLocalStore(data);
             }
 
@@ -772,10 +813,12 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
 
             // Emit event for DataTable-based pages (Charge, Production, Shipping, Warehouses, etc.) to patch surgically.
             // Attach _isOwnAction (without setting _local) so pages refresh data while suppressing duplicate actor snackbars.
-            const emittedData = isOwnAction && !isLocal
-                ? { ...data, _isOwnAction: true }
-                : data;
-            mitt.emit('model-changed', emittedData);
+            if (!isAccountingFecModel || hasAccountingFecPerm) {
+                const emittedData = isOwnAction && !isLocal
+                    ? { ...data, _isOwnAction: true }
+                    : data;
+                mitt.emit('model-changed', emittedData);
+            }
 
             // If a bulk summary touched warehouses, notify Warehouse listeners once if not already WarehouseBalance
             if (isBulkSummary && rd.warehouse_touched && data.model !== 'WarehouseBalance') {
@@ -1055,6 +1098,20 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     console.warn('[WebSocket] Failed to update CompanySettings:', e);
                 }
                 return;
+            }
+
+            if (ACCOUNTING_FEC_WS_MODELS.has(model) || ACCOUNTING_FEC_SOURCE_MODELS.has(model)) {
+                try {
+                    const auth = useAuth();
+                    if (hasExplicitWsRolePermission(auth, 'accounting.fec.view')) {
+                        useAccountingFec().handleWsUpdate(data);
+                    }
+                } catch (e) {
+                    console.warn(`[WebSocket] Failed to update AccountingFec for ${model}:`, e);
+                }
+                if (ACCOUNTING_FEC_WS_MODELS.has(model)) {
+                    return;
+                }
             }
 
             if (model === 'WorkforceMovement') {

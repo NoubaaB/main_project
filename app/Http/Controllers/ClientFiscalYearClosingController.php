@@ -136,6 +136,30 @@ class ClientFiscalYearClosingController extends Controller
 
         $this->broadcastChange('ClientFiscalYearClosing', $action, $closing->id, $closing->toArray(), $oldData);
 
+        // Stage 8B FEC: Non-fatally generate opening balances (AN) for year + 1 when mappings are confirmed
+        try {
+            $nextYear = $year + 1;
+            $openReport = app(\App\Services\Accounting\AccountingAutoPostingService::class)
+                ->generateOpeningBalances($nextYear, $request->user());
+            if (((int) ($openReport['created_entries'] ?? 0)) > 0) {
+                broadcast(new \App\Events\ModelChanged(
+                    'AccountingEntry',
+                    'opening_generated',
+                    $nextYear,
+                    $request->user()?->name ?? 'System',
+                    [
+                        'fiscal_year' => $nextYear,
+                        'created_entries' => (int) $openReport['created_entries'],
+                        'journal_code' => 'AN',
+                    ],
+                    $request->user()?->id,
+                    \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
+                ))->toOthers();
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC OpeningBalances] ClientFiscalYearClosing ' . $year . ' -> ' . ($year + 1) . ' skipped/failed: ' . $e->getMessage());
+        }
+
         return response()->json(['closing' => $closing], 201);
     }
 

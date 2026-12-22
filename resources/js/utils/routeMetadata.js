@@ -31,6 +31,16 @@ export const MODULE_DEFINITIONS = [
     ]
   },
   {
+    key: 'accounting_fec',
+    sectionKey: 'billing_finance',
+    fallbackSection: 'Billing & Finance',
+    color: '#7B1FA2',
+    icon: 'mdi-book-open-page-variant-outline',
+    routes: [
+      { name: 'accounting_fec', titleKey: 'accounting_fec', fallbackTitle: 'FEC & Accounting', icon: 'mdi-book-open-page-variant-outline' },
+    ]
+  },
+  {
     key: 'charges',
     sectionKey: 'charges',
     fallbackSection: 'Charges',

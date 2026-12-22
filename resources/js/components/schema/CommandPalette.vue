@@ -169,6 +169,7 @@ export default {
         { routeName: 'list_client_invoice', title: t('list_client_invoice'), category: t('billing_finance'), icon: 'mdi-file-document-multiple', color: '#00838F', perm: 'client_invoices.view', keywords: ['client', 'cliente', 'facturas cliente'] },
         { routeName: 'client_settlement', title: t('client_settlement'), category: t('billing_finance'), icon: 'mdi-cash-register', color: '#00838F', perm: 'client_invoices.view', keywords: ['client payment', 'cobro cliente', 'encaissement'] },
         { routeName: 'order_transfers_page', title: t('order_transfers'), category: t('billing_finance'), icon: 'mdi-bank-transfer', color: '#00897B', perm: 'order_transfers.view', keywords: ['order transfer', 'transferencias orden', 'virement'] },
+        { routeName: 'accounting_fec', title: t('accounting_fec'), category: t('billing_finance'), icon: 'mdi-book-open-page-variant-outline', color: '#7B1FA2', perm: 'accounting.fec.view', keywords: ['fec', 'comptabilite', 'accounting', 'cgnc', 'ecritures', 'journal', 'dgi', 'export', 'contabilidad'] },
 
         // System & Administration
         { routeName: 'admin_users', title: t('user_management'), category: t('system_administration'), icon: 'mdi-shield-account', color: '#5C6BC0', perm: 'users.manage', keywords: ['users', 'usuarios', 'roles', 'permissions'] },

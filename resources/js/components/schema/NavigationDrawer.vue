@@ -687,6 +687,7 @@ function computeNavStyleCacheWorker(descriptors, isDark) {
     '#7c3aed': '#A78BFA',
     '#c015b4': '#E879F9',
     '#8e24aa': '#D8B4FE',
+    '#7b1fa2': '#CE93D8',
     '#d81b60': '#F472B6',
     '#e65100': '#FB923C',
     '#f57c00': '#FB923C',
@@ -721,6 +722,7 @@ function computeNavStyleCacheWorker(descriptors, isDark) {
     '#7c3aed': '#6D28D9',
     '#c015b4': '#9333EA',
     '#8e24aa': '#7E22CE',
+    '#7b1fa2': '#6A1B9A',
     '#d81b60': '#BE185D',
     '#e65100': '#C2410C',
     '#f57c00': '#C2410C',
@@ -1215,6 +1217,14 @@ export default {
               color: '#00897B',
               url: 'order_transfers_page',
               perm: 'order_transfers.view'
+            },
+            {
+              id: 'accounting_fec',
+              icon: 'mdi-book-open-page-variant-outline',
+              title: t('accounting_fec'),
+              color: '#7B1FA2',
+              url: 'accounting_fec',
+              perm: 'accounting.fec.view'
             }
           ]
         },
@@ -1619,6 +1629,7 @@ export default {
         cloud: this.lang === 'es' ? 'Nube' : this.lang === 'fr' ? 'Nuage' : 'Cloud',
         staff: this.lang === 'es' ? 'Personal' : this.lang === 'fr' ? 'Personnel' : 'Staff',
         user: this.lang === 'es' ? 'Usuario' : this.lang === 'fr' ? 'Utilisateur' : 'User',
+        accounting_fec: this.lang === 'es' ? 'FEC y Contabilidad' : this.lang === 'fr' ? 'FEC & Comptabilité' : 'FEC & Accounting',
       };
 
       if (this.$te && this.$te(key)) {

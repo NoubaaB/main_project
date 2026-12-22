@@ -27,9 +27,21 @@ import { useCompanySettings } from "./CompanySettings";
 import { useCustomChart } from "./CustomChart";
 import { useStaticCharge } from "./StaticCharge";
 
-function hasExplicitAiMutationPermission(state, key) {
-  if (!state.user?.role || state.user.is_active === false) return false;
+export const ACCOUNTING_FEC_PERMISSIONS = [
+  'accounting.fec.view',
+  'accounting.fec.validate',
+  'accounting.fec.backfill',
+  'accounting.fec.manage_mappings',
+  'accounting.fec.export',
+];
+
+export function hasExplicitRolePermission(state, key) {
+  if (!state?.user?.role || state.user.is_active === false) return false;
   return Array.isArray(state.user.role.permissions) && state.user.role.permissions.includes(key);
+}
+
+function hasExplicitAiMutationPermission(state, key) {
+  return hasExplicitRolePermission(state, key);
 }
 
 let _bootstrapRefreshTimer = null;
@@ -309,8 +321,13 @@ export const useAuth = defineStore("Auth", {
       return state.user.can_recover_password !== false;
     },
     hasPermission: (state) => (key) => {
-      if (String(key || '').startsWith('ai.mutations.')) {
-        return hasExplicitAiMutationPermission(state, key);
+      const normalizedKey = String(key || '');
+      if (
+        normalizedKey.startsWith('ai.mutations.') ||
+        normalizedKey.startsWith('accounting.fec.') ||
+        ACCOUNTING_FEC_PERMISSIONS.includes(normalizedKey)
+      ) {
+        return hasExplicitRolePermission(state, normalizedKey);
       }
       if (!state.user?.role) return false;
       if (state.user.role.is_super_admin) return true;
@@ -318,11 +335,11 @@ export const useAuth = defineStore("Auth", {
       // Master-key modules: <module>.manage grants all <module>.* sub-permissions
       const masterModules = ['settings', 'workforce', 'supplier_invoices', 'client_invoices', 'quality_control', 'users'];
       for (const mod of masterModules) {
-        if (key.startsWith(mod + '.') && key !== mod + '.manage') {
+        if (normalizedKey.startsWith(mod + '.') && normalizedKey !== mod + '.manage') {
           if (perms.includes(mod + '.manage')) return true;
         }
       }
-      return perms.includes(key);
+      return perms.includes(normalizedKey);
     },
     canProposeAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.propose'),
     canExecuteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.execute'),
@@ -330,6 +347,11 @@ export const useAuth = defineStore("Auth", {
     canHighImpactAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.high_impact'),
     canDeleteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.delete'),
     canViewAiMutationAudit: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.view_audit'),
+    canViewAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.view'),
+    canValidateAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.validate'),
+    canBackfillAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.backfill'),
+    canManageAccountingFecMappings: (state) => hasExplicitRolePermission(state, 'accounting.fec.manage_mappings'),
+    canExportAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.export'),
     canSelectAIModel: (state) => {
       if (!state.user) return false;
       if (state.user.role?.is_super_admin === true) return true;

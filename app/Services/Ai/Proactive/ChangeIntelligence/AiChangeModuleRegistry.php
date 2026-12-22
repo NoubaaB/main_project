@@ -61,6 +61,13 @@ class AiChangeModuleRegistry
         'chat_messages',
         'chat_conversations',
         'websockets_statistics_entries',
+        'accounting_accounts',
+        'accounting_journals',
+        'accounting_account_mappings',
+        'accounting_entry_sequences',
+        'accounting_entries',
+        'accounting_fec_settings',
+        'accounting_fec_exports',
     ];
 
     /**

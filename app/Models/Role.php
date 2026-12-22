@@ -25,6 +25,26 @@ class Role extends Model
         'ai.mutations.view_audit',
     ];
 
+    /**
+     * Stage 8B Accounting & FEC Export permissions requiring explicit role opt-in
+     * (zero Admin/Super Admin implicit bypass or wildcard *.manage expansion).
+     */
+    public const ACCOUNTING_FEC_PERMISSIONS = [
+        'accounting.fec.view',
+        'accounting.fec.validate',
+        'accounting.fec.backfill',
+        'accounting.fec.manage_mappings',
+        'accounting.fec.export',
+    ];
+
+    /**
+     * All explicit opt-in permissions across the application (never bypassed by is_super_admin).
+     */
+    public const EXPLICIT_OPT_IN_PERMISSIONS = [
+        ...self::AI_MUTATION_PERMISSIONS,
+        ...self::ACCOUNTING_FEC_PERMISSIONS,
+    ];
+
     protected $fillable = ['name', 'is_super_admin', 'permissions', 'allowed_ai_models', 'default_ai_model'];
 
     protected $casts = [
@@ -39,7 +59,8 @@ class Role extends Model
     public static function isExplicitOptInPermission(string $key): bool
     {
         return str_starts_with($key, 'ai.mutations.')
-            || in_array($key, self::AI_MUTATION_PERMISSIONS, true);
+            || str_starts_with($key, 'accounting.fec.')
+            || in_array($key, self::EXPLICIT_OPT_IN_PERMISSIONS, true);
     }
 
     /**
@@ -169,6 +190,7 @@ class Role extends Model
 
             // Accounting
             'accounting.chef',
+            ...self::ACCOUNTING_FEC_PERMISSIONS,
 
             // Order Transfers
             'order_transfers.view',
@@ -292,6 +314,7 @@ class Role extends Model
             ],
             'accounting' => [
                 'accounting.chef',
+                ...self::ACCOUNTING_FEC_PERMISSIONS,
             ],
             'order_transfers' => [
                 'order_transfers.view',

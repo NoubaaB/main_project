@@ -86,6 +86,7 @@
     'SupplierSettlement',
     'ClientSettlement',
     'OrderTransferPage',
+    'FecAccountingWorkspace',
     'StorageInvoiceList',
     'FortnightManagement',
     'WorkforceStatistics',

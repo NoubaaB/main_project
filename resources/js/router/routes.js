@@ -385,6 +385,22 @@ const routes = [
                         component: () => import('@/components/OrderTransfer/index.vue')
                     },
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    //  ACCOUNTING & FEC EXPORT (STAGE 8B)
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    {
+                        path: '/accounting',
+                        redirect: { name: 'accounting_fec' }
+                    },
+                    {
+                        path: '/accounting/fec',
+                        name: 'accounting_fec',
+                        keeplive: true,
+                        component: () => import('@/components/accounting/FecAccountingWorkspace/index.vue'),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission('accounting.fec.view') ? next() : next({ name: 'index' });
+                        }
+                    },
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     //  WAREHOUSES
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     {

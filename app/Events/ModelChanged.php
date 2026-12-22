@@ -77,6 +77,7 @@ class ModelChanged implements ShouldBroadcast
             'SupplierInvoice', 'SupplierPayment', 'SupplierPaymentOrder', 'FiscalYearClosing' => 'supplier-invoices',
             'ClientInvoice', 'ClientPayment', 'ClientFiscalYearClosing' => 'client-invoices',
             'RapportANouveau' => 'accounting',
+            'AccountingEntry', 'AccountingAccount', 'AccountingAccountMapping', 'AccountingFecSetting', 'AccountingFecExport' => 'accounting-fec',
             'SparePart', 'SparePartMovement', 'SparePartCategory' => 'spare-parts',
             'Workforce', 'FortnightActivity', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
             default => null,
