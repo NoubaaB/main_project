@@ -1,1362 +1,979 @@
 <template>
   <div
-    class="ai-proactive-panel ai-scroll-pane d-flex flex-column h-100 min-h-0 pa-4 pa-sm-5 ga-4 overflow-y-auto"
+    class="ai-proactive-panel ai-panel-container d-flex flex-column h-100 min-h-0"
     :class="isDark ? 'ai-proactive-panel--dark' : 'ai-proactive-panel--light'"
     :dir="isRtl ? 'rtl' : 'auto'"
   >
-    <!-- ── TOP HEADER STRIP ───────────────────────────────────── -->
-    <div class="d-flex align-start justify-space-between flex-wrap ga-3 flex-shrink-0">
-      <div class="d-flex align-start ga-3 min-w-0 flex-grow-1">
-        <div class="ai-proactive-hero-badge d-flex align-center justify-center rounded-lg flex-shrink-0">
-          <v-icon size="22" color="white">mdi-shield-search</v-icon>
-        </div>
-
-        <div class="min-w-0 flex-grow-1">
-          <div class="d-flex align-center flex-wrap ga-2">
-            <span class="text-subtitle-1 font-weight-bold text-start" style="line-height: 1.25;">
-              {{ $t('ai_proactive_tab') }}
-            </span>
-
-            <v-chip
-              size="x-small"
-              color="#42A5F5"
-              variant="tonal"
-              class="font-weight-bold"
-            >
-              <v-icon start size="12">mdi-eye-check-outline</v-icon>
-              {{ $t('ai_proactive_read_only_badge') }}
-            </v-chip>
-
-            <v-chip
-              size="x-small"
-              :color="store.proactiveEffectiveEnabled ? 'success' : 'warning'"
-              variant="flat"
-              class="font-weight-bold text-white"
-            >
-              <v-icon start size="12">
-                {{ store.proactiveEffectiveEnabled ? 'mdi-check-circle-outline' : 'mdi-power-plug-off-outline' }}
-              </v-icon>
-              {{ store.proactiveEffectiveEnabled ? $t('ai_proactive_enabled_label') : $t('ai_proactive_disabled_label') }}
-            </v-chip>
-
-            <v-chip
-              v-if="mutationsLocked"
-              size="x-small"
-              color="#42A5F5"
-              variant="outlined"
-              class="font-weight-bold"
-            >
-              <v-icon start size="12">mdi-shield-lock-outline</v-icon>
-              {{ $t('ai_proactive_mutations_locked') }}
-            </v-chip>
+    <!-- ── PINNED TOP CHROME (HEADER + KPI STRIP + SUB-TABS) ── -->
+    <div class="ai-proactive-chrome flex-shrink-0">
+      <!-- Top Header Bar -->
+      <div class="ai-proactive-header-row">
+        <div class="d-flex align-center ga-3 min-w-0 flex-grow-1">
+          <div class="ai-proactive-hero-badge d-flex align-center justify-center rounded-lg flex-shrink-0">
+            <v-icon size="20" color="white">mdi-shield-search</v-icon>
           </div>
 
-          <div class="text-caption text-medium-emphasis mt-1 text-start">
-            {{ $t('ai_proactive_subtitle') }}
-          </div>
-        </div>
-      </div>
+          <div class="min-w-0 flex-grow-1">
+            <div class="d-flex align-center ga-2 flex-wrap min-w-0">
+              <h2 class="ai-proactive-heading text-truncate">
+                {{ $t('ai_proactive_tab') }}
+              </h2>
 
-      <!-- Header Action Buttons -->
-      <div class="d-flex align-center flex-wrap ga-2 flex-shrink-0">
-        <v-btn
-          size="small"
-          variant="flat"
-          color="#42A5F5"
-          rounded
-          class="ai-proactive-btn text-white font-weight-bold px-3 text-none"
-          :loading="store.proactiveRunning"
-          :disabled="store.proactiveRunning"
-          prepend-icon="mdi-radar"
-          @click="store.runProactiveMonitors()"
-        >
-          {{ store.proactiveRunning ? $t('ai_proactive_running') : $t('ai_proactive_run_now') }}
-        </v-btn>
-
-        <v-btn
-          size="small"
-          variant="tonal"
-          color="#42A5F5"
-          rounded
-          class="ai-proactive-btn font-weight-bold px-3 text-none"
-          :loading="store.proactiveGeneratingReport"
-          :disabled="store.proactiveGeneratingReport"
-          prepend-icon="mdi-file-chart-outline"
-          @click="store.generateProactiveDailyReport()"
-        >
-          {{ store.proactiveGeneratingReport ? $t('ai_proactive_generating_report') : $t('ai_proactive_generate_report') }}
-        </v-btn>
-
-        <v-btn
-          size="small"
-          variant="tonal"
-          color="#42A5F5"
-          rounded
-          class="ai-proactive-btn px-3 text-none"
-          :loading="store.proactiveLoading || store.proactiveReportsLoading"
-          prepend-icon="mdi-refresh"
-          @click="refreshAll"
-        >
-          {{ $t('ai_proactive_refresh') }}
-        </v-btn>
-
-        <v-btn
-          icon
-          size="small"
-          variant="text"
-          color="#42A5F5"
-          class="ai-proactive-btn"
-          :title="$t('ai_proactive_close')"
-          :aria-label="$t('ai_proactive_close')"
-          @click="$emit('close')"
-        >
-          <v-icon size="18">mdi-close</v-icon>
-        </v-btn>
-      </div>
-    </div>
-
-    <!-- ── KILL SWITCH WARNING BANNER ─────────────────────────── -->
-    <v-alert
-      v-if="!store.proactiveEffectiveEnabled"
-      type="warning"
-      variant="tonal"
-      rounded="xl"
-      density="comfortable"
-      icon="mdi-power-plug-off-outline"
-      class="flex-shrink-0"
-    >
-      <div class="text-body-2 font-weight-bold">{{ $t('ai_proactive_kill_switch_off') }}</div>
-      <div class="text-caption mt-1">{{ $t('ai_proactive_kill_switch_hint') }}</div>
-    </v-alert>
-
-    <!-- ── DEEP-LINK ACCESS DENIED BANNER (ZERO LEAKAGE) ──────── -->
-    <v-alert
-      v-if="store.deepLinkAccessDenied"
-      type="warning"
-      variant="tonal"
-      rounded="xl"
-      density="comfortable"
-      icon="mdi-shield-lock-outline"
-      closable
-      class="flex-shrink-0"
-      @click:close="store.clearDeepLinkAccessDenied()"
-    >
-      <div class="text-body-2 font-weight-bold">{{ $t('ai.proactive.changeIntelligence.accessDeniedTitle') }}</div>
-      <div class="text-caption mt-1">
-        {{ store.deepLinkAccessDeniedMessage || $t('ai.proactive.changeIntelligence.accessDeniedBody') }}
-      </div>
-    </v-alert>
-
-    <!-- ── ACTIVE ALERT DETAIL VIEW (DEEP-LINK OR INSPECTION) ─── -->
-    <v-card
-      v-if="store.activeAlertDetailLoading || store.activeAlertDetail"
-      class="ai-proactive-surface-card rounded-xl border pa-4 flex-shrink-0"
-      elevation="0"
-      :style="store.activeAlertDetail ? { borderInlineStart: `4px solid ${severityHex(store.activeAlertDetail.severity)} !important` } : {}"
-    >
-      <div v-if="store.activeAlertDetailLoading" class="py-2">
-        <AiSkeletonLoaders variant="triggers" :count="1" />
-      </div>
-
-      <template v-else-if="store.activeAlertDetail">
-        <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-3">
-          <div class="d-flex align-center flex-wrap ga-2 min-w-0">
-            <v-chip
-              size="x-small"
-              :color="severityChipColor(store.activeAlertDetail.severity)"
-              variant="flat"
-              class="font-weight-bold text-white"
-            >
-              <v-icon start size="11">{{ severityIcon(store.activeAlertDetail.severity) }}</v-icon>
-              {{ severityLabel(store.activeAlertDetail.severity) }}
-            </v-chip>
-
-            <v-chip
-              v-if="changeMeta(store.activeAlertDetail).operation"
-              size="x-small"
-              :color="operationChipColor(changeMeta(store.activeAlertDetail).operation)"
-              variant="tonal"
-              class="font-weight-bold"
-            >
-              {{ operationLabel(changeMeta(store.activeAlertDetail).operation) }}
-            </v-chip>
-
-            <v-chip
-              v-if="isChangeAlert(store.activeAlertDetail)"
-              size="x-small"
-              :color="sourceBadgeColor(store.activeAlertDetail)"
-              :variant="changeMeta(store.activeAlertDetail).mandatory ? 'flat' : 'tonal'"
-              :class="{ 'text-white': changeMeta(store.activeAlertDetail).mandatory }"
-              class="font-weight-bold"
-            >
-              {{ sourceBadgeLabel(store.activeAlertDetail) }}
-            </v-chip>
-
-            <v-chip
-              v-if="changeMeta(store.activeAlertDetail).tableName"
-              size="x-small"
-              color="#42A5F5"
-              variant="outlined"
-              class="font-weight-medium"
-            >
-              {{ $t('ai.proactive.changeIntelligence.tableLabel') }}: {{ changeMeta(store.activeAlertDetail).tableName }}
-            </v-chip>
-          </div>
-
-          <div class="d-flex align-center ga-2">
-            <v-btn
-              v-if="alertTargetRoute(store.activeAlertDetail)"
-              size="x-small"
-              variant="flat"
-              color="#42A5F5"
-              rounded
-              class="ai-proactive-btn text-white text-none font-weight-bold px-3"
-              prepend-icon="mdi-open-in-new"
-              :loading="openingRecordKey === alertActionKey(store.activeAlertDetail)"
-              :disabled="store.activeAlertDetailLoading || openingRecordKey === alertActionKey(store.activeAlertDetail)"
-              @click="openAlertRecord(store.activeAlertDetail)"
-            >
-              {{ $t('ai.proactive.changeIntelligence.openRecord') }}
-            </v-btn>
-
-            <v-btn
-              icon="mdi-close"
-              size="x-small"
-              variant="text"
-              color="#42A5F5"
-              :title="$t('ai_proactive_close')"
-              @click="store.clearActiveAlertDetail()"
-            />
-          </div>
-        </div>
-
-        <div class="text-subtitle-2 font-weight-bold text-start mb-1">
-          {{ store.resolveProactiveAlertTitle(store.activeAlertDetail) }}
-        </div>
-        <div class="text-body-2 text-medium-emphasis text-start mb-3">
-          {{ store.resolveProactiveAlertSummary(store.activeAlertDetail) }}
-        </div>
-
-        <v-row dense class="mb-3">
-          <v-col v-if="changeMeta(store.activeAlertDetail).evaluationUuid" cols="12" sm="6">
-            <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.evaluationUuid') }}</div>
-            <div class="text-caption font-weight-bold text-truncate">{{ changeMeta(store.activeAlertDetail).evaluationUuid }}</div>
-          </v-col>
-          <v-col v-if="changeMeta(store.activeAlertDetail).ruleCode" cols="12" sm="6">
-            <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.ruleCode') }}</div>
-            <div class="text-caption font-weight-bold">{{ changeMeta(store.activeAlertDetail).ruleCode }}</div>
-          </v-col>
-          <v-col v-if="changeMeta(store.activeAlertDetail).module" cols="6" sm="4">
-            <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.moduleLabel') }}</div>
-            <div class="text-caption font-weight-bold">{{ moduleDisplayLabel(changeMeta(store.activeAlertDetail).module) }}</div>
-          </v-col>
-          <v-col v-if="changeMeta(store.activeAlertDetail).actorName" cols="6" sm="4">
-            <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.actorLabel') }}</div>
-            <div class="text-caption font-weight-bold">{{ changeMeta(store.activeAlertDetail).actorName }}</div>
-          </v-col>
-          <v-col cols="6" sm="4">
-            <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.recordCount', { count: changeMeta(store.activeAlertDetail).recordCount }) }}</div>
-            <div class="text-caption font-weight-bold">{{ changeMeta(store.activeAlertDetail).recordCount }}</div>
-          </v-col>
-        </v-row>
-
-        <!-- Changed Fields Diffs -->
-        <div class="mb-3">
-          <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color: #42A5F5;">
-            <v-icon size="15" color="#42A5F5">mdi-file-compare</v-icon>
-            <span>{{ $t('ai.proactive.changeIntelligence.changedFields') }}</span>
-          </div>
-
-          <div v-if="extractChangedFieldDiffs(store.activeAlertDetail).length > 0" class="d-flex flex-column ga-2">
-            <div
-              v-for="diff in extractChangedFieldDiffs(store.activeAlertDetail)"
-              :key="diff.field"
-              class="rounded-lg border pa-2 d-flex align-center justify-space-between flex-wrap ga-2 text-caption"
-              style="border-color: rgba(66, 165, 245, 0.2) !important;"
-            >
-              <span class="font-weight-bold">{{ formatMetricLabel(diff.field) }}</span>
-              <div class="d-flex align-center flex-wrap ga-2">
-                <v-chip v-if="diff.hasBefore" size="x-small" color="error" variant="tonal">
-                  {{ $t('ai.proactive.changeIntelligence.beforeValue') }}: {{ diff.before }}
-                </v-chip>
-                <v-icon v-if="diff.hasBefore && diff.hasAfter" size="14" color="#42A5F5">mdi-arrow-right</v-icon>
-                <v-chip v-if="diff.hasAfter" size="x-small" color="success" variant="tonal">
-                  {{ $t('ai.proactive.changeIntelligence.afterValue') }}: {{ diff.after }}
-                </v-chip>
-              </div>
-            </div>
-          </div>
-
-          <div v-else class="text-caption text-medium-emphasis">
-            {{ $t('ai.proactive.changeIntelligence.noFieldDiffs') }}
-          </div>
-        </div>
-
-        <!-- Delivery Channel Outcomes -->
-        <div v-if="extractDeliveries(store.activeAlertDetail).length > 0">
-          <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color: #42A5F5;">
-            <v-icon size="15" color="#42A5F5">mdi-send-check-outline</v-icon>
-            <span>{{ $t('ai.proactive.changeIntelligence.deliveriesTitle') }}</span>
-          </div>
-          <div class="d-flex flex-wrap ga-2">
-            <v-chip
-              v-for="(del, idx) in extractDeliveries(store.activeAlertDetail)"
-              :key="del.id || idx"
-              size="x-small"
-              :color="deliveryStatusColor(del.status)"
-              variant="tonal"
-              class="font-weight-bold"
-            >
-              {{ del.channel }} · {{ deliveryStatusLabel(del.status) }}
-            </v-chip>
-          </div>
-        </div>
-      </template>
-    </v-card>
-
-    <!-- ── GUARDRAILS & RUNTIME STATUS STRIP ──────────────────── -->
-    <v-card class="ai-proactive-surface-card rounded-xl border pa-3 flex-shrink-0" elevation="0">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <div class="d-flex align-center ga-2 text-caption font-weight-bold" style="color: #42A5F5;">
-          <v-icon size="16" color="#42A5F5">mdi-shield-check-outline</v-icon>
-          <span>{{ $t('ai_proactive_status_panel_title') }}</span>
-        </div>
-
-        <div class="d-flex align-center flex-wrap ga-2">
-          <v-chip
-            v-if="store.proactiveStatus?.environment"
-            size="x-small"
-            color="#42A5F5"
-            variant="tonal"
-            class="font-weight-bold"
-          >
-            {{ $t('ai_proactive_env_label') }}: {{ store.proactiveStatus.environment }}
-          </v-chip>
-
-          <v-chip
-            size="x-small"
-            :color="store.proactiveStatus?.event_driven_enabled ? 'success' : '#42A5F5'"
-            variant="tonal"
-            class="font-weight-medium"
-          >
-            {{ $t('ai_proactive_event_hooks') }}:
-            {{ store.proactiveStatus?.event_driven_enabled ? $t('ai_proactive_enabled_label') : $t('ai_proactive_disabled_label') }}
-          </v-chip>
-
-          <v-chip size="x-small" color="#42A5F5" variant="outlined" class="font-weight-medium">
-            <v-icon start size="11">mdi-wrench-outline</v-icon>
-            {{ $t('ai_proactive_monitored_spare_parts') }}
-          </v-chip>
-          <v-chip size="x-small" color="#42A5F5" variant="outlined" class="font-weight-medium">
-            <v-icon start size="11">mdi-file-document-outline</v-icon>
-            {{ $t('ai_proactive_monitored_invoices') }}
-          </v-chip>
-          <v-chip size="x-small" color="#42A5F5" variant="outlined" class="font-weight-medium">
-            <v-icon start size="11">mdi-warehouse</v-icon>
-            {{ $t('ai_proactive_monitored_inventory') }}
-          </v-chip>
-        </div>
-      </div>
-    </v-card>
-
-    <!-- ── 4 CRISP KPI CARDS ──────────────────────────────────── -->
-    <div class="flex-shrink-0">
-      <v-row dense>
-        <v-col cols="6" sm="3">
-          <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--blue">
-            <div class="text-caption text-medium-emphasis text-truncate mb-1">
-              {{ $t('ai_proactive_kpi_unread') }}
-            </div>
-            <div class="text-h6 font-weight-bold" style="color: #42A5F5;">
-              {{ Number(store.proactiveCounts?.unread ?? 0) }}
-            </div>
-          </div>
-        </v-col>
-
-        <v-col cols="6" sm="3">
-          <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--error">
-            <div class="text-caption text-medium-emphasis text-truncate mb-1">
-              {{ $t('ai_proactive_kpi_critical') }}
-            </div>
-            <div class="text-h6 font-weight-bold text-error">
-              {{ Number(store.proactiveCounts?.critical ?? 0) }}
-            </div>
-          </div>
-        </v-col>
-
-        <v-col cols="6" sm="3">
-          <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--warning">
-            <div class="text-caption text-medium-emphasis text-truncate mb-1">
-              {{ $t('ai_proactive_kpi_warnings') }}
-            </div>
-            <div class="text-h6 font-weight-bold text-warning">
-              {{ Number(store.proactiveCounts?.warning ?? 0) }}
-            </div>
-          </div>
-        </v-col>
-
-        <v-col cols="6" sm="3">
-          <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--blue">
-            <div class="text-caption text-medium-emphasis text-truncate mb-1">
-              {{ $t('ai_proactive_kpi_reports') }}
-            </div>
-            <div class="text-h6 font-weight-bold" style="color: #42A5F5;">
-              {{ store.proactiveReports.length }}
-            </div>
-          </div>
-        </v-col>
-      </v-row>
-    </div>
-
-    <!-- ── FILTER BAR (AddCharge outlined / rounded / compact) ── -->
-    <v-card class="ai-proactive-surface-card rounded-xl border pa-3 flex-shrink-0" elevation="0">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-3">
-        <!-- Severity Pills -->
-        <div class="d-flex align-center flex-wrap ga-2">
-          <v-btn
-            v-for="sev in severityOptions"
-            :key="sev.value"
-            size="x-small"
-            rounded="pill"
-            :variant="store.proactiveFilters.severity === sev.value ? 'flat' : 'tonal'"
-            :color="store.proactiveFilters.severity === sev.value ? sev.activeColor : '#42A5F5'"
-            class="ai-proactive-btn text-none font-weight-bold px-3"
-            :class="{ 'text-white': store.proactiveFilters.severity === sev.value }"
-            @click="setSeverityFilter(sev.value)"
-          >
-            {{ sev.label }}
-          </v-btn>
-        </div>
-
-        <!-- Category Select & Switches -->
-        <div class="d-flex align-center flex-wrap ga-3">
-          <div style="min-width: 190px; max-width: 240px;">
-            <v-select
-              :model-value="store.proactiveFilters.category"
-              :items="categoryOptions"
-              item-title="title"
-              item-value="value"
-              :label="$t('ai_proactive_filter_category')"
-              variant="outlined"
-              rounded
-              density="compact"
-              color="#42A5F5"
-              hide-details
-              class="text-ai-input"
-              @update:model-value="setCategoryFilter"
-            />
-          </div>
-
-          <div v-if="store.proactiveFilters.category === 'change_intelligence' || availableAlertModules.length > 0" style="min-width: 165px; max-width: 210px;">
-            <v-select
-              v-model="selectedModuleFilter"
-              :items="moduleFilterItems"
-              item-title="title"
-              item-value="value"
-              :label="$t('ai.proactive.changeIntelligence.filterModule')"
-              variant="outlined"
-              rounded
-              density="compact"
-              color="#42A5F5"
-              hide-details
-              class="text-ai-input"
-            />
-          </div>
-
-          <div v-if="store.proactiveFilters.category === 'change_intelligence' || availableAlertOperations.length > 0" style="min-width: 165px; max-width: 210px;">
-            <v-select
-              v-model="selectedOperationFilter"
-              :items="operationFilterItems"
-              item-title="title"
-              item-value="value"
-              :label="$t('ai.proactive.changeIntelligence.filterOperation')"
-              variant="outlined"
-              rounded
-              density="compact"
-              color="#42A5F5"
-              hide-details
-              class="text-ai-input"
-            />
-          </div>
-
-          <v-switch
-            :model-value="store.proactiveFilters.unreadOnly"
-            :label="$t('ai_proactive_filter_unread')"
-            color="#42A5F5"
-            density="compact"
-            hide-details
-            inset
-            @update:model-value="toggleUnreadFilter"
-          />
-
-          <v-switch
-            :model-value="store.proactiveFilters.includeDismissed"
-            :label="$t('ai_proactive_include_dismissed')"
-            color="#42A5F5"
-            density="compact"
-            hide-details
-            inset
-            @update:model-value="toggleDismissedFilter"
-          />
-        </div>
-      </div>
-    </v-card>
-
-    <!-- ── PROACTIVE ALERTS SECTION ───────────────────────────── -->
-    <div class="d-flex flex-column ga-3 flex-shrink-0">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <div class="d-flex align-center ga-2">
-          <v-icon size="18" color="#42A5F5">mdi-bell-alert-outline</v-icon>
-          <span class="text-subtitle-2 font-weight-bold">{{ $t('ai_proactive_alerts_section') }}</span>
-          <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-            {{ filteredProactiveAlerts.length }}
-          </v-chip>
-        </div>
-      </div>
-
-      <!-- Loading Skeleton -->
-      <AiSkeletonLoaders
-        v-if="store.proactiveLoading && store.proactiveAlerts.length === 0"
-        variant="triggers"
-        :count="3"
-      />
-
-      <!-- Empty Alerts Card -->
-      <v-card
-        v-else-if="filteredProactiveAlerts.length === 0"
-        class="rounded-xl border pa-6 text-center"
-        elevation="0"
-        style="border-style: dashed !important; border-color: rgba(66, 165, 245, 0.3) !important;"
-      >
-        <div
-          class="mx-auto mb-3 d-flex align-center justify-center rounded-circle"
-          style="width: 56px; height: 56px; background: rgba(66, 165, 245, 0.12);"
-        >
-          <v-icon size="28" color="#42A5F5">mdi-shield-check-outline</v-icon>
-        </div>
-        <div class="text-subtitle-2 font-weight-bold mb-1">{{ $t('ai_proactive_no_alerts') }}</div>
-        <div class="text-caption text-medium-emphasis mx-auto" style="max-width: 400px;">
-          {{ $t('ai_proactive_no_alerts_hint') }}
-        </div>
-      </v-card>
-
-      <!-- Alerts List -->
-      <div v-else class="d-flex flex-column ga-3">
-        <v-card
-          v-for="alert in filteredProactiveAlerts"
-          :key="alert.id || alert.alert_uuid"
-          class="ai-proactive-alert-card rounded-xl border pa-4"
-          :class="{ 'ai-proactive-alert-card--unread': !store.isProactiveAlertRead(alert) }"
-          :style="{ borderInlineStart: `4px solid ${severityHex(alert.severity)} !important` }"
-          elevation="0"
-        >
-          <!-- Top Meta Badges -->
-          <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-2">
-            <div class="d-flex align-center flex-wrap ga-2 min-w-0">
               <span
-                v-if="!store.isProactiveAlertRead(alert)"
-                class="ai-proactive-unread-dot flex-shrink-0"
-              />
-
-              <v-chip
-                size="x-small"
-                :color="severityChipColor(alert.severity)"
-                variant="flat"
-                class="font-weight-bold text-white"
+                class="ai-proactive-status-pill flex-shrink-0"
+                :class="store.proactiveEffectiveEnabled ? 'ai-proactive-status-pill--on' : 'ai-proactive-status-pill--off'"
               >
-                <v-icon start size="11">{{ severityIcon(alert.severity) }}</v-icon>
-                {{ severityLabel(alert.severity) }}
-              </v-chip>
+                <span class="ai-proactive-status-dot" />
+                {{ store.proactiveEffectiveEnabled ? $t('ai_proactive_enabled_label') : $t('ai_proactive_disabled_label') }}
+              </span>
 
               <v-chip
-                v-if="alert.category"
                 size="x-small"
                 color="#42A5F5"
                 variant="tonal"
-                class="font-weight-bold"
+                class="ai-proactive-desktop-badge font-weight-bold"
               >
-                {{ categoryLabel(alert.category) }}
+                <v-icon start size="11">mdi-eye-check-outline</v-icon>
+                {{ $t('ai_proactive_read_only_badge') }}
               </v-chip>
 
-              <!-- Change Intelligence Badges: Operation, Source (Mandatory/AI/Deterministic), Table, Bulk -->
-              <template v-if="isChangeAlert(alert)">
-                <v-chip
-                  v-if="changeMeta(alert).operation"
-                  size="x-small"
-                  :color="operationChipColor(changeMeta(alert).operation)"
-                  variant="tonal"
-                  class="font-weight-bold"
-                >
-                  {{ operationLabel(changeMeta(alert).operation) }}
-                </v-chip>
-
-                <v-chip
-                  size="x-small"
-                  :color="sourceBadgeColor(alert)"
-                  :variant="changeMeta(alert).mandatory ? 'flat' : 'outlined'"
-                  :class="{ 'text-white': changeMeta(alert).mandatory }"
-                  class="font-weight-bold"
-                >
-                  {{ sourceBadgeLabel(alert) }}
-                </v-chip>
-
-                <v-chip
-                  v-if="changeMeta(alert).tableName"
-                  size="x-small"
-                  color="#42A5F5"
-                  variant="outlined"
-                  class="font-weight-medium"
-                >
-                  {{ changeMeta(alert).tableName }}
-                </v-chip>
-
-                <v-chip
-                  v-if="changeMeta(alert).recordCount > 1"
-                  size="x-small"
-                  color="warning"
-                  variant="tonal"
-                  class="font-weight-bold"
-                >
-                  <v-icon start size="11">mdi-layers-triple-outline</v-icon>
-                  {{ $t('ai.proactive.changeIntelligence.bulkGroupedBadge') }} · {{ $t('ai.proactive.changeIntelligence.recordCount', { count: changeMeta(alert).recordCount }) }}
-                </v-chip>
-              </template>
-
               <v-chip
-                v-if="alert.module_key"
+                v-if="mutationsLocked"
                 size="x-small"
                 color="#42A5F5"
                 variant="outlined"
-                class="font-weight-medium"
-              >
-                {{ moduleDisplayLabel(alert.module_key) }}
-              </v-chip>
-
-              <v-chip
-                v-if="Number(alert.occurrence_count || 1) > 1"
-                size="x-small"
-                color="warning"
-                variant="tonal"
-                class="font-weight-bold"
-              >
-                <v-icon start size="11">mdi-repeat</v-icon>
-                {{ $t('ai_proactive_occurrences', { count: Number(alert.occurrence_count) }) }}
-              </v-chip>
-
-              <v-chip
-                v-if="isCooldownActive(alert)"
-                size="x-small"
-                color="#42A5F5"
-                variant="tonal"
-                class="font-weight-medium"
-              >
-                <v-icon start size="11">mdi-timer-sand</v-icon>
-                {{ $t('ai_proactive_cooldown_active') }}
-              </v-chip>
-
-              <v-chip
-                v-if="store.isProactiveAlertDismissed(alert)"
-                size="x-small"
-                color="grey"
-                variant="tonal"
-                class="font-weight-bold"
-              >
-                {{ $t('ai_proactive_dismissed') }}
-              </v-chip>
-
-              <v-chip
-                v-if="alert.proposal_id || alert.proposal"
-                size="x-small"
-                color="#42A5F5"
-                variant="flat"
-                class="font-weight-bold text-white"
-              >
-                <v-icon start size="11">mdi-shield-check-outline</v-icon>
-                {{ $t('ai_proactive_proposal_staged') }}
-              </v-chip>
-
-              <v-chip
-                v-else-if="alert.recommended_action && alert.recommended_action.executable === false"
-                size="x-small"
-                color="warning"
-                variant="tonal"
-                class="font-weight-bold"
+                class="ai-proactive-desktop-badge font-weight-bold"
               >
                 <v-icon start size="11">mdi-shield-lock-outline</v-icon>
-                {{ $t('ai_proactive_proposal_non_executable') }}
+                {{ $t('ai_proactive_mutations_locked') }}
               </v-chip>
             </div>
 
-            <span
-              v-if="alert.last_detected_at || alert.first_detected_at || alert.created_at"
-              class="text-caption text-medium-emphasis flex-shrink-0"
-            >
-              {{ $t('ai_proactive_last_seen', { time: formatDateTime(alert.last_detected_at || alert.first_detected_at || alert.created_at) }) }}
-            </span>
-          </div>
-
-          <!-- Title & Summary -->
-          <div class="text-subtitle-2 font-weight-bold text-start mb-1">
-            {{ store.resolveProactiveAlertTitle(alert) }}
-          </div>
-          <div class="text-body-2 text-medium-emphasis text-start mb-3">
-            {{ store.resolveProactiveAlertSummary(alert) }}
-          </div>
-
-          <!-- Change Intelligence Diff Summary -->
-          <div v-if="isChangeAlert(alert) && extractChangedFieldDiffs(alert).length > 0" class="d-flex flex-wrap ga-2 mb-3">
-            <v-chip
-              v-for="diff in extractChangedFieldDiffs(alert).slice(0, 4)"
-              :key="diff.field"
-              size="x-small"
-              color="#42A5F5"
-              variant="outlined"
-              class="font-weight-medium"
-            >
-              <span class="me-1">{{ formatMetricLabel(diff.field) }}:</span>
-              <strong v-if="diff.hasBefore && diff.hasAfter">{{ diff.before }} → {{ diff.after }}</strong>
-              <strong v-else-if="diff.hasBefore">{{ diff.before }}</strong>
-              <strong v-else>{{ diff.after }}</strong>
-            </v-chip>
-          </div>
-
-          <!-- Metrics Snapshot Chips -->
-          <div v-if="!isChangeAlert(alert) && alertMetricEntries(alert).length > 0" class="d-flex flex-wrap ga-2 mb-3">
-            <v-chip
-              v-for="m in alertMetricEntries(alert)"
-              :key="m.key"
-              size="x-small"
-              color="#42A5F5"
-              variant="tonal"
-              class="font-weight-medium"
-            >
-              <span class="text-medium-emphasis me-1">{{ m.label }}:</span>
-              <strong>{{ m.value }}</strong>
-            </v-chip>
-          </div>
-
-          <v-divider color="#42A5F5" class="mb-3 opacity-25" />
-
-          <!-- Compact Alert Action Bar -->
-          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-            <div class="d-flex align-center flex-wrap ga-2">
-              <v-btn
-                size="x-small"
-                variant="tonal"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold"
-                :loading="store.proactiveAlertActionId === alert.id"
-                :prepend-icon="store.isProactiveAlertRead(alert) ? 'mdi-email-mark-as-unread' : 'mdi-email-open-outline'"
-                @click="store.markProactiveAlertRead(alert, !store.isProactiveAlertRead(alert))"
-              >
-                {{ store.isProactiveAlertRead(alert) ? $t('ai_proactive_mark_unread') : $t('ai_proactive_mark_read') }}
-              </v-btn>
-
-              <v-btn
-                v-if="!store.isProactiveAlertDismissed(alert)"
-                size="x-small"
-                variant="tonal"
-                color="warning"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold"
-                :loading="store.proactiveAlertActionId === alert.id"
-                prepend-icon="mdi-clock-outline"
-                @click="store.dismissProactiveAlert(alert, 4)"
-              >
-                {{ $t('ai_proactive_snooze_4h') }}
-              </v-btn>
-
-              <v-btn
-                v-if="!store.isProactiveAlertDismissed(alert)"
-                size="x-small"
-                variant="tonal"
-                color="red-lighten-1"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold"
-                :loading="store.proactiveAlertActionId === alert.id"
-                prepend-icon="mdi-close-circle-outline"
-                @click="store.dismissProactiveAlert(alert, null)"
-              >
-                {{ $t('ai_proactive_dismiss') }}
-              </v-btn>
-            </div>
-
-            <div class="d-flex align-center flex-wrap ga-2">
-              <v-btn
-                v-if="isChangeAlert(alert) && alert.alert_uuid"
-                size="x-small"
-                variant="tonal"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold"
-                prepend-icon="mdi-eye-outline"
-                @click="store.openAlertByUuid(alert.alert_uuid)"
-              >
-                {{ $t('ai.proactive.changeIntelligence.viewDetails') }}
-              </v-btn>
-
-              <v-btn
-                v-if="alertTargetRoute(alert)"
-                size="x-small"
-                variant="tonal"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold"
-                prepend-icon="mdi-open-in-new"
-                :loading="openingRecordKey === alertActionKey(alert)"
-                :disabled="openingRecordKey === alertActionKey(alert)"
-                @click="openAlertRecord(alert)"
-              >
-                {{ isChangeAlert(alert) ? $t('ai.proactive.changeIntelligence.openRecord') : $t('ai_proactive_open_module') }}
-              </v-btn>
-
-              <v-btn
-                size="x-small"
-                variant="tonal"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold"
-                prepend-icon="mdi-robot-outline"
-                @click="emitAskAi(alert)"
-              >
-                {{ $t('ai_proactive_ask_ai') }}
-              </v-btn>
-
-              <v-btn
-                v-if="canStageProposal(alert)"
-                size="x-small"
-                variant="flat"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-white text-none font-weight-bold px-3"
-                :loading="store.proactivePreparingProposalId === alert.id"
-                prepend-icon="mdi-shield-check-outline"
-                @click="store.prepareProactiveProposal(alert)"
-              >
-                {{ store.proactivePreparingProposalId === alert.id ? $t('ai_proactive_preparing_proposal') : $t('ai_proactive_prepare_proposal') }}
-              </v-btn>
-            </div>
-          </div>
-        </v-card>
-      </div>
-    </div>
-
-    <v-divider color="#42A5F5" class="flex-shrink-0 my-1" />
-
-    <!-- ── PUSH NOTIFICATIONS & DELIVERY PREFERENCES ─────────── -->
-    <v-card class="ai-proactive-surface-card rounded-xl border pa-4 flex-shrink-0" elevation="0">
-      <div
-        class="d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
-        @click="pushSectionOpen = !pushSectionOpen"
-      >
-        <div class="d-flex align-center ga-3 min-w-0">
-          <v-avatar size="34" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
-            <v-icon size="18" color="#42A5F5">mdi-bell-cog-outline</v-icon>
-          </v-avatar>
-          <div class="min-w-0">
-            <div class="d-flex align-center flex-wrap ga-2">
-              <span class="text-subtitle-2 font-weight-bold">
-                {{ $t('ai.proactive.pushSettings.enablePushTitle') }}
-              </span>
-              <v-chip
-                size="x-small"
-                :color="webPush.isEnabled ? 'success' : (webPush.isBlocked ? 'error' : '#42A5F5')"
-                variant="tonal"
-                class="font-weight-bold"
-              >
-                {{ webPush.isEnabled ? $t('active') : (webPush.isBlocked ? $t('blocked') : $t('disabled')) }}
-              </v-chip>
-            </div>
-            <div class="text-caption text-medium-emphasis">
-              {{ $t('ai.proactive.pushSettings.enablePushSubtitle') }}
-            </div>
+            <p class="ai-proactive-subtitle text-truncate ma-0">
+              {{ $t('ai_proactive_subtitle') }}
+            </p>
           </div>
         </div>
 
-        <v-btn
-          icon
-          size="small"
-          variant="text"
-          color="#42A5F5"
-          @click.stop="pushSectionOpen = !pushSectionOpen"
-        >
-          <v-icon size="18">{{ pushSectionOpen ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-        </v-btn>
-      </div>
-
-      <v-expand-transition>
-        <div v-show="pushSectionOpen" class="mt-4 d-flex flex-column ga-4">
-          <!-- iOS Home Screen PWA / HTTPS / Blocked Permission Hints -->
-          <v-alert
-            v-if="webPush.needsIosHomeScreenPwa"
-            type="info"
-            variant="tonal"
-            rounded="xl"
-            density="compact"
-            icon="mdi-cellphone-arrow-down"
-          >
-            <div class="text-caption font-weight-bold">{{ $t('ai.proactive.pushSettings.iosPwaHint') }}</div>
-            <div class="text-caption mt-1">{{ $t('ai.proactive.pushSettings.iosPwaHintBody') }}</div>
-          </v-alert>
-
-          <v-alert
-            v-else-if="!webPush.isSecureOrigin || !webPush.isSupported"
-            type="warning"
-            variant="tonal"
-            rounded="xl"
-            density="compact"
-            icon="mdi-lock-alert-outline"
-          >
-            <div class="text-caption">{{ $t('ai.proactive.pushSettings.unsupportedHint') }}</div>
-          </v-alert>
-
-          <v-alert
-            v-else-if="webPush.isBlocked"
-            type="warning"
-            variant="tonal"
-            rounded="xl"
-            density="compact"
-            icon="mdi-bell-cancel-outline"
-          >
-            <div class="text-caption">{{ $t('ai.proactive.pushSettings.permissionBlockedHint') }}</div>
-          </v-alert>
-
-          <!-- Device Push Controls -->
-          <div class="d-flex align-center flex-wrap ga-2">
-            <v-btn
-              v-if="webPush.isSupported && webPush.isSecureOrigin && !webPush.isBlocked && !webPush.isEnabled"
-              size="small"
-              variant="flat"
-              color="#42A5F5"
-              rounded
-              class="ai-proactive-btn text-white text-none font-weight-bold px-3"
-              :loading="webPush.loading"
-              prepend-icon="mdi-bell-plus-outline"
-              @click="webPush.subscribe()"
-            >
-              {{ $t('ai.proactive.pushSettings.enableBrowserPush') }}
-            </v-btn>
-
-            <template v-if="webPush.isEnabled">
-              <v-btn
-                size="small"
-                variant="tonal"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold px-3"
-                :loading="webPush.loading"
-                prepend-icon="mdi-bell-ring-outline"
-                @click="webPush.sendTestNotification()"
-              >
-                {{ $t('ai.proactive.pushSettings.sendTestPush') }}
-              </v-btn>
-
-              <v-btn
-                size="small"
-                variant="tonal"
-                color="red-lighten-1"
-                rounded
-                class="ai-proactive-btn text-none font-weight-bold px-3"
-                :loading="webPush.loading"
-                prepend-icon="mdi-bell-off-outline"
-                @click="webPush.unsubscribe()"
-              >
-                {{ $t('ai.proactive.pushSettings.disablePush') }}
-              </v-btn>
-            </template>
-          </div>
-
-          <!-- Registered Devices List -->
-          <div class="rounded-xl border pa-3" style="border-color: rgba(66, 165, 245, 0.2) !important;">
-            <div class="d-flex align-center justify-space-between ga-2 mb-2">
-              <div class="text-caption font-weight-bold d-flex align-center ga-1" style="color: #42A5F5;">
-                <v-icon size="15" color="#42A5F5">mdi-devices</v-icon>
-                <span>{{ $t('ai.proactive.pushSettings.devicesTitle') }}</span>
-                <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold ms-1">
-                  {{ webPush.devices.length }}
-                </v-chip>
-              </div>
-
-              <v-btn
-                icon="mdi-refresh"
-                size="x-small"
-                variant="text"
-                color="#42A5F5"
-                :loading="webPush.devicesLoading"
-                @click="webPush.fetchDevices()"
-              />
-            </div>
-
-            <div v-if="webPush.devices.length === 0" class="text-caption text-medium-emphasis py-1">
-              {{ $t('ai.proactive.pushSettings.noDevicesRegistered') }}
-            </div>
-
-            <div v-else class="d-flex flex-column ga-2">
-              <div
-                v-for="device in webPush.devices"
-                :key="device.id"
-                class="d-flex align-center justify-space-between flex-wrap ga-2 rounded-lg border pa-2"
-                style="border-color: rgba(66, 165, 245, 0.16) !important;"
-              >
-                <div class="min-w-0 flex-grow-1">
-                  <div class="d-flex align-center flex-wrap ga-2">
-                    <v-icon size="15" color="#42A5F5">mdi-cellphone-link</v-icon>
-                    <span class="text-caption font-weight-bold text-truncate">
-                      {{ formatDeviceLabel(device) }}
-                    </span>
-                    <v-chip
-                      v-if="device.is_current"
-                      size="x-small"
-                      color="#42A5F5"
-                      variant="flat"
-                      class="text-white font-weight-bold"
-                    >
-                      {{ $t('ai.proactive.pushSettings.deviceCurrent') }}
-                    </v-chip>
-                  </div>
-                  <div class="text-caption text-medium-emphasis mt-1">
-                    {{ $t('ai.proactive.pushSettings.lastUsed') }}:
-                    {{ formatDateTime(device.updated_at || device.created_at) }}
-                    <span v-if="device.endpoint_hint"> · {{ device.endpoint_hint }}</span>
-                  </div>
-                </div>
-
-                <v-btn
-                  size="x-small"
-                  variant="tonal"
-                  color="red-lighten-1"
-                  rounded
-                  class="text-none font-weight-bold"
-                  :loading="webPush.revokingDeviceId === device.id"
-                  prepend-icon="mdi-delete-outline"
-                  @click="webPush.revokeDevice(device.id)"
-                >
-                  {{ $t('ai.proactive.pushSettings.revokeDevice') }}
-                </v-btn>
-              </div>
-            </div>
-          </div>
-
-          <!-- Per-User Delivery Preferences Form (AddCharge outlined compact style) -->
-          <div class="rounded-xl border pa-3" style="border-color: rgba(66, 165, 245, 0.2) !important;">
-            <v-row dense class="align-center">
-              <v-col cols="12" sm="6">
-                <v-switch
-                  v-model="prefsForm.in_app_enabled"
-                  :label="$t('ai.proactive.pushSettings.inAppSnackbarEnabled')"
-                  color="#42A5F5"
-                  density="compact"
-                  hide-details
-                  inset
-                />
-              </v-col>
-              <v-col cols="12" sm="6">
-                <v-switch
-                  v-model="prefsForm.push_enabled"
-                  :label="$t('ai.proactive.pushSettings.webPushAlertsEnabled')"
-                  color="#42A5F5"
-                  density="compact"
-                  hide-details
-                  inset
-                />
-              </v-col>
-
-              <v-col cols="12" sm="6" class="mt-2">
-                <v-select
-                  v-model="prefsForm.min_push_severity"
-                  :items="pushSeverityOptions"
-                  item-title="title"
-                  item-value="value"
-                  :label="$t('ai.proactive.pushSettings.minPushSeverity')"
-                  variant="outlined"
-                  rounded
-                  density="compact"
-                  color="#42A5F5"
-                  hide-details
-                  class="text-ai-input"
-                />
-              </v-col>
-
-              <v-col cols="12" sm="6" class="mt-2">
-                <v-select
-                  v-model="prefsForm.muted_modules"
-                  :items="moduleSelectOptions"
-                  item-title="title"
-                  item-value="value"
-                  :label="$t('ai.proactive.pushSettings.mutedModules')"
-                  multiple
-                  chips
-                  closable-chips
-                  variant="outlined"
-                  rounded
-                  density="compact"
-                  color="#42A5F5"
-                  hide-details
-                  class="text-ai-input"
-                />
-              </v-col>
-
-              <v-col cols="12" class="mt-2">
-                <v-switch
-                  v-model="prefsForm.quiet_hours_enabled"
-                  :label="$t('ai.proactive.pushSettings.quietHoursEnabled')"
-                  color="#42A5F5"
-                  density="compact"
-                  hide-details
-                  inset
-                />
-              </v-col>
-
-              <template v-if="prefsForm.quiet_hours_enabled">
-                <v-col cols="12" sm="6" class="mt-2">
-                  <v-text-field
-                    v-model="prefsForm.quiet_hours_start"
-                    type="time"
-                    :label="$t('ai.proactive.pushSettings.quietHoursStart')"
-                    variant="outlined"
-                    rounded
-                    density="compact"
-                    color="#42A5F5"
-                    hide-details
-                    class="text-ai-input"
-                  />
-                </v-col>
-                <v-col cols="12" sm="6" class="mt-2">
-                  <v-text-field
-                    v-model="prefsForm.quiet_hours_end"
-                    type="time"
-                    :label="$t('ai.proactive.pushSettings.quietHoursEnd')"
-                    variant="outlined"
-                    rounded
-                    density="compact"
-                    color="#42A5F5"
-                    hide-details
-                    class="text-ai-input"
-                  />
-                </v-col>
-              </template>
-            </v-row>
-
-            <div class="d-flex justify-end mt-3">
-              <v-btn
-                size="small"
-                variant="flat"
-                color="#42A5F5"
-                rounded
-                class="ai-proactive-btn text-white text-none font-weight-bold px-4"
-                :loading="store.pushPreferencesSaving"
-                prepend-icon="mdi-content-save-outline"
-                @click="savePreferences"
-              >
-                {{ $t('ai.proactive.pushSettings.savePreferences') }}
-              </v-btn>
-            </div>
-          </div>
-        </div>
-      </v-expand-transition>
-    </v-card>
-
-    <!-- ── CHANGE INTELLIGENCE OBSERVABILITY (COLLAPSIBLE) ───── -->
-    <v-card class="ai-proactive-surface-card rounded-xl border pa-4 flex-shrink-0" elevation="0">
-      <div
-        class="d-flex align-center justify-space-between flex-wrap ga-2 cursor-pointer"
-        @click="observabilityOpen = !observabilityOpen"
-      >
-        <div class="d-flex align-center ga-3 min-w-0">
-          <v-avatar size="34" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
-            <v-icon size="18" color="#42A5F5">mdi-pulse</v-icon>
-          </v-avatar>
-          <div class="min-w-0">
-            <div class="d-flex align-center flex-wrap ga-2">
-              <span class="text-subtitle-2 font-weight-bold">
-                {{ $t('ai.proactive.changeIntelligence.observabilityTitle') }}
-              </span>
-              <v-chip
-                size="x-small"
-                :color="circuitIsOpen ? 'error' : 'success'"
-                variant="tonal"
-                class="font-weight-bold"
-              >
-                {{ circuitIsOpen ? $t('ai.proactive.changeIntelligence.circuitOpen') : $t('ai.proactive.changeIntelligence.circuitClosed') }}
-              </v-chip>
-            </div>
-          </div>
-        </div>
-
-        <div class="d-flex align-center ga-1">
+        <!-- Compact Header Actions -->
+        <div class="ai-proactive-header-actions flex-shrink-0">
           <v-btn
-            icon="mdi-refresh"
-            size="x-small"
-            variant="text"
+            size="small"
+            variant="flat"
             color="#42A5F5"
-            :loading="store.proactiveObservabilityLoading"
-            @click.stop="store.fetchProactiveObservability({ silent: false })"
-          />
+            rounded="pill"
+            class="ai-proactive-btn ai-proactive-run-btn text-white font-weight-bold text-none"
+            :loading="store.proactiveRunning"
+            :disabled="store.proactiveRunning"
+            :title="store.proactiveRunning ? $t('ai_proactive_running') : $t('ai_proactive_run_now')"
+            @click="store.runProactiveMonitors()"
+          >
+            <v-icon size="16">mdi-radar</v-icon>
+            <span class="ai-proactive-run-label ms-1">
+              {{ store.proactiveRunning ? $t('ai_proactive_running') : $t('ai_proactive_run_now') }}
+            </span>
+          </v-btn>
+
+          <v-btn
+            size="small"
+            variant="tonal"
+            color="#42A5F5"
+            rounded="pill"
+            class="ai-proactive-btn ai-proactive-report-btn font-weight-bold text-none"
+            :loading="store.proactiveGeneratingReport"
+            :disabled="store.proactiveGeneratingReport"
+            :title="store.proactiveGeneratingReport ? $t('ai_proactive_generating_report') : $t('ai_proactive_generate_report')"
+            @click="store.generateProactiveDailyReport()"
+          >
+            <v-icon size="16">mdi-file-chart-outline</v-icon>
+            <span class="ai-proactive-report-label ms-1">
+              {{ store.proactiveGeneratingReport ? $t('ai_proactive_generating_report') : $t('ai_proactive_generate_report') }}
+            </span>
+          </v-btn>
+
+          <v-btn
+            icon
+            size="small"
+            variant="tonal"
+            color="#42A5F5"
+            class="ai-proactive-btn"
+            :loading="store.proactiveLoading || store.proactiveReportsLoading"
+            :title="$t('ai_proactive_refresh')"
+            :aria-label="$t('ai_proactive_refresh')"
+            @click="refreshAll"
+          >
+            <v-icon size="16">mdi-refresh</v-icon>
+          </v-btn>
+
           <v-btn
             icon
             size="small"
             variant="text"
             color="#42A5F5"
-            @click.stop="observabilityOpen = !observabilityOpen"
+            class="ai-proactive-btn"
+            :title="$t('ai_proactive_close')"
+            :aria-label="$t('ai_proactive_close')"
+            @click="$emit('close')"
           >
-            <v-icon size="18">{{ observabilityOpen ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+            <v-icon size="18">mdi-close</v-icon>
           </v-btn>
         </div>
       </div>
 
-      <v-expand-transition>
-        <div v-show="observabilityOpen" class="mt-4 d-flex flex-column ga-3">
-          <v-row dense>
-            <v-col cols="12" sm="4">
-              <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--blue">
-                <div class="text-caption text-medium-emphasis mb-1">
-                  {{ $t('ai.proactive.changeIntelligence.activePushDevices') }}
-                </div>
-                <div class="text-subtitle-1 font-weight-bold" style="color: #42A5F5;">
-                  {{ observabilityDevicesCount }}
+      <!-- Compact Interactive KPI / Severity Strip -->
+      <div class="ai-proactive-kpi-strip">
+        <button
+          type="button"
+          class="ai-proactive-kpi-pill ai-proactive-kpi-pill--blue ai-proactive-btn"
+          :class="{ 'ai-proactive-kpi-pill--active': activeSubTab === 'alerts' && store.proactiveFilters.unreadOnly }"
+          @click="quickSelectUnread"
+        >
+          <span class="ai-proactive-kpi-dot" style="background: #42A5F5;" />
+          <span class="ai-proactive-kpi-label text-truncate">{{ $t('ai_proactive_kpi_unread') }}</span>
+          <strong class="ai-proactive-kpi-val ai-tabular-nums" style="color: #42A5F5;">
+            {{ Number(store.proactiveCounts?.unread ?? 0) }}
+          </strong>
+        </button>
+
+        <button
+          type="button"
+          class="ai-proactive-kpi-pill ai-proactive-kpi-pill--error ai-proactive-btn"
+          :class="{ 'ai-proactive-kpi-pill--active': activeSubTab === 'alerts' && store.proactiveFilters.severity === 'critical' }"
+          @click="quickSelectSeverity('critical')"
+        >
+          <span class="ai-proactive-kpi-dot" style="background: #EF5350;" />
+          <span class="ai-proactive-kpi-label text-truncate">{{ $t('ai_proactive_kpi_critical') }}</span>
+          <strong class="ai-proactive-kpi-val ai-tabular-nums text-error">
+            {{ Number(store.proactiveCounts?.critical ?? 0) }}
+          </strong>
+        </button>
+
+        <button
+          type="button"
+          class="ai-proactive-kpi-pill ai-proactive-kpi-pill--warning ai-proactive-btn"
+          :class="{ 'ai-proactive-kpi-pill--active': activeSubTab === 'alerts' && store.proactiveFilters.severity === 'warning' }"
+          @click="quickSelectSeverity('warning')"
+        >
+          <span class="ai-proactive-kpi-dot" style="background: #F59E0B;" />
+          <span class="ai-proactive-kpi-label text-truncate">{{ $t('ai_proactive_kpi_warnings') }}</span>
+          <strong class="ai-proactive-kpi-val ai-tabular-nums text-warning">
+            {{ Number(store.proactiveCounts?.warning ?? 0) }}
+          </strong>
+        </button>
+
+        <button
+          type="button"
+          class="ai-proactive-kpi-pill ai-proactive-kpi-pill--blue ai-proactive-btn"
+          :class="{ 'ai-proactive-kpi-pill--active': activeSubTab === 'reports' }"
+          @click="activeSubTab = 'reports'"
+        >
+          <v-icon size="13" color="#42A5F5" class="flex-shrink-0">mdi-file-chart-outline</v-icon>
+          <span class="ai-proactive-kpi-label text-truncate">{{ $t('ai_proactive_kpi_reports') }}</span>
+          <strong class="ai-proactive-kpi-val ai-tabular-nums" style="color: #42A5F5;">
+            {{ store.proactiveReports.length }}
+          </strong>
+        </button>
+      </div>
+
+      <!-- Segmented Sub-Tabs (Alerts | Reports | Push & Health) -->
+      <div class="ai-proactive-subtabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSubTab === 'alerts'"
+          class="ai-proactive-subtab ai-proactive-btn"
+          :class="{ 'ai-proactive-subtab--active': activeSubTab === 'alerts' }"
+          @click="activeSubTab = 'alerts'"
+        >
+          <v-icon size="15">mdi-bell-alert-outline</v-icon>
+          <span class="text-truncate">{{ $t('ai_proactive_tab_alerts') }}</span>
+          <span class="ai-proactive-subtab-badge ai-tabular-nums">{{ filteredProactiveAlerts.length }}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSubTab === 'reports'"
+          class="ai-proactive-subtab ai-proactive-btn"
+          :class="{ 'ai-proactive-subtab--active': activeSubTab === 'reports' }"
+          @click="activeSubTab = 'reports'"
+        >
+          <v-icon size="15">mdi-file-chart-outline</v-icon>
+          <span class="text-truncate">{{ $t('ai_proactive_tab_reports') }}</span>
+          <span class="ai-proactive-subtab-badge ai-tabular-nums">{{ store.proactiveReports.length }}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeSubTab === 'settings'"
+          class="ai-proactive-subtab ai-proactive-btn"
+          :class="{ 'ai-proactive-subtab--active': activeSubTab === 'settings' }"
+          @click="activeSubTab = 'settings'"
+        >
+          <v-icon size="15">mdi-bell-cog-outline</v-icon>
+          <span class="text-truncate">{{ $t('ai_proactive_tab_settings') }}</span>
+          <span
+            class="ai-proactive-health-dot"
+            :class="circuitIsOpen || webPush.isBlocked ? 'ai-proactive-health-dot--warn' : (webPush.isEnabled ? 'ai-proactive-health-dot--ok' : 'ai-proactive-health-dot--idle')"
+          />
+        </button>
+      </div>
+    </div>
+
+    <!-- ── SCROLLABLE WORKSPACE CONTENT ──────────────────────── -->
+    <div class="ai-proactive-scroll ai-panel-scroll ai-scroll-pane flex-grow-1 min-h-0">
+      <!-- Kill Switch Warning Banner -->
+      <v-alert
+        v-if="!store.proactiveEffectiveEnabled"
+        type="warning"
+        variant="tonal"
+        rounded="xl"
+        density="compact"
+        icon="mdi-power-plug-off-outline"
+        class="flex-grow-0 flex-shrink-0"
+      >
+        <div class="text-body-2 font-weight-bold">{{ $t('ai_proactive_kill_switch_off') }}</div>
+        <div class="text-caption mt-1">{{ $t('ai_proactive_kill_switch_hint') }}</div>
+      </v-alert>
+
+      <!-- Deep-Link Access Denied Banner (Zero Leakage) -->
+      <v-alert
+        v-if="store.deepLinkAccessDenied"
+        type="warning"
+        variant="tonal"
+        rounded="xl"
+        density="compact"
+        icon="mdi-shield-lock-outline"
+        closable
+        class="flex-grow-0 flex-shrink-0"
+        @click:close="store.clearDeepLinkAccessDenied()"
+      >
+        <div class="text-body-2 font-weight-bold">{{ $t('ai.proactive.changeIntelligence.accessDeniedTitle') }}</div>
+        <div class="text-caption mt-1">
+          {{ store.deepLinkAccessDeniedMessage || $t('ai.proactive.changeIntelligence.accessDeniedBody') }}
+        </div>
+      </v-alert>
+
+      <!-- Active Alert Detail Inspection View (Deep-Link or View Details) -->
+      <v-card
+        v-if="store.activeAlertDetailLoading || store.activeAlertDetail"
+        class="ai-proactive-surface-card rounded-xl pa-4 flex-shrink-0"
+        elevation="0"
+        :style="store.activeAlertDetail ? { borderInlineStart: `4px solid ${severityHex(store.activeAlertDetail.severity)} !important` } : {}"
+      >
+        <div v-if="store.activeAlertDetailLoading" class="py-2">
+          <AiSkeletonLoaders variant="triggers" :count="1" />
+        </div>
+
+        <template v-else-if="store.activeAlertDetail">
+          <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+              <v-chip
+                size="x-small"
+                :color="severityChipColor(store.activeAlertDetail.severity)"
+                variant="flat"
+                class="font-weight-bold text-white"
+              >
+                <v-icon start size="11">{{ severityIcon(store.activeAlertDetail.severity) }}</v-icon>
+                {{ severityLabel(store.activeAlertDetail.severity) }}
+              </v-chip>
+
+              <v-chip
+                v-if="changeMeta(store.activeAlertDetail).operation"
+                size="x-small"
+                :color="operationChipColor(changeMeta(store.activeAlertDetail).operation)"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ operationLabel(changeMeta(store.activeAlertDetail).operation) }}
+              </v-chip>
+
+              <v-chip
+                v-if="isChangeAlert(store.activeAlertDetail)"
+                size="x-small"
+                :color="sourceBadgeColor(store.activeAlertDetail)"
+                :variant="changeMeta(store.activeAlertDetail).mandatory ? 'flat' : 'tonal'"
+                :class="{ 'text-white': changeMeta(store.activeAlertDetail).mandatory }"
+                class="font-weight-bold"
+              >
+                {{ sourceBadgeLabel(store.activeAlertDetail) }}
+              </v-chip>
+
+              <v-chip
+                v-if="changeMeta(store.activeAlertDetail).tableName"
+                size="x-small"
+                color="#42A5F5"
+                variant="outlined"
+                class="font-weight-medium"
+              >
+                {{ $t('ai.proactive.changeIntelligence.tableLabel') }}: {{ changeMeta(store.activeAlertDetail).tableName }}
+              </v-chip>
+            </div>
+
+            <div class="d-flex align-center ga-2">
+              <v-btn
+                v-if="alertTargetRoute(store.activeAlertDetail)"
+                size="x-small"
+                variant="flat"
+                color="#42A5F5"
+                rounded="pill"
+                class="ai-proactive-btn text-white text-none font-weight-bold px-3"
+                prepend-icon="mdi-open-in-new"
+                :loading="openingRecordKey === alertActionKey(store.activeAlertDetail)"
+                :disabled="store.activeAlertDetailLoading || openingRecordKey === alertActionKey(store.activeAlertDetail)"
+                @click="openAlertRecord(store.activeAlertDetail)"
+              >
+                {{ $t('ai.proactive.changeIntelligence.openRecord') }}
+              </v-btn>
+
+              <v-btn
+                icon="mdi-close"
+                size="x-small"
+                variant="text"
+                color="#42A5F5"
+                class="ai-proactive-btn"
+                :title="$t('ai_proactive_close')"
+                @click="store.clearActiveAlertDetail()"
+              />
+            </div>
+          </div>
+
+          <div class="text-subtitle-2 font-weight-bold text-start mb-1">
+            {{ store.resolveProactiveAlertTitle(store.activeAlertDetail) }}
+          </div>
+          <div class="text-body-2 text-medium-emphasis text-start mb-3">
+            {{ store.resolveProactiveAlertSummary(store.activeAlertDetail) }}
+          </div>
+
+          <div class="ai-proactive-detail-meta-grid mb-3">
+            <div v-if="changeMeta(store.activeAlertDetail).evaluationUuid" class="ai-proactive-detail-meta-item">
+              <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.evaluationUuid') }}</div>
+              <div class="text-caption font-weight-bold text-truncate ai-proactive-mono">
+                {{ changeMeta(store.activeAlertDetail).evaluationUuid }}
+              </div>
+            </div>
+            <div v-if="changeMeta(store.activeAlertDetail).ruleCode" class="ai-proactive-detail-meta-item">
+              <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.ruleCode') }}</div>
+              <div class="text-caption font-weight-bold">{{ changeMeta(store.activeAlertDetail).ruleCode }}</div>
+            </div>
+            <div v-if="changeMeta(store.activeAlertDetail).module" class="ai-proactive-detail-meta-item">
+              <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.moduleLabel') }}</div>
+              <div class="text-caption font-weight-bold">{{ moduleDisplayLabel(changeMeta(store.activeAlertDetail).module) }}</div>
+            </div>
+            <div v-if="changeMeta(store.activeAlertDetail).actorName" class="ai-proactive-detail-meta-item">
+              <div class="text-caption text-medium-emphasis">{{ $t('ai.proactive.changeIntelligence.actorLabel') }}</div>
+              <div class="text-caption font-weight-bold">{{ changeMeta(store.activeAlertDetail).actorName }}</div>
+            </div>
+            <div class="ai-proactive-detail-meta-item">
+              <div class="text-caption text-medium-emphasis">
+                {{ $t('ai.proactive.changeIntelligence.recordCount', { count: changeMeta(store.activeAlertDetail).recordCount }) }}
+              </div>
+              <div class="text-caption font-weight-bold ai-tabular-nums">
+                {{ changeMeta(store.activeAlertDetail).recordCount }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Changed Fields Diffs -->
+          <div class="mb-3">
+            <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color: #42A5F5;">
+              <v-icon size="15" color="#42A5F5">mdi-file-compare</v-icon>
+              <span>{{ $t('ai.proactive.changeIntelligence.changedFields') }}</span>
+            </div>
+
+            <div v-if="extractChangedFieldDiffs(store.activeAlertDetail).length > 0" class="d-flex flex-column ga-2">
+              <div
+                v-for="diff in extractChangedFieldDiffs(store.activeAlertDetail)"
+                :key="diff.field"
+                class="ai-proactive-diff-row rounded-lg pa-2 d-flex align-center justify-space-between flex-wrap ga-2 text-caption"
+              >
+                <span class="font-weight-bold">{{ formatMetricLabel(diff.field) }}</span>
+                <div class="d-flex align-center flex-wrap ga-2">
+                  <v-chip v-if="diff.hasBefore" size="x-small" color="error" variant="tonal">
+                    {{ $t('ai.proactive.changeIntelligence.beforeValue') }}: {{ diff.before }}
+                  </v-chip>
+                  <v-icon v-if="diff.hasBefore && diff.hasAfter" size="14" color="#42A5F5">mdi-arrow-right</v-icon>
+                  <v-chip v-if="diff.hasAfter" size="x-small" color="success" variant="tonal">
+                    {{ $t('ai.proactive.changeIntelligence.afterValue') }}: {{ diff.after }}
+                  </v-chip>
                 </div>
               </div>
-            </v-col>
-            <v-col cols="12" sm="4">
-              <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--blue">
-                <div class="text-caption text-medium-emphasis mb-1">
-                  {{ $t('ai.proactive.changeIntelligence.lastEvaluationAt') }}
-                </div>
-                <div class="text-caption font-weight-bold">
-                  {{ observabilityLastEvalAt ? formatDateTime(observabilityLastEvalAt) : $t('ai.proactive.changeIntelligence.never') }}
-                </div>
+            </div>
+
+            <div v-else class="text-caption text-medium-emphasis">
+              {{ $t('ai.proactive.changeIntelligence.noFieldDiffs') }}
+            </div>
+          </div>
+
+          <!-- Delivery Channel Outcomes -->
+          <div v-if="extractDeliveries(store.activeAlertDetail).length > 0">
+            <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color: #42A5F5;">
+              <v-icon size="15" color="#42A5F5">mdi-send-check-outline</v-icon>
+              <span>{{ $t('ai.proactive.changeIntelligence.deliveriesTitle') }}</span>
+            </div>
+            <div class="d-flex flex-wrap ga-2">
+              <v-chip
+                v-for="(del, idx) in extractDeliveries(store.activeAlertDetail)"
+                :key="del.id || idx"
+                size="x-small"
+                :color="deliveryStatusColor(del.status)"
+                variant="tonal"
+                class="font-weight-bold"
+              >
+                {{ del.channel }} · {{ deliveryStatusLabel(del.status) }}
+              </v-chip>
+            </div>
+          </div>
+        </template>
+      </v-card>
+
+      <!-- ═══════════════════════════════════════════════════════ -->
+      <!-- SUB-TAB 1: ALERTS                                       -->
+      <!-- ═══════════════════════════════════════════════════════ -->
+      <template v-if="activeSubTab === 'alerts'">
+        <!-- Practical Collapsible Filter Bar -->
+        <v-card class="ai-proactive-surface-card rounded-xl pa-3 flex-shrink-0" elevation="0">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+            <!-- Severity Pills -->
+            <div class="d-flex align-center flex-wrap ga-1">
+              <v-btn
+                v-for="sev in severityOptions"
+                :key="sev.value"
+                size="x-small"
+                rounded="pill"
+                :variant="store.proactiveFilters.severity === sev.value ? 'flat' : 'tonal'"
+                :color="store.proactiveFilters.severity === sev.value ? sev.activeColor : '#42A5F5'"
+                class="ai-proactive-btn text-none font-weight-bold px-3"
+                :class="{ 'text-white': store.proactiveFilters.severity === sev.value }"
+                @click="setSeverityFilter(sev.value)"
+              >
+                {{ sev.label }}
+              </v-btn>
+            </div>
+
+            <!-- Right Filter Controls -->
+            <div class="d-flex align-center flex-wrap ga-2">
+              <v-btn
+                size="x-small"
+                rounded="pill"
+                :variant="store.proactiveFilters.unreadOnly ? 'flat' : 'tonal'"
+                color="#42A5F5"
+                class="ai-proactive-btn text-none font-weight-bold px-3"
+                :class="{ 'text-white': store.proactiveFilters.unreadOnly }"
+                prepend-icon="mdi-email-outline"
+                @click="toggleUnreadFilter(!store.proactiveFilters.unreadOnly)"
+              >
+                {{ $t('ai_proactive_filter_unread') }}
+              </v-btn>
+
+              <v-btn
+                size="x-small"
+                rounded="pill"
+                :variant="filtersDrawerOpen || activeExtraFilterCount > 0 ? 'tonal' : 'outlined'"
+                color="#42A5F5"
+                class="ai-proactive-btn text-none font-weight-bold px-3"
+                :prepend-icon="filtersDrawerOpen ? 'mdi-chevron-up' : 'mdi-tune-variant'"
+                @click="filtersDrawerOpen = !filtersDrawerOpen"
+              >
+                <span>{{ $t('filters') }}</span>
+                <v-chip
+                  v-if="activeExtraFilterCount > 0"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="flat"
+                  class="ms-1 text-white font-weight-bold ai-tabular-nums"
+                  style="height: 16px; min-width: 16px; padding-inline: 5px;"
+                >
+                  {{ activeExtraFilterCount }}
+                </v-chip>
+              </v-btn>
+
+              <v-btn
+                v-if="hasAnyActiveFilter"
+                size="x-small"
+                rounded="pill"
+                variant="tonal"
+                color="warning"
+                class="ai-proactive-btn text-none font-weight-bold px-2"
+                prepend-icon="mdi-filter-remove-outline"
+                @click="resetAllFilters"
+              >
+                {{ $t('reset_filters') }}
+              </v-btn>
+            </div>
+          </div>
+
+          <!-- Expandable AddCharge-Styled Filter Drawer -->
+          <v-expand-transition>
+            <div v-show="filtersDrawerOpen" class="ai-proactive-filter-drawer pt-3 mt-3">
+              <div class="ai-proactive-filter-grid">
+                <v-select
+                  :model-value="store.proactiveFilters.category"
+                  :items="categoryOptions"
+                  item-title="title"
+                  item-value="value"
+                  :label="$t('ai_proactive_filter_category')"
+                  variant="outlined"
+                  rounded
+                  density="compact"
+                  color="#42A5F5"
+                  hide-details
+                  class="ai-input-outlined text-ai-input"
+                  @update:model-value="setCategoryFilter"
+                />
+
+                <v-select
+                  v-if="store.proactiveFilters.category === 'change_intelligence' || availableAlertModules.length > 0"
+                  v-model="selectedModuleFilter"
+                  :items="moduleFilterItems"
+                  item-title="title"
+                  item-value="value"
+                  :label="$t('ai.proactive.changeIntelligence.filterModule')"
+                  variant="outlined"
+                  rounded
+                  density="compact"
+                  color="#42A5F5"
+                  hide-details
+                  class="ai-input-outlined text-ai-input"
+                />
+
+                <v-select
+                  v-if="store.proactiveFilters.category === 'change_intelligence' || availableAlertOperations.length > 0"
+                  v-model="selectedOperationFilter"
+                  :items="operationFilterItems"
+                  item-title="title"
+                  item-value="value"
+                  :label="$t('ai.proactive.changeIntelligence.filterOperation')"
+                  variant="outlined"
+                  rounded
+                  density="compact"
+                  color="#42A5F5"
+                  hide-details
+                  class="ai-input-outlined text-ai-input"
+                />
               </div>
-            </v-col>
-            <v-col cols="12" sm="4">
-              <div class="pa-3 rounded-xl border text-center ai-proactive-kpi-card ai-proactive-kpi-card--blue">
-                <div class="text-caption text-medium-emphasis mb-1">
-                  {{ $t('ai.proactive.changeIntelligence.circuitBreakerState') }}
-                </div>
+
+              <div class="d-flex align-center flex-wrap ga-4 mt-3">
+                <v-switch
+                  :model-value="store.proactiveFilters.unreadOnly"
+                  :label="$t('ai_proactive_filter_unread')"
+                  color="#42A5F5"
+                  density="compact"
+                  hide-details
+                  inset
+                  @update:model-value="toggleUnreadFilter"
+                />
+
+                <v-switch
+                  :model-value="store.proactiveFilters.includeDismissed"
+                  :label="$t('ai_proactive_include_dismissed')"
+                  color="#42A5F5"
+                  density="compact"
+                  hide-details
+                  inset
+                  @update:model-value="toggleDismissedFilter"
+                />
+              </div>
+            </div>
+          </v-expand-transition>
+        </v-card>
+
+        <!-- Loading Skeleton -->
+        <AiSkeletonLoaders
+          v-if="store.proactiveLoading && store.proactiveAlerts.length === 0"
+          variant="triggers"
+          :count="3"
+          class="flex-shrink-0"
+        />
+
+        <!-- Empty Alerts Card -->
+        <v-card
+          v-else-if="filteredProactiveAlerts.length === 0"
+          class="ai-proactive-empty rounded-xl pa-6 text-center flex-shrink-0"
+          elevation="0"
+        >
+          <div class="ai-proactive-empty-orb mx-auto mb-3 d-flex align-center justify-center rounded-circle">
+            <v-icon size="28" color="#42A5F5">mdi-shield-check-outline</v-icon>
+          </div>
+          <div class="text-subtitle-2 font-weight-bold mb-1">{{ $t('ai_proactive_no_alerts') }}</div>
+          <div class="text-caption text-medium-emphasis mx-auto mb-3" style="max-width: 400px;">
+            {{ $t('ai_proactive_no_alerts_hint') }}
+          </div>
+          <v-btn
+            v-if="hasAnyActiveFilter"
+            size="small"
+            variant="tonal"
+            color="warning"
+            rounded="pill"
+            class="ai-proactive-btn text-none font-weight-bold"
+            prepend-icon="mdi-filter-remove-outline"
+            @click="resetAllFilters"
+          >
+            {{ $t('reset_filters') }}
+          </v-btn>
+        </v-card>
+
+        <!-- Elevated Alert Cards Feed -->
+        <div v-else class="ai-proactive-alerts-list">
+          <article
+            v-for="alert in filteredProactiveAlerts"
+            :key="alert.id || alert.alert_uuid"
+            class="ai-proactive-alert-card ai-card-surface rounded-xl"
+            :class="{ 'ai-proactive-alert-card--unread': !store.isProactiveAlertRead(alert) }"
+            :style="{ borderInlineStart: `4px solid ${severityHex(alert.severity)} !important` }"
+          >
+            <!-- Top Meta Badges + Timestamp -->
+            <div class="ai-proactive-alert-meta">
+              <div class="d-flex align-center flex-wrap ga-1 min-w-0 flex-grow-1">
+                <span
+                  v-if="!store.isProactiveAlertRead(alert)"
+                  class="ai-proactive-unread-dot flex-shrink-0 me-1"
+                />
+
                 <v-chip
                   size="x-small"
-                  :color="circuitIsOpen ? 'error' : 'success'"
+                  :color="severityChipColor(alert.severity)"
                   variant="flat"
-                  class="text-white font-weight-bold"
+                  class="font-weight-bold text-white"
                 >
-                  {{ circuitIsOpen ? $t('ai.proactive.changeIntelligence.circuitOpen') : $t('ai.proactive.changeIntelligence.circuitClosed') }}
+                  <v-icon start size="11">{{ severityIcon(alert.severity) }}</v-icon>
+                  {{ severityLabel(alert.severity) }}
+                </v-chip>
+
+                <v-chip
+                  v-if="alert.category"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  {{ categoryLabel(alert.category) }}
+                </v-chip>
+
+                <!-- Change Intelligence Badges -->
+                <template v-if="isChangeAlert(alert)">
+                  <v-chip
+                    v-if="changeMeta(alert).operation"
+                    size="x-small"
+                    :color="operationChipColor(changeMeta(alert).operation)"
+                    variant="tonal"
+                    class="font-weight-bold"
+                  >
+                    {{ operationLabel(changeMeta(alert).operation) }}
+                  </v-chip>
+
+                  <v-chip
+                    size="x-small"
+                    :color="sourceBadgeColor(alert)"
+                    :variant="changeMeta(alert).mandatory ? 'flat' : 'outlined'"
+                    :class="{ 'text-white': changeMeta(alert).mandatory }"
+                    class="font-weight-bold"
+                  >
+                    {{ sourceBadgeLabel(alert) }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="changeMeta(alert).tableName"
+                    size="x-small"
+                    color="#42A5F5"
+                    variant="outlined"
+                    class="font-weight-medium ai-proactive-mono"
+                  >
+                    {{ changeMeta(alert).tableName }}
+                  </v-chip>
+
+                  <v-chip
+                    v-if="changeMeta(alert).recordCount > 1"
+                    size="x-small"
+                    color="warning"
+                    variant="tonal"
+                    class="font-weight-bold ai-tabular-nums"
+                  >
+                    <v-icon start size="11">mdi-layers-triple-outline</v-icon>
+                    {{ $t('ai.proactive.changeIntelligence.bulkGroupedBadge') }} · {{ $t('ai.proactive.changeIntelligence.recordCount', { count: changeMeta(alert).recordCount }) }}
+                  </v-chip>
+                </template>
+
+                <v-chip
+                  v-if="alert.module_key"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="outlined"
+                  class="font-weight-medium"
+                >
+                  {{ moduleDisplayLabel(alert.module_key) }}
+                </v-chip>
+
+                <v-chip
+                  v-if="Number(alert.occurrence_count || 1) > 1"
+                  size="x-small"
+                  color="warning"
+                  variant="tonal"
+                  class="font-weight-bold ai-tabular-nums"
+                >
+                  <v-icon start size="11">mdi-repeat</v-icon>
+                  {{ $t('ai_proactive_occurrences', { count: Number(alert.occurrence_count) }) }}
+                </v-chip>
+
+                <v-chip
+                  v-if="isCooldownActive(alert)"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  class="font-weight-medium"
+                >
+                  <v-icon start size="11">mdi-timer-sand</v-icon>
+                  {{ $t('ai_proactive_cooldown_active') }}
+                </v-chip>
+
+                <v-chip
+                  v-if="store.isProactiveAlertDismissed(alert)"
+                  size="x-small"
+                  color="grey"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  {{ $t('ai_proactive_dismissed') }}
+                </v-chip>
+
+                <v-chip
+                  v-if="alert.proposal_id || alert.proposal"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="flat"
+                  class="font-weight-bold text-white"
+                >
+                  <v-icon start size="11">mdi-shield-check-outline</v-icon>
+                  {{ $t('ai_proactive_proposal_staged') }}
+                </v-chip>
+
+                <v-chip
+                  v-else-if="alert.recommended_action && alert.recommended_action.executable === false"
+                  size="x-small"
+                  color="warning"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  <v-icon start size="11">mdi-shield-lock-outline</v-icon>
+                  {{ $t('ai_proactive_proposal_non_executable') }}
                 </v-chip>
               </div>
-            </v-col>
-          </v-row>
 
-          <!-- 24h Delivery Counters -->
-          <div v-if="deliveryStatEntries.length > 0" class="d-flex flex-wrap ga-2">
-            <v-chip
-              v-for="ds in deliveryStatEntries"
-              :key="ds.key"
-              size="x-small"
-              :color="deliveryStatusColor(ds.key)"
-              variant="tonal"
-              class="font-weight-bold"
-            >
-              {{ deliveryStatusLabel(ds.key) }}: {{ ds.count }}
+              <span
+                v-if="alert.last_detected_at || alert.first_detected_at || alert.created_at"
+                class="ai-proactive-timestamp ai-tabular-nums flex-shrink-0"
+              >
+                {{ $t('ai_proactive_last_seen', { time: formatDateTime(alert.last_detected_at || alert.first_detected_at || alert.created_at) }) }}
+              </span>
+            </div>
+
+            <!-- Title & Concise Summary -->
+            <div class="ai-proactive-alert-title text-start">
+              {{ store.resolveProactiveAlertTitle(alert) }}
+            </div>
+            <div class="ai-proactive-alert-summary text-start">
+              {{ store.resolveProactiveAlertSummary(alert) }}
+            </div>
+
+            <!-- Change Intelligence Diff Summary -->
+            <div v-if="isChangeAlert(alert) && extractChangedFieldDiffs(alert).length > 0" class="d-flex flex-wrap ga-1">
+              <v-chip
+                v-for="diff in extractChangedFieldDiffs(alert).slice(0, 4)"
+                :key="diff.field"
+                size="x-small"
+                color="#42A5F5"
+                variant="outlined"
+                class="font-weight-medium"
+              >
+                <span class="me-1">{{ formatMetricLabel(diff.field) }}:</span>
+                <strong v-if="diff.hasBefore && diff.hasAfter">{{ diff.before }} → {{ diff.after }}</strong>
+                <strong v-else-if="diff.hasBefore">{{ diff.before }}</strong>
+                <strong v-else>{{ diff.after }}</strong>
+              </v-chip>
+            </div>
+
+            <!-- Metrics Snapshot Chips -->
+            <div v-if="!isChangeAlert(alert) && alertMetricEntries(alert).length > 0" class="d-flex flex-wrap ga-1">
+              <v-chip
+                v-for="m in alertMetricEntries(alert)"
+                :key="m.key"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-medium ai-tabular-nums"
+              >
+                <span class="text-medium-emphasis me-1">{{ m.label }}:</span>
+                <strong>{{ m.value }}</strong>
+              </v-chip>
+            </div>
+
+            <!-- Responsive Action Bar (Zero Clipped Buttons) -->
+            <div class="ai-proactive-alert-actions">
+              <!-- Primary Investigation / Action Group -->
+              <div class="d-flex align-center flex-wrap ga-1">
+                <v-btn
+                  size="x-small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  prepend-icon="mdi-robot-outline"
+                  @click="emitAskAi(alert)"
+                >
+                  {{ $t('ai_proactive_ask_ai') }}
+                </v-btn>
+
+                <v-btn
+                  v-if="canStageProposal(alert)"
+                  size="x-small"
+                  variant="flat"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-proactive-btn text-white text-none font-weight-bold px-3"
+                  :loading="store.proactivePreparingProposalId === alert.id"
+                  prepend-icon="mdi-shield-check-outline"
+                  @click="store.prepareProactiveProposal(alert)"
+                >
+                  {{ store.proactivePreparingProposalId === alert.id ? $t('ai_proactive_preparing_proposal') : $t('ai_proactive_prepare_proposal') }}
+                </v-btn>
+
+                <v-btn
+                  v-if="alertTargetRoute(alert)"
+                  size="x-small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  prepend-icon="mdi-open-in-new"
+                  :loading="openingRecordKey === alertActionKey(alert)"
+                  :disabled="openingRecordKey === alertActionKey(alert)"
+                  @click="openAlertRecord(alert)"
+                >
+                  {{ isChangeAlert(alert) ? $t('ai.proactive.changeIntelligence.openRecord') : $t('ai_proactive_open_module') }}
+                </v-btn>
+
+                <v-btn
+                  v-if="isChangeAlert(alert) && alert.alert_uuid"
+                  size="x-small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  prepend-icon="mdi-eye-outline"
+                  @click="store.openAlertByUuid(alert.alert_uuid)"
+                >
+                  {{ $t('ai.proactive.changeIntelligence.viewDetails') }}
+                </v-btn>
+              </div>
+
+              <!-- Triage Group (Read / Snooze / Dismiss) -->
+              <div class="d-flex align-center flex-wrap ga-1">
+                <v-btn
+                  size="x-small"
+                  variant="text"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  :loading="store.proactiveAlertActionId === alert.id"
+                  :prepend-icon="store.isProactiveAlertRead(alert) ? 'mdi-email-mark-as-unread' : 'mdi-email-open-outline'"
+                  @click="store.markProactiveAlertRead(alert, !store.isProactiveAlertRead(alert))"
+                >
+                  {{ store.isProactiveAlertRead(alert) ? $t('ai_proactive_mark_unread') : $t('ai_proactive_mark_read') }}
+                </v-btn>
+
+                <v-btn
+                  v-if="!store.isProactiveAlertDismissed(alert)"
+                  size="x-small"
+                  variant="text"
+                  color="warning"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  :loading="store.proactiveAlertActionId === alert.id"
+                  prepend-icon="mdi-clock-outline"
+                  @click="store.dismissProactiveAlert(alert, 4)"
+                >
+                  {{ $t('ai_proactive_snooze_4h') }}
+                </v-btn>
+
+                <v-btn
+                  v-if="!store.isProactiveAlertDismissed(alert)"
+                  size="x-small"
+                  variant="text"
+                  color="red-lighten-1"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  :loading="store.proactiveAlertActionId === alert.id"
+                  prepend-icon="mdi-close-circle-outline"
+                  @click="store.dismissProactiveAlert(alert, null)"
+                >
+                  {{ $t('ai_proactive_dismiss') }}
+                </v-btn>
+              </div>
+            </div>
+          </article>
+        </div>
+      </template>
+
+      <!-- ═══════════════════════════════════════════════════════ -->
+      <!-- SUB-TAB 2: DAILY INTELLIGENCE REPORTS                   -->
+      <!-- ═══════════════════════════════════════════════════════ -->
+      <template v-else-if="activeSubTab === 'reports'">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 flex-shrink-0">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="18" color="#42A5F5">mdi-file-chart-outline</v-icon>
+            <span class="text-subtitle-2 font-weight-bold">{{ $t('ai_proactive_reports_section') }}</span>
+            <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold ai-tabular-nums">
+              {{ store.proactiveReports.length }}
             </v-chip>
           </div>
 
-          <!-- Recent Authorized Evaluations -->
-          <div>
-            <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color: #42A5F5;">
-              <v-icon size="15" color="#42A5F5">mdi-history</v-icon>
-              <span>{{ $t('ai.proactive.changeIntelligence.recentEvaluations') }}</span>
-            </div>
-
-            <div v-if="recentEvaluations.length === 0" class="text-caption text-medium-emphasis">
-              {{ $t('ai.proactive.changeIntelligence.noEvaluationsYet') }}
-            </div>
-
-            <div v-else class="d-flex flex-column ga-2">
-              <div
-                v-for="ev in recentEvaluations"
-                :key="ev.id || ev.evaluation_uuid"
-                class="rounded-lg border pa-2 d-flex align-center justify-space-between flex-wrap ga-2 text-caption"
-                style="border-color: rgba(66, 165, 245, 0.16) !important;"
-              >
-                <div class="d-flex align-center flex-wrap ga-2 min-w-0">
-                  <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-                    {{ moduleDisplayLabel(ev.module) }}
-                  </v-chip>
-                  <span class="font-weight-bold">{{ ev.table_name }}</span>
-                  <v-chip size="x-small" :color="operationChipColor(ev.operation)" variant="outlined">
-                    {{ operationLabel(ev.operation) }}
-                  </v-chip>
-                  <v-chip
-                    size="x-small"
-                    :color="ev.final_decision === 'alert' ? 'warning' : (ev.final_decision === 'error_fail_closed' ? 'error' : '#42A5F5')"
-                    variant="tonal"
-                  >
-                    {{ $t('ai.proactive.changeIntelligence.decisionOutcome') }}: {{ ev.final_decision }}
-                  </v-chip>
-                </div>
-                <div class="d-flex align-center ga-2 text-medium-emphasis">
-                  <span v-if="ev.latency_ms !== null && ev.latency_ms !== undefined">
-                    {{ ev.latency_ms }} ms
-                  </span>
-                  <span v-if="ev.evaluated_at">
-                    {{ formatDateTime(ev.evaluated_at) }}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <v-btn
+            size="x-small"
+            variant="flat"
+            color="#42A5F5"
+            rounded="pill"
+            class="ai-proactive-btn text-white text-none font-weight-bold px-3"
+            :loading="store.proactiveGeneratingReport"
+            :disabled="store.proactiveGeneratingReport"
+            prepend-icon="mdi-plus"
+            @click="store.generateProactiveDailyReport()"
+          >
+            {{ store.proactiveGeneratingReport ? $t('ai_proactive_generating_report') : $t('ai_proactive_generate_report') }}
+          </v-btn>
         </div>
-      </v-expand-transition>
-    </v-card>
 
-    <v-divider color="#42A5F5" class="flex-shrink-0 my-1" />
+        <AiSkeletonLoaders
+          v-if="store.proactiveReportsLoading && store.proactiveReports.length === 0"
+          variant="triggers"
+          :count="2"
+          class="flex-shrink-0"
+        />
 
-    <!-- ── DAILY INTELLIGENCE REPORTS SECTION ─────────────────── -->
-    <div class="d-flex flex-column ga-3 flex-shrink-0 pb-3">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <div class="d-flex align-center ga-2">
-          <v-icon size="18" color="#42A5F5">mdi-file-chart-outline</v-icon>
-          <span class="text-subtitle-2 font-weight-bold">{{ $t('ai_proactive_reports_section') }}</span>
-          <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-            {{ store.proactiveReports.length }}
-          </v-chip>
-        </div>
-      </div>
-
-      <AiSkeletonLoaders
-        v-if="store.proactiveReportsLoading && store.proactiveReports.length === 0"
-        variant="triggers"
-        :count="2"
-      />
-
-      <v-card
-        v-else-if="store.proactiveReports.length === 0"
-        class="rounded-xl border pa-6 text-center"
-        elevation="0"
-        style="border-style: dashed !important; border-color: rgba(66, 165, 245, 0.3) !important;"
-      >
-        <div
-          class="mx-auto mb-3 d-flex align-center justify-center rounded-circle"
-          style="width: 52px; height: 52px; background: rgba(66, 165, 245, 0.12);"
-        >
-          <v-icon size="26" color="#42A5F5">mdi-newspaper-variant-outline</v-icon>
-        </div>
-        <div class="text-subtitle-2 font-weight-bold mb-1">{{ $t('ai_proactive_no_reports') }}</div>
-        <div class="text-caption text-medium-emphasis mx-auto" style="max-width: 420px;">
-          {{ $t('ai_proactive_no_reports_hint') }}
-        </div>
-      </v-card>
-
-      <div v-else class="d-flex flex-column ga-3">
         <v-card
-          v-for="report in store.proactiveReports"
-          :key="report.id || report.report_uuid"
-          class="ai-proactive-surface-card rounded-xl border pa-4"
+          v-else-if="store.proactiveReports.length === 0"
+          class="ai-proactive-empty rounded-xl pa-6 text-center flex-shrink-0"
           elevation="0"
         >
-          <div class="d-flex align-start justify-space-between flex-wrap ga-3 mb-2">
-            <div class="min-w-0 flex-grow-1">
-              <div class="d-flex align-center flex-wrap ga-2 mb-1">
-                <v-chip size="x-small" color="#42A5F5" variant="flat" class="font-weight-bold text-white">
+          <div class="ai-proactive-empty-orb mx-auto mb-3 d-flex align-center justify-center rounded-circle">
+            <v-icon size="26" color="#42A5F5">mdi-newspaper-variant-outline</v-icon>
+          </div>
+          <div class="text-subtitle-2 font-weight-bold mb-1">{{ $t('ai_proactive_no_reports') }}</div>
+          <div class="text-caption text-medium-emphasis mx-auto" style="max-width: 420px;">
+            {{ $t('ai_proactive_no_reports_hint') }}
+          </div>
+        </v-card>
+
+        <div v-else class="ai-proactive-reports-grid">
+          <v-card
+            v-for="report in store.proactiveReports"
+            :key="report.id || report.report_uuid"
+            class="ai-proactive-surface-card rounded-xl pa-4 d-flex flex-column ga-3"
+            elevation="0"
+          >
+            <div class="min-w-0">
+              <div class="d-flex align-center flex-wrap ga-1 mb-2">
+                <v-chip size="x-small" color="#42A5F5" variant="flat" class="font-weight-bold text-white ai-tabular-nums">
                   <v-icon start size="11">mdi-calendar-today</v-icon>
                   {{ formatReportDate(report.report_date) }}
                 </v-chip>
@@ -1383,13 +1000,28 @@
               </div>
             </div>
 
+            <!-- Compact Report Metrics Preview -->
+            <div v-if="reportMetricEntries(report).length > 0" class="d-flex flex-wrap ga-1">
+              <v-chip
+                v-for="rm in reportMetricEntries(report)"
+                :key="rm.key"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                class="font-weight-medium ai-tabular-nums"
+              >
+                <span class="text-medium-emphasis me-1">{{ rm.label }}:</span>
+                <strong>{{ rm.value }}</strong>
+              </v-chip>
+            </div>
+
             <!-- Report Preview & Export Buttons -->
-            <div class="d-flex align-center flex-wrap ga-2 flex-shrink-0">
+            <div class="ai-proactive-report-actions mt-auto pt-2 d-flex align-center flex-wrap ga-2">
               <v-btn
                 size="x-small"
                 variant="flat"
                 color="#42A5F5"
-                rounded
+                rounded="pill"
                 class="ai-proactive-btn text-white text-none font-weight-bold px-3"
                 prepend-icon="mdi-eye-outline"
                 @click="openReportPreview(report)"
@@ -1401,7 +1033,7 @@
                 size="x-small"
                 variant="tonal"
                 color="#42A5F5"
-                rounded
+                rounded="pill"
                 class="ai-proactive-btn text-none font-weight-bold"
                 :loading="store.proactiveExportingReportId === `${report.id}:json`"
                 prepend-icon="mdi-code-json"
@@ -1414,7 +1046,7 @@
                 size="x-small"
                 variant="tonal"
                 color="#42A5F5"
-                rounded
+                rounded="pill"
                 class="ai-proactive-btn text-none font-weight-bold"
                 :loading="store.proactiveExportingReportId === `${report.id}:markdown`"
                 prepend-icon="mdi-language-markdown-outline"
@@ -1427,7 +1059,7 @@
                 size="x-small"
                 variant="tonal"
                 color="#42A5F5"
-                rounded
+                rounded="pill"
                 class="ai-proactive-btn text-none font-weight-bold"
                 :loading="store.proactiveExportingReportId === `${report.id}:csv`"
                 prepend-icon="mdi-file-delimited-outline"
@@ -1436,36 +1068,525 @@
                 {{ $t('ai_proactive_export_csv') }}
               </v-btn>
             </div>
+          </v-card>
+        </div>
+      </template>
+
+      <!-- ═══════════════════════════════════════════════════════ -->
+      <!-- SUB-TAB 3: PUSH PREFERENCES, GUARDRAILS & OBSERVABILITY -->
+      <!-- ═══════════════════════════════════════════════════════ -->
+      <template v-else-if="activeSubTab === 'settings'">
+        <!-- 1. Guardrails & Runtime Status Card -->
+        <v-card class="ai-proactive-surface-card rounded-xl pa-4 flex-shrink-0" elevation="0">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex align-center ga-2 text-subtitle-2 font-weight-bold">
+              <v-avatar size="30" rounded="lg" color="#42A5F5" variant="tonal">
+                <v-icon size="17" color="#42A5F5">mdi-shield-check-outline</v-icon>
+              </v-avatar>
+              <span>{{ $t('ai_proactive_status_panel_title') }}</span>
+            </div>
+
+            <div class="d-flex align-center flex-wrap ga-1">
+              <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                <v-icon start size="11">mdi-eye-check-outline</v-icon>
+                {{ $t('ai_proactive_read_only_badge') }}
+              </v-chip>
+              <v-chip v-if="mutationsLocked" size="x-small" color="#42A5F5" variant="outlined" class="font-weight-bold">
+                <v-icon start size="11">mdi-shield-lock-outline</v-icon>
+                {{ $t('ai_proactive_mutations_locked') }}
+              </v-chip>
+            </div>
           </div>
 
-          <!-- Compact Report Metrics Preview -->
-          <div v-if="reportMetricEntries(report).length > 0" class="d-flex flex-wrap ga-2 mt-2">
+          <div class="d-flex align-center flex-wrap ga-2">
             <v-chip
-              v-for="rm in reportMetricEntries(report)"
-              :key="rm.key"
+              v-if="store.proactiveStatus?.environment"
               size="x-small"
               color="#42A5F5"
               variant="tonal"
+              class="font-weight-bold"
+            >
+              {{ $t('ai_proactive_env_label') }}: {{ store.proactiveStatus.environment }}
+            </v-chip>
+
+            <v-chip
+              size="x-small"
+              :color="store.proactiveStatus?.event_driven_enabled ? 'success' : '#42A5F5'"
+              variant="tonal"
               class="font-weight-medium"
             >
-              <span class="text-medium-emphasis me-1">{{ rm.label }}:</span>
-              <strong>{{ rm.value }}</strong>
+              {{ $t('ai_proactive_event_hooks') }}:
+              {{ store.proactiveStatus?.event_driven_enabled ? $t('ai_proactive_enabled_label') : $t('ai_proactive_disabled_label') }}
+            </v-chip>
+
+            <v-chip size="x-small" color="#42A5F5" variant="outlined" class="font-weight-medium">
+              <v-icon start size="11">mdi-wrench-outline</v-icon>
+              {{ $t('ai_proactive_monitored_spare_parts') }}
+            </v-chip>
+            <v-chip size="x-small" color="#42A5F5" variant="outlined" class="font-weight-medium">
+              <v-icon start size="11">mdi-file-document-outline</v-icon>
+              {{ $t('ai_proactive_monitored_invoices') }}
+            </v-chip>
+            <v-chip size="x-small" color="#42A5F5" variant="outlined" class="font-weight-medium">
+              <v-icon start size="11">mdi-warehouse</v-icon>
+              {{ $t('ai_proactive_monitored_inventory') }}
             </v-chip>
           </div>
         </v-card>
-      </div>
+
+        <!-- 2. Push Notifications & Per-User Delivery Preferences -->
+        <v-card class="ai-proactive-surface-card rounded-xl pa-4 flex-shrink-0 d-flex flex-column ga-4" elevation="0">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+            <div class="d-flex align-center ga-3 min-w-0">
+              <v-avatar size="34" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
+                <v-icon size="18" color="#42A5F5">mdi-bell-cog-outline</v-icon>
+              </v-avatar>
+              <div class="min-w-0">
+                <div class="d-flex align-center flex-wrap ga-2">
+                  <span class="text-subtitle-2 font-weight-bold">
+                    {{ $t('ai.proactive.pushSettings.enablePushTitle') }}
+                  </span>
+                  <v-chip
+                    size="x-small"
+                    :color="webPush.isEnabled ? 'success' : (webPush.isBlocked ? 'error' : '#42A5F5')"
+                    variant="tonal"
+                    class="font-weight-bold"
+                  >
+                    {{ webPush.isEnabled ? $t('active') : (webPush.isBlocked ? $t('blocked') : $t('disabled')) }}
+                  </v-chip>
+                </div>
+                <div class="text-caption text-medium-emphasis">
+                  {{ $t('ai.proactive.pushSettings.enablePushSubtitle') }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- iOS PWA / HTTPS / Blocked Permission Hints -->
+          <v-alert
+            v-if="webPush.needsIosHomeScreenPwa"
+            type="info"
+            variant="tonal"
+            rounded="xl"
+            density="compact"
+            icon="mdi-cellphone-arrow-down"
+            class="flex-grow-0 flex-shrink-0"
+          >
+            <div class="text-caption font-weight-bold">{{ $t('ai.proactive.pushSettings.iosPwaHint') }}</div>
+            <div class="text-caption mt-1">{{ $t('ai.proactive.pushSettings.iosPwaHintBody') }}</div>
+          </v-alert>
+
+          <v-alert
+            v-else-if="!webPush.isSecureOrigin || !webPush.isSupported"
+            type="warning"
+            variant="tonal"
+            rounded="xl"
+            density="compact"
+            icon="mdi-lock-alert-outline"
+            class="flex-grow-0 flex-shrink-0"
+          >
+            <div class="text-caption">{{ $t('ai.proactive.pushSettings.unsupportedHint') }}</div>
+          </v-alert>
+
+          <v-alert
+            v-else-if="webPush.isBlocked"
+            type="warning"
+            variant="tonal"
+            rounded="xl"
+            density="compact"
+            icon="mdi-bell-cancel-outline"
+            class="flex-grow-0 flex-shrink-0"
+          >
+            <div class="text-caption">{{ $t('ai.proactive.pushSettings.permissionBlockedHint') }}</div>
+          </v-alert>
+
+          <!-- Device Push Controls -->
+          <div class="d-flex align-center flex-wrap ga-2">
+            <v-btn
+              v-if="webPush.isSupported && webPush.isSecureOrigin && !webPush.isBlocked && !webPush.isEnabled"
+              size="small"
+              variant="flat"
+              color="#42A5F5"
+              rounded="pill"
+              class="ai-proactive-btn text-white text-none font-weight-bold px-3"
+              :loading="webPush.loading"
+              prepend-icon="mdi-bell-plus-outline"
+              @click="webPush.subscribe()"
+            >
+              {{ $t('ai.proactive.pushSettings.enableBrowserPush') }}
+            </v-btn>
+
+            <template v-if="webPush.isEnabled">
+              <v-btn
+                size="small"
+                variant="tonal"
+                color="#42A5F5"
+                rounded="pill"
+                class="ai-proactive-btn text-none font-weight-bold px-3"
+                :loading="webPush.loading"
+                prepend-icon="mdi-bell-ring-outline"
+                @click="webPush.sendTestNotification()"
+              >
+                {{ $t('ai.proactive.pushSettings.sendTestPush') }}
+              </v-btn>
+
+              <v-btn
+                size="small"
+                variant="tonal"
+                color="red-lighten-1"
+                rounded="pill"
+                class="ai-proactive-btn text-none font-weight-bold px-3"
+                :loading="webPush.loading"
+                prepend-icon="mdi-bell-off-outline"
+                @click="webPush.unsubscribe()"
+              >
+                {{ $t('ai.proactive.pushSettings.disablePush') }}
+              </v-btn>
+            </template>
+          </div>
+
+          <!-- Registered Devices List -->
+          <div class="ai-proactive-subbox rounded-xl pa-3">
+            <div class="d-flex align-center justify-space-between ga-2 mb-2">
+              <div class="text-caption font-weight-bold d-flex align-center ga-1" style="color: #42A5F5;">
+                <v-icon size="15" color="#42A5F5">mdi-devices</v-icon>
+                <span>{{ $t('ai.proactive.pushSettings.devicesTitle') }}</span>
+                <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold ms-1 ai-tabular-nums">
+                  {{ webPush.devices.length }}
+                </v-chip>
+              </div>
+
+              <v-btn
+                icon="mdi-refresh"
+                size="x-small"
+                variant="text"
+                color="#42A5F5"
+                class="ai-proactive-btn"
+                :loading="webPush.devicesLoading"
+                @click="webPush.fetchDevices()"
+              />
+            </div>
+
+            <div v-if="webPush.devices.length === 0" class="text-caption text-medium-emphasis py-1">
+              {{ $t('ai.proactive.pushSettings.noDevicesRegistered') }}
+            </div>
+
+            <div v-else class="d-flex flex-column ga-2">
+              <div
+                v-for="device in webPush.devices"
+                :key="device.id"
+                class="ai-proactive-device-row d-flex align-center justify-space-between flex-wrap ga-2 rounded-lg pa-2"
+              >
+                <div class="min-w-0 flex-grow-1">
+                  <div class="d-flex align-center flex-wrap ga-2">
+                    <v-icon size="15" color="#42A5F5">mdi-cellphone-link</v-icon>
+                    <span class="text-caption font-weight-bold text-truncate">
+                      {{ formatDeviceLabel(device) }}
+                    </span>
+                    <v-chip
+                      v-if="device.is_current"
+                      size="x-small"
+                      color="#42A5F5"
+                      variant="flat"
+                      class="text-white font-weight-bold"
+                    >
+                      {{ $t('ai.proactive.pushSettings.deviceCurrent') }}
+                    </v-chip>
+                  </div>
+                  <div class="text-caption text-medium-emphasis mt-1 ai-tabular-nums">
+                    {{ $t('ai.proactive.pushSettings.lastUsed') }}:
+                    {{ formatDateTime(device.updated_at || device.created_at) }}
+                    <span v-if="device.endpoint_hint"> · {{ device.endpoint_hint }}</span>
+                  </div>
+                </div>
+
+                <v-btn
+                  size="x-small"
+                  variant="tonal"
+                  color="red-lighten-1"
+                  rounded="pill"
+                  class="ai-proactive-btn text-none font-weight-bold"
+                  :loading="webPush.revokingDeviceId === device.id"
+                  prepend-icon="mdi-delete-outline"
+                  @click="webPush.revokeDevice(device.id)"
+                >
+                  {{ $t('ai.proactive.pushSettings.revokeDevice') }}
+                </v-btn>
+              </div>
+            </div>
+          </div>
+
+          <!-- Per-User Delivery Preferences Form (AddCharge Outlined Compact Rounded Style) -->
+          <div class="ai-proactive-subbox rounded-xl pa-3">
+            <v-row dense class="align-center" style="row-gap: 8px;">
+              <v-col cols="12" sm="6">
+                <v-switch
+                  v-model="prefsForm.in_app_enabled"
+                  :label="$t('ai.proactive.pushSettings.inAppSnackbarEnabled')"
+                  color="#42A5F5"
+                  density="compact"
+                  hide-details
+                  inset
+                />
+              </v-col>
+              <v-col cols="12" sm="6">
+                <v-switch
+                  v-model="prefsForm.push_enabled"
+                  :label="$t('ai.proactive.pushSettings.webPushAlertsEnabled')"
+                  color="#42A5F5"
+                  density="compact"
+                  hide-details
+                  inset
+                />
+              </v-col>
+
+              <v-col cols="12" sm="6">
+                <v-select
+                  v-model="prefsForm.min_push_severity"
+                  :items="pushSeverityOptions"
+                  item-title="title"
+                  item-value="value"
+                  :label="$t('ai.proactive.pushSettings.minPushSeverity')"
+                  variant="outlined"
+                  rounded
+                  density="compact"
+                  color="#42A5F5"
+                  hide-details
+                  class="ai-input-outlined text-ai-input"
+                />
+              </v-col>
+
+              <v-col cols="12" sm="6">
+                <v-select
+                  v-model="prefsForm.muted_modules"
+                  :items="moduleSelectOptions"
+                  item-title="title"
+                  item-value="value"
+                  :label="$t('ai.proactive.pushSettings.mutedModules')"
+                  multiple
+                  chips
+                  closable-chips
+                  variant="outlined"
+                  rounded
+                  density="compact"
+                  color="#42A5F5"
+                  hide-details
+                  class="ai-input-outlined text-ai-input"
+                />
+              </v-col>
+
+              <v-col cols="12">
+                <v-switch
+                  v-model="prefsForm.quiet_hours_enabled"
+                  :label="$t('ai.proactive.pushSettings.quietHoursEnabled')"
+                  color="#42A5F5"
+                  density="compact"
+                  hide-details
+                  inset
+                />
+              </v-col>
+
+              <template v-if="prefsForm.quiet_hours_enabled">
+                <v-col cols="12" sm="6">
+                  <v-text-field
+                    v-model="prefsForm.quiet_hours_start"
+                    type="time"
+                    :label="$t('ai.proactive.pushSettings.quietHoursStart')"
+                    variant="outlined"
+                    rounded
+                    density="compact"
+                    color="#42A5F5"
+                    hide-details
+                    class="ai-input-outlined text-ai-input"
+                  />
+                </v-col>
+                <v-col cols="12" sm="6">
+                  <v-text-field
+                    v-model="prefsForm.quiet_hours_end"
+                    type="time"
+                    :label="$t('ai.proactive.pushSettings.quietHoursEnd')"
+                    variant="outlined"
+                    rounded
+                    density="compact"
+                    color="#42A5F5"
+                    hide-details
+                    class="ai-input-outlined text-ai-input"
+                  />
+                </v-col>
+              </template>
+            </v-row>
+
+            <div class="d-flex justify-end mt-4">
+              <v-btn
+                size="small"
+                variant="flat"
+                color="#42A5F5"
+                rounded="pill"
+                class="ai-proactive-btn text-white text-none font-weight-bold px-4"
+                :loading="store.pushPreferencesSaving"
+                prepend-icon="mdi-content-save-outline"
+                @click="savePreferences"
+              >
+                {{ $t('ai.proactive.pushSettings.savePreferences') }}
+              </v-btn>
+            </div>
+          </div>
+        </v-card>
+
+        <!-- 3. Change Intelligence Observability -->
+        <v-card class="ai-proactive-surface-card rounded-xl pa-4 flex-shrink-0 d-flex flex-column ga-3" elevation="0">
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+            <div class="d-flex align-center ga-3 min-w-0">
+              <v-avatar size="34" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
+                <v-icon size="18" color="#42A5F5">mdi-pulse</v-icon>
+              </v-avatar>
+              <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                <span class="text-subtitle-2 font-weight-bold">
+                  {{ $t('ai.proactive.changeIntelligence.observabilityTitle') }}
+                </span>
+                <v-chip
+                  size="x-small"
+                  :color="circuitIsOpen ? 'error' : 'success'"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  {{ circuitIsOpen ? $t('ai.proactive.changeIntelligence.circuitOpen') : $t('ai.proactive.changeIntelligence.circuitClosed') }}
+                </v-chip>
+              </div>
+            </div>
+
+            <v-btn
+              icon="mdi-refresh"
+              size="x-small"
+              variant="text"
+              color="#42A5F5"
+              class="ai-proactive-btn"
+              :loading="store.proactiveObservabilityLoading"
+              @click="store.fetchProactiveObservability({ silent: false })"
+            />
+          </div>
+
+          <div class="ai-proactive-obs-kpi-grid">
+            <div class="ai-proactive-subbox rounded-xl pa-3 text-center">
+              <div class="text-caption text-medium-emphasis mb-1">
+                {{ $t('ai.proactive.changeIntelligence.activePushDevices') }}
+              </div>
+              <div class="text-subtitle-1 font-weight-bold ai-tabular-nums" style="color: #42A5F5;">
+                {{ observabilityDevicesCount }}
+              </div>
+            </div>
+
+            <div class="ai-proactive-subbox rounded-xl pa-3 text-center">
+              <div class="text-caption text-medium-emphasis mb-1">
+                {{ $t('ai.proactive.changeIntelligence.lastEvaluationAt') }}
+              </div>
+              <div class="text-caption font-weight-bold ai-tabular-nums">
+                {{ observabilityLastEvalAt ? formatDateTime(observabilityLastEvalAt) : $t('ai.proactive.changeIntelligence.never') }}
+              </div>
+            </div>
+
+            <div class="ai-proactive-subbox rounded-xl pa-3 text-center">
+              <div class="text-caption text-medium-emphasis mb-1">
+                {{ $t('ai.proactive.changeIntelligence.circuitBreakerState') }}
+              </div>
+              <v-chip
+                size="x-small"
+                :color="circuitIsOpen ? 'error' : 'success'"
+                variant="flat"
+                class="text-white font-weight-bold"
+              >
+                {{ circuitIsOpen ? $t('ai.proactive.changeIntelligence.circuitOpen') : $t('ai.proactive.changeIntelligence.circuitClosed') }}
+              </v-chip>
+            </div>
+          </div>
+
+          <!-- 24h Delivery Counters -->
+          <div v-if="deliveryStatEntries.length > 0" class="d-flex flex-wrap ga-2">
+            <v-chip
+              v-for="ds in deliveryStatEntries"
+              :key="ds.key"
+              size="x-small"
+              :color="deliveryStatusColor(ds.key)"
+              variant="tonal"
+              class="font-weight-bold ai-tabular-nums"
+            >
+              {{ deliveryStatusLabel(ds.key) }}: {{ ds.count }}
+            </v-chip>
+          </div>
+
+          <!-- Recent Authorized Evaluations -->
+          <div>
+            <div class="text-caption font-weight-bold mb-2 d-flex align-center ga-1" style="color: #42A5F5;">
+              <v-icon size="15" color="#42A5F5">mdi-history</v-icon>
+              <span>{{ $t('ai.proactive.changeIntelligence.recentEvaluations') }}</span>
+            </div>
+
+            <div v-if="recentEvaluations.length === 0" class="text-caption text-medium-emphasis">
+              {{ $t('ai.proactive.changeIntelligence.noEvaluationsYet') }}
+            </div>
+
+            <div v-else class="d-flex flex-column ga-2">
+              <div
+                v-for="ev in recentEvaluations"
+                :key="ev.id || ev.evaluation_uuid"
+                class="ai-proactive-device-row rounded-lg pa-2 d-flex align-center justify-space-between flex-wrap ga-2 text-caption"
+              >
+                <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                  <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                    {{ moduleDisplayLabel(ev.module) }}
+                  </v-chip>
+                  <span class="font-weight-bold ai-proactive-mono">{{ ev.table_name }}</span>
+                  <v-chip size="x-small" :color="operationChipColor(ev.operation)" variant="outlined">
+                    {{ operationLabel(ev.operation) }}
+                  </v-chip>
+                  <v-chip
+                    size="x-small"
+                    :color="ev.final_decision === 'alert' ? 'warning' : (ev.final_decision === 'error_fail_closed' ? 'error' : '#42A5F5')"
+                    variant="tonal"
+                  >
+                    {{ $t('ai.proactive.changeIntelligence.decisionOutcome') }}: {{ ev.final_decision }}
+                  </v-chip>
+                </div>
+                <div class="d-flex align-center ga-2 text-medium-emphasis ai-tabular-nums">
+                  <span v-if="ev.latency_ms !== null && ev.latency_ms !== undefined">
+                    {{ ev.latency_ms }} ms
+                  </span>
+                  <span v-if="ev.evaluated_at">
+                    {{ formatDateTime(ev.evaluated_at) }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </v-card>
+      </template>
     </div>
 
-    <!-- ── REPORT PREVIEW DIALOG ──────────────────────────────── -->
-    <v-dialog v-model="reportPreviewDialog.show" max-width="860" width="94vw" scrollable :z-index="2650">
-      <v-card v-if="reportPreviewDialog.report" class="rounded-xl overflow-hidden" :dir="isRtl ? 'rtl' : 'auto'">
-        <div class="ai-proactive-dialog-hero pa-4 d-flex align-center justify-space-between ga-3">
-          <div class="min-w-0">
+    <!-- ── REPORT PREVIEW DIALOG (RESPONSIVE + STICKY CHROME) ── -->
+    <v-dialog
+      v-model="reportPreviewDialog.show"
+      :fullscreen="isCompactViewport"
+      :max-width="isCompactViewport ? undefined : 880"
+      :width="isCompactViewport ? '100%' : '94vw'"
+      scrollable
+      :z-index="2650"
+    >
+      <v-card
+        v-if="reportPreviewDialog.report"
+        class="ai-dialog-surface ai-proactive-report-dialog d-flex flex-column overflow-hidden elevation-10"
+        :class="[
+          isDark ? 'v-theme--dark ai-proactive-report-dialog--dark' : 'v-theme--light',
+          isCompactViewport ? 'rounded-0 ai-proactive-report-dialog--fullscreen' : 'rounded-xl',
+        ]"
+        :dir="isRtl ? 'rtl' : 'auto'"
+      >
+        <div class="ai-dialog-header ai-proactive-dialog-hero pa-4 d-flex align-center justify-space-between ga-3 flex-shrink-0">
+          <div class="min-w-0 flex-grow-1">
             <div class="text-subtitle-1 font-weight-bold text-white text-truncate">
               {{ reportPreviewDialog.report.title }}
             </div>
             <div class="d-flex align-center flex-wrap ga-2 mt-1">
-              <v-chip size="x-small" color="white" variant="tonal" class="text-white font-weight-bold">
+              <v-chip size="x-small" color="white" variant="tonal" class="text-white font-weight-bold ai-tabular-nums">
                 {{ formatReportDate(reportPreviewDialog.report.report_date) }}
               </v-chip>
               <v-chip size="x-small" color="white" variant="outlined" class="text-white font-weight-bold">
@@ -1482,12 +1603,13 @@
             size="small"
             variant="text"
             color="white"
+            class="ai-proactive-btn"
             :title="$t('ai_proactive_close')"
             @click="reportPreviewDialog.show = false"
           />
         </div>
 
-        <v-card-text class="pa-4 pa-sm-5">
+        <v-card-text class="ai-dialog-body ai-scroll-pane pa-4 pa-sm-5">
           <!-- Structured Section Metrics Cards -->
           <div v-if="previewSectionCards.length > 0" class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
@@ -1501,7 +1623,7 @@
                 cols="12"
                 sm="6"
               >
-                <v-card class="ai-proactive-surface-card rounded-xl border pa-3 h-100" elevation="0">
+                <v-card class="ai-proactive-surface-card rounded-xl pa-3 h-100" elevation="0">
                   <div class="text-caption font-weight-bold mb-2" style="color: #42A5F5;">
                     {{ sec.title }}
                   </div>
@@ -1509,7 +1631,7 @@
                     <div
                       v-for="item in sec.items"
                       :key="item.key"
-                      class="d-flex align-center justify-space-between ga-2 text-caption"
+                      class="d-flex align-center justify-space-between ga-2 text-caption ai-tabular-nums"
                     >
                       <span class="text-medium-emphasis">{{ item.label }}</span>
                       <strong>{{ item.value }}</strong>
@@ -1533,7 +1655,7 @@
                   rounded="pill"
                   :variant="reportPreviewDialog.mode === 'markdown' ? 'flat' : 'tonal'"
                   color="#42A5F5"
-                  class="text-none font-weight-bold"
+                  class="ai-proactive-btn text-none font-weight-bold"
                   :class="{ 'text-white': reportPreviewDialog.mode === 'markdown' }"
                   @click="reportPreviewDialog.mode = 'markdown'"
                 >
@@ -1544,7 +1666,7 @@
                   rounded="pill"
                   :variant="reportPreviewDialog.mode === 'json' ? 'flat' : 'tonal'"
                   color="#42A5F5"
-                  class="text-none font-weight-bold"
+                  class="ai-proactive-btn text-none font-weight-bold"
                   :class="{ 'text-white': reportPreviewDialog.mode === 'json' }"
                   @click="reportPreviewDialog.mode = 'json'"
                 >
@@ -1553,21 +1675,21 @@
               </div>
             </div>
 
-            <div class="ai-proactive-pre-box rounded-xl border pa-3">
+            <div class="ai-proactive-pre-box ai-scroll-pane rounded-xl pa-3">
               <pre dir="ltr" class="ai-proactive-pre">{{ previewRawContent }}</pre>
             </div>
           </div>
         </v-card-text>
 
-        <v-divider color="#42A5F5" />
+        <v-divider />
 
-        <v-card-actions class="pa-4 d-flex align-center flex-wrap ga-2">
+        <v-card-actions class="ai-dialog-footer px-4 py-3 d-flex align-center flex-wrap ga-2 flex-shrink-0">
           <v-btn
             size="small"
             variant="tonal"
             color="#42A5F5"
-            rounded
-            class="text-none font-weight-bold"
+            rounded="pill"
+            class="ai-proactive-btn text-none font-weight-bold"
             :loading="store.proactiveExportingReportId === `${reportPreviewDialog.report.id}:json`"
             prepend-icon="mdi-code-json"
             @click="store.exportProactiveReport(reportPreviewDialog.report, 'json')"
@@ -1578,8 +1700,8 @@
             size="small"
             variant="tonal"
             color="#42A5F5"
-            rounded
-            class="text-none font-weight-bold"
+            rounded="pill"
+            class="ai-proactive-btn text-none font-weight-bold"
             :loading="store.proactiveExportingReportId === `${reportPreviewDialog.report.id}:markdown`"
             prepend-icon="mdi-language-markdown-outline"
             @click="store.exportProactiveReport(reportPreviewDialog.report, 'markdown')"
@@ -1590,8 +1712,8 @@
             size="small"
             variant="tonal"
             color="#42A5F5"
-            rounded
-            class="text-none font-weight-bold"
+            rounded="pill"
+            class="ai-proactive-btn text-none font-weight-bold"
             :loading="store.proactiveExportingReportId === `${reportPreviewDialog.report.id}:csv`"
             prepend-icon="mdi-file-delimited-outline"
             @click="store.exportProactiveReport(reportPreviewDialog.report, 'csv')"
@@ -1605,8 +1727,8 @@
             size="small"
             variant="flat"
             color="#42A5F5"
-            rounded
-            class="text-white text-none font-weight-bold px-4"
+            rounded="pill"
+            class="ai-proactive-btn text-white text-none font-weight-bold px-4"
             @click="reportPreviewDialog.show = false"
           >
             {{ $t('ai_proactive_close') }}
@@ -1620,7 +1742,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useTheme } from 'vuetify';
+import { useDisplay, useTheme } from 'vuetify';
 import { useAiChat } from '@/stores/aiChat';
 import { useWebPush } from '@/stores/WebPush';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
@@ -1629,11 +1751,12 @@ const emit = defineEmits(['close', 'navigate', 'ask-ai']);
 
 const { t, te, locale } = useI18n();
 const theme = useTheme();
+const display = useDisplay();
 const store = useAiChat();
 const webPush = useWebPush();
 
-const pushSectionOpen = ref(false);
-const observabilityOpen = ref(false);
+const activeSubTab = ref('alerts');
+const filtersDrawerOpen = ref(false);
 const selectedModuleFilter = ref('all');
 const selectedOperationFilter = ref('all');
 const openingRecordKey = ref('');
@@ -1674,6 +1797,7 @@ onMounted(() => {
 });
 
 const isDark = computed(() => Boolean(theme.global.current.value.dark));
+const isCompactViewport = computed(() => display.width.value < 640);
 const isRtl = computed(() => {
   const code = String(locale.value || '').toLowerCase().split(/[-_]/)[0];
   if (['ar', 'he', 'fa', 'ur'].includes(code)) return true;
@@ -1777,6 +1901,21 @@ const operationFilterItems = computed(() => [
   ...availableAlertOperations.value.map((op) => ({ value: op, title: operationLabel(op) })),
 ]);
 
+const activeExtraFilterCount = computed(() => {
+  let count = 0;
+  if (store.proactiveFilters.category && store.proactiveFilters.category !== 'all') count += 1;
+  if (selectedModuleFilter.value !== 'all') count += 1;
+  if (selectedOperationFilter.value !== 'all') count += 1;
+  if (store.proactiveFilters.includeDismissed) count += 1;
+  return count;
+});
+
+const hasAnyActiveFilter = computed(() =>
+  store.proactiveFilters.severity !== 'all'
+  || Boolean(store.proactiveFilters.unreadOnly)
+  || activeExtraFilterCount.value > 0
+);
+
 const filteredProactiveAlerts = computed(() => {
   return (store.proactiveAlerts || []).filter((alert) => {
     const meta = changeMeta(alert);
@@ -1803,6 +1942,26 @@ function refreshAll() {
   store.fetchProactiveReports();
   store.fetchProactiveObservability({ silent: true });
   webPush.fetchDevices();
+}
+
+function quickSelectUnread() {
+  activeSubTab.value = 'alerts';
+  toggleUnreadFilter(!store.proactiveFilters.unreadOnly);
+}
+
+function quickSelectSeverity(sev) {
+  activeSubTab.value = 'alerts';
+  setSeverityFilter(store.proactiveFilters.severity === sev ? 'all' : sev);
+}
+
+function resetAllFilters() {
+  store.proactiveFilters.severity = 'all';
+  store.proactiveFilters.category = 'all';
+  store.proactiveFilters.unreadOnly = false;
+  store.proactiveFilters.includeDismissed = false;
+  selectedModuleFilter.value = 'all';
+  selectedOperationFilter.value = 'all';
+  store.fetchProactiveAlerts();
 }
 
 async function savePreferences() {
@@ -2267,67 +2426,399 @@ const previewRawContent = computed(() => {
 
 <style scoped>
 .ai-proactive-panel {
+  container-type: inline-size;
+  container-name: ai-panel;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ai-canvas, #F8FAFC);
 }
 
-.ai-proactive-panel > * {
-  flex-shrink: 0;
+.ai-proactive-panel--dark {
+  background: var(--ai-canvas, #0B1221);
+}
+
+/* ── Pinned Top Chrome ──────────────────────────────────────── */
+.ai-proactive-chrome {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--ai-surface, #FFFFFF);
+  border-bottom: 1px solid var(--ai-border, rgba(21, 101, 192, 0.13));
+  min-width: 0;
+}
+
+.ai-proactive-panel--dark .ai-proactive-chrome {
+  background: var(--ai-surface, #131B2E);
+  border-bottom-color: var(--ai-border, rgba(66, 165, 245, 0.18));
+}
+
+.ai-proactive-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
 }
 
 .ai-proactive-hero-badge {
-  width: 42px;
-  height: 42px;
-  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
-  box-shadow: 0 6px 16px rgba(21, 101, 192, 0.28);
+  width: 36px;
+  height: 36px;
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 45%, #42A5F5 100%);
+  box-shadow: 0 4px 12px rgba(21, 101, 192, 0.25);
 }
 
-.ai-proactive-dialog-hero {
-  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
+.ai-proactive-heading {
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ai-text-primary, #0F172A);
+  margin: 0;
+}
+
+.ai-proactive-panel--dark .ai-proactive-heading {
+  color: var(--ai-text-primary, #F1F5F9);
+}
+
+.ai-proactive-subtitle {
+  font-size: 0.74rem;
+  color: var(--ai-text-muted, #64748B);
+  margin-top: 2px;
+}
+
+.ai-proactive-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.ai-proactive-status-pill--on {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.24);
+}
+
+.ai-proactive-panel--dark .ai-proactive-status-pill--on {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34D399;
+}
+
+.ai-proactive-status-pill--off {
+  background: rgba(245, 158, 11, 0.14);
+  color: #D97706;
+  border: 1px solid rgba(245, 158, 11, 0.26);
+}
+
+.ai-proactive-panel--dark .ai-proactive-status-pill--off {
+  color: #FBBF24;
+}
+
+.ai-proactive-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ai-proactive-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-proactive-run-btn,
+.ai-proactive-report-btn {
+  padding-inline: 11px !important;
+}
+
+/* ── Compact KPI Strip ──────────────────────────────────────── */
+.ai-proactive-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ai-proactive-kpi-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.13));
+  background: var(--ai-surface-subtle, #F8FAFC);
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    border-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-proactive-panel--dark .ai-proactive-kpi-pill {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.18));
+}
+
+.ai-proactive-kpi-pill--blue.ai-proactive-kpi-pill--active {
+  border-color: rgba(66, 165, 245, 0.58);
+  background: rgba(66, 165, 245, 0.12);
+}
+
+.ai-proactive-kpi-pill--error.ai-proactive-kpi-pill--active {
+  border-color: rgba(239, 83, 80, 0.58);
+  background: rgba(239, 83, 80, 0.12);
+}
+
+.ai-proactive-kpi-pill--warning.ai-proactive-kpi-pill--active {
+  border-color: rgba(245, 158, 11, 0.58);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.ai-proactive-kpi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ai-proactive-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ai-text-muted, #64748B);
+}
+
+.ai-proactive-kpi-val {
+  font-size: 0.85rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+/* ── Segmented Sub-Tabs ─────────────────────────────────────── */
+.ai-proactive-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--ai-surface-subtle, #F1F5F9);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.12));
+}
+
+.ai-proactive-panel--dark .ai-proactive-subtabs {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.18));
+}
+
+.ai-proactive-subtab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--ai-text-secondary, #475569);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    color 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-proactive-panel--dark .ai-proactive-subtab {
+  color: var(--ai-text-muted, #94A3B8);
+}
+
+.ai-proactive-subtab--active {
+  background: var(--ai-surface, #FFFFFF);
+  color: #1565C0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.ai-proactive-panel--dark .ai-proactive-subtab--active {
+  background: var(--ai-surface-elevated, #1E293B);
+  color: #90CAF9;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+}
+
+.ai-proactive-subtab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  font-weight: 800;
+  background: rgba(66, 165, 245, 0.14);
+  color: #1565C0;
+  flex-shrink: 0;
+}
+
+.ai-proactive-panel--dark .ai-proactive-subtab-badge {
+  background: rgba(66, 165, 245, 0.2);
+  color: #90CAF9;
+}
+
+.ai-proactive-health-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ai-proactive-health-dot--ok {
+  background: #10B981;
+}
+
+.ai-proactive-health-dot--warn {
+  background: #EF5350;
+}
+
+.ai-proactive-health-dot--idle {
+  background: #94A3B8;
+}
+
+/* ── Scrollable Workspace Body ──────────────────────────────── */
+.ai-proactive-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 20px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+}
+
+.ai-proactive-scroll > * {
+  flex-shrink: 0;
+}
+
+.ai-proactive-panel :deep(.v-alert) {
+  flex: 0 0 auto !important;
 }
 
 .ai-proactive-surface-card {
-  border-color: rgba(66, 165, 245, 0.22) !important;
-  background: rgba(var(--v-theme-surface), 0.72);
+  background: var(--ai-surface, #FFFFFF) !important;
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14)) !important;
 }
 
 .ai-proactive-panel--dark .ai-proactive-surface-card {
-  background: rgba(19, 27, 46, 0.78);
+  background: var(--ai-surface, #131B2E) !important;
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.18)) !important;
 }
 
-.ai-proactive-kpi-card {
-  transition:
-    transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+.ai-proactive-subbox {
+  background: var(--ai-surface-subtle, #F8FAFC);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.12));
 }
 
-.ai-proactive-kpi-card--blue {
-  background: rgba(66, 165, 245, 0.07);
-  border-color: rgba(66, 165, 245, 0.24) !important;
+.ai-proactive-panel--dark .ai-proactive-subbox {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.16));
 }
 
-.ai-proactive-kpi-card--error {
-  background: rgba(239, 83, 80, 0.07);
-  border-color: rgba(239, 83, 80, 0.25) !important;
+.ai-proactive-device-row,
+.ai-proactive-diff-row {
+  background: var(--ai-surface, #FFFFFF);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.12));
 }
 
-.ai-proactive-kpi-card--warning {
-  background: rgba(245, 158, 11, 0.07);
-  border-color: rgba(245, 158, 11, 0.25) !important;
+.ai-proactive-panel--dark .ai-proactive-device-row,
+.ai-proactive-panel--dark .ai-proactive-diff-row {
+  background: var(--ai-surface, #131B2E);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.16));
+}
+
+/* ── Filter Drawer ──────────────────────────────────────────── */
+.ai-proactive-filter-drawer {
+  border-top: 1px solid var(--ai-border, rgba(21, 101, 192, 0.12));
+}
+
+.ai-proactive-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+/* ── Detail & Observability Grids ───────────────────────────── */
+.ai-proactive-detail-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.ai-proactive-detail-meta-item {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--ai-surface-subtle, #F8FAFC);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.1));
+  min-width: 0;
+}
+
+.ai-proactive-panel--dark .ai-proactive-detail-meta-item {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.16));
+}
+
+.ai-proactive-obs-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* ── Alerts List & Elevated Cards ───────────────────────────── */
+.ai-proactive-alerts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .ai-proactive-alert-card {
-  border-color: rgba(66, 165, 245, 0.22) !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--ai-surface, #FFFFFF);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14));
+  min-width: 0;
   transition:
     border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
     box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+.ai-proactive-panel--dark .ai-proactive-alert-card {
+  background: var(--ai-surface, #131B2E);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.18));
+}
+
 .ai-proactive-alert-card--unread {
-  background: rgba(66, 165, 245, 0.055);
+  background: linear-gradient(90deg, rgba(66, 165, 245, 0.06) 0%, var(--ai-surface, #FFFFFF) 42%);
 }
 
 .ai-proactive-panel--dark .ai-proactive-alert-card--unread {
-  background: rgba(66, 165, 245, 0.1);
+  background: linear-gradient(90deg, rgba(66, 165, 245, 0.12) 0%, var(--ai-surface, #131B2E) 42%);
+}
+
+.ai-proactive-alert-meta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .ai-proactive-unread-dot {
@@ -2335,7 +2826,130 @@ const previewRawContent = computed(() => {
   height: 8px;
   border-radius: 50%;
   background: #42A5F5;
-  box-shadow: 0 0 8px rgba(66, 165, 245, 0.75);
+  box-shadow: 0 0 8px rgba(66, 165, 245, 0.7);
+}
+
+.ai-proactive-timestamp {
+  font-size: 0.71rem;
+  color: var(--ai-text-muted, #64748B);
+}
+
+.ai-proactive-alert-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ai-text-primary, #0F172A);
+  word-break: break-word;
+}
+
+.ai-proactive-panel--dark .ai-proactive-alert-title {
+  color: var(--ai-text-primary, #F1F5F9);
+}
+
+.ai-proactive-alert-summary {
+  font-size: 0.81rem;
+  line-height: 1.48;
+  color: var(--ai-text-secondary, #475569);
+  word-break: break-word;
+}
+
+.ai-proactive-panel--dark .ai-proactive-alert-summary {
+  color: var(--ai-text-secondary, #CBD5E1);
+}
+
+.ai-proactive-alert-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid var(--ai-border, rgba(21, 101, 192, 0.11));
+}
+
+/* ── Reports Grid ───────────────────────────────────────────── */
+.ai-proactive-reports-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.ai-proactive-report-actions {
+  border-top: 1px solid var(--ai-border, rgba(21, 101, 192, 0.11));
+}
+
+/* ── Empty State ────────────────────────────────────────────── */
+.ai-proactive-empty {
+  border: 1px dashed rgba(66, 165, 245, 0.34) !important;
+  background: var(--ai-surface, #FFFFFF) !important;
+}
+
+.ai-proactive-panel--dark .ai-proactive-empty {
+  background: var(--ai-surface, #131B2E) !important;
+}
+
+.ai-proactive-empty-orb {
+  width: 54px;
+  height: 54px;
+  background: rgba(66, 165, 245, 0.12);
+}
+
+/* ── Report Preview Dialog ──────────────────────────────────── */
+.ai-proactive-report-dialog {
+  max-height: 90vh;
+  background: var(--ai-canvas, #F8FAFC);
+}
+
+.ai-proactive-report-dialog--dark {
+  background: var(--ai-canvas, #0B1221);
+}
+
+.ai-proactive-report-dialog--fullscreen {
+  max-height: 100dvh;
+  height: 100dvh;
+}
+
+.ai-proactive-dialog-hero {
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 45%, #42A5F5 100%);
+}
+
+.ai-proactive-report-dialog--dark .ai-proactive-dialog-hero {
+  background: linear-gradient(135deg, #0B1F44 0%, #102F66 52%, #15458F 100%);
+}
+
+.ai-proactive-pre-box {
+  border: 1px solid var(--ai-border, rgba(66, 165, 245, 0.2));
+  background: var(--ai-surface, #FFFFFF);
+  max-height: 360px;
+  overflow: auto;
+}
+
+.ai-proactive-report-dialog--dark .ai-proactive-pre-box {
+  background: var(--ai-surface, #131B2E);
+}
+
+.ai-proactive-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ai-text-primary, #0F172A);
+}
+
+.ai-proactive-report-dialog--dark .ai-proactive-pre {
+  color: var(--ai-text-primary, #F1F5F9);
+}
+
+.ai-proactive-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.ai-tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 .ai-proactive-btn {
@@ -2350,38 +2964,88 @@ const previewRawContent = computed(() => {
   color: #42A5F5 !important;
 }
 
-.ai-proactive-pre-box {
-  border-color: rgba(66, 165, 245, 0.24) !important;
-  background: rgba(var(--v-theme-surface-light), 0.7);
-  max-height: 360px;
-  overflow: auto;
+/* ── Container Query Breakpoints (390px / 500px / 800px / 1360px) ── */
+@container ai-panel (min-width: 960px) {
+  .ai-proactive-reports-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.ai-proactive-pre {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
+@container ai-panel (max-width: 660px) {
+  .ai-proactive-report-label {
+    display: none;
+  }
+
+  .ai-proactive-report-btn {
+    min-width: 32px !important;
+    padding-inline: 7px !important;
+  }
+}
+
+@container ai-panel (max-width: 540px) {
+  .ai-proactive-chrome {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .ai-proactive-scroll {
+    padding: 12px;
+  }
+
+  .ai-proactive-desktop-badge,
+  .ai-proactive-run-label {
+    display: none !important;
+  }
+
+  .ai-proactive-run-btn {
+    min-width: 32px !important;
+    padding-inline: 8px !important;
+  }
+}
+
+@container ai-panel (max-width: 460px) {
+  .ai-proactive-subtitle {
+    display: none;
+  }
+
+  .ai-proactive-hero-badge {
+    width: 32px;
+    height: 32px;
+  }
+
+  .ai-proactive-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ai-proactive-obs-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ai-proactive-subtab {
+    padding: 6px 4px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
   .ai-proactive-alert-card:hover {
-    border-color: rgba(66, 165, 245, 0.45) !important;
-    box-shadow: 0 6px 20px rgba(21, 101, 192, 0.09);
+    border-color: rgba(66, 165, 245, 0.45);
+    box-shadow: var(--ai-card-shadow-hover, 0 8px 24px rgba(21, 101, 192, 0.09));
   }
 
-  .ai-proactive-kpi-card:hover {
+  .ai-proactive-kpi-pill:hover {
+    border-color: rgba(66, 165, 245, 0.42);
     transform: translateY(-1px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ai-proactive-alert-card,
-  .ai-proactive-kpi-card,
+  .ai-proactive-kpi-pill,
+  .ai-proactive-subtab,
   .ai-proactive-btn {
-    transition: border-color 150ms ease, box-shadow 150ms ease;
+    transition: border-color 150ms ease, background-color 150ms ease;
     transform: none !important;
   }
 }

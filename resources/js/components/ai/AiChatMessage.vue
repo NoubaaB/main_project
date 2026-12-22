@@ -1,12 +1,13 @@
 <template>
   <div
-    class="ai-msg-row d-flex ga-3 mb-5"
+    class="ai-msg-row d-flex ga-2 ga-sm-3 mb-4 mb-sm-5"
     :class="[
       isUser ? 'justify-end ai-msg-row--user' : 'justify-start ai-msg-row--assistant',
       {
         'ai-msg-row--selected': isSelected,
         'ai-msg-row--box-expanded': !isUser && isBoxExpanded,
         'ai-msg-row--dark': isDark,
+        'ai-msg-row--streaming': Boolean(message.isStreaming),
       }
     ]"
     @click="handleRowClick"
@@ -22,55 +23,49 @@
       />
     </div>
 
-    <!-- Assistant Avatar -->
-    <div
-      v-if="!isUser"
-      class="ai-msg-avatar flex-shrink-0 d-flex align-center justify-center rounded-circle mt-1"
-    >
-      <v-icon size="18" color="white">
-        {{ message.isStreaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
-      </v-icon>
-    </div>
-
-    <!-- Bubble Column -->
+    <!-- Message Column -->
     <div
       class="ai-msg-col d-flex flex-column"
       :class="isUser ? 'align-end ai-msg-col--user' : 'align-start ai-msg-col--assistant'"
     >
-      <!-- Header Meta: User Speaker + Timestamp (Assistant role pill lives in Card Top Bar) -->
+      <!-- User Meta Header (Speaker + Timestamp) -->
       <div
-        class="d-flex align-center flex-wrap ga-2 mb-2 px-1 text-caption text-medium-emphasis"
-        :class="{ 'justify-end': isUser }"
+        v-if="isUser"
+        class="ai-user-meta d-flex align-center justify-end flex-wrap ga-2 mb-1 px-1 text-caption"
       >
-        <span v-if="isUser" class="font-weight-bold">
+        <span class="ai-user-meta-name font-weight-semibold">
           {{ userName || $t('you') }}
         </span>
-        <span v-if="formattedDateTime" class="ai-msg-timestamp d-inline-flex align-center ga-1" :title="fullDateTimeTitle">
-          <v-icon size="12">mdi-clock-outline</v-icon>
+        <span
+          v-if="formattedDateTime"
+          class="ai-msg-timestamp d-inline-flex align-center ga-1"
+          :title="fullDateTimeTitle"
+        >
+          <span class="ai-meta-dot" aria-hidden="true"></span>
           <span>{{ formattedDateTime }}</span>
         </span>
       </div>
 
-      <!-- Bubble Card -->
+      <!-- Bubble / Assistant Surface Card -->
       <v-card
-        class="ai-msg ai-msg-card rounded-xl w-100"
+        class="ai-msg ai-msg-card w-100"
         :class="[
           isUser
-            ? 'ai-msg-card--user px-4 py-3'
+            ? 'ai-msg-card--user'
             : [
                 'ai-msg-card--assistant border',
-                isBoxExpanded ? 'ai-msg-card--box-expanded pa-5 pa-sm-6' : 'pa-4 pa-sm-5',
+                { 'ai-msg-card--box-expanded': isBoxExpanded },
               ],
           { 'ai-msg-card--selected': isSelected }
         ]"
         elevation="0"
       >
-        <!-- USER MESSAGE CONTENT -->
+        <!-- ═══════════ USER MESSAGE CONTENT ═══════════ -->
         <template v-if="isUser">
-          <!-- Reply Quote Chip on User Message -->
+          <!-- Reply Quote Reference -->
           <div
             v-if="resolvedReply"
-            class="ai-reply-quote rounded-lg pa-3 mb-3 cursor-pointer d-flex align-start ga-2"
+            class="ai-reply-quote ai-reply-quote--user rounded-lg pa-2 pa-sm-3 mb-3 cursor-pointer d-flex align-start ga-2"
             @click.stop="$emit('scroll-to', resolvedReply.id)"
           >
             <v-icon size="14" color="white" class="mt-1 flex-shrink-0">mdi-reply</v-icon>
@@ -78,7 +73,7 @@
               <div class="text-caption font-weight-bold">
                 {{ $t('in_reply_to') }} · {{ resolvedReply.role === 'user' ? (userName || $t('you')) : $t('ai_assistant') }}
               </div>
-              <div class="text-caption text-truncate">
+              <div class="text-caption text-truncate opacity-90">
                 {{ resolvedReply.content }}
               </div>
             </div>
@@ -87,14 +82,13 @@
           <!-- Excel Attachment Pill on User Message -->
           <div
             v-if="message.excel_meta"
-            class="d-inline-flex align-center flex-wrap ga-2 px-3 py-2 rounded-lg mb-3"
-            style="background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.3);"
+            class="ai-user-excel-pill d-inline-flex align-center flex-wrap ga-2 px-3 py-2 rounded-lg mb-3"
           >
             <v-icon size="16" color="white">mdi-microsoft-excel</v-icon>
-            <span class="text-caption font-weight-bold text-white">
+            <span class="text-caption font-weight-bold text-white text-truncate" style="max-width: 220px;">
               {{ message.excel_meta.file_name }}
             </span>
-            <v-chip size="x-small" color="white" variant="tonal" class="text-white font-weight-bold">
+            <v-chip size="x-small" color="white" variant="tonal" class="text-white font-weight-bold ai-tabular">
               {{ $t('rows_found', { count: message.excel_meta.total_rows || 0 }) }}
             </v-chip>
           </div>
@@ -134,8 +128,8 @@
                 :title="att.original_name"
                 @click.stop="$emit('preview-attachment', att)"
               >
-                <v-icon size="16" color="white">{{ attachmentIcon(att.kind) }}</v-icon>
-                <span class="text-caption font-weight-bold text-white text-truncate" style="max-width: 190px;">
+                <v-icon size="16" color="white" class="flex-shrink-0">{{ attachmentIcon(att.kind) }}</v-icon>
+                <span class="text-caption font-weight-bold text-white text-truncate" style="max-width: 185px;">
                   {{ att.original_name }}
                 </span>
                 <v-chip
@@ -143,7 +137,7 @@
                   size="x-small"
                   color="white"
                   variant="tonal"
-                  class="text-white font-weight-bold"
+                  class="text-white font-weight-bold ai-tabular flex-shrink-0"
                 >
                   {{ attachmentBadge(att) }}
                 </v-chip>
@@ -161,117 +155,130 @@
           </div>
         </template>
 
-        <!-- ASSISTANT MESSAGE CARD -->
+        <!-- ═══════════ ASSISTANT MESSAGE CARD ═══════════ -->
         <template v-else>
-          <!-- Assistant Card Top Bar -->
-          <div class="ai-msg-topbar d-flex align-center justify-space-between flex-wrap ga-2 pb-3 mb-3 border-b">
-            <!-- Left: Status & Content Pills -->
-            <div class="d-flex align-center flex-wrap ga-2 min-w-0">
-              <v-chip
-                size="x-small"
-                color="#42A5F5"
-                variant="tonal"
-                class="font-weight-bold"
-                :prepend-icon="message.isStreaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline'"
-              >
-                {{ $t('ai_assistant') }}
-              </v-chip>
+          <!-- Clean Integrated Header Metadata Bar -->
+          <div class="ai-msg-topbar d-flex align-center justify-space-between ga-2 pb-3 mb-3 border-b">
+            <!-- Left: Compact AI Avatar, Identity, Timestamp & Concise Pills -->
+            <div class="ai-topbar-left d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1">
+              <div class="d-inline-flex align-center ga-2 min-w-0 flex-shrink-0">
+                <div
+                  class="ai-msg-avatar-inline d-flex align-center justify-center flex-shrink-0"
+                  :class="{ 'ai-msg-avatar-inline--streaming': message.isStreaming }"
+                >
+                  <v-icon size="15" color="white">
+                    {{ message.isStreaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
+                  </v-icon>
+                </div>
+                <span class="ai-assistant-name text-caption font-weight-bold text-no-wrap">
+                  {{ $t('ai_assistant') }}
+                </span>
+                <span
+                  v-if="formattedDateTime"
+                  class="ai-msg-timestamp d-inline-flex align-center ga-1 text-no-wrap"
+                  :title="fullDateTimeTitle"
+                >
+                  <span class="ai-meta-dot" aria-hidden="true"></span>
+                  <span>{{ formattedDateTime }}</span>
+                </span>
+              </div>
 
-              <v-chip
-                v-if="message.model_id && showModelChip"
-                size="x-small"
-                color="#42A5F5"
-                variant="outlined"
-                class="font-weight-medium ai-topbar-chip"
-              >
-                {{ formatModelShort(message.model_id) }}
-              </v-chip>
+              <!-- Secondary Metadata Pills (Model, Thinking Level, Status, Trace Shortcuts) -->
+              <div class="ai-topbar-pills d-flex align-center flex-wrap ga-1 min-w-0">
+                <span
+                  v-if="message.model_id && showModelChip"
+                  class="ai-meta-pill ai-meta-pill--model text-truncate"
+                  :title="message.model_id"
+                >
+                  {{ formatModelShort(message.model_id) }}
+                </span>
 
-              <v-chip
-                v-if="message.stage === 'aborted' && !message.isStreaming"
-                size="x-small"
-                color="warning"
-                variant="tonal"
-                class="font-weight-bold"
-                prepend-icon="mdi-stop-circle-outline"
-              >
-                {{ $t('ai_generation_stopped') }}
-              </v-chip>
+                <span
+                  v-if="thinkingModeBadge"
+                  class="ai-meta-pill ai-meta-pill--accent d-inline-flex align-center ga-1"
+                >
+                  <v-icon size="12" color="#42A5F5">{{ thinkingModeBadge.icon }}</v-icon>
+                  <span>{{ thinkingModeBadge.label }}</span>
+                </span>
 
-              <v-chip
-                v-else-if="message.stage === 'error' && !message.isStreaming"
-                size="x-small"
-                color="error"
-                variant="tonal"
-                class="font-weight-bold"
-                prepend-icon="mdi-alert-circle-outline"
-              >
-                {{ $t('ai_generation_failed') }}
-              </v-chip>
+                <v-chip
+                  v-if="message.stage === 'aborted' && !message.isStreaming"
+                  size="x-small"
+                  color="warning"
+                  variant="tonal"
+                  class="font-weight-bold"
+                  prepend-icon="mdi-stop-circle-outline"
+                >
+                  {{ $t('ai_generation_stopped') }}
+                </v-chip>
 
-              <v-chip
-                v-if="toolCallsList.length > 0"
-                size="x-small"
-                color="#42A5F5"
-                variant="tonal"
-                class="font-weight-bold cursor-pointer ai-topbar-pill"
-                prepend-icon="mdi-toolbox-outline"
-                @click.stop="revealToolTraceAccordion"
-              >
-                {{ $t('ai_tools_badge', { count: toolCallsList.length }) }}
-              </v-chip>
+                <v-chip
+                  v-else-if="message.stage === 'error' && !message.isStreaming"
+                  size="x-small"
+                  color="error"
+                  variant="tonal"
+                  class="font-weight-bold"
+                  prepend-icon="mdi-alert-circle-outline"
+                >
+                  {{ $t('ai_generation_failed') }}
+                </v-chip>
 
-              <v-chip
-                v-if="canViewSql && sqlQueriesList.length > 0"
-                size="x-small"
-                color="#42A5F5"
-                variant="tonal"
-                class="font-weight-bold cursor-pointer ai-topbar-pill"
-                prepend-icon="mdi-database-search-outline"
-                @click.stop="revealSqlAccordion"
-              >
-                {{ $t('ai_sql_badge', { count: sqlQueriesList.length }) }}
-              </v-chip>
+                <button
+                  v-if="toolCallsList.length > 0"
+                  type="button"
+                  class="ai-meta-pill ai-meta-pill--interactive d-inline-flex align-center ga-1"
+                  @click.stop="revealToolTraceAccordion"
+                >
+                  <v-icon size="12" color="#42A5F5">mdi-toolbox-outline</v-icon>
+                  <span>{{ $t('ai_tools_badge', { count: toolCallsList.length }) }}</span>
+                </button>
 
-              <v-chip
-                v-if="hasUiComponents"
-                size="x-small"
-                color="#42A5F5"
-                variant="tonal"
-                class="font-weight-bold"
-                prepend-icon="mdi-widgets-outline"
-              >
-                {{ $t('ai_ui_badge', { count: message.ui_components.length }) }}
-              </v-chip>
+                <button
+                  v-if="canViewSql && sqlQueriesList.length > 0"
+                  type="button"
+                  class="ai-meta-pill ai-meta-pill--interactive d-inline-flex align-center ga-1"
+                  @click.stop="revealSqlAccordion"
+                >
+                  <v-icon size="12" color="#42A5F5">mdi-database-search-outline</v-icon>
+                  <span>{{ $t('ai_sql_badge', { count: sqlQueriesList.length }) }}</span>
+                </button>
 
-              <v-chip
-                v-if="isBoxExpanded"
-                size="x-small"
-                color="#42A5F5"
-                variant="flat"
-                class="text-white font-weight-bold"
-              >
-                {{ $t('ai_message_box_expanded') }}
-              </v-chip>
+                <span
+                  v-if="hasUiComponents"
+                  class="ai-meta-pill ai-meta-pill--accent d-inline-flex align-center ga-1"
+                >
+                  <v-icon size="12" color="#42A5F5">mdi-widgets-outline</v-icon>
+                  <span>{{ $t('ai_ui_badge', { count: message.ui_components.length }) }}</span>
+                </span>
+
+                <span
+                  v-if="isBoxExpanded"
+                  class="ai-meta-pill ai-meta-pill--solid d-inline-flex align-center"
+                >
+                  {{ $t('ai_message_box_expanded') }}
+                </span>
+              </div>
             </div>
 
-            <!-- Right: Expand/Collapse Message Box & Fold/Unfold Body Controls -->
-            <div class="d-flex align-center ga-2 flex-shrink-0">
+            <!-- Right: Expand Box + Smooth Fold/Unfold Controls -->
+            <div class="ai-topbar-controls d-flex align-center ga-1 flex-shrink-0">
               <v-btn
                 type="button"
                 size="x-small"
                 :variant="isBoxExpanded ? 'flat' : 'tonal'"
                 color="#42A5F5"
                 rounded="pill"
-                class="ai-msg-expand-btn ai-pressable text-none font-weight-bold px-3"
+                class="ai-msg-expand-btn ai-pressable text-none font-weight-bold"
                 :class="{ 'text-white': isBoxExpanded }"
-                :prepend-icon="isBoxExpanded ? 'mdi-arrow-collapse' : 'mdi-arrow-expand'"
                 :title="isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box')"
                 :aria-label="isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box')"
                 :aria-pressed="String(isBoxExpanded)"
                 @click.stop="handleToggleBoxExpand"
               >
-                <span>{{ isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box') }}</span>
+                <v-icon size="14">{{ isBoxExpanded ? 'mdi-arrow-collapse' : 'mdi-arrow-expand' }}</v-icon>
+                <span class="ai-expand-btn-label ms-1">
+                  {{ isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box') }}
+                </span>
               </v-btn>
 
               <v-btn
@@ -287,7 +294,13 @@
                 :aria-expanded="String(!isBodyCollapsed)"
                 @click.stop="toggleBodyCollapsed"
               >
-                <v-icon size="16">{{ isBodyCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
+                <v-icon
+                  size="16"
+                  class="ai-chevron-rotatable"
+                  :class="{ 'ai-chevron-rotatable--open': !isBodyCollapsed }"
+                >
+                  mdi-chevron-down
+                </v-icon>
               </v-btn>
             </div>
           </div>
@@ -304,7 +317,7 @@
           >
             <div class="d-flex align-center ga-2 min-w-0">
               <v-icon size="15" color="#42A5F5" class="flex-shrink-0">mdi-unfold-more-horizontal</v-icon>
-              <span class="text-caption text-medium-emphasis text-truncate">
+              <span class="text-caption ai-muted-text text-truncate">
                 {{ foldedPreviewText || $t('ai_message_folded_hint') }}
               </span>
             </div>
@@ -320,7 +333,7 @@
                 <!-- Reply Quote Chip on Assistant Message -->
                 <div
                   v-if="resolvedReply"
-                  class="ai-reply-quote rounded-lg pa-3 mb-3 cursor-pointer d-flex align-start ga-2"
+                  class="ai-reply-quote rounded-lg pa-2 pa-sm-3 mb-3 cursor-pointer d-flex align-start ga-2"
                   @click.stop="$emit('scroll-to', resolvedReply.id)"
                 >
                   <v-icon size="14" color="#42A5F5" class="mt-1 flex-shrink-0">mdi-reply</v-icon>
@@ -328,24 +341,24 @@
                     <div class="text-caption font-weight-bold" style="color: #42A5F5;">
                       {{ $t('in_reply_to') }} · {{ resolvedReply.role === 'user' ? (userName || $t('you')) : $t('ai_assistant') }}
                     </div>
-                    <div class="text-caption text-medium-emphasis text-truncate">
+                    <div class="text-caption ai-muted-text text-truncate">
                       {{ resolvedReply.content }}
                     </div>
                   </div>
                 </div>
 
-                <!-- Stage Pill while working -->
+                <!-- Live Stage Indicator Pill while Working -->
                 <div
                   v-if="message.isStreaming && stageText"
                   class="d-flex align-center ga-2 mb-3"
                 >
-                  <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-                    <v-progress-circular indeterminate size="11" width="2" color="#42A5F5" class="mr-2" />
-                    {{ stageText }}
-                  </v-chip>
+                  <span class="ai-live-stage-pill d-inline-flex align-center ga-2 text-caption font-weight-semibold">
+                    <span class="ai-live-pulse-dot" aria-hidden="true"></span>
+                    <span>{{ stageText }}</span>
+                  </span>
                 </div>
 
-                <!-- 1) Chain of Thought (CoT) Panel (Gated on ai.view_thinking) -->
+                <!-- 1) Chain of Thought (CoT) Collapsible Card (Gated on ai.view_thinking) -->
                 <template v-if="canViewThinking">
                   <!-- Waiting for first CoT token -->
                   <AiSkeletonLoaders
@@ -356,26 +369,32 @@
                   <!-- Live or Completed CoT Accordion -->
                   <div
                     v-else-if="message.reasoning"
-                    class="ai-cot-panel rounded-xl pa-3 mb-4"
+                    class="ai-cot-panel ai-collapsible-card rounded-xl mb-3"
                     :class="{ 'ai-cot-panel--streaming': message.isThinking }"
                   >
                     <div
-                      class="ai-cot-header d-flex align-center justify-space-between cursor-pointer ga-2"
+                      class="ai-cot-header d-flex align-center justify-space-between cursor-pointer ga-2 px-3 py-2"
                       role="button"
                       tabindex="0"
                       :aria-expanded="String(!isThinkingCollapsed)"
                       @click.stop="toggleThinkingCollapse"
                       @keydown.enter.space.prevent.stop="toggleThinkingCollapse"
                     >
-                      <div class="d-flex align-center ga-2 min-w-0">
+                      <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                        <span
+                          v-if="message.isThinking"
+                          class="ai-live-pulse-dot flex-shrink-0"
+                          aria-hidden="true"
+                        ></span>
                         <v-icon
-                          size="16"
+                          v-else
+                          size="15"
                           color="#42A5F5"
-                          :class="{ 'mdi-spin': message.isThinking }"
+                          class="flex-shrink-0"
                         >
-                          {{ message.isThinking ? 'mdi-atom-variant' : 'mdi-head-lightbulb-outline' }}
+                          mdi-head-lightbulb-outline
                         </v-icon>
-                        <span class="text-caption font-weight-bold" style="color: #42A5F5;">
+                        <span class="ai-collapsible-title text-caption font-weight-bold">
                           {{
                             message.isThinking
                               ? $t('thinking_process_live')
@@ -384,34 +403,34 @@
                                   : $t('reasoning_process'))
                           }}
                         </span>
-                        <v-chip
+                        <span
                           v-if="thinkingModeBadge"
-                          size="x-small"
-                          color="#42A5F5"
-                          variant="tonal"
-                          class="font-weight-bold flex-shrink-0"
+                          class="ai-meta-pill ai-meta-pill--accent d-inline-flex align-center ga-1 flex-shrink-0"
                         >
-                          <v-icon start size="12">{{ thinkingModeBadge.icon }}</v-icon>
-                          {{ thinkingModeBadge.label }}
-                        </v-chip>
+                          <v-icon size="11" color="#42A5F5">{{ thinkingModeBadge.icon }}</v-icon>
+                          <span>{{ thinkingModeBadge.label }}</span>
+                        </span>
                       </div>
-                      <v-btn
-                        type="button"
-                        size="x-small"
-                        variant="text"
-                        color="#42A5F5"
-                        class="ai-pressable text-none px-2"
-                        :append-icon="isThinkingCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up'"
-                        :aria-expanded="String(!isThinkingCollapsed)"
-                        @click.stop="toggleThinkingCollapse"
-                      >
-                        {{ isThinkingCollapsed ? $t('show_thoughts') : $t('hide_thoughts') }}
-                      </v-btn>
+                      <div class="d-inline-flex align-center ga-1 flex-shrink-0 ai-collapsible-toggle-cue">
+                        <span class="ai-collapsible-toggle-text text-caption font-weight-medium">
+                          {{ isThinkingCollapsed ? $t('show_thoughts') : $t('hide_thoughts') }}
+                        </span>
+                        <v-icon
+                          size="16"
+                          color="#42A5F5"
+                          class="ai-chevron-rotatable"
+                          :class="{ 'ai-chevron-rotatable--open': !isThinkingCollapsed }"
+                        >
+                          mdi-chevron-down
+                        </v-icon>
+                      </div>
                     </div>
 
                     <v-expand-transition>
-                      <div v-show="!isThinkingCollapsed" class="mt-3 pt-3 border-t ai-cot-body">
-                        <pre class="ai-cot-pre">{{ message.reasoning }}<span v-if="message.isThinking" class="ai-stream-caret"></span></pre>
+                      <div v-show="!isThinkingCollapsed" class="ai-cot-body-wrap">
+                        <div class="px-3 pb-3 pt-2 border-t ai-collapsible-divider">
+                          <pre class="ai-cot-pre">{{ message.reasoning }}<span v-if="message.isThinking" class="ai-stream-caret"></span></pre>
+                        </div>
                       </div>
                     </v-expand-transition>
                   </div>
@@ -420,23 +439,22 @@
                 <!-- Restricted role (ai.view_thinking = false) live thinking pill -->
                 <div
                   v-else-if="message.isStreaming && message.isThinking"
-                  class="d-flex align-center ga-2 pa-3 rounded-xl border mb-3"
-                  style="border-color: rgba(66, 165, 245, 0.25) !important; background: rgba(66, 165, 245, 0.04);"
+                  class="ai-collapsible-card d-flex align-center ga-2 px-3 py-2 rounded-xl border mb-3"
                 >
-                  <v-progress-circular indeterminate size="14" width="2" color="#42A5F5" />
+                  <span class="ai-live-pulse-dot flex-shrink-0" aria-hidden="true"></span>
                   <span class="text-caption font-weight-medium" style="color: #42A5F5;">
                     {{ $t('thinking_in_progress') }}
                   </span>
                 </div>
 
-                <!-- 1.5) Native Tool Execution Trace Accordion -->
+                <!-- 1.5) Native Tool Execution Trace Collapsible Card -->
                 <div
                   v-if="toolCallsList.length > 0"
-                  class="ai-tool-trace-panel rounded-xl border pa-3 mb-4"
+                  class="ai-tool-trace-panel ai-collapsible-card rounded-xl border mb-3"
                   :class="{ 'ai-tool-trace-panel--running': runningToolsCount > 0 }"
                 >
                   <div
-                    class="ai-tool-trace-header d-flex align-center justify-space-between ga-2 cursor-pointer"
+                    class="ai-tool-trace-header d-flex align-center justify-space-between ga-2 cursor-pointer px-3 py-2"
                     role="button"
                     tabindex="0"
                     :aria-expanded="String(!toolTraceCollapsed)"
@@ -444,73 +462,73 @@
                     @keydown.enter.space.prevent.stop="toggleToolTraceCollapsed"
                   >
                     <div class="d-flex align-center flex-wrap ga-2 min-w-0">
-                      <v-progress-circular
+                      <span
                         v-if="runningToolsCount > 0"
-                        indeterminate
-                        size="15"
-                        width="2"
-                        color="#42A5F5"
-                        class="flex-shrink-0"
-                      />
-                      <v-avatar
+                        class="ai-live-pulse-dot flex-shrink-0"
+                        aria-hidden="true"
+                      ></span>
+                      <div
                         v-else
-                        size="24"
-                        rounded="lg"
-                        color="#42A5F5"
-                        variant="tonal"
-                        class="flex-shrink-0"
+                        class="ai-tool-header-icon d-flex align-center justify-center flex-shrink-0"
                       >
-                        <v-icon size="14" color="#42A5F5">mdi-toolbox-outline</v-icon>
-                      </v-avatar>
-                      <span class="text-caption font-weight-bold text-truncate" style="color: #42A5F5;">
-                        {{ $t('ai_tools_trace_title') }} ({{ toolCallsList.length }})
+                        <v-icon size="13" color="#42A5F5">mdi-toolbox-outline</v-icon>
+                      </div>
+                      <span class="ai-collapsible-title text-caption font-weight-bold text-truncate">
+                        {{ $t('ai_tools_trace_title') }}
+                        <span class="ai-tabular opacity-80">({{ toolCallsList.length }})</span>
                       </span>
                       <v-chip
                         v-if="runningToolsCount > 0"
                         size="x-small"
                         color="#42A5F5"
                         variant="tonal"
-                        class="font-weight-bold"
+                        class="font-weight-bold ai-tabular"
                       >
                         {{ $t('ai_tools_running', { count: runningToolsCount }) }}
                       </v-chip>
+                      <template v-else-if="toolTraceCollapsed">
+                        <span
+                          v-if="succeededToolsCount > 0"
+                          class="ai-tool-summary-dot ai-tool-summary-dot--success d-inline-flex align-center ga-1 text-caption ai-tabular"
+                        >
+                          <v-icon size="12" color="success">mdi-check-circle-outline</v-icon>
+                          <span>{{ succeededToolsCount }}</span>
+                        </span>
+                        <span
+                          v-if="failedToolsCount > 0"
+                          class="ai-tool-summary-dot ai-tool-summary-dot--error d-inline-flex align-center ga-1 text-caption ai-tabular"
+                        >
+                          <v-icon size="12" color="error">mdi-alert-circle-outline</v-icon>
+                          <span>{{ failedToolsCount }}</span>
+                        </span>
+                      </template>
                     </div>
-                    <v-btn
-                      type="button"
-                      icon
-                      size="x-small"
-                      variant="tonal"
+                    <v-icon
+                      size="17"
                       color="#42A5F5"
-                      rounded="lg"
-                      class="ai-pressable flex-shrink-0"
-                      :title="toolTraceCollapsed ? $t('expand') : $t('collapse')"
-                      :aria-label="toolTraceCollapsed ? $t('expand') : $t('collapse')"
-                      :aria-expanded="String(!toolTraceCollapsed)"
-                      @click.stop="toggleToolTraceCollapsed"
+                      class="ai-chevron-rotatable flex-shrink-0"
+                      :class="{ 'ai-chevron-rotatable--open': !toolTraceCollapsed }"
                     >
-                      <v-icon size="16">{{ toolTraceCollapsed ? 'mdi-chevron-down' : 'mdi-chevron-up' }}</v-icon>
-                    </v-btn>
+                      mdi-chevron-down
+                    </v-icon>
                   </div>
 
                   <!-- CRITICAL: No .d-flex or display:!important on v-show element -->
                   <v-expand-transition>
                     <div v-show="!toolTraceCollapsed" class="ai-tool-trace-collapse-body">
-                      <div class="mt-3 pt-3 border-t ai-tool-trace-divider ai-tool-trace-list d-flex flex-column ga-2">
+                      <div class="px-3 pb-3 pt-2 border-t ai-collapsible-divider ai-tool-trace-list d-flex flex-column ga-2">
                         <div
                           v-for="(tc, idx) in toolCallsList"
                           :key="tc.tool_call_id || tc.id || ('tc-' + idx)"
-                          class="ai-tool-trace-item rounded-xl border pa-3"
+                          class="ai-tool-trace-item rounded-xl border pa-2 pa-sm-3"
                         >
                           <div class="d-flex align-center justify-space-between flex-wrap ga-2">
                             <div class="d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1">
-                              <v-progress-circular
+                              <span
                                 v-if="tc.status === 'running'"
-                                indeterminate
-                                size="13"
-                                width="2"
-                                color="#42A5F5"
-                                class="flex-shrink-0"
-                              />
+                                class="ai-live-pulse-dot flex-shrink-0"
+                                aria-hidden="true"
+                              ></span>
                               <v-icon
                                 v-else
                                 size="15"
@@ -526,7 +544,7 @@
                                 size="x-small"
                                 color="#42A5F5"
                                 variant="outlined"
-                                class="font-weight-medium flex-shrink-0"
+                                class="font-weight-medium flex-shrink-0 ai-tabular"
                               >
                                 {{ $t('ai_tool_round', { round: tc.round_number || 1 }) }}
                               </v-chip>
@@ -535,13 +553,13 @@
                             <div class="d-flex align-center flex-wrap ga-2 flex-shrink-0">
                               <span
                                 v-if="tc.row_count !== null && tc.row_count !== undefined"
-                                class="text-caption text-medium-emphasis"
+                                class="text-caption ai-muted-text ai-tabular"
                               >
                                 {{ $t('ai_tool_rows_count', { count: tc.row_count }) }}
                               </span>
                               <span
                                 v-if="tc.duration_ms !== null && tc.duration_ms !== undefined"
-                                class="text-caption text-medium-emphasis"
+                                class="text-caption ai-muted-text ai-tabular"
                               >
                                 {{ $t('ai_tool_duration_ms', { ms: tc.duration_ms }) }}
                               </span>
@@ -615,7 +633,7 @@
                   </v-expand-transition>
                 </div>
 
-                <!-- 2) Live Markdown Answer Streaming & Synthesis Skeleton (mutually exclusive with active CoT placeholder) -->
+                <!-- 2) Live Markdown Answer Streaming & Synthesis Skeleton -->
                 <AiSkeletonLoaders
                   v-if="message.isStreaming && !message.isThinking && !visibleContent && !hasUiComponents"
                   :variant="message.stage === 'synthesizing' ? 'chart' : 'answer'"
@@ -628,11 +646,15 @@
                   :class="{ 'ai-msg-rtl': isArabicRtl }"
                   :dir="isArabicRtl ? 'rtl' : 'auto'"
                 >
-                  <div class="ai-markdown" v-html="sanitizedHtml"></div>
+                  <div
+                    class="ai-markdown"
+                    v-html="sanitizedHtml"
+                    @click="handleMarkdownClick"
+                  ></div>
                   <span v-if="message.isStreaming && !message.isThinking" class="ai-stream-caret"></span>
                 </div>
 
-                <!-- Streaming Error Banner (Light & Dark accessible, overflow-safe) -->
+                <!-- Streaming Error Banner -->
                 <v-alert
                   v-if="!message.isStreaming && message.stage === 'error' && errorDisplayText"
                   type="error"
@@ -653,6 +675,7 @@
                     <v-btn
                       v-for="vm in message.available_vision_models"
                       :key="vm.id"
+                      type="button"
                       size="x-small"
                       variant="flat"
                       color="#42A5F5"
@@ -667,7 +690,7 @@
                   </div>
                 </v-alert>
 
-                <!-- Streaming Synthesis Chart/Table Skeleton (shown only after prose started streaming) -->
+                <!-- Streaming Synthesis Chart/Table Skeleton -->
                 <AiSkeletonLoaders
                   v-if="message.isStreaming && !message.isThinking && visibleContent && message.stage === 'synthesizing' && !hasUiComponents"
                   variant="chart"
@@ -689,7 +712,7 @@
                 <!-- 4) Stage 4B / 4D / 4E / 4F / Data Entry Mutation Proposal Card OR Retired Legacy CRUD Card -->
                 <v-card
                   v-if="isMutationProposal"
-                  class="rounded-xl border pa-4 mt-4 ai-action-card ai-mutation-proposal-card"
+                  class="rounded-xl border pa-3 pa-sm-4 mt-4 ai-action-card ai-mutation-proposal-card"
                   :class="{
                     'ai-mutation-proposal-card--4b': Boolean(mutationProposal.executable) && !isChargesProposal && !isProductionProposal && !isShippingProposal && !isDataEntryProposal,
                     'ai-mutation-proposal-card--charges': isChargesProposal,
@@ -707,6 +730,7 @@
                         rounded="lg"
                         :color="proposalAccentColor"
                         variant="tonal"
+                        class="flex-shrink-0"
                       >
                         <v-icon size="18" :color="proposalAccentColor">
                           {{ isDataEntryProposal
@@ -744,7 +768,7 @@
                             {{ mutationProposal.action_name || mutationProposal.operation_type }}
                           </v-chip>
                         </div>
-                        <div class="text-caption text-medium-emphasis mt-1">
+                        <div class="text-caption ai-muted-text mt-1">
                           {{ isDataEntryProposal ? $t('ai_mutation_data_entry_subtitle') : (mutationProposal.domain_service || '—') }}
                         </div>
                       </div>
@@ -859,7 +883,7 @@
                         class="font-weight-bold"
                       >
                         <span>{{ $t('ai_mutation_data_entry_total_rows') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.total_rows) }}</span>
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.total_rows) }}</span>
                       </v-chip>
 
                       <v-chip
@@ -869,7 +893,7 @@
                         class="font-weight-bold"
                       >
                         <span>{{ $t('ai_mutation_data_entry_valid_rows') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.valid_rows) }}</span>
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.valid_rows) }}</span>
                       </v-chip>
 
                       <v-chip
@@ -880,23 +904,23 @@
                         class="font-weight-bold"
                       >
                         <span>{{ $t('ai_mutation_data_entry_invalid_rows') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.invalid_rows) }}</span>
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.invalid_rows) }}</span>
                       </v-chip>
                     </div>
 
-                    <!-- Live Chunk Progress Strip when queued/running/completed/partial/failed/rolled_back -->
+                    <!-- Live Chunk Progress Strip -->
                     <div
                       v-if="showDataEntryProgressStrip"
-                      class="ai-data-entry-progress-card rounded-lg border pa-2 mb-2"
+                      class="ai-data-entry-progress-card rounded-lg border pa-2 pa-sm-3 mb-2"
                     >
                       <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-1 text-caption">
                         <span class="font-weight-bold">
                           {{ $t('ai_mutation_data_entry_progress_chunks') }}:
-                          <span class="ai-mut-card-mono" dir="ltr">
+                          <span class="ai-mut-card-mono ai-tabular" dir="ltr">
                             {{ formatChargeNum(dataEntryBatch.processed_chunks) }} / {{ formatChargeNum(dataEntryBatch.total_chunks) }}
                           </span>
                         </span>
-                        <span class="font-weight-bold ai-mut-card-mono" dir="ltr">
+                        <span class="font-weight-bold ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ dataEntryProgressPct }}%
                         </span>
                       </div>
@@ -911,23 +935,23 @@
                       <div class="d-flex align-center flex-wrap ga-2 text-caption">
                         <span class="font-weight-medium" style="color: #22c55e;">
                           {{ $t('ai_mutation_data_entry_inserted') }}:
-                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.inserted_count) }}</strong>
+                          <strong class="ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.inserted_count) }}</strong>
                         </span>
                         <span v-if="Number(dataEntryBatch.updated_count) > 0" class="font-weight-medium" style="color: #42A5F5;">
                           {{ $t('ai_mutation_data_entry_updated') }}:
-                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.updated_count) }}</strong>
+                          <strong class="ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.updated_count) }}</strong>
                         </span>
-                        <span v-if="Number(dataEntryBatch.skipped_count) > 0" class="font-weight-medium text-medium-emphasis">
+                        <span v-if="Number(dataEntryBatch.skipped_count) > 0" class="font-weight-medium ai-muted-text">
                           {{ $t('ai_mutation_data_entry_skipped') }}:
-                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.skipped_count) }}</strong>
+                          <strong class="ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.skipped_count) }}</strong>
                         </span>
                         <span v-if="Number(dataEntryBatch.failed_count) > 0" class="font-weight-medium" style="color: #ef4444;">
                           {{ $t('ai_mutation_data_entry_failed') }}:
-                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.failed_count) }}</strong>
+                          <strong class="ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.failed_count) }}</strong>
                         </span>
                         <span v-if="Number(dataEntryBatch.rolled_back_count) > 0" class="font-weight-medium" style="color: #ef4444;">
                           {{ $t('ai_mutation_data_entry_rolled_back_count') }}:
-                          <strong class="ai-mut-card-mono" dir="ltr">{{ formatChargeNum(dataEntryBatch.rolled_back_count) }}</strong>
+                          <strong class="ai-mut-card-mono ai-tabular" dir="ltr">{{ formatChargeNum(dataEntryBatch.rolled_back_count) }}</strong>
                         </span>
                       </div>
                     </div>
@@ -958,7 +982,7 @@
                       >
                         <v-icon start size="12">mdi-cash-multiple</v-icon>
                         <span>{{ $t('ai_mutation_charges_total_ttc') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ formatChargeMoney(chargesFinancialSummary.total_ttc) }} {{ chargesFinancialSummary.currency || 'MAD' }}
                         </span>
                       </v-chip>
@@ -972,7 +996,7 @@
                       >
                         <v-icon start size="12">mdi-scale</v-icon>
                         <span>{{ $t('ai_mutation_charges_total_weight') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ formatChargeNum(chargesTotalWeight) }} Kg
                         </span>
                       </v-chip>
@@ -1011,7 +1035,7 @@
 
                     <div class="ai-charges-notice-bar rounded-lg border px-3 py-2 text-caption d-flex align-start ga-2">
                       <v-icon size="15" color="#42A5F5" class="mt-0 flex-shrink-0">mdi-shield-check-outline</v-icon>
-                      <span class="text-medium-emphasis">{{ $t('ai_mutation_charges_no_ledger_notice') }}</span>
+                      <span class="ai-muted-text">{{ $t('ai_mutation_charges_no_ledger_notice') }}</span>
                     </div>
                   </div>
 
@@ -1040,7 +1064,7 @@
                       >
                         <v-icon start size="12">mdi-scale</v-icon>
                         <span>{{ $t('ai_mutation_production_total_weight') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ formatChargeNum(productionTotalWeight) }} Kg
                         </span>
                       </v-chip>
@@ -1054,7 +1078,7 @@
                       >
                         <v-icon start size="12">mdi-cash-multiple</v-icon>
                         <span>{{ $t('ai_mutation_production_total_value') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ formatChargeMoney(productionTotalPrice) }} {{ productionSummary.currency || 'MAD' }}
                         </span>
                       </v-chip>
@@ -1070,7 +1094,7 @@
                         <span>{{ productionEquilibriumLabel }}</span>
                         <span
                           v-if="productionEquilibriumKg !== null"
-                          class="ms-1 ai-mut-card-mono"
+                          class="ms-1 ai-mut-card-mono ai-tabular"
                           dir="ltr"
                         >
                           ({{ productionEquilibriumKg > 0 ? `+${formatChargeNum(productionEquilibriumKg)}` : formatChargeNum(productionEquilibriumKg) }} Kg)
@@ -1124,7 +1148,7 @@
 
                     <div class="ai-production-notice-bar rounded-lg border px-3 py-2 text-caption d-flex align-start ga-2">
                       <v-icon size="15" color="#00897B" class="mt-0 flex-shrink-0">mdi-shield-check-outline</v-icon>
-                      <span class="text-medium-emphasis">{{ $t('ai_mutation_production_no_ledger_notice') }}</span>
+                      <span class="ai-muted-text">{{ $t('ai_mutation_production_no_ledger_notice') }}</span>
                     </div>
                   </div>
 
@@ -1153,7 +1177,7 @@
                       >
                         <v-icon start size="12">mdi-cash-multiple</v-icon>
                         <span>{{ $t('ai_mutation_shipping_total_ttc') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ formatChargeMoney(shippingTotalTtc) }} {{ shippingSummary.currency || 'MAD' }}
                         </span>
                       </v-chip>
@@ -1167,7 +1191,7 @@
                       >
                         <v-icon start size="12">mdi-scale</v-icon>
                         <span>{{ $t('ai_mutation_shipping_total_weight') }}:</span>
-                        <span class="ms-1 ai-mut-card-mono" dir="ltr">
+                        <span class="ms-1 ai-mut-card-mono ai-tabular" dir="ltr">
                           {{ formatChargeNum(shippingTotalWeight) }} Kg
                         </span>
                       </v-chip>
@@ -1241,12 +1265,12 @@
 
                     <div class="ai-shipping-notice-bar rounded-lg border px-3 py-2 text-caption d-flex align-start ga-2">
                       <v-icon size="15" color="#4643a0" class="mt-0 flex-shrink-0">mdi-shield-check-outline</v-icon>
-                      <span class="text-medium-emphasis">{{ $t('ai_mutation_shipping_no_ledger_notice') }}</span>
+                      <span class="ai-muted-text">{{ $t('ai_mutation_shipping_no_ledger_notice') }}</span>
                     </div>
                   </div>
 
                   <div class="d-flex align-center flex-wrap ga-2 mb-3">
-                    <v-chip size="x-small" :color="isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5')" variant="tonal" class="font-weight-bold">
+                    <v-chip size="x-small" :color="isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5')" variant="tonal" class="font-weight-bold ai-tabular">
                       <v-icon start size="12">mdi-bullseye-arrow</v-icon>
                       {{ $t('ai_mutation_target_count') }}: {{ mutationProposal.target_count ?? 0 }}
                     </v-chip>
@@ -1256,7 +1280,7 @@
                       size="x-small"
                       :color="mutationProposalExpired ? 'error' : (isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5'))"
                       variant="outlined"
-                      class="font-weight-medium"
+                      class="font-weight-medium ai-tabular"
                     >
                       <v-icon start size="12">mdi-timer-sand</v-icon>
                       {{ $t('ai_mutation_expires_at_label') }}: {{ formatProposalExpiry(mutationProposal.expires_at) }}
@@ -1275,7 +1299,7 @@
                     </v-chip>
                   </div>
 
-                  <div class="d-flex align-center justify-end flex-wrap ga-2">
+                  <div class="ai-mutation-actions d-flex align-center justify-end flex-wrap ga-2">
                     <v-btn
                       v-if="mutationProposalStatus === 'awaiting_confirmation'"
                       type="button"
@@ -1283,7 +1307,7 @@
                       variant="flat"
                       :color="isProductionProposal ? '#00897B' : (isShippingProposal ? '#4643a0' : '#42A5F5')"
                       rounded="pill"
-                      class="ai-pressable text-white font-weight-bold px-4"
+                      class="ai-pressable ai-mutation-cta text-none text-white font-weight-bold px-4"
                       prepend-icon="mdi-shield-check-outline"
                       @click.stop="$emit('review-mutation-proposal', mutationProposal)"
                     >
@@ -1296,7 +1320,7 @@
                       variant="flat"
                       :color="proposalAccentColor"
                       rounded="pill"
-                      class="ai-pressable text-white font-weight-bold px-4"
+                      class="ai-pressable ai-mutation-cta text-none text-white font-weight-bold px-4"
                       prepend-icon="mdi-eye-outline"
                       @click.stop="$emit('review-mutation-proposal', mutationProposal)"
                     >
@@ -1308,19 +1332,19 @@
                 <!-- Legacy Direct CRUD Card (Permanently Retired - Read-Only Warning, NO Execute Button) -->
                 <v-card
                   v-else-if="message.action_payload"
-                  class="rounded-xl border pa-4 mt-4 ai-action-card"
+                  class="rounded-xl border pa-3 pa-sm-4 mt-4 ai-action-card"
                   elevation="0"
                 >
                   <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
-                    <div class="d-flex align-center ga-3">
-                      <v-avatar size="30" rounded="lg" color="warning" variant="tonal">
+                    <div class="d-flex align-center ga-3 min-w-0">
+                      <v-avatar size="30" rounded="lg" color="warning" variant="tonal" class="flex-shrink-0">
                         <v-icon size="17" color="warning">mdi-shield-lock-outline</v-icon>
                       </v-avatar>
-                      <div>
+                      <div class="min-w-0">
                         <div class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
                           {{ message.action_payload.title || $t('ai_crud_review_title') }}
                         </div>
-                        <div class="text-caption text-medium-emphasis">
+                        <div class="text-caption ai-muted-text">
                           {{ $t('ai_crud_target_table') }}: <strong>{{ message.action_payload.table || '—' }}</strong>
                           <span v-if="actionRowCount !== null"> · {{ $t('rows_found', { count: actionRowCount }) }}</span>
                         </div>
@@ -1375,20 +1399,19 @@
                 <!-- 5) Trigger Created Card -->
                 <v-card
                   v-if="message.trigger_payload"
-                  class="rounded-xl border pa-4 mt-4"
+                  class="ai-trigger-card rounded-xl border pa-3 pa-sm-4 mt-4"
                   elevation="0"
-                  style="border-color: rgba(66, 165, 245, 0.35) !important; background: rgba(66, 165, 245, 0.05);"
                 >
                   <div class="d-flex align-center justify-space-between flex-wrap ga-3">
-                    <div class="d-flex align-center ga-3 min-w-0">
-                      <v-avatar size="32" rounded="lg" color="#42A5F5" variant="tonal">
+                    <div class="d-flex align-center ga-3 min-w-0 flex-grow-1">
+                      <v-avatar size="32" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
                         <v-icon size="17" color="#42A5F5">mdi-bell-ring-outline</v-icon>
                       </v-avatar>
                       <div class="min-w-0">
                         <div class="text-subtitle-2 font-weight-bold text-truncate">
                           {{ message.trigger_payload.title || $t('ai_trigger_created_title') }}
                         </div>
-                        <div class="text-caption text-medium-emphasis">
+                        <div class="text-caption ai-muted-text">
                           <code dir="ltr">
                             {{ String(message.trigger_payload.metric_type || 'SUM').toUpperCase() }}({{ message.trigger_payload.metric_column || '*' }})
                             {{ message.trigger_payload.operator || '>=' }} {{ message.trigger_payload.threshold }}
@@ -1403,7 +1426,7 @@
                       variant="tonal"
                       color="#42A5F5"
                       rounded="pill"
-                      class="ai-pressable font-weight-bold px-3"
+                      class="ai-pressable text-none font-weight-bold px-3 flex-shrink-0"
                       prepend-icon="mdi-radar"
                       @click.stop="$emit('open-triggers')"
                     >
@@ -1412,11 +1435,11 @@
                   </div>
                 </v-card>
 
-                <!-- 6) Executed SQL Query Box (Gated on ai.view_sql) -->
+                <!-- 6) Executed SQL Inspection Drawer (Gated on ai.view_sql) -->
                 <div v-if="canViewSql && sqlQueriesList.length > 0" class="mt-4">
-                  <div class="ai-sql-box rounded-xl border pa-3">
+                  <div class="ai-sql-box ai-collapsible-card rounded-xl border">
                     <div
-                      class="ai-sql-header d-flex align-center justify-space-between ga-2 cursor-pointer"
+                      class="ai-sql-header d-flex align-center justify-space-between ga-2 cursor-pointer px-3 py-2"
                       role="button"
                       tabindex="0"
                       :aria-expanded="String(sqlExpanded)"
@@ -1424,66 +1447,56 @@
                       @keydown.enter.space.prevent.stop="toggleSqlExpanded"
                     >
                       <div class="d-flex align-center ga-2 min-w-0">
-                        <v-avatar size="24" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
-                          <v-icon size="14" color="#42A5F5">mdi-database-search-outline</v-icon>
-                        </v-avatar>
-                        <span class="text-caption font-weight-bold text-truncate" style="color: #42A5F5;">
-                          {{ $t('executed_sql_query') }} ({{ sqlQueriesList.length }})
+                        <div class="ai-tool-header-icon d-flex align-center justify-center flex-shrink-0">
+                          <v-icon size="13" color="#42A5F5">mdi-database-search-outline</v-icon>
+                        </div>
+                        <span class="ai-collapsible-title text-caption font-weight-bold text-truncate">
+                          {{ $t('executed_sql_query') }}
+                          <span class="ai-tabular opacity-80">({{ sqlQueriesList.length }})</span>
                         </span>
                       </div>
-                      <v-btn
-                        type="button"
-                        icon
-                        size="x-small"
-                        variant="tonal"
+                      <v-icon
+                        size="17"
                         color="#42A5F5"
-                        rounded="lg"
-                        class="ai-sql-chevron-btn ai-pressable flex-shrink-0"
-                        :title="sqlExpanded ? $t('collapse') : $t('expand')"
-                        :aria-label="sqlExpanded ? $t('collapse') : $t('expand')"
-                        :aria-expanded="String(sqlExpanded)"
-                        @click.stop="toggleSqlExpanded"
+                        class="ai-chevron-rotatable flex-shrink-0"
+                        :class="{ 'ai-chevron-rotatable--open': sqlExpanded }"
                       >
-                        <v-icon size="16">{{ sqlExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-                      </v-btn>
+                        mdi-chevron-down
+                      </v-icon>
                     </div>
 
                     <!-- CRITICAL: No .d-flex or display:!important on v-show element -->
                     <v-expand-transition>
                       <div v-show="sqlExpanded" class="ai-sql-collapse-body">
-                        <div class="mt-3 pt-3 border-t d-flex flex-column ga-3 ai-sql-divider">
+                        <div class="px-3 pb-3 pt-2 border-t d-flex flex-column ga-2 ai-collapsible-divider">
                           <div
                             v-for="(q, idx) in sqlQueriesList"
                             :key="'sql-' + idx"
-                            class="ai-sql-query-card rounded-xl pa-3 position-relative"
+                            class="ai-sql-query-card rounded-xl overflow-hidden"
                           >
-                            <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                            <div class="ai-sql-card-bar d-flex align-center justify-space-between ga-2 px-3 py-2">
                               <div class="d-flex align-center flex-wrap ga-2 min-w-0">
-                                <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-                                  SQL #{{ idx + 1 }}
-                                </v-chip>
-                                <span v-if="q.row_count !== undefined" class="text-caption ai-sql-meta">
+                                <span class="ai-sql-badge-pill ai-tabular">SQL #{{ idx + 1 }}</span>
+                                <span v-if="q.row_count !== undefined" class="text-caption ai-sql-meta ai-tabular">
                                   {{ $t('rows_found', { count: q.row_count }) }}
                                 </span>
-                                <span v-if="q.duration_ms !== undefined" class="text-caption ai-sql-meta">
+                                <span v-if="q.duration_ms !== undefined" class="text-caption ai-sql-meta ai-tabular">
                                   · {{ q.duration_ms }}ms
                                 </span>
                               </div>
-                              <v-btn
+                              <button
                                 type="button"
-                                icon
-                                size="x-small"
-                                variant="text"
-                                :color="copiedSqlIdx === idx ? 'success' : '#42A5F5'"
-                                class="ai-pressable ml-auto flex-shrink-0"
-                                :title="$t('copy_sql')"
-                                :aria-label="$t('copy_sql')"
+                                class="ai-sql-copy-btn ai-pressable d-inline-flex align-center ga-1 flex-shrink-0"
+                                :class="{ 'ai-sql-copy-btn--copied': copiedSqlIdx === idx }"
+                                :title="copiedSqlIdx === idx ? $t('ai_copied') : $t('copy_sql')"
+                                :aria-label="copiedSqlIdx === idx ? $t('ai_copied') : $t('copy_sql')"
                                 @click.stop="copySql(q, idx)"
                               >
-                                <v-icon size="14">{{ copiedSqlIdx === idx ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
-                              </v-btn>
+                                <v-icon size="13">{{ copiedSqlIdx === idx ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
+                                <span>{{ copiedSqlIdx === idx ? $t('ai_copied') : $t('copy') }}</span>
+                              </button>
                             </div>
-                            <pre class="ma-0 text-caption ai-sql-pre" dir="ltr">{{ typeof q === 'string' ? q : (q.sql || q.query || '') }}</pre>
+                            <pre class="ma-0 px-3 py-3 text-caption ai-sql-pre" dir="ltr">{{ typeof q === 'string' ? q : (q.sql || q.query || '') }}</pre>
                           </div>
                         </div>
                       </div>
@@ -1496,90 +1509,94 @@
         </template>
       </v-card>
 
-      <!-- Message Footer Action Bar (Feedback, Copy, Reply, Delete) -->
+      <!-- Practical Single-Row Message Action Bar -->
       <div
         v-if="!message.isStreaming"
-        class="ai-msg-actions d-flex align-center flex-wrap ga-2 mt-3 pt-1 px-1"
+        class="ai-msg-actions d-flex align-center ga-1 mt-2 px-1"
+        :class="[
+          isUser ? 'justify-end' : 'justify-start',
+          { 'ai-msg-actions--pinned': copiedBody || Boolean(message.feedback) || isBoxExpanded }
+        ]"
       >
-        <template v-if="!isUser">
-          <v-btn
-            type="button"
-            icon
-            size="x-small"
-            variant="text"
-            rounded="pill"
-            class="ai-footer-btn ai-pressable"
-            :color="message.feedback === 'like' ? '#42A5F5' : 'grey'"
-            :title="$t('ai_reaction_like')"
-            :aria-label="$t('ai_reaction_like')"
-            @click.stop="$emit('feedback', message, 'like')"
-          >
-            <v-icon size="15">
-              {{ message.feedback === 'like' ? 'mdi-thumb-up' : 'mdi-thumb-up-outline' }}
-            </v-icon>
-          </v-btn>
-          <v-btn
-            type="button"
-            icon
-            size="x-small"
-            variant="text"
-            rounded="pill"
-            class="ai-footer-btn ai-footer-btn--danger ai-pressable"
-            :color="message.feedback === 'dislike' ? 'red-lighten-1' : 'grey'"
-            :title="$t('dislike')"
-            :aria-label="$t('dislike')"
-            @click.stop="$emit('feedback', message, 'dislike')"
-          >
-            <v-icon size="15">
-              {{ message.feedback === 'dislike' ? 'mdi-thumb-down' : 'mdi-thumb-down-outline' }}
-            </v-icon>
-          </v-btn>
-        </template>
-
-        <v-btn
+        <!-- Copy (with inline Copied visual feedback) -->
+        <button
           type="button"
-          icon
-          size="x-small"
-          variant="text"
-          rounded="pill"
-          class="ai-footer-btn ai-pressable"
-          :color="copiedBody ? 'success' : 'grey'"
-          :title="$t('copy')"
-          :aria-label="$t('copy')"
+          class="ai-action-btn ai-pressable d-inline-flex align-center justify-center ga-1"
+          :class="{ 'ai-action-btn--copied': copiedBody }"
+          :title="copiedBody ? $t('ai_copied') : $t('copy')"
+          :aria-label="copiedBody ? $t('ai_copied') : $t('copy')"
           @click.stop="copyText(isUser ? message.content : (visibleContent || message.content || errorDisplayText), 'body')"
         >
           <v-icon size="15">{{ copiedBody ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
-        </v-btn>
+          <span v-if="copiedBody" class="ai-action-btn-label">{{ $t('ai_copied') }}</span>
+        </button>
 
-        <v-btn
+        <!-- Reply -->
+        <button
           type="button"
-          icon
-          size="x-small"
-          variant="text"
-          rounded="pill"
-          class="ai-footer-btn ai-pressable"
-          color="grey"
+          class="ai-action-btn ai-pressable d-inline-flex align-center justify-center"
           :title="$t('reply')"
           :aria-label="$t('reply')"
           @click.stop="$emit('reply', message)"
         >
           <v-icon size="15">mdi-reply-outline</v-icon>
-        </v-btn>
+        </button>
 
-        <v-btn
+        <!-- Assistant Feedback & Expand Actions -->
+        <template v-if="!isUser">
+          <button
+            type="button"
+            class="ai-action-btn ai-pressable d-inline-flex align-center justify-center"
+            :class="{ 'ai-action-btn--active': message.feedback === 'like' }"
+            :title="$t('helpful')"
+            :aria-label="$t('helpful')"
+            :aria-pressed="String(message.feedback === 'like')"
+            @click.stop="$emit('feedback', message, 'like')"
+          >
+            <v-icon size="15">
+              {{ message.feedback === 'like' ? 'mdi-thumb-up' : 'mdi-thumb-up-outline' }}
+            </v-icon>
+          </button>
+
+          <button
+            type="button"
+            class="ai-action-btn ai-action-btn--danger ai-pressable d-inline-flex align-center justify-center"
+            :class="{ 'ai-action-btn--disliked': message.feedback === 'dislike' }"
+            :title="$t('not_helpful')"
+            :aria-label="$t('not_helpful')"
+            :aria-pressed="String(message.feedback === 'dislike')"
+            @click.stop="$emit('feedback', message, 'dislike')"
+          >
+            <v-icon size="15">
+              {{ message.feedback === 'dislike' ? 'mdi-thumb-down' : 'mdi-thumb-down-outline' }}
+            </v-icon>
+          </button>
+
+          <button
+            type="button"
+            class="ai-action-btn ai-pressable d-inline-flex align-center justify-center"
+            :class="{ 'ai-action-btn--active': isBoxExpanded }"
+            :title="isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box')"
+            :aria-label="isBoxExpanded ? $t('ai_collapse_message_box') : $t('ai_expand_message_box')"
+            :aria-pressed="String(isBoxExpanded)"
+            @click.stop="handleToggleBoxExpand"
+          >
+            <v-icon size="15">{{ isBoxExpanded ? 'mdi-arrow-collapse' : 'mdi-arrow-expand' }}</v-icon>
+          </button>
+        </template>
+
+        <span class="ai-action-sep" aria-hidden="true"></span>
+
+        <!-- Delete -->
+        <button
           type="button"
-          icon
-          size="x-small"
-          variant="text"
-          rounded="pill"
-          class="ai-footer-btn ai-footer-btn--danger ai-pressable"
-          color="red-lighten-1"
+          class="ai-action-btn ai-action-btn--danger ai-pressable d-inline-flex align-center justify-center"
           :title="$t('delete')"
           :aria-label="$t('delete')"
           @click.stop="$emit('delete', message)"
         >
           <v-icon size="15">mdi-delete-outline</v-icon>
-        </v-btn>
+        </button>
       </div>
     </div>
   </div>
@@ -1645,6 +1662,7 @@ const manualThinkingToggle = ref(null);
 let resizeTimer = null;
 let copyBodyTimer = null;
 let copySqlTimer = null;
+const codeCopyTimers = new Map();
 
 const isUser = computed(() => props.message.role === 'user');
 const userAttachments = computed(() =>
@@ -1698,6 +1716,7 @@ function attachmentBadge(att) {
   }
   return '';
 }
+
 const isBoxExpanded = computed(() =>
   props.boxExpanded !== null ? Boolean(props.boxExpanded) : localBoxExpanded.value
 );
@@ -1716,6 +1735,16 @@ const toolCallsList = computed(() =>
 
 const runningToolsCount = computed(() =>
   toolCallsList.value.filter((tc) => tc.status === 'running' || tc.status === 'pending').length
+);
+
+const succeededToolsCount = computed(() =>
+  toolCallsList.value.filter((tc) => String(tc.status || '').toLowerCase() === 'success').length
+);
+
+const failedToolsCount = computed(() =>
+  toolCallsList.value.filter((tc) =>
+    ['error', 'timeout', 'validation_error', 'denied'].includes(String(tc.status || '').toLowerCase())
+  ).length
 );
 
 watch(
@@ -1920,6 +1949,10 @@ onBeforeUnmount(() => {
   if (resizeTimer) clearTimeout(resizeTimer);
   if (copyBodyTimer) clearTimeout(copyBodyTimer);
   if (copySqlTimer) clearTimeout(copySqlTimer);
+  for (const timerId of codeCopyTimers.values()) {
+    clearTimeout(timerId);
+  }
+  codeCopyTimers.clear();
 });
 
 const resolvedReply = computed(() => {
@@ -1969,7 +2002,7 @@ const formattedThinkingDuration = computed(() => {
 });
 
 const isThinkingCollapsed = computed(() => {
-  if (props.message.isThinking) return false; // Always auto-expand while actively streaming CoT
+  if (props.message.isThinking) return false;
   if (manualThinkingToggle.value !== null) return manualThinkingToggle.value;
   return Boolean(props.message.thinkingCollapsed);
 });
@@ -2029,7 +2062,7 @@ function formatModelShort(id) {
   return (!s.includes(' ') && s.includes('/')) ? s.slice(s.lastIndexOf('/') + 1).trim() : s;
 }
 
-/* ── Safe Lightweight Markdown -> Sanitized HTML ─── */
+/* ── Safe Lightweight Markdown -> Sanitized HTML with Interactive Code Blocks ─── */
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -2053,23 +2086,38 @@ function renderInlineMarkdown(text) {
 function stripSpecialAiFences(text) {
   if (!text) return '';
   let cleaned = String(text).replace(/\r\n/g, '\n');
-  // Strip closed or unclosed/partial ui-json, action-json, trigger-json blocks so raw JSON never leaks into prose
   cleaned = cleaned.replace(/```(?:ui-json|action-json|trigger-json)\b[\s\S]*?(?:```|$)/gi, '');
-  // Strip bare unfenced ui-json / action-json / trigger-json blocks emitted without backticks
   cleaned = cleaned.replace(/(?:^|\n)[ \t]*(?:ui-json|action-json|trigger-json)[ \t]*\r?\n?[ \t]*[\[{][\s\S]*$/gi, '');
   cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
   return cleaned;
 }
 
-function markdownToHtml(md) {
+function buildMarkdownPayload(md, copyLabel) {
   const raw = stripSpecialAiFences(md);
-  if (!raw) return '';
+  if (!raw) return { html: '', codeBlocks: [] };
 
-  // Extract fenced code blocks first
   const codeBlocks = [];
-  const withPlaceholders = raw.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+  const codeBlockHtml = [];
+  const safeCopyLabel = escapeHtml(copyLabel);
+
+  const withPlaceholders = raw.replace(/```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
     const idx = codeBlocks.length;
-    codeBlocks.push(`<pre dir="ltr"><code dir="ltr" class="language-${escapeHtml(lang || 'text')}">${escapeHtml(code.trimEnd())}</code></pre>`);
+    const rawCode = code.trimEnd();
+    const safeLang = escapeHtml((lang || 'code').trim().toLowerCase());
+    const langDisplay = escapeHtml((lang || 'TEXT').trim().toUpperCase());
+    codeBlocks.push(rawCode);
+    codeBlockHtml.push(
+      `<div class="ai-code-block" dir="ltr">` +
+        `<div class="ai-code-block-header">` +
+          `<span class="ai-code-lang">${langDisplay}</span>` +
+          `<button type="button" class="ai-code-copy-btn" data-code-idx="${idx}" aria-label="${safeCopyLabel}" title="${safeCopyLabel}">` +
+            `<i class="mdi mdi-content-copy ai-code-copy-ico" aria-hidden="true"></i>` +
+            `<span class="ai-code-copy-text">${safeCopyLabel}</span>` +
+          `</button>` +
+        `</div>` +
+        `<pre class="ai-code-pre" dir="ltr"><code dir="ltr" class="language-${safeLang}">${escapeHtml(rawCode)}</code></pre>` +
+      `</div>`
+    );
     return `\n@@CODE_BLOCK_${idx}@@\n`;
   });
 
@@ -2098,7 +2146,7 @@ function markdownToHtml(md) {
       .filter((r) => !isSeparator(r))
       .map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(c.trim())}</td>`).join('')}</tr>`)
       .join('');
-    htmlParts.push(`<div class="ai-md-table-wrap"><table>${headerHtml}<tbody>${bodyHtml}</tbody></table></div>`);
+    htmlParts.push(`<div class="ai-md-table-wrap ai-table-scroll"><table>${headerHtml}<tbody>${bodyHtml}</tbody></table></div>`);
     tableRows = [];
   };
 
@@ -2109,7 +2157,7 @@ function markdownToHtml(md) {
       flushLists();
       flushTable();
       const idx = Number(trimmed.match(/^@@CODE_BLOCK_(\d+)@@$/)[1]);
-      htmlParts.push(codeBlocks[idx] || '');
+      htmlParts.push(codeBlockHtml[idx] || '');
       continue;
     }
 
@@ -2127,7 +2175,6 @@ function markdownToHtml(md) {
       continue;
     }
 
-    // Horizontal rules (---, ***, ___, or spaced variants) before list matching
     if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) {
       flushLists();
       htmlParts.push('<hr class="ai-md-hr" />');
@@ -2171,12 +2218,56 @@ function markdownToHtml(md) {
   flushLists();
   flushTable();
 
-  return DOMPurify.sanitize(htmlParts.join(''), { ADD_ATTR: ['dir'] });
+  const html = DOMPurify.sanitize(htmlParts.join(''), {
+    ADD_ATTR: ['dir', 'data-code-idx', 'type', 'aria-label', 'aria-hidden', 'title'],
+  });
+
+  return { html, codeBlocks };
 }
 
 const visibleContent = computed(() => stripSpecialAiFences(props.message.content));
-const sanitizedHtml = computed(() => markdownToHtml(props.message.content));
+const markdownPayload = computed(() => buildMarkdownPayload(props.message.content, t('ai_copy_code')));
+const sanitizedHtml = computed(() => markdownPayload.value.html);
 const errorDisplayText = computed(() => sanitizeErrorText(props.message.error_message || ''));
+
+async function handleMarkdownClick(event) {
+  const btn = event?.target?.closest?.('[data-code-idx]');
+  if (!btn) return;
+  event.stopPropagation();
+  const idx = Number(btn.getAttribute('data-code-idx'));
+  const code = markdownPayload.value.codeBlocks[idx];
+  if (typeof code !== 'string') return;
+  try {
+    await navigator.clipboard.writeText(code);
+    btn.classList.add('ai-code-copy-btn--copied');
+    const iconEl = btn.querySelector('.ai-code-copy-ico');
+    const textEl = btn.querySelector('.ai-code-copy-text');
+    if (iconEl) {
+      iconEl.classList.remove('mdi-content-copy');
+      iconEl.classList.add('mdi-check');
+    }
+    if (textEl) textEl.textContent = t('ai_copied');
+    btn.setAttribute('aria-label', t('ai_copied'));
+    btn.setAttribute('title', t('ai_copied'));
+
+    const existingTimer = codeCopyTimers.get(btn);
+    if (existingTimer) clearTimeout(existingTimer);
+    const resetTimer = setTimeout(() => {
+      btn.classList.remove('ai-code-copy-btn--copied');
+      if (iconEl) {
+        iconEl.classList.remove('mdi-check');
+        iconEl.classList.add('mdi-content-copy');
+      }
+      if (textEl) textEl.textContent = t('ai_copy_code');
+      btn.setAttribute('aria-label', t('ai_copy_code'));
+      btn.setAttribute('title', t('ai_copy_code'));
+      codeCopyTimers.delete(btn);
+    }, 1800);
+    codeCopyTimers.set(btn, resetTimer);
+  } catch {
+    // clipboard unavailable
+  }
+}
 
 const isArabicRtl = computed(() => {
   const raw = isUser.value ? String(props.message.content || '') : String(visibleContent.value || '');
@@ -2721,6 +2812,7 @@ const actionRowCount = computed(() => {
   if (spec.repeat_count) return spec.repeat_count;
   return null;
 });
+
 const actionPreviewEntries = computed(() => {
   const act = props.message.action_payload;
   if (!act) return [];
@@ -2743,7 +2835,7 @@ async function copyText(text, kind) {
     if (kind === 'body') {
       copiedBody.value = true;
       if (copyBodyTimer) clearTimeout(copyBodyTimer);
-      copyBodyTimer = setTimeout(() => { copiedBody.value = false; }, 1600);
+      copyBodyTimer = setTimeout(() => { copiedBody.value = false; }, 1800);
     }
   } catch {
     // clipboard fallback
@@ -2759,7 +2851,7 @@ async function copySql(queryItem, idx) {
     await navigator.clipboard.writeText(String(sql));
     copiedSqlIdx.value = idx;
     if (copySqlTimer) clearTimeout(copySqlTimer);
-    copySqlTimer = setTimeout(() => { copiedSqlIdx.value = null; }, 1600);
+    copySqlTimer = setTimeout(() => { copiedSqlIdx.value = null; }, 1800);
   } catch {
     // clipboard fallback
   }
@@ -2773,15 +2865,33 @@ function handleRowClick() {
 </script>
 
 <style scoped>
-.ai-msg-avatar {
-  width: 34px;
-  height: 34px;
-  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 45%, #42A5F5 100%);
-  box-shadow: 0 4px 12px rgba(21, 101, 192, 0.35);
+/* ═══ Container-Aware Feed Layout ═══ */
+.ai-msg-row {
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
+  min-width: 0;
+  transition: max-width 220ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-row--box-expanded {
+  max-width: 100%;
+}
+
+.ai-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-muted-text {
+  color: var(--ai-text-muted, #64748B);
+}
+
+.ai-msg-row--dark .ai-muted-text {
+  color: var(--ai-text-muted, #94A3B8);
 }
 
 .ai-msg-col--user {
-  max-width: 78%;
+  max-width: min(76%, 640px);
   min-width: 0;
 }
 
@@ -2792,70 +2902,106 @@ function handleRowClick() {
   flex: 1 1 auto;
 }
 
+/* ═══ User Meta & Elevated Gradient Bubble ═══ */
+.ai-user-meta {
+  color: var(--ai-text-muted, #64748B);
+}
+
+.ai-msg-row--dark .ai-user-meta {
+  color: var(--ai-text-muted, #94A3B8);
+}
+
+.ai-user-meta-name {
+  color: var(--ai-text-secondary, #475569);
+  font-weight: 600;
+}
+
+.ai-msg-row--dark .ai-user-meta-name {
+  color: var(--ai-text-secondary, #CBD5E1);
+}
+
+.ai-msg-timestamp {
+  font-size: 0.72rem;
+  color: var(--ai-text-muted, #64748B);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-msg-row--dark .ai-msg-timestamp {
+  color: var(--ai-text-muted, #94A3B8);
+}
+
+.ai-meta-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+  display: inline-block;
+}
+
 .ai-msg-card {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   transition:
-    border-color 200ms cubic-bezier(0.23, 1, 0.32, 1),
-    box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1),
     outline-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 200ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.ai-msg-body-inner {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.ai-topbar-chip {
-  max-width: 100%;
-}
-
-.ai-topbar-chip :deep(.v-chip__content) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .ai-msg-card--user {
+  padding: 12px 16px;
+  border-radius: 18px 18px 4px 18px !important;
   background: linear-gradient(135deg, #1565C0 0%, #1E88E5 55%, #42A5F5 100%) !important;
   color: #FFFFFF !important;
-  border-bottom-right-radius: 6px !important;
-  box-shadow: 0 8px 22px rgba(21, 101, 192, 0.24) !important;
+  box-shadow: 0 6px 20px rgba(21, 101, 192, 0.22), 0 1px 3px rgba(13, 71, 161, 0.16) !important;
 }
 
+.ai-msg-row--dark .ai-msg-card--user {
+  background: linear-gradient(135deg, #1565C0 0%, #1976D2 52%, #2563EB 100%) !important;
+  border: 1px solid rgba(144, 202, 249, 0.28);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.42) !important;
+}
+
+.ai-user-excel-pill {
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+/* ═══ Assistant Refined Card Surface ═══ */
 .ai-msg-card--assistant {
-  background: rgb(var(--v-theme-surface));
-  border-color: rgba(66, 165, 245, 0.24) !important;
-  border-bottom-left-radius: 6px !important;
+  padding: 16px 20px;
+  border-radius: 18px !important;
+  background: var(--ai-surface, #FFFFFF) !important;
+  border-color: var(--ai-border, rgba(21, 101, 192, 0.12)) !important;
   box-shadow:
-    0 4px 18px rgba(15, 23, 42, 0.05),
-    0 1px 4px rgba(21, 101, 192, 0.06) !important;
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    0 6px 20px rgba(21, 101, 192, 0.04) !important;
 }
 
 .ai-msg-row--dark .ai-msg-card--assistant {
-  background: rgba(19, 27, 46, 0.96);
-  border-color: rgba(66, 165, 245, 0.28) !important;
+  background: var(--ai-surface, #131B2E) !important;
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.18)) !important;
   box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+    0 6px 24px rgba(0, 0, 0, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
 }
 
 .ai-msg-card--box-expanded {
+  padding: 20px 24px;
   border-color: #42A5F5 !important;
-  outline: 2px solid rgba(66, 165, 245, 0.72);
+  outline: 2px solid rgba(66, 165, 245, 0.45);
   outline-offset: 2px;
   box-shadow:
-    0 16px 40px rgba(21, 101, 192, 0.16),
-    0 4px 12px rgba(15, 23, 42, 0.08) !important;
+    0 14px 36px rgba(21, 101, 192, 0.14),
+    0 3px 10px rgba(15, 23, 42, 0.06) !important;
 }
 
 .ai-msg-row--dark .ai-msg-card--box-expanded {
   box-shadow:
-    0 20px 48px rgba(0, 0, 0, 0.52),
-    0 0 0 1px rgba(66, 165, 245, 0.35) !important;
+    0 18px 44px rgba(0, 0, 0, 0.50),
+    0 0 0 1px rgba(66, 165, 245, 0.32) !important;
 }
 
 .ai-msg-card--selected {
@@ -2863,19 +3009,188 @@ function handleRowClick() {
   outline-offset: 2px;
 }
 
-.ai-msg-topbar {
-  border-color: rgba(66, 165, 245, 0.16) !important;
+.ai-msg-body-inner {
+  min-width: 0;
+  max-width: 100%;
 }
 
+/* ═══ Assistant Integrated Header Metadata Bar ═══ */
+.ai-msg-topbar {
+  border-color: var(--ai-border, rgba(21, 101, 192, 0.10)) !important;
+}
+
+.ai-msg-row--dark .ai-msg-topbar {
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.14)) !important;
+}
+
+.ai-msg-avatar-inline {
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 48%, #42A5F5 100%);
+  box-shadow: 0 2px 8px rgba(21, 101, 192, 0.28);
+  position: relative;
+}
+
+.ai-msg-avatar-inline--streaming {
+  animation: ai-avatar-glow 1.8s ease-in-out infinite;
+}
+
+@keyframes ai-avatar-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(66, 165, 245, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(66, 165, 245, 0);
+  }
+}
+
+.ai-assistant-name {
+  color: var(--ai-text-primary, #0F172A);
+  letter-spacing: -0.01em;
+}
+
+.ai-msg-row--dark .ai-assistant-name {
+  color: var(--ai-text-primary, #F1F5F9);
+}
+
+.ai-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  line-height: 1;
+  max-width: 160px;
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.16));
+  background: var(--ai-surface-subtle, #F1F5F9);
+  color: var(--ai-text-secondary, #475569);
+  white-space: nowrap;
+}
+
+.ai-msg-row--dark .ai-meta-pill {
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.20));
+  background: var(--ai-surface-elevated, #1E293B);
+  color: var(--ai-text-secondary, #CBD5E1);
+}
+
+.ai-meta-pill--model {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.67rem;
+}
+
+.ai-meta-pill--accent {
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.11));
+  border-color: rgba(66, 165, 245, 0.24);
+  color: #1565C0;
+}
+
+.ai-msg-row--dark .ai-meta-pill--accent {
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.16));
+  border-color: rgba(66, 165, 245, 0.30);
+  color: #90CAF9;
+}
+
+.ai-meta-pill--solid {
+  background: #42A5F5;
+  border-color: #42A5F5;
+  color: #FFFFFF;
+}
+
+.ai-meta-pill--interactive {
+  cursor: pointer;
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.10));
+  border-color: rgba(66, 165, 245, 0.24);
+  color: #1565C0;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-row--dark .ai-meta-pill--interactive {
+  color: #90CAF9;
+}
+
+.ai-meta-pill--interactive:active {
+  transform: scale(0.96);
+}
+
+.ai-meta-pill--interactive:focus-visible {
+  outline: 2px solid #42A5F5;
+  outline-offset: 1px;
+}
+
+.ai-msg-expand-btn {
+  min-width: 28px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.ai-msg-fold-btn {
+  width: 26px !important;
+  height: 26px !important;
+}
+
+/* Smooth Chevron Rotation */
+.ai-chevron-rotatable {
+  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-chevron-rotatable--open {
+  transform: rotate(180deg);
+}
+
+/* ═══ Live Pulse Indicator ═══ */
+.ai-live-stage-pill {
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.12));
+  border: 1px solid rgba(66, 165, 245, 0.25);
+  color: #1565C0;
+}
+
+.ai-msg-row--dark .ai-live-stage-pill {
+  color: #90CAF9;
+}
+
+.ai-live-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #42A5F5;
+  display: inline-block;
+  position: relative;
+  animation: ai-pulse-dot 1.4s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@keyframes ai-pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(66, 165, 245, 0.55);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.1);
+    box-shadow: 0 0 0 5px rgba(66, 165, 245, 0);
+  }
+}
+
+/* ═══ Folded Message Bar & Reply Quote ═══ */
 .ai-msg-folded-bar {
-  background: rgba(66, 165, 245, 0.06);
-  border: 1px dashed rgba(66, 165, 245, 0.32);
+  background: var(--ai-surface-subtle, #F8FAFC);
+  border: 1px dashed var(--ai-border-strong, rgba(66, 165, 245, 0.36));
   transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), border-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-row--dark .ai-msg-folded-bar {
+  background: var(--ai-surface-subtle, #1A243B);
 }
 
 .ai-msg-folded-bar:focus-visible,
 .ai-sql-header:focus-visible,
-.ai-cot-header:focus-visible {
+.ai-cot-header:focus-visible,
+.ai-tool-trace-header:focus-visible {
   outline: 2px solid #42A5F5;
   outline-offset: 2px;
   border-radius: 10px;
@@ -2885,7 +3200,7 @@ function handleRowClick() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  line-height: 1.55;
+  line-height: 1.56;
 }
 
 .ai-user-text.ai-msg-rtl {
@@ -2894,215 +3209,120 @@ function handleRowClick() {
 }
 
 .ai-reply-quote {
-  background: rgba(66, 165, 245, 0.12);
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.10));
   border-left: 3px solid #42A5F5;
 }
 
-.ai-msg-card--user .ai-reply-quote {
-  background: rgba(255, 255, 255, 0.16);
-  border-left-color: #FFFFFF;
+.ai-reply-quote--user {
+  background: rgba(255, 255, 255, 0.15);
+  border-left-color: rgba(255, 255, 255, 0.9);
 }
 
-.ai-msg-card--user .ai-reply-quote * {
+.ai-reply-quote--user * {
   color: #FFFFFF !important;
+}
+
+/* ═══ Collapsible CoT, Tool Trace & SQL Cards ═══ */
+.ai-collapsible-card {
+  background: var(--ai-surface-subtle, #F8FAFC);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.13)) !important;
+  overflow: hidden;
+  transition: border-color 180ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-msg-row--dark .ai-collapsible-card {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.20)) !important;
+}
+
+.ai-cot-panel {
+  border-left: 3px solid #42A5F5 !important;
+}
+
+.ai-cot-panel--streaming,
+.ai-tool-trace-panel--running {
+  border-color: rgba(66, 165, 245, 0.50) !important;
+  box-shadow: 0 0 0 2px rgba(66, 165, 245, 0.10);
+}
+
+.ai-collapsible-title {
+  color: #1565C0;
+}
+
+.ai-msg-row--dark .ai-collapsible-title {
+  color: #90CAF9;
+}
+
+.ai-collapsible-toggle-cue {
+  color: #1565C0;
+}
+
+.ai-msg-row--dark .ai-collapsible-toggle-cue {
+  color: #90CAF9;
+}
+
+.ai-collapsible-divider {
+  border-color: var(--ai-border, rgba(21, 101, 192, 0.12)) !important;
+}
+
+.ai-msg-row--dark .ai-collapsible-divider {
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.16)) !important;
 }
 
 .ai-cot-pre {
   margin: 0;
-  max-height: 260px;
+  max-height: 240px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.78rem;
-  line-height: 1.52;
-  opacity: 0.88;
+  font-size: 0.76rem;
+  line-height: 1.58;
+  color: var(--ai-text-secondary, #475569);
+  scrollbar-width: thin;
+}
+
+.ai-msg-row--dark .ai-cot-pre {
+  color: var(--ai-text-secondary, #CBD5E1);
 }
 
 .ai-msg-card--box-expanded .ai-cot-pre {
   max-height: none;
 }
 
-.ai-action-card {
-  border-color: rgba(66, 165, 245, 0.28) !important;
-  background: rgba(66, 165, 245, 0.04);
-  min-width: 0;
-  max-width: 100%;
+.ai-tool-header-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.14));
 }
 
-.ai-msg-row--dark .ai-action-card {
-  background: rgba(66, 165, 245, 0.08);
-  border-color: rgba(66, 165, 245, 0.32) !important;
+.ai-tool-summary-dot {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ai-text-secondary, #475569);
 }
 
-.ai-mutation-proposal-card--4b {
-  border-color: rgba(37, 99, 235, 0.35) !important;
-  background: rgba(37, 99, 235, 0.05);
-}
-
-.ai-msg-row--dark .ai-mutation-proposal-card--4b {
-  background: rgba(37, 99, 235, 0.12);
-  border-color: rgba(96, 165, 250, 0.38) !important;
-}
-
-.ai-mutation-proposal-card--charges {
-  border-color: rgba(66, 165, 245, 0.48) !important;
-  background: linear-gradient(135deg, rgba(13, 71, 161, 0.04) 0%, rgba(21, 101, 192, 0.05) 40%, rgba(66, 165, 245, 0.08) 100%);
-}
-
-.ai-msg-row--dark .ai-mutation-proposal-card--charges {
-  background: linear-gradient(135deg, rgba(13, 71, 161, 0.16) 0%, rgba(21, 101, 192, 0.14) 40%, rgba(66, 165, 245, 0.12) 100%);
-  border-color: rgba(66, 165, 245, 0.45) !important;
-}
-
-.ai-charges-hint-chip {
-  height: auto !important;
-  min-height: 24px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-}
-
-.ai-charges-notice-bar {
-  border-color: rgba(66, 165, 245, 0.3) !important;
-  background: rgba(66, 165, 245, 0.06);
-}
-
-.ai-msg-row--dark .ai-charges-notice-bar {
-  border-color: rgba(66, 165, 245, 0.34) !important;
-  background: rgba(66, 165, 245, 0.12);
-}
-
-.ai-mutation-proposal-card--production {
-  border-color: rgba(0, 137, 123, 0.48) !important;
-  background: linear-gradient(135deg, rgba(0, 105, 92, 0.04) 0%, rgba(0, 137, 123, 0.05) 40%, rgba(38, 166, 154, 0.08) 100%);
-}
-
-.ai-msg-row--dark .ai-mutation-proposal-card--production {
-  background: linear-gradient(135deg, rgba(0, 105, 92, 0.18) 0%, rgba(0, 137, 123, 0.15) 40%, rgba(38, 166, 154, 0.12) 100%);
-  border-color: rgba(38, 166, 154, 0.45) !important;
-}
-
-.ai-production-hint-chip {
-  height: auto !important;
-  min-height: 24px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-}
-
-.ai-production-notice-bar {
-  border-color: rgba(0, 137, 123, 0.32) !important;
-  background: rgba(0, 137, 123, 0.06);
-}
-
-.ai-msg-row--dark .ai-production-notice-bar {
-  border-color: rgba(38, 166, 154, 0.36) !important;
-  background: rgba(0, 137, 123, 0.14);
-}
-
-.ai-mutation-proposal-card--shippings {
-  border-color: rgba(70, 67, 160, 0.48) !important;
-  background: linear-gradient(135deg, rgba(55, 46, 125, 0.04) 0%, rgba(70, 67, 160, 0.05) 40%, rgba(108, 102, 187, 0.08) 100%);
-}
-
-.ai-msg-row--dark .ai-mutation-proposal-card--shippings {
-  background: linear-gradient(135deg, rgba(55, 46, 125, 0.22) 0%, rgba(70, 67, 160, 0.16) 40%, rgba(108, 102, 187, 0.14) 100%);
-  border-color: rgba(108, 102, 187, 0.5) !important;
-}
-
-.ai-shipping-hint-chip {
-  height: auto !important;
-  min-height: 24px;
-  padding-top: 3px;
-  padding-bottom: 3px;
-}
-
-.ai-shipping-notice-bar {
-  border-color: rgba(70, 67, 160, 0.32) !important;
-  background: rgba(70, 67, 160, 0.06);
-}
-
-.ai-msg-row--dark .ai-shipping-notice-bar {
-  border-color: rgba(108, 102, 187, 0.38) !important;
-  background: rgba(70, 67, 160, 0.16);
-}
-
-.ai-mutation-proposal-card--data-entry {
-  border-color: rgba(66, 165, 245, 0.48) !important;
-  background: linear-gradient(135deg, rgba(13, 71, 161, 0.04) 0%, rgba(21, 101, 192, 0.05) 40%, rgba(66, 165, 245, 0.08) 100%);
-}
-
-.ai-msg-row--dark .ai-mutation-proposal-card--data-entry {
-  background: linear-gradient(135deg, rgba(13, 71, 161, 0.18) 0%, rgba(21, 101, 192, 0.15) 40%, rgba(66, 165, 245, 0.12) 100%);
-  border-color: rgba(66, 165, 245, 0.48) !important;
-}
-
-.ai-data-entry-progress-card {
-  border-color: rgba(66, 165, 245, 0.28) !important;
-  background: rgba(66, 165, 245, 0.05);
-}
-
-.ai-msg-row--dark .ai-data-entry-progress-card {
-  border-color: rgba(66, 165, 245, 0.36) !important;
-  background: rgba(66, 165, 245, 0.12);
-}
-
-.ai-mut-card-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-.ai-msg-alert {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.ai-sql-box {
-  border-color: rgba(66, 165, 245, 0.24) !important;
-  background: rgba(66, 165, 245, 0.03);
-}
-
-.ai-tool-trace-panel {
-  border-color: rgba(66, 165, 245, 0.24) !important;
-  background: rgba(66, 165, 245, 0.03);
-  transition: border-color 180ms cubic-bezier(0.23, 1, 0.32, 1), background-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.ai-tool-trace-panel--running {
-  border-color: rgba(66, 165, 245, 0.55) !important;
-  background: rgba(66, 165, 245, 0.06);
-}
-
-.ai-msg-row--dark .ai-tool-trace-panel {
-  background: rgba(66, 165, 245, 0.06);
-  border-color: rgba(66, 165, 245, 0.28) !important;
-}
-
-.ai-tool-trace-header:focus-visible {
-  outline: 2px solid #42A5F5;
-  outline-offset: 2px;
-  border-radius: 10px;
-}
-
-.ai-tool-trace-divider {
-  border-color: rgba(66, 165, 245, 0.16) !important;
+.ai-msg-row--dark .ai-tool-summary-dot {
+  color: var(--ai-text-secondary, #CBD5E1);
 }
 
 .ai-tool-trace-item {
-  background: rgb(var(--v-theme-surface));
-  border-color: rgba(66, 165, 245, 0.18) !important;
+  background: var(--ai-surface, #FFFFFF);
+  border-color: var(--ai-border, rgba(21, 101, 192, 0.12)) !important;
   min-width: 0;
   max-width: 100%;
 }
 
 .ai-msg-row--dark .ai-tool-trace-item {
-  background: rgba(15, 23, 42, 0.65);
-  border-color: rgba(66, 165, 245, 0.22) !important;
+  background: var(--ai-surface, #131B2E);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.18)) !important;
 }
 
 .ai-tool-trace-list {
   max-height: 360px;
   overflow-y: auto;
-  padding-right: 2px;
+  scrollbar-width: thin;
 }
 
 .ai-msg-card--box-expanded .ai-tool-trace-list {
@@ -3111,12 +3331,17 @@ function handleRowClick() {
 }
 
 .ai-tool-name {
+  color: var(--ai-text-primary, #0F172A);
   min-width: 0;
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
   line-height: 1.35;
+}
+
+.ai-msg-row--dark .ai-tool-name {
+  color: var(--ai-text-primary, #F1F5F9);
 }
 
 .ai-tool-meta-chip {
@@ -3140,18 +3365,48 @@ function handleRowClick() {
   color: rgb(var(--v-theme-error));
 }
 
-.ai-sql-divider {
-  border-color: rgba(66, 165, 245, 0.16) !important;
-}
-
+/* ═══ SQL Inspection Drawer ═══ */
 .ai-sql-query-card {
-  background: #0F172A;
+  background: #0B1221;
   color: #E2E8F0;
   border: 1px solid rgba(66, 165, 245, 0.22);
 }
 
+.ai-sql-card-bar {
+  background: #131E35;
+  border-bottom: 1px solid rgba(66, 165, 245, 0.16);
+}
+
+.ai-sql-badge-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(66, 165, 245, 0.18);
+  color: #90CAF9;
+}
+
 .ai-sql-meta {
-  color: #93C5FD;
+  color: #94A3B8;
+  font-size: 0.72rem;
+}
+
+.ai-sql-copy-btn {
+  border: 1px solid rgba(144, 202, 249, 0.24);
+  background: rgba(30, 41, 59, 0.72);
+  color: #CBD5E1;
+  border-radius: 9999px;
+  padding: 3px 9px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-sql-copy-btn--copied {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.16);
+  color: #34D399;
 }
 
 .ai-sql-pre {
@@ -3160,11 +3415,145 @@ function handleRowClick() {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  line-height: 1.5;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  scrollbar-width: thin;
 }
 
 .ai-msg-card--box-expanded .ai-sql-pre {
   max-height: none;
+}
+
+/* ═══ Embedded Mutation, Batch & Trigger Cards ═══ */
+.ai-action-card {
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.24)) !important;
+  background: rgba(66, 165, 245, 0.04);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ai-msg-row--dark .ai-action-card {
+  background: rgba(66, 165, 245, 0.08);
+  border-color: rgba(66, 165, 245, 0.28) !important;
+}
+
+.ai-trigger-card {
+  border-color: rgba(66, 165, 245, 0.28) !important;
+  background: rgba(66, 165, 245, 0.05);
+}
+
+.ai-msg-row--dark .ai-trigger-card {
+  border-color: rgba(66, 165, 245, 0.30) !important;
+  background: rgba(66, 165, 245, 0.10);
+}
+
+.ai-mutation-proposal-card--4b {
+  border-color: rgba(37, 99, 235, 0.32) !important;
+  background: rgba(37, 99, 235, 0.04);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--4b {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(96, 165, 250, 0.36) !important;
+}
+
+.ai-mutation-proposal-card--charges {
+  border-color: rgba(66, 165, 245, 0.42) !important;
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.03) 0%, rgba(21, 101, 192, 0.04) 40%, rgba(66, 165, 245, 0.07) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--charges {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.16) 0%, rgba(21, 101, 192, 0.14) 40%, rgba(66, 165, 245, 0.11) 100%);
+  border-color: rgba(66, 165, 245, 0.40) !important;
+}
+
+.ai-charges-hint-chip,
+.ai-production-hint-chip,
+.ai-shipping-hint-chip {
+  height: auto !important;
+  min-height: 24px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.ai-charges-notice-bar {
+  border-color: rgba(66, 165, 245, 0.28) !important;
+  background: rgba(66, 165, 245, 0.06);
+}
+
+.ai-msg-row--dark .ai-charges-notice-bar {
+  border-color: rgba(66, 165, 245, 0.32) !important;
+  background: rgba(66, 165, 245, 0.12);
+}
+
+.ai-mutation-proposal-card--production {
+  border-color: rgba(0, 137, 123, 0.42) !important;
+  background: linear-gradient(135deg, rgba(0, 105, 92, 0.03) 0%, rgba(0, 137, 123, 0.05) 40%, rgba(38, 166, 154, 0.07) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--production {
+  background: linear-gradient(135deg, rgba(0, 105, 92, 0.18) 0%, rgba(0, 137, 123, 0.14) 40%, rgba(38, 166, 154, 0.11) 100%);
+  border-color: rgba(38, 166, 154, 0.42) !important;
+}
+
+.ai-production-notice-bar {
+  border-color: rgba(0, 137, 123, 0.28) !important;
+  background: rgba(0, 137, 123, 0.06);
+}
+
+.ai-msg-row--dark .ai-production-notice-bar {
+  border-color: rgba(38, 166, 154, 0.34) !important;
+  background: rgba(0, 137, 123, 0.14);
+}
+
+.ai-mutation-proposal-card--shippings {
+  border-color: rgba(70, 67, 160, 0.42) !important;
+  background: linear-gradient(135deg, rgba(55, 46, 125, 0.03) 0%, rgba(70, 67, 160, 0.05) 40%, rgba(108, 102, 187, 0.07) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--shippings {
+  background: linear-gradient(135deg, rgba(55, 46, 125, 0.22) 0%, rgba(70, 67, 160, 0.16) 40%, rgba(108, 102, 187, 0.13) 100%);
+  border-color: rgba(108, 102, 187, 0.46) !important;
+}
+
+.ai-shipping-notice-bar {
+  border-color: rgba(70, 67, 160, 0.30) !important;
+  background: rgba(70, 67, 160, 0.06);
+}
+
+.ai-msg-row--dark .ai-shipping-notice-bar {
+  border-color: rgba(108, 102, 187, 0.36) !important;
+  background: rgba(70, 67, 160, 0.16);
+}
+
+.ai-mutation-proposal-card--data-entry {
+  border-color: rgba(66, 165, 245, 0.42) !important;
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.03) 0%, rgba(21, 101, 192, 0.05) 40%, rgba(66, 165, 245, 0.07) 100%);
+}
+
+.ai-msg-row--dark .ai-mutation-proposal-card--data-entry {
+  background: linear-gradient(135deg, rgba(13, 71, 161, 0.18) 0%, rgba(21, 101, 192, 0.14) 40%, rgba(66, 165, 245, 0.11) 100%);
+  border-color: rgba(66, 165, 245, 0.44) !important;
+}
+
+.ai-data-entry-progress-card {
+  border-color: rgba(66, 165, 245, 0.26) !important;
+  background: var(--ai-surface, #FFFFFF);
+}
+
+.ai-msg-row--dark .ai-data-entry-progress-card {
+  border-color: rgba(66, 165, 245, 0.32) !important;
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.ai-mut-card-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.ai-msg-alert {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ai-dynamic-wrap {
@@ -3172,7 +3561,7 @@ function handleRowClick() {
   min-width: 0;
 }
 
-/* Markdown Typography, HR, RTL, and Table Breathing Room */
+/* ═══ Markdown Prose, Wide Scrollable Tables & Code Blocks ═══ */
 .ai-markdown-wrap {
   min-width: 0;
   max-width: 100%;
@@ -3181,8 +3570,15 @@ function handleRowClick() {
 .ai-markdown {
   min-width: 0;
   max-width: 100%;
+  color: var(--ai-text-primary, #0F172A);
+  font-size: 0.905rem;
+  line-height: 1.66;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.ai-msg-row--dark .ai-markdown {
+  color: var(--ai-text-primary, #F1F5F9);
 }
 
 .ai-markdown :deep(a),
@@ -3191,6 +3587,16 @@ function handleRowClick() {
 .ai-markdown :deep(blockquote) {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.ai-markdown :deep(a) {
+  color: #1565C0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ai-msg-row--dark .ai-markdown :deep(a) {
+  color: #64B5F6;
 }
 
 .ai-markdown :deep(pre),
@@ -3237,7 +3643,7 @@ function handleRowClick() {
 
 .ai-markdown :deep(p) {
   margin: 0.55em 0;
-  line-height: 1.65;
+  line-height: 1.66;
 }
 
 .ai-markdown :deep(p:first-child) {
@@ -3256,7 +3662,7 @@ function handleRowClick() {
 .ai-markdown :deep(h6) {
   font-weight: 700;
   letter-spacing: -0.015em;
-  line-height: 1.3;
+  line-height: 1.32;
   margin: 0.9em 0 0.45em;
 }
 
@@ -3271,47 +3677,162 @@ function handleRowClick() {
   border: 0;
   height: 1px;
   margin: 16px 0;
-  background: linear-gradient(90deg, rgba(66, 165, 245, 0.36), rgba(66, 165, 245, 0.14), transparent);
+  background: linear-gradient(90deg, rgba(66, 165, 245, 0.34), rgba(66, 165, 245, 0.12), transparent);
 }
 
-.ai-markdown :deep(pre) {
+/* Polished Fenced Code Block Card with Header Bar & Copy Feedback */
+.ai-markdown :deep(.ai-code-block) {
+  margin: 0.75em 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(66, 165, 245, 0.22);
+  background: #0B1221;
+  color: #E2E8F0;
+}
+
+.ai-markdown :deep(.ai-code-block-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #131E35;
+  border-bottom: 1px solid rgba(66, 165, 245, 0.16);
+}
+
+.ai-markdown :deep(.ai-code-lang) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #90CAF9;
+}
+
+.ai-markdown :deep(.ai-code-copy-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid rgba(144, 202, 249, 0.24);
+  background: rgba(30, 41, 59, 0.72);
+  color: #CBD5E1;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-markdown :deep(.ai-code-copy-btn:active) {
+  transform: scale(0.96);
+}
+
+.ai-markdown :deep(.ai-code-copy-btn--copied) {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.16);
+  color: #34D399;
+}
+
+.ai-markdown :deep(.ai-code-copy-ico) {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.ai-markdown :deep(.ai-code-pre) {
+  margin: 0;
+  padding: 12px 14px;
   max-height: 360px;
   overflow: auto;
-  margin: 0.75em 0;
-  padding: 12px 14px;
-  border-radius: 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #E2E8F0;
+  font-size: 0.79rem;
+  line-height: 1.55;
+  scrollbar-width: thin;
 }
 
-.ai-msg-card--box-expanded .ai-markdown :deep(pre) {
+.ai-markdown :deep(.ai-code-pre code),
+.ai-msg-row--dark .ai-markdown :deep(.ai-code-pre code) {
+  background: transparent !important;
+  color: #E2E8F0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  font-size: inherit;
+}
+
+.ai-msg-card--box-expanded .ai-markdown :deep(.ai-code-pre) {
   max-height: none;
 }
 
+/* Horizontally Scrollable Markdown Table with Sticky Header & Crisp Striping */
 .ai-markdown :deep(.ai-md-table-wrap) {
   width: 100%;
-  overflow-x: auto;
-  margin: 0.75em 0;
+  max-width: 100%;
+  max-height: 420px;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.8em 0;
   border-radius: 12px;
-  border: 1px solid rgba(66, 165, 245, 0.2);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.15));
+  background: var(--ai-surface, #FFFFFF);
 }
 
 .ai-msg-row--dark .ai-markdown :deep(.ai-md-table-wrap) {
-  border-color: rgba(66, 165, 245, 0.26);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.22));
+  background: var(--ai-surface, #131B2E);
+}
+
+.ai-msg-card--box-expanded .ai-markdown :deep(.ai-md-table-wrap) {
+  max-height: none;
 }
 
 .ai-markdown :deep(table) {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   margin: 0;
-  font-size: 0.855rem;
+  font-size: 0.835rem;
+  font-variant-numeric: tabular-nums;
 }
 
-.ai-markdown :deep(th),
+.ai-markdown :deep(thead th) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #EFF6FF !important;
+  color: #0F172A !important;
+  font-weight: 700;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  padding: 9px 13px;
+  text-align: left;
+  border-bottom: 1px solid rgba(21, 101, 192, 0.16);
+  border-right: 1px solid rgba(21, 101, 192, 0.08);
+}
+
+.ai-msg-row--dark .ai-markdown :deep(thead th) {
+  background: #182338 !important;
+  color: #E2E8F0 !important;
+  border-bottom-color: rgba(66, 165, 245, 0.24);
+  border-right-color: rgba(66, 165, 245, 0.12);
+}
+
 .ai-markdown :deep(td) {
-  padding: 10px 14px;
-  border-bottom: 1px solid rgba(var(--v-border-color), 0.1);
-  border-right: 1px solid rgba(var(--v-border-color), 0.06);
+  padding: 8px 13px;
+  border-bottom: 1px solid rgba(21, 101, 192, 0.08);
+  border-right: 1px solid rgba(21, 101, 192, 0.06);
   text-align: left;
   vertical-align: middle;
+}
+
+.ai-msg-row--dark .ai-markdown :deep(td) {
+  border-bottom-color: rgba(66, 165, 245, 0.12);
+  border-right-color: rgba(66, 165, 245, 0.08);
 }
 
 .ai-markdown :deep(th:last-child),
@@ -3323,103 +3844,110 @@ function handleRowClick() {
   border-bottom: none;
 }
 
-.ai-markdown :deep(th) {
-  background: rgba(66, 165, 245, 0.1);
-  font-weight: 700;
-  white-space: nowrap;
+.ai-markdown :deep(tbody tr:nth-child(even) td) {
+  background: rgba(241, 245, 249, 0.65);
 }
 
-.ai-msg-row--dark .ai-markdown :deep(th) {
-  background: rgba(66, 165, 245, 0.16);
+.ai-msg-row--dark .ai-markdown :deep(tbody tr:nth-child(even) td) {
+  background: rgba(30, 41, 59, 0.40);
 }
 
-.ai-markdown :deep(tbody tr) {
+.ai-markdown :deep(tbody tr td) {
   transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .ai-markdown :deep(tbody tr:hover td) {
-    background: rgba(66, 165, 245, 0.08);
-  }
-
-  .ai-msg-row--dark .ai-markdown :deep(tbody tr:hover td) {
-    background: rgba(66, 165, 245, 0.16);
-  }
-
-  .ai-msg-folded-bar:hover {
-    background: rgba(66, 165, 245, 0.11);
-    border-color: rgba(66, 165, 245, 0.5);
-  }
-
-  .ai-topbar-pill:hover {
-    filter: brightness(1.06);
-  }
-
-  .ai-footer-btn:hover {
-    background: rgba(66, 165, 245, 0.12) !important;
-  }
-
-  .ai-footer-btn--danger:hover {
-    background: rgba(239, 83, 80, 0.12) !important;
-  }
+/* ═══ Practical Single-Row Message Action Bar ═══ */
+.ai-msg-actions {
+  width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* Tactile Press & Emil-style Transitions */
-.ai-pressable,
-.ai-footer-btn {
-  transition:
-    transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
+.ai-msg-actions::-webkit-scrollbar {
+  display: none;
 }
 
-.ai-pressable:active,
-.ai-footer-btn:active {
-  transform: scale(0.97);
+.ai-action-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ai-text-muted, #64748B);
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
-@media (max-width: 600px) {
-  .ai-msg-row {
-    gap: 8px !important;
-  }
-
-  .ai-msg-avatar {
-    width: 28px;
-    height: 28px;
-  }
-
-  .ai-msg-col--user {
-    max-width: 90%;
-  }
+.ai-msg-row--dark .ai-action-btn {
+  color: var(--ai-text-muted, #94A3B8);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ai-msg-card,
-  .ai-msg-folded-bar,
-  .ai-tool-trace-panel,
-  .ai-pressable,
-  .ai-footer-btn,
-  .ai-markdown :deep(tbody tr) {
-    transition-duration: 0.01ms !important;
-  }
-
-  .ai-pressable:active,
-  .ai-footer-btn:active {
-    transform: none !important;
-  }
+.ai-action-btn:focus-visible {
+  outline: 2px solid #42A5F5;
+  outline-offset: 1px;
 }
 
+.ai-action-btn-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ai-action-btn--active {
+  color: #1565C0;
+  background: var(--ai-accent-soft, rgba(66, 165, 245, 0.14));
+  border-color: rgba(66, 165, 245, 0.24);
+}
+
+.ai-msg-row--dark .ai-action-btn--active {
+  color: #64B5F6;
+  background: rgba(66, 165, 245, 0.18);
+  border-color: rgba(66, 165, 245, 0.30);
+}
+
+.ai-action-btn--copied {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.28);
+  padding: 0 10px;
+}
+
+.ai-msg-row--dark .ai-action-btn--copied {
+  color: #34D399;
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+.ai-action-btn--disliked {
+  color: #DC2626;
+  background: rgba(239, 68, 68, 0.10);
+  border-color: rgba(239, 68, 68, 0.24);
+}
+
+.ai-msg-row--dark .ai-action-btn--disliked {
+  color: #F87171;
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.ai-action-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--ai-border, rgba(21, 101, 192, 0.16));
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+/* ═══ User Attachment Cards ═══ */
 .ai-user-att-thumb {
-  width: 84px;
+  width: 86px;
   height: 70px;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(255, 255, 255, 0.14);
   transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease;
-}
-
-.ai-user-att-thumb:hover {
-  transform: translateY(-1px);
-  border-color: rgba(255, 255, 255, 0.65);
 }
 
 .ai-user-att-thumb-img {
@@ -3442,8 +3970,8 @@ function handleRowClick() {
   padding: 2px 5px;
   font-size: 0.62rem;
   font-weight: 600;
-  color: #ffffff;
-  background: rgba(15, 23, 42, 0.62);
+  color: #FFFFFF;
+  background: rgba(15, 23, 42, 0.64);
 }
 
 .ai-user-att-pill {
@@ -3452,8 +3980,193 @@ function handleRowClick() {
   transition: background-color 150ms ease, transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.ai-user-att-pill:hover {
-  background: rgba(255, 255, 255, 0.28);
-  transform: translateY(-1px);
+/* ═══ Tactile Press Transitions ═══ */
+.ai-pressable {
+  transition:
+    transform 140ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
+    color 150ms ease;
+}
+
+.ai-pressable:active {
+  transform: scale(0.96);
+}
+
+/* ═══ Container-Width Responsive Breakpoints (@container ai-workspace) ═══ */
+@container ai-workspace (max-width: 600px) {
+  .ai-msg-col--user {
+    max-width: 88%;
+  }
+
+  .ai-msg-card--assistant {
+    padding: 14px 15px;
+    border-radius: 16px !important;
+  }
+
+  .ai-msg-card--box-expanded {
+    padding: 15px 16px;
+  }
+
+  .ai-meta-pill--model {
+    max-width: 118px;
+  }
+}
+
+@container ai-workspace (max-width: 500px) {
+  .ai-expand-btn-label {
+    display: none;
+  }
+
+  .ai-msg-expand-btn {
+    padding: 0 7px !important;
+  }
+
+  .ai-collapsible-toggle-text {
+    display: none;
+  }
+}
+
+@container ai-workspace (max-width: 440px) {
+  .ai-msg-col--user {
+    max-width: 94%;
+  }
+
+  .ai-msg-card--user {
+    padding: 10px 13px;
+  }
+
+  .ai-msg-card--assistant {
+    padding: 12px 13px;
+    border-radius: 14px !important;
+  }
+
+  .ai-mutation-actions {
+    justify-content: stretch !important;
+  }
+
+  .ai-mutation-cta {
+    width: 100%;
+  }
+}
+
+/* Fallback viewport media query if rendered outside .ai-chat-workspace container */
+@media (max-width: 520px) {
+  .ai-msg-col--user {
+    max-width: 92%;
+  }
+
+  .ai-expand-btn-label {
+    display: none;
+  }
+}
+
+/* Touch Device Ergonomics */
+@media (pointer: coarse) {
+  .ai-action-btn {
+    min-width: 34px;
+    height: 34px;
+  }
+
+  .ai-msg-actions {
+    opacity: 1 !important;
+  }
+}
+
+/* Desktop Fine-Pointer Hover Polish & Subtle Action Reveal */
+@media (hover: hover) and (pointer: fine) {
+  .ai-msg-actions {
+    opacity: 0.46;
+  }
+
+  .ai-msg-row:hover .ai-msg-actions,
+  .ai-msg-row:focus-within .ai-msg-actions,
+  .ai-msg-actions--pinned {
+    opacity: 1;
+  }
+
+  .ai-action-btn:hover {
+    background: var(--ai-surface-hover, rgba(66, 165, 245, 0.10));
+    color: #1565C0;
+  }
+
+  .ai-msg-row--dark .ai-action-btn:hover {
+    background: var(--ai-surface-hover, rgba(66, 165, 245, 0.16));
+    color: #90CAF9;
+  }
+
+  .ai-action-btn--danger:hover {
+    background: rgba(239, 68, 68, 0.12) !important;
+    color: #DC2626 !important;
+  }
+
+  .ai-msg-row--dark .ai-action-btn--danger:hover {
+    background: rgba(239, 68, 68, 0.18) !important;
+    color: #F87171 !important;
+  }
+
+  .ai-meta-pill--interactive:hover {
+    background: rgba(66, 165, 245, 0.18);
+    border-color: rgba(66, 165, 245, 0.42);
+  }
+
+  .ai-markdown :deep(tbody tr:hover td) {
+    background: var(--ai-surface-hover, rgba(66, 165, 245, 0.08));
+  }
+
+  .ai-msg-row--dark .ai-markdown :deep(tbody tr:hover td) {
+    background: var(--ai-surface-hover, rgba(66, 165, 245, 0.15));
+  }
+
+  .ai-markdown :deep(.ai-code-copy-btn:hover),
+  .ai-sql-copy-btn:hover {
+    background: rgba(66, 165, 245, 0.22);
+    border-color: rgba(144, 202, 249, 0.48);
+    color: #FFFFFF;
+  }
+
+  .ai-msg-folded-bar:hover {
+    background: var(--ai-accent-soft, rgba(66, 165, 245, 0.11));
+    border-color: rgba(66, 165, 245, 0.5);
+  }
+
+  .ai-user-att-thumb:hover {
+    transform: translateY(-1px);
+    border-color: rgba(255, 255, 255, 0.65);
+  }
+
+  .ai-user-att-pill:hover {
+    background: rgba(255, 255, 255, 0.28);
+    transform: translateY(-1px);
+  }
+}
+
+/* Reduced Motion Respect */
+@media (prefers-reduced-motion: reduce) {
+  .ai-msg-row,
+  .ai-msg-card,
+  .ai-msg-folded-bar,
+  .ai-collapsible-card,
+  .ai-chevron-rotatable,
+  .ai-pressable,
+  .ai-msg-actions,
+  .ai-markdown :deep(tbody tr td),
+  .ai-markdown :deep(.ai-code-copy-btn),
+  .ai-user-att-thumb,
+  .ai-user-att-pill {
+    transition-duration: 0.01ms !important;
+  }
+
+  .ai-msg-avatar-inline--streaming,
+  .ai-live-pulse-dot {
+    animation: none !important;
+  }
+
+  .ai-pressable:active,
+  .ai-markdown :deep(.ai-code-copy-btn:active),
+  .ai-user-att-thumb:hover,
+  .ai-user-att-pill:hover {
+    transform: none !important;
+  }
 }
 </style>

@@ -1,8 +1,9 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="920"
-    width="95vw"
+    :fullscreen="isCompactViewport"
+    :max-width="isCompactViewport ? undefined : 940"
+    :width="isCompactViewport ? '100%' : '95vw'"
     scrollable
     persistent
     :z-index="2660"
@@ -10,19 +11,22 @@
     @update:model-value="handleDialogToggle"
   >
     <v-card
-      class="ai-mut-modal rounded-xl overflow-hidden elevation-10"
-      :class="{
-        'ai-mut-modal--dark': isDark,
-        'ai-mut-modal--charges': isChargesProposal,
-        'ai-mut-modal--production': isProductionProposal,
-        'ai-mut-modal--shippings': isShippingProposal,
-        'ai-mut-modal--data-entry': isDataEntryProposal,
-      }"
+      class="ai-dialog-surface ai-mut-modal d-flex flex-column overflow-hidden elevation-10"
+      :class="[
+        isDark ? 'v-theme--dark ai-mut-modal--dark' : 'v-theme--light',
+        isCompactViewport ? 'rounded-0 ai-mut-modal--fullscreen' : 'rounded-xl',
+        {
+          'ai-mut-modal--charges': isChargesProposal,
+          'ai-mut-modal--production': isProductionProposal,
+          'ai-mut-modal--shippings': isShippingProposal,
+          'ai-mut-modal--data-entry': isDataEntryProposal,
+        },
+      ]"
       :dir="isRtl ? 'rtl' : 'auto'"
     >
-      <!-- Header Hero (Charge #0D47A1..#42A5F5, Production #00695C..#26A69A, Shipping #372e7d..#6c66bb, or AI #1565C0..#42A5F5) -->
+      <!-- Sticky Header Hero (Charge #0D47A1..#42A5F5, Production #00695C..#26A69A, Shipping #372e7d..#6c66bb, or AI #1565C0..#42A5F5) -->
       <div
-        class="ai-mut-hero"
+        class="ai-dialog-header ai-mut-hero flex-shrink-0"
         :class="{
           'ai-mut-hero--charges': isChargesProposal,
           'ai-mut-hero--production': isProductionProposal,
@@ -215,6 +219,7 @@
               size="small"
               variant="text"
               color="white"
+              class="ai-mut-btn"
               :disabled="isBusy"
               :title="$t('close')"
               :aria-label="$t('close')"
@@ -224,8 +229,8 @@
         </div>
       </div>
 
-      <!-- Body -->
-      <v-card-text class="ai-mut-body pa-4 pa-sm-5">
+      <!-- Scrollable Body -->
+      <v-card-text class="ai-dialog-body ai-scroll-pane ai-mut-body pa-4 pa-sm-5">
         <!-- Dynamic Safety Banner: Data Entry Engine vs Stage 4F Shipping vs Stage 4E Production vs Stage 4D Charges vs Stage 4B Spare Parts vs Stage 4A Non-Executable -->
         <v-alert
           v-if="proposal?.executable && isDataEntryProposal"
@@ -1013,8 +1018,8 @@
                 </span>
               </div>
 
-              <div v-if="dataEntrySampleRows.length > 0" class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
-                <v-table density="compact" class="ai-mut-data-entry-sample-table">
+              <div v-if="dataEntrySampleRows.length > 0" class="rounded-xl border ai-table-scroll ai-mut-diff-wrap">
+                <v-table density="compact" fixed-header class="ai-mut-data-entry-sample-table bg-transparent">
                   <thead>
                     <tr>
                       <th class="text-start font-weight-bold" dir="ltr">#</th>
@@ -1316,8 +1321,8 @@
               <span>{{ $t('ai_mutation_production_lines_title', { count: productionLines.length }) }}</span>
             </div>
 
-            <div class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
-              <v-table density="compact" class="ai-mut-diff-table ai-mut-production-lines-table">
+            <div class="rounded-xl border ai-table-scroll ai-mut-diff-wrap">
+              <v-table density="compact" fixed-header class="ai-mut-diff-table ai-mut-production-lines-table">
                 <thead>
                   <tr>
                     <th class="text-start font-weight-bold">{{ $t('ai_mutation_production_line_article') }}</th>
@@ -1533,8 +1538,8 @@
               <span>{{ $t('ai_mutation_shipping_lines_title', { count: shippingLines.length }) }}</span>
             </div>
 
-            <div class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
-              <v-table density="compact" class="ai-mut-diff-table ai-mut-shipping-lines-table">
+            <div class="rounded-xl border ai-table-scroll ai-mut-diff-wrap">
+              <v-table density="compact" fixed-header class="ai-mut-diff-table ai-mut-shipping-lines-table">
                 <thead>
                   <tr>
                     <th class="text-start font-weight-bold">{{ $t('ai_mutation_shipping_line_article') }}</th>
@@ -1752,8 +1757,8 @@
               <span>{{ $t('ai_mutation_charges_lines_title', { count: chargeLines.length }) }}</span>
             </div>
 
-            <div class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
-              <v-table density="compact" class="ai-mut-diff-table ai-mut-charges-lines-table">
+            <div class="rounded-xl border ai-table-scroll ai-mut-diff-wrap">
+              <v-table density="compact" fixed-header class="ai-mut-diff-table ai-mut-charges-lines-table">
                 <thead>
                   <tr>
                     <th class="text-start font-weight-bold">{{ $t('ai_mutation_charges_line_article') }}</th>
@@ -1944,7 +1949,7 @@
             </div>
           </div>
 
-            <!-- Deterministic Before / After Diff Table or JSON Fallback -->
+            <!-- Deterministic Before / After Diff Cards (Mobile) or Table (Desktop) or JSON Fallback -->
           <div v-if="!isDataEntryProposal || diffRows.length > 0" class="mb-4">
             <div class="text-caption font-weight-bold text-medium-emphasis mb-2 d-flex align-center ga-1">
               <v-icon size="15" :color="dialogControlColor">mdi-file-compare</v-icon>
@@ -1953,8 +1958,39 @@
               </span>
             </div>
 
-            <div v-if="diffRows.length > 0" class="rounded-xl border overflow-hidden ai-mut-diff-wrap">
-              <v-table density="compact" class="ai-mut-diff-table">
+            <!-- Mobile / Narrow Scannable Before/After Diff Cards -->
+            <div v-if="diffRows.length > 0 && isCompactViewport" class="ai-mut-diff-cards d-flex flex-column ga-2">
+              <div
+                v-for="(row, rIdx) in diffRows"
+                :key="'mut-diff-card-' + rIdx"
+                class="ai-mut-diff-card rounded-xl border pa-3"
+              >
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <span class="text-caption font-weight-bold">{{ row.target }}</span>
+                  <v-chip size="x-small" :color="dialogControlColor" variant="tonal" class="font-weight-bold ai-mut-mono">
+                    {{ row.field }}
+                  </v-chip>
+                </div>
+                <div class="d-flex flex-column ga-1">
+                  <div class="d-flex align-center justify-space-between ga-2">
+                    <span class="text-caption text-medium-emphasis">{{ $t('ai_mutation_diff_before') }}</span>
+                    <span class="ai-mut-diff-before px-2 py-1 rounded text-caption ai-mut-mono text-break">
+                      {{ row.before }}
+                    </span>
+                  </div>
+                  <div class="d-flex align-center justify-space-between ga-2">
+                    <span class="text-caption text-medium-emphasis">{{ $t('ai_mutation_diff_after') }}</span>
+                    <span class="ai-mut-diff-after px-2 py-1 rounded text-caption ai-mut-mono text-break">
+                      {{ row.after }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Desktop Sticky-Header Scrollable Diff Table -->
+            <div v-else-if="diffRows.length > 0" class="rounded-xl border ai-table-scroll ai-mut-diff-wrap">
+              <v-table density="compact" fixed-header class="ai-mut-diff-table">
                 <thead>
                   <tr>
                     <th class="text-start font-weight-bold">{{ $t('ai_mutation_diff_target') }}</th>
@@ -1982,7 +2018,7 @@
               </v-table>
             </div>
 
-            <div v-else-if="formattedPreviewJson" class="ai-mut-json-box rounded-xl border pa-3">
+            <div v-else-if="formattedPreviewJson" class="ai-mut-json-box ai-scroll-pane rounded-xl border pa-3">
               <pre class="ai-mut-json-pre" dir="ltr">{{ formattedPreviewJson }}</pre>
             </div>
 
@@ -2058,7 +2094,7 @@
                   :error-messages="Boolean(typedChallenge) && !challengeMatches ? $t('ai_mutation_challenge_mismatch') : ''"
                   autocomplete="off"
                   spellcheck="false"
-                  class="mt-2"
+                  class="ai-input-outlined mt-2"
                 />
               </div>
             </template>
@@ -2077,15 +2113,16 @@
               prepend-inner-icon="mdi-comment-text-outline"
               :color="dialogControlColor"
               :disabled="isBusy"
+              class="ai-input-outlined"
               :class="{ 'mt-3': statusValue === 'awaiting_confirmation' }"
             />
           </div>
         </template>
       </v-card-text>
 
-      <!-- Actions Footer -->
+      <!-- Sticky Actions Footer -->
       <v-divider />
-      <v-card-actions class="pa-4 d-flex align-center flex-wrap ga-2">
+      <v-card-actions class="ai-dialog-footer px-4 py-3 d-flex align-center flex-wrap ga-2 flex-shrink-0">
         <!-- Stage 4A Locked Indicator Pill when non-executable -->
         <v-chip
           v-if="!proposal?.executable"
@@ -2167,8 +2204,9 @@
           color="red-lighten-1"
           variant="tonal"
           rounded="pill"
+          size="small"
           prepend-icon="mdi-cancel"
-          class="text-none font-weight-bold"
+          class="ai-mut-btn text-none font-weight-bold"
           :disabled="isBusy"
           @click="handleCancel"
         >
@@ -2177,9 +2215,10 @@
 
         <!-- Close -->
         <v-btn
-          variant="text"
+          variant="tonal"
           rounded="pill"
-          class="text-none"
+          size="small"
+          class="ai-mut-btn text-none font-weight-semibold"
           :disabled="isBusy"
           @click="emit('update:modelValue', false)"
         >
@@ -2192,8 +2231,9 @@
           :color="dialogControlColor"
           variant="flat"
           rounded="pill"
+          size="small"
           prepend-icon="mdi-shield-check-outline"
-          class="text-none text-white font-weight-bold px-4"
+          class="ai-mut-btn text-none text-white font-weight-bold px-4"
           :loading="loading"
           :disabled="!canSubmitConfirm"
           @click="handleConfirm"
@@ -2207,8 +2247,9 @@
           :color="proposalAccentColor"
           variant="flat"
           rounded="pill"
+          size="small"
           prepend-icon="mdi-play-circle-outline"
-          class="text-none text-white font-weight-bold px-4"
+          class="ai-mut-btn text-none text-white font-weight-bold px-4"
           :loading="executing"
           :disabled="isBusy || previewValidationErrors.length > 0"
           @click="handleExecute"
@@ -2229,7 +2270,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useTheme } from 'vuetify';
+import { useDisplay, useTheme } from 'vuetify';
 import { useAiChat } from '@/stores/aiChat';
 
 const props = defineProps({
@@ -2249,12 +2290,19 @@ const { t, locale } = useI18n();
 const store = useAiChat();
 
 let theme = null;
+let display = null;
 try {
   theme = useTheme();
 } catch {
   theme = null;
 }
+try {
+  display = useDisplay();
+} catch {
+  display = null;
+}
 const isDark = computed(() => Boolean(theme?.global?.current?.value?.dark));
+const isCompactViewport = computed(() => Boolean(display?.width?.value && display.width.value < 640));
 const isRtl = computed(() => {
   const code = String(locale.value || '').toLowerCase().split(/[-_]/)[0];
   if (['ar', 'he', 'fa', 'ur'].includes(code)) return true;
@@ -3603,9 +3651,37 @@ function handleCancel() {
 </script>
 
 <style scoped>
+.ai-mut-modal {
+  max-height: 92vh;
+  background: var(--ai-canvas, #F8FAFC);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14));
+}
+
+.ai-mut-modal--dark {
+  background: var(--ai-canvas, #0B1221);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.22));
+}
+
+.ai-mut-modal--fullscreen {
+  max-height: 100dvh;
+  height: 100dvh;
+  border: none;
+}
+
+.ai-mut-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.ai-mut-body :deep(.v-alert) {
+  flex: 0 0 auto !important;
+}
+
 .ai-mut-hero {
   background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
-  padding: 16px 20px;
+  padding: 14px 18px;
   color: #ffffff;
 }
 
@@ -4010,6 +4086,44 @@ function handleCancel() {
 
 .ai-mut-mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-mut-timer-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-mut-diff-card {
+  background: var(--ai-surface, #FFFFFF);
+  border-color: var(--ai-border, rgba(21, 101, 192, 0.16)) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-diff-card,
+.v-theme--dark .ai-mut-diff-card {
+  background: var(--ai-surface, #131B2E);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.22)) !important;
+}
+
+.ai-mut-modal--dark .ai-mut-meta-card,
+.ai-mut-modal--dark .ai-mut-confirm-panel,
+.ai-mut-modal--dark .ai-mut-json-box,
+.ai-mut-modal--dark .ai-mut-diff-wrap {
+  background: var(--ai-surface, #131B2E);
+}
+
+.ai-mut-btn {
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-mut-btn:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-mut-btn {
+    transition: none;
+    transform: none !important;
+  }
 }
 
 .ai-mut-locked-pill {
