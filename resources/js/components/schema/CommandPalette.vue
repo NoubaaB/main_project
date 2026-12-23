@@ -173,6 +173,7 @@ export default {
 
         // System & Administration
         { routeName: 'admin_users', title: t('user_management'), category: t('system_administration'), icon: 'mdi-shield-account', color: '#5C6BC0', perm: 'users.manage', keywords: ['users', 'usuarios', 'roles', 'permissions'] },
+        { routeName: 'audit_logs', title: t('audit_log_center'), category: t('system_administration'), icon: 'mdi-shield-search', color: '#7B1FA2', explicitPerms: ['users.manage', 'ai.mutations.view_audit', 'accounting.fec.view', 'ai_prompt.view'], keywords: ['audit', 'logs', 'history', 'journal', 'security', 'traceability', 'auditoria', 'journalisation'] },
         { routeName: 'profile_settings', title: t('my_profile'), category: t('system_administration'), icon: 'mdi-account-cog-outline', color: '#1976D2', keywords: ['profile', 'perfil', 'password', 'account'] },
         { routeName: 'warehouse_management', title: t('warehouse_management'), category: t('system_administration'), icon: 'mdi-warehouse', color: '#546E7A', perm: 'settings.warehouses' },
         { routeName: 'fish_management', title: t('fish_management'), category: t('system_administration'), icon: 'mdi-fish', color: '#546E7A', perm: 'settings.fish' },
@@ -194,6 +195,12 @@ export default {
       ];
 
       return items.filter(item => {
+        if (Array.isArray(item.explicitPerms) && item.explicitPerms.length > 0) {
+          return item.explicitPerms.some((p) => auth.hasExplicitPermission(p));
+        }
+        if (item.explicitPerm && item.perm) {
+          return auth.hasExplicitPermission(item.perm);
+        }
         if (!item.perm) return true;
         if (item.perm === 'users.manage') return auth.isAdmin;
         return auth.hasPermission(item.perm);
@@ -274,6 +281,7 @@ export default {
         open: this.lang === 'es' ? 'Abrir' : this.lang === 'fr' ? 'Ouvrir' : 'Open',
         close: this.lang === 'es' ? 'Cerrar' : this.lang === 'fr' ? 'Fermer' : 'Close',
         my_profile: this.lang === 'es' ? 'Mi Perfil' : this.lang === 'fr' ? 'Mon Profil' : 'My Profile',
+        audit_log_center: this.lang === 'es' ? 'Centro de Auditoría' : this.lang === 'fr' ? 'Centre d\'Audit' : 'Audit Log Center',
       };
 
       if (this.$te && this.$te(key)) {

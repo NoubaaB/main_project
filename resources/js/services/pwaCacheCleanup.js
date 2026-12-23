@@ -10,6 +10,7 @@ import { useDueInvoices } from '@/stores/DueInvoices';
 import { useWebPush } from '@/stores/WebPush';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
 import { useKpiDashboard } from '@/stores/KpiDashboard';
+import { useAuditLogs } from '@/stores/AuditLogs';
 
 export const STATIC_CACHE_ALLOWLIST = Object.freeze([
   'jupiter-static-shell-9a-v1',
@@ -278,6 +279,13 @@ export async function clearAppCachesOnAuthBoundary(options = {}) {
       const kpiDashboard = useKpiDashboard(piniaInstance);
       if (typeof kpiDashboard?.resetState === 'function') {
         kpiDashboard.resetState();
+      }
+    } catch (_) {}
+
+    try {
+      const auditLogs = useAuditLogs(piniaInstance);
+      if (typeof auditLogs?.resetState === 'function') {
+        auditLogs.resetState();
       }
     } catch (_) {}
 

@@ -158,6 +158,7 @@ export const MODULE_DEFINITIONS = [
     icon: 'mdi-cog-outline',
     routes: [
       { name: 'admin_users', titleKey: 'user_management', fallbackTitle: 'User Management', icon: 'mdi-shield-account' },
+      { name: 'audit_logs', titleKey: 'audit_log_center', fallbackTitle: 'Audit Log Center', icon: 'mdi-shield-search', color: '#7B1FA2' },
       { name: 'profile_settings', titleKey: 'my_profile', fallbackTitle: 'My Profile', icon: 'mdi-account-cog-outline' },
       { name: 'warehouse_management', titleKey: 'warehouse_management', fallbackTitle: 'Warehouses Setting', icon: 'mdi-warehouse' },
       { name: 'fish_management', titleKey: 'fish_management', fallbackTitle: 'Fish Setting', icon: 'mdi-fish' },
@@ -216,14 +217,14 @@ export function getRouteMetadata(route) {
           name: r.name,
           title: translate(r.titleKey, r.fallbackTitle),
           icon: r.icon,
-          color: mod.color,
+          color: r.color || mod.color,
         }));
 
       return {
         title,
         section,
         icon: match.icon,
-        color: mod.color,
+        color: match.color || mod.color,
         moduleKey: mod.key,
         siblings
       };

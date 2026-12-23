@@ -1273,6 +1273,14 @@ export default {
               color: '#5C6BC0',
               url: 'admin_users',
               perm: 'users.manage'
+            },
+            {
+              id: 'audit_logs',
+              icon: 'mdi-shield-search',
+              title: t('audit_log_center'),
+              color: '#7B1FA2',
+              url: 'audit_logs',
+              explicitPerms: ['users.manage', 'ai.mutations.view_audit', 'accounting.fec.view', 'ai_prompt.view']
             }
           ]
         }
@@ -1285,7 +1293,9 @@ export default {
         .map(section => {
           const filteredItems = section.items
             .map(item => {
-              if (item.perm) {
+              if (Array.isArray(item.explicitPerms) && item.explicitPerms.length > 0) {
+                if (!item.explicitPerms.some((p) => auth.hasExplicitPermission(p))) return null;
+              } else if (item.perm) {
                 if (item.explicitPerm) {
                   if (!auth.hasExplicitPermission(item.perm)) return null;
                 } else {
@@ -1643,6 +1653,7 @@ export default {
         staff: this.lang === 'es' ? 'Personal' : this.lang === 'fr' ? 'Personnel' : 'Staff',
         user: this.lang === 'es' ? 'Usuario' : this.lang === 'fr' ? 'Utilisateur' : 'User',
         accounting_fec: this.lang === 'es' ? 'FEC y Contabilidad' : this.lang === 'fr' ? 'FEC & Comptabilité' : 'FEC & Accounting',
+        audit_log_center: this.lang === 'es' ? 'Centro de Auditoría' : this.lang === 'fr' ? 'Centre d\'Audit' : 'Audit Log Center',
       };
 
       if (this.$te && this.$te(key)) {

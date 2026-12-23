@@ -76,6 +76,7 @@
   const KEEP_ALIVE_COMPONENTS = [
     'HomeDashboard',
     'KpiDashboard',
+    'AuditLogCenter',
     'ListCharge',
     'ListShipping',
     'ListProduction',

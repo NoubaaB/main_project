@@ -97,6 +97,23 @@ const routes = [
                         }
                     },
                     {
+                        path: "/audit-logs",
+                        name: "audit_logs",
+                        keeplive: true,
+                        component: () => import("@/components/audit_logs/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            const auth = useAuth();
+                            const allowed = [
+                                'users.manage',
+                                'ai.mutations.view_audit',
+                                'accounting.fec.view',
+                                'ai_prompt.view',
+                            ].some((perm) => auth.hasExplicitPermission(perm));
+                            if (allowed) next();
+                            else next({ name: 'index' });
+                        }
+                    },
+                    {
                         path: "/command",
                         name: "command",
                         keeplive: true,
