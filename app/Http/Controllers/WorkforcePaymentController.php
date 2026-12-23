@@ -2,12 +2,16 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
 use App\Models\WorkforceFortnightPayment;
+use App\Services\Kpi\KpiCacheService;
+use App\Traits\BroadcastsModelChanges;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class WorkforcePaymentController extends Controller
 {
+    use BroadcastsModelChanges;
+
     /**
      * Toggle the paid status for a single workforce period.
      */
@@ -30,6 +34,9 @@ class WorkforcePaymentController extends Controller
             ],
             ['is_paid' => $request->is_paid]
         );
+
+        KpiCacheService::bumpIfRelevant('WorkforceFortnightPayment');
+        $this->broadcastChange('WorkforceFortnightPayment', 'updated', (int) $payment->id, $payment->toArray());
 
         return response()->json([
             'message' => 'Payment status updated successfully.',
@@ -65,6 +72,16 @@ class WorkforcePaymentController extends Controller
                 ['is_paid' => $request->is_paid]
             );
         }
+
+        KpiCacheService::bumpIfRelevant('WorkforceFortnightPayment');
+        $this->broadcastBulkSummary('WorkforceFortnightPayment', 'updated', [
+            'count' => count($payments),
+            'year' => (int) $request->year,
+            'month' => (int) $request->month,
+            'fortnight_period' => (string) $request->fortnight_period,
+            'is_paid' => (bool) $request->is_paid,
+            'workforce_ids' => array_map('intval', $validWorkforceIds),
+        ]);
 
         return response()->json([
             'message' => 'Bulk payment status updated successfully.',

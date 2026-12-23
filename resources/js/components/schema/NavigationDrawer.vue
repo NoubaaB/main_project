@@ -1068,6 +1068,15 @@ export default {
               url: 'main_dashboard'
             },
             {
+              id: 'kpi_dashboard',
+              icon: 'mdi-view-dashboard-variant-outline',
+              title: t('kpi_dashboard'),
+              color: '#7B1FA2',
+              url: 'kpi_dashboard',
+              perm: 'dashboard.view',
+              explicitPerm: true
+            },
+            {
               id: 'jupiter_dashboard',
               icon: 'mdi-orbit-variant',
               title: t('jupiter_dashboard'),
@@ -1277,8 +1286,12 @@ export default {
           const filteredItems = section.items
             .map(item => {
               if (item.perm) {
-                if (item.perm === 'users.manage' && !auth.isAdmin) return null;
-                if (!auth.hasPermission(item.perm)) return null;
+                if (item.explicitPerm) {
+                  if (!auth.hasExplicitPermission(item.perm)) return null;
+                } else {
+                  if (item.perm === 'users.manage' && !auth.isAdmin) return null;
+                  if (!auth.hasPermission(item.perm)) return null;
+                }
               }
 
               if (item.children) {

@@ -79,7 +79,7 @@ class ModelChanged implements ShouldBroadcast
             'RapportANouveau' => 'accounting',
             'AccountingEntry', 'AccountingAccount', 'AccountingAccountMapping', 'AccountingFecSetting', 'AccountingFecExport' => 'accounting-fec',
             'SparePart', 'SparePartMovement', 'SparePartCategory' => 'spare-parts',
-            'Workforce', 'FortnightActivity', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
+            'Workforce', 'FortnightActivity', 'WorkforceFortnightPayment', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
             default => null,
         };
 

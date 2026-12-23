@@ -13,6 +13,7 @@ use App\Services\Accounting\AccountingEntryService;
 use App\Services\Accounting\AccountingFecPermissionGuard;
 use App\Services\Accounting\AccountingReferenceDataService;
 use App\Services\Accounting\FecExportService;
+use App\Services\Kpi\KpiCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -1026,6 +1027,8 @@ class AccountingFecController extends Controller
         User $actor,
         array $recordData = []
     ): void {
+        KpiCacheService::bumpIfRelevant($model);
+
         try {
             broadcast(new ModelChanged(
                 $model,

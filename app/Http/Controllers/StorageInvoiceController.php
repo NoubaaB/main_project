@@ -10,6 +10,7 @@ use App\Models\SejourRate;
 use App\Models\StorageInvoice;
 use App\Models\StorageInvoiceLine;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\Kpi\KpiCacheService;
 use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -103,6 +104,7 @@ class StorageInvoiceController extends Controller
         if ($existing) {
             DB::table('storage_invoice_lines')->where('storage_invoice_id', $existing->id)->delete();
             DB::table('storage_invoices')->where('id', $existing->id)->delete();
+            KpiCacheService::bumpIfRelevant('StorageInvoice');
         }
 
         $explicitRate = ($request->has('tva_rate') && $request->input('tva_rate') !== null && $request->input('tva_rate') !== '')
@@ -159,6 +161,7 @@ class StorageInvoiceController extends Controller
             });
 
             DB::commit();
+            KpiCacheService::bumpIfRelevant('StorageInvoice');
 
             $invoice->load(['warehouse.client', 'warehouse.supplier', 'generatedByUser', 'lines']);
             $this->broadcastChange('StorageInvoice', 'created', $invoice->id, $invoice->toArray());
@@ -187,6 +190,7 @@ class StorageInvoiceController extends Controller
         $this->withoutObserverBroadcast(['StorageInvoice', 'StorageInvoiceLine'], function () use ($invoice) {
             $invoice->forceDelete();
         });
+        KpiCacheService::bumpIfRelevant('StorageInvoice');
         $this->broadcastChange('StorageInvoice', 'deleted', $invoiceId, $deleteMeta);
 
         return response()->json(['message' => 'Deleted']);

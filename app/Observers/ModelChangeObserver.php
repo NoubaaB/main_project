@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Events\ModelChanged;
 use App\Services\Ai\Proactive\ChangeIntelligence\AiChangeCaptureService;
+use App\Services\Kpi\KpiCacheService;
 use App\Services\WarehouseCacheService;
 use App\Support\BroadcastPayloadHelper;
 use App\Support\TransactionAfterCommit;
@@ -288,6 +289,7 @@ class ModelChangeObserver
             if (!$isTriggerOnly) {
                 WarehouseCacheService::bumpIfRelevant($modelName);
             }
+            KpiCacheService::bumpIfRelevant($modelName);
 
             if ($shouldScheduleTrigger) {
                 if ($txToken !== null) {

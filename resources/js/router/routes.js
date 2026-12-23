@@ -58,6 +58,17 @@ const routes = [
                         component: () => import("@/components/jupiter_dashboard/index.vue")
                     },
                     {
+                        path: "/kpi-dashboard",
+                        name: "kpi_dashboard",
+                        keeplive: true,
+                        component: () => import("@/components/kpi_dashboard/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            const auth = useAuth();
+                            if (auth.hasExplicitPermission('dashboard.view')) next();
+                            else next({ name: 'index' });
+                        }
+                    },
+                    {
                         path: "/user-statistics",
                         name: "user_statistics",
                         keeplive: false,

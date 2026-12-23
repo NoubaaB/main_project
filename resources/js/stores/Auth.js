@@ -341,6 +341,9 @@ export const useAuth = defineStore("Auth", {
       if (!state.user) return false;
       return state.user.can_recover_password !== false;
     },
+    hasExplicitPermission: (state) => (key) => {
+      return hasExplicitRolePermission(state, String(key || ''));
+    },
     hasPermission: (state) => (key) => {
       const normalizedKey = String(key || '');
       if (
