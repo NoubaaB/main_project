@@ -422,17 +422,54 @@
       <!-- Right: Unified Controls Dock -->
       <div class="systembar-right">
         <div class="systembar-dock" :class="main.is_dark ? 'dock-dark' : 'dock-light'">
-          <!-- PWA Offline Indicator -->
+          <!-- PWA Network-State Indicator (Responsive Online / Offline) -->
           <v-chip
             v-if="!pwa.is_online"
             color="warning"
             variant="flat"
             size="x-small"
-            class="systembar-offline-chip pulse-warning mr-1"
+            class="systembar-offline-chip pulse-warning mr-1 font-weight-bold"
           >
-            <v-icon start size="12">mdi-wifi-off</v-icon>
-            {{ $t('offline') || 'Offline' }}
+            <v-icon size="12" class="mr-sm-1">mdi-wifi-off</v-icon>
+            <span class="d-none d-sm-inline">{{ $t('offline') || 'Offline' }}</span>
+            <v-tooltip activator="parent" location="bottom">
+              <div class="font-weight-bold">{{ $t('pwa_offline_readonly_title') }}</div>
+              <div v-if="pwa.offline_since" class="text-caption">
+                {{ $t('pwa_offline_since') }}: {{ formatDockTime(pwa.offline_since) }}
+              </div>
+            </v-tooltip>
           </v-chip>
+          <span
+            v-else
+            class="systembar-online-indicator d-inline-flex align-center mr-1"
+          >
+            <span class="systembar-online-dot"></span>
+            <span class="d-none d-lg-inline text-caption font-weight-medium ml-1 text-success">
+              {{ $t('pwa_online_status') }}
+            </span>
+            <v-tooltip activator="parent" location="bottom">
+              <div class="font-weight-bold">{{ $t('pwa_online_status') }}</div>
+              <div v-if="pwa.last_online_at" class="text-caption">
+                {{ $t('pwa_last_online_at') }}: {{ formatDockTime(pwa.last_online_at) }}
+              </div>
+            </v-tooltip>
+          </span>
+
+          <!-- PWA Update Available Indicator -->
+          <v-btn
+            v-if="pwa.update_available && pwa.is_online"
+            icon
+            variant="tonal"
+            color="#7B1FA2"
+            size="30"
+            class="dock-btn mr-1"
+            @click="pwa.applyUpdate()"
+          >
+            <v-icon size="17" color="#7B1FA2">mdi-update</v-icon>
+            <v-tooltip activator="parent" location="bottom">
+              {{ $t('pwa_update_available_title') }} — {{ $t('pwa_update_now') }}
+            </v-tooltip>
+          </v-btn>
 
           <!-- PWA Install Button -->
           <v-btn
@@ -440,10 +477,11 @@
             icon
             variant="text"
             size="32"
-            class="dock-btn bounce-btn text-info"
+            class="dock-btn bounce-btn"
+            style="color: #7B1FA2;"
             @click="pwa.triggerInstall"
           >
-            <v-icon size="18">mdi-download-network-outline</v-icon>
+            <v-icon size="18" color="#7B1FA2">mdi-download-network-outline</v-icon>
             <v-tooltip activator="parent" location="bottom">{{ $t('pwa_install_btn') }}</v-tooltip>
           </v-btn>
 
@@ -1010,7 +1048,7 @@
                         <v-chip
                           size="x-small"
                           density="compact"
-                          :color="webPush.isEnabled ? 'success' : webPush.isBlocked ? 'error' : 'info'"
+                          :color="webPush.isEnabled ? 'success' : webPush.isBlocked ? 'error' : '#7B1FA2'"
                           variant="tonal"
                           class="ml-1 font-weight-bold"
                         >
@@ -1805,12 +1843,23 @@ export default {
         this.$router.push(route).catch(() => {});
       }
     },
+    formatDockTime(iso) {
+      if (!iso) return '-';
+      try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleTimeString(this.lang || undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      } catch (_) {
+        return String(iso);
+      }
+    },
     async handleLogout() {
-      this.auth.user = null;
-      this.auth.token = null;
-      localStorage.removeItem('token');
-      this.$router.push({ name: 'login' });
-      this.auth.logout().catch(() => {});
+      await this.auth.logout();
+      this.$router.push({ name: 'login' }).catch(() => {});
     },
     isCurrentPage(item) {
       if (!item) return false;
@@ -2873,6 +2922,21 @@ export default {
   0%   { opacity: 1; transform: scale(1); }
   5%   { opacity: 0.6; transform: scale(1.15); }
   100% { opacity: 1; transform: scale(1); }
+}
+
+.systembar-online-indicator {
+  padding: 2px 6px;
+  border-radius: 9999px;
+  user-select: none;
+}
+
+.systembar-online-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4CAF50;
+  box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.22);
+  flex-shrink: 0;
 }
 
 .pulse-warning {

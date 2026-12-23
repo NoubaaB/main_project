@@ -26,6 +26,7 @@ import { useRole } from "./Role";
 import { useCompanySettings } from "./CompanySettings";
 import { useCustomChart } from "./CustomChart";
 import { useStaticCharge } from "./StaticCharge";
+import { clearAppCachesOnAuthBoundary } from "@/services/pwaCacheCleanup";
 
 export const ACCOUNTING_FEC_PERMISSIONS = [
   'accounting.fec.view',
@@ -47,6 +48,7 @@ function hasExplicitAiMutationPermission(state, key) {
 let _bootstrapRefreshTimer = null;
 let _bootstrapRefreshPromise = null;
 let _bootstrapRefreshResolvers = [];
+let _sessionExpiryPromise = null;
 
 export const useAuth = defineStore("Auth", {
   state: () => {
@@ -94,19 +96,30 @@ export const useAuth = defineStore("Auth", {
       this.user = null;
       this.token = null;
       try {
-        localStorage.removeItem("token");
+        if (typeof localStorage !== "undefined") {
+          localStorage.removeItem("token");
+        }
       } catch (_) {}
       delete axios.defaults.headers.common["Authorization"];
-      import("./aiChat")
-        .then(({ useAiChat }) => {
-          useAiChat().resetUserSessionState();
-        })
-        .catch(() => {});
+      return clearAppCachesOnAuthBoundary();
+    },
+    handleSessionExpired: async function () {
+      if (_sessionExpiryPromise) {
+        return _sessionExpiryPromise;
+      }
+      _sessionExpiryPromise = (async () => {
+        try {
+          await this.clearLocalAuth();
+        } finally {
+          _sessionExpiryPromise = null;
+        }
+      })();
+      return _sessionExpiryPromise;
     },
     attemp: async function () {
       const storedToken = localStorage.getItem("token");
       if (!storedToken || storedToken === "null" || storedToken === "undefined") {
-        this.clearLocalAuth();
+        await this.clearLocalAuth();
         return null;
       }
       this.token = storedToken;
@@ -121,7 +134,7 @@ export const useAuth = defineStore("Auth", {
         archive.loadForUser(this.user.id);
         return response.data;
       } catch (err) {
-        this.clearLocalAuth();
+        await this.clearLocalAuth();
         const path = typeof window !== "undefined" ? window.location.pathname : "";
         if (path.startsWith("/auth/reset-password") || path.startsWith("/reset-password")) {
           return null;
@@ -130,6 +143,7 @@ export const useAuth = defineStore("Auth", {
       }
     },
     login: async function (credentials = null) {
+      const previousUserId = this.user?.id ?? null;
       const payload = {
         email: (credentials?.email ?? this.model.email ?? "").trim(),
         password: credentials?.password ?? this.model.password ?? "",
@@ -139,6 +153,9 @@ export const useAuth = defineStore("Auth", {
         const err = new Error("Invalid authentication response");
         err.response = response;
         throw err;
+      }
+      if (previousUserId && String(previousUserId) !== String(response.data.user.id)) {
+        await clearAppCachesOnAuthBoundary();
       }
       this.user = response.data.user;
       // init local store
@@ -256,10 +273,14 @@ export const useAuth = defineStore("Auth", {
     },
     logout: async function () {
       try {
-        const response = await axios.post("/api/logout");
-        return response.data;
+        const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+        if (!isOnline) {
+          return null;
+        }
+        const response = await axios.post("/api/logout", {}, { timeout: 4000 }).catch(() => null);
+        return response?.data ?? null;
       } finally {
-        this.clearLocalAuth();
+        await this.clearLocalAuth();
       }
     },
     forget_password: async function (email = null, locale = null) {

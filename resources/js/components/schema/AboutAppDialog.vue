@@ -68,7 +68,7 @@
           <!-- Environment -->
           <div class="about-info-item pa-3 rounded-xl">
             <div class="d-flex align-center ga-2 text-caption text-medium-emphasis mb-1">
-              <v-icon size="14" color="info">mdi-server-network</v-icon>
+              <v-icon size="14" color="#7B1FA2">mdi-server-network</v-icon>
               <span>{{ $t('environment') || 'Environment' }}</span>
             </div>
             <div class="text-body-2 font-weight-bold text-capitalize">
@@ -79,21 +79,57 @@
           <!-- Real-Time Connectivity -->
           <div class="about-info-item pa-3 rounded-xl">
             <div class="d-flex align-center ga-2 text-caption text-medium-emphasis mb-1">
-              <v-icon size="14" :color="isSocketConnected ? 'success' : 'warning'">
-                {{ isSocketConnected ? 'mdi-lightning-bolt' : 'mdi-lightning-bolt-outline' }}
+              <v-icon size="14" :color="isOnline ? (isSocketConnected ? 'success' : 'warning') : 'warning'">
+                {{ !isOnline ? 'mdi-wifi-off' : (isSocketConnected ? 'mdi-lightning-bolt' : 'mdi-lightning-bolt-outline') }}
               </v-icon>
               <span>{{ $t('realtime_sync') || 'Realtime Sync' }}</span>
             </div>
-            <div class="text-body-2 font-weight-bold" :class="isSocketConnected ? 'text-success' : 'text-warning'">
-              {{ isSocketConnected ? ($t('connected') || 'Connected') : ($t('reconnecting') || 'Connecting...') }}
+            <div
+              class="text-body-2 font-weight-bold"
+              :class="isOnline && isSocketConnected ? 'text-success' : 'text-warning'"
+            >
+              {{
+                !isOnline
+                  ? ($t('offline') || 'Offline')
+                  : (isSocketConnected ? ($t('connected') || 'Connected') : ($t('reconnecting') || 'Connecting...'))
+              }}
             </div>
           </div>
+        </div>
+
+        <!-- PWA Update Available Banner inside About Dialog -->
+        <div
+          v-if="pwa.update_available"
+          class="about-pwa-update pa-3 rounded-xl mb-3 d-flex align-center justify-space-between flex-wrap ga-2"
+        >
+          <div class="d-flex align-center ga-2 min-w-0">
+            <v-icon size="18" color="#7B1FA2">mdi-update</v-icon>
+            <div class="min-w-0">
+              <div class="text-caption font-weight-bold" style="color: #7B1FA2;">
+                {{ $t('pwa_update_available_title') }}
+              </div>
+              <div v-if="pwa.update_detected_at" class="text-caption text-medium-emphasis">
+                {{ $t('pwa_update_detected_at') }}: {{ formatTime(pwa.update_detected_at) }}
+              </div>
+            </div>
+          </div>
+          <v-btn
+            color="#7B1FA2"
+            variant="flat"
+            size="x-small"
+            rounded="lg"
+            class="text-none font-weight-bold text-white"
+            prepend-icon="mdi-refresh"
+            @click="pwa.applyUpdate()"
+          >
+            {{ $t('pwa_update_now') }}
+          </v-btn>
         </div>
 
         <!-- Tech Stack Pill Strip -->
         <div class="d-flex align-center justify-center flex-wrap ga-2 pt-1 mb-2">
           <v-chip size="x-small" variant="tonal" color="primary">Vue 3.5</v-chip>
-          <v-chip size="x-small" variant="tonal" color="info">Vuetify 3</v-chip>
+          <v-chip size="x-small" variant="tonal" color="#42A5F5">Vuetify 3</v-chip>
           <v-chip size="x-small" variant="tonal" color="error">Laravel 12</v-chip>
           <v-chip size="x-small" variant="tonal" color="purple">PHP 8.2</v-chip>
           <v-chip size="x-small" variant="tonal" color="teal">Pusher / Echo</v-chip>
@@ -103,18 +139,33 @@
       <v-divider></v-divider>
 
       <!-- Actions Footer -->
-      <v-card-actions class="pa-4 d-flex align-center justify-space-between">
-        <v-btn
-          variant="tonal"
-          color="primary"
-          rounded="xl"
-          size="small"
-          prepend-icon="mdi-refresh"
-          :loading="checking"
-          @click="checkUpdate"
-        >
-          {{ $t('check_for_updates') || 'Check for Updates' }}
-        </v-btn>
+      <v-card-actions class="pa-4 d-flex align-center justify-space-between flex-wrap ga-2">
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <v-btn
+            variant="tonal"
+            color="#7B1FA2"
+            rounded="xl"
+            size="small"
+            prepend-icon="mdi-refresh"
+            :loading="checking"
+            @click="checkUpdate"
+          >
+            {{ $t('check_for_updates') || 'Check for Updates' }}
+          </v-btn>
+
+          <v-btn
+            v-if="pwa.isInstallable && !pwa.is_installed"
+            variant="flat"
+            color="#7B1FA2"
+            rounded="xl"
+            size="small"
+            class="text-white font-weight-bold"
+            prepend-icon="mdi-download"
+            @click="pwa.triggerInstall()"
+          >
+            {{ $t('pwa_install_btn') }}
+          </v-btn>
+        </div>
 
         <v-btn
           variant="text"
@@ -130,8 +181,9 @@
 </template>
 
 <script>
+import axios from 'axios';
 import { useMain } from '@/stores/Main';
-import { usePwa } from '@/stores/Pwa';
+import { usePwa } from '@/stores/pwa';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
 
 export default {
@@ -171,32 +223,86 @@ export default {
     }
   },
   methods: {
+    formatTime(iso) {
+      if (!iso) return '-';
+      try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleTimeString(this.main?.lang?.code || undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      } catch (_) {
+        return String(iso);
+      }
+    },
     async checkUpdate() {
+      const online = this.pwa.is_online && (typeof navigator === 'undefined' || navigator.onLine !== false);
+      if (!online) {
+        if (this.main.add_snackbar) {
+          this.main.add_snackbar({
+            show: true,
+            message: this.$t('pwa_update_check_offline'),
+            color: 'warning'
+          });
+        }
+        return;
+      }
+
       this.checking = true;
       try {
         const oldVersion = this.main.app_version;
-        await this.main.fetchAppVersion();
+        const oldBuild = this.main.app_build;
+        const [swResult, versionRes] = await Promise.all([
+          this.pwa.checkForUpdates(),
+          axios.get('/api/version', { params: { _t: Date.now() } })
+        ]);
+
+        if (versionRes?.data?.success) {
+          this.main.app_version = versionRes.data.version || this.main.app_version;
+          this.main.app_build = versionRes.data.build || this.main.app_build;
+          this.main.app_build_time = versionRes.data.build_time || this.main.app_build_time;
+          this.main.app_commit = versionRes.data.commit || this.main.app_commit;
+          this.main.app_env = versionRes.data.environment || this.main.app_env;
+        }
+
         const newVersion = this.main.app_version;
+        const newBuild = this.main.app_build;
+        const hasUpdate = Boolean(
+          this.pwa.update_available ||
+          swResult?.updateAvailable ||
+          oldVersion !== newVersion ||
+          oldBuild !== newBuild
+        );
 
         if (this.main.add_snackbar) {
-          if (oldVersion !== newVersion) {
+          if (hasUpdate) {
             this.main.add_snackbar({
               show: true,
-              message: `${this.$t('new_version_available') || 'New version detected'}: v${newVersion}!`,
-              color: 'success'
+              message: `${this.$t('new_version_available') || 'New version detected'}: v${newVersion}`,
+              color: '#7B1FA2'
             });
           } else {
             this.main.add_snackbar({
               show: true,
               message: `${this.$t('app_is_up_to_date') || 'Application is up to date'} (v${newVersion})`,
-              color: 'info'
+              color: 'success'
             });
           }
+        }
+      } catch (_) {
+        if (this.main.add_snackbar) {
+          this.main.add_snackbar({
+            show: true,
+            message: this.$t('pwa_update_check_failed'),
+            color: 'warning'
+          });
         }
       } finally {
         setTimeout(() => {
           this.checking = false;
-        }, 500);
+        }, 400);
       }
     }
   }
@@ -297,6 +403,11 @@ export default {
 .about-card--dark .about-info-item {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.about-pwa-update {
+  background: rgba(123, 31, 162, 0.08);
+  border: 1px solid rgba(123, 31, 162, 0.28);
 }
 
 .font-mono {

@@ -2343,11 +2343,8 @@ export default {
 
     async logout() {
       this.hideRailTooltip(true);
-      this.auth.user = null;
-      this.auth.token = null;
-      localStorage.removeItem('token');
-      this.$router.push({ name: 'login' });
-      this.auth.logout().catch(() => {});
+      await this.auth.logout();
+      this.$router.push({ name: 'login' }).catch(() => {});
     }
   }
 };

@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+    <meta name="theme-color" content="#7B1FA2">
+    <title>Jupiter ERP — Offline</title>
+    <style>
+        :root {
+            --bg-page: #f5f5f7;
+            --bg-card: #ffffff;
+            --text-primary: #18181b;
+            --text-secondary: #52525b;
+            --border-color: rgba(24, 24, 27, 0.1);
+            --notice-bg: rgba(245, 158, 11, 0.1);
+            --notice-border: rgba(245, 158, 11, 0.35);
+            --notice-text: #92400e;
+            --pill-bg: rgba(123, 31, 162, 0.1);
+            --pill-text: #7B1FA2;
+            --accent: #7B1FA2;
+            --accent-hover: #6A1B9A;
+            --shadow: 0 20px 50px rgba(0, 0, 0, 0.08);
+        }
+
+        html[data-theme="dark"] {
+            --bg-page: #121212;
+            --bg-card: #1e1e22;
+            --text-primary: #f4f4f5;
+            --text-secondary: #a1a1aa;
+            --border-color: rgba(255, 255, 255, 0.1);
+            --notice-bg: rgba(245, 158, 11, 0.14);
+            --notice-border: rgba(245, 158, 11, 0.35);
+            --notice-text: #fcd34d;
+            --pill-bg: rgba(186, 104, 200, 0.16);
+            --pill-text: #ce93d8;
+            --accent: #7B1FA2;
+            --accent-hover: #8E24AA;
+            --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: var(--bg-page);
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .offline-card {
+            width: 100%;
+            max-width: 480px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 18px;
+            box-shadow: var(--shadow);
+            padding: 32px 28px;
+            text-align: center;
+        }
+
+        .brand-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        .brand-logo {
+            height: 44px;
+            width: auto;
+            max-width: 180px;
+            object-fit: contain;
+        }
+
+        .brand-fallback {
+            display: none;
+            align-items: center;
+            justify-content: center;
+            width: 56px;
+            height: 56px;
+            border-radius: 14px;
+            background: rgba(123, 31, 162, 0.14);
+            color: var(--accent);
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: var(--pill-bg);
+            color: var(--pill-text);
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #f59e0b;
+            flex-shrink: 0;
+        }
+
+        h1 {
+            margin: 14px 0 10px;
+            font-size: 22px;
+            line-height: 1.3;
+            font-weight: 700;
+        }
+
+        p.subtitle {
+            margin: 0 0 18px;
+            font-size: 14px;
+            line-height: 1.6;
+            color: var(--text-secondary);
+        }
+
+        .readonly-notice {
+            text-align: left;
+            background: var(--notice-bg);
+            border: 1px solid var(--notice-border);
+            color: var(--notice-text);
+            border-radius: 12px;
+            padding: 12px 14px;
+            font-size: 13px;
+            line-height: 1.5;
+            margin-bottom: 22px;
+        }
+
+        .actions {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .retry-btn {
+            appearance: none;
+            border: none;
+            width: 100%;
+            padding: 13px 18px;
+            border-radius: 12px;
+            background: var(--accent);
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: background-color 0.15s ease, transform 0.1s ease;
+        }
+
+        .retry-btn:hover {
+            background: var(--accent-hover);
+        }
+
+        .retry-btn:active {
+            transform: scale(0.99);
+        }
+
+        .timestamp {
+            margin-top: 18px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border-color);
+            font-size: 12px;
+            color: var(--text-secondary);
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        }
+
+        @media (max-width: 480px) {
+            .offline-card {
+                padding: 24px 18px;
+            }
+
+            h1 {
+                font-size: 19px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <main class="offline-card" role="main" aria-live="polite">
+        <div class="brand-wrap">
+            <img id="jupiter-logo" class="brand-logo" src="/images/jupiter-logo.png" alt="JUPITER ERP">
+            <div id="jupiter-svg-fallback" class="brand-fallback" aria-hidden="true">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                    <path d="M2 17l10 5 10-5"></path>
+                    <path d="M2 12l10 5 10-5"></path>
+                </svg>
+            </div>
+            <span class="status-pill">
+                <span class="status-dot"></span>
+                <span id="offline-badge">Offline Mode</span>
+            </span>
+        </div>
+
+        <h1 id="offline-title">No Server Connection</h1>
+        <p id="offline-subtitle" class="subtitle">
+            Jupiter ERP cannot reach the server right now. Live inventory, accounting, and operational records require an active network connection.
+        </p>
+
+        <div id="offline-notice" class="readonly-notice">
+            Read-only notice: No ERP records are cached offline and no changes are queued for background sync. Reconnect to continue working safely.
+        </div>
+
+        <div class="actions">
+            <button id="retry-btn" class="retry-btn" type="button">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                </svg>
+                <span id="retry-label">Retry Connection</span>
+            </button>
+        </div>
+
+        <div id="checked-at" class="timestamp"></div>
+    </main>
+
+    <script>
+        (function () {
+            var copy = {
+                en: {
+                    badge: 'Offline • Read-Only',
+                    title: 'No Server Connection',
+                    subtitle: 'Jupiter ERP cannot reach the server right now. Live inventory, accounting, and operational records require an active network connection.',
+                    notice: 'Read-only safety notice: Sensitive ERP records are not cached offline, and write operations are never queued for background replay.',
+                    retry: 'Retry Connection',
+                    checked: 'Last check'
+                },
+                fr: {
+                    badge: 'Hors ligne • Lecture seule',
+                    title: 'Aucune connexion au serveur',
+                    subtitle: 'Jupiter ERP ne parvient pas à joindre le serveur actuellement. Les données de stock, de comptabilité et d’exploitation nécessitent une connexion active.',
+                    notice: 'Sécurité lecture seule : aucune donnée ERP sensible n’est mise en cache hors ligne et aucune écriture n’est mise en file d’attente.',
+                    retry: 'Réessayer la connexion',
+                    checked: 'Dernière vérification'
+                },
+                es: {
+                    badge: 'Sin conexión • Solo lectura',
+                    title: 'Sin conexión con el servidor',
+                    subtitle: 'Jupiter ERP no puede conectarse al servidor en este momento. El inventario en vivo, la contabilidad y las operaciones requieren conexión activa.',
+                    notice: 'Aviso de solo lectura: los datos ERP sensibles no se almacenan en caché sin conexión y no se encolan escrituras en segundo plano.',
+                    retry: 'Reintentar conexión',
+                    checked: 'Última comprobación'
+                }
+            };
+
+            var savedTheme = null;
+            var savedLang = 'en';
+            try {
+                savedTheme = localStorage.getItem('theme');
+                savedLang = (localStorage.getItem('language') || 'en').toLowerCase().slice(0, 2);
+            } catch (e) {}
+
+            var isDark = savedTheme ? (savedTheme === 'dark') : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+
+            var lang = copy[savedLang] ? savedLang : 'en';
+            document.documentElement.lang = lang;
+            var t = copy[lang];
+
+            var logoEl = document.getElementById('jupiter-logo');
+            var fallbackEl = document.getElementById('jupiter-svg-fallback');
+            if (logoEl) {
+                logoEl.src = isDark ? '/images/white-jupiter-logo.png' : '/images/jupiter-logo.png';
+                logoEl.addEventListener('error', function () {
+                    logoEl.style.display = 'none';
+                    if (fallbackEl) fallbackEl.style.display = 'inline-flex';
+                });
+            }
+
+            document.getElementById('offline-badge').textContent = t.badge;
+            document.getElementById('offline-title').textContent = t.title;
+            document.getElementById('offline-subtitle').textContent = t.subtitle;
+            document.getElementById('offline-notice').textContent = t.notice;
+            document.getElementById('retry-label').textContent = t.retry;
+
+            function updateTimestamp() {
+                var now = new Date();
+                var formatted = now.toLocaleString(lang === 'fr' ? 'fr-FR' : (lang === 'es' ? 'es-ES' : 'en-US'));
+                document.getElementById('checked-at').textContent = t.checked + ': ' + formatted;
+            }
+
+            updateTimestamp();
+
+            document.getElementById('retry-btn').addEventListener('click', function () {
+                updateTimestamp();
+                window.location.reload();
+            });
+        })();
+    </script>
+</body>
+</html>

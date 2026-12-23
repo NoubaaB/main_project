@@ -1,12 +1,14 @@
 {
+    "id": "/",
     "name": "Jupiter App",
     "short_name": "Jupiter",
     "description": "Jupiter Fish Processing ERP & Inventory Management",
     "start_url": "/",
+    "scope": "/",
     "display": "standalone",
     "orientation": "any",
     "background_color": "#121212",
-    "theme_color": "#FFFFFF",
+    "theme_color": "#7B1FA2",
     "categories": [
         "productivity",
         "business"
@@ -46,7 +48,7 @@
             "src": "/storage/icons/icon-192x192.png",
             "sizes": "192x192",
             "type": "image/png",
-            "purpose": "any maskable"
+            "purpose": "any"
         },
         {
             "src": "/storage/icons/icon-384x384.png",
@@ -58,7 +60,19 @@
             "src": "/storage/icons/icon-512x512.png",
             "sizes": "512x512",
             "type": "image/png",
-            "purpose": "any maskable"
+            "purpose": "any"
+        },
+        {
+            "src": "/storage/icons/icon-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "/storage/icons/icon-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
         }
     ]
 }

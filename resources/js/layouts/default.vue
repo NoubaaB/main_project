@@ -27,6 +27,7 @@
 
     <!-- main start -->
     <v-main>
+      <PwaStatusBanner />
       <v-container
         fluid
         :class="[!auth.is_auth ? 'pa-0 fill-height auth-page-container' : 'pt-4']"
@@ -66,6 +67,7 @@
   import UnresolvedIssuesDialog from "@/components/shared/UnresolvedIssuesDialog.vue";
   import DueInvoicesSnackbar from "@/components/shared/DueInvoicesSnackbar.vue";
   import AiAssistantWidget from "@/components/ai/AiAssistantWidget.vue";
+  import PwaStatusBanner from "@/components/pwa/PwaStatusBanner.vue";
   import  { useAuth } from "@/stores/Auth";
   import {useMain} from "@/stores/Main";
   import pinia from "@/stores";
@@ -140,7 +142,8 @@
         UnresolvedIssuesSnackbar,
         UnresolvedIssuesDialog,
         DueInvoicesSnackbar,
-        AiAssistantWidget
+        AiAssistantWidget,
+        PwaStatusBanner
       },
       data() {
         return {
