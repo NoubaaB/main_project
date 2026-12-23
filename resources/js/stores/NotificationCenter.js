@@ -29,6 +29,8 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    { name: 'fortnight_management',     paramKey: null },
     RapportANouveau:      { name: 'list_supplier_invoice',    paramKey: null },
     AiTriggerAlert:       { name: 'home',                     paramKey: null },
+    charge_reminder:      { name: 'view_charge',              paramKey: 'id' },
+    ChargeReminder:       { name: 'view_charge',              paramKey: 'id' },
     CustomChart:          { name: 'chart_management',         paramKey: null },
     SparePart:            { name: 'spare_parts_management',   paramKey: null },
     SparePartCategory:    { name: 'spare_parts_management',   paramKey: null, query: { tab: 'categories' } },
@@ -38,6 +40,8 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
   /* ── Module → List route mapping for bulk summary notifications ── */
   const listRouteMap = {
     Charge:            { name: 'list_charge' },
+    charge_reminder:   { name: 'list_charge', query: { tab: 'reminders' } },
+    ChargeReminder:    { name: 'list_charge', query: { tab: 'reminders' } },
     Production:        { name: 'production_list' },
     Shipping:          { name: 'list_shipping' },
     SparePart:         { name: 'spare_parts_management' },
@@ -62,6 +66,8 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    '#66BB6A',
     RapportANouveau:      '#7B1FA2',
     AiTriggerAlert:       '#42A5F5',
+    charge_reminder:      '#42A5F5',
+    ChargeReminder:       '#42A5F5',
     CustomChart:          '#00BCD4',
     SparePart:            '#2563EB',
     SparePartCategory:    '#2563EB',
@@ -85,6 +91,8 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    'mdi-account-hard-hat',
     RapportANouveau:      'mdi-book-open-page-variant-outline',
     AiTriggerAlert:       'mdi-robot-excited-outline',
+    charge_reminder:      'mdi-bell-ring-outline',
+    ChargeReminder:       'mdi-bell-ring-outline',
     CustomChart:          'mdi-chart-areaspline',
     SparePart:            'mdi-tools',
     SparePartCategory:    'mdi-shape-outline',
@@ -108,6 +116,8 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     FortnightActivity:    'notification_fortnight_activity',
     RapportANouveau:      'notification_rapport_a_nouveau',
     AiTriggerAlert:       'notification_ai_trigger_alert',
+    charge_reminder:      'notification_charge_reminder',
+    ChargeReminder:       'notification_charge_reminder',
     CustomChart:          'notification_custom_chart',
     SparePart:            'notification_spare_part',
     SparePartCategory:    'notification_spare_part_category',
@@ -180,6 +190,13 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     }
   }
 
+  function hasExplicitRolePermission(auth, permissionKey) {
+    if (!auth?.user) return false;
+    if (!permissionKey) return true;
+    const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
+    return perms.includes(permissionKey);
+  }
+
   /**
    * Handle a real-time WebSocket notification.
    * Called from OnlineUsers store when a model change event arrives.
@@ -187,9 +204,10 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
   function handleRealtimeNotification(eventData) {
     if (!eventData) return;
     const auth = useAuth();
+    const isChargeReminder = eventData.model === 'charge_reminder' || eventData.model === 'ChargeReminder';
 
-    // Don't notify the actor
-    if (eventData.actor_id && auth.user?.id && Number(eventData.actor_id) === Number(auth.user.id)) return;
+    // Don't notify the actor (except user-scoped ChargeReminder trigger alerts owned by this user)
+    if (!isChargeReminder && eventData.actor_id && auth.user?.id && Number(eventData.actor_id) === Number(auth.user.id)) return;
 
     const rd = (eventData.record_data && typeof eventData.record_data === 'object') ? eventData.record_data : {};
     // Suppress noisy per-record bulk part broadcasts; wait for single is_bulk_summary
@@ -199,6 +217,25 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     if (eventData.model === 'RapportANouveau') {
       if (eventData.action === 'deleted') return;
       if (!isChefAccountingUser(auth, eventData)) return;
+    } else if (isChargeReminder) {
+      if (eventData.action && eventData.action !== 'threshold_reached' && eventData.action !== 'triggered') {
+        return;
+      }
+      const targetUserId = rd.target_user_id ?? rd.user_id ?? eventData.user_id ?? null;
+      // Strict owner-only enforcement with ZERO isSuperAdmin bypass
+      if (!auth.user?.id || targetUserId === null || targetUserId === undefined || Number(targetUserId) !== Number(auth.user.id)) {
+        return;
+      }
+      const reqPerms = Array.isArray(rd.required_permissions) ? rd.required_permissions : [];
+      if (eventData.permission_key && !hasExplicitRolePermission(auth, eventData.permission_key)) {
+        return;
+      }
+      if (reqPerms.length > 0 && !reqPerms.every(p => hasExplicitRolePermission(auth, p))) {
+        return;
+      }
+      if (!hasExplicitRolePermission(auth, 'charges.view')) {
+        return;
+      }
     } else if (eventData.model === 'AiTriggerAlert') {
       const targetUserId = rd.target_user_id ?? rd.user_id;
       if (targetUserId && auth.user?.id && Number(targetUserId) !== Number(auth.user.id) && !auth.isSuperAdmin) {
@@ -239,8 +276,9 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
     }
 
     // Build a notification object matching the DB format
+    const resolvedNotifId = rd.notification_id || eventData.notification_id || `rt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const notification = {
-      id: `rt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: resolvedNotifId,
       user_id: auth.user?.id,
       type: eventData.model,
       action: eventData.action,
@@ -285,6 +323,17 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
         return { name: rd.route_name.trim() };
       }
       return null;
+    }
+    if (notification.type === 'charge_reminder' || notification.type === 'ChargeReminder') {
+      if (typeof rd.route_path === 'string' && rd.route_path.trim() !== '') {
+        return rd.route_path.trim();
+      }
+      const isTriggerAlert = !notification.action || notification.action === 'threshold_reached' || notification.action === 'triggered';
+      const targetChargeId = Number(rd.triggered_charge_id || rd.charge_id || (isTriggerAlert ? notification.record_id : 0) || 0);
+      if (targetChargeId > 0) {
+        return { name: 'view_charge', params: { id: targetChargeId } };
+      }
+      return { name: 'list_charge', query: { tab: 'reminders' } };
     }
     if (typeof rd.route_path === 'string' && rd.route_path.trim() !== '') {
       return rd.route_path.trim();

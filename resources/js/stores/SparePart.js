@@ -19,6 +19,10 @@ const API_MOVEMENTS = '/api/spare-part-movements';
 
 let _summaryRefreshTimer = null;
 let _categoriesRefreshTimer = null;
+let _partsRefreshTimer = null;
+let _movementsRefreshTimer = null;
+const _recentSparePartWs = new Map();
+const SPARE_WS_DEDUP_MS = 1200;
 
 function createDefaultSummary() {
   return {
@@ -104,6 +108,12 @@ export const useSparePart = defineStore('spare_part', {
         if (!data || !data.model) return;
         if (data.model === 'SupplierInvoice' || data.model === 'ClientInvoice') {
           this.handleInvoiceWsEvent(data);
+        } else if (
+          data.model === 'SparePart' ||
+          data.model === 'SparePartCategory' ||
+          data.model === 'SparePartMovement'
+        ) {
+          this.handleWsUpdate(data);
         }
       });
     },
@@ -358,6 +368,26 @@ export const useSparePart = defineStore('spare_part', {
         _categoriesRefreshTimer = null;
         this.fetchCategories(true).catch(() => {});
       }, 250);
+    },
+
+    _schedulePartsRefresh() {
+      if (_partsRefreshTimer) {
+        clearTimeout(_partsRefreshTimer);
+      }
+      _partsRefreshTimer = setTimeout(() => {
+        _partsRefreshTimer = null;
+        this.fetchParts(this.lastPartsParams || {}, true).catch(() => {});
+      }, 150);
+    },
+
+    _scheduleMovementsRefresh() {
+      if (_movementsRefreshTimer) {
+        clearTimeout(_movementsRefreshTimer);
+      }
+      _movementsRefreshTimer = setTimeout(() => {
+        _movementsRefreshTimer = null;
+        this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+      }, 150);
     },
 
     _applyMovementResponse(data) {
@@ -773,7 +803,7 @@ export const useSparePart = defineStore('spare_part', {
       if (!payload || typeof payload !== 'object') return;
 
       const parsed = extractWsPayload(payload);
-      const { action, recordId, recordData, isBulk } = parsed;
+      const { action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = parsed;
       const inferredModel =
         parsed.model ||
         payload.model ||
@@ -783,18 +813,62 @@ export const useSparePart = defineStore('spare_part', {
           ? 'SparePartCategory'
           : 'SparePart');
 
+      const hasDeletedIdsList =
+        action === 'deleted' &&
+        Array.isArray(recordData?.deleted_ids) &&
+        recordData.deleted_ids.length > 0;
+      const isBulkEvent = Boolean(
+        isBulk ||
+        isBulkSummary ||
+        (requiresRefresh && !recordId) ||
+        Boolean(recordData?.requires_refresh || payload.requires_refresh) ||
+        (!recordId && !hasDeletedIdsList)
+      );
+
+      // Deduplicate identical OnlineUsers.updateLocalStore() + mitt.emit('model-changed') pairs
+      const rd = (recordData && typeof recordData === 'object') ? recordData : {};
+      const dedupAction = isBulkEvent ? 'bulk' : action;
+      const dedupId = isBulkEvent ? 0 : recordId;
+      const dedupSourceRef = String(
+        rd.batch_uuid || payload.batch_uuid || rd.proposal_uuid || payload.proposal_uuid || ''
+      );
+      const dedupRowSig = isBulkEvent
+        ? `${Number(rd.inserted_count || 0)}:${Number(rd.updated_count || 0)}:${Number(rd.deleted_count || 0)}:${Number(rd.rolled_back_count || 0)}:${Number(rd.affected_count || 0)}`
+        : `${rd.updated_at ?? ''}|${rd.current_stock ?? rd.stock_after ?? ''}`;
+      const dedupKey = `${inferredModel}|${dedupAction}|${dedupId}|${dedupSourceRef}|${dedupRowSig}`;
+      const now = Date.now();
+      const prevTs = _recentSparePartWs.get(dedupKey);
+      if (prevTs && (now - prevTs) < SPARE_WS_DEDUP_MS) {
+        return;
+      }
+      _recentSparePartWs.set(dedupKey, now);
+      if (_recentSparePartWs.size > 100) {
+        for (const [k, ts] of _recentSparePartWs.entries()) {
+          if (now - ts >= SPARE_WS_DEDUP_MS) _recentSparePartWs.delete(k);
+        }
+      }
+
       this._lastWsSeq += 1;
 
-      if (isBulk) {
+      if (isBulkEvent) {
         if (inferredModel === 'SparePartCategory') {
           if (this.hasLoadedCategories) {
-            this.fetchCategories(true).catch(() => {});
+            this._scheduleCategoriesRefresh();
+          }
+          if (this.hasLoadedParts) {
+            this._schedulePartsRefresh();
           }
           return;
         }
         if (inferredModel === 'SparePartMovement') {
           if (this.hasLoadedMovements) {
-            this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+            this._scheduleMovementsRefresh();
+          }
+          if (this.hasLoadedParts) {
+            this._schedulePartsRefresh();
+          }
+          if (this.currentPart?.id) {
+            this.fetchPartDetail(this.currentPart.id).catch(() => {});
           }
           this.invalidateSummary();
           if (this.hasLoadedSummary) {
@@ -803,7 +877,16 @@ export const useSparePart = defineStore('spare_part', {
           return;
         }
         if (this.hasLoadedParts) {
-          this.fetchParts(this.lastPartsParams || {}, true).catch(() => {});
+          this._schedulePartsRefresh();
+        }
+        if (this.hasLoadedCategories) {
+          this._scheduleCategoriesRefresh();
+        }
+        if (this.hasLoadedMovements) {
+          this._scheduleMovementsRefresh();
+        }
+        if (this.currentPart?.id) {
+          this.fetchPartDetail(this.currentPart.id).catch(() => {});
         }
         this.invalidateSummary();
         if (this.hasLoadedSummary) {
@@ -813,7 +896,7 @@ export const useSparePart = defineStore('spare_part', {
       }
 
       if (inferredModel === 'SparePartCategory') {
-        if (action === 'deleted' && Array.isArray(recordData?.deleted_ids)) {
+        if (hasDeletedIdsList) {
           this._removeCategoriesLocally(recordData.deleted_ids);
           return;
         }
@@ -823,6 +906,11 @@ export const useSparePart = defineStore('spare_part', {
           { action, record_id: recordId, record_data: recordData },
           { prepend: false }
         );
+
+        if (res.needsFullRefresh) {
+          if (this.hasLoadedCategories) this._scheduleCategoriesRefresh();
+          return;
+        }
 
         if (action === 'deleted' && recordId) {
           this._removeCategoriesLocally([recordId]);
@@ -850,6 +938,14 @@ export const useSparePart = defineStore('spare_part', {
             mapFn: (r, prev) => this._normalizeMovement(r, prev),
           }
         );
+
+        if (res.needsFullRefresh) {
+          if (this.hasLoadedMovements) this._scheduleMovementsRefresh();
+          if (this.hasLoadedParts) this._schedulePartsRefresh();
+          this.invalidateSummary();
+          if (this.hasLoadedSummary) this._scheduleSummaryRefresh();
+          return;
+        }
 
         const partId = Number(recordData?.spare_part_id || 0);
         if (partId && this.currentPart && Number(this.currentPart.id) === partId) {
@@ -886,7 +982,7 @@ export const useSparePart = defineStore('spare_part', {
         }
 
         if (res.needsSingleFetchId && this.hasLoadedMovements) {
-          this.fetchMovements(this.lastMovementsParams || {}, true).catch(() => {});
+          this._scheduleMovementsRefresh();
         }
 
         this.invalidateSummary();
@@ -897,7 +993,7 @@ export const useSparePart = defineStore('spare_part', {
       }
 
       // Default: SparePart model
-      if (action === 'deleted' && Array.isArray(recordData?.deleted_ids)) {
+      if (hasDeletedIdsList) {
         this._removePartsLocally(recordData.deleted_ids);
         return;
       }
@@ -910,6 +1006,13 @@ export const useSparePart = defineStore('spare_part', {
           mapFn: (r, prev) => this._normalizePart(r, prev),
         }
       );
+
+      if (res.needsFullRefresh) {
+        if (this.hasLoadedParts) this._schedulePartsRefresh();
+        this.invalidateSummary();
+        if (this.hasLoadedSummary) this._scheduleSummaryRefresh();
+        return;
+      }
 
       if (res.needsSingleFetchId && this.hasLoadedParts) {
         this.fetchPartDetail(res.needsSingleFetchId).catch(() => {});

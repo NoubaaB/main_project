@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\Inventory;
 use App\Models\DetailInventory;
+use App\Models\StockLotMovement;
 use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Models\WarehouseStockReset;
 use App\Rules\WarehouseStockScopeRule;
+use App\Services\Stock\StockLotLedgerService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +40,8 @@ class InventoryController extends Controller
             'details.*.nbr_box' => 'nullable|numeric|min:0',
             'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'details.*.selected_balance_id' => 'nullable|integer',
+            'details.*.entry_bon' => 'nullable|string|max:120',
         ]);
 
         $inventory = $this->withoutObserverBroadcast(['Inventory', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data) {
@@ -80,6 +84,7 @@ class InventoryController extends Controller
             'detailInventories.detailInventoryCategory',
             'detailInventories.packageType',
             'detailInventories.warehouse',
+            'detailInventories.selectedBalance',
             'detailInventories.stockable'
         );
         return response()->json(['inventory' => $inventory]);
@@ -103,6 +108,8 @@ class InventoryController extends Controller
             'details.*.nbr_box' => 'nullable|numeric|min:0',
             'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'details.*.selected_balance_id' => 'nullable|integer',
+            'details.*.entry_bon' => 'nullable|string|max:120',
         ]);
 
         $oldData = $inventory->toArray();
@@ -219,7 +226,7 @@ class InventoryController extends Controller
     }
 
     /**
-     * Process warehouse balance for a detail inventory.
+     * Process warehouse balance for a detail inventory via StockLotLedgerService.
      */
     private function processWarehouseOperation(DetailInventory $di, Inventory $inventory): void
     {
@@ -234,84 +241,174 @@ class InventoryController extends Controller
             return;
         }
 
-        $weight = $di->weight ?? 0;
-        $totalPrice = $di->total_price ?? 0;
-        $packages = $di->nbr_box ?? 0;
-        $trackingNumber = $inventory->inventory_tracking_number[0] ?? null;
+        $weight = round((float) ($di->weight ?? 0), 2);
+        $totalPrice = round((float) ($di->total_price ?? 0), 2);
+        $packages = round((float) ($di->nbr_box ?? 0), 2);
+        if ($weight <= 0 && $packages <= 0) {
+            return;
+        }
+
+        $headerTracking = $inventory->inventory_tracking_number[0] ?? null;
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
 
         if ($di->warehouse_operation === 'stock_in') {
-            WarehouseBalance::create([
+            $hasExplicitDetailBon = WarehouseBalance::normalizeBon($di->entry_bon !== null ? (string) $di->entry_bon : null) !== null;
+            $rawBon = $di->entry_bon ?: $headerTracking;
+            $entryBon = WarehouseBalance::normalizeBon($rawBon !== null ? (string) $rawBon : null);
+
+            if ($entryBon !== null && !$hasExplicitDetailBon) {
+                $cleanType = WarehouseBalance::normalizeStockableType((string) $di->stockable_type);
+                $siblingIds = $inventory->detailInventories()
+                    ->where('id', '!=', $di->id)
+                    ->pluck('id')
+                    ->all();
+
+                if (!empty($siblingIds)) {
+                    $baseBon = $entryBon;
+                    $candidateBon = $baseBon;
+                    $suffix = 2;
+                    while (WarehouseBalance::query()
+                        ->where('source_type', 'DetailInventory')
+                        ->whereIn('source_id', $siblingIds)
+                        ->where('warehouse_id', $di->warehouse_id)
+                        ->where('stockable_id', $di->stockable_id)
+                        ->whereIn('stockable_type', [$cleanType, 'App\\Models\\' . $cleanType])
+                        ->where('entry_bon', $candidateBon)
+                        ->whereNull('deleted_at')
+                        ->exists()) {
+                        $candidateBon = "{$baseBon}-{$suffix}";
+                        $suffix++;
+                    }
+                    $entryBon = $candidateBon;
+                }
+            }
+
+            $result = $ledger->recordEntry([
                 'warehouse_id' => $di->warehouse_id,
                 'stockable_type' => $di->stockable_type,
                 'stockable_id' => $di->stockable_id,
-                'reception_tracking_number' => $trackingNumber,
-                'warehouse_operation' => 'stock_in',
-                'date' => $inventory->date,
-                'total_weight' => $weight,
-                'remaining_weight' => $weight,
-                'total_price' => $totalPrice,
-                'unit_price' => $di->unit_price ?? 0,
+                'entry_bon' => $entryBon,
+                'movement_date' => $inventory->date,
+                'weight' => $weight,
                 'package_count' => $packages,
+                'unit_price' => $di->unit_price ?? 0,
+                'total_price' => $totalPrice,
                 'package_type_id' => $di->package_type_id,
-                'supplier_name' => null,
-                'origin_name' => null,
-                'fishery_name' => null,
+                'reference_code' => $entryBon ?? "INV-{$inventory->id}",
                 'source_type' => 'DetailInventory',
                 'source_id' => $di->id,
-                'is_finished' => false,
+            ], $actor, [
+                'allow_legacy_blank_bon' => $entryBon === null,
+                'skip_wap_override' => true,
             ]);
+
+            if ($di->entry_bon !== $result['lot']->entry_bon) {
+                $di->forceFill(['entry_bon' => $result['lot']->entry_bon])->saveQuietly();
+            }
         } else {
             // stock_out
-            $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $di->stockable_type), '\\/');
-            $typeVariants = array_values(array_unique([$di->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
-            $balance = WarehouseBalance::where('warehouse_id', $di->warehouse_id)
-                ->whereIn('stockable_type', $typeVariants)
-                ->where('stockable_id', $di->stockable_id)
-                ->where('warehouse_operation', 'stock_in')
-                ->where('is_finished', false)
-                ->when($trackingNumber, fn($q) => $q->where('reception_tracking_number', $trackingNumber))
-                ->orderBy('date', 'asc')
-                ->first();
+            $explicitBalId = $di->selected_balance_id ? (int) $di->selected_balance_id : null;
+            $explicitBon = WarehouseBalance::normalizeBon($di->entry_bon !== null ? (string) $di->entry_bon : null);
 
-            if ($balance) {
-                WarehouseBalanceOperation::create([
-                    'warehouse_balance_id' => $balance->id,
-                    'date' => $inventory->date,
+            if ($explicitBalId !== null || $explicitBon !== null) {
+                $result = $ledger->recordExit([
+                    'selected_balance_id' => $explicitBalId,
+                    'entry_bon' => $explicitBon,
+                    'warehouse_id' => $di->warehouse_id,
+                    'stockable_type' => $di->stockable_type,
+                    'stockable_id' => $di->stockable_id,
                     'weight' => $weight,
+                    'package_count' => $packages,
                     'unit_price' => $di->unit_price ?? 0,
                     'total_price' => $totalPrice,
-                    'package_count' => $packages,
+                    'movement_type' => StockLotMovement::TYPE_ADJUSTMENT,
+                    'movement_date' => $inventory->date,
+                    'reference_code' => $headerTracking ?? "INV-{$inventory->id}",
                     'source_type' => 'DetailInventory',
                     'source_id' => $di->id,
-                    'client_name' => null,
-                ]);
-                $balance->recalculateRemaining();
+                ], $actor);
+
+                $di->forceFill([
+                    'selected_balance_id' => $result['lot']->id,
+                    'entry_bon' => $result['lot']->entry_bon,
+                ])->saveQuietly();
+            } else {
+                // Legacy stock_out matched by inventory tracking number if present
+                $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $di->stockable_type), '\\/');
+                $typeVariants = array_values(array_unique([$di->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
+                $balance = WarehouseBalance::where('warehouse_id', $di->warehouse_id)
+                    ->whereIn('stockable_type', $typeVariants)
+                    ->where('stockable_id', $di->stockable_id)
+                    ->where('warehouse_operation', 'stock_in')
+                    ->where('is_finished', false)
+                    ->when($headerTracking, fn ($q) => $q->where('reception_tracking_number', $headerTracking))
+                    ->orderBy('date', 'asc')
+                    ->first();
+
+                if ($balance) {
+                    $result = $ledger->recordExit([
+                        'warehouse_balance_id' => $balance->id,
+                        'warehouse_id' => $di->warehouse_id,
+                        'stockable_type' => $di->stockable_type,
+                        'stockable_id' => $di->stockable_id,
+                        'weight' => $weight,
+                        'package_count' => $packages,
+                        'unit_price' => $di->unit_price ?? 0,
+                        'total_price' => $totalPrice,
+                        'movement_type' => StockLotMovement::TYPE_ADJUSTMENT,
+                        'movement_date' => $inventory->date,
+                        'reference_code' => $headerTracking ?? "INV-{$inventory->id}",
+                        'source_type' => 'DetailInventory',
+                        'source_id' => $di->id,
+                    ], $actor);
+
+                    $di->forceFill([
+                        'selected_balance_id' => $result['lot']->id,
+                        'entry_bon' => $result['lot']->entry_bon,
+                    ])->saveQuietly();
+                }
             }
         }
     }
 
     /**
-     * Reverse all warehouse operations for an inventory's detail inventories.
+     * Reverse all warehouse operations for an inventory's detail inventories via StockLotLedgerService.
      */
     private function reverseWarehouseOperations(Inventory $inventory): void
     {
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
+
         foreach ($inventory->detailInventories as $di) {
-            if (!$di->warehouse_id || !$di->stockable_type || !$di->stockable_id) continue;
+            if (!$di->warehouse_id || !$di->stockable_type || !$di->stockable_id) {
+                continue;
+            }
 
-            if ($di->warehouse_operation === 'stock_in') {
-                WarehouseBalance::where('source_type', 'DetailInventory')
-                    ->where('source_id', $di->id)
-                    ->delete();
-            } else {
-                $ops = WarehouseBalanceOperation::where('source_type', 'DetailInventory')
-                    ->where('source_id', $di->id)
-                    ->get();
+            $reversals = $ledger->reverseBySource(
+                'DetailInventory',
+                (int) $di->id,
+                "Inventory #{$inventory->id} reversed",
+                $actor
+            );
 
-                foreach ($ops as $op) {
-                    $balance = $op->warehouseBalance;
-                    $op->delete();
-                    if ($balance) {
-                        $balance->recalculateRemaining();
+            // Legacy fallback if a pre-ledger detail had no stock_lot_movements rows
+            if (empty($reversals)) {
+                if ($di->warehouse_operation === 'stock_in') {
+                    WarehouseBalance::where('source_type', 'DetailInventory')
+                        ->where('source_id', $di->id)
+                        ->delete();
+                } else {
+                    $ops = WarehouseBalanceOperation::where('source_type', 'DetailInventory')
+                        ->where('source_id', $di->id)
+                        ->get();
+
+                    foreach ($ops as $op) {
+                        $balance = $op->warehouseBalance;
+                        $op->delete();
+                        if ($balance) {
+                            $balance->recalculateRemaining();
+                        }
                     }
                 }
             }
@@ -459,35 +556,44 @@ class InventoryController extends Controller
                         'balances_affected_count' => 0,
                     ]);
 
-                    foreach ($balances as $balance) {
-                        $clearedWeight = (float) $balance->remaining_weight;
-                        $clearedPrice = (float) ($balance->effective_total_price ?: round(($balance->unit_price ?? 0) * $clearedWeight, 2));
-                        $clearedPkgs = (float) ($balance->package_count ?? 0);
+                    $ledger = app(StockLotLedgerService::class);
+                    $actor = auth()->user();
+                    $affectedCount = 0;
 
-                        WarehouseBalanceOperation::create([
+                    foreach ($balances as $balance) {
+                        $isPkg = WarehouseBalance::normalizeStockableType((string) $balance->stockable_type) === 'PackageType';
+                        $clearedWeight = max(0.0, round((float) $balance->remaining_weight, 2));
+                        $alreadyOutPkgs = (float) $balance->operations()->sum('package_count');
+                        $clearedPkgs = max(0.0, round((float) ($balance->package_count ?? 0) - $alreadyOutPkgs, 2));
+
+                        if (($isPkg && $clearedPkgs <= 0.001) || (!$isPkg && $clearedWeight <= 0.001 && $clearedPkgs <= 0.001)) {
+                            continue;
+                        }
+
+                        $clearedPrice = (float) ($balance->effective_total_price ?: round(($balance->unit_price ?? 0) * ($isPkg ? $clearedPkgs : $clearedWeight), 2));
+
+                        $ledger->recordAdjustment([
                             'warehouse_balance_id' => $balance->id,
-                            'date' => $data['date'],
-                            'weight' => $clearedWeight,
-                            'package_count' => $clearedPkgs,
-                            'unit_price' => $balance->unit_price ?? 0,
-                            'total_price' => $clearedPrice,
+                            'signed_weight' => -$clearedWeight,
+                            'signed_packages' => -$clearedPkgs,
+                            'movement_date' => $data['date'],
+                            'reason' => !empty($data['reason']) ? $data['reason'] : 'Stock Reset Checkpoint',
+                            'reference_code' => "RESET-{$resetRecord->id}",
                             'source_type' => 'WarehouseStockReset',
                             'source_id' => $resetRecord->id,
-                            'client_name' => 'Stock Reset Checkpoint',
-                        ]);
-
-                        $balance->recalculateRemaining();
+                        ], $actor);
 
                         $totalWeight += $clearedWeight;
                         $totalPrice += $clearedPrice;
                         $distinctArticles[$balance->stockable_type . '_' . $balance->stockable_id] = true;
+                        $affectedCount++;
                     }
 
                     $resetRecord->update([
                         'total_weight_cleared' => round($totalWeight, 2),
                         'total_price_cleared' => round($totalPrice, 2),
                         'articles_count' => count($distinctArticles),
-                        'balances_affected_count' => $balances->count(),
+                        'balances_affected_count' => $affectedCount,
                     ]);
 
                     $warehouse->recalculateTotalWeight();
@@ -497,7 +603,7 @@ class InventoryController extends Controller
 
                     $totalClearedWeightAll += $totalWeight;
                     $totalClearedPriceAll += $totalPrice;
-                    $totalBalancesAffectedAll += $balances->count();
+                    $totalBalancesAffectedAll += $affectedCount;
                 }
 
                 return [
@@ -542,15 +648,28 @@ class InventoryController extends Controller
                 $reset = WarehouseStockReset::findOrFail($id);
                 $whId = (int) $reset->warehouse_id;
 
-                $ops = WarehouseBalanceOperation::where('source_type', 'WarehouseStockReset')
-                    ->where('source_id', $reset->id)
-                    ->get();
+                $ledger = app(StockLotLedgerService::class);
+                $actor = auth()->user();
 
-                foreach ($ops as $op) {
-                    $balance = $op->warehouseBalance;
-                    $op->delete();
-                    if ($balance) {
-                        $balance->recalculateRemaining();
+                $reversals = $ledger->reverseBySource(
+                    'WarehouseStockReset',
+                    (int) $reset->id,
+                    "Stock reset #{$reset->id} undone",
+                    $actor
+                );
+
+                // Legacy fallback if pre-ledger stock reset had no stock_lot_movements rows
+                if (empty($reversals)) {
+                    $ops = WarehouseBalanceOperation::where('source_type', 'WarehouseStockReset')
+                        ->where('source_id', $reset->id)
+                        ->get();
+
+                    foreach ($ops as $op) {
+                        $balance = $op->warehouseBalance;
+                        $op->delete();
+                        if ($balance) {
+                            $balance->recalculateRemaining();
+                        }
                     }
                 }
 

@@ -1,8 +1,6 @@
 <template>
   <v-app-bar
-    style="z-index: 1002"
     height="58"
-    width="100vw"
     flat
     :class="['systembar-premium', main.is_dark ? 'systembar-dark' : 'systembar-light']"
     elevation="0"
@@ -17,7 +15,7 @@
           color="primary"
           size="36"
           class="systembar-nav-toggle-btn"
-          @click.prevent="main.sidebar_mini = !main.sidebar_mini"
+          @click.prevent="toggleSidebar"
         >
           <v-icon size="19" class="systembar-nav-toggle-icon">{{ main.sidebar_mini ? 'mdi-menu' : 'mdi-menu-open' }}</v-icon>
           <v-tooltip activator="parent" location="bottom">
@@ -424,17 +422,54 @@
       <!-- Right: Unified Controls Dock -->
       <div class="systembar-right">
         <div class="systembar-dock" :class="main.is_dark ? 'dock-dark' : 'dock-light'">
-          <!-- PWA Offline Indicator -->
+          <!-- PWA Network-State Indicator (Responsive Online / Offline) -->
           <v-chip
             v-if="!pwa.is_online"
             color="warning"
             variant="flat"
             size="x-small"
-            class="systembar-offline-chip pulse-warning mr-1"
+            class="systembar-offline-chip pulse-warning mr-1 font-weight-bold"
           >
-            <v-icon start size="12">mdi-wifi-off</v-icon>
-            {{ $t('offline') || 'Offline' }}
+            <v-icon size="12" class="mr-sm-1">mdi-wifi-off</v-icon>
+            <span class="d-none d-sm-inline">{{ $t('offline') || 'Offline' }}</span>
+            <v-tooltip activator="parent" location="bottom">
+              <div class="font-weight-bold">{{ $t('pwa_offline_readonly_title') }}</div>
+              <div v-if="pwa.offline_since" class="text-caption">
+                {{ $t('pwa_offline_since') }}: {{ formatDockTime(pwa.offline_since) }}
+              </div>
+            </v-tooltip>
           </v-chip>
+          <span
+            v-else
+            class="systembar-online-indicator d-inline-flex align-center mr-1"
+          >
+            <span class="systembar-online-dot"></span>
+            <span class="d-none d-lg-inline text-caption font-weight-medium ml-1 text-success">
+              {{ $t('pwa_online_status') }}
+            </span>
+            <v-tooltip activator="parent" location="bottom">
+              <div class="font-weight-bold">{{ $t('pwa_online_status') }}</div>
+              <div v-if="pwa.last_online_at" class="text-caption">
+                {{ $t('pwa_last_online_at') }}: {{ formatDockTime(pwa.last_online_at) }}
+              </div>
+            </v-tooltip>
+          </span>
+
+          <!-- PWA Update Available Indicator -->
+          <v-btn
+            v-if="pwa.update_available && pwa.is_online"
+            icon
+            variant="tonal"
+            color="#7B1FA2"
+            size="30"
+            class="dock-btn mr-1"
+            @click="pwa.applyUpdate()"
+          >
+            <v-icon size="17" color="#7B1FA2">mdi-update</v-icon>
+            <v-tooltip activator="parent" location="bottom">
+              {{ $t('pwa_update_available_title') }} — {{ $t('pwa_update_now') }}
+            </v-tooltip>
+          </v-btn>
 
           <!-- PWA Install Button -->
           <v-btn
@@ -442,10 +477,11 @@
             icon
             variant="text"
             size="32"
-            class="dock-btn bounce-btn text-info"
+            class="dock-btn bounce-btn"
+            style="color: #7B1FA2;"
             @click="pwa.triggerInstall"
           >
-            <v-icon size="18">mdi-download-network-outline</v-icon>
+            <v-icon size="18" color="#7B1FA2">mdi-download-network-outline</v-icon>
             <v-tooltip activator="parent" location="bottom">{{ $t('pwa_install_btn') }}</v-tooltip>
           </v-btn>
 
@@ -1012,7 +1048,7 @@
                         <v-chip
                           size="x-small"
                           density="compact"
-                          :color="webPush.isEnabled ? 'success' : webPush.isBlocked ? 'error' : 'info'"
+                          :color="webPush.isEnabled ? 'success' : webPush.isBlocked ? 'error' : '#7B1FA2'"
                           variant="tonal"
                           class="ml-1 font-weight-bold"
                         >
@@ -1175,6 +1211,31 @@
                       v-else-if="hasRichNotifDetails(notif)"
                       class="notif-item-details d-flex align-center flex-wrap ga-1.5 mt-1"
                     >
+                      <template v-if="notif.type === 'charge_reminder' || notif.type === 'ChargeReminder'">
+                        <v-chip
+                          v-if="notif.data?.metric"
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="font-weight-bold"
+                        >
+                          {{ $t(`charge_reminder_metric_${notif.data.metric}`) }}
+                        </v-chip>
+                        <span v-if="getNotifRef(notif)" class="notif-detail-pill">
+                          <v-icon size="11" class="mr-0.5" color="#42A5F5">mdi-truck-delivery-outline</v-icon>{{ getNotifRef(notif) }}
+                        </span>
+                        <span v-if="notif.data?.threshold_value !== undefined && notif.data?.threshold_value !== null" class="notif-detail-pill">
+                          {{ notif.data?.operator || '>=' }} {{ formatChargeReminderNotifVal(notif.data.threshold_value, notif.data?.unit, notif.data?.metric) }}
+                        </span>
+                        <span
+                          v-if="notif.data?.triggered_value !== undefined || notif.data?.actual_value !== undefined || notif.data?.current_value !== undefined"
+                          class="notif-detail-pill font-weight-bold"
+                          style="color: #42A5F5;"
+                        >
+                          {{ formatChargeReminderNotifVal(notif.data?.triggered_value ?? notif.data?.actual_value ?? notif.data?.current_value, notif.data?.unit, notif.data?.metric) }}
+                        </span>
+                      </template>
+                      <template v-else>
                       <span v-if="getNotifRef(notif)" class="notif-detail-pill">
                         <v-icon size="11" class="mr-0.5">mdi-file-document-outline</v-icon>{{ getNotifRef(notif) }}
                       </span>
@@ -1215,6 +1276,7 @@
                       >
                         {{ $t('payment_order_status_' + notif.data.status) }}
                       </v-chip>
+                      </template>
                     </div>
                     <div class="notif-item-meta">
                       <span v-if="notif.data && notif.data.due_date" class="mr-2">
@@ -1421,6 +1483,7 @@
 </template>
 
 <script>
+import axios from 'axios';
 import { useDashboardWaiter } from '@/stores/DashboardWaiter';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
@@ -1546,6 +1609,13 @@ export default {
     }
   },
   methods: {
+    toggleSidebar() {
+      if (typeof this.main.toggleSidebar === 'function') {
+        this.main.toggleSidebar();
+      } else {
+        this.main.sidebar_mini = !this.main.sidebar_mini;
+      }
+    },
     t(key) {
       const fallbacks = {
         core_analytics: this.lang === 'es' ? 'Analítica e IA' : this.lang === 'fr' ? 'Analytique et IA' : 'Analytics & AI',
@@ -1610,6 +1680,8 @@ export default {
         created: this.$t('created').toLowerCase(),
         updated: this.$t('updated').toLowerCase(),
         deleted: this.$t('deleted').toLowerCase(),
+        threshold_reached: this.$t('charge_reminder_action_threshold_reached').toLowerCase(),
+        triggered: this.$t('charge_reminder_action_threshold_reached').toLowerCase(),
         overdue: this.$t('overdue').toLowerCase(),
         due_today: this.$t('due_today').toLowerCase(),
         sent_to_bank: this.$t('payment_order_status_sent_to_bank').toLowerCase(),
@@ -1622,6 +1694,7 @@ export default {
     hasRichNotifDetails(notif) {
       const d = notif?.data;
       if (!d || typeof d !== 'object') return false;
+      if (d.redacted || notif.permission_denied) return false;
       return Boolean(
         d.is_bulk_summary ||
         this.getNotifRef(notif) ||
@@ -1630,7 +1703,9 @@ export default {
         notif.type === 'SupplierInvoiceDue' ||
         notif.type === 'ClientInvoiceDue' ||
         notif.type === 'SupplierPaymentOrder' ||
-        notif.type === 'RapportANouveau'
+        notif.type === 'RapportANouveau' ||
+        notif.type === 'charge_reminder' ||
+        notif.type === 'ChargeReminder'
       );
     },
     formatNotifBulkField(fieldKey) {
@@ -1682,6 +1757,12 @@ export default {
     },
     getNotifRef(notif) {
       const d = notif?.data || {};
+      if (notif?.type === 'charge_reminder' || notif?.type === 'ChargeReminder') {
+        if (d.charge_label) return d.charge_label;
+        if (d.charge_number) return d.charge_number;
+        const cid = d.triggered_charge_id || d.charge_id;
+        return cid ? `#${cid}` : '';
+      }
       if (d.order_number) return d.order_number;
       if (d.tracking) return d.tracking;
       if (d.tracking_number) return d.tracking_number;
@@ -1699,26 +1780,86 @@ export default {
       return d.partner_name || d.beneficiary_name || d.supplier_name || d.client_name || d.supplier || '';
     },
     getNotifAmount(notif) {
+      if (notif?.type === 'charge_reminder' || notif?.type === 'ChargeReminder') return null;
       const d = notif?.data || {};
       const val = d.remaining_amount ?? d.effective_amount ?? d.total_amount ?? d.total_ttc ?? d.price ?? d.total_price ?? null;
       return val !== null && val !== undefined && val !== '' ? Number(val) : null;
     },
-    onNotifClick(notif) {
-      if (!notif.read_at) {
-        this.notifCenter.markAsRead(notif.id);
+    formatChargeReminderNotifVal(val, unit, metric) {
+      if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) {
+        return '—';
       }
-      const route = this.notifCenter.getRouteForNotification(notif);
+      const unitStr = (unit === 'kg' || unit === 'Kg' || metric === 'total_weight') ? 'Kg' : (unit || 'MAD');
+      return `${this.main.formatDisplayNumber(Number(val))} ${unitStr}`;
+    },
+    async onNotifClick(notif) {
+      if (!notif) return;
+      let targetNotif = notif;
+
+      if (notif.type === 'charge_reminder' || notif.type === 'ChargeReminder') {
+        try {
+          let checkId = notif.id;
+          if (String(checkId).startsWith('rt_')) {
+            const listRes = await axios.get('/api/notifications', { params: { per_page: 15, page: 1 } });
+            const dbMatch = (listRes.data?.data || []).find((n) =>
+              (n.type === 'charge_reminder' || n.type === 'ChargeReminder') &&
+              Number(n.record_id || 0) === Number(notif.record_id || 0)
+            );
+            if (dbMatch?.id) {
+              checkId = dbMatch.id;
+            }
+          }
+
+          if (!String(checkId).startsWith('rt_')) {
+            const res = await axios.get(`/api/notifications/${encodeURIComponent(checkId)}`);
+            if (res?.data?.notification) {
+              targetNotif = res.data.notification;
+            }
+          } else {
+            // Fallback strict server permission verification when synthetic WS ID had no persisted notification row yet
+            await axios.get('/api/charge-reminders', { params: { status: 'active' } });
+          }
+        } catch (err) {
+          if (err?.response?.status === 403 || err?.response?.status === 404) {
+            this.notifMenuOpen = false;
+            this.main.add_snackbar({
+              show: true,
+              message: err.response?.data?.message || this.$t('charge_reminder_notification_forbidden'),
+              color: 'error',
+            });
+            this.notifCenter.fetchNotifications(1);
+            this.notifCenter.fetchUnreadCount();
+            return;
+          }
+        }
+      }
+
+      if (!targetNotif.read_at) {
+        this.notifCenter.markAsRead(targetNotif.id);
+      }
+      const route = this.notifCenter.getRouteForNotification(targetNotif);
       if (route) {
         this.notifMenuOpen = false;
         this.$router.push(route).catch(() => {});
       }
     },
+    formatDockTime(iso) {
+      if (!iso) return '-';
+      try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleTimeString(this.lang || undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      } catch (_) {
+        return String(iso);
+      }
+    },
     async handleLogout() {
-      this.auth.user = null;
-      this.auth.token = null;
-      localStorage.removeItem('token');
-      this.$router.push({ name: 'login' });
-      this.auth.logout().catch(() => {});
+      await this.auth.logout();
+      this.$router.push({ name: 'login' }).catch(() => {});
     },
     isCurrentPage(item) {
       if (!item) return false;
@@ -1840,8 +1981,52 @@ export default {
    SystemBar - Redesigned Modern Top Bar
    ============================================================ */
 .systembar-premium {
+  z-index: 1000 !important;
   border: none !important;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition:
+    left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+    width var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+    transform var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1)),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease !important;
+}
+
+.app-drawer-rail .systembar-premium {
+  transition-duration:
+    var(--nav-drawer-close-ms, 300ms),
+    var(--nav-drawer-close-ms, 300ms),
+    var(--nav-drawer-close-ms, 300ms),
+    200ms,
+    200ms,
+    200ms !important;
+}
+
+.app-drawer-mobile .systembar-premium {
+  left: 0 !important;
+  width: 100% !important;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 200ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .systembar-premium,
+  .app-drawer-rail .systembar-premium {
+    transition:
+      left 240ms cubic-bezier(0.42, 0, 0.58, 1),
+      width 240ms cubic-bezier(0.42, 0, 0.58, 1),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease !important;
+  }
+  .app-drawer-mobile .systembar-premium {
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease !important;
+  }
 }
 
 .systembar-light {
@@ -1865,20 +2050,24 @@ export default {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: 0 16px;
+  min-width: 0;
+  padding: 0 14px;
   height: 58px;
-  gap: 16px;
+  gap: 12px;
+  overflow: hidden;
 }
 
 /* ---------- Left ---------- */
 .systembar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .systembar-nav-toggle-btn {
+  flex-shrink: 0;
   border-radius: 12px !important;
   transition: transform 120ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
               background-color 180ms ease,
@@ -1911,7 +2100,13 @@ export default {
   }
   .systembar-nav-toggle-btn:hover,
   .systembar-nav-toggle-btn:active,
-  .systembar-nav-toggle-btn:hover .systembar-nav-toggle-icon {
+  .systembar-nav-toggle-btn:hover .systembar-nav-toggle-icon,
+  .stepper-action-btn:hover:not(:disabled),
+  .systembar-context-interactive:hover,
+  .systembar-context-interactive:hover .context-dropdown-arrow,
+  .search-trigger-light:hover,
+  .search-trigger-dark:hover,
+  .dock-btn:hover {
     transform: none !important;
   }
 }
@@ -1919,28 +2114,43 @@ export default {
 .systembar-context-pill {
   display: flex;
   align-items: center;
+  min-width: 0;
+  max-width: clamp(140px, 24vw, 300px);
+  overflow: hidden;
   padding: 4px 12px;
   border-radius: 9999px;
   border: 1px solid transparent;
   font-size: 0.82rem;
   font-weight: 500;
   user-select: none;
-  transition: all 0.3s ease;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .context-section {
   font-weight: 600;
   opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.context-page {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* ---------- Navigation History Stepper Cluster ---------- */
 .systembar-stepper-cluster {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   border-radius: 12px;
   padding: 2px 4px;
   gap: 2px;
-  transition: all 0.2s ease;
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .stepper-light {
@@ -1955,7 +2165,7 @@ export default {
 
 .stepper-action-btn {
   border-radius: 8px !important;
-  transition: all 0.15s ease !important;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity 150ms ease !important;
   color: rgba(var(--v-theme-on-surface), 0.75) !important;
 }
 
@@ -2142,7 +2352,7 @@ export default {
   cursor: pointer;
   outline: none;
   font-family: inherit;
-  transition: all 0.2s ease;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .systembar-context-interactive:hover {
@@ -2174,21 +2384,24 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 1;
+  flex: 1 1 140px;
+  min-width: 0;
   max-width: 440px;
 }
 
 .systembar-search-trigger {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
+  gap: 8px;
+  padding: 6px 12px;
   border-radius: 9999px;
   border: 1px solid;
   cursor: pointer;
   outline: none;
-  transition: all 0.25s ease;
+  overflow: hidden;
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, transform 200ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
   font-family: inherit;
   font-size: 0.84rem;
 }
@@ -2234,6 +2447,7 @@ export default {
 .search-trigger-badge {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
   font-size: 0.7rem;
   opacity: 0.65;
@@ -2287,7 +2501,7 @@ export default {
   padding: 3px 6px;
   border-radius: 9999px;
   border: 1px solid;
-  transition: all 0.3s ease;
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .dock-light {
@@ -2302,7 +2516,7 @@ export default {
 
 .dock-btn {
   border-radius: 50% !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 180ms ease, color 180ms ease, transform 180ms var(--nav-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) !important;
 }
 
 .dock-btn:hover {
@@ -2335,7 +2549,8 @@ export default {
   border: none;
   cursor: pointer;
   outline: none;
-  transition: all 0.2s ease;
+  max-width: 170px;
+  transition: background-color 180ms ease, color 180ms ease;
   font-family: inherit;
 }
 
@@ -2364,6 +2579,10 @@ export default {
 .user-trigger-name {
   font-size: 0.82rem;
   font-weight: 600;
+  max-width: 110px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Panels */
@@ -2537,7 +2756,7 @@ export default {
   border: none;
   background: transparent;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 160ms ease, color 160ms ease;
   width: 100%;
   text-align: left;
   color: inherit;
@@ -2578,7 +2797,7 @@ export default {
 /* Notifications */
 .webpush-bar {
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), .06);
-  transition: all 0.2s ease;
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 .webpush-bar--light {
   background: rgba(66, 165, 245, 0.05);
@@ -2705,6 +2924,21 @@ export default {
   100% { opacity: 1; transform: scale(1); }
 }
 
+.systembar-online-indicator {
+  padding: 2px 6px;
+  border-radius: 9999px;
+  user-select: none;
+}
+
+.systembar-online-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4CAF50;
+  box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.22);
+  flex-shrink: 0;
+}
+
 .pulse-warning {
   animation: pulseWarning 2s infinite;
 }
@@ -2728,9 +2962,122 @@ export default {
 
 .issues-dropdown-item {
   background: rgba(128, 128, 128, 0.03);
-  transition: all 0.2s ease;
+  transition: background-color 180ms ease, border-color 180ms ease;
 }
 .issues-dropdown-item:hover {
   background: rgba(128, 128, 128, 0.08);
+}
+
+/* ---------- Responsive Overflow Guards (No Right-Edge Cropping) ---------- */
+@media (max-width: 1360px) {
+  .app-drawer-expanded .systembar-context-pill {
+    max-width: 185px;
+  }
+  .app-drawer-expanded .context-section,
+  .app-drawer-expanded .context-separator {
+    display: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .app-drawer-expanded .systembar-context-pill,
+  .app-drawer-expanded .version-dock-btn {
+    display: none !important;
+  }
+  .app-drawer-expanded .search-trigger-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .systembar-context-pill {
+    max-width: 170px;
+  }
+  .context-section,
+  .context-separator {
+    display: none;
+  }
+  .search-trigger-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .systembar-inner {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .systembar-left {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .systembar-context-pill,
+  .version-dock-btn {
+    display: none !important;
+  }
+}
+
+@media (max-width: 540px) {
+  .systembar-inner {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .systembar-left {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .systembar-stepper-cluster {
+    padding: 2px;
+    gap: 0;
+  }
+  .systembar-center {
+    flex: 0 1 auto;
+  }
+  .systembar-search-trigger {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .search-trigger-text {
+    display: none;
+  }
+  .systembar-dock {
+    gap: 2px;
+    padding: 3px 4px;
+  }
+  .systembar-dock .dock-btn {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+  }
+  .user-profile-trigger {
+    padding: 3px;
+    gap: 0;
+  }
+  .user-trigger-name,
+  .user-trigger-arrow {
+    display: none !important;
+  }
+}
+
+@media (max-width: 440px) {
+  .systembar-inner {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .systembar-left {
+    gap: 4px;
+  }
+  .stepper-action-btn {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+  }
+  #sys-nav-back,
+  #sys-nav-forward,
+  .stepper-sep {
+    display: none !important;
+  }
 }
 </style>

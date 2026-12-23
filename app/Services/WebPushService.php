@@ -405,6 +405,10 @@ class WebPushService
         string $actorName,
         array $recordData
     ): array {
+        if ($model === 'charge_reminder') {
+            return $this->buildGenericChargeReminderPayload($recordId, $action);
+        }
+
         $actionPast = match (strtolower($action)) {
             'created' => 'created',
             'updated' => 'updated',
@@ -578,6 +582,7 @@ class WebPushService
         if (!empty($recordData['is_bulk_summary']) || $recordId <= 0) {
             return match ($model) {
                 'Charge'            => '/charges/list_charge',
+                'charge_reminder'   => '/charges/list_charge?tab=reminders',
                 'Production'        => '/production/list',
                 'Shipping'          => '/shippings/list_shipping',
                 'Inventory'         => '/inventory/list',
@@ -602,6 +607,7 @@ class WebPushService
 
         return match ($model) {
             'Charge'            => "/view_charge/{$recordId}",
+            'charge_reminder'   => "/charges/view_charge/{$recordId}",
             'Production'        => "/view_production/{$recordId}",
             'Shipping'          => "/view_shipping/{$recordId}",
             'Inventory'         => "/edit_inventory/{$recordId}",
@@ -897,6 +903,35 @@ class WebPushService
         } catch (\Throwable) {
             return $clean;
         }
+    }
+
+    /**
+     * Build a strictly lock-screen-safe generic Web Push payload for Stage 8A Charge Reminders.
+     *
+     * NEVER includes charge names, tracking numbers, amounts, weights, thresholds, or partner info.
+     */
+    public function buildGenericChargeReminderPayload(int $recordId, string $action = 'threshold_reached'): array
+    {
+        $url = $recordId > 0
+            ? "/charges/view_charge/{$recordId}"
+            : '/charges/list_charge?tab=reminders';
+
+        return [
+            'title' => 'Jupiter ERP • Charge Reminder',
+            'body' => 'A monitored charge threshold has been reached. Open Jupiter ERP to review.',
+            'icon' => '/pwa-192x192.png',
+            'badge' => '/favicon.ico',
+            'tag' => 'jupiter-charge-reminder-' . sha1((string) $recordId),
+            'renotify' => true,
+            'data' => [
+                'type' => 'charge_reminder',
+                'model' => 'charge_reminder',
+                'action' => $action !== '' ? $action : 'threshold_reached',
+                'record_id' => $recordId,
+                'url' => $url,
+                'timestamp' => time() * 1000,
+            ],
+        ];
     }
 
     protected function maskEndpoint(string $endpoint): ?string

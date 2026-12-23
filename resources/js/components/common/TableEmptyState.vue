@@ -170,13 +170,30 @@ export default {
   },
   activated() {
     this.$nextTick(() => {
-      this.updateStickyLayout();
+      this.scheduleStickyLayout();
     });
+  },
+  deactivated() {
+    this.cancelStickyLayoutRaf();
   },
   beforeUnmount() {
     this.teardownStickyObserver();
   },
   methods: {
+    cancelStickyLayoutRaf() {
+      if (this._stickyRaf !== null && this._stickyRaf !== undefined && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(this._stickyRaf);
+        this._stickyRaf = null;
+      }
+    },
+    scheduleStickyLayout() {
+      if (typeof window === 'undefined') return;
+      this.cancelStickyLayoutRaf();
+      this._stickyRaf = window.requestAnimationFrame(() => {
+        this._stickyRaf = null;
+        this.updateStickyLayout();
+      });
+    },
     setupStickyObserver() {
       this.teardownStickyObserver();
       const el = this.$refs.rootEl;
@@ -188,17 +205,18 @@ export default {
 
       if (typeof ResizeObserver !== 'undefined') {
         this._resizeObserver = new ResizeObserver(() => {
-          this.updateStickyLayout();
+          this.scheduleStickyLayout();
         });
         if (this._scrollEl) this._resizeObserver.observe(this._scrollEl);
         if (this._tableEl) this._resizeObserver.observe(this._tableEl);
         if (this._tdEl) this._resizeObserver.observe(this._tdEl);
       }
 
-      this._onWindowResize = () => this.updateStickyLayout();
+      this._onWindowResize = () => this.scheduleStickyLayout();
       window.addEventListener('resize', this._onWindowResize, { passive: true });
     },
     teardownStickyObserver() {
+      this.cancelStickyLayoutRaf();
       if (this._resizeObserver) {
         this._resizeObserver.disconnect();
         this._resizeObserver = null;
@@ -213,7 +231,7 @@ export default {
     },
     updateStickyLayout() {
       const el = this.$refs.rootEl;
-      if (!el || typeof window === 'undefined') return;
+      if (!el || !el.isConnected || typeof window === 'undefined') return;
 
       const scrollEl = this._scrollEl || findHorizontalScrollContainer(el);
       const tableEl = this._tableEl || el.closest('table');
@@ -223,7 +241,9 @@ export default {
       this._tdEl = tdEl;
 
       if (!scrollEl || !tableEl || !scrollEl.contains(tableEl)) {
-        this.stickyWidth = null;
+        if (this.stickyWidth !== null) {
+          this.stickyWidth = null;
+        }
         return;
       }
 
@@ -236,7 +256,10 @@ export default {
         tableEl.clientWidth || 0
       );
 
-      this.stickyWidth = wrapWidth > 0 && tableWidth > wrapWidth + 2 ? wrapWidth : null;
+      const nextStickyWidth = wrapWidth > 0 && tableWidth > wrapWidth + 2 ? wrapWidth : null;
+      if (this.stickyWidth !== nextStickyWidth) {
+        this.stickyWidth = nextStickyWidth;
+      }
     },
   },
 };

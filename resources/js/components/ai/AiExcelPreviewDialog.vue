@@ -2,23 +2,30 @@
   <v-dialog
     :model-value="modelValue"
     @update:model-value="emit('update:modelValue', $event)"
-    max-width="1180"
-    width="95vw"
+    :fullscreen="isCompactViewport"
+    :max-width="isCompactViewport ? undefined : 1180"
+    :width="isCompactViewport ? '100%' : '95vw'"
     scrollable
     :z-index="2600"
     content-class="ai-excel-preview-dialog-content"
   >
-    <v-card class="ai-excel-modal rounded-xl overflow-hidden elevation-8">
-      <!-- Futuristic AI Hero Header (#1565C0 -> #1E88E5 -> #42A5F5) -->
-      <div class="ai-excel-hero">
-        <div class="ai-excel-hero-inner d-flex align-center justify-space-between flex-wrap ga-3">
-          <div class="d-flex align-center ga-3 min-w-0">
+    <v-card
+      class="ai-dialog-surface ai-excel-modal d-flex flex-column overflow-hidden elevation-10"
+      :class="[
+        isDark ? 'v-theme--dark ai-excel-modal--dark' : 'v-theme--light',
+        isCompactViewport ? 'rounded-0 ai-excel-modal--fullscreen' : 'rounded-xl',
+      ]"
+    >
+      <!-- Sticky AI Hero Header + Sheet Tabs -->
+      <div class="ai-dialog-header ai-excel-hero flex-shrink-0">
+        <div class="ai-excel-hero-inner">
+          <div class="d-flex align-center ga-3 min-w-0 flex-grow-1">
             <div class="ai-excel-hero-icon flex-shrink-0">
-              <v-icon size="26" color="white">mdi-microsoft-excel</v-icon>
+              <v-icon size="24" color="white">mdi-microsoft-excel</v-icon>
             </div>
-            <div class="min-w-0">
-              <div class="d-flex align-center ga-2 flex-wrap">
-                <span class="ai-excel-hero-title text-truncate">
+            <div class="min-w-0 flex-grow-1">
+              <div class="d-flex align-center ga-2 flex-wrap min-w-0">
+                <span class="ai-excel-hero-title text-truncate" :title="normalizedWorkbook.fileName || ''">
                   {{ normalizedWorkbook.fileName || $t('ai_excel_preview_title') }}
                 </span>
                 <v-chip
@@ -26,7 +33,7 @@
                   size="x-small"
                   color="white"
                   variant="outlined"
-                  class="font-weight-bold"
+                  class="font-weight-bold text-white ai-tabular-nums"
                   style="border-color: rgba(255,255,255,0.4);"
                 >
                   {{ normalizedWorkbook.fileSizeLabel }}
@@ -35,13 +42,13 @@
                   size="x-small"
                   color="white"
                   variant="tonal"
-                  class="font-weight-bold text-white"
+                  class="font-weight-bold text-white ai-tabular-nums"
                 >
                   {{ normalizedWorkbook.sheets.length }}
                   {{ normalizedWorkbook.sheets.length === 1 ? $t('sheet') : $t('sheets') }}
                 </v-chip>
               </div>
-              <div class="text-caption text-white" style="opacity: 0.86;">
+              <div v-if="!isCompactViewport" class="text-caption text-white mt-1" style="opacity: 0.85;">
                 {{ $t('excel_import_analysis_desc') }}
               </div>
             </div>
@@ -49,13 +56,13 @@
 
           <div class="d-flex align-center ga-2 flex-shrink-0">
             <v-btn
-              v-if="normalizedWorkbook.fileName"
+              v-if="normalizedWorkbook.fileName && !isCompactViewport"
               size="small"
               variant="tonal"
               color="red-lighten-1"
               rounded="pill"
               prepend-icon="mdi-delete-outline"
-              class="bg-white text-none font-weight-bold"
+              class="ai-excel-btn ai-excel-remove-btn text-none font-weight-bold"
               @click="handleRemoveFile"
             >
               {{ $t('excel_remove_file') }}
@@ -65,14 +72,16 @@
               size="small"
               variant="text"
               color="white"
+              class="ai-excel-btn"
               :title="$t('close')"
+              :aria-label="$t('close')"
               @click="emit('update:modelValue', false)"
             />
           </div>
         </div>
 
         <!-- Multi-Sheet Tabs Bar -->
-        <div v-if="normalizedWorkbook.sheets.length > 0 && !loading" class="px-4 pb-1">
+        <div v-if="normalizedWorkbook.sheets.length > 0 && !loading" class="px-3 px-sm-4 pb-1">
           <v-tabs
             v-model="activeSheetIdx"
             bg-color="transparent"
@@ -94,45 +103,45 @@
                 size="x-small"
                 color="white"
                 variant="tonal"
-                class="ml-2 font-weight-bold text-white"
+                class="ms-2 font-weight-bold text-white ai-tabular-nums"
               >
-                {{ sheet.rowCount }}
+                {{ formatCount(sheet.rowCount) }}
               </v-chip>
             </v-tab>
           </v-tabs>
         </div>
       </div>
 
-      <!-- Dialog Body -->
-      <v-card-text class="pa-4 ai-excel-body">
+      <!-- Scrollable Dialog Body -->
+      <v-card-text class="ai-dialog-body ai-scroll-pane pa-3 pa-sm-4 ai-excel-body">
         <!-- Skeleton Loader State (Zero CLS) -->
         <div v-if="loading" class="d-flex flex-column ga-4">
           <div class="d-flex flex-wrap ga-2">
-            <v-skeleton-loader v-for="k in 5" :key="'xl-kpi-' + k" type="chip" width="136" class="app-skel-cell" />
+            <v-skeleton-loader v-for="k in 5" :key="'xl-kpi-' + k" type="chip" width="132" class="app-skel-cell" />
           </div>
           <v-row dense>
             <v-col cols="12" md="6">
-              <v-card class="rounded-xl border pa-3 app-skel-card" elevation="0">
+              <v-card class="ai-excel-surface rounded-xl pa-3 app-skel-card" elevation="0">
                 <v-skeleton-loader type="heading" width="48%" class="app-skel-cell mb-3" />
                 <v-skeleton-loader v-for="r in 5" :key="'xl-stat-' + r" type="list-item-two-line" class="app-skel-cell mb-1" />
               </v-card>
             </v-col>
             <v-col cols="12" md="6">
-              <v-card class="rounded-xl border pa-3 app-skel-card" elevation="0">
+              <v-card class="ai-excel-surface rounded-xl pa-3 app-skel-card" elevation="0">
                 <v-skeleton-loader type="heading" width="44%" class="app-skel-cell mb-3" />
                 <v-skeleton-loader type="image" height="260" class="rounded-xl app-skel-transparent" />
               </v-card>
             </v-col>
           </v-row>
-          <v-card class="rounded-xl border pa-3 app-skel-card" elevation="0">
+          <v-card class="ai-excel-surface rounded-xl pa-3 app-skel-card" elevation="0">
             <v-skeleton-loader v-for="t in 5" :key="'xl-row-' + t" type="table-row" class="app-skel-cell" />
           </v-card>
         </div>
 
         <!-- Active Sheet Workspace -->
         <div v-else-if="activeSheet" class="d-flex flex-column ga-4">
-          <!-- Quick Prompt Action Pills -->
-          <div class="ai-quick-actions-strip pa-3 rounded-xl border d-flex align-center justify-space-between flex-wrap ga-2">
+          <!-- Quick Prompt Action Bar -->
+          <div class="ai-quick-actions-strip pa-3 rounded-xl d-flex align-center justify-space-between flex-wrap ga-2">
             <div class="d-flex align-center ga-2">
               <v-icon size="18" color="#42A5F5">mdi-creation</v-icon>
               <span class="text-caption font-weight-bold text-high-emphasis">
@@ -146,7 +155,7 @@
                 color="#42A5F5"
                 variant="flat"
                 rounded="pill"
-                class="text-white text-none font-weight-bold"
+                class="ai-excel-btn text-white text-none font-weight-bold"
                 prepend-icon="mdi-chart-box-outline"
                 @click="triggerQuickAction('analyze')"
               >
@@ -157,7 +166,7 @@
                 color="#42A5F5"
                 variant="tonal"
                 rounded="pill"
-                class="text-none font-weight-bold"
+                class="ai-excel-btn text-none font-weight-bold"
                 prepend-icon="mdi-link-variant"
                 @click="triggerQuickAction('match_db')"
               >
@@ -165,10 +174,10 @@
               </v-btn>
               <v-btn
                 size="small"
-                color="#1565C0"
+                color="#42A5F5"
                 variant="outlined"
                 rounded="pill"
-                class="text-none font-weight-bold"
+                class="ai-excel-btn text-none font-weight-bold"
                 prepend-icon="mdi-database-import-outline"
                 @click="triggerQuickAction('import')"
               >
@@ -177,48 +186,68 @@
             </div>
           </div>
 
-          <!-- KPI Chips Row -->
-          <div class="d-flex align-center flex-wrap ga-2">
-            <v-chip color="#42A5F5" variant="tonal" size="small" class="font-weight-bold" prepend-icon="mdi-table-row">
-              {{ $t('total_rows') }}: {{ activeSheet.rowCount }}
-            </v-chip>
-            <v-chip color="#1565C0" variant="tonal" size="small" class="font-weight-bold" prepend-icon="mdi-table-column">
-              {{ $t('total_columns') }}: {{ activeSheet.columnCount }}
-            </v-chip>
-            <v-chip color="teal" variant="tonal" size="small" class="font-weight-bold" prepend-icon="mdi-numeric">
-              {{ $t('numeric_columns') }}: {{ numericColumns.length }}
-            </v-chip>
-            <v-chip color="indigo" variant="tonal" size="small" class="font-weight-bold" prepend-icon="mdi-format-list-bulleted">
-              {{ $t('categorical_columns') }}: {{ categoricalColumns.length }}
-            </v-chip>
-            <v-chip color="success" variant="tonal" size="small" class="font-weight-bold" prepend-icon="mdi-check-circle-outline">
-              {{ $t('excel_fill_rate') }}: {{ overallFillRate }}%
-            </v-chip>
-            <v-chip
-              v-if="primaryNumericKpi"
-              color="#42A5F5"
-              variant="flat"
-              size="small"
-              class="text-white font-weight-bold"
-              prepend-icon="mdi-sigma"
-            >
-              {{ primaryNumericKpi.name }} ({{ $t('excel_sum') }}): {{ formatColValue(primaryNumericKpi.sum, primaryNumericKpi) }}
-            </v-chip>
+          <!-- Responsive KPI Summary Pills -->
+          <div class="ai-excel-kpi-strip">
+            <div class="ai-excel-kpi-pill">
+              <v-icon size="15" color="#42A5F5">mdi-table-row</v-icon>
+              <span class="ai-excel-kpi-label">{{ $t('total_rows') }}</span>
+              <strong class="ai-excel-kpi-val ai-tabular-nums">{{ formatCount(activeSheet.rowCount) }}</strong>
+            </div>
+
+            <div class="ai-excel-kpi-pill">
+              <v-icon size="15" color="#42A5F5">mdi-table-column</v-icon>
+              <span class="ai-excel-kpi-label">{{ $t('total_columns') }}</span>
+              <strong class="ai-excel-kpi-val ai-tabular-nums">{{ formatCount(activeSheet.columnCount) }}</strong>
+            </div>
+
+            <div class="ai-excel-kpi-pill">
+              <v-icon size="15" color="#42A5F5">mdi-layers-outline</v-icon>
+              <span class="ai-excel-kpi-label">{{ normalizedWorkbook.sheets.length === 1 ? $t('sheet') : $t('sheets') }}</span>
+              <strong class="ai-excel-kpi-val ai-tabular-nums">{{ formatCount(normalizedWorkbook.sheets.length) }}</strong>
+            </div>
+
+            <div class="ai-excel-kpi-pill">
+              <v-icon size="15" color="teal">mdi-numeric</v-icon>
+              <span class="ai-excel-kpi-label">{{ $t('numeric_columns') }}</span>
+              <strong class="ai-excel-kpi-val ai-tabular-nums">{{ formatCount(numericColumns.length) }}</strong>
+            </div>
+
+            <div class="ai-excel-kpi-pill">
+              <v-icon size="15" color="indigo-lighten-1">mdi-format-list-bulleted</v-icon>
+              <span class="ai-excel-kpi-label">{{ $t('categorical_columns') }}</span>
+              <strong class="ai-excel-kpi-val ai-tabular-nums">{{ formatCount(categoricalColumns.length) }}</strong>
+            </div>
+
+            <div class="ai-excel-kpi-pill">
+              <v-icon size="15" color="success">mdi-check-circle-outline</v-icon>
+              <span class="ai-excel-kpi-label">{{ $t('excel_fill_rate') }}</span>
+              <strong class="ai-excel-kpi-val ai-tabular-nums text-success">{{ overallFillRate }}%</strong>
+            </div>
+
+            <div v-if="primaryNumericKpi" class="ai-excel-kpi-pill ai-excel-kpi-pill--accent">
+              <v-icon size="15" color="white">mdi-sigma</v-icon>
+              <span class="ai-excel-kpi-label text-white" style="opacity: 0.9;">
+                {{ primaryNumericKpi.name }} ({{ $t('excel_sum') }})
+              </span>
+              <strong class="ai-excel-kpi-val text-white ai-tabular-nums">
+                {{ formatColValue(primaryNumericKpi.sum, primaryNumericKpi) }}
+              </strong>
+            </div>
           </div>
 
           <!-- Column Stats & Mini ApexCharts Breakdown -->
           <v-row dense>
             <!-- Column Statistical Breakdown -->
             <v-col cols="12" md="6">
-              <v-card class="rounded-xl border h-100 d-flex flex-column" elevation="0">
+              <v-card class="ai-excel-surface rounded-xl h-100 d-flex flex-column" elevation="0">
                 <div class="d-flex align-center justify-space-between px-3 py-3 border-b">
-                  <div class="d-flex align-center ga-2">
+                  <div class="d-flex align-center ga-2 min-w-0">
                     <v-icon size="17" color="#42A5F5">mdi-poll</v-icon>
-                    <span class="text-subtitle-2 font-weight-bold text-high-emphasis">
+                    <span class="text-subtitle-2 font-weight-bold text-high-emphasis text-truncate">
                       {{ $t('excel_statistical_breakdown') }}
                     </span>
                   </div>
-                  <span class="text-caption text-medium-emphasis">
+                  <span class="text-caption text-medium-emphasis ai-tabular-nums flex-shrink-0">
                     {{ activeSheet.columnStats.length }} {{ $t('total_columns') }}
                   </span>
                 </div>
@@ -227,11 +256,11 @@
                   {{ $t('ai_excel_col_stats_empty') }}
                 </div>
 
-                <div v-else class="ai-col-stats-scroll pa-3 d-flex flex-column ga-2">
+                <div v-else class="ai-col-stats-scroll ai-scroll-pane pa-3 d-flex flex-column ga-2">
                   <div
                     v-for="stat in activeSheet.columnStats"
                     :key="`col-stat-${stat.name}`"
-                    class="ai-col-stat-item rounded-lg border pa-3 cursor-pointer"
+                    class="ai-col-stat-item rounded-xl pa-3 cursor-pointer"
                     :class="{ 'ai-col-stat-item--active': selectedChartCol === stat.name }"
                     @click="selectedChartCol = stat.name"
                   >
@@ -252,7 +281,7 @@
                         >
                           {{ $t('ai_excel_type_' + stat.type) }}
                         </v-chip>
-                        <v-chip size="x-small" variant="outlined" color="success">
+                        <v-chip size="x-small" variant="outlined" color="success" class="ai-tabular-nums">
                           {{ stat.fillRate }}%
                         </v-chip>
                       </div>
@@ -266,14 +295,14 @@
                       class="mb-2"
                     />
 
-                    <div v-if="stat.type === 'numeric'" class="d-flex flex-wrap ga-3 text-caption">
+                    <div v-if="stat.type === 'numeric'" class="d-flex flex-wrap ga-x-3 ga-y-1 text-caption ai-tabular-nums">
                       <span><span class="text-medium-emphasis">{{ $t('excel_sum') }}:</span> <strong>{{ formatColValue(stat.sum, stat) }}</strong></span>
                       <span><span class="text-medium-emphasis">{{ $t('kpi_average') }}:</span> <strong>{{ formatColValue(stat.avg, stat) }}</strong></span>
                       <span><span class="text-medium-emphasis">{{ $t('excel_median') }}:</span> <strong>{{ formatColValue(stat.median, stat) }}</strong></span>
                       <span><span class="text-medium-emphasis">{{ $t('min') }}/{{ $t('max') }}:</span> <strong>{{ formatColValue(stat.min, stat) }} – {{ formatColValue(stat.max, stat) }}</strong></span>
                     </div>
 
-                    <div v-else class="d-flex flex-wrap ga-3 text-caption">
+                    <div v-else class="d-flex flex-wrap ga-x-3 ga-y-1 text-caption ai-tabular-nums">
                       <span><span class="text-medium-emphasis">{{ $t('non_null_count') }}:</span> <strong>{{ stat.nonNullCount }}</strong></span>
                       <span><span class="text-medium-emphasis">{{ $t('unique_values') }}:</span> <strong>{{ stat.uniqueCount }}</strong></span>
                       <span v-if="stat.topValue"><span class="text-medium-emphasis">{{ $t('top_value') }}:</span> <strong>{{ stat.topValue }}</strong> ({{ stat.topCount }})</span>
@@ -285,7 +314,7 @@
 
             <!-- Mini ApexCharts Breakdown -->
             <v-col cols="12" md="6">
-              <v-card class="rounded-xl border h-100 pa-3 d-flex flex-column" elevation="0">
+              <v-card class="ai-excel-surface rounded-xl h-100 pa-3 d-flex flex-column" elevation="0">
                 <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
                   <v-select
                     v-model="selectedChartCol"
@@ -297,10 +326,10 @@
                     variant="outlined"
                     rounded
                     color="#42A5F5"
-                    class="text-ai-input flex-grow-1"
+                    class="ai-input-outlined text-ai-input flex-grow-1"
                     hide-details
                     prepend-inner-icon="mdi-chart-box-outline"
-                    style="min-width: 180px;"
+                    style="min-width: 170px;"
                   />
 
                   <v-btn-toggle
@@ -311,13 +340,13 @@
                     rounded="pill"
                     mandatory
                   >
-                    <v-btn value="bar" size="x-small" :title="$t('chart_bar')">
+                    <v-btn value="bar" size="x-small" :title="$t('chart_bar')" :aria-label="$t('chart_bar')">
                       <v-icon size="15">mdi-chart-bar</v-icon>
                     </v-btn>
-                    <v-btn value="area" size="x-small" :title="$t('chart_area')">
+                    <v-btn value="area" size="x-small" :title="$t('chart_area')" :aria-label="$t('chart_area')">
                       <v-icon size="15">mdi-chart-areaspline</v-icon>
                     </v-btn>
-                    <v-btn value="donut" size="x-small" :title="$t('chart_donut')">
+                    <v-btn value="donut" size="x-small" :title="$t('chart_donut')" :aria-label="$t('chart_donut')">
                       <v-icon size="15">mdi-chart-donut</v-icon>
                     </v-btn>
                   </v-btn-toggle>
@@ -335,15 +364,15 @@
             </v-col>
           </v-row>
 
-          <!-- Paginated Sheet Data Table -->
-          <v-card class="rounded-xl border overflow-hidden" elevation="0">
+          <!-- Paginated Sheet Data Table with Sticky Header & Horizontal Scroll -->
+          <v-card class="ai-excel-surface rounded-xl overflow-hidden" elevation="0">
             <div class="d-flex align-center justify-space-between flex-wrap ga-2 pa-3 border-b">
-              <div class="d-flex align-center ga-2">
+              <div class="d-flex align-center ga-2 min-w-0">
                 <v-icon size="18" color="#42A5F5">mdi-table</v-icon>
-                <span class="text-subtitle-2 font-weight-bold text-high-emphasis">
+                <span class="text-subtitle-2 font-weight-bold text-high-emphasis text-truncate">
                   {{ activeSheet.name }}
                 </span>
-                <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+                <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold ai-tabular-nums">
                   {{ activeSheet.rows.length === 1 ? $t('ai_row_count_one') : $t('ai_row_count_many', { count: activeSheet.rows.length }) }}
                 </v-chip>
               </div>
@@ -355,34 +384,37 @@
                 variant="outlined"
                 rounded
                 color="#42A5F5"
-                class="text-ai-input"
+                class="ai-input-outlined text-ai-input ai-excel-table-search"
                 hide-details
                 clearable
                 prepend-inner-icon="mdi-magnify"
-                style="min-width: 220px; max-width: 300px;"
               />
             </div>
 
-            <v-data-table
-              :headers="tableHeaders"
-              :items="activeSheet.rows"
-              :search="tableSearch"
-              v-model:items-per-page="itemsPerPage"
-              :items-per-page-options="[10, 25, 50]"
-              density="compact"
-              hover
-              class="ai-excel-table bg-transparent"
-            >
-              <template
-                v-for="col in tableHeaders"
-                :key="`xl-cell-${col.key}`"
-                #[`item.${col.key}`]="{ value }"
+            <div class="ai-table-scroll">
+              <v-data-table
+                :headers="tableHeaders"
+                :items="activeSheet.rows"
+                :search="tableSearch"
+                v-model:items-per-page="itemsPerPage"
+                :items-per-page-options="[10, 25, 50]"
+                density="compact"
+                fixed-header
+                height="360"
+                hover
+                class="ai-excel-table bg-transparent"
               >
-                <span :class="col.align === 'end' ? 'font-weight-medium text-no-wrap' : ''">
-                  {{ formatTableCell(value, col) }}
-                </span>
-              </template>
-            </v-data-table>
+                <template
+                  v-for="col in tableHeaders"
+                  :key="`xl-cell-${col.key}`"
+                  #[`item.${col.key}`]="{ value }"
+                >
+                  <span :class="col.align === 'end' ? 'font-weight-medium text-no-wrap ai-tabular-nums' : 'text-no-wrap'">
+                    {{ formatTableCell(value, col) }}
+                  </span>
+                </template>
+              </v-data-table>
+            </div>
           </v-card>
         </div>
 
@@ -397,19 +429,32 @@
         </div>
       </v-card-text>
 
-      <!-- Footer Actions -->
+      <!-- Sticky Footer Actions -->
       <v-divider />
-      <v-card-actions class="pa-3 px-4 justify-space-between flex-wrap ga-2">
-        <div class="text-caption text-medium-emphasis">
-          <span v-if="activeSheet">
-            {{ activeSheet.name }} — {{ activeSheet.rowCount }} × {{ activeSheet.columnCount }}
+      <v-card-actions class="ai-dialog-footer px-4 py-3 justify-space-between flex-wrap ga-2 flex-shrink-0">
+        <div class="d-flex align-center ga-2 min-w-0">
+          <v-btn
+            v-if="normalizedWorkbook.fileName && isCompactViewport"
+            size="small"
+            variant="tonal"
+            color="red-lighten-1"
+            rounded="pill"
+            prepend-icon="mdi-delete-outline"
+            class="ai-excel-btn text-none font-weight-bold"
+            @click="handleRemoveFile"
+          >
+            {{ $t('excel_remove_file') }}
+          </v-btn>
+          <span v-else-if="activeSheet" class="text-caption text-medium-emphasis ai-tabular-nums text-truncate">
+            {{ activeSheet.name }} — {{ formatCount(activeSheet.rowCount) }} × {{ formatCount(activeSheet.columnCount) }}
           </span>
         </div>
         <v-btn
           color="#42A5F5"
-          variant="tonal"
+          variant="flat"
           rounded="pill"
-          class="text-none font-weight-bold"
+          size="small"
+          class="ai-excel-btn text-white text-none font-weight-bold px-4"
           @click="emit('update:modelValue', false)"
         >
           {{ $t('close') }}
@@ -422,6 +467,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useDisplay, useTheme } from 'vuetify';
 import AiApexChart from '@/components/ai/AiApexChart.vue';
 import {
   detectUnitFromHint,
@@ -449,13 +495,30 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['update:modelValue', 'use-prompt', 'remove-file']);
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const theme = useTheme();
+const display = useDisplay();
+
+const isDark = computed(() => Boolean(theme.global.current.value.dark));
+const isCompactViewport = computed(() => display.width.value < 640);
+
+const DATE_LOCALE_MAP = { en: 'en-US', fr: 'fr-FR', es: 'es-ES' };
+const resolvedIntlLocale = computed(() => {
+  const code = String(locale.value || 'en').toLowerCase().split(/[-_]/)[0];
+  return DATE_LOCALE_MAP[code] || 'en-US';
+});
 
 const activeSheetIdx = ref(0);
 const selectedChartCol = ref('');
 const miniChartType = ref('bar');
 const tableSearch = ref('');
 const itemsPerPage = ref(10);
+
+function formatCount(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return String(val ?? '0');
+  return new Intl.NumberFormat(resolvedIntlLocale.value).format(n);
+}
 
 function formatFileSize(bytes) {
   const num = Number(bytes);
@@ -857,61 +920,160 @@ function handleRemoveFile() {
 
 <style scoped>
 .ai-excel-modal {
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+  max-height: 92vh;
+  background: var(--ai-canvas, #F8FAFC);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14));
+}
+
+.ai-excel-modal--fullscreen {
+  max-height: 100dvh;
+  height: 100dvh;
+  border: none;
+}
+
+.ai-excel-modal--dark {
+  background: var(--ai-canvas, #0B1221);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.22));
 }
 
 .ai-excel-hero {
-  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
+  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 45%, #42A5F5 100%);
   color: #FFFFFF;
 }
 
+.ai-excel-modal--dark .ai-excel-hero {
+  background: linear-gradient(135deg, #0B1F44 0%, #102F66 52%, #15458F 100%);
+}
+
 .ai-excel-hero-inner {
-  padding: 16px 20px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  min-width: 0;
 }
 
 .ai-excel-hero-icon {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.18);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .ai-excel-hero-title {
-  font-size: 16px;
+  font-size: 0.98rem;
   font-weight: 800;
-  letter-spacing: 0.15px;
+  letter-spacing: 0.1px;
   color: #FFFFFF;
+  max-width: min(460px, 60vw);
+}
+
+.ai-excel-remove-btn {
+  background: rgba(255, 255, 255, 0.94) !important;
+}
+
+.ai-excel-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.ai-excel-surface {
+  background: var(--ai-surface, #FFFFFF) !important;
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14)) !important;
+}
+
+.ai-excel-modal--dark .ai-excel-surface {
+  background: var(--ai-surface, #131B2E) !important;
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.2)) !important;
 }
 
 .ai-quick-actions-strip {
-  background: rgba(66, 165, 245, 0.06);
-  border-color: rgba(66, 165, 245, 0.22) !important;
+  background: var(--ai-surface, #FFFFFF);
+  border: 1px solid rgba(66, 165, 245, 0.24);
+}
+
+.ai-excel-modal--dark .ai-quick-actions-strip {
+  background: var(--ai-surface, #131B2E);
+  border-color: rgba(66, 165, 245, 0.26);
+}
+
+/* ── KPI Pills Strip ────────────────────────────────────────── */
+.ai-excel-kpi-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-excel-kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--ai-surface, #FFFFFF);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14));
+  font-size: 0.75rem;
+}
+
+.ai-excel-modal--dark .ai-excel-kpi-pill {
+  background: var(--ai-surface, #131B2E);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.2));
+}
+
+.ai-excel-kpi-pill--accent {
+  background: linear-gradient(135deg, #1565C0 0%, #42A5F5 100%) !important;
+  border-color: transparent !important;
+}
+
+.ai-excel-kpi-label {
+  color: var(--ai-text-muted, #64748B);
+  font-weight: 600;
+}
+
+.ai-excel-kpi-val {
+  color: var(--ai-text-primary, #0F172A);
+  font-weight: 800;
+}
+
+.ai-excel-modal--dark .ai-excel-kpi-val {
+  color: var(--ai-text-primary, #F1F5F9);
 }
 
 .ai-col-stats-scroll {
-  max-height: 310px;
+  max-height: 315px;
   overflow-y: auto;
 }
 
 .ai-col-stat-item {
-  border-color: rgba(var(--v-theme-on-surface), 0.08) !important;
-  transition: border-color 0.18s ease, background-color 0.18s ease;
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.12));
+  background: var(--ai-surface-subtle, #F8FAFC);
+  transition:
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.ai-col-stat-item:hover {
-  border-color: rgba(66, 165, 245, 0.4) !important;
-  background: rgba(66, 165, 245, 0.04);
+.ai-excel-modal--dark .ai-col-stat-item {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.16));
 }
 
 .ai-col-stat-item--active {
   border-color: #42A5F5 !important;
-  background: rgba(66, 165, 245, 0.08);
+  background: rgba(66, 165, 245, 0.1) !important;
+}
+
+.ai-excel-table-search {
+  flex: 1 1 200px;
+  max-width: 300px;
+  min-width: 0;
 }
 
 .ai-excel-table :deep(th) {
@@ -924,7 +1086,41 @@ function handleRemoveFile() {
   font-size: 12.5px !important;
 }
 
+.ai-tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-excel-btn {
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-excel-btn:active {
+  transform: scale(0.97);
+}
+
 .text-ai-input :deep(.v-field--focused .v-field__outline) {
   color: #42A5F5 !important;
+}
+
+@media (max-width: 639.98px) {
+  .ai-excel-table-search {
+    max-width: 100%;
+    width: 100%;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ai-col-stat-item:hover {
+    border-color: rgba(66, 165, 245, 0.45);
+    background: rgba(66, 165, 245, 0.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-col-stat-item,
+  .ai-excel-btn {
+    transition: none;
+    transform: none !important;
+  }
 }
 </style>

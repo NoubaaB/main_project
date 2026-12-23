@@ -16,6 +16,20 @@ import { useClient } from "./Client";
 import i18n from '@/plugins/i18n';
 import versionJson from "../version.json";
 
+const SIDEBAR_MINI_STORAGE_KEY = 'jupiter_sidebar_mini';
+
+function getInitialSidebarMini() {
+    if (typeof window !== 'undefined' && window.innerWidth < 960) {
+        return true;
+    }
+    try {
+        const saved = localStorage.getItem(SIDEBAR_MINI_STORAGE_KEY);
+        if (saved === '1' || saved === 'true') return true;
+        if (saved === '0' || saved === 'false') return false;
+    } catch (_) {}
+    return false;
+}
+
 export const useMain = defineStore("main", {
     state: () => {
         return {
@@ -24,8 +38,7 @@ export const useMain = defineStore("main", {
             app_build_time: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.build_time) || versionJson.build_time || '',
             app_commit: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.commit) || versionJson.commit || '',
             app_env: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.env) || versionJson.env || 'production',
-            menu_drawer: false,
-            sidebar_mini: false,
+            sidebar_mini: getInitialSidebarMini(),
             command_drawer: false,
             not_aviable_color: "grey",
             currency: "Dh",
@@ -52,11 +65,6 @@ export const useMain = defineStore("main", {
                 }
             ],
             date_format: "DD/MM/YYYY",
-            snackbar: {
-                show: false,
-                message: "",
-                color: ""
-            },
             is_dark: localStorage.getItem("theme") == "dark",
             langs: [
                 {
@@ -98,6 +106,9 @@ export const useMain = defineStore("main", {
             client: useClient(),
             truck: useTruck(),
             snackbar: {
+                show: false,
+                message: "",
+                color: "",
                 action_command: false,
                 action_command_icon_color: "",
                 action_command_icon: "",
@@ -106,6 +117,20 @@ export const useMain = defineStore("main", {
         };
     },
     actions: {
+        persistSidebarMini: function (value) {
+            if (typeof window !== 'undefined' && window.innerWidth < 960) return;
+            try {
+                localStorage.setItem(SIDEBAR_MINI_STORAGE_KEY, value ? '1' : '0');
+            } catch (_) {}
+        },
+        setSidebarMini: function (value) {
+            const next = Boolean(value);
+            this.sidebar_mini = next;
+            this.persistSidebarMini(next);
+        },
+        toggleSidebar: function () {
+            this.setSidebarMini(!this.sidebar_mini);
+        },
         initData: function () {
             let language = localStorage.getItem("language");
             let lang = null;
@@ -224,7 +249,16 @@ export const useMain = defineStore("main", {
                 .replaceAll("'", '&#039;');
         },
         add_snackbar: function (message) {
-            this.snackbar = { ...message };
+            this.snackbar = {
+                show: false,
+                message: "",
+                color: "",
+                action_command: false,
+                action_command_icon_color: "",
+                action_command_icon: "",
+                action_command_text: "",
+                ...(message || {})
+            };
         },
         getStockableName: function (stockable_id, stockable_type) {
             let type = null;

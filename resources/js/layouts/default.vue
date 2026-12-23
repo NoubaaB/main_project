@@ -1,5 +1,11 @@
 <template>
-  <v-app :theme="main.is_dark ? 'dark' : 'light'">
+  <v-app
+    :theme="main.is_dark ? 'dark' : 'light'"
+    :class="[
+      auth.is_auth ? (main.sidebar_mini ? 'app-drawer-rail' : 'app-drawer-expanded') : 'app-drawer-none',
+      isMobileViewport ? 'app-drawer-mobile' : 'app-drawer-desktop'
+    ]"
+  >
     <!-- snack-bar start -->
     <SnackBar/>
     <!-- snack-bar end -->
@@ -20,10 +26,11 @@
     <!-- system bar end -->
 
     <!-- main start -->
-    <v-main @click="collapseSidebar">
+    <v-main>
+      <PwaStatusBanner />
       <v-container
         fluid
-        :class="[!auth.is_auth ? 'pa-0 fill-height auth-page-container' : 'mt-15']"
+        :class="[!auth.is_auth ? 'pa-0 fill-height auth-page-container' : 'pt-4']"
       >
         <router-view v-slot="{ Component, route }">
           <keep-alive :include="keepAliveInclude" :max="40">
@@ -60,6 +67,7 @@
   import UnresolvedIssuesDialog from "@/components/shared/UnresolvedIssuesDialog.vue";
   import DueInvoicesSnackbar from "@/components/shared/DueInvoicesSnackbar.vue";
   import AiAssistantWidget from "@/components/ai/AiAssistantWidget.vue";
+  import PwaStatusBanner from "@/components/pwa/PwaStatusBanner.vue";
   import  { useAuth } from "@/stores/Auth";
   import {useMain} from "@/stores/Main";
   import pinia from "@/stores";
@@ -67,6 +75,8 @@
   // Canonical list of singleton-keyed components preserved across navigation
   const KEEP_ALIVE_COMPONENTS = [
     'HomeDashboard',
+    'KpiDashboard',
+    'AuditLogCenter',
     'ListCharge',
     'ListShipping',
     'ListProduction',
@@ -80,6 +90,7 @@
     'SupplierSettlement',
     'ClientSettlement',
     'OrderTransferPage',
+    'FecAccountingWorkspace',
     'StorageInvoiceList',
     'FortnightManagement',
     'WorkforceStatistics',
@@ -133,7 +144,8 @@
         UnresolvedIssuesSnackbar,
         UnresolvedIssuesDialog,
         DueInvoicesSnackbar,
-        AiAssistantWidget
+        AiAssistantWidget,
+        PwaStatusBanner
       },
       data() {
         return {
@@ -143,7 +155,24 @@
       },
       computed:{
         auth() { return useAuth(pinia) },
-        main() { return useMain(pinia) }
+        main() { return useMain(pinia) },
+        isMobileViewport() {
+          const w = this.$vuetify?.display?.width;
+          if (typeof w === 'number' && w > 0) return w < 960;
+          return typeof window !== 'undefined' ? window.innerWidth < 960 : false;
+        }
+      },
+      watch: {
+        'main.sidebar_mini'(val) {
+          if (typeof this.main.persistSidebarMini === 'function') {
+            this.main.persistSidebarMini(val);
+          }
+        },
+        isMobileViewport(isMobile, wasMobile) {
+          if (isMobile && !wasMobile && !this.main.sidebar_mini) {
+            this.main.sidebar_mini = true;
+          }
+        }
       },
       methods: {
         resolveRouteViewKey(Component, route) {
@@ -152,11 +181,6 @@
             return compName;
           }
           return route.fullPath;
-        },
-        collapseSidebar() {
-          if (!this.main.sidebar_mini) {
-            this.main.sidebar_mini = true;
-          }
         }
       }
   }
@@ -164,25 +188,37 @@
 
 <style>
 :root {
-  --nav-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --nav-ease-drawer: cubic-bezier(0.42, 0, 0.58, 1);
   --nav-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --nav-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --nav-drawer-open-ms: 300ms;
-  --nav-drawer-close-ms: 260ms;
+  --nav-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+  --nav-drawer-open-ms: 340ms;
+  --nav-drawer-close-ms: 300ms;
+}
+
+.v-application__wrap {
+  overflow-x: clip;
 }
 
 .v-application .v-main {
   transition: padding-left var(--nav-drawer-open-ms) var(--nav-ease-drawer) !important;
 }
 
-.v-application:has(.pro-nav-drawer.drawer-is-rail) .v-main {
+.v-application.app-drawer-rail .v-main {
   transition-duration: var(--nav-drawer-close-ms) !important;
+}
+
+.v-application.app-drawer-mobile .v-main {
+  padding-left: 0 !important;
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .v-application .v-main,
-  .v-application:has(.pro-nav-drawer.drawer-is-rail) .v-main {
-    transition: padding-left 140ms ease !important;
+  .v-application.app-drawer-rail .v-main {
+    transition: padding-left 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+  .v-application.app-drawer-mobile .v-main {
+    transition: none !important;
   }
 }
 

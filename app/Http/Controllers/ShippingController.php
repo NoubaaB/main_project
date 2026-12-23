@@ -7,12 +7,14 @@ use App\Models\Client;
 use App\Models\ClientFiscalYearClosing;
 use App\Models\DetailShipping;
 use App\Models\Origin;
+use App\Models\StockLotMovement;
 use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
+use App\Services\Stock\StockLotLedgerService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -51,6 +53,7 @@ class ShippingController extends Controller
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.selected_balance_id' => 'nullable|integer',
+            'details.*.entry_bon' => 'nullable|string|max:120',
         ]);
 
         $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
@@ -124,6 +127,7 @@ class ShippingController extends Controller
             'detailShippings.detailShippingCategory',
             'detailShippings.packageType',
             'detailShippings.warehouse',
+            'detailShippings.selectedBalance',
             'detailShippings.truck',
             'client',
             'trucks',
@@ -164,6 +168,7 @@ class ShippingController extends Controller
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.selected_balance_id' => 'nullable|integer',
+            'details.*.entry_bon' => 'nullable|string|max:120',
         ]);
 
         // Capture old state for audit trail
@@ -229,7 +234,7 @@ class ShippingController extends Controller
     {
         return app(\App\Services\BulkRecordUpdateService::class)->handle('Shipping', $request, [
             'reverseWarehouse' => fn (Shipping $shipping) => $this->reverseWarehouseOperations($shipping),
-            'processWarehouse' => fn (DetailShipping $ds, Shipping $shipping, array $detailData = []) => $this->processWarehouseOperation($ds, $shipping, $detailData),
+            'processWarehouse' => fn (DetailShipping $ds, Shipping $shipping, array $detailData = []) => $this->processWarehouseOperation($ds, $shipping, $detailData, true),
             'broadcastRelations' => fn () => $this->shippingBroadcastRelations(),
         ]);
     }
@@ -332,7 +337,7 @@ class ShippingController extends Controller
         return response()->json(['exists' => false]);
     }
 
-    private function processWarehouseOperation(DetailShipping $ds, Shipping $shipping, array $detailData = []): void
+    private function processWarehouseOperation(DetailShipping $ds, Shipping $shipping, array $detailData = [], bool $allowLegacyBulkLookup = false): void
     {
         $ds->loadMissing(['warehouse']);
         if ($ds->warehouse_id) {
@@ -342,68 +347,90 @@ class ShippingController extends Controller
             }
         }
 
-        $weight = $ds->weight ?? 0;
-        $totalPrice = $ds->total_price ?? 0;
-        $packages = $ds->nbr_box ?? 0;
+        $weight = round((float) ($ds->weight ?? 0), 2);
+        $totalPrice = round((float) ($ds->total_price ?? 0), 2);
+        $packages = round((float) ($ds->nbr_box ?? 0), 2);
         $clientName = $shipping->client?->name ?? '';
+        $shippingRef = $shipping->shipping_tracking_number[0] ?? "SHIP-{$shipping->id}";
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
 
-        if ($ds->warehouse_id && $ds->warehouse_operation && $ds->stockable_type && $ds->stockable_id) {
+        if ($ds->warehouse_id && $ds->warehouse_operation && $ds->stockable_type && $ds->stockable_id && ($weight > 0 || $packages > 0)) {
             if ($ds->warehouse_operation === 'stock_in') {
-                WarehouseBalance::create([
+                $rawBon = $detailData['entry_bon'] ?? $ds->entry_bon ?? ($shipping->shipping_tracking_number[0] ?? null);
+                $entryBon = WarehouseBalance::normalizeBon($rawBon !== null ? (string) $rawBon : null);
+
+                $result = $ledger->recordEntry([
                     'warehouse_id' => $ds->warehouse_id,
                     'stockable_type' => $ds->stockable_type,
                     'stockable_id' => $ds->stockable_id,
-                    'reception_tracking_number' => null,
-                    'warehouse_operation' => 'stock_in',
-                    'date' => $shipping->date,
-                    'total_weight' => $weight,
-                    'remaining_weight' => $weight,
-                    'total_price' => $totalPrice,
-                    'unit_price' => $ds->unit_price ?? 0,
+                    'entry_bon' => $entryBon,
+                    'movement_date' => $shipping->date,
+                    'weight' => $weight,
                     'package_count' => $packages,
+                    'unit_price' => $ds->unit_price ?? 0,
+                    'total_price' => $totalPrice,
                     'package_type_id' => $ds->package_type_id ?? (str_contains((string) $ds->stockable_type, 'PackageType') ? $ds->stockable_id : null),
                     'client_name' => $clientName ?: null,
                     'origin_name' => $shipping->origin?->name,
+                    'reference_code' => $shippingRef,
                     'source_type' => 'DetailShipping',
                     'source_id' => $ds->id,
-                    'is_finished' => false,
+                ], $actor, [
+                    'allow_legacy_blank_bon' => $entryBon === null,
+                    'skip_wap_override' => true,
                 ]);
-            } else {
-                // stock_out: find matching balance by selected_balance_id or fallback to earliest open balance
-                $balance = null;
-                $selBalId = $detailData['selected_balance_id'] ?? null;
-                if ($selBalId) {
-                    $balance = WarehouseBalance::where('id', $selBalId)
-                        ->whereHas('warehouse', fn ($w) => $w->merchandise())
-                        ->first();
-                }
 
-                if (!$balance) {
-                    $shortType = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', (string) $ds->stockable_type), '\\/');
+                if ($ds->entry_bon !== $result['lot']->entry_bon) {
+                    $ds->forceFill(['entry_bon' => $result['lot']->entry_bon])->saveQuietly();
+                }
+            } else {
+                // stock_out: explicit user-selected lot/bon ONLY — NO silent FIFO fallback, NO silent over-exit clamping
+                $selBalId = $detailData['selected_balance_id'] ?? $ds->selected_balance_id ?? null;
+                $rawBon = $detailData['entry_bon'] ?? $ds->entry_bon ?? null;
+                $entryBon = WarehouseBalance::normalizeBon($rawBon !== null ? (string) $rawBon : null);
+
+                // In bulk-update of pre-Stage-7 legacy rows that had no persisted selected_balance_id,
+                // look up an open lot in the same warehouse and still route through StockLotLedgerService.
+                if ($allowLegacyBulkLookup && !$selBalId && $entryBon === null) {
+                    $shortType = WarehouseBalance::normalizeStockableType((string) $ds->stockable_type);
                     $typeVariants = array_values(array_unique([$ds->stockable_type, $shortType, 'App\\Models\\' . $shortType]));
-                    $balance = WarehouseBalance::where('warehouse_id', $ds->warehouse_id)
+                    $legacyBal = WarehouseBalance::where('warehouse_id', $ds->warehouse_id)
                         ->whereIn('stockable_type', $typeVariants)
                         ->where('stockable_id', $ds->stockable_id)
                         ->where('warehouse_operation', 'stock_in')
                         ->where('is_finished', false)
+                        ->where('remaining_weight', '>=', $weight)
                         ->orderBy('date', 'asc')
+                        ->orderBy('id', 'asc')
                         ->first();
+                    if ($legacyBal) {
+                        $selBalId = $legacyBal->id;
+                    }
                 }
 
-                if ($balance) {
-                    WarehouseBalanceOperation::create([
-                        'warehouse_balance_id' => $balance->id,
-                        'date' => $shipping->date,
-                        'weight' => $weight,
-                        'unit_price' => $ds->unit_price ?? 0,
-                        'total_price' => $totalPrice,
-                        'package_count' => $packages,
-                        'source_type' => 'DetailShipping',
-                        'source_id' => $ds->id,
-                        'client_name' => $clientName ?: null,
-                    ]);
-                    $balance->recalculateRemaining();
-                }
+                $result = $ledger->recordExit([
+                    'selected_balance_id' => $selBalId,
+                    'entry_bon' => $entryBon,
+                    'warehouse_id' => $ds->warehouse_id,
+                    'stockable_type' => $ds->stockable_type,
+                    'stockable_id' => $ds->stockable_id,
+                    'weight' => $weight,
+                    'package_count' => $packages,
+                    'unit_price' => $ds->unit_price ?? 0,
+                    'total_price' => $totalPrice,
+                    'movement_type' => StockLotMovement::TYPE_SALE_EXIT,
+                    'movement_date' => $shipping->date,
+                    'reference_code' => $shippingRef,
+                    'source_type' => 'DetailShipping',
+                    'source_id' => $ds->id,
+                    'client_name' => $clientName ?: null,
+                ], $actor);
+
+                $ds->forceFill([
+                    'selected_balance_id' => $result['lot']->id,
+                    'entry_bon' => $result['lot']->entry_bon,
+                ])->saveQuietly();
             }
         }
 
@@ -486,18 +513,34 @@ class ShippingController extends Controller
                         if ($avail <= 0) continue;
 
                         $deductCount = min($remainingToDeduct, $avail);
-                        WarehouseBalanceOperation::create([
-                            'warehouse_balance_id' => $packageBalance->id,
-                            'date' => $shipping->date,
-                            'weight' => 0,
-                            'unit_price' => $packageBalance->unit_price ?? 0,
-                            'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
-                            'package_count' => $deductCount,
-                            'source_type' => 'DetailShipping',
-                            'source_id' => $ds->id,
-                            'client_name' => $clientName ?: null,
-                        ]);
-                        $packageBalance->recalculateRemaining();
+                        if (WarehouseBalance::normalizeStockableType((string) $packageBalance->stockable_type) === 'PackageType') {
+                            $ledger->recordExit([
+                                'warehouse_balance_id' => $packageBalance->id,
+                                'weight' => 0,
+                                'package_count' => $deductCount,
+                                'unit_price' => $packageBalance->unit_price ?? 0,
+                                'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
+                                'movement_type' => StockLotMovement::TYPE_SALE_EXIT,
+                                'movement_date' => $shipping->date,
+                                'reference_code' => $shippingRef,
+                                'source_type' => 'DetailShipping',
+                                'source_id' => $ds->id,
+                                'client_name' => $clientName ?: null,
+                            ], $actor);
+                        } else {
+                            WarehouseBalanceOperation::create([
+                                'warehouse_balance_id' => $packageBalance->id,
+                                'date' => $shipping->date,
+                                'weight' => 0,
+                                'unit_price' => $packageBalance->unit_price ?? 0,
+                                'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
+                                'package_count' => $deductCount,
+                                'source_type' => 'DetailShipping',
+                                'source_id' => $ds->id,
+                                'client_name' => $clientName ?: null,
+                            ]);
+                            $packageBalance->recalculateRemaining();
+                        }
                         $remainingToDeduct -= $deductCount;
                     }
                 }
@@ -507,22 +550,36 @@ class ShippingController extends Controller
 
     private function reverseWarehouseOperations(Shipping $shipping): void
     {
-        foreach ($shipping->detailShippings as $ds) {
-            WarehouseBalance::where('source_type', 'DetailShipping')
-                ->where('source_id', $ds->id)
-                ->delete();
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
 
-            $ops = WarehouseBalanceOperation::where('source_type', 'DetailShipping')
-                ->where('source_id', $ds->id)
-                ->get();
+        foreach ($shipping->detailShippings as $ds) {
+            $reversals = $ledger->reverseBySource(
+                'DetailShipping',
+                (int) $ds->id,
+                "Shipping #{$shipping->id} reversed",
+                $actor
+            );
+
+            // Legacy fallback if a pre-ledger detail had no stock_lot_movements rows
+            if (empty($reversals)) {
+                WarehouseBalance::where('source_type', 'DetailShipping')
+                    ->where('source_id', $ds->id)
+                    ->delete();
+
+                $ops = WarehouseBalanceOperation::where('source_type', 'DetailShipping')
+                    ->where('source_id', $ds->id)
+                    ->get();
                 foreach ($ops as $op) {
                     $balance = $op->warehouseBalance;
                     $op->delete();
-                    if ($balance)
+                    if ($balance) {
                         $balance->recalculateRemaining();
+                    }
                 }
             }
         }
+    }
 }
 
 

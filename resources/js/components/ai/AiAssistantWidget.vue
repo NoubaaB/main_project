@@ -13,24 +13,23 @@
       <v-tooltip location="left">
         <template #activator="{ props: tipProps }">
           <v-badge
-            v-if="store.activeTriggerCount > 0 || store.streaming || store.proactiveCriticalUnreadCount > 0"
-            :dot="!store.streaming && store.activeTriggerCount === 0 && store.proactiveCriticalUnreadCount > 0"
-            :content="store.streaming ? '•••' : (store.activeTriggerCount > 0 ? store.activeTriggerCount : undefined)"
-            :color="store.streaming ? 'success' : (store.proactiveCriticalUnreadCount > 0 ? 'error' : '#1565C0')"
+            v-if="store.streaming || store.proactiveCriticalUnreadCount > 0 || store.proactiveUnreadCount > 0 || store.activeTriggerCount > 0"
+            :content="store.streaming ? '•••' : formatHeaderBadge(store.proactiveCriticalUnreadCount || store.proactiveUnreadCount || store.activeTriggerCount)"
+            :color="store.streaming ? 'success' : (store.proactiveCriticalUnreadCount > 0 ? 'error' : (store.proactiveUnreadCount > 0 ? 'amber-darken-2' : '#1565C0'))"
             offset-x="4"
             offset-y="4"
           >
             <v-btn
               v-bind="tipProps"
               icon
-              size="58"
+              size="56"
               class="ai-fab-trigger elevation-8"
               :aria-label="$t('ai_open_assistant')"
               @mouseenter="fabHovered = true"
               @mouseleave="fabHovered = false"
               @click="onFabClick"
             >
-              <v-icon size="28" color="white">
+              <v-icon size="27" color="white">
                 {{ (fabHovered || store.streaming) ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
               </v-icon>
             </v-btn>
@@ -39,14 +38,14 @@
             v-else
             v-bind="tipProps"
             icon
-            size="58"
+            size="56"
             class="ai-fab-trigger elevation-8"
             :aria-label="$t('ai_open_assistant')"
             @mouseenter="fabHovered = true"
             @mouseleave="fabHovered = false"
             @click="onFabClick"
           >
-            <v-icon size="28" color="white">
+            <v-icon size="27" color="white">
               {{ fabHovered ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
             </v-icon>
           </v-btn>
@@ -87,376 +86,764 @@
           <div class="ai-resize-handle ai-resize-handle--se" @pointerdown.stop="startResize('se', $event)" />
         </template>
 
-        <!-- ── HEADER & CONTROLS (Drag Handle) ───────────────────── -->
-        <div
-          class="ai-shell-header px-4 py-3 d-flex align-center justify-space-between flex-wrap ga-3 flex-shrink-0 w-100"
-          :class="{ 'cursor-grab': !store.isExpanded && !isMobile, 'cursor-grabbing': isDragging }"
-          style="max-width: 100%; box-sizing: border-box;"
-          @pointerdown="startWindowDrag"
-        >
-          <!-- Left: Brand + Sidebar Toggle -->
-          <div class="d-flex align-center ga-3 min-w-0">
-            <v-btn
-              v-if="store.activeTab === 'chat' && !store.incognito"
-              icon
-              size="34"
-              variant="text"
-              color="white"
-              class="ai-shell-header-btn flex-shrink-0"
-              :title="store.sidebarOpen ? $t('collapse') : $t('conversations_history')"
-              @click.stop="handleToggleSidebar"
-            >
-              <v-icon size="18">{{ store.sidebarOpen ? 'mdi-dock-left' : 'mdi-menu' }}</v-icon>
-            </v-btn>
-
-            <div class="ai-shell-brand-badge d-flex align-center justify-center rounded-lg">
-              <v-icon size="20" color="white">
-                {{ store.streaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
-              </v-icon>
-            </div>
-
-            <div class="min-w-0">
-              <div class="d-flex align-center ga-2">
-                <span class="text-subtitle-2 font-weight-bold text-white text-truncate">
-                  {{ $t('ai_assistant') }}
-                </span>
-                <span
-                  class="ai-status-dot"
-                  :class="store.lmOnline ? 'ai-status-dot--online' : 'ai-status-dot--offline'"
-                  :title="store.lmOnline ? $t('online') : $t('offline')"
-                />
-              </div>
-              <div class="text-caption text-white text-truncate mt-1" style="opacity: 0.85; font-size: 11px !important; line-height: 1.25;">
-                {{ store.incognito ? $t('ai_temporary_chat') : $t('ai_ops_assistant') }}
-              </div>
-            </div>
-          </div>
-
-          <!-- Center/Right: Model Selector, Mode Pills, Separator, Window Controls -->
-          <div class="d-flex align-center flex-wrap ga-3 ml-auto min-w-0" style="max-width: 100%;">
-            <!-- Model Selector (Permitted vs Locked) -->
-            <div v-if="store.canSelectModel" class="d-flex align-center ga-2">
-              <v-select
-                :model-value="store.selectedModel"
-                :items="store.models"
-                item-value="id"
-                item-title="display_label"
-                density="compact"
-                variant="solo"
-                flat
-                hide-details
-                rounded="pill"
-                bg-color="rgba(255, 255, 255, 0.96)"
-                class="ai-header-model-select"
-                :menu-props="{ contentClass: 'ai-model-select-menu', zIndex: 2550 }"
-                :disabled="store.switchingModel"
-                @update:model-value="store.selectAndLoadModel($event)"
-              >
-                <template #selection="{ item }">
-                  <div class="d-flex align-center ga-2 text-truncate" style="color: #0D47A1; max-width: 175px;">
-                    <span
-                      class="ai-model-dot flex-shrink-0"
-                      :class="item?.raw?.is_loaded ? 'ai-model-dot--loaded' : 'ai-model-dot--idle'"
-                    />
-                    <span class="text-caption font-weight-bold text-truncate" style="color: #0D47A1;">
-                      {{ item?.raw?.display_label || item?.raw?.label || item?.raw?.name || store.selectedModel }}
-                    </span>
-                  </div>
-                </template>
-
-                <template #item="{ props: itemProps, item }">
-                  <v-list-item v-bind="itemProps" title="">
-                    <template #prepend>
-                      <span
-                        class="ai-model-dot mr-2"
-                        :class="item.raw.is_loaded ? 'ai-model-dot--loaded' : 'ai-model-dot--idle'"
-                      />
-                    </template>
-                    <v-list-item-title class="text-body-2 font-weight-bold">
-                      {{ item.raw.display_label || item.raw.label || item.raw.name }}
-                    </v-list-item-title>
-                    <v-list-item-subtitle class="text-caption d-flex align-center ga-1 flex-wrap mt-1">
-                      <span v-if="item.raw.params_string">{{ item.raw.params_string }}</span>
-                      <span v-if="item.raw.quantization">· {{ item.raw.quantization }}</span>
-                      <span v-if="item.raw.max_context_length">
-                        · {{ $t('ai_model_ctx', { ctx: formatCtx(item.raw.max_context_length) }) }}
-                      </span>
-                    </v-list-item-subtitle>
-                    <template #append>
-                      <div class="d-flex align-center ga-1">
-                        <v-tooltip v-if="item.raw.supports_vision" location="top">
-                          <template #activator="{ props: vTip }">
-                            <v-chip
-                              v-bind="vTip"
-                              size="x-small"
-                              color="deep-purple-lighten-1"
-                              variant="tonal"
-                              class="px-1"
-                            >
-                              <v-icon size="13">mdi-eye-outline</v-icon>
-                            </v-chip>
-                          </template>
-                          <span>{{ $t('ai_model_cap_vision') }}</span>
-                        </v-tooltip>
-                        <v-tooltip v-if="item.raw.supports_tools" location="top">
-                          <template #activator="{ props: tTip }">
-                            <v-chip
-                              v-bind="tTip"
-                              size="x-small"
-                              color="teal"
-                              variant="tonal"
-                              class="px-1"
-                            >
-                              <v-icon size="13">mdi-toolbox-outline</v-icon>
-                            </v-chip>
-                          </template>
-                          <span>{{ $t('ai_model_cap_tools') }}</span>
-                        </v-tooltip>
-                        <v-chip
-                          size="x-small"
-                          :color="item.raw.is_loaded ? 'success' : 'grey'"
-                          variant="tonal"
-                          class="font-weight-bold"
-                        >
-                          {{ item.raw.is_loaded ? $t('ai_model_loaded') : $t('ai_model_available') }}
-                        </v-chip>
-                        <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-                          {{ item.raw.tag || 'LLM' }}
-                        </v-chip>
-                        <v-btn
-                          v-if="item.raw.is_loaded && store.canSelectModel"
-                          icon
-                          size="24"
-                          variant="text"
-                          color="#42A5F5"
-                          :loading="store.unloadingModel === item.raw.id"
-                          :disabled="Boolean(store.unloadingModel) || store.switchingModel"
-                          :title="$t('ai_unload_model')"
-                          @click.stop.prevent="store.unloadModel(item.raw.id)"
-                        >
-                          <v-icon size="15">mdi-eject-outline</v-icon>
-                        </v-btn>
-                      </div>
-                    </template>
-                  </v-list-item>
-                </template>
-              </v-select>
-
-              <v-btn
-                icon
-                size="34"
-                variant="text"
-                color="white"
-                class="ai-shell-header-btn"
-                :loading="store.loadingModels"
-                :title="$t('ai_refresh_models')"
-                @click.stop="store.fetchModels(true)"
-              >
-                <v-icon size="18">mdi-refresh</v-icon>
-              </v-btn>
-            </div>
-
-            <!-- Locked Model Pill (no ai.select_model permission) -->
-            <v-tooltip v-else location="bottom">
-              <template #activator="{ props: lockTip }">
-                <v-chip
-                  v-bind="lockTip"
-                  size="small"
-                  color="white"
-                  variant="flat"
-                  class="font-weight-bold px-3"
-                  style="color: #0D47A1; height: 34px;"
+        <!-- Reusable Header Control Templates (Zero Duplication Across 3 Responsive Tiers) -->
+        <DefineWorkspaceSwitcher v-slot="{ compact }">
+          <div
+            class="ai-header-segmented ai-header-no-drag"
+            role="tablist"
+            :aria-label="$t('ai_workspace_switcher')"
+            @pointerdown.stop
+          >
+            <v-tooltip location="bottom" :disabled="!compact">
+              <template #activator="{ props: chatTabTip }">
+                <button
+                  v-bind="chatTabTip"
+                  type="button"
+                  role="tab"
+                  :tabindex="store.activeTab === 'chat' ? 0 : -1"
+                  :aria-selected="store.activeTab === 'chat'"
+                  :aria-label="$t('ai_chat_tab')"
+                  class="ai-header-seg-btn"
+                  :class="{
+                    'ai-header-seg-btn--active': store.activeTab === 'chat',
+                    'ai-header-seg-btn--compact': compact,
+                  }"
+                  @click.stop="switchTab('chat')"
+                  @keydown="onWorkspaceTabKeydown($event, 'chat')"
                 >
-                  <v-icon start size="14" color="#1565C0">mdi-lock-outline</v-icon>
-                  {{ store.currentModelObj?.display_label || $t('ai_assistant') }}
-                </v-chip>
+                  <v-icon size="15">mdi-chat-processing-outline</v-icon>
+                  <span v-if="!compact" class="ai-header-seg-label">{{ $t('ai_chat_tab') }}</span>
+                </button>
               </template>
-              <span>{{ $t('ai_model_locked_hint') }}</span>
+              <span>{{ $t('ai_chat_tab') }}</span>
             </v-tooltip>
 
-            <!-- Mode Pills Group: Thinking, Incognito, Triggers, Proactive Alert Center -->
-            <div class="ai-header-actions d-flex align-center ga-2">
-              <!-- Thinking Mode Selector -->
-              <v-menu :z-index="2550" offset="6">
-                <template #activator="{ props: thinkMenu }">
-                  <v-btn
-                    v-bind="thinkMenu"
-                    height="34"
-                    variant="text"
-                    rounded="pill"
-                    class="ai-shell-header-btn text-white text-none font-weight-bold px-3"
-                    :title="$t('thinking_level')"
-                    @click.stop
+            <v-tooltip location="bottom" :disabled="!compact">
+              <template #activator="{ props: trigTabTip }">
+                <button
+                  v-bind="trigTabTip"
+                  type="button"
+                  role="tab"
+                  :tabindex="store.activeTab === 'triggers' ? 0 : -1"
+                  :aria-selected="store.activeTab === 'triggers'"
+                  :aria-label="$t('ai_triggers_tab')"
+                  class="ai-header-seg-btn"
+                  :class="{
+                    'ai-header-seg-btn--active': store.activeTab === 'triggers',
+                    'ai-header-seg-btn--compact': compact,
+                  }"
+                  @click.stop="switchTab('triggers')"
+                  @keydown="onWorkspaceTabKeydown($event, 'triggers')"
+                >
+                  <v-icon size="15">mdi-radar</v-icon>
+                  <span v-if="!compact" class="ai-header-seg-label">{{ $t('ai_triggers_tab') }}</span>
+                  <span
+                    v-if="store.activeTriggerCount > 0"
+                    class="ai-header-badge ai-header-badge--amber"
                   >
-                    <v-icon start size="16">mdi-head-lightbulb-outline</v-icon>
-                    <span class="d-none d-sm-inline text-caption font-weight-bold">
-                      {{ thinkingModeLabel(store.thinkingMode) }}
-                    </span>
-                  </v-btn>
-                </template>
-                <v-list density="compact" rounded="xl" class="pa-2" min-width="175">
-                  <v-list-subheader class="text-caption font-weight-bold">
-                    {{ $t('thinking_level') }}
-                  </v-list-subheader>
-                  <v-list-item
-                    v-for="mode in store.availableThinkingModes"
-                    :key="mode"
-                    rounded="lg"
-                    :active="store.thinkingMode === mode"
-                    color="#42A5F5"
-                    @click="store.setThinkingMode(mode)"
-                  >
-                    <template #prepend>
-                      <v-icon size="16" :color="store.thinkingMode === mode ? '#42A5F5' : 'grey'">
-                        {{ mode === 'off' ? 'mdi-lightning-bolt' : 'mdi-head-lightbulb-outline' }}
-                      </v-icon>
-                    </template>
-                    <v-list-item-title class="text-caption font-weight-bold">
-                      {{ thinkingModeLabel(mode) }}
-                    </v-list-item-title>
-                  </v-list-item>
-                </v-list>
-              </v-menu>
+                    {{ formatHeaderBadge(store.activeTriggerCount) }}
+                  </span>
+                </button>
+              </template>
+              <span>{{ $t('ai_triggers_tab') }}</span>
+            </v-tooltip>
 
-              <!-- Incognito Mode Switch -->
-              <v-tooltip location="bottom">
-                <template #activator="{ props: incogTip }">
-                  <v-btn
-                    v-bind="incogTip"
-                    icon
-                    size="34"
-                    :variant="store.incognito ? 'flat' : 'text'"
-                    :color="store.incognito ? 'amber-accent-2' : 'white'"
-                    class="mx-1"
-                    :class="store.incognito ? 'ai-shell-header-btn--active' : 'ai-shell-header-btn'"
-                    @click.stop="store.toggleIncognito()"
+            <v-tooltip location="bottom">
+              <template #activator="{ props: alertTabTip }">
+                <button
+                  v-bind="alertTabTip"
+                  type="button"
+                  role="tab"
+                  :tabindex="showProactiveCenter ? 0 : -1"
+                  :aria-selected="showProactiveCenter"
+                  :aria-label="$t('ai_proactive_tab')"
+                  class="ai-header-seg-btn"
+                  :class="{
+                    'ai-header-seg-btn--active': showProactiveCenter,
+                    'ai-header-seg-btn--compact': compact,
+                  }"
+                  @click.stop="switchTab('proactive')"
+                  @keydown="onWorkspaceTabKeydown($event, 'proactive')"
+                >
+                  <v-icon size="15">mdi-shield-search</v-icon>
+                  <span v-if="!compact" class="ai-header-seg-label">{{ $t('ai_alerts_tab') }}</span>
+                  <span
+                    v-if="store.proactiveUnreadCount > 0"
+                    class="ai-header-badge"
+                    :class="store.proactiveCriticalUnreadCount > 0 ? 'ai-header-badge--danger' : 'ai-header-badge--amber'"
                   >
-                    <v-icon size="18" :color="store.incognito ? '#0F172A' : 'white'">
+                    {{ formatHeaderBadge(store.proactiveUnreadCount) }}
+                  </span>
+                </button>
+              </template>
+              <span>{{ $t('ai_proactive_tab') }}</span>
+            </v-tooltip>
+          </div>
+        </DefineWorkspaceSwitcher>
+
+        <DefineModelSelector>
+          <!-- Model Selector (Permitted vs Locked) -->
+          <v-select
+            v-if="store.canSelectModel"
+            :model-value="store.selectedModel"
+            :items="store.models"
+            item-value="id"
+            item-title="display_label"
+            density="compact"
+            variant="solo"
+            flat
+            hide-details
+            rounded="pill"
+            class="ai-header-model-select ai-header-no-drag"
+            :menu-props="modelSelectMenuProps"
+            :disabled="store.switchingModel"
+            :aria-label="$t('ai_models')"
+            @pointerdown.stop
+            @update:model-value="store.selectAndLoadModel($event)"
+          >
+            <template #prepend-item>
+              <div class="ai-model-menu-header" @pointerdown.stop>
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <v-icon size="15" color="#42A5F5" class="flex-shrink-0">mdi-chip</v-icon>
+                  <span class="text-caption font-weight-bold text-truncate">
+                    {{ $t('ai_models_list_title') }}
+                  </span>
+                  <v-chip
+                    size="x-small"
+                    color="#42A5F5"
+                    variant="tonal"
+                    class="font-weight-bold flex-shrink-0"
+                  >
+                    {{ store.models.length }}
+                  </v-chip>
+                </div>
+                <v-tooltip location="top">
+                  <template #activator="{ props: refreshTip }">
+                    <v-btn
+                      v-bind="refreshTip"
+                      icon
+                      size="26"
+                      variant="text"
+                      color="#42A5F5"
+                      :loading="store.loadingModels"
+                      :aria-label="$t('ai_refresh_models')"
+                      @click.stop.prevent="store.fetchModels(true)"
+                    >
+                      <v-icon size="16">mdi-refresh</v-icon>
+                    </v-btn>
+                  </template>
+                  <span>{{ $t('ai_refresh_models') }}</span>
+                </v-tooltip>
+              </div>
+            </template>
+
+            <template #selection="{ item }">
+              <div class="ai-header-model-selection d-flex align-center ga-2 min-w-0">
+                <span
+                  class="ai-model-dot flex-shrink-0"
+                  :class="item?.raw?.is_loaded ? 'ai-model-dot--loaded' : 'ai-model-dot--idle'"
+                />
+                <span class="ai-header-model-label">
+                  {{ formatDisplayModelName(item?.raw?.display_label || item?.raw?.label || item?.raw?.name || store.selectedModel) }}
+                </span>
+              </div>
+            </template>
+
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" title="">
+                <template #prepend>
+                  <span
+                    class="ai-model-dot mr-2"
+                    :class="item.raw.is_loaded ? 'ai-model-dot--loaded' : 'ai-model-dot--idle'"
+                  />
+                </template>
+                <v-list-item-title class="text-body-2 font-weight-bold">
+                  {{ formatDisplayModelName(item.raw.display_label || item.raw.label || item.raw.name || item.raw.id) }}
+                </v-list-item-title>
+                <v-list-item-subtitle class="text-caption d-flex align-center ga-1 flex-wrap mt-1">
+                  <span v-if="item.raw.params_string">{{ item.raw.params_string }}</span>
+                  <span v-if="item.raw.quantization">· {{ item.raw.quantization }}</span>
+                  <span v-if="item.raw.max_context_length">
+                    · {{ $t('ai_model_ctx', { ctx: formatCtx(item.raw.max_context_length) }) }}
+                  </span>
+                </v-list-item-subtitle>
+                <template #append>
+                  <div class="d-flex align-center ga-1">
+                    <v-tooltip v-if="item.raw.supports_vision" location="top">
+                      <template #activator="{ props: vTip }">
+                        <v-chip
+                          v-bind="vTip"
+                          size="x-small"
+                          color="deep-purple-lighten-1"
+                          variant="tonal"
+                          class="px-1"
+                        >
+                          <v-icon size="13">mdi-eye-outline</v-icon>
+                        </v-chip>
+                      </template>
+                      <span>{{ $t('ai_model_cap_vision') }}</span>
+                    </v-tooltip>
+                    <v-tooltip v-if="item.raw.supports_tools" location="top">
+                      <template #activator="{ props: tTip }">
+                        <v-chip
+                          v-bind="tTip"
+                          size="x-small"
+                          color="teal"
+                          variant="tonal"
+                          class="px-1"
+                        >
+                          <v-icon size="13">mdi-toolbox-outline</v-icon>
+                        </v-chip>
+                      </template>
+                      <span>{{ $t('ai_model_cap_tools') }}</span>
+                    </v-tooltip>
+                    <v-tooltip v-if="modelSupportsReasoning(item.raw)" location="top">
+                      <template #activator="{ props: rTip }">
+                        <v-chip
+                          v-bind="rTip"
+                          size="x-small"
+                          color="#42A5F5"
+                          variant="tonal"
+                          class="px-1"
+                        >
+                          <v-icon size="13">mdi-head-lightbulb-outline</v-icon>
+                        </v-chip>
+                      </template>
+                      <span>{{ formatModelReasoningTooltip(item.raw) }}</span>
+                    </v-tooltip>
+                    <v-chip
+                      size="x-small"
+                      :color="item.raw.is_loaded ? 'success' : 'grey'"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      {{ item.raw.is_loaded ? $t('ai_model_loaded') : $t('ai_model_available') }}
+                    </v-chip>
+                    <v-chip
+                      v-if="sanitizeModelTag(item.raw.tag, item.raw)"
+                      size="x-small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      class="font-weight-bold"
+                    >
+                      {{ sanitizeModelTag(item.raw.tag, item.raw) }}
+                    </v-chip>
+                    <v-btn
+                      v-if="item.raw.is_loaded && store.canSelectModel"
+                      icon
+                      size="24"
+                      variant="text"
+                      color="#42A5F5"
+                      :loading="store.unloadingModel === item.raw.id"
+                      :disabled="Boolean(store.unloadingModel) || store.switchingModel"
+                      :title="$t('ai_unload_model')"
+                      @click.stop.prevent="store.unloadModel(item.raw.id)"
+                    >
+                      <v-icon size="15">mdi-eject-outline</v-icon>
+                    </v-btn>
+                  </div>
+                </template>
+              </v-list-item>
+            </template>
+          </v-select>
+
+          <!-- Locked Model Pill (no ai.select_model permission) -->
+          <v-tooltip v-else location="bottom">
+            <template #activator="{ props: lockTip }">
+              <v-chip
+                v-bind="lockTip"
+                size="small"
+                variant="flat"
+                class="ai-header-locked-chip ai-header-no-drag px-3"
+                @pointerdown.stop
+              >
+                <v-icon start size="14" class="flex-shrink-0">mdi-lock-outline</v-icon>
+                <span class="text-caption font-weight-bold text-truncate">
+                  {{ activeModelDisplayName || $t('ai_assistant') }}
+                </span>
+              </v-chip>
+            </template>
+            <span>{{ $t('ai_model_locked_hint') }}</span>
+          </v-tooltip>
+        </DefineModelSelector>
+
+        <DefineThinkingControl>
+          <!-- Disabled Thinking Pill when selected model does not support reasoning -->
+          <v-tooltip v-if="!supportsThinking" location="bottom">
+            <template #activator="{ props: disabledThinkTip }">
+              <span
+                v-bind="disabledThinkTip"
+                class="d-inline-flex ai-header-no-drag flex-shrink-0"
+                @pointerdown.stop
+              >
+                <v-btn
+                  height="34"
+                  variant="text"
+                  rounded="pill"
+                  disabled
+                  class="ai-shell-header-btn text-none font-weight-bold px-3"
+                  :aria-label="$t('ai_thinking_not_supported')"
+                >
+                  <v-icon start size="16">mdi-lightning-bolt</v-icon>
+                  <span class="text-caption font-weight-bold">
+                    {{ thinkingShortLabel(currentThinkingOption) }}
+                  </span>
+                </v-btn>
+              </span>
+            </template>
+            <span>{{ $t('ai_thinking_not_supported') }}</span>
+          </v-tooltip>
+
+          <!-- Dynamic Per-Model Thinking Selector -->
+          <v-menu v-else :z-index="2550" offset="6" :content-class="thinkingMenuClass">
+            <template #activator="{ props: thinkMenu }">
+              <v-btn
+                v-bind="thinkMenu"
+                height="34"
+                variant="text"
+                rounded="pill"
+                class="ai-shell-header-btn ai-header-no-drag text-none font-weight-bold px-3 flex-shrink-0"
+                :class="{ 'ai-shell-header-btn--thinking-on': isThinkingEnabled }"
+                :title="`${$t('thinking_level')}: ${thinkingModeLabel(currentThinkingOption)}`"
+                :aria-label="$t('thinking_level')"
+                @pointerdown.stop
+                @click.stop
+              >
+                <v-icon start size="16">
+                  {{ thinkingModeIcon(currentThinkingOption) }}
+                </v-icon>
+                <span class="text-caption font-weight-bold">
+                  {{ thinkingShortLabel(currentThinkingOption) }}
+                </span>
+              </v-btn>
+            </template>
+            <v-list density="compact" rounded="xl" class="pa-0" min-width="244" max-width="310">
+              <div class="ai-thinking-menu-header">
+                <div class="min-w-0">
+                  <div class="d-flex align-center ga-2">
+                    <v-icon size="15" color="#42A5F5" class="flex-shrink-0">
+                      {{ thinkingModeIcon(currentThinkingOption) }}
+                    </v-icon>
+                    <span class="text-caption font-weight-bold text-truncate">
+                      {{ $t('thinking_level') }}
+                    </span>
+                  </div>
+                  <div
+                    v-if="activeModelDisplayName"
+                    class="text-caption text-medium-emphasis text-truncate"
+                    style="font-size: 11px !important; line-height: 1.25;"
+                  >
+                    {{ $t('ai_thinking_for_model', { model: activeModelDisplayName }) }}
+                  </div>
+                </div>
+                <v-chip
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  class="font-weight-bold flex-shrink-0"
+                >
+                  {{ thinkingOptions.length }}
+                </v-chip>
+              </div>
+              <div class="pa-2">
+                <v-list-item
+                  v-for="opt in thinkingOptions"
+                  :key="opt.value"
+                  rounded="lg"
+                  :active="store.thinkingMode === opt.value"
+                  color="#42A5F5"
+                  @click="store.setThinkingMode(opt.value)"
+                >
+                  <template #prepend>
+                    <v-icon size="16" :color="store.thinkingMode === opt.value ? '#42A5F5' : 'grey'">
+                      {{ thinkingModeIcon(opt) }}
+                    </v-icon>
+                  </template>
+                  <v-list-item-title class="text-caption font-weight-bold">
+                    {{ thinkingModeLabel(opt) }}
+                  </v-list-item-title>
+                  <template v-if="store.thinkingMode === opt.value" #append>
+                    <v-icon size="15" color="#42A5F5">mdi-check</v-icon>
+                  </template>
+                </v-list-item>
+              </div>
+            </v-list>
+          </v-menu>
+        </DefineThinkingControl>
+
+        <DefineIncognitoBtn>
+          <v-tooltip location="bottom">
+            <template #activator="{ props: incogTip }">
+              <v-btn
+                v-bind="incogTip"
+                icon
+                size="34"
+                variant="text"
+                class="ai-header-no-drag flex-shrink-0"
+                :class="store.incognito ? 'ai-shell-header-btn--incognito' : 'ai-shell-header-btn'"
+                :aria-label="store.incognito ? $t('ai_exit_temporary_chat') : $t('ai_temporary_chat')"
+                :aria-pressed="store.incognito"
+                @pointerdown.stop
+                @click.stop="store.toggleIncognito()"
+              >
+                <v-icon size="18">
+                  {{ store.incognito ? 'mdi-incognito' : 'mdi-incognito-off' }}
+                </v-icon>
+              </v-btn>
+            </template>
+            <span>{{ store.incognito ? $t('ai_exit_temporary_chat') : $t('ai_temporary_chat') }}</span>
+          </v-tooltip>
+        </DefineIncognitoBtn>
+
+        <DefineWindowControls v-slot="{ compact }">
+          <div class="ai-header-window-controls ai-header-no-drag" @pointerdown.stop>
+            <!-- Compact Overflow Menu (< 640px or Mobile) -->
+            <v-menu
+              v-if="compact"
+              v-model="compactMoreMenuOpen"
+              :close-on-content-click="false"
+              :z-index="2550"
+              offset="6"
+              location="bottom end"
+              :content-class="moreMenuClass"
+            >
+              <template #activator="{ props: moreMenu }">
+                <v-btn
+                  v-bind="moreMenu"
+                  icon
+                  size="34"
+                  variant="text"
+                  class="ai-shell-header-btn ai-header-more-btn ai-header-no-drag flex-shrink-0"
+                  :title="$t('ai_more_options')"
+                  :aria-label="$t('ai_more_options')"
+                  @pointerdown.stop
+                  @click.stop
+                >
+                  <v-icon size="18">mdi-dots-vertical</v-icon>
+                  <span v-if="hasActiveOverflowState" class="ai-header-more-dot" aria-hidden="true" />
+                </v-btn>
+              </template>
+
+              <v-list density="compact" rounded="xl" class="pa-2" min-width="252">
+                <!-- Inline Per-Model Thinking Mode Selector -->
+                <div class="d-flex align-center justify-space-between ga-2 px-3 pt-1 pb-1">
+                  <div class="min-w-0">
+                    <div class="d-flex align-center ga-1 text-caption font-weight-bold">
+                      <v-icon size="14" color="#42A5F5" class="flex-shrink-0">
+                        {{ thinkingModeIcon(currentThinkingOption) }}
+                      </v-icon>
+                      <span class="text-truncate">{{ $t('thinking_level') }}</span>
+                    </div>
+                    <div
+                      v-if="activeModelDisplayName"
+                      class="text-caption text-medium-emphasis text-truncate"
+                      style="font-size: 11px !important; line-height: 1.2;"
+                    >
+                      {{ $t('ai_thinking_for_model', { model: activeModelDisplayName }) }}
+                    </div>
+                  </div>
+                  <v-chip
+                    v-if="supportsThinking"
+                    size="x-small"
+                    color="#42A5F5"
+                    variant="tonal"
+                    class="font-weight-bold flex-shrink-0"
+                  >
+                    {{ thinkingOptions.length }}
+                  </v-chip>
+                </div>
+
+                <div v-if="supportsThinking" class="ai-more-thinking-chips px-2 pb-2 pt-1">
+                  <v-chip
+                    v-for="opt in thinkingOptions"
+                    :key="opt.value"
+                    size="small"
+                    :color="store.thinkingMode === opt.value ? '#1976D2' : undefined"
+                    :variant="store.thinkingMode === opt.value ? 'flat' : 'tonal'"
+                    class="ai-more-thinking-chip font-weight-bold"
+                    :title="thinkingModeLabel(opt)"
+                    @click="store.setThinkingMode(opt.value)"
+                  >
+                    <v-icon start size="13">
+                      {{ thinkingModeIcon(opt) }}
+                    </v-icon>
+                    {{ thinkingShortLabel(opt) }}
+                  </v-chip>
+                </div>
+                <div
+                  v-else
+                  class="px-3 pb-2 pt-1 d-flex align-center ga-2 text-caption text-medium-emphasis"
+                >
+                  <v-icon size="15" class="flex-shrink-0">mdi-information-outline</v-icon>
+                  <span>{{ $t('ai_thinking_not_supported') }}</span>
+                </div>
+
+                <v-divider class="my-1" />
+
+                <!-- Incognito Mode -->
+                <v-list-item
+                  rounded="lg"
+                  :active="store.incognito"
+                  color="amber-darken-2"
+                  @click="store.toggleIncognito(); compactMoreMenuOpen = false"
+                >
+                  <template #prepend>
+                    <v-icon size="18" :color="store.incognito ? 'amber-darken-2' : undefined">
                       {{ store.incognito ? 'mdi-incognito' : 'mdi-incognito-off' }}
                     </v-icon>
+                  </template>
+                  <v-list-item-title class="text-caption font-weight-bold">
+                    {{ store.incognito ? $t('ai_exit_temporary_chat') : $t('ai_temporary_chat') }}
+                  </v-list-item-title>
+                  <template v-if="store.incognito" #append>
+                    <v-chip size="x-small" color="amber-darken-2" variant="tonal" class="font-weight-bold">
+                      {{ $t('ai_incognito_active') }}
+                    </v-chip>
+                  </template>
+                </v-list-item>
+
+                <!-- Refresh Models -->
+                <v-list-item
+                  v-if="store.canSelectModel"
+                  rounded="lg"
+                  :disabled="store.loadingModels"
+                  @click="store.fetchModels(true)"
+                >
+                  <template #prepend>
+                    <v-progress-circular
+                      v-if="store.loadingModels"
+                      indeterminate
+                      size="16"
+                      width="2"
+                      color="#42A5F5"
+                    />
+                    <v-icon v-else size="18">mdi-refresh</v-icon>
+                  </template>
+                  <v-list-item-title class="text-caption font-weight-bold">
+                    {{ $t('ai_refresh_models') }}
+                  </v-list-item-title>
+                </v-list-item>
+
+                <!-- Multi-Select Messages (Contextual) -->
+                <v-list-item
+                  v-if="canMultiSelectMessages"
+                  rounded="lg"
+                  :active="store.multiSelectMode"
+                  color="#42A5F5"
+                  @click="store.toggleMultiSelect(); compactMoreMenuOpen = false"
+                >
+                  <template #prepend>
+                    <v-icon size="18" :color="store.multiSelectMode ? '#42A5F5' : undefined">
+                      mdi-checkbox-multiple-marked-outline
+                    </v-icon>
+                  </template>
+                  <v-list-item-title class="text-caption font-weight-bold">
+                    {{ store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages') }}
+                  </v-list-item-title>
+                </v-list-item>
+
+                <!-- Reset Window Layout (Desktop Narrow Floating) -->
+                <v-list-item
+                  v-if="showResetLayoutBtn"
+                  rounded="lg"
+                  @click="resetWindowLayout(); compactMoreMenuOpen = false"
+                >
+                  <template #prepend>
+                    <v-icon size="18">mdi-fit-to-screen-outline</v-icon>
+                  </template>
+                  <v-list-item-title class="text-caption font-weight-bold">
+                    {{ $t('ai_reset_window_layout') }}
+                  </v-list-item-title>
+                </v-list-item>
+              </v-list>
+            </v-menu>
+
+            <!-- Desktop / Medium Multi-Select Toggle -->
+            <v-tooltip v-if="!compact && canMultiSelectMessages" location="bottom">
+              <template #activator="{ props: selTip }">
+                <v-btn
+                  v-bind="selTip"
+                  icon
+                  size="34"
+                  variant="text"
+                  class="ai-header-no-drag flex-shrink-0"
+                  :class="store.multiSelectMode ? 'ai-shell-header-btn--active' : 'ai-shell-header-btn'"
+                  :aria-label="store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages')"
+                  :aria-pressed="store.multiSelectMode"
+                  @pointerdown.stop
+                  @click.stop="store.toggleMultiSelect()"
+                >
+                  <v-icon size="18">mdi-checkbox-multiple-marked-outline</v-icon>
+                </v-btn>
+              </template>
+              <span>{{ store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages') }}</span>
+            </v-tooltip>
+
+            <!-- Desktop / Medium Reset Layout -->
+            <v-tooltip v-if="!compact && showResetLayoutBtn" location="bottom">
+              <template #activator="{ props: resetTip }">
+                <v-btn
+                  v-bind="resetTip"
+                  icon
+                  size="34"
+                  variant="text"
+                  class="ai-shell-header-btn ai-header-no-drag flex-shrink-0"
+                  :aria-label="$t('ai_reset_window_layout')"
+                  @pointerdown.stop
+                  @click.stop="resetWindowLayout"
+                >
+                  <v-icon size="17">mdi-fit-to-screen-outline</v-icon>
+                </v-btn>
+              </template>
+              <span>{{ $t('ai_reset_window_layout') }}</span>
+            </v-tooltip>
+
+            <!-- Expand / Restore (Non-Mobile) -->
+            <v-tooltip v-if="!isMobile" location="bottom">
+              <template #activator="{ props: expTip }">
+                <v-btn
+                  v-bind="expTip"
+                  icon
+                  size="34"
+                  variant="text"
+                  class="ai-shell-header-btn ai-header-no-drag flex-shrink-0"
+                  :aria-label="store.isExpanded ? $t('exit_fullscreen') : $t('fullscreen_view')"
+                  @pointerdown.stop
+                  @click.stop="toggleExpand"
+                >
+                  <v-icon size="18">{{ store.isExpanded ? 'mdi-arrow-collapse-all' : 'mdi-arrow-expand-all' }}</v-icon>
+                </v-btn>
+              </template>
+              <span>{{ store.isExpanded ? $t('exit_fullscreen') : $t('fullscreen_view') }}</span>
+            </v-tooltip>
+
+            <!-- Close Dialog -->
+            <v-tooltip location="bottom">
+              <template #activator="{ props: closeTip }">
+                <v-btn
+                  v-bind="closeTip"
+                  icon
+                  size="34"
+                  variant="text"
+                  class="ai-shell-header-btn ai-shell-header-btn--close ai-header-no-drag flex-shrink-0"
+                  :aria-label="$t('ai_close_assistant')"
+                  @pointerdown.stop
+                  @click.stop="store.closeWidget()"
+                >
+                  <v-icon size="18">mdi-close</v-icon>
+                </v-btn>
+              </template>
+              <span>{{ $t('close') }}</span>
+            </v-tooltip>
+          </div>
+        </DefineWindowControls>
+
+        <!-- ── HEADER & CONTROLS (Container-Width Responsive Drag Handle) ── -->
+        <div
+          class="ai-shell-header flex-shrink-0 w-100"
+          :class="[
+            `ai-shell-header--${headerTier}`,
+            {
+              'cursor-grab': !store.isExpanded && !isMobile,
+              'cursor-grabbing': isDragging,
+            },
+          ]"
+          @pointerdown="startWindowDrag"
+          @dblclick="onHeaderDblClick"
+        >
+          <!-- Row 1: Top Chrome (Wide = full 1-row executive bar; Medium/Compact = Brand + Window Chrome) -->
+          <div class="ai-header-top-row">
+            <!-- Left: Sidebar Toggle + Brand Badge + Title + Live Status -->
+            <div class="ai-header-brand-zone">
+              <v-tooltip v-if="store.activeTab === 'chat' && !store.incognito" location="bottom">
+                <template #activator="{ props: sideTip }">
+                  <v-btn
+                    v-bind="sideTip"
+                    icon
+                    size="34"
+                    variant="text"
+                    class="ai-shell-header-btn ai-header-no-drag flex-shrink-0"
+                    :aria-label="store.sidebarOpen ? $t('collapse') : $t('conversations_history')"
+                    @pointerdown.stop
+                    @click.stop="handleToggleSidebar"
+                  >
+                    <v-icon size="18">{{ store.sidebarOpen ? 'mdi-dock-left' : 'mdi-menu' }}</v-icon>
                   </v-btn>
                 </template>
-                <span>{{ $t('ai_temporary_chat') }}</span>
+                <span>{{ store.sidebarOpen ? $t('collapse') : $t('conversations_history') }}</span>
               </v-tooltip>
 
-              <!-- Triggers & Watchers Tab Toggle with Active Badge -->
-              <v-btn
-                height="34"
-                :variant="store.activeTab === 'triggers' ? 'flat' : 'text'"
-                rounded="pill"
-                class="text-none font-weight-bold px-3"
-                :class="store.activeTab === 'triggers' ? 'ai-shell-header-btn--active bg-white text-primary' : 'ai-shell-header-btn text-white'"
-                @click.stop="switchTab(store.activeTab === 'triggers' ? 'chat' : 'triggers')"
-              >
-                <v-badge
-                  v-if="store.activeTriggerCount > 0"
-                  :content="store.activeTriggerCount"
-                  color="amber-darken-1"
-                  inline
-                  class="mr-2"
-                >
-                  <v-icon size="16" :color="store.activeTab === 'triggers' ? '#1565C0' : 'white'">
-                    mdi-radar
-                  </v-icon>
-                </v-badge>
-                <v-icon v-else start size="16" :color="store.activeTab === 'triggers' ? '#1565C0' : 'white'">
-                  mdi-radar
+              <div class="ai-shell-brand-badge">
+                <v-icon :size="isCompactHeader ? 18 : 20" color="white">
+                  {{ store.streaming ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
                 </v-icon>
-                <span class="d-none d-md-inline text-caption font-weight-bold" :style="{ color: store.activeTab === 'triggers' ? '#1565C0' : '#FFFFFF' }">
-                  {{ $t('ai_triggers_tab') }}
-                </span>
-              </v-btn>
+              </div>
 
-              <!-- Proactive Agent Alert Center Toggle with Unread Badge -->
-              <v-btn
-                height="34"
-                :variant="showProactiveCenter ? 'flat' : 'text'"
-                rounded="pill"
-                class="text-none font-weight-bold px-3"
-                :class="showProactiveCenter ? 'ai-shell-header-btn--active bg-white text-primary' : 'ai-shell-header-btn text-white'"
-                :title="$t('ai_proactive_tab')"
-                @click.stop="switchTab(showProactiveCenter ? 'chat' : 'proactive')"
-              >
-                <v-badge
-                  v-if="store.proactiveUnreadCount > 0"
-                  :content="store.proactiveUnreadCount"
-                  :color="store.proactiveCriticalUnreadCount > 0 ? 'error' : 'amber-darken-1'"
-                  inline
-                  class="me-2"
+              <div class="ai-header-brand-text">
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <span class="ai-header-title">
+                    {{ $t('ai_assistant') }}
+                  </span>
+                  <span
+                    class="ai-status-dot"
+                    :class="store.lmOnline ? 'ai-status-dot--online' : 'ai-status-dot--offline'"
+                    :title="store.lmOnline ? $t('online') : $t('offline')"
+                  />
+                  <span
+                    v-if="store.incognito && isCompactHeader"
+                    class="ai-header-status-pill ai-header-status-pill--incognito"
+                  >
+                    <v-icon size="11">mdi-incognito</v-icon>
+                    <span>{{ $t('ai_incognito_active') }}</span>
+                  </span>
+                </div>
+
+                <div
+                  v-if="!isCompactHeader && store.incognito"
+                  class="d-flex align-center mt-1"
                 >
-                  <v-icon size="16" :color="showProactiveCenter ? '#1565C0' : 'white'">
-                    mdi-shield-search
-                  </v-icon>
-                </v-badge>
-                <v-icon v-else start size="16" :color="showProactiveCenter ? '#1565C0' : 'white'">
-                  mdi-shield-search
-                </v-icon>
-                <span class="d-none d-md-inline text-caption font-weight-bold" :style="{ color: showProactiveCenter ? '#1565C0' : '#FFFFFF' }">
-                  {{ $t('ai_proactive_tab') }}
-                </span>
-              </v-btn>
+                  <span class="ai-header-status-pill ai-header-status-pill--incognito">
+                    <v-icon size="11">mdi-incognito</v-icon>
+                    <span>{{ $t('ai_temporary_chat') }}</span>
+                  </span>
+                </div>
+                <div v-else-if="!isCompactHeader" class="ai-header-subtitle">
+                  {{ $t('ai_ops_assistant') }}
+                </div>
+              </div>
             </div>
 
-            <!-- Subtle Vertical Separator -->
-            <div class="ai-header-sep d-none d-sm-block" aria-hidden="true" />
+            <!-- Wide (>= 960px): Center Segmented Workspace Switcher + Right AI & Window Controls -->
+            <template v-if="isWideHeader">
+              <div class="ai-header-nav-zone">
+                <ReuseWorkspaceSwitcher :compact="false" />
+              </div>
 
-            <!-- Window Controls: Select, Expand, Reset, Close -->
-            <div class="d-flex align-center ga-2">
-              <!-- Multi-Select Messages Toggle -->
-              <v-btn
-                v-if="store.activeTab === 'chat' && store.currentMessages.length > 0"
-                icon
-                size="34"
-                :variant="store.multiSelectMode ? 'flat' : 'text'"
-                color="white"
-                :class="store.multiSelectMode ? 'ai-shell-header-btn--active bg-white' : 'ai-shell-header-btn'"
-                :title="store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages')"
-                @click.stop="store.toggleMultiSelect()"
-              >
-                <v-icon size="18" :color="store.multiSelectMode ? '#1565C0' : 'white'">
-                  mdi-checkbox-multiple-marked-outline
-                </v-icon>
-              </v-btn>
+              <div class="ai-header-controls-zone">
+                <ReuseModelSelector />
+                <ReuseThinkingControl />
+                <ReuseIncognitoBtn />
+                <div class="ai-header-sep" aria-hidden="true" />
+                <ReuseWindowControls :compact="false" />
+              </div>
+            </template>
 
-              <!-- Expand / Restore -->
-              <v-btn
-                icon
-                size="34"
-                variant="text"
-                color="white"
-                class="ai-shell-header-btn"
-                :title="store.isExpanded ? $t('exit_fullscreen') : $t('fullscreen_view')"
-                @click.stop="toggleExpand"
-              >
-                <v-icon size="18">{{ store.isExpanded ? 'mdi-arrow-collapse-all' : 'mdi-arrow-expand-all' }}</v-icon>
-              </v-btn>
+            <!-- Medium (640–959px) & Compact (< 640px): Top-Right Pinned Window Chrome -->
+            <ReuseWindowControls v-else :compact="isCompactHeader" />
+          </div>
 
-              <!-- Reset Layout -->
-              <v-btn
-                v-if="!store.isExpanded && !isMobile"
-                icon
-                size="34"
-                variant="text"
-                color="white"
-                class="ai-shell-header-btn d-none d-sm-inline-flex"
-                :title="$t('ai_reset_window_layout')"
-                @click.stop="resetWindowLayout"
-              >
-                <v-icon size="17">mdi-fit-to-screen-outline</v-icon>
-              </v-btn>
+          <!-- Row 2 (Medium & Compact): Integrated Frosted Toolbar Strip -->
+          <div v-if="!isWideHeader" class="ai-header-sub-row">
+            <div class="ai-header-nav-zone">
+              <ReuseWorkspaceSwitcher :compact="isCompactHeader" />
+            </div>
 
-              <!-- Close Dialog -->
-              <v-btn
-                icon
-                size="34"
-                variant="text"
-                color="white"
-                class="ai-shell-header-btn"
-                :title="$t('close')"
-                @click.stop="store.closeWidget()"
-              >
-                <v-icon size="18">mdi-close</v-icon>
-              </v-btn>
+            <div class="ai-header-controls-zone">
+              <ReuseModelSelector />
+              <template v-if="isMediumHeader">
+                <ReuseThinkingControl />
+                <ReuseIncognitoBtn />
+              </template>
             </div>
           </div>
         </div>
@@ -464,78 +851,81 @@
         <!-- Model Loading / Unloading Skeleton Strip -->
         <div
           v-if="store.switchingModel || store.unloadingModel"
-          class="px-4 py-2 border-b d-flex align-center justify-space-between ga-2 flex-shrink-0"
-          style="background: rgba(66, 165, 245, 0.06); flex: 0 0 auto;"
+          class="ai-banner ai-banner--info"
         >
           <AiSkeletonLoaders
             variant="model-loading"
-            :label="store.switchingModel ? store.loadingModelTarget : (store.models.find(m => m.id === store.unloadingModel)?.display_label || store.unloadingModel)"
+            :label="store.switchingModel ? formatDisplayModelName(store.loadingModelTarget) : formatDisplayModelName(store.models.find(m => m.id === store.unloadingModel)?.display_label || store.unloadingModel)"
           />
-          <span class="text-caption font-weight-medium text-medium-emphasis">
+          <span class="text-caption font-weight-medium">
             {{ store.switchingModel ? $t('ai_loading_model_in_engine') : $t('ai_unloading_model') }}
           </span>
         </div>
 
-        <!-- Offline Unsloth Studio Banner -->
-        <v-alert
+        <!-- Offline AI Engine Banner -->
+        <div
           v-if="!store.lmOnline"
-          type="warning"
-          variant="tonal"
-          density="compact"
-          rounded="0"
-          icon="mdi-lan-disconnect"
-          class="ai-offline-banner border-b text-caption flex-shrink-0"
-          style="flex: 0 0 auto !important;"
+          class="ai-banner ai-banner--warning"
+          role="status"
         >
-          <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+          <div class="d-flex align-center ga-2 min-w-0 flex-grow-1">
+            <v-icon size="16" class="flex-shrink-0">mdi-lan-disconnect</v-icon>
             <span class="font-weight-medium">{{ $t('ai_engine_offline_banner') }}</span>
-            <v-btn
-              type="button"
-              size="x-small"
-              variant="tonal"
-              color="warning"
-              rounded="pill"
-              class="text-none font-weight-bold flex-shrink-0"
-              :loading="store.loadingModels"
-              prepend-icon="mdi-refresh"
-              @click.stop="store.fetchModels(true)"
-            >
-              {{ $t('ai_retry_connection') }}
-            </v-btn>
           </div>
-        </v-alert>
+          <v-btn
+            type="button"
+            size="x-small"
+            variant="tonal"
+            color="warning"
+            rounded="pill"
+            class="text-none font-weight-bold flex-shrink-0"
+            :loading="store.loadingModels"
+            prepend-icon="mdi-refresh"
+            @click.stop="store.fetchModels(true)"
+          >
+            {{ $t('ai_retry_connection') }}
+          </v-btn>
+        </div>
 
         <!-- Model Load / Engine Error Banner -->
-        <v-alert
+        <div
           v-if="store.modelFeedback.show && store.modelFeedback.color === 'error'"
-          type="error"
-          variant="tonal"
-          density="compact"
-          closable
-          rounded="0"
-          class="border-b text-caption flex-shrink-0"
-          style="flex: 0 0 auto !important; min-height: 44px;"
-          @click:close="store.modelFeedback.show = false"
+          class="ai-banner ai-banner--error"
+          role="alert"
         >
-          {{ store.modelFeedback.message }}
-        </v-alert>
+          <div class="d-flex align-center ga-2 min-w-0 flex-grow-1">
+            <v-icon size="16" class="flex-shrink-0">mdi-alert-circle-outline</v-icon>
+            <span class="font-weight-medium">{{ store.modelFeedback.message }}</span>
+          </div>
+          <v-btn
+            type="button"
+            icon
+            size="24"
+            variant="text"
+            class="flex-shrink-0"
+            :aria-label="$t('close')"
+            @click="store.modelFeedback.show = false"
+          >
+            <v-icon size="15">mdi-close</v-icon>
+          </v-btn>
+        </div>
 
         <!-- Incognito Warning Banner -->
         <div
           v-if="store.incognito && store.activeTab === 'chat'"
-          class="px-4 py-2 d-flex align-center justify-space-between flex-wrap ga-2 border-b flex-shrink-0"
-          style="background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35) !important; flex: 0 0 auto;"
+          class="ai-banner ai-banner--incognito"
         >
-          <div class="d-flex align-center ga-2 text-caption font-weight-bold min-w-0">
-            <v-icon size="17" color="amber-darken-3" class="flex-shrink-0">mdi-incognito</v-icon>
+          <div class="d-flex align-center ga-2 font-weight-semibold min-w-0 flex-grow-1">
+            <v-icon size="16" class="flex-shrink-0">mdi-incognito</v-icon>
             <span>{{ $t('ai_temporary_chat_banner') }}</span>
           </div>
           <v-btn
+            type="button"
             size="x-small"
             variant="tonal"
             color="amber-darken-3"
-            rounded
-            class="flex-shrink-0"
+            rounded="pill"
+            class="text-none font-weight-bold flex-shrink-0"
             @click="store.toggleIncognito()"
           >
             {{ $t('ai_exit_temporary_chat') }}
@@ -557,31 +947,75 @@
               class="ai-history-sidebar d-flex flex-column h-100 min-h-0 border-e flex-shrink-0"
               :class="{ 'ai-history-sidebar--overlay': isNarrowShell }"
             >
-              <div class="pa-3 border-b d-flex flex-column ga-3 flex-shrink-0">
+              <!-- Compact Overlay Top Bar (Narrow / Mobile Drawer Mode) -->
+              <div
+                v-if="isNarrowShell"
+                class="ai-sidebar-overlay-bar d-flex align-center justify-space-between ga-2 px-3 py-2 border-b flex-shrink-0"
+              >
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <v-icon size="16" color="#42A5F5" class="flex-shrink-0">mdi-history</v-icon>
+                  <span class="text-caption font-weight-bold text-truncate">
+                    {{ $t('conversations_history') }}
+                  </span>
+                  <v-chip
+                    v-if="store.conversations.length > 0"
+                    size="x-small"
+                    color="#42A5F5"
+                    variant="tonal"
+                    class="font-weight-bold flex-shrink-0"
+                  >
+                    {{ store.conversations.length }}
+                  </v-chip>
+                </div>
+                <v-btn
+                  type="button"
+                  icon
+                  size="28"
+                  variant="text"
+                  class="flex-shrink-0"
+                  :title="$t('ai_close_sidebar')"
+                  :aria-label="$t('ai_close_sidebar')"
+                  @click="store.sidebarOpen = false"
+                >
+                  <v-icon size="17">mdi-close</v-icon>
+                </v-btn>
+              </div>
+
+              <!-- Sidebar Primary Controls: New Chat + Clear All + Search -->
+              <div class="pa-3 border-b d-flex flex-column ga-2 flex-shrink-0">
                 <div class="d-flex align-center ga-2 min-w-0 w-100">
                   <v-btn
-                    height="34"
+                    type="button"
+                    height="36"
                     variant="flat"
                     color="#42A5F5"
-                    rounded
-                    class="ai-new-chat-btn text-white font-weight-bold flex-grow-1 min-w-0"
-                    prepend-icon="mdi-plus"
+                    rounded="lg"
+                    class="ai-new-chat-btn text-white text-none font-weight-bold flex-grow-1 min-w-0"
+                    prepend-icon="mdi-square-edit-outline"
+                    :title="$t('new_conversation')"
                     @click="handleNewChat"
                   >
-                    <span class="text-truncate">{{ $t('new_conversation') }}</span>
+                    <span class="text-truncate">{{ $t('ai_new_chat_short') }}</span>
                   </v-btn>
-                  <v-btn
-                    v-if="store.conversations.length > 0"
-                    icon
-                    size="34"
-                    variant="tonal"
-                    color="red-lighten-1"
-                    class="ai-composer-btn flex-shrink-0"
-                    :title="$t('clear_all_conversations')"
-                    @click="clearAllDialog = true"
-                  >
-                    <v-icon size="17">mdi-delete-sweep-outline</v-icon>
-                  </v-btn>
+                  <v-tooltip v-if="store.conversations.length > 0" location="bottom">
+                    <template #activator="{ props: clearTip }">
+                      <v-btn
+                        v-bind="clearTip"
+                        type="button"
+                        icon
+                        size="36"
+                        variant="tonal"
+                        color="red-lighten-1"
+                        rounded="lg"
+                        class="ai-composer-btn flex-shrink-0"
+                        :aria-label="$t('clear_all_conversations')"
+                        @click="clearAllDialog = true"
+                      >
+                        <v-icon size="17">mdi-delete-sweep-outline</v-icon>
+                      </v-btn>
+                    </template>
+                    <span>{{ $t('clear_all_conversations') }}</span>
+                  </v-tooltip>
                 </div>
 
                 <v-text-field
@@ -589,15 +1023,17 @@
                   :placeholder="$t('search')"
                   density="compact"
                   variant="outlined"
-                  rounded
+                  rounded="lg"
                   color="#42A5F5"
                   hide-details
                   clearable
                   prepend-inner-icon="mdi-magnify"
+                  class="ai-input-outlined"
                 />
               </div>
 
-              <div class="ai-history-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto pa-3">
+              <!-- Chronologically Grouped Conversations List -->
+              <div class="ai-history-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto px-2 py-2">
                 <!-- History Skeleton Loader -->
                 <AiSkeletonLoaders
                   v-if="store.loadingConversations && store.conversations.length === 0"
@@ -608,53 +1044,84 @@
                 <!-- Empty History -->
                 <div
                   v-else-if="store.filteredConversations.length === 0"
-                  class="text-center pa-4 text-caption text-medium-emphasis"
+                  class="text-center px-4 py-8 d-flex flex-column align-center ga-2"
                 >
-                  <v-icon size="28" color="grey" class="mb-1">mdi-chat-outline</v-icon>
-                  <div>{{ $t('no_conversations_found') }}</div>
-                </div>
-
-                <!-- Conversations List -->
-                <div v-else class="d-flex flex-column">
+                  <v-avatar size="40" color="#42A5F5" variant="tonal" rounded="lg">
+                    <v-icon size="20" color="#42A5F5">mdi-chat-outline</v-icon>
+                  </v-avatar>
+                  <div class="text-caption font-weight-bold">{{ $t('no_conversations_found') }}</div>
                   <div
-                    v-for="conv in store.filteredConversations"
-                    :key="conv.id"
-                    class="ai-conv-item d-flex align-center ga-3 pa-3 mb-2 rounded-xl cursor-pointer"
-                    :class="{ 'ai-conv-item--active': Number(store.activeConversationId) === Number(conv.id) }"
-                    @click="handleSelectConversation(conv.id)"
+                    v-if="store.conversations.length === 0"
+                    class="text-caption text-medium-emphasis"
+                    style="font-size: 11px !important; line-height: 1.4;"
                   >
-                    <v-icon
-                      size="16"
-                      :color="Number(store.activeConversationId) === Number(conv.id) ? '#42A5F5' : 'grey'"
-                      class="flex-shrink-0"
-                    >
-                      mdi-message-text-outline
-                    </v-icon>
-                    <div class="flex-grow-1 min-w-0">
-                      <div class="text-caption font-weight-bold text-truncate">
-                        {{ conv.title || $t('new_conversation') }}
-                      </div>
-                      <div v-if="conv.last_message_preview" class="text-caption text-medium-emphasis text-truncate mt-1" style="font-size: 11px !important;">
-                        {{ conv.last_message_preview }}
-                      </div>
-                      <div class="text-caption text-medium-emphasis text-truncate mt-1" style="font-size: 10px !important;">
-                        {{ formatShortDate(conv.last_message_at || conv.updated_at || conv.created_at) }}
-                        <span v-if="conv.messages_count"> · {{ conv.messages_count }}</span>
-                      </div>
-                    </div>
-                    <v-btn
-                      icon
-                      size="28"
-                      variant="text"
-                      color="red-lighten-1"
-                      class="ai-conv-del-btn flex-shrink-0"
-                      :title="$t('delete_conversation')"
-                      @click.stop="store.deleteConversation(conv.id)"
-                    >
-                      <v-icon size="15">mdi-delete-outline</v-icon>
-                    </v-btn>
+                    {{ $t('ai_empty_conversations_desc') }}
                   </div>
                 </div>
+
+                <!-- Grouped Conversations -->
+                <div v-else class="d-flex flex-column ga-1">
+                  <template v-for="group in groupedConversations" :key="group.key">
+                    <div class="ai-conv-group-label d-flex align-center justify-space-between">
+                      <span>{{ group.label }}</span>
+                      <span class="ai-conv-group-count">{{ group.items.length }}</span>
+                    </div>
+
+                    <div
+                      v-for="conv in group.items"
+                      :key="conv.id"
+                      role="button"
+                      tabindex="0"
+                      class="ai-conv-item d-flex align-center ga-2 px-3 py-2 cursor-pointer"
+                      :class="{ 'ai-conv-item--active': Number(store.activeConversationId) === Number(conv.id) }"
+                      @click="handleSelectConversation(conv.id)"
+                      @keydown.enter.space.prevent="handleSelectConversation(conv.id)"
+                    >
+                      <div class="flex-grow-1 min-w-0">
+                        <div class="text-caption font-weight-bold text-truncate ai-conv-title">
+                          {{ conv.title || $t('new_conversation') }}
+                        </div>
+                        <div
+                          v-if="conv.last_message_preview"
+                          class="text-caption text-medium-emphasis text-truncate ai-conv-preview"
+                        >
+                          {{ conv.last_message_preview }}
+                        </div>
+                        <div class="d-flex align-center ga-1 text-caption text-medium-emphasis ai-conv-meta">
+                          <span class="text-truncate">
+                            {{ formatConversationTime(conv.last_message_at || conv.updated_at || conv.created_at, group.key) }}
+                          </span>
+                          <span v-if="conv.messages_count" class="ai-conv-msg-count flex-shrink-0">
+                            · {{ conv.messages_count }}
+                          </span>
+                        </div>
+                      </div>
+                      <v-btn
+                        type="button"
+                        icon
+                        size="26"
+                        variant="text"
+                        color="red-lighten-1"
+                        class="ai-conv-del-btn flex-shrink-0"
+                        :title="$t('delete_conversation')"
+                        :aria-label="$t('delete_conversation')"
+                        @click.stop="store.deleteConversation(conv.id)"
+                      >
+                        <v-icon size="15">mdi-delete-outline</v-icon>
+                      </v-btn>
+                    </div>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Subtle Sidebar Footer Count -->
+              <div
+                v-if="store.conversations.length > 0"
+                class="ai-sidebar-footer px-3 py-2 border-t text-caption text-medium-emphasis d-flex align-center justify-space-between flex-shrink-0"
+              >
+                <span class="text-truncate">
+                  {{ $t('ai_conversations_count', { count: store.conversations.length }) }}
+                </span>
               </div>
             </aside>
           </transition>
@@ -685,26 +1152,33 @@
             @drop.prevent="onFileDrop"
           >
             <!-- Multimodal File Dropzone Overlay -->
-            <div v-if="isDragOverFile" class="ai-dropzone-overlay d-flex flex-column align-center justify-center">
-              <v-icon size="46" color="#42A5F5" class="mb-2">mdi-cloud-upload-outline</v-icon>
-              <div class="text-subtitle-1 font-weight-bold text-center px-3" style="color: #42A5F5;">
-                {{ $t('ai_dropzone_multimodal_hint') }}
+            <div v-if="isDragOverFile" class="ai-dropzone-overlay d-flex flex-column align-center justify-center pa-4">
+              <div class="ai-card-surface pa-6 text-center d-flex flex-column align-center ga-2" style="max-width: 360px;">
+                <v-avatar size="52" color="#42A5F5" variant="tonal" rounded="xl" class="mb-1">
+                  <v-icon size="28" color="#42A5F5">mdi-cloud-upload-outline</v-icon>
+                </v-avatar>
+                <div class="text-subtitle-2 font-weight-bold" style="color: #42A5F5;">
+                  {{ $t('ai_dropzone_multimodal_hint') }}
+                </div>
+                <div class="text-caption text-medium-emphasis">
+                  {{ $t('ai_attach_files_hint') }}
+                </div>
               </div>
-              <div class="text-caption text-medium-emphasis">.png, .jpg, .webp, .xlsx, .csv, .pdf, .txt, .json</div>
             </div>
 
             <!-- Multi-Select Action Toolbar -->
             <div
               v-if="store.multiSelectMode"
-              class="px-4 py-3 border-b d-flex align-center justify-space-between flex-wrap ga-2 flex-shrink-0"
-              style="background: rgba(66, 165, 245, 0.08); flex: 0 0 auto;"
+              class="ai-banner ai-banner--selection"
             >
-              <div class="d-flex align-center ga-2">
+              <div class="d-flex align-center ga-2 flex-wrap">
                 <v-btn
+                  type="button"
                   size="x-small"
                   variant="tonal"
                   color="#42A5F5"
-                  rounded
+                  rounded="pill"
+                  class="text-none font-weight-bold"
                   @click="store.selectAllMessages()"
                 >
                   {{ store.selectedCount === store.currentMessages.length ? $t('deselect_all') : $t('select_all') }}
@@ -713,13 +1187,14 @@
                   {{ $t('ai_selected_count', { count: store.selectedCount }) }}
                 </v-chip>
               </div>
-              <div class="d-flex align-center ga-2">
+              <div class="d-flex align-center ga-2 flex-wrap">
                 <v-btn
+                  type="button"
                   size="x-small"
                   variant="flat"
                   color="red-lighten-1"
-                  rounded
-                  class="text-white font-weight-bold"
+                  rounded="pill"
+                  class="text-white text-none font-weight-bold"
                   :disabled="store.selectedCount === 0"
                   :loading="store.bulkDeleting"
                   prepend-icon="mdi-delete-outline"
@@ -728,9 +1203,11 @@
                   {{ $t('ai_delete_selected_count', { count: store.selectedCount }) }}
                 </v-btn>
                 <v-btn
+                  type="button"
                   size="x-small"
                   variant="text"
-                  rounded
+                  rounded="pill"
+                  class="text-none font-weight-semibold"
                   @click="store.toggleMultiSelect()"
                 >
                   {{ $t('exit') }}
@@ -738,418 +1215,456 @@
               </div>
             </div>
 
-            <!-- Messages Scroll Viewport -->
-            <div
-              ref="messagesScrollRef"
-              class="ai-messages-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto px-4 px-sm-6 py-4 pb-8 position-relative"
-              @scroll="onMessagesScroll"
-            >
-              <!-- Loading Conversation Messages Skeleton (Zero-CLS Structural Mirror) -->
-              <div v-if="store.loadingMessages" class="d-flex flex-column ga-4 py-2">
-                <div class="d-flex justify-end">
-                  <div class="pa-3 rounded-xl border" style="width: 52%; max-width: 380px; border-color: rgba(66, 165, 245, 0.2) !important;">
-                    <v-skeleton-loader type="text" width="88%" class="app-skel-cell mb-2" />
-                    <v-skeleton-loader type="text" width="54%" class="app-skel-cell" />
+            <!-- Messages Stage (Keeps Scroll-to-Bottom Pill Anchored Cleanly Above Composer) -->
+            <div class="ai-messages-stage flex-grow-1 min-h-0 position-relative d-flex flex-column overflow-hidden">
+              <!-- Messages Scroll Viewport -->
+              <div
+                ref="messagesScrollRef"
+                class="ai-messages-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto px-3 px-sm-5 py-4 pb-8 position-relative"
+                @scroll="onMessagesScroll"
+              >
+                <!-- Loading Conversation Messages Skeleton (Zero-CLS Structural Mirror) -->
+                <div v-if="store.loadingMessages" class="ai-messages-inner d-flex flex-column ga-4 py-2">
+                  <div class="d-flex justify-end">
+                    <div class="ai-card-surface--subtle pa-3" style="width: 56%; max-width: 380px;">
+                      <v-skeleton-loader type="text" width="88%" class="app-skel-cell mb-2" />
+                      <v-skeleton-loader type="text" width="54%" class="app-skel-cell" />
+                    </div>
+                  </div>
+                  <div class="d-flex align-start ga-3">
+                    <v-skeleton-loader type="avatar" class="app-skel-cell flex-shrink-0 mt-1" />
+                    <div class="ai-card-surface pa-4 flex-grow-1 min-w-0">
+                      <AiSkeletonLoaders variant="cot" class="mb-4" />
+                      <AiSkeletonLoaders variant="answer" />
+                    </div>
                   </div>
                 </div>
-                <div class="d-flex align-start ga-3">
-                  <v-skeleton-loader type="avatar" class="app-skel-cell flex-shrink-0 mt-1" />
-                  <v-card class="rounded-xl border pa-4 flex-grow-1 min-w-0" elevation="0" style="border-color: rgba(66, 165, 245, 0.2) !important;">
-                    <AiSkeletonLoaders variant="cot" class="mb-4" />
-                    <AiSkeletonLoaders variant="answer" />
-                  </v-card>
-                </div>
-              </div>
 
-              <!-- Empty / Welcome Screen -->
-              <div
-                v-else-if="store.currentMessages.length === 0"
-                class="d-flex flex-column align-center justify-center text-center py-8 px-3"
-                style="min-height: 100%;"
-              >
-                <div class="ai-welcome-orb mb-4 d-flex align-center justify-center rounded-circle">
-                  <v-icon size="36" color="white">mdi-robot-excited-outline</v-icon>
-                </div>
-                <div class="text-h6 font-weight-bold mb-2">
-                  {{ store.incognito ? $t('ai_temporary_chat_welcome') : $t('ai_welcome_title') }}
-                </div>
-                <div class="text-caption text-medium-emphasis mb-5" style="max-width: 460px;">
-                  {{ $t('ai_welcome_subtitle') }}
-                </div>
+                <!-- Empty / Welcome Screen -->
+                <div
+                  v-else-if="store.currentMessages.length === 0"
+                  class="d-flex flex-column align-center justify-center text-center py-6 px-2"
+                  style="min-height: 100%;"
+                >
+                  <div class="ai-welcome-orb mb-4 d-flex align-center justify-center">
+                    <v-icon size="34" color="white">
+                      {{ store.incognito ? 'mdi-incognito' : 'mdi-robot-excited-outline' }}
+                    </v-icon>
+                  </div>
+                  <div class="text-h6 font-weight-bold mb-2 ai-welcome-heading">
+                    {{ store.incognito ? $t('ai_temporary_chat_welcome') : $t('ai_welcome_title') }}
+                  </div>
+                  <div class="text-body-2 text-medium-emphasis mb-6 ai-welcome-sub">
+                    {{ $t('ai_welcome_subtitle') }}
+                  </div>
 
-                <!-- Quick Prompt Cards -->
-                <v-row dense style="max-width: 680px;" class="w-100">
-                  <v-col
-                    v-for="qp in quickPrompts"
-                    :key="qp.key"
-                    cols="12"
-                    sm="6"
-                  >
-                    <v-card
-                      class="ai-quick-prompt-card rounded-xl border pa-4 text-start cursor-pointer h-100"
-                      elevation="0"
+                  <!-- Container-Responsive Quick Prompt Grid (2 cols >= 520px, 1 col < 520px) -->
+                  <div class="ai-quick-prompt-grid">
+                    <div
+                      v-for="qp in quickPrompts"
+                      :key="qp.key"
+                      role="button"
+                      tabindex="0"
+                      class="ai-quick-prompt-card pa-4 text-start d-flex flex-column justify-space-between"
                       @click="sendQuickPrompt(qp.prompt)"
+                      @keydown.enter.space.prevent="sendQuickPrompt(qp.prompt)"
                     >
-                      <div class="d-flex align-center ga-3 mb-2 min-w-0">
-                        <v-avatar size="28" rounded="lg" color="#42A5F5" variant="tonal" class="flex-shrink-0">
-                          <v-icon size="16" color="#42A5F5">{{ qp.icon }}</v-icon>
-                        </v-avatar>
-                        <span class="text-caption font-weight-bold ai-quick-prompt-title">{{ qp.title }}</span>
+                      <div class="d-flex align-center justify-space-between ga-2 mb-2 min-w-0">
+                        <div class="d-flex align-center ga-2 min-w-0">
+                          <v-avatar size="30" rounded="lg" :color="qp.color" variant="tonal" class="flex-shrink-0">
+                            <v-icon size="17" :color="qp.color">{{ qp.icon }}</v-icon>
+                          </v-avatar>
+                          <span class="text-caption font-weight-bold ai-quick-prompt-title">{{ qp.title }}</span>
+                        </div>
+                        <v-icon size="15" color="#42A5F5" class="ai-quick-prompt-arrow flex-shrink-0">
+                          mdi-arrow-top-right
+                        </v-icon>
                       </div>
                       <div class="text-caption text-medium-emphasis ai-quick-prompt-desc">{{ qp.desc }}</div>
-                    </v-card>
-                  </v-col>
-                </v-row>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Messages Feed -->
+                <div
+                  v-else
+                  class="ai-messages-inner"
+                  :class="{ 'ai-messages-inner--expanded': expandedMessageKey !== null }"
+                >
+                  <AiChatMessage
+                    v-for="msg in store.currentMessages"
+                    :key="msg.localId || msg.id"
+                    :message="msg"
+                    :all-messages="store.currentMessages"
+                    :user-name="auth.user?.name || ''"
+                    :can-view-thinking="store.canViewThinking"
+                    :can-view-sql="store.canViewSql"
+                    :show-model-chip="store.canSelectModel"
+                    :multi-select-mode="store.multiSelectMode"
+                    :is-selected="store.selectedMessageIds.includes(msg.id || msg.localId)"
+                    :compact="isCompactShell"
+                    :box-expanded="expandedMessageKey !== null && expandedMessageKey === (msg.id || msg.localId)"
+                    @feedback="(m, val) => store.submitFeedback(m, val)"
+                    @reply="handleReply"
+                    @delete="store.deleteMessage($event)"
+                    @toggle-select="store.toggleMessageSelection($event)"
+                    @toggle-box-expand="toggleMessageBoxExpand(msg)"
+                    @cancel-action="store.cancelAction($event)"
+                    @review-mutation-proposal="handleReviewMutationProposal"
+                    @confirm-charge-reminder="(p) => store.confirmChargeReminderProposal(p?.message, p?.proposal_uuid)"
+                    @cancel-charge-reminder="(p) => store.cancelChargeReminderProposal(p?.message, p?.proposal_uuid)"
+                    @open-triggers="switchTab('triggers')"
+                    @navigate="handleDynamicNavigate"
+                    @prompt="sendQuickPrompt"
+                    @preview-attachment="(att) => openAttachmentPreview(att, false)"
+                  />
+                </div>
               </div>
 
-              <!-- Messages Feed -->
-              <template v-else>
-                <AiChatMessage
-                  v-for="msg in store.currentMessages"
-                  :key="msg.localId || msg.id"
-                  :message="msg"
-                  :all-messages="store.currentMessages"
-                  :user-name="auth.user?.name || ''"
-                  :can-view-thinking="store.canViewThinking"
-                  :can-view-sql="store.canViewSql"
-                  :show-model-chip="store.canSelectModel"
-                  :multi-select-mode="store.multiSelectMode"
-                  :is-selected="store.selectedMessageIds.includes(msg.id || msg.localId)"
-                  :compact="isCompactShell"
-                  :box-expanded="expandedMessageKey !== null && expandedMessageKey === (msg.id || msg.localId)"
-                  @feedback="(m, val) => store.submitFeedback(m, val)"
-                  @reply="handleReply"
-                  @delete="store.deleteMessage($event)"
-                  @toggle-select="store.toggleMessageSelection($event)"
-                  @toggle-box-expand="toggleMessageBoxExpand(msg)"
-                  @cancel-action="store.cancelAction($event)"
-                  @review-mutation-proposal="handleReviewMutationProposal"
-                  @open-triggers="switchTab('triggers')"
-                  @navigate="handleDynamicNavigate"
-                  @prompt="sendQuickPrompt"
-                  @preview-attachment="(att) => openAttachmentPreview(att, false)"
-                />
-              </template>
+              <!-- Scroll-to-Bottom Pill (Always Positioned Cleanly Above Composer) -->
+              <transition name="ai-pill-pop">
+                <v-btn
+                  v-if="showScrollToBottom"
+                  type="button"
+                  size="small"
+                  color="#42A5F5"
+                  variant="flat"
+                  rounded="pill"
+                  class="ai-scroll-bottom-btn text-white text-none font-weight-bold px-3"
+                  prepend-icon="mdi-arrow-down"
+                  @click="scrollToBottom(true)"
+                >
+                  {{ $t('ai_scroll_to_bottom') }}
+                </v-btn>
+              </transition>
             </div>
 
-            <!-- Scroll-to-Bottom Pill -->
-            <transition name="ai-pill-pop">
-              <v-btn
-                v-if="showScrollToBottom"
-                size="small"
-                color="#42A5F5"
-                variant="flat"
-                rounded="pill"
-                class="ai-scroll-bottom-btn text-white elevation-4 px-3"
-                prepend-icon="mdi-arrow-down"
-                @click="scrollToBottom(true)"
-              >
-                {{ $t('ai_scroll_to_bottom') }}
-              </v-btn>
-            </transition>
+            <!-- ── UNIFIED FLOATING COMPOSER DOCK ────────────────── -->
+            <div class="ai-composer-footer flex-shrink-0">
+              <div class="ai-composer-inner">
+                <!-- Excel Parsing Skeleton -->
+                <AiSkeletonLoaders
+                  v-if="excelImporter.parsing.value"
+                  variant="excel"
+                  :progress="excelImporter.parseProgress.value"
+                  :label="$t('ai_parsing_excel')"
+                />
 
-            <!-- ── RICH COMPOSER FOOTER ─────────────────────────── -->
-            <div class="ai-composer-footer px-4 py-3 border-t flex-shrink-0">
-              <!-- Excel Parsing Skeleton -->
-              <AiSkeletonLoaders
-                v-if="excelImporter.parsing.value"
-                variant="excel"
-                :progress="excelImporter.parseProgress.value"
-                :label="$t('ai_parsing_excel')"
-              />
+                <!-- Excel Error -->
+                <v-alert
+                  v-else-if="excelImporter.error.value"
+                  type="error"
+                  variant="tonal"
+                  density="compact"
+                  rounded="lg"
+                  closable
+                  class="mb-2 text-caption"
+                  @click:close="excelImporter.error.value = null"
+                >
+                  {{ excelImporter.error.value }}
+                </v-alert>
 
-              <!-- Excel Error -->
-              <v-alert
-                v-else-if="excelImporter.error.value"
-                type="error"
-                variant="tonal"
-                density="compact"
-                rounded="lg"
-                closable
-                class="mb-3 text-caption"
-                @click:close="excelImporter.error.value = null"
-              >
-                {{ excelImporter.error.value }}
-              </v-alert>
-
-              <!-- Attached Excel Workbook Badge Strip -->
-              <div
-                v-else-if="excelImporter.hasWorkbook.value"
-                class="ai-excel-chip-bar rounded-xl pa-3 mb-3 d-flex align-center justify-space-between flex-wrap ga-2 border"
-              >
-                <div class="d-flex align-center ga-2 min-w-0">
-                  <v-avatar size="28" rounded="lg" color="success" variant="tonal">
-                    <v-icon size="16" color="success">mdi-microsoft-excel</v-icon>
-                  </v-avatar>
-                  <div class="min-w-0">
-                    <div class="text-caption font-weight-bold text-truncate">
-                      {{ excelImporter.workbook.value.fileName }}
+                <!-- Attached Excel Workbook Badge Strip -->
+                <div
+                  v-else-if="excelImporter.hasWorkbook.value"
+                  class="ai-excel-chip-bar rounded-xl px-3 py-2 mb-2 d-flex align-center justify-space-between flex-wrap ga-2 border"
+                >
+                  <div class="d-flex align-center ga-2 min-w-0">
+                    <v-avatar size="28" rounded="lg" color="success" variant="tonal" class="flex-shrink-0">
+                      <v-icon size="16" color="success">mdi-microsoft-excel</v-icon>
+                    </v-avatar>
+                    <div class="min-w-0">
+                      <div class="text-caption font-weight-bold text-truncate">
+                        {{ excelImporter.workbook.value.fileName }}
+                      </div>
+                      <div class="text-caption text-medium-emphasis" style="font-size: 11px !important;">
+                        {{ excelImporter.workbook.value.fileSizeFormatted }}
+                        · {{ $t('rows_found', { count: excelImporter.workbook.value.totalRows }) }}
+                      </div>
                     </div>
-                    <div class="text-caption text-medium-emphasis" style="font-size: 11px !important;">
-                      {{ excelImporter.workbook.value.fileSizeFormatted }}
-                      · {{ $t('rows_found', { count: excelImporter.workbook.value.totalRows }) }}
-                    </div>
+                    <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold flex-shrink-0">
+                      {{ excelImporter.workbook.value.activeSheet }}
+                      <span v-if="excelImporter.workbook.value.sheetCount > 1" class="ml-1">
+                        (+{{ excelImporter.workbook.value.sheetCount - 1 }})
+                      </span>
+                    </v-chip>
                   </div>
-                  <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
-                    {{ excelImporter.workbook.value.activeSheet }}
-                    <span v-if="excelImporter.workbook.value.sheetCount > 1" class="ml-1">
-                      (+{{ excelImporter.workbook.value.sheetCount - 1 }})
-                    </span>
-                  </v-chip>
-                </div>
 
-                <div class="d-flex align-center ga-2">
-                  <v-btn
-                    size="x-small"
-                    variant="tonal"
-                    color="#42A5F5"
-                    rounded
-                    prepend-icon="mdi-eye-outline"
-                    @click="excelPreviewOpen = true"
-                  >
-                    {{ $t('inspect_excel_stats') }}
-                  </v-btn>
-                  <v-btn
-                    icon
-                    size="x-small"
-                    variant="text"
-                    color="red-lighten-1"
-                    :title="$t('excel_remove_file')"
-                    @click="excelImporter.clearWorkbook()"
-                  >
-                    <v-icon size="16">mdi-close</v-icon>
-                  </v-btn>
-                </div>
-              </div>
-
-              <!-- Multimodal Attachment Upload Error -->
-              <v-alert
-                v-if="store.attachmentError"
-                type="error"
-                variant="tonal"
-                density="compact"
-                rounded="lg"
-                closable
-                class="mb-2 text-caption"
-                @click:close="store.attachmentError = ''"
-              >
-                {{ store.attachmentError }}
-              </v-alert>
-
-              <!-- Vision Model Requirement Warning -->
-              <v-alert
-                v-if="store.hasPendingImageAttachment && !store.currentModelSupportsVision"
-                type="warning"
-                variant="tonal"
-                density="compact"
-                rounded="lg"
-                icon="mdi-eye-off-outline"
-                class="mb-2 text-caption"
-              >
-                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-                  <span>{{ $t('ai_vision_model_required_warning') }}</span>
-                  <v-btn
-                    v-if="store.canSelectModel && store.visionCapableModels.length > 0"
-                    size="x-small"
-                    variant="flat"
-                    color="#42A5F5"
-                    rounded="pill"
-                    prepend-icon="mdi-eye-outline"
-                    class="text-white text-none font-weight-bold"
-                    :loading="store.switchingModel"
-                    @click="store.selectAndLoadModel(store.visionCapableModels[0].id)"
-                  >
-                    {{ $t('ai_switch_to_vision_model', { model: store.visionCapableModels[0].display_label || store.visionCapableModels[0].label || store.visionCapableModels[0].id }) }}
-                  </v-btn>
-                </div>
-              </v-alert>
-
-              <!-- Pending Multimodal Attachments Tray -->
-              <div
-                v-if="store.pendingAttachments.length > 0 || store.uploadingAttachments"
-                class="ai-pending-att-tray d-flex flex-wrap align-center ga-2 mb-3"
-              >
-                <template v-for="att in store.pendingAttachments" :key="att.uuid">
-                  <!-- Pending Image Chip Card -->
-                  <div
-                    v-if="att.kind === 'image'"
-                    class="ai-pending-att-card ai-pending-att-card--img rounded-xl border pa-1 pr-2 d-inline-flex align-center ga-2"
-                  >
-                    <div
-                      class="ai-pending-thumb rounded-lg overflow-hidden cursor-pointer d-flex align-center justify-center flex-shrink-0"
-                      @click="openAttachmentPreview(att, true)"
-                    >
-                      <img
-                        v-if="store.attachmentBlobCache[att.uuid]"
-                        :src="store.attachmentBlobCache[att.uuid]"
-                        :alt="att.original_name"
-                        class="ai-pending-thumb-img"
-                      />
-                      <v-progress-circular v-else indeterminate size="16" width="2" color="#42A5F5" />
-                    </div>
-                    <div class="min-w-0 cursor-pointer" @click="openAttachmentPreview(att, true)">
-                      <div class="text-caption font-weight-bold text-truncate" style="max-width: 140px;">
-                        {{ att.original_name }}
-                      </div>
-                      <div class="text-caption text-medium-emphasis" style="font-size: 10.5px !important;">
-                        {{ formatAttachmentBadge(att) }}
-                      </div>
-                    </div>
+                  <div class="d-flex align-center ga-1 flex-shrink-0">
                     <v-btn
+                      type="button"
+                      size="x-small"
+                      variant="tonal"
+                      color="#42A5F5"
+                      rounded="pill"
+                      class="text-none font-weight-bold"
+                      prepend-icon="mdi-eye-outline"
+                      @click="excelPreviewOpen = true"
+                    >
+                      {{ $t('inspect_excel_stats') }}
+                    </v-btn>
+                    <v-btn
+                      type="button"
                       icon
-                      size="20"
+                      size="24"
                       variant="text"
                       color="red-lighten-1"
-                      :title="$t('ai_attachment_remove')"
-                      @click.stop="store.removePendingAttachment(att.uuid, true)"
+                      :title="$t('excel_remove_file')"
+                      :aria-label="$t('excel_remove_file')"
+                      @click="excelImporter.clearWorkbook()"
                     >
-                      <v-icon size="14">mdi-close</v-icon>
+                      <v-icon size="15">mdi-close</v-icon>
                     </v-btn>
                   </div>
+                </div>
 
-                  <!-- Pending Spreadsheet / PDF / Document Chip -->
+                <!-- Multimodal Attachment Upload Error -->
+                <v-alert
+                  v-if="store.attachmentError"
+                  type="error"
+                  variant="tonal"
+                  density="compact"
+                  rounded="lg"
+                  closable
+                  class="mb-2 text-caption"
+                  @click:close="store.attachmentError = ''"
+                >
+                  {{ store.attachmentError }}
+                </v-alert>
+
+                <!-- Vision Model Requirement Warning -->
+                <v-alert
+                  v-if="store.hasPendingImageAttachment && !store.currentModelSupportsVision"
+                  type="warning"
+                  variant="tonal"
+                  density="compact"
+                  rounded="lg"
+                  icon="mdi-eye-off-outline"
+                  class="mb-2 text-caption"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                    <span>{{ $t('ai_vision_model_required_warning') }}</span>
+                    <v-btn
+                      v-if="store.canSelectModel && store.visionCapableModels.length > 0"
+                      type="button"
+                      size="x-small"
+                      variant="flat"
+                      color="#42A5F5"
+                      rounded="pill"
+                      prepend-icon="mdi-eye-outline"
+                      class="text-white text-none font-weight-bold"
+                      :loading="store.switchingModel"
+                      @click="store.selectAndLoadModel(store.visionCapableModels[0].id)"
+                    >
+                      {{ $t('ai_switch_to_vision_model', { model: formatDisplayModelName(store.visionCapableModels[0].display_label || store.visionCapableModels[0].label || store.visionCapableModels[0].id) }) }}
+                    </v-btn>
+                  </div>
+                </v-alert>
+
+                <!-- Pending Multimodal Attachments Tray -->
+                <div
+                  v-if="store.pendingAttachments.length > 0 || store.uploadingAttachments"
+                  class="ai-attachment-tray ai-scroll-pane mb-2"
+                >
+                  <template v-for="att in store.pendingAttachments" :key="att.uuid">
+                    <!-- Pending Image Chip Card -->
+                    <div
+                      v-if="att.kind === 'image'"
+                      class="ai-pending-att-card ai-pending-att-card--img rounded-xl border pa-1 pr-2 d-inline-flex align-center ga-2 flex-shrink-0"
+                    >
+                      <div
+                        class="ai-pending-thumb rounded-lg overflow-hidden cursor-pointer d-flex align-center justify-center flex-shrink-0"
+                        @click="openAttachmentPreview(att, true)"
+                      >
+                        <img
+                          v-if="store.attachmentBlobCache[att.uuid]"
+                          :src="store.attachmentBlobCache[att.uuid]"
+                          :alt="att.original_name"
+                          class="ai-pending-thumb-img"
+                        />
+                        <v-progress-circular v-else indeterminate size="16" width="2" color="#42A5F5" />
+                      </div>
+                      <div class="min-w-0 cursor-pointer" @click="openAttachmentPreview(att, true)">
+                        <div class="text-caption font-weight-bold text-truncate" style="max-width: 136px;">
+                          {{ att.original_name }}
+                        </div>
+                        <div class="text-caption text-medium-emphasis" style="font-size: 10.5px !important;">
+                          {{ formatAttachmentBadge(att) }}
+                        </div>
+                      </div>
+                      <v-btn
+                        type="button"
+                        icon
+                        size="22"
+                        variant="text"
+                        color="red-lighten-1"
+                        :title="$t('ai_attachment_remove')"
+                        :aria-label="$t('ai_attachment_remove')"
+                        @click.stop="store.removePendingAttachment(att.uuid, true)"
+                      >
+                        <v-icon size="14">mdi-close</v-icon>
+                      </v-btn>
+                    </div>
+
+                    <!-- Pending Spreadsheet / PDF / Document Chip -->
+                    <v-chip
+                      v-else
+                      size="small"
+                      color="#42A5F5"
+                      variant="tonal"
+                      rounded="lg"
+                      closable
+                      class="font-weight-bold ai-pending-att-chip flex-shrink-0"
+                      @click="openAttachmentPreview(att, true)"
+                      @click:close.stop="store.removePendingAttachment(att.uuid, true)"
+                    >
+                      <v-icon start size="16">{{ attachmentKindIcon(att.kind) }}</v-icon>
+                      <span class="text-truncate" style="max-width: 160px;">{{ att.original_name }}</span>
+                      <span v-if="formatAttachmentBadge(att)" class="ml-1 text-caption opacity-80">
+                        ({{ formatAttachmentBadge(att) }})
+                      </span>
+                    </v-chip>
+                  </template>
+
                   <v-chip
-                    v-else
+                    v-if="store.uploadingAttachments"
                     size="small"
                     color="#42A5F5"
                     variant="tonal"
                     rounded="lg"
-                    closable
-                    class="font-weight-bold ai-pending-att-chip"
-                    @click="openAttachmentPreview(att, true)"
-                    @click:close.stop="store.removePendingAttachment(att.uuid, true)"
+                    class="font-weight-medium flex-shrink-0"
                   >
-                    <v-icon start size="16">{{ attachmentKindIcon(att.kind) }}</v-icon>
-                    <span class="text-truncate" style="max-width: 170px;">{{ att.original_name }}</span>
-                    <span v-if="formatAttachmentBadge(att)" class="ml-1 text-caption opacity-80">
-                      ({{ formatAttachmentBadge(att) }})
-                    </span>
+                    <v-progress-circular indeterminate size="13" width="2" color="#42A5F5" class="mr-2" />
+                    {{ $t('ai_attachment_uploading') }}
                   </v-chip>
-                </template>
-
-                <v-chip
-                  v-if="store.uploadingAttachments"
-                  size="small"
-                  color="#42A5F5"
-                  variant="tonal"
-                  rounded="lg"
-                  class="font-weight-medium"
-                >
-                  <v-progress-circular indeterminate size="13" width="2" color="#42A5F5" class="mr-2" />
-                  {{ $t('ai_attachment_uploading') }}
-                </v-chip>
-              </div>
-
-              <!-- Reply Quote Target Banner -->
-              <div
-                v-if="store.replyToMessage"
-                class="rounded-xl px-4 py-2 mb-3 d-flex align-center justify-space-between ga-2 border"
-                style="background: rgba(66, 165, 245, 0.08); border-color: rgba(66, 165, 245, 0.25) !important;"
-              >
-                <div class="d-flex align-center ga-2 min-w-0">
-                  <v-icon size="15" color="#42A5F5">mdi-reply</v-icon>
-                  <span class="text-caption font-weight-bold" style="color: #42A5F5;">
-                    {{ $t('replying_to') }}:
-                  </span>
-                  <span class="text-caption text-truncate text-medium-emphasis">
-                    {{ store.replyToMessage.content }}
-                  </span>
                 </div>
-                <v-btn icon size="x-small" variant="text" @click="store.clearReplyTarget()">
-                  <v-icon size="15">mdi-close</v-icon>
-                </v-btn>
-              </div>
 
-              <!-- Hidden Multimodal File Input -->
-              <input
-                ref="fileInputRef"
-                type="file"
-                multiple
-                accept=".png,.jpg,.jpeg,.webp,.gif,.xlsx,.xls,.csv,.ods,.pdf,.txt,.md,.json,.xml"
-                class="d-none"
-                @change="onFileSelected"
-              />
+                <!-- Reply Quote Target Banner -->
+                <div
+                  v-if="store.replyToMessage"
+                  class="ai-reply-strip mb-2"
+                >
+                  <div class="d-flex align-center ga-2 min-w-0">
+                    <v-icon size="15" color="#42A5F5" class="flex-shrink-0">mdi-reply</v-icon>
+                    <span class="text-caption font-weight-bold flex-shrink-0" style="color: #42A5F5;">
+                      {{ $t('replying_to') }}:
+                    </span>
+                    <span class="text-caption text-truncate text-medium-emphasis">
+                      {{ store.replyToMessage.content }}
+                    </span>
+                  </div>
+                  <v-btn
+                    type="button"
+                    icon
+                    size="24"
+                    variant="text"
+                    class="flex-shrink-0"
+                    :aria-label="$t('close')"
+                    @click="store.clearReplyTarget()"
+                  >
+                    <v-icon size="15">mdi-close</v-icon>
+                  </v-btn>
+                </div>
 
-              <!-- Input Row (AddCharge outlined/compact/rounded style) -->
-              <div class="d-flex align-end ga-2 ga-sm-3">
-                <v-tooltip location="top">
-                  <template #activator="{ props: clipTip }">
-                    <v-badge
-                      :model-value="store.pendingAttachments.length > 0"
-                      :content="store.pendingAttachments.length"
-                      color="#42A5F5"
-                      overlap
-                    >
+                <!-- Hidden Multimodal File Input -->
+                <input
+                  ref="fileInputRef"
+                  type="file"
+                  multiple
+                  accept=".png,.jpg,.jpeg,.webp,.gif,.xlsx,.xls,.csv,.ods,.pdf,.txt,.md,.json,.xml"
+                  class="d-none"
+                  @change="onFileSelected"
+                />
+
+                <!-- Unified Floating Composer Dock -->
+                <div class="ai-composer-dock">
+                  <v-textarea
+                    ref="composerInputRef"
+                    v-model="draftInput"
+                    dir="auto"
+                    :placeholder="$t('ai_input_placeholder')"
+                    variant="plain"
+                    density="compact"
+                    auto-grow
+                    rows="1"
+                    max-rows="5"
+                    hide-details
+                    class="ai-composer-textarea"
+                    @keydown="onComposerKeydown"
+                    @paste="onComposerPaste"
+                  />
+
+                  <div class="ai-composer-dock-bar">
+                    <div class="d-flex align-center ga-2 min-w-0">
+                      <v-tooltip location="top">
+                        <template #activator="{ props: clipTip }">
+                          <v-badge
+                            :model-value="store.pendingAttachments.length > 0"
+                            :content="store.pendingAttachments.length"
+                            color="#42A5F5"
+                            overlap
+                          >
+                            <v-btn
+                              v-bind="clipTip"
+                              type="button"
+                              icon
+                              size="34"
+                              variant="tonal"
+                              color="#42A5F5"
+                              rounded="lg"
+                              class="ai-composer-btn flex-shrink-0"
+                              :aria-label="$t('ai_attach_files')"
+                              :loading="store.uploadingAttachments || excelImporter.parsing.value"
+                              @click="triggerFilePicker"
+                            >
+                              <v-icon size="18">mdi-paperclip</v-icon>
+                            </v-btn>
+                          </v-badge>
+                        </template>
+                        <span>{{ $t('ai_attach_files_tooltip') }}</span>
+                      </v-tooltip>
+
+                      <span class="ai-composer-hint text-truncate">
+                        {{ $t('ai_composer_hint') }}
+                      </span>
+                    </div>
+
+                    <div class="d-flex align-center ga-2 flex-shrink-0">
                       <v-btn
-                        v-bind="clipTip"
+                        v-if="store.streaming"
+                        type="button"
+                        height="34"
+                        variant="flat"
+                        color="red-lighten-1"
+                        rounded="pill"
+                        class="ai-composer-btn text-white text-none font-weight-bold px-3 flex-shrink-0"
+                        prepend-icon="mdi-stop"
+                        :title="$t('stop_generation')"
+                        :aria-label="$t('stop_generation')"
+                        @click="store.stopStreaming()"
+                      >
+                        {{ $t('stop_generation') }}
+                      </v-btn>
+
+                      <v-btn
+                        v-else
                         type="button"
                         icon
-                        size="42"
-                        variant="tonal"
+                        size="36"
+                        variant="flat"
                         color="#42A5F5"
                         rounded="lg"
                         class="ai-composer-btn flex-shrink-0"
-                        :aria-label="$t('ai_attach_files')"
-                        :loading="store.uploadingAttachments || excelImporter.parsing.value"
-                        @click="triggerFilePicker"
+                        :disabled="!canSend"
+                        :title="$t('send')"
+                        :aria-label="$t('send')"
+                        @click="handleSend()"
                       >
-                        <v-icon size="20">mdi-paperclip</v-icon>
+                        <v-icon size="19" color="white">mdi-send</v-icon>
                       </v-btn>
-                    </v-badge>
-                  </template>
-                  <span>{{ $t('ai_attach_files_tooltip') }}</span>
-                </v-tooltip>
-
-                <v-textarea
-                  ref="composerInputRef"
-                  v-model="draftInput"
-                  dir="auto"
-                  :placeholder="$t('ai_input_placeholder')"
-                  variant="outlined"
-                  rounded
-                  density="compact"
-                  color="#42A5F5"
-                  auto-grow
-                  rows="1"
-                  max-rows="5"
-                  hide-details
-                  class="flex-grow-1 text-ai-composer"
-                  @keydown="onComposerKeydown"
-                  @paste="onComposerPaste"
-                />
-
-                <v-btn
-                  v-if="store.streaming"
-                  type="button"
-                  icon
-                  size="42"
-                  variant="flat"
-                  color="red-lighten-1"
-                  rounded="lg"
-                  class="ai-composer-btn flex-shrink-0"
-                  :title="$t('stop_generation')"
-                  :aria-label="$t('stop_generation')"
-                  @click="store.stopStreaming()"
-                >
-                  <v-icon size="20" color="white">mdi-stop</v-icon>
-                </v-btn>
-
-                <v-btn
-                  v-else
-                  type="button"
-                  icon
-                  size="42"
-                  variant="flat"
-                  color="#42A5F5"
-                  rounded="lg"
-                  class="ai-composer-btn flex-shrink-0"
-                  :disabled="!canSend"
-                  :title="$t('send')"
-                  :aria-label="$t('send')"
-                  @click="handleSend()"
-                >
-                  <v-icon size="20" color="white">mdi-send</v-icon>
-                </v-btn>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1194,25 +1709,35 @@
     />
 
     <!-- Clear All Conversations Confirmation Dialog -->
-    <v-dialog v-model="clearAllDialog" max-width="400" :z-index="2600">
-      <v-card class="rounded-xl pa-4">
-        <div class="d-flex align-center ga-2 mb-2">
-          <v-icon color="red-lighten-1">mdi-alert-circle-outline</v-icon>
-          <span class="text-subtitle-1 font-weight-bold">{{ $t('clear_all_conversations') }}</span>
+    <v-dialog v-model="clearAllDialog" max-width="410" :z-index="2600">
+      <v-card :class="['ai-dialog-surface', menuThemeClass]" rounded="xl" elevation="0">
+        <div class="ai-dialog-header px-5 py-4 d-flex align-center ga-3">
+          <v-avatar size="34" color="red-lighten-1" variant="tonal" rounded="lg" class="flex-shrink-0">
+            <v-icon size="19" color="red-lighten-1">mdi-delete-sweep-outline</v-icon>
+          </v-avatar>
+          <span class="text-subtitle-2 font-weight-bold text-truncate">{{ $t('clear_all_conversations') }}</span>
         </div>
-        <div class="text-body-2 text-medium-emphasis mb-4">
+        <div class="ai-dialog-body px-5 py-4 text-body-2 text-medium-emphasis">
           {{ $t('confirm_clear_all') }}
         </div>
-        <div class="d-flex justify-end ga-2">
-          <v-btn variant="tonal" rounded size="small" @click="clearAllDialog = false">
+        <div class="ai-dialog-footer px-5 py-3 d-flex justify-end ga-2">
+          <v-btn
+            type="button"
+            variant="tonal"
+            rounded="lg"
+            size="small"
+            class="text-none font-weight-semibold"
+            @click="clearAllDialog = false"
+          >
             {{ $t('cancel') }}
           </v-btn>
           <v-btn
+            type="button"
             variant="flat"
             color="red-lighten-1"
-            rounded
+            rounded="lg"
             size="small"
-            class="text-white"
+            class="text-white text-none font-weight-bold"
             @click="confirmClearAll"
           >
             {{ $t('delete') }}
@@ -1306,7 +1831,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, defineComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import mitt from '@/plugins/mitt';
@@ -1325,7 +1850,7 @@ import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
-const { t, locale } = useI18n();
+const { t, te, locale } = useI18n();
 const auth = useAuth();
 const main = useMain();
 const store = useAiChat();
@@ -1347,6 +1872,32 @@ const clearAllDialog = ref(false);
 const isDragOverFile = ref(false);
 const showScrollToBottom = ref(false);
 const expandedMessageKey = ref(null);
+const compactMoreMenuOpen = ref(false);
+
+function createReusableTemplate() {
+  let renderFn = null;
+  const Define = defineComponent({
+    setup(_, { slots }) {
+      return () => {
+        renderFn = slots.default || null;
+        return null;
+      };
+    },
+  });
+  const Reuse = defineComponent({
+    inheritAttrs: false,
+    setup(_, { attrs, slots }) {
+      return () => (renderFn ? renderFn({ ...attrs, $slots: slots }) : null);
+    },
+  });
+  return [Define, Reuse];
+}
+
+const [DefineWorkspaceSwitcher, ReuseWorkspaceSwitcher] = createReusableTemplate();
+const [DefineModelSelector, ReuseModelSelector] = createReusableTemplate();
+const [DefineThinkingControl, ReuseThinkingControl] = createReusableTemplate();
+const [DefineIncognitoBtn, ReuseIncognitoBtn] = createReusableTemplate();
+const [DefineWindowControls, ReuseWindowControls] = createReusableTemplate();
 
 let boxExpandResizeTimer = null;
 let layoutResizeTimer = null;
@@ -1393,8 +1944,76 @@ const effectiveShellWidth = computed(() => {
   if (isMobile.value) return Math.max(0, viewportWidth.value - 16);
   return currentRect.value.width;
 });
-const isNarrowShell = computed(() => effectiveShellWidth.value < 760);
-const isCompactShell = computed(() => effectiveShellWidth.value < 640);
+
+/* ── Container-Width ResizeObserver (Drives 3-Tier Header Layout) ── */
+const observedShellWidth = ref(0);
+let shellResizeObserver = null;
+
+function detachShellObserver() {
+  if (shellResizeObserver) {
+    shellResizeObserver.disconnect();
+    shellResizeObserver = null;
+  }
+}
+
+watch(
+  [shellRef, () => store.isOpen],
+  ([el, open]) => {
+    detachShellObserver();
+    if (!open || !el) {
+      observedShellWidth.value = 0;
+      return;
+    }
+    const initialW = Math.round(el.clientWidth || 0);
+    if (initialW > 0) {
+      observedShellWidth.value = initialW;
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      shellResizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const nextW = Math.round(entry.target?.clientWidth || entry.contentRect?.width || 0);
+        if (nextW > 0 && nextW !== observedShellWidth.value) {
+          observedShellWidth.value = nextW;
+        }
+      });
+      shellResizeObserver.observe(el);
+    }
+  },
+  { immediate: true, flush: 'post' }
+);
+
+const headerWidth = computed(() => (
+  observedShellWidth.value > 0 ? observedShellWidth.value : effectiveShellWidth.value
+));
+
+const headerTier = computed(() => {
+  if (isMobile.value || headerWidth.value < 640) return 'compact';
+  if (headerWidth.value < 960) return 'medium';
+  return 'wide';
+});
+
+const isWideHeader = computed(() => headerTier.value === 'wide');
+const isMediumHeader = computed(() => headerTier.value === 'medium');
+const isCompactHeader = computed(() => headerTier.value === 'compact');
+
+watch(isCompactHeader, (compact) => {
+  if (!compact && compactMoreMenuOpen.value) {
+    compactMoreMenuOpen.value = false;
+  }
+});
+
+const isNarrowShell = computed(() => headerWidth.value < 760);
+const isCompactShell = computed(() => headerWidth.value < 640);
+
+const menuThemeClass = computed(() => (main.is_dark ? 'v-theme--dark' : 'v-theme--light'));
+const modelSelectMenuProps = computed(() => ({
+  contentClass: `ai-model-select-menu ${menuThemeClass.value}`,
+  zIndex: 2550,
+  maxHeight: 380,
+}));
+const thinkingMenuClass = computed(() => `ai-thinking-menu ${menuThemeClass.value}`);
+const moreMenuClass = computed(() => `ai-header-more-menu ${menuThemeClass.value}`);
 
 /* ── Draggable Positioning & 8-Direction Resizing ──────── */
 const isDragging = ref(false);
@@ -1447,10 +2066,33 @@ const windowStyle = computed(() => {
   };
 });
 
+const HEADER_INTERACTIVE_SELECTOR = [
+  'button',
+  'a',
+  'input',
+  'textarea',
+  '.v-select',
+  '.v-field',
+  '.v-chip',
+  '.v-menu',
+  '[role="button"]',
+  '[role="tab"]',
+  '[role="tablist"]',
+  '[role="combobox"]',
+  '[role="listbox"]',
+  '.ai-header-no-drag',
+].join(', ');
+
+function onHeaderDblClick(e) {
+  if (isMobile.value) return;
+  if (e.target?.closest?.(HEADER_INTERACTIVE_SELECTOR)) return;
+  toggleExpand();
+}
+
 function startWindowDrag(e) {
   if (store.isExpanded || isMobile.value) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
-  if (e.target.closest('button, input, textarea, .v-select, .v-field, .v-chip, .v-menu, [role="button"], [role="listbox"]')) {
+  if (e.target?.closest?.(HEADER_INTERACTIVE_SELECTOR)) {
     return;
   }
   e.preventDefault();
@@ -1701,6 +2343,7 @@ const quickPrompts = computed(() => [
   {
     key: 'dakhla',
     icon: 'mdi-percent-circle-outline',
+    color: '#1565C0',
     title: t('ai_dakhla_quick_prompt_tva_title'),
     desc: t('ai_dakhla_quick_prompt_tva_desc'),
     prompt: t('ai_dakhla_quick_prompt_tva'),
@@ -1708,6 +2351,7 @@ const quickPrompts = computed(() => [
   {
     key: 'charges',
     icon: 'mdi-chart-box-outline',
+    color: '#42A5F5',
     title: t('financial_analytics'),
     desc: t('financial_analytics_desc'),
     prompt: t('quick_prompt_charges'),
@@ -1715,6 +2359,7 @@ const quickPrompts = computed(() => [
   {
     key: 'stock',
     icon: 'mdi-warehouse',
+    color: '#00897B',
     title: t('warehouse_stock'),
     desc: t('warehouse_stock_desc'),
     prompt: t('quick_prompt_stock'),
@@ -1722,20 +2367,268 @@ const quickPrompts = computed(() => [
   {
     key: 'trigger',
     icon: 'mdi-radar',
+    color: '#F59E0B',
     title: t('ai_triggers_tab'),
     desc: t('ai_triggers_subtitle'),
     prompt: t('ai_trigger_example_1'),
   },
 ]);
 
-function thinkingModeLabel(mode) {
-  const map = {
-    off: t('thinking_off'),
-    low: t('thinking_low'),
-    medium: t('thinking_medium'),
-    high: t('thinking_high'),
+const groupedConversations = computed(() => {
+  const list = store.filteredConversations || [];
+  if (list.length === 0) return [];
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+
+  const buckets = {
+    today: [],
+    yesterday: [],
+    earlier: [],
   };
-  return map[mode] || mode;
+
+  for (const conv of list) {
+    const rawTs = conv.last_message_at || conv.updated_at || conv.created_at;
+    const ms = rawTs ? new Date(rawTs).getTime() : NaN;
+    if (Number.isFinite(ms) && ms >= startOfToday) {
+      buckets.today.push(conv);
+    } else if (Number.isFinite(ms) && ms >= startOfYesterday) {
+      buckets.yesterday.push(conv);
+    } else {
+      buckets.earlier.push(conv);
+    }
+  }
+
+  const groups = [];
+  if (buckets.today.length > 0) {
+    groups.push({ key: 'today', label: t('ai_group_today'), items: buckets.today });
+  }
+  if (buckets.yesterday.length > 0) {
+    groups.push({ key: 'yesterday', label: t('ai_group_yesterday'), items: buckets.yesterday });
+  }
+  if (buckets.earlier.length > 0) {
+    groups.push({ key: 'earlier', label: t('ai_group_earlier'), items: buckets.earlier });
+  }
+  return groups;
+});
+
+function formatConversationTime(iso, groupKey) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const resolvedLocale = DATE_LOCALE_MAP[locale.value] || locale.value || 'en-US';
+  if (groupKey === 'today') {
+    return d.toLocaleTimeString(resolvedLocale, {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  return formatShortDate(iso);
+}
+
+const THINKING_LABEL_KEY_MAP = Object.freeze({
+  off: 'thinking_off',
+  none: 'thinking_none',
+  on: 'thinking_on',
+  minimal: 'thinking_minimal',
+  low: 'thinking_low',
+  medium: 'thinking_medium',
+  high: 'thinking_high',
+  xhigh: 'thinking_xhigh',
+  max: 'thinking_max',
+});
+
+const THINKING_SHORT_KEY_MAP = Object.freeze({
+  off: 'ai_thinking_short_off',
+  none: 'ai_thinking_short_none',
+  on: 'ai_thinking_short_on',
+  minimal: 'ai_thinking_short_minimal',
+  low: 'ai_thinking_short_low',
+  medium: 'ai_thinking_short_medium',
+  high: 'ai_thinking_short_high',
+  xhigh: 'ai_thinking_short_xhigh',
+  max: 'ai_thinking_short_max',
+});
+
+function normalizeThinkingKey(modeOrOpt) {
+  if (modeOrOpt && typeof modeOrOpt === 'object') {
+    return String(modeOrOpt.value || 'off').toLowerCase();
+  }
+  return String(modeOrOpt || 'off').toLowerCase();
+}
+
+function thinkingModeIcon(modeOrOpt) {
+  const mode = normalizeThinkingKey(modeOrOpt);
+  switch (mode) {
+    case 'off':
+    case 'none':
+      return 'mdi-lightning-bolt';
+    case 'on':
+    case 'minimal':
+      return 'mdi-head-lightbulb-outline';
+    case 'low':
+      return 'mdi-brain';
+    case 'medium':
+      return 'mdi-head-lightbulb';
+    case 'high':
+      return 'mdi-creation';
+    case 'xhigh':
+    case 'max':
+      return 'mdi-flare';
+    default:
+      return 'mdi-head-lightbulb-outline';
+  }
+}
+
+function thinkingModeLabel(modeOrOpt) {
+  if (modeOrOpt && typeof modeOrOpt === 'object' && modeOrOpt.label_key && te(modeOrOpt.label_key)) {
+    return t(modeOrOpt.label_key);
+  }
+  const mode = normalizeThinkingKey(modeOrOpt);
+  const key = THINKING_LABEL_KEY_MAP[mode];
+  return (key && te(key)) ? t(key) : mode;
+}
+
+function thinkingShortLabel(modeOrOpt) {
+  if (modeOrOpt && typeof modeOrOpt === 'object' && modeOrOpt.short_label_key && te(modeOrOpt.short_label_key)) {
+    return t(modeOrOpt.short_label_key);
+  }
+  const mode = normalizeThinkingKey(modeOrOpt);
+  const key = THINKING_SHORT_KEY_MAP[mode];
+  return (key && te(key)) ? t(key) : thinkingModeLabel(modeOrOpt);
+}
+
+function formatDisplayModelName(rawName) {
+  const raw = String(rawName || '').trim();
+  if (!raw) return '';
+  if (!raw.includes(' ') && raw.includes('/')) {
+    return raw.slice(raw.lastIndexOf('/') + 1).trim() || raw;
+  }
+  return raw;
+}
+
+function sanitizeModelTag(rawTag, model = null) {
+  const s = String(rawTag || '').trim();
+  if (
+    !s
+    || /\bstudio\b/i.test(s)
+    || /^ai(?:\s*[•·-]\s*(?:loaded|default|ready|available))?$/i.test(s)
+    || /^fallback$/i.test(s)
+  ) {
+    return model?.supports_vision ? 'VLM' : 'LLM';
+  }
+  return s;
+}
+
+function getModelThinkingOptions(model) {
+  if (!model || typeof model !== 'object') return [{ value: 'off', is_off: true }];
+  if (Array.isArray(model.thinking_mode_options) && model.thinking_mode_options.length > 0) {
+    return model.thinking_mode_options;
+  }
+  if (Array.isArray(model.thinking_modes) && model.thinking_modes.length > 0) {
+    return model.thinking_modes.map((v) => {
+      const val = String(v || 'off').toLowerCase();
+      return {
+        value: val,
+        label_key: THINKING_LABEL_KEY_MAP[val] || 'thinking_off',
+        short_label_key: THINKING_SHORT_KEY_MAP[val] || 'ai_thinking_short_off',
+        is_off: val === 'off' || val === 'none',
+      };
+    });
+  }
+  if (model.supports_reasoning) {
+    return [
+      { value: 'off', label_key: 'thinking_off', short_label_key: 'ai_thinking_short_off', is_off: true },
+      { value: 'on', label_key: 'thinking_on', short_label_key: 'ai_thinking_short_on', is_off: false },
+    ];
+  }
+  return [{ value: 'off', label_key: 'thinking_off', short_label_key: 'ai_thinking_short_off', is_off: true }];
+}
+
+function modelSupportsReasoning(model) {
+  if (!model || typeof model !== 'object') return false;
+  if (model.supports_reasoning === false) return false;
+  const opts = getModelThinkingOptions(model);
+  return opts.some((opt) => !(opt.is_off || opt.value === 'off' || opt.value === 'none'));
+}
+
+function formatModelReasoningTooltip(model) {
+  const opts = getModelThinkingOptions(model);
+  const labels = opts.map((opt) => thinkingShortLabel(opt)).filter(Boolean);
+  if (labels.length === 0) return t('ai_model_cap_reasoning');
+  return `${t('ai_model_cap_reasoning')}: ${labels.join(' · ')}`;
+}
+
+const activeModelDisplayName = computed(() => {
+  const m = store.currentModelObj;
+  return formatDisplayModelName(m?.display_label || m?.label || m?.name || store.selectedModel);
+});
+
+const thinkingOptions = computed(() => {
+  if (Array.isArray(store.availableThinkingModeOptions) && store.availableThinkingModeOptions.length > 0) {
+    return store.availableThinkingModeOptions;
+  }
+  const modes = Array.isArray(store.availableThinkingModes) && store.availableThinkingModes.length > 0
+    ? store.availableThinkingModes
+    : ['off'];
+  return modes.map((v) => {
+    const val = String(v || 'off').toLowerCase();
+    return {
+      value: val,
+      label_key: THINKING_LABEL_KEY_MAP[val] || 'thinking_off',
+      short_label_key: THINKING_SHORT_KEY_MAP[val] || 'ai_thinking_short_off',
+      is_off: val === 'off' || val === 'none',
+    };
+  });
+});
+
+const currentThinkingOption = computed(() => (
+  thinkingOptions.value.find((opt) => opt.value === store.thinkingMode)
+  || thinkingOptions.value[0]
+  || { value: 'off', label_key: 'thinking_off', short_label_key: 'ai_thinking_short_off', is_off: true }
+));
+
+const supportsThinking = computed(() => {
+  if (typeof store.supportsThinking === 'boolean') return store.supportsThinking;
+  return thinkingOptions.value.some((opt) => !(opt.is_off || opt.value === 'off' || opt.value === 'none'));
+});
+
+const isThinkingEnabled = computed(() => {
+  if (!supportsThinking.value) return false;
+  const opt = currentThinkingOption.value;
+  if (opt && typeof opt.is_off === 'boolean') return !opt.is_off;
+  const m = normalizeThinkingKey(store.thinkingMode);
+  return Boolean(m && m !== 'off' && m !== 'none');
+});
+const canMultiSelectMessages = computed(() => store.activeTab === 'chat' && store.currentMessages.length > 0);
+const showResetLayoutBtn = computed(() => !store.isExpanded && !isMobile.value);
+const hasActiveOverflowState = computed(() => (
+  Boolean(store.incognito || store.multiSelectMode || isThinkingEnabled.value)
+));
+
+function formatHeaderBadge(count) {
+  const n = Number(count || 0);
+  if (n <= 0) return '';
+  return n > 99 ? '99+' : String(n);
+}
+
+const WORKSPACE_TABS = ['chat', 'triggers', 'proactive'];
+
+function onWorkspaceTabKeydown(e, currentTab) {
+  const idx = WORKSPACE_TABS.indexOf(currentTab);
+  if (idx < 0) return;
+  let nextIdx = idx;
+  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % WORKSPACE_TABS.length;
+  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + WORKSPACE_TABS.length) % WORKSPACE_TABS.length;
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = WORKSPACE_TABS.length - 1;
+  else return;
+  e.preventDefault();
+  const tablist = e.currentTarget?.closest?.('[role="tablist"]');
+  switchTab(WORKSPACE_TABS[nextIdx]);
+  nextTick(() => {
+    tablist?.querySelectorAll?.('[role="tab"]')?.[nextIdx]?.focus?.();
+  });
 }
 
 function formatCtx(ctx) {
@@ -1766,6 +2659,7 @@ function formatShortDate(iso) {
 const showProactiveCenter = computed(() => store.activeTab === 'proactive');
 
 function switchTab(tab) {
+  if (store.activeTab === tab) return;
   store.setActiveTab(tab);
   if (tab === 'triggers') {
     store.fetchTriggers();
@@ -1957,8 +2851,13 @@ function handleTriggerNavigate(routePath) {
   router.push(routePath).catch(() => {});
 }
 
-function handleDynamicNavigate() {
+function handleDynamicNavigate(routeTarget) {
   if (store.isExpanded) store.isExpanded = false;
+  if (typeof routeTarget === 'string' && routeTarget.trim()) {
+    router.push(routeTarget.trim()).catch(() => {});
+  } else if (routeTarget && typeof routeTarget === 'object' && (routeTarget.name || routeTarget.path)) {
+    router.push(routeTarget).catch(() => {});
+  }
 }
 
 const canExecuteMutationProposal = computed(() => {
@@ -2136,6 +3035,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  detachShellObserver();
   if (boxExpandResizeTimer) clearTimeout(boxExpandResizeTimer);
   if (layoutResizeTimer) clearTimeout(layoutResizeTimer);
   window.removeEventListener('resize', handleWindowResize);
@@ -2194,36 +3094,50 @@ onBeforeUnmount(() => {
   background: #94A3B8;
 }
 
-.ai-header-model-select {
-  max-width: 230px;
-  min-width: 155px;
-}
-.ai-header-model-select :deep(.v-field) {
-  min-height: 34px !important;
-  height: 34px !important;
-  color: #0D47A1 !important;
-  box-shadow: 0 2px 8px rgba(13, 71, 161, 0.16);
-}
-.ai-header-model-select :deep(.v-field__input) {
-  min-height: 34px !important;
-  height: 34px !important;
-  display: flex;
-  align-items: center;
-  padding-top: 0 !important;
-  padding-bottom: 0 !important;
-  color: #0D47A1 !important;
-}
-.ai-header-model-select :deep(.v-field__append-inner .v-icon) {
-  color: #1565C0 !important;
+.ai-shell-header--wide .ai-header-nav-zone {
+  margin-left: auto;
 }
 
-.ai-history-sidebar {
-  width: 264px;
-  max-width: 264px;
-  min-height: 0;
+.ai-shell-header--medium .ai-header-controls-zone {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.ai-shell-header--compact .ai-header-controls-zone {
+  flex: 1 1 0%;
+  justify-content: flex-end;
+}
+
+.ai-header-model-selection {
+  max-width: 100%;
   overflow: hidden;
-  box-sizing: border-box;
-  background: rgba(var(--v-theme-surface), 0.76);
+}
+
+.ai-header-locked-chip :deep(.v-chip__content) {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ai-header-seg-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-more-thinking-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ai-more-thinking-chip {
+  cursor: pointer;
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+.ai-more-thinking-chip:active {
+  transform: scale(0.97);
 }
 
 .ai-new-chat-btn {
@@ -2242,106 +3156,123 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.ai-history-sidebar--overlay {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: min(264px, 85vw);
-  max-width: min(264px, 85vw);
-  z-index: 30;
-  box-shadow: 8px 0 28px rgba(15, 23, 42, 0.18);
-  background: rgb(var(--v-theme-surface));
+.ai-sidebar-overlay-bar {
+  background: var(--ai-surface);
+  border-bottom-color: var(--ai-border) !important;
+}
+
+.ai-sidebar-footer {
+  background: var(--ai-surface-subtle);
+  border-top-color: var(--ai-border) !important;
+  font-size: 11px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-conv-group-count {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.ai-conv-title {
+  line-height: 1.3;
+  color: var(--ai-text-primary);
+}
+
+.ai-conv-preview {
+  font-size: 11px !important;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.ai-conv-meta {
+  font-size: 10px !important;
+  line-height: 1.25;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-conv-msg-count {
+  font-weight: 600;
 }
 
 .ai-sidebar-scrim {
   position: absolute;
   inset: 0;
   z-index: 25;
-  background: rgba(15, 23, 42, 0.36);
+  background: rgba(2, 6, 23, 0.44);
   backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 
-.ai-offline-banner {
-  border-color: rgba(245, 158, 11, 0.32) !important;
+.ai-messages-inner {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  transition: max-width 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.ai-quick-prompt-title,
-.ai-quick-prompt-desc {
+.ai-messages-inner--expanded {
+  max-width: 100%;
+}
+
+.ai-composer-inner {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+.ai-welcome-heading {
+  color: var(--ai-text-primary);
+  letter-spacing: -0.015em;
+}
+
+.ai-welcome-sub {
+  max-width: 480px;
+  line-height: 1.5;
+}
+
+.ai-quick-prompt-title {
+  color: var(--ai-text-primary);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-.ai-conv-item {
-  width: 100%;
-  max-width: 100%;
+.ai-quick-prompt-desc {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  box-sizing: border-box;
-  transition:
-    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
-  border: 1px solid rgba(var(--v-border-color), 0.12);
-}
-.ai-conv-item:active {
-  transform: scale(0.97);
-}
-.ai-conv-item--active {
-  background: rgba(66, 165, 245, 0.14);
-  border-color: rgba(66, 165, 245, 0.4);
-}
-.ai-conv-del-btn {
-  opacity: 0.65;
-  transition:
-    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.ai-conv-del-btn:active {
-  transform: scale(0.97);
-}
-
-.ai-welcome-orb {
-  width: 68px;
-  height: 68px;
-  background: linear-gradient(135deg, #1565C0 0%, #1E88E5 40%, #42A5F5 100%);
-  box-shadow: 0 10px 28px rgba(21, 101, 192, 0.36);
-}
-
-.ai-quick-prompt-card {
-  border-color: rgba(66, 165, 245, 0.22) !important;
-  transition:
-    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.ai-quick-prompt-card:active {
-  transform: scale(0.97);
-}
-
-.ai-dropzone-overlay {
-  position: absolute;
-  inset: 8px;
-  z-index: 40;
-  border-radius: 16px;
-  border: 2px dashed #42A5F5;
-  background: rgba(66, 165, 245, 0.12);
-  backdrop-filter: blur(8px);
+  line-height: 1.45;
 }
 
 .ai-scroll-bottom-btn {
   position: absolute;
-  bottom: 92px;
-  right: 20px;
+  bottom: 14px;
+  right: 16px;
   left: auto;
-  transform: none;
   z-index: 15;
-  box-shadow: 0 6px 18px rgba(21, 101, 192, 0.32) !important;
-  transition:
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-.ai-scroll-bottom-btn:active {
-  transform: scale(0.97);
+
+.ai-composer-textarea :deep(.v-field) {
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+.ai-composer-textarea :deep(.v-field__input) {
+  padding: 10px 14px 4px !important;
+  min-height: 40px !important;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ai-text-primary);
+}
+
+.ai-composer-textarea :deep(textarea::placeholder) {
+  color: var(--ai-text-muted);
+  opacity: 0.85;
 }
 
 .ai-composer-btn {
@@ -2355,28 +3286,6 @@ onBeforeUnmount(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ai-conv-item:hover {
-    background: rgba(66, 165, 245, 0.08);
-    border-color: rgba(66, 165, 245, 0.3);
-  }
-  .ai-conv-item:hover .ai-conv-del-btn {
-    opacity: 1;
-  }
-  .ai-quick-prompt-card:hover {
-    border-color: rgba(66, 165, 245, 0.52) !important;
-    transform: translateY(-2px);
-    box-shadow: 0 6px 18px rgba(21, 101, 192, 0.12) !important;
-  }
-  .ai-quick-prompt-card:active {
-    transform: scale(0.97);
-  }
-  .ai-scroll-bottom-btn:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 8px 22px rgba(21, 101, 192, 0.38) !important;
-  }
-  .ai-scroll-bottom-btn:active {
-    transform: scale(0.97);
-  }
   .ai-composer-btn:hover:not(:disabled) {
     transform: translateY(-1px);
   }
@@ -2386,12 +3295,8 @@ onBeforeUnmount(() => {
 }
 
 .ai-excel-chip-bar {
-  background: rgba(16, 185, 129, 0.06);
-  border-color: rgba(16, 185, 129, 0.25) !important;
-}
-
-.text-ai-composer :deep(.v-field--focused .v-field__outline) {
-  color: #42A5F5 !important;
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.28) !important;
 }
 
 .ai-dialog-pop-enter-active,
@@ -2431,6 +3336,8 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ai-messages-inner,
+  .ai-more-thinking-chip,
   .ai-conv-item,
   .ai-conv-del-btn,
   .ai-quick-prompt-card,
@@ -2449,8 +3356,8 @@ onBeforeUnmount(() => {
 }
 
 .ai-pending-att-card {
-  background: rgba(66, 165, 245, 0.08);
-  border-color: rgba(66, 165, 245, 0.28) !important;
+  background: var(--ai-surface, rgba(66, 165, 245, 0.08));
+  border-color: var(--ai-border-strong, rgba(66, 165, 245, 0.28)) !important;
 }
 
 .ai-pending-thumb {

@@ -12,6 +12,7 @@ use App\Services\Ai\DataEntry\DataEntryTableRegistry;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\DataEntryMutationCatalog;
+use App\Support\BroadcastPayloadHelper;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -98,12 +99,13 @@ class AiDataEntryController extends Controller
             }
 
             try {
+                $wirePayload = BroadcastPayloadHelper::compact('AiMutationProposal', $proposalPayload);
                 broadcast(new ModelChanged(
                     'AiMutationProposal',
                     'created',
                     (int) $proposal->id,
                     $user->name,
-                    $proposalPayload,
+                    $wirePayload,
                     $user->id,
                     'ai.mutations.propose',
                     ['App.Models.User.' . $user->id]

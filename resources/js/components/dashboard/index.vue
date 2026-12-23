@@ -635,7 +635,7 @@ import HomeSkeleton from "./HomeSkeleton.vue";
 import { useMain } from "@/stores/Main";
 import { useAuth } from "@/stores/Auth";
 import { useCompanySettings } from "@/stores/CompanySettings";
-import { usePwa } from "@/stores/Pwa";
+import { usePwa } from "@/stores/pwa";
 import { useRecordIssues } from "@/stores/RecordIssues";
 import { useDueInvoices } from "@/stores/DueInvoices";
 import { useOnlineUsers } from "@/stores/OnlineUsers";

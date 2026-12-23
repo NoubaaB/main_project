@@ -168,7 +168,7 @@ class AiProactiveMonitorService
             'event_driven_enabled' => (bool) config('ai_proactive.event_driven_enabled', false),
             'daily_report_enabled' => (bool) config('ai_proactive.daily_report_enabled', false),
             'daily_report_email_enabled' => (bool) config('ai_proactive.daily_report_email_enabled', false),
-            'unsloth_narrative_enabled' => (bool) config('ai_proactive.unsloth_narrative_enabled', false),
+            'ai_narrative_enabled' => (bool) config('ai_proactive.unsloth_narrative_enabled', false),
             'mutations_enabled' => (bool) config('ai_mutations.enabled', false),
             'execution_allowed' => (bool) config('ai_mutations.execution_allowed', false) && !app()->environment('production'),
             'cooldown_minutes' => (int) config('ai_proactive.cooldown_minutes', 240),

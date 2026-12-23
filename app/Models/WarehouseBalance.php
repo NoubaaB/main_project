@@ -45,13 +45,19 @@ class WarehouseBalance extends Model
         static::restored(fn () => \App\Services\WarehouseCacheService::bumpVersion());
     }
 
+    public const BON_STATUS_RESOLVED = 'resolved';
+    public const BON_STATUS_LEGACY_DUPLICATE = 'legacy_duplicate';
+    public const BON_STATUS_UNRESOLVED_MISSING = 'unresolved_missing';
+
     protected $fillable = [
         'warehouse_id', 'stockable_type', 'stockable_id',
-        'reception_tracking_number', 'warehouse_operation',
+        'reception_tracking_number', 'entry_bon', 'bon_uniqueness_key', 'bon_resolution_status',
+        'warehouse_operation',
         'date', 'total_weight', 'remaining_weight',
         'total_price', 'unit_price', 'package_count', 'package_type_id',
         'supplier_name', 'origin_name', 'fishery_name', 'client_name',
         'source_type', 'source_id', 'is_finished',
+        'lock_version', 'input_lot_links', 'created_by',
     ];
 
     protected $casts = [
@@ -62,19 +68,82 @@ class WarehouseBalance extends Model
         'unit_price' => 'decimal:2',
         'package_count' => 'decimal:2',
         'is_finished' => 'boolean',
+        'lock_version' => 'integer',
+        'input_lot_links' => 'array',
+        'created_by' => 'integer',
     ];
 
     protected $appends = ['wap', 'effective_total_price', 'clean_stockable_type', 'clean_source_type', 'article_name', 'lot_number'];
 
-    public function getLotNumberAttribute(): string
+    public static function normalizeBon(?string $bon): ?string
     {
-        $raw = $this->reception_tracking_number;
-        if (empty($raw)) return '-';
+        if ($bon === null) {
+            return null;
+        }
+
+        $raw = trim($bon);
+        if ($raw === '' || $raw === '-' || $raw === '[]' || $raw === '""' || $raw === "''") {
+            return null;
+        }
+
         $decoded = json_decode($raw, true);
         if (is_array($decoded)) {
-            return implode(', ', array_filter(array_map('trim', $decoded)));
+            $filtered = array_values(array_filter(array_map(
+                static fn ($v) => trim((string) $v),
+                $decoded
+            ), static fn (string $v) => $v !== '' && $v !== '-'));
+
+            if (empty($filtered)) {
+                return null;
+            }
+
+            $raw = implode(', ', $filtered);
+        } else {
+            $raw = trim(str_replace(['[', ']', '"', "'", '\\'], '', $raw));
         }
-        return trim(str_replace(['[', ']', '"', "'", '\\'], '', (string)$raw));
+
+        $raw = preg_replace('/\s+/', ' ', $raw) ?? $raw;
+        $raw = trim($raw);
+
+        if ($raw === '' || $raw === '-') {
+            return null;
+        }
+
+        return mb_substr($raw, 0, 120);
+    }
+
+    public static function normalizeStockableType(string $type): string
+    {
+        $raw = trim($type);
+        $short = ltrim(str_replace(['App\\Models\\', 'App/Models/'], '', $raw), '\\/');
+        if (strcasecmp($short, 'FishType') === 0 || str_contains($short, 'FishType')) {
+            return 'FishType';
+        }
+        if (strcasecmp($short, 'GuanoType') === 0 || str_contains($short, 'GuanoType')) {
+            return 'GuanoType';
+        }
+        if (strcasecmp($short, 'PackageType') === 0 || str_contains($short, 'PackageType')) {
+            return 'PackageType';
+        }
+        return $short !== '' ? $short : $raw;
+    }
+
+    public static function buildBonUniquenessKey(
+        int $warehouseId,
+        string $stockableType,
+        int $stockableId,
+        string $entryBon
+    ): string {
+        $cleanType = self::normalizeStockableType($stockableType);
+        $normalizedBon = mb_strtoupper(trim($entryBon), 'UTF-8');
+
+        return "{$warehouseId}:{$cleanType}:{$stockableId}:{$normalizedBon}";
+    }
+
+    public function getLotNumberAttribute(): string
+    {
+        $normalized = self::normalizeBon($this->entry_bon ?: $this->reception_tracking_number);
+        return $normalized ?? '-';
     }
 
     public function warehouse()
@@ -95,6 +164,18 @@ class WarehouseBalance extends Model
     public function operations()
     {
         return $this->hasMany(WarehouseBalanceOperation::class);
+    }
+
+    public function movements()
+    {
+        return $this->hasMany(StockLotMovement::class, 'warehouse_balance_id')
+            ->orderBy('movement_date', 'asc')
+            ->orderBy('id', 'asc');
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 
     /**

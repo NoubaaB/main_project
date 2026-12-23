@@ -8,12 +8,14 @@ use App\Models\Fishery;
 use App\Models\Origin;
 use App\Models\Supplier;
 use App\Models\DetailCharge;
+use App\Models\StockLotMovement;
 use App\Models\Warehouse;
 use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
+use App\Services\Stock\StockLotLedgerService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +58,8 @@ class ChargeController extends Controller
             'details.*.nbr_box' => 'nullable|numeric|min:0',
             'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'details.*.selected_balance_id' => 'nullable|integer',
+            'details.*.entry_bon' => 'nullable|string|max:120',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.supplier_id' => 'nullable|exists:suppliers,id',
         ]);
@@ -157,6 +161,7 @@ class ChargeController extends Controller
             'detailCharges.detailChargeCategory',
             'detailCharges.packageType',
             'detailCharges.warehouse',
+            'detailCharges.selectedBalance',
             'detailCharges.truck',
             'supplier',
             'trucks',
@@ -207,6 +212,8 @@ class ChargeController extends Controller
             'details.*.nbr_box' => 'nullable|numeric|min:0',
             'details.*.warehouse_id' => ['nullable', 'exists:warehouses,id', new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE)],
             'details.*.warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'details.*.selected_balance_id' => 'nullable|integer',
+            'details.*.entry_bon' => 'nullable|string|max:120',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.supplier_id' => 'nullable|exists:suppliers,id',
         ]);
@@ -477,10 +484,10 @@ class ChargeController extends Controller
     }
 
     /**
-     * Process warehouse balance for a detail charge.
+     * Process warehouse balance for a detail charge via StockLotLedgerService.
      *
-     * stock_in  → creates a WarehouseBalance row
-     * stock_out → finds matching balance by tracking number and creates a WarehouseBalanceOperation
+     * stock_in  → creates a WarehouseBalance lot + opening StockLotMovement
+     * stock_out → records an explicit-bon exit via StockLotLedgerService
      */
     private function processWarehouseOperation(DetailCharge $dc, Charge $charge): void
     {
@@ -495,96 +502,137 @@ class ChargeController extends Controller
             return;
         }
 
-        $weight = $dc->weight ?? 0;
-        $totalPrice = $dc->total_price ?? 0;
-        $packages = $dc->nbr_box ?? 0;
+        $weight = round((float) ($dc->weight ?? 0), 2);
+        $totalPrice = round((float) ($dc->total_price ?? 0), 2);
+        $packages = round((float) ($dc->nbr_box ?? 0), 2);
+        if ($weight <= 0 && $packages <= 0) {
+            return;
+        }
+
         $supplierName = $charge->supplier?->name ?? '';
-        $trackingNumber = $charge->reception_tracking_number[0] ?? null;
+        $hasExplicitDetailBon = WarehouseBalance::normalizeBon($dc->entry_bon !== null ? (string) $dc->entry_bon : null) !== null;
+        $rawBon = $dc->entry_bon ?: ($charge->reception_tracking_number[0] ?? null);
+        $entryBon = WarehouseBalance::normalizeBon($rawBon !== null ? (string) $rawBon : null);
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
 
         if ($dc->warehouse_operation === 'stock_in') {
-            $unitPrice = $dc->unit_price ?? 0;
-            if (str_contains($dc->stockable_type ?? '', 'FishType')) {
-                $wap = \App\Models\FishTypeWap::getWapForFishType($dc->stockable_id, $dc->warehouse_id, $charge->date);
-                if ($wap !== null) {
-                    $unitPrice = $wap;
-                    $totalPrice = round($wap * (float)$weight, 2);
+            // If multiple lines within THIS SAME charge inherit the header tracking number for the
+            // same (warehouse, stockable) without an explicit per-line entry_bon, assign a deterministic
+            // sub-bon (e.g. BON-2) while still strictly rejecting cross-document or explicit duplicate bons.
+            if ($entryBon !== null && !$hasExplicitDetailBon) {
+                $cleanType = WarehouseBalance::normalizeStockableType((string) $dc->stockable_type);
+                $siblingIds = $charge->detailCharges()
+                    ->where('id', '!=', $dc->id)
+                    ->pluck('id')
+                    ->all();
+
+                if (!empty($siblingIds)) {
+                    $baseBon = $entryBon;
+                    $candidateBon = $baseBon;
+                    $suffix = 2;
+                    while (WarehouseBalance::query()
+                        ->where('source_type', 'DetailCharge')
+                        ->whereIn('source_id', $siblingIds)
+                        ->where('warehouse_id', $dc->warehouse_id)
+                        ->where('stockable_id', $dc->stockable_id)
+                        ->whereIn('stockable_type', [$cleanType, 'App\\Models\\' . $cleanType])
+                        ->where('entry_bon', $candidateBon)
+                        ->whereNull('deleted_at')
+                        ->exists()) {
+                        $candidateBon = "{$baseBon}-{$suffix}";
+                        $suffix++;
+                    }
+                    $entryBon = $candidateBon;
                 }
             }
 
-            // Create a new warehouse balance entry
-            WarehouseBalance::create([
+            $result = $ledger->recordEntry([
                 'warehouse_id' => $dc->warehouse_id,
                 'stockable_type' => $dc->stockable_type,
                 'stockable_id' => $dc->stockable_id,
-                'reception_tracking_number' => $trackingNumber,
-                'warehouse_operation' => 'stock_in',
-                'date' => $charge->date,
-                'total_weight' => $weight,
-                'remaining_weight' => $weight,
-                'total_price' => $totalPrice,
-                'unit_price' => $unitPrice,
+                'entry_bon' => $entryBon,
+                'movement_date' => $charge->date,
+                'weight' => $weight,
                 'package_count' => $packages,
+                'unit_price' => $dc->unit_price ?? 0,
+                'total_price' => $totalPrice,
                 'package_type_id' => $dc->package_type_id,
                 'supplier_name' => $supplierName ?: null,
                 'origin_name' => $charge->origin?->name,
                 'fishery_name' => $charge->fishery?->name,
+                'reference_code' => $entryBon ?? "CHG-{$charge->id}",
                 'source_type' => 'DetailCharge',
                 'source_id' => $dc->id,
-                'is_finished' => false,
+            ], $actor, [
+                'allow_legacy_blank_bon' => $entryBon === null,
             ]);
-        } else {
-            // stock_out: find matching balance and create operation
-            $balance = WarehouseBalance::where('warehouse_id', $dc->warehouse_id)
-                ->where('stockable_type', $dc->stockable_type)
-                ->where('stockable_id', $dc->stockable_id)
-                ->where('warehouse_operation', 'stock_in')
-                ->where('is_finished', false)
-                ->when($trackingNumber, fn($q) => $q->where('reception_tracking_number', $trackingNumber))
-                ->orderBy('date', 'asc')
-                ->first();
 
-            if ($balance) {
-                WarehouseBalanceOperation::create([
-                    'warehouse_balance_id' => $balance->id,
-                    'date' => $charge->date,
-                    'weight' => $weight,
-                    'unit_price' => $dc->unit_price ?? 0,
-                    'total_price' => $totalPrice,
-                    'package_count' => $packages,
-                    'source_type' => 'DetailCharge',
-                    'source_id' => $dc->id,
-                    'client_name' => null,
-                ]);
-                $balance->recalculateRemaining();
+            if ($dc->entry_bon !== $result['lot']->entry_bon) {
+                $dc->forceFill(['entry_bon' => $result['lot']->entry_bon])->saveQuietly();
             }
+        } else {
+            $result = $ledger->recordExit([
+                'selected_balance_id' => $dc->selected_balance_id,
+                'entry_bon' => $entryBon,
+                'warehouse_id' => $dc->warehouse_id,
+                'stockable_type' => $dc->stockable_type,
+                'stockable_id' => $dc->stockable_id,
+                'weight' => $weight,
+                'package_count' => $packages,
+                'unit_price' => $dc->unit_price ?? 0,
+                'total_price' => $totalPrice,
+                'movement_type' => StockLotMovement::TYPE_ADJUSTMENT,
+                'movement_date' => $charge->date,
+                'reference_code' => $entryBon ?? "CHG-{$charge->id}",
+                'source_type' => 'DetailCharge',
+                'source_id' => $dc->id,
+            ], $actor);
+
+            $dc->forceFill([
+                'selected_balance_id' => $result['lot']->id,
+                'entry_bon' => $result['lot']->entry_bon,
+            ])->saveQuietly();
         }
     }
 
     /**
-     * Reverse all warehouse operations for a charge's detail charges.
+     * Reverse all warehouse operations for a charge's detail charges via StockLotLedgerService.
      */
     private function reverseWarehouseOperations(Charge $charge): void
     {
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
+
         foreach ($charge->detailCharges as $dc) {
-            if (!$dc->warehouse_id || !$dc->stockable_type || !$dc->stockable_id)
+            if (!$dc->warehouse_id || !$dc->stockable_type || !$dc->stockable_id) {
                 continue;
+            }
 
-            if ($dc->warehouse_operation === 'stock_in') {
-                // Delete the balance record (cascade deletes operations)
-                WarehouseBalance::where('source_type', 'DetailCharge')
-                    ->where('source_id', $dc->id)
-                    ->delete();
-            } else {
-                // Delete the operation and recalculate parent balance
-                $ops = WarehouseBalanceOperation::where('source_type', 'DetailCharge')
-                    ->where('source_id', $dc->id)
-                    ->get();
+            $reversals = $ledger->reverseBySource(
+                'DetailCharge',
+                (int) $dc->id,
+                "Charge #{$charge->id} reversed",
+                $actor
+            );
 
-                foreach ($ops as $op) {
-                    $balance = $op->warehouseBalance;
-                    $op->delete();
-                    if ($balance) {
-                        $balance->recalculateRemaining();
+            // Legacy fallback if a pre-ledger detail had no stock_lot_movements rows
+            if (empty($reversals)) {
+                if ($dc->warehouse_operation === 'stock_in') {
+                    WarehouseBalance::where('source_type', 'DetailCharge')
+                        ->where('source_id', $dc->id)
+                        ->delete();
+                } else {
+                    $ops = WarehouseBalanceOperation::where('source_type', 'DetailCharge')
+                        ->where('source_id', $dc->id)
+                        ->get();
+
+                    foreach ($ops as $op) {
+                        $balance = $op->warehouseBalance;
+                        $op->delete();
+                        if ($balance) {
+                            $balance->recalculateRemaining();
+                        }
                     }
                 }
             }

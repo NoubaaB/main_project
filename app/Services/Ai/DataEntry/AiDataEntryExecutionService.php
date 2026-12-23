@@ -7,12 +7,17 @@ use App\Jobs\ExecuteAiDataEntryBatchJob;
 use App\Models\AiDataEntryBatch;
 use App\Models\AiDataEntryChunk;
 use App\Models\AiMutationProposal;
+use App\Models\FortnightActivity;
+use App\Models\Notification;
 use App\Models\User;
 use App\Observers\ModelChangeObserver;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiMutationPermissionGuard;
 use App\Services\Ai\Mutations\DataEntryMutationCatalog;
+use App\Services\WarehouseCacheService;
+use App\Services\WebPushService;
+use App\Support\BroadcastPayloadHelper;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -530,6 +535,7 @@ class AiDataEntryExecutionService
         $conflicts = [];
         $records = [];
         $errors = [];
+        $snapshotExtraDates = [];
 
         ModelChangeObserver::beginBulkMute();
         try {
@@ -555,7 +561,8 @@ class AiDataEntryExecutionService
                     &$skippedIds,
                     &$conflicts,
                     &$records,
-                    &$errors
+                    &$errors,
+                    &$snapshotExtraDates
                 ): void {
                     /** @var AiDataEntryChunk|null $lockedChunk */
                     $lockedChunk = AiDataEntryChunk::query()
@@ -584,8 +591,33 @@ class AiDataEntryExecutionService
                         $updConflicts = (array) ($updRes['conflicts'] ?? []);
                         $chunkConflicts = array_merge($chunkConflicts, $updConflicts);
                         $conflicts = array_merge($conflicts, $updConflicts);
-                        $records = array_merge($records, (array) ($updRes['records'] ?? []));
+                        $updRecords = (array) ($updRes['records'] ?? []);
+                        $records = array_merge($records, $updRecords);
                         $errors = array_merge($errors, (array) ($updRes['errors'] ?? []));
+
+                        if ($adapter->tableName() === 'fortnight_activities') {
+                            $revertedUpdIds = [];
+                            foreach ($updRecords as $ur) {
+                                if (is_array($ur) && ($ur['status'] ?? null) === 'reverted' && !empty($ur['id'])) {
+                                    $revertedUpdIds[(int) $ur['id']] = true;
+                                }
+                            }
+                            foreach ($snapshots as $entry) {
+                                if (!is_array($entry) || (($entry['kind'] ?? 'updated') !== 'updated')) {
+                                    continue;
+                                }
+                                $eid = (int) ($entry['id'] ?? 0);
+                                if ($eid <= 0 || !isset($revertedUpdIds[$eid])) {
+                                    continue;
+                                }
+                                foreach ([(string) ($entry['before']['date'] ?? ''), (string) ($entry['after_values']['date'] ?? '')] as $rawD) {
+                                    $ymd = substr(trim($rawD), 0, 10);
+                                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ymd) === 1) {
+                                        $snapshotExtraDates[$ymd] = true;
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     $insertedIds = is_array($lockedChunk->inserted_ids_json) ? $lockedChunk->inserted_ids_json : [];
@@ -628,6 +660,27 @@ class AiDataEntryExecutionService
             'rolled_back_at' => now()->utc()->setMicrosecond(0)->toIso8601String(),
         ];
 
+        $revertedIds = [];
+        foreach ($records as $rec) {
+            if (is_array($rec) && ($rec['status'] ?? null) === 'reverted' && !empty($rec['id'])) {
+                $revertedIds[] = (int) $rec['id'];
+            }
+        }
+        $allRevertedIds = array_values(array_unique($revertedIds));
+        $revertedIds = array_slice($allRevertedIds, 0, 30);
+
+        $revertedAffectedDates = [];
+        $revertedDatesTruncated = false;
+        $revertedAffectedMonths = [];
+        $revertedWorkforceIds = [];
+        if ($adapter->tableName() === 'fortnight_activities' && !empty($allRevertedIds)) {
+            $faMeta = $this->collectFortnightPositionalMetaByIds($allRevertedIds, array_keys($snapshotExtraDates));
+            $revertedAffectedDates = $faMeta['affected_dates'];
+            $revertedDatesTruncated = $faMeta['affected_dates_truncated'];
+            $revertedAffectedMonths = $faMeta['affected_months'];
+            $revertedWorkforceIds = $faMeta['workforce_ids'];
+        }
+
         if (!empty($conflicts)) {
             $batch->rolled_back_count = $cumulativeReverted;
             $batch->compensation_log_json = $compensationLog;
@@ -651,7 +704,23 @@ class AiDataEntryExecutionService
                 'rollback_audit_ref' => $audit->audit_ref,
             ]);
 
-            return [
+            if ($totalReverted > 0) {
+                $this->dispatchDomainBatchSync($freshUser, $batch, $proposal, $adapter, 'rollback', [
+                    'inserted_count' => 0,
+                    'updated_count' => $revertedUpdated,
+                    'deleted_count' => $revertedInserted,
+                    'rolled_back_count' => $cumulativeReverted,
+                    'delta_reverted' => $totalReverted,
+                    'affected_ids' => $revertedIds,
+                    'affected_dates' => $revertedAffectedDates,
+                    'affected_dates_truncated' => $revertedDatesTruncated,
+                    'affected_months' => $revertedAffectedMonths,
+                    'workforce_ids' => $revertedWorkforceIds,
+                    'had_opening_stock_movements' => $adapter->modelName() === 'SparePart' && $revertedInserted > 0,
+                ], true);
+            }
+
+            $partialResp = [
                 'ok' => false,
                 'status' => 409,
                 'code' => $totalReverted > 0 ? 'rollback_partial_conflict' : 'rollback_conflict',
@@ -668,6 +737,14 @@ class AiDataEntryExecutionService
                     ? "Partial rollback: compensated {$totalReverted} record(s), but " . count($conflicts) . " record(s) were left untouched due to concurrent modification or domain conflicts."
                     : 'Rollback refused: ' . count($conflicts) . ' record(s) were modified or locked after batch execution and were left untouched.',
             ];
+            if ($adapter->tableName() === 'fortnight_activities' && (!empty($revertedAffectedDates) || $revertedDatesTruncated)) {
+                $partialResp['affected_dates'] = $revertedAffectedDates;
+                $partialResp['affected_dates_truncated'] = $revertedDatesTruncated;
+                $partialResp['affected_months'] = $revertedAffectedMonths;
+                $partialResp['workforce_ids'] = $revertedWorkforceIds;
+            }
+
+            return $partialResp;
         }
 
         $batch->status = AiDataEntryBatch::STATUS_ROLLED_BACK;
@@ -693,7 +770,23 @@ class AiDataEntryExecutionService
 
         $this->broadcastBatchChange($freshUser, 'rolled_back', $batch, $batchPayload);
 
-        return [
+        if ($totalReverted > 0) {
+            $this->dispatchDomainBatchSync($freshUser, $batch, $proposal, $adapter, 'rollback', [
+                'inserted_count' => 0,
+                'updated_count' => $revertedUpdated,
+                'deleted_count' => $revertedInserted,
+                'rolled_back_count' => $cumulativeReverted,
+                'delta_reverted' => $totalReverted,
+                'affected_ids' => $revertedIds,
+                'affected_dates' => $revertedAffectedDates,
+                'affected_dates_truncated' => $revertedDatesTruncated,
+                'affected_months' => $revertedAffectedMonths,
+                'workforce_ids' => $revertedWorkforceIds,
+                'had_opening_stock_movements' => $adapter->modelName() === 'SparePart' && $revertedInserted > 0,
+            ], true);
+        }
+
+        $rollbackResp = [
             'ok' => true,
             'status' => 200,
             'rolled_back' => true,
@@ -711,6 +804,14 @@ class AiDataEntryExecutionService
                 '#ef4444'
             ),
         ];
+        if ($adapter->tableName() === 'fortnight_activities' && (!empty($revertedAffectedDates) || $revertedDatesTruncated)) {
+            $rollbackResp['affected_dates'] = $revertedAffectedDates;
+            $rollbackResp['affected_dates_truncated'] = $revertedDatesTruncated;
+            $rollbackResp['affected_months'] = $revertedAffectedMonths;
+            $rollbackResp['workforce_ids'] = $revertedWorkforceIds;
+        }
+
+        return $rollbackResp;
     }
 
     /**
@@ -1000,6 +1101,14 @@ class AiDataEntryExecutionService
         }
 
         $chunksThisRun = 0;
+        $runInserted = 0;
+        $runUpdated = 0;
+        $runAffectedIds = [];
+        $runAffectedDates = [];
+        $runAffectedDatesTruncated = false;
+        $runAffectedMonths = [];
+        $runWorkforceIds = [];
+        $runHadOpeningStockMovements = false;
 
         ModelChangeObserver::beginBulkMute();
         try {
@@ -1052,6 +1161,25 @@ class AiDataEntryExecutionService
 
                     $batchPayload = $this->buildBatchStatusPayload($batch);
                     $this->broadcastBatchChange($user, 'progress', $batch, $batchPayload);
+                    if (($runInserted + $runUpdated) > 0) {
+                        $sortedRunDates = array_values(array_unique($runAffectedDates));
+                        sort($sortedRunDates);
+                        $sliceDatesTruncated = $runAffectedDatesTruncated || count($sortedRunDates) > 31;
+                        $cappedSliceDates = $sliceDatesTruncated ? array_slice($sortedRunDates, 0, 31) : $sortedRunDates;
+
+                        $this->dispatchDomainBatchSync($user, $batch, $proposal, $adapter, 'slice', [
+                            'inserted_count' => $runInserted,
+                            'updated_count' => $runUpdated,
+                            'deleted_count' => 0,
+                            'rolled_back_count' => 0,
+                            'affected_ids' => $runAffectedIds,
+                            'affected_dates' => $cappedSliceDates,
+                            'affected_dates_truncated' => $sliceDatesTruncated,
+                            'affected_months' => $runAffectedMonths,
+                            'workforce_ids' => $runWorkforceIds,
+                            'had_opening_stock_movements' => $runHadOpeningStockMovements,
+                        ], false);
+                    }
 
                     return [
                         'ok' => true,
@@ -1096,6 +1224,35 @@ class AiDataEntryExecutionService
                     $chunkOutcome = $this->executeSingleChunk($batch, $chunk, $adapter, $adapterContext, $stagingDisk);
                     $batch = $chunkOutcome['batch'];
                     $chunksThisRun++;
+
+                    $syncMeta = is_array($chunkOutcome['sync_meta'] ?? null) ? $chunkOutcome['sync_meta'] : [];
+                    $runInserted += (int) ($syncMeta['inserted'] ?? 0);
+                    $runUpdated += (int) ($syncMeta['updated'] ?? 0);
+                    if (count($runAffectedIds) < 30 && !empty($syncMeta['affected_ids'])) {
+                        $runAffectedIds = array_slice(array_values(array_unique(array_merge($runAffectedIds, $syncMeta['affected_ids']))), 0, 30);
+                    }
+                    if (!empty($syncMeta['affected_dates_truncated'])) {
+                        $runAffectedDatesTruncated = true;
+                    }
+                    if (!empty($syncMeta['affected_dates'])) {
+                        $mergedDates = array_values(array_unique(array_merge($runAffectedDates, $syncMeta['affected_dates'])));
+                        sort($mergedDates);
+                        if (count($mergedDates) > 31) {
+                            $runAffectedDatesTruncated = true;
+                            $runAffectedDates = array_slice($mergedDates, 0, 31);
+                        } else {
+                            $runAffectedDates = $mergedDates;
+                        }
+                    }
+                    if (count($runAffectedMonths) < 12 && !empty($syncMeta['affected_months'])) {
+                        $runAffectedMonths = array_slice(array_values(array_unique(array_merge($runAffectedMonths, $syncMeta['affected_months']))), 0, 12);
+                    }
+                    if (count($runWorkforceIds) < 30 && !empty($syncMeta['workforce_ids'])) {
+                        $runWorkforceIds = array_slice(array_values(array_unique(array_merge($runWorkforceIds, $syncMeta['workforce_ids']))), 0, 30);
+                    }
+                    if (!empty($syncMeta['had_opening_stock_movements'])) {
+                        $runHadOpeningStockMovements = true;
+                    }
                 } catch (Throwable $e) {
                     $sanitizedErr = $this->logger->sanitizeError($e->getMessage()) ?: 'Chunk execution failed.';
                     $rowNumErrors = [['chunk_index' => (int) $chunk->chunk_index, 'error' => $sanitizedErr]];
@@ -1161,6 +1318,25 @@ class AiDataEntryExecutionService
                     $this->broadcastBatchChange($user, $batchStatus, $batch, $batchPayload);
                     if ($proposal && $isQueuedWorker) {
                         $this->broadcastProposalChange($user, 'failed', $proposal->fresh() ?? $proposal, $batch);
+                    }
+                    if ($batchStatus === AiDataEntryBatch::STATUS_PARTIAL_COMPLETED && (((int) $batch->inserted_count + (int) $batch->updated_count) > 0)) {
+                        $sortedPartialDates = array_values(array_unique($runAffectedDates));
+                        sort($sortedPartialDates);
+                        $partialTruncated = $runAffectedDatesTruncated || count($sortedPartialDates) > 31;
+                        $cappedPartialDates = $partialTruncated ? array_slice($sortedPartialDates, 0, 31) : $sortedPartialDates;
+
+                        $this->dispatchDomainBatchSync($user, $batch, $proposal, $adapter, 'execute', [
+                            'inserted_count' => (int) $batch->inserted_count,
+                            'updated_count' => (int) $batch->updated_count,
+                            'deleted_count' => 0,
+                            'rolled_back_count' => 0,
+                            'affected_ids' => $runAffectedIds,
+                            'affected_dates' => $cappedPartialDates,
+                            'affected_dates_truncated' => $partialTruncated,
+                            'affected_months' => $runAffectedMonths,
+                            'workforce_ids' => $runWorkforceIds,
+                            'had_opening_stock_movements' => $runHadOpeningStockMovements,
+                        ], true);
                     }
 
                     return [
@@ -1258,7 +1434,36 @@ class AiDataEntryExecutionService
             $this->broadcastProposalChange($user, 'executed', $proposal->fresh() ?? $proposal, $batch);
         }
 
-        return $this->buildBatchSuccessResponse($batch, $proposal?->fresh() ?? $proposal, $audit->audit_ref, false, $user);
+        $finalDates = array_values(array_unique($runAffectedDates));
+        sort($finalDates);
+        $finalDatesTruncated = $runAffectedDatesTruncated || count($finalDates) > 31;
+        $cappedFinalDates = $finalDatesTruncated ? array_slice($finalDates, 0, 31) : $finalDates;
+
+        if (((int) $batch->inserted_count + (int) $batch->updated_count) > 0) {
+            $this->dispatchDomainBatchSync($user, $batch, $proposal?->fresh() ?? $proposal, $adapter, 'execute', [
+                'inserted_count' => (int) $batch->inserted_count,
+                'updated_count' => (int) $batch->updated_count,
+                'deleted_count' => 0,
+                'rolled_back_count' => 0,
+                'affected_ids' => $runAffectedIds,
+                'affected_dates' => $cappedFinalDates,
+                'affected_dates_truncated' => $finalDatesTruncated,
+                'affected_months' => $runAffectedMonths,
+                'workforce_ids' => $runWorkforceIds,
+                'had_opening_stock_movements' => $runHadOpeningStockMovements,
+            ], true);
+        }
+
+        $extraSyncMeta = $adapter->tableName() === 'fortnight_activities'
+            ? [
+                'affected_dates' => $cappedFinalDates,
+                'affected_dates_truncated' => $finalDatesTruncated,
+                'affected_months' => $runAffectedMonths,
+                'workforce_ids' => $runWorkforceIds,
+            ]
+            : [];
+
+        return $this->buildBatchSuccessResponse($batch, $proposal?->fresh() ?? $proposal, $audit->audit_ref, false, $user, $extraSyncMeta);
     }
 
     /**
@@ -1313,6 +1518,14 @@ class AiDataEntryExecutionService
             $inserted = 0;
             $updated = 0;
             $skipped = 0;
+            $syncAffectedIds = [];
+            $syncAffectedDates = [];
+            $syncAffectedDatesTruncated = false;
+            $syncAffectedMonths = [];
+            $syncWorkforceIds = [];
+            $hadOpeningStockMovements = false;
+            $isFortnightTable = $adapter->tableName() === 'fortnight_activities';
+            $isSparePartsTable = $adapter->tableName() === 'spare_parts';
 
             $operation = (string) $lockedBatch->operation_type;
             $policy = (string) $lockedBatch->duplicate_policy;
@@ -1354,6 +1567,31 @@ class AiDataEntryExecutionService
                     $updatedModel = $adapter->updateRow($existing, $normalized, $adapterContext);
                     $beforeSnapshots[] = $adapter->captureUpdateCompensation($beforeSnap, $updatedModel, $batchUuid);
                     $updated++;
+                    if (count($syncAffectedIds) < 30) {
+                        $syncAffectedIds[] = (int) $updatedModel->getKey();
+                    }
+                    if ($isFortnightTable) {
+                        foreach ([(string) ($beforeSnap['before']['date'] ?? ''), (string) ($normalized['date'] ?? '')] as $rawDate) {
+                            $ymd = substr(trim($rawDate), 0, 10);
+                            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ymd) === 1) {
+                                if (!isset($syncAffectedDates[$ymd])) {
+                                    if (count($syncAffectedDates) < 31) {
+                                        $syncAffectedDates[$ymd] = true;
+                                    } else {
+                                        $syncAffectedDatesTruncated = true;
+                                    }
+                                }
+                                $ym = substr($ymd, 0, 7);
+                                if (count($syncAffectedMonths) < 12) {
+                                    $syncAffectedMonths[$ym] = true;
+                                }
+                            }
+                        }
+                        $wfId = (int) ($normalized['workforce_id'] ?? 0);
+                        if ($wfId > 0 && count($syncWorkforceIds) < 30) {
+                            $syncWorkforceIds[$wfId] = true;
+                        }
+                    }
                     continue;
                 }
 
@@ -1369,9 +1607,36 @@ class AiDataEntryExecutionService
                 }
 
                 $created = $adapter->insertRow($normalized, $adapterContext);
-                $insertedIds[] = (int) $created->getKey();
+                $createdId = (int) $created->getKey();
+                $insertedIds[] = $createdId;
                 $insertedVersionEntries[] = $adapter->captureInsertedVersion($created, $batchUuid);
                 $inserted++;
+                if (count($syncAffectedIds) < 30) {
+                    $syncAffectedIds[] = $createdId;
+                }
+                if ($isFortnightTable) {
+                    $ymd = substr(trim((string) ($normalized['date'] ?? '')), 0, 10);
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ymd) === 1) {
+                        if (!isset($syncAffectedDates[$ymd])) {
+                            if (count($syncAffectedDates) < 31) {
+                                $syncAffectedDates[$ymd] = true;
+                            } else {
+                                $syncAffectedDatesTruncated = true;
+                            }
+                        }
+                        $ym = substr($ymd, 0, 7);
+                        if (count($syncAffectedMonths) < 12) {
+                            $syncAffectedMonths[$ym] = true;
+                        }
+                    }
+                    $wfId = (int) ($normalized['workforce_id'] ?? 0);
+                    if ($wfId > 0 && count($syncWorkforceIds) < 30) {
+                        $syncWorkforceIds[$wfId] = true;
+                    }
+                }
+                if ($isSparePartsTable && (float) ($normalized['current_stock'] ?? 0) > 0) {
+                    $hadOpeningStockMovements = true;
+                }
             }
 
             $lockedChunk->status = AiDataEntryChunk::STATUS_COMPLETED;
@@ -1391,7 +1656,23 @@ class AiDataEntryExecutionService
             $lockedBatch->skipped_count = (int) $lockedBatch->skipped_count + $skipped;
             $lockedBatch->save();
 
-            return ['batch' => $lockedBatch->fresh() ?? $lockedBatch, 'chunk' => $lockedChunk];
+            $chunkSortedDates = array_keys($syncAffectedDates);
+            sort($chunkSortedDates);
+
+            return [
+                'batch' => $lockedBatch->fresh() ?? $lockedBatch,
+                'chunk' => $lockedChunk,
+                'sync_meta' => [
+                    'inserted' => $inserted,
+                    'updated' => $updated,
+                    'affected_ids' => array_values(array_unique($syncAffectedIds)),
+                    'affected_dates' => $chunkSortedDates,
+                    'affected_dates_truncated' => $syncAffectedDatesTruncated,
+                    'affected_months' => array_keys($syncAffectedMonths),
+                    'workforce_ids' => array_keys($syncWorkforceIds),
+                    'had_opening_stock_movements' => $hadOpeningStockMovements,
+                ],
+            ];
         });
     }
 
@@ -2182,6 +2463,7 @@ class AiDataEntryExecutionService
     }
 
     /**
+     * @param array<string, mixed> $extraSyncMeta
      * @return array<string, mixed>
      */
     private function buildBatchSuccessResponse(
@@ -2189,10 +2471,27 @@ class AiDataEntryExecutionService
         ?AiMutationProposal $proposal,
         ?string $auditRef = null,
         bool $idempotentReplay = false,
-        ?User $actor = null
+        ?User $actor = null,
+        array $extraSyncMeta = []
     ): array {
         $batchPayload = $this->buildBatchStatusPayload($batch);
         $message = "Data entry batch completed for '{$batch->target_table}': {$batch->inserted_count} inserted, {$batch->updated_count} updated, {$batch->skipped_count} skipped.";
+
+        $execResult = [
+            'ok' => true,
+            'executed' => true,
+            'batch_uuid' => $batch->uuid,
+            'target_table' => $batch->target_table,
+            'inserted_count' => (int) $batch->inserted_count,
+            'updated_count' => (int) $batch->updated_count,
+            'skipped_count' => (int) $batch->skipped_count,
+            'audit_ref' => $auditRef,
+        ];
+        foreach (['affected_dates', 'affected_dates_truncated', 'affected_months', 'workforce_ids'] as $metaKey) {
+            if (array_key_exists($metaKey, $extraSyncMeta)) {
+                $execResult[$metaKey] = $extraSyncMeta[$metaKey];
+            }
+        }
 
         $resp = [
             'ok' => true,
@@ -2204,16 +2503,7 @@ class AiDataEntryExecutionService
             'audit_ref' => $auditRef,
             'batch' => $batchPayload,
             'data_entry_batch' => $batchPayload,
-            'execution_result' => [
-                'ok' => true,
-                'executed' => true,
-                'batch_uuid' => $batch->uuid,
-                'target_table' => $batch->target_table,
-                'inserted_count' => (int) $batch->inserted_count,
-                'updated_count' => (int) $batch->updated_count,
-                'skipped_count' => (int) $batch->skipped_count,
-                'audit_ref' => $auditRef,
-            ],
+            'execution_result' => $execResult,
             'proposal' => $proposal ? $this->attachBatchToProposalPayload($proposal, $batch) : null,
             'message' => $message,
         ];
@@ -2292,17 +2582,304 @@ class AiDataEntryExecutionService
     }
 
     /**
+     * Broadcast a consolidated domain ModelChanged event + invalidate caches + notify eligible peer users
+     * after a bulk-muted AI Data Entry batch commits or compensates records.
+     *
+     * @param array<string, mixed> $stats
+     */
+    private function dispatchDomainBatchSync(
+        User $actor,
+        AiDataEntryBatch $batch,
+        ?AiMutationProposal $proposal,
+        DataEntryAdapterInterface $adapter,
+        string $phase,
+        array $stats,
+        bool $notifyPeers = true
+    ): void {
+        $modelName = $adapter->modelName();
+        if ($modelName === '') {
+            return;
+        }
+
+        $insertedCount = max(0, (int) ($stats['inserted_count'] ?? 0));
+        $updatedCount = max(0, (int) ($stats['updated_count'] ?? 0));
+        $deletedCount = max(0, (int) ($stats['deleted_count'] ?? 0));
+        $rolledBackCount = max(0, (int) ($stats['rolled_back_count'] ?? 0));
+        $deltaReverted = max(0, (int) ($stats['delta_reverted'] ?? ($deletedCount + $updatedCount)));
+        $affectedCount = $phase === 'rollback'
+            ? max($deltaReverted, $deletedCount + $updatedCount)
+            : ($insertedCount + $updatedCount);
+
+        if ($affectedCount <= 0) {
+            return;
+        }
+
+        $domainAction = match ($phase) {
+            'rollback' => ($deletedCount > 0 && $updatedCount === 0) ? 'deleted' : 'updated',
+            default => ($insertedCount > 0 && $updatedCount === 0) ? 'created' : 'updated',
+        };
+
+        $warehouseTouched = WarehouseCacheService::isInvalidatingModel($modelName);
+        WarehouseCacheService::bumpIfRelevant($modelName);
+        if ($modelName === 'Warehouse' || $modelName === 'WarehouseCategory') {
+            WarehouseCacheService::bumpIfRelevant('WarehouseBalance');
+        }
+        $this->invalidateBootstrapCache();
+
+        try {
+            $actorName = trim((string) $actor->name) !== '' ? (string) $actor->name : 'System';
+            $actorId = (int) $actor->id;
+
+            $permissionMap = Notification::permissionMap();
+            $permissionKey = $permissionMap[$modelName] ?? $this->resolveDomainPermissionKey($adapter);
+
+            $summaryPayload = [
+                'is_bulk_summary' => true,
+                'requires_refresh' => true,
+                'source' => 'ai_data_entry',
+                'ai_mutation' => true,
+                'batch_uuid' => (string) $batch->uuid,
+                'proposal_uuid' => $proposal?->uuid,
+                'target_table' => (string) $batch->target_table,
+                'operation' => $phase === 'rollback' ? 'rollback' : (string) $batch->operation_type,
+                'inserted_count' => $insertedCount,
+                'updated_count' => $updatedCount,
+                'deleted_count' => $deletedCount,
+                'rolled_back_count' => $rolledBackCount,
+                'delta_reverted' => $deltaReverted,
+                'affected_count' => $affectedCount,
+                'affected_ids' => array_slice(array_values(array_unique(array_map('intval', (array) ($stats['affected_ids'] ?? [])))), 0, 30),
+                'warehouse_touched' => $warehouseTouched,
+            ];
+
+            if ($modelName === 'FortnightActivity') {
+                $rawDates = array_values(array_unique(array_filter(
+                    array_map(static fn ($d): string => substr(trim((string) $d), 0, 10), (array) ($stats['affected_dates'] ?? [])),
+                    static fn (string $d): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1
+                )));
+                sort($rawDates);
+                $datesTruncated = !empty($stats['affected_dates_truncated']) || count($rawDates) > 31;
+                $cappedDates = $datesTruncated ? array_slice($rawDates, 0, 31) : $rawDates;
+                if (!empty($cappedDates) || $datesTruncated) {
+                    $summaryPayload['affected_dates'] = $cappedDates;
+                    $summaryPayload['affected_dates_truncated'] = $datesTruncated;
+                }
+                if (!empty($stats['affected_months'])) {
+                    $summaryPayload['affected_months'] = array_slice(array_values(array_unique(array_map('strval', (array) $stats['affected_months']))), 0, 12);
+                }
+                if (!empty($stats['workforce_ids'])) {
+                    $summaryPayload['workforce_ids'] = array_slice(array_values(array_unique(array_map('intval', (array) $stats['workforce_ids']))), 0, 30);
+                }
+            }
+
+            $extraChannels = $warehouseTouched ? ['warehouses'] : [];
+
+            if ($notifyPeers) {
+                $users = User::query()
+                    ->where('is_active', true)
+                    ->where('id', '!=', $actorId)
+                    ->with('role')
+                    ->get();
+
+                $notifications = [];
+                $eligibleUserIds = [];
+                $now = now();
+
+                foreach ($users as $recipient) {
+                    $hasModulePerm = $permissionKey === '' || $recipient->hasPermission($permissionKey);
+                    $hasWarehousePerm = $warehouseTouched && $recipient->hasPermission('warehouses.view');
+                    if (!$hasModulePerm && !$hasWarehousePerm) {
+                        continue;
+                    }
+
+                    $eligibleUserIds[] = (int) $recipient->id;
+                    $extraChannels[] = 'App.Models.User.' . (int) $recipient->id;
+
+                    $notifications[] = [
+                        'user_id' => $recipient->id,
+                        'type' => $modelName,
+                        'action' => $domainAction,
+                        'record_id' => 0,
+                        'data' => json_encode($summaryPayload),
+                        'actor_name' => $actorName,
+                        'actor_id' => $actorId,
+                        'permission_key' => $hasModulePerm ? $permissionKey : 'warehouses.view',
+                        'read_at' => null,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                if (!empty($notifications)) {
+                    Notification::insert($notifications);
+
+                    try {
+                        $webPush = app(WebPushService::class);
+                        $pushPayload = $webPush->buildModelPayload($modelName, $domainAction, 0, $actorName, $summaryPayload);
+                        $webPush->sendToUsers($eligibleUserIds, $pushPayload);
+                        $webPush->recordDomainPushDispatch($eligibleUserIds, "{$modelName}:{$domainAction}:0");
+                    } catch (Throwable $pe) {
+                        Log::warning('[AiDataEntryExecutionService] Domain WebPush dispatch failed: ' . $pe->getMessage());
+                    }
+                }
+            }
+
+            // Broadcast WITHOUT ->toOthers() so both the actor's open SPA tab AND all other users sync live.
+            broadcast(new ModelChanged(
+                $modelName,
+                $domainAction,
+                0,
+                $actorName,
+                BroadcastPayloadHelper::compact($modelName, $summaryPayload),
+                $actorId,
+                $permissionKey,
+                array_values(array_unique($extraChannels))
+            ));
+
+            // When SparePart bulk insert/rollback also created or soft-deleted opening stock movements,
+            // emit a companion consolidated SparePartMovement refresh event on private-spare-parts.
+            if ($modelName === 'SparePart' && !empty($stats['had_opening_stock_movements'])) {
+                $movementAction = $phase === 'rollback' ? 'deleted' : 'created';
+                $movementPayload = array_merge($summaryPayload, [
+                    'target_table' => 'spare_part_movements',
+                ]);
+                broadcast(new ModelChanged(
+                    'SparePartMovement',
+                    $movementAction,
+                    0,
+                    $actorName,
+                    BroadcastPayloadHelper::compact('SparePartMovement', $movementPayload),
+                    $actorId,
+                    'spare_parts.view',
+                    []
+                ));
+            }
+        } catch (Throwable $e) {
+            Log::warning('[AiDataEntryExecutionService] Domain sync broadcast failed: ' . $e->getMessage());
+        }
+    }
+
+    private function resolveDomainPermissionKey(DataEntryAdapterInterface $adapter): string
+    {
+        return match ($adapter->moduleKey()) {
+            'workforce' => 'workforce.view',
+            'spare_parts' => 'spare_parts.view',
+            'warehouses' => 'warehouses.view',
+            'charges' => 'charges.view',
+            default => '',
+        };
+    }
+
+    /**
+     * Collect sorted unique affected_dates (capped at 31 + truncated flag), affected_months,
+     * and workforce_ids from FortnightActivity records (including soft-deleted rows after rollback).
+     *
+     * @param array<int, int> $ids
+     * @param array<int, string> $extraDates
+     * @return array{affected_dates: array<int, string>, affected_dates_truncated: bool, affected_months: array<int, string>, workforce_ids: array<int, int>}
+     */
+    private function collectFortnightPositionalMetaByIds(array $ids, array $extraDates = []): array
+    {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $v): bool => $v > 0)));
+        if (empty($cleanIds) && empty($extraDates)) {
+            return [
+                'affected_dates' => [],
+                'affected_dates_truncated' => false,
+                'affected_months' => [],
+                'workforce_ids' => [],
+            ];
+        }
+
+        $dateSet = [];
+        $monthSet = [];
+        $wfSet = [];
+        $truncated = false;
+
+        foreach ($extraDates as $rawExtra) {
+            $ymd = substr(trim((string) $rawExtra), 0, 10);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ymd) === 1) {
+                if (!isset($dateSet[$ymd])) {
+                    if (count($dateSet) < 31) {
+                        $dateSet[$ymd] = true;
+                    } else {
+                        $truncated = true;
+                    }
+                }
+                $ym = substr($ymd, 0, 7);
+                if (count($monthSet) < 12) {
+                    $monthSet[$ym] = true;
+                }
+            }
+        }
+
+        foreach (array_chunk($cleanIds, 500) as $idChunk) {
+            $rows = FortnightActivity::withTrashed()
+                ->whereIn('id', $idChunk)
+                ->get(['date', 'workforce_id']);
+
+            foreach ($rows as $row) {
+                $ymd = $row->date instanceof \DateTimeInterface
+                    ? $row->date->format('Y-m-d')
+                    : substr(trim((string) $row->date), 0, 10);
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $ymd) === 1) {
+                    if (!isset($dateSet[$ymd])) {
+                        if (count($dateSet) < 31) {
+                            $dateSet[$ymd] = true;
+                        } else {
+                            $truncated = true;
+                        }
+                    }
+                    $ym = substr($ymd, 0, 7);
+                    if (count($monthSet) < 12) {
+                        $monthSet[$ym] = true;
+                    }
+                }
+                $wfId = (int) ($row->workforce_id ?? 0);
+                if ($wfId > 0 && count($wfSet) < 30) {
+                    $wfSet[$wfId] = true;
+                }
+            }
+        }
+
+        $sortedDates = array_keys($dateSet);
+        sort($sortedDates);
+
+        return [
+            'affected_dates' => $sortedDates,
+            'affected_dates_truncated' => $truncated,
+            'affected_months' => array_keys($monthSet),
+            'workforce_ids' => array_keys($wfSet),
+        ];
+    }
+
+    private function invalidateBootstrapCache(): void
+    {
+        try {
+            Cache::forget('auth_bootstrap_data');
+        } catch (Throwable) {
+            // Ignore cache store errors
+        }
+
+        try {
+            Cache::store('file')->forget('auth_bootstrap_data');
+        } catch (Throwable) {
+            // Ignore if file cache store is unavailable
+        }
+    }
+
+    /**
      * @param array<string, mixed> $batchPayload
      */
     private function broadcastBatchChange(User $user, string $action, AiDataEntryBatch $batch, array $batchPayload): void
     {
         try {
+            $wirePayload = BroadcastPayloadHelper::compact('AiDataEntryBatch', $batchPayload);
             broadcast(new ModelChanged(
                 'AiDataEntryBatch',
                 $action,
                 (int) $batch->id,
                 $user->name,
-                $batchPayload,
+                $wirePayload,
                 $user->id,
                 'ai.mutations.propose',
                 ['App.Models.User.' . $user->id]
@@ -2315,12 +2892,16 @@ class AiDataEntryExecutionService
     private function broadcastProposalChange(User $user, string $action, AiMutationProposal $proposal, AiDataEntryBatch $batch): void
     {
         try {
+            $wirePayload = BroadcastPayloadHelper::compact(
+                'AiMutationProposal',
+                $this->attachBatchToProposalPayload($proposal, $batch)
+            );
             broadcast(new ModelChanged(
                 'AiMutationProposal',
                 $action,
                 (int) $proposal->id,
                 $user->name,
-                $this->attachBatchToProposalPayload($proposal, $batch),
+                $wirePayload,
                 $user->id,
                 'ai.mutations.propose',
                 ['App.Models.User.' . $user->id]

@@ -639,7 +639,8 @@ class AiMutationPermissionGuard
     private function isDeleteOperation(string $operationType): bool
     {
         return str_starts_with($operationType, 'soft_delete')
-            || str_starts_with($operationType, 'delete');
+            || str_starts_with($operationType, 'delete')
+            || $operationType === 'restore';
     }
 
     /**

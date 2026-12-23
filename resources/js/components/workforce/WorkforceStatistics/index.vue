@@ -1299,6 +1299,7 @@ import mitt from '@/plugins/mitt';
 import { useWebWorkerFn } from '@vueuse/core';
 import { toRaw } from 'vue';
 import { useMain } from '@/stores/Main';
+import { useAuth } from '@/stores/Auth';
 import { useWorkforce } from '@/stores/Workforce';
 import { useCorporal } from '@/stores/Corporal';
 import { useSection } from '@/stores/Section';
@@ -1306,6 +1307,7 @@ import { useFortnightActivity } from '@/stores/FortnightActivity';
 import { useWorkforceMovement } from '@/stores/WorkforceMovement';
 import WorkforceStatisticsPrintDialog from './WorkforceStatisticsPrintDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 /**
  * High-performance pure worker function executed in a dedicated Web Worker thread
@@ -2062,7 +2064,11 @@ export default {
   },
   deactivated() {
     this._isActive = false;
-    clearTimeout(this._wsRefreshTimer);
+    if (this._wsRefreshTimer) {
+      clearTimeout(this._wsRefreshTimer);
+      this._wsRefreshTimer = null;
+      this._statsDirty = true;
+    }
   },
   beforeUnmount() {
     clearTimeout(this._debounceTimer);
@@ -2331,18 +2337,28 @@ export default {
      * Ignores out-of-range events and debounces refresh only when active.
      */
     handleModelChanged(data) {
-      const model = data?.model || '';
+      if (!data) return;
+      const { model, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
       const relevantModels = ['FortnightActivity', 'Corporal', 'Section', 'Workforce', 'WorkforceMovement'];
       if (!relevantModels.includes(model)) return;
 
-      const isLocal = Boolean(data?._local);
-      const recordData = data?.record_data ?? data?.data ?? null;
-      const recordId = Number(data?.record_id ?? data?.id ?? recordData?.id ?? 0);
-      const isBulk = data?.action === 'refresh' || (!recordId && !recordData);
+      const source = String(recordData?.source ?? data?.source ?? '').toLowerCase();
+      const isOwnActor = Boolean(
+        isLocal ||
+        data?._isOwnAction ||
+        (data?.actor_id && Number(data.actor_id) === Number(useAuth().user?.id || 0))
+      );
+      const isBulkRefresh = Boolean(
+        isBulk ||
+        isBulkSummary ||
+        source === 'ai_data_entry' ||
+        (requiresRefresh && !recordId) ||
+        Boolean(recordData?.requires_refresh || data?.requires_refresh)
+      );
 
       if (model === 'FortnightActivity' || model === 'WorkforceMovement') {
         const eventDate = recordData?.date || recordData?.start_date || data?.date || null;
-        if (!isBulk && eventDate && !this._isDateInActiveStatsRange(eventDate)) {
+        if (!isBulkRefresh && eventDate && !this._isDateInActiveStatsRange(eventDate)) {
           // Falls outside currently viewed year/months -> ignore cleanly
           return;
         }
@@ -2352,6 +2368,7 @@ export default {
         }
         clearTimeout(this._wsRefreshTimer);
         this._wsRefreshTimer = setTimeout(() => {
+          this._wsRefreshTimer = null;
           if (!this._isActive) {
             this._statsDirty = true;
             return;
@@ -2359,18 +2376,51 @@ export default {
           this.loadStats();
         }, 1000);
 
-        if (!isLocal) {
-          const amtVal = recordData?.price ?? data?.price;
+        if (!isOwnActor) {
+          const rd = recordData || {};
+          const amtVal = rd.price ?? data?.price;
+          const actorName = data?.user_name || data?.actor_name || this.$t('system');
+          let details = '';
+          if (isBulkRefresh) {
+            const moduleLabel = model === 'WorkforceMovement'
+              ? this.$t('workforce_movements')
+              : this.$t('fortnight_activities');
+            const inserted = Number(rd.inserted_count ?? 0);
+            const updated = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
+            const deleted = Number(rd.deleted_count ?? 0);
+            const rolledBack = Number(rd.rolled_back_count ?? 0);
+            const affected = Number(rd.affected_count ?? (inserted + updated + deleted + rolledBack));
+            const parts = [];
+            if (rolledBack > 0) {
+              parts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBack, module: moduleLabel }));
+            } else {
+              if (inserted > 0) parts.push(this.$t('bulk_ws_summary_created', { count: inserted, module: moduleLabel }));
+              if (updated > 0) {
+                parts.push(
+                  inserted > 0
+                    ? this.$t('bulk_ws_summary_updated_count', { count: updated })
+                    : this.$t('bulk_ws_summary_records', { count: updated, module: moduleLabel })
+                );
+              }
+              if (deleted > 0) parts.push(this.$t('bulk_ws_summary_deleted', { count: deleted, module: moduleLabel }));
+              if (!parts.length && affected > 0) parts.push(this.$t('bulk_ws_summary_synced', { count: affected, module: moduleLabel }));
+            }
+            details = parts.length
+              ? parts.join(' • ')
+              : this.$t('bulk_ws_summary_module_synced', { module: moduleLabel });
+          } else if (eventDate) {
+            details = `${String(eventDate).slice(0, 10)}${amtVal !== undefined ? ' • ' + this.fmt(amtVal) + ' ' + this.currency : ''}`;
+          }
           this.triggerSummarySnackbar({
-            title: this.$t('realtime_sync') || 'Real-time Update',
-            message: data?.user_name ? `${data.user_name} updated workforce records` : 'Activity data refreshed in real-time',
-            details: eventDate ? `${String(eventDate).slice(0, 10)}${amtVal !== undefined ? ' • ' + this.fmt(amtVal) + ' ' + this.currency : ''}` : '',
+            title: this.$t('realtime_sync'),
+            message: this.$t('ai_snackbar_updated_by', { user: actorName }),
+            details,
             icon: 'mdi-sync',
             iconColor: '#42A5F5',
           });
         }
       } else {
-        if (isBulk) {
+        if (isBulkRefresh) {
           if (model === 'Workforce') this.workforceStore.fetch();
           if (model === 'Section') this.sectionStore.fetch();
           if (model === 'Corporal') this.corporalStore.fetch();
@@ -2381,6 +2431,7 @@ export default {
         }
         clearTimeout(this._wsRefreshTimer);
         this._wsRefreshTimer = setTimeout(() => {
+          this._wsRefreshTimer = null;
           if (!this._isActive) {
             this._statsDirty = true;
             return;

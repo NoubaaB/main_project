@@ -1,9 +1,11 @@
 import axios from "axios";
 import { defineStore } from "pinia";
 import mitt from "@/plugins/mitt";
+import { extractWsPayload } from "@/utils/wsTablePatch.js";
 import { useWarehouse } from "./Warehouse";
 
 let _clientSyncBound = false;
+let _clientsFetchInFlight = null;
 
 export const useClient = defineStore("client", {
     state: () => ({
@@ -22,18 +24,32 @@ export const useClient = defineStore("client", {
             _clientSyncBound = true;
             mitt.on("model-changed", (data) => {
                 if (!data || data.model !== "Client") return;
-                if (data.action === "deleted" && data.record_id) {
-                    this.list = this.list.filter((c) => Number(c.id) !== Number(data.record_id));
-                } else if (data.record_data && typeof data.record_data === "object") {
-                    const c = data.record_data;
-                    const idx = this.list.findIndex((item) => Number(item.id) === Number(c.id));
-                    if (idx !== -1) {
-                        this.list[idx] = { ...this.list[idx], ...c };
-                    } else if (data.action === "created") {
-                        this.list.push(c);
-                    }
-                    this._syncLinkedWarehouses(c);
+                const { action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = extractWsPayload(data);
+                if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
+                    this.fetchClients();
+                    return;
                 }
+                if (action === "deleted") {
+                    if (recordId) {
+                        this.list = this.list.filter((c) => Number(c.id) !== recordId);
+                    } else {
+                        this.fetchClients();
+                    }
+                    return;
+                }
+                const targetId = recordId || Number(recordData?.id || 0);
+                if (!recordData || typeof recordData !== "object" || !targetId) {
+                    this.fetchClients();
+                    return;
+                }
+                const c = { ...recordData, id: targetId };
+                const idx = this.list.findIndex((item) => Number(item.id) === targetId);
+                if (idx !== -1) {
+                    this.list[idx] = { ...this.list[idx], ...c };
+                } else if (action === "created") {
+                    this.list.push(c);
+                }
+                this._syncLinkedWarehouses(c);
             });
         },
         _syncLinkedWarehouses(client, extraWarehouse = null) {
@@ -81,17 +97,22 @@ export const useClient = defineStore("client", {
         },
         async fetchClients() {
             this.initSync();
+            if (_clientsFetchInFlight) return _clientsFetchInFlight;
             this.loading = true;
-            try {
-                const res = await axios.get("/api/clients");
-                this.list = res.data.clients || [];
-                return this.list;
-            } catch (e) {
-                console.error("[useClient] fetch error:", e);
-                return [];
-            } finally {
-                this.loading = false;
-            }
+            _clientsFetchInFlight = (async () => {
+                try {
+                    const res = await axios.get("/api/clients");
+                    this.list = res.data.clients || [];
+                    return this.list;
+                } catch (e) {
+                    console.error("[useClient] fetch error:", e);
+                    return [];
+                } finally {
+                    this.loading = false;
+                    _clientsFetchInFlight = null;
+                }
+            })();
+            return _clientsFetchInFlight;
         },
         async add(name) {
             this.initSync();

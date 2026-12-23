@@ -21,7 +21,8 @@ class AiProactiveReport extends Model
     public const EMAIL_FAILED = 'failed';
 
     public const GENERATED_DETERMINISTIC = 'deterministic';
-    public const GENERATED_UNSLOTH = 'unsloth';
+    public const GENERATED_AI = 'ai';
+    public const GENERATED_UNSLOTH = self::GENERATED_AI;
 
     protected $table = 'ai_proactive_reports';
 

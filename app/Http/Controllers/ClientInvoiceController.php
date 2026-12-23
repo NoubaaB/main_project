@@ -481,6 +481,34 @@ class ClientInvoiceController extends Controller
         /** @var ClientInvoice $client_invoice */
         $client_invoice = $txResult['invoice'];
 
+        // Stage 8B FEC: Non-fatal automatic draft entry generation (VT journal) when FY mappings are confirmed
+        try {
+            $freshInvoice = $client_invoice->fresh();
+            if ($freshInvoice) {
+                $postResult = app(\App\Services\Accounting\AccountingAutoPostingService::class)
+                    ->postClientInvoice($freshInvoice, $request->user());
+                if (($postResult['status'] ?? null) === 'created' && !empty($postResult['entry'])) {
+                    $entry = $postResult['entry'];
+                    broadcast(new \App\Events\ModelChanged(
+                        'AccountingEntry',
+                        'created',
+                        (int) ($entry['entry_number'] ?? 0),
+                        $request->user()?->name ?? 'System',
+                        [
+                            'fiscal_year' => (int) ($entry['fiscal_year'] ?? date('Y')),
+                            'entry_number' => (int) ($entry['entry_number'] ?? 0),
+                            'journal_code' => $entry['journal_code'] ?? 'VT',
+                            'status' => $entry['status'] ?? 'draft',
+                        ],
+                        $request->user()?->id,
+                        \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
+                    ))->toOthers();
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC AutoPost] ClientInvoice #' . $client_invoice->id . ' skipped/failed: ' . $e->getMessage());
+        }
+
         foreach ($txResult['created_movements'] as $movement) {
             $movement->load([
                 'sparePart:id,reference,name,unit,bin_location,spare_part_category_id',
@@ -536,6 +564,21 @@ class ClientInvoiceController extends Controller
             $deleted_tracking_numbers = array_merge($deleted_tracking_numbers, $invoice->tracking_numbers ?? []);
             $invoiceId = $invoice->id;
             $deletedIds[] = $invoiceId;
+
+            // Stage 8B FEC Safeguard #5: Validated accounting entries remain 100% immutable (require OD extourne)
+            try {
+                $hasValidatedEntry = \App\Models\AccountingEntry::query()
+                    ->where('source_type', \App\Models\AccountingEntry::SOURCE_CLIENT_INVOICE)
+                    ->where('source_id', $invoiceId)
+                    ->where('status', \App\Models\AccountingEntry::STATUS_VALIDATED)
+                    ->exists();
+                if ($hasValidatedEntry) {
+                    \Illuminate\Support\Facades\Log::warning("[FEC Immutability] ClientInvoice #{$invoiceId} deleted while a validated accounting entry exists; validated ledger entry left untouched (OD extourne required).");
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('[FEC Immutability] Check failed on ClientInvoice #' . $invoiceId . ': ' . $e->getMessage());
+            }
+
             $invoice->delete();
             $this->broadcastChange('ClientInvoice', 'deleted', $invoiceId, [
                 'shipping_ids' => $shippingIds,

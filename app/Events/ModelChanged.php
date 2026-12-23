@@ -2,6 +2,7 @@
 
 namespace App\Events;
 
+use App\Support\BroadcastPayloadHelper;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PresenceChannel;
@@ -13,6 +14,24 @@ use Illuminate\Queue\SerializesModels;
 class ModelChanged implements ShouldBroadcast
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
+
+    /**
+     * Strictly user-scoped AI metadata models that must NOT fall back to `private-model-changes`
+     * when targeted user channels are supplied in `$extraChannels`.
+     *
+     * @var array<int, string>
+     */
+    private const USER_SCOPED_META_MODELS = [
+        'AiMutationProposal',
+        'AiDataEntryBatch',
+        'AiTrigger',
+        'AiTriggerAlert',
+        'AiProactiveAlert',
+        'AiProactiveAlertState',
+        'AiProactiveReport',
+        'ChargeReminder',
+        'charge_reminder',
+    ];
 
     public string $model;
     public string $action;
@@ -39,7 +58,7 @@ class ModelChanged implements ShouldBroadcast
         $this->recordId = $recordId;
         $this->userName = $userName;
         $this->timestamp = now()->toIso8601String();
-        $this->recordData = $recordData;
+        $this->recordData = BroadcastPayloadHelper::compact($model, $recordData);
         $this->actorId = $actorId;
         $this->permissionKey = $permissionKey;
         $this->extraChannels = $extraChannels;
@@ -58,8 +77,9 @@ class ModelChanged implements ShouldBroadcast
             'SupplierInvoice', 'SupplierPayment', 'SupplierPaymentOrder', 'FiscalYearClosing' => 'supplier-invoices',
             'ClientInvoice', 'ClientPayment', 'ClientFiscalYearClosing' => 'client-invoices',
             'RapportANouveau' => 'accounting',
+            'AccountingEntry', 'AccountingAccount', 'AccountingAccountMapping', 'AccountingFecSetting', 'AccountingFecExport' => 'accounting-fec',
             'SparePart', 'SparePartMovement', 'SparePartCategory' => 'spare-parts',
-            'Workforce', 'FortnightActivity', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
+            'Workforce', 'FortnightActivity', 'WorkforceFortnightPayment', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
             default => null,
         };
 
@@ -87,7 +107,8 @@ class ModelChanged implements ShouldBroadcast
             }
         }
 
-        if ($moduleChannel === null && (empty($this->extraChannels) || empty($channels))) {
+        $isUserScopedMeta = in_array($this->model, self::USER_SCOPED_META_MODELS, true);
+        if ($moduleChannel === null && (!$isUserScopedMeta || empty($this->extraChannels) || empty($channels))) {
             $channels[] = new PrivateChannel('model-changes');
         }
 
@@ -107,15 +128,34 @@ class ModelChanged implements ShouldBroadcast
 
     public function broadcastWith(): array
     {
-        return [
+        $wireData = BroadcastPayloadHelper::fitsWireBudget($this->recordData)
+            ? $this->recordData
+            : BroadcastPayloadHelper::compact($this->model, $this->recordData);
+
+        $envelope = [
             'model' => $this->model,
             'action' => $this->action,
             'record_id' => $this->recordId,
             'user_name' => $this->userName,
             'timestamp' => $this->timestamp,
-            'record_data' => $this->recordData,
+            'record_data' => $wireData,
             'actor_id' => $this->actorId,
             'permission_key' => $this->permissionKey,
         ];
+
+        // Account for Pusher HTTP request channels list overhead so 55+ peer channels + payload
+        // never exceed Reverb's 10,000-byte max_request_size ceiling.
+        $channelNames = array_map(static fn ($ch): string => (string) $ch->name, $this->broadcastOn());
+        $channelsOverhead = strlen((string) json_encode($channelNames)) + 96;
+        $totalWireEstimate = BroadcastPayloadHelper::wireEscapedBytes($envelope) + $channelsOverhead;
+
+        if ($totalWireEstimate > 9400 && !empty($wireData)) {
+            $envelopeBaseOverhead = BroadcastPayloadHelper::wireEscapedBytes(array_merge($envelope, ['record_data' => []])) + $channelsOverhead + 128;
+            $escapedDataBudget = max(450, 9400 - $envelopeBaseOverhead);
+            $rawDataBudget = max(400, (int) floor($escapedDataBudget * 0.85));
+            $envelope['record_data'] = BroadcastPayloadHelper::compact($this->model, $wireData, $rawDataBudget, $escapedDataBudget);
+        }
+
+        return $envelope;
     }
 }

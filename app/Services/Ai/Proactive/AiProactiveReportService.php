@@ -111,7 +111,7 @@ class AiProactiveReportService
                 $narrative = $this->tryGenerateUnslothNarrative($targetDate, $metrics);
                 if ($narrative !== null) {
                     $summaryMarkdown = $narrative . "\n\n---\n\n" . $deterministicMarkdown;
-                    $generatedVia = AiProactiveReport::GENERATED_UNSLOTH;
+                    $generatedVia = AiProactiveReport::GENERATED_AI;
                 }
             }
 

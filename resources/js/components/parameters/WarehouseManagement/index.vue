@@ -1093,15 +1093,18 @@ export default {
     },
     _onModelChanged(data) {
       if (!data) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(data);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
+      const isBulkEvent = Boolean(isBulk || isBulkSummary || (requiresRefresh && !recordId));
       const isRemote = !isLocal && this._isActive && data.actor_id && this.auth?.user?.id && Number(data.actor_id) !== Number(this.auth.user.id);
       if (model === 'Warehouse') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
           this.fetchWarehouses();
         } else {
           this._lastWsSeq = getWsReconnectSeq();
-          patchUnscopedList(this.warehouses, { action, record_id: recordId, record_data: recordData });
-          if (this.selectedSejourWarehouse && Number(this.selectedSejourWarehouse) === Number(recordId)) {
+          const res = patchUnscopedList(this.warehouses, { action, record_id: recordId, record_data: recordData });
+          if (res.needsFullRefresh) {
+            this.fetchWarehouses();
+          } else if (this.selectedSejourWarehouse && Number(this.selectedSejourWarehouse) === Number(recordId)) {
             if (action === 'deleted' || isSparePartsWarehouse(recordData) || !recordData?.has_sejour) {
               this.selectedSejourWarehouse = null;
               this.sejourRates = [];
@@ -1114,12 +1117,14 @@ export default {
         return;
       }
       if (model === 'WarehouseCategory') {
-        if (isBulk || (action !== 'deleted' && !recordData)) {
+        if (isBulkEvent || (action !== 'deleted' && !recordData)) {
           this.fetchCategories();
         } else {
           this._lastWsSeq = getWsReconnectSeq();
-          patchUnscopedList(this.categories, { action, record_id: recordId, record_data: recordData });
-          if (action === 'updated' && recordData) {
+          const res = patchUnscopedList(this.categories, { action, record_id: recordId, record_data: recordData });
+          if (res.needsFullRefresh) {
+            this.fetchCategories();
+          } else if (action === 'updated' && recordData) {
             this.warehouses.forEach((w, idx) => {
               if (Number(w.warehouse_category_id) === Number(recordId)) {
                 this.warehouses.splice(idx, 1, { ...w, category: recordData });
@@ -1134,10 +1139,11 @@ export default {
       }
       if (model === 'SejourRate') {
         if (this.selectedSejourWarehouse) {
-          if (isBulk || (action !== 'deleted' && !recordData)) {
+          if (isBulkEvent || (action !== 'deleted' && !recordData)) {
             this.fetchSejourRates();
           } else if (action === 'deleted' || Number(recordData?.warehouse_id) === Number(this.selectedSejourWarehouse)) {
-            patchUnscopedList(this.sejourRates, { action, record_id: recordId, record_data: recordData });
+            const res = patchUnscopedList(this.sejourRates, { action, record_id: recordId, record_data: recordData });
+            if (res.needsFullRefresh) this.fetchSejourRates();
           }
         }
         this._lastWsSeq = getWsReconnectSeq();
@@ -1146,8 +1152,8 @@ export default {
         }
         return;
       }
-      if (model === 'Client' && isBulk) this.clientStore.fetchClients();
-      if (model === 'Supplier' && isBulk) this.supplierStore.fetchSuppliers();
+      if (model === 'Client' && isBulkEvent) this.clientStore.fetchClients();
+      if (model === 'Supplier' && isBulkEvent) this.supplierStore.fetchSuppliers();
     },
     isSpareParts(item) {
       return isSparePartsWarehouse(item);

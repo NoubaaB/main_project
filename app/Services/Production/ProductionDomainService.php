@@ -2103,7 +2103,9 @@ class ProductionDomainService
         int $recordId,
         array $recordData = [],
         array $oldData = [],
-        array $extraChannels = []
+        array $extraChannels = [],
+        bool $toOthers = true,
+        array $wireMeta = []
     ): void {
         WarehouseCacheService::bumpIfRelevant($model);
 
@@ -2114,9 +2116,9 @@ class ProductionDomainService
             $permissionMap = Notification::permissionMap();
             $permissionKey = $permissionMap[$model] ?? '';
 
-            $wireData = static::compactBroadcastPayload($model, $recordData);
+            $wireData = static::compactBroadcastPayload($model, !empty($wireMeta) ? array_merge($recordData, $wireMeta) : $recordData);
 
-            broadcast(new ModelChanged(
+            $pending = broadcast(new ModelChanged(
                 $model,
                 $action,
                 $recordId,
@@ -2125,7 +2127,10 @@ class ProductionDomainService
                 $userId,
                 $permissionKey,
                 $extraChannels
-            ))->toOthers();
+            ));
+            if ($toOthers) {
+                $pending->toOthers();
+            }
 
             $this->invalidateBootstrapCache();
 
@@ -2152,7 +2157,8 @@ class ProductionDomainService
         string $modelName,
         string $action,
         array $summaryData,
-        array $auditRecords = []
+        array $auditRecords = [],
+        bool $toOthers = true
     ): void {
         $actorName = trim((string) $actor->name) !== '' ? (string) $actor->name : 'System';
         $actorId = (int) $actor->id;
@@ -2239,7 +2245,7 @@ class ProductionDomainService
             }
 
             $wireSummary = static::compactBroadcastPayload($modelName, $summaryPayload);
-            broadcast(new ModelChanged(
+            $pending = broadcast(new ModelChanged(
                 $modelName,
                 $action,
                 0,
@@ -2248,7 +2254,10 @@ class ProductionDomainService
                 $actorId,
                 $permissionKey,
                 array_values(array_unique($extraChannels))
-            ))->toOthers();
+            ));
+            if ($toOthers) {
+                $pending->toOthers();
+            }
         } catch (Throwable $e) {
             Log::warning('[ProductionDomainService] dispatchBulkConsolidatedSummary failed: ' . $e->getMessage());
         }

@@ -1,6 +1,4 @@
 import router from "@/router";
-import "@mdi/font/css/materialdesignicons.css" // Ensure you are using css-loader
-import "vuetify/styles";
 import { crerate, i18n } from './vuetify';
 import ApexCharts from "apexcharts";
 import VueApexCharts from "vue3-apexcharts";

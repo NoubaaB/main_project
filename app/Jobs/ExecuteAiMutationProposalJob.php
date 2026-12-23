@@ -6,6 +6,7 @@ use App\Events\ModelChanged;
 use App\Models\AiMutationProposal;
 use App\Models\User;
 use App\Services\Ai\Mutations\AiMutationExecutionService;
+use App\Support\BroadcastPayloadHelper;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -82,12 +83,13 @@ class ExecuteAiMutationProposalJob implements ShouldQueue
         $action = (string) ($proposalPayload['status'] ?? (!empty($result['executed']) ? 'executed' : 'failed'));
 
         try {
+            $wirePayload = BroadcastPayloadHelper::compact('AiMutationProposal', $proposalPayload);
             broadcast(new ModelChanged(
                 'AiMutationProposal',
                 $action,
                 (int) $proposal->id,
                 $user->name,
-                $proposalPayload,
+                $wirePayload,
                 $user->id,
                 'ai.mutations.propose',
                 ['App.Models.User.' . $user->id]

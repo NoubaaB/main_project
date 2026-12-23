@@ -54,6 +54,7 @@ trait BroadcastsModelChanges
     protected function broadcastChange(string $model, string $action, int $recordId, array $recordData = [], array $oldData = [], array $extraChannels = []): void
     {
         \App\Services\WarehouseCacheService::bumpIfRelevant($model);
+        \App\Services\Kpi\KpiCacheService::bumpIfRelevant($model);
 
         try {
             $user = Auth::user();
@@ -100,8 +101,10 @@ trait BroadcastsModelChanges
         bool $warehouseTouched = false
     ): void {
         \App\Services\WarehouseCacheService::bumpIfRelevant($model);
+        \App\Services\Kpi\KpiCacheService::bumpIfRelevant($model);
         if ($warehouseTouched) {
             \App\Services\WarehouseCacheService::bumpIfRelevant('WarehouseBalance');
+            \App\Services\Kpi\KpiCacheService::bumpIfRelevant('WarehouseBalance');
         }
 
         try {

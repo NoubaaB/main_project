@@ -865,6 +865,28 @@ tbody .lwt-col-pin { position: sticky !important; z-index: 2 !important; backgro
   overflow: hidden !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+  transition: left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1));
+}
+.app-drawer-rail .lwt-fullscreen-mode {
+  transition-duration: var(--nav-drawer-close-ms, 300ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lwt-fullscreen-mode,
+  .app-drawer-rail .lwt-fullscreen-mode {
+    transition: left 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+}
+.app-drawer-mobile .lwt-fullscreen-mode,
+.app-drawer-mobile.app-drawer-rail .lwt-fullscreen-mode {
+  left: 0 !important;
+  transition: none !important;
+}
+@media (max-width: 959.98px) {
+  .lwt-fullscreen-mode,
+  .app-drawer-rail .lwt-fullscreen-mode {
+    left: 0 !important;
+    transition: none !important;
+  }
 }
 .lwt-fullscreen-mode .lwt-toolbar {
   flex-shrink: 0;

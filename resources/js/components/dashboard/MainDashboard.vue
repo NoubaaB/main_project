@@ -508,7 +508,7 @@ import mitt from '@/plugins/mitt.js';
 import { useCustomChart } from '@/stores/CustomChart';
 import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
-import { usePwa } from '@/stores/Pwa';
+import { usePwa } from '@/stores/pwa';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import { getChartTypeIcon, getChartTypeColor, getChartTypeName } from '@/utils/chartMetadata';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';

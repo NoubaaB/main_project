@@ -45,6 +45,7 @@ export default {
       _fetchInFlightKey: '',
       _fetchSeq: 0,
       _lastWsSeq: 0,
+      _wsDirty: false,
       _closedYearsLoadedAt: 0,
       showBulkEdit: false,
       tableModuleKey: 'charge',
@@ -475,7 +476,8 @@ export default {
     if (!this._closedYearsLoadedAt || Date.now() - this._closedYearsLoadedAt > 300000) {
       this.fetchClosedYears();
     }
-    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+    if (!this._hasLoaded || this._wsDirty || hasMissedWsSince(this._lastWsSeq)) {
+      this._wsDirty = false;
       this.fetchCharges(true);
     }
   },
@@ -585,16 +587,42 @@ export default {
       }
     },
     _formatBulkSummaryDetail(payload) {
-      const count = Number(payload?.updated_count ?? (Array.isArray(payload?.updated_ids) ? payload.updated_ids.length : (Array.isArray(payload?.records) ? payload.records.length : 0)));
-      const detailUpd = Number(payload?.detail_updated_count || 0);
-      const detailAdd = Number(payload?.detail_added_count || 0);
-      const skipped = Array.isArray(payload?.skipped_invoiced_ids) ? payload.skipped_invoiced_ids.length : 0;
-      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('charges') })];
+      const p = payload || {};
+      const moduleLabel = this.$t('charges');
+      const inserted = Number(p.inserted_count ?? 0);
+      const updated = Number(p.updated_count ?? (Array.isArray(p.updated_ids) ? p.updated_ids.length : (Array.isArray(p.records) ? p.records.length : 0)));
+      const deleted = Number(p.deleted_count ?? 0);
+      const rolledBack = Number(p.rolled_back_count ?? 0);
+      const affected = Number(p.affected_count ?? (inserted + updated + deleted + rolledBack));
+      const detailUpd = Number(p.detail_updated_count || 0);
+      const detailAdd = Number(p.detail_added_count || 0);
+      const skipped = Array.isArray(p.skipped_invoiced_ids) ? p.skipped_invoiced_ids.length : 0;
+      const detailParts = [];
+      if (rolledBack > 0) {
+        detailParts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBack, module: moduleLabel }));
+      } else {
+        if (inserted > 0) detailParts.push(this.$t('bulk_ws_summary_created', { count: inserted, module: moduleLabel }));
+        if (updated > 0) {
+          detailParts.push(
+            inserted > 0
+              ? this.$t('bulk_ws_summary_updated_count', { count: updated })
+              : this.$t('bulk_ws_summary_records', { count: updated, module: moduleLabel })
+          );
+        }
+        if (deleted > 0) detailParts.push(this.$t('bulk_ws_summary_deleted', { count: deleted, module: moduleLabel }));
+        if (!detailParts.length) {
+          detailParts.push(
+            affected > 0
+              ? this.$t('bulk_ws_summary_synced', { count: affected, module: moduleLabel })
+              : this.$t('bulk_ws_summary_records', { count: updated, module: moduleLabel })
+          );
+        }
+      }
       if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
       if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
-      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
+      if (p.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
       if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
-      return { count, detail: detailParts.join(' • ') };
+      return { count: affected || updated, detail: detailParts.join(' • ') };
     },
     _notifyBulkWsSummary(d, recordData) {
       if (!this._isActive) return;
@@ -657,16 +685,42 @@ export default {
     },
     onMC(d) {
       if (!d) return;
-      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(d);
+      const isOwnActor = Boolean(
+        isLocal ||
+        d?._isOwnAction ||
+        (d?.actor_id && Number(d.actor_id) === Number(useAuth().user?.id || 0))
+      );
       if (model === 'Charge') {
-        const isBulkSummary = Boolean(recordData?.is_bulk_summary || d.is_bulk_summary);
+        const source = String(recordData?.source ?? d.source ?? '').toLowerCase();
         if (isBulkSummary) {
-          if (!isLocal && this._isActive) {
+          const needsBulkRefetch = Boolean(
+            requiresRefresh ||
+            recordData?.requires_refresh ||
+            source === 'ai_mutation' ||
+            source === 'ai_data_entry' ||
+            action === 'refresh'
+          );
+          if (needsBulkRefetch) {
+            if (this._isActive) {
+              this.fetchCharges(true);
+            } else {
+              this._wsDirty = true;
+            }
+          }
+          if (!isOwnActor && this._isActive) {
             this._notifyBulkWsSummary(d, recordData);
           }
           return;
         }
-        if (Number(recordId || 0) === 0) return;
+        if (isBulk || (requiresRefresh && !recordId) || Boolean(recordData?.requires_refresh || d.requires_refresh)) {
+          if (this._isActive) {
+            this.fetchCharges(true);
+          } else {
+            this._wsDirty = true;
+          }
+          return;
+        }
         const isBulkPart = Boolean(recordData?._is_bulk_part || d._is_bulk_part);
         const res = patchDateScopedList(this.charges, d, {
           dateRange: this.dateRange,
@@ -674,11 +728,15 @@ export default {
           mergeFieldsFn: (m, p) => this._mergeChargeFields(m, p),
         });
         if (res.needsFullRefresh) {
-          this.fetchCharges(true);
+          if (this._isActive) {
+            this.fetchCharges(true);
+          } else {
+            this._wsDirty = true;
+          }
           return;
         }
         if (res.needsSingleFetchId) {
-          this._fetchAndPatchSingleCharge(res.needsSingleFetchId, action, isLocal, isBulkPart);
+          this._fetchAndPatchSingleCharge(res.needsSingleFetchId, action, isOwnActor, isBulkPart);
           return;
         }
         if (res.changed) {
@@ -686,12 +744,12 @@ export default {
             this._closeExpandedForIds([recordId]);
           }
           this._syncWorkerAfterPatch();
-          if (!isLocal && !isBulkPart) this._notifyWsSync(action, recordId);
+          if (!isOwnActor && !isBulkPart) this._notifyWsSync(action, recordId);
         }
       } else if (model === 'DetailCharge') {
         const chargeId = Number(recordData?.charge_id || d.charge_id || 0);
         if (!chargeId || !this.charges.some(c => Number(c.id) === chargeId)) return;
-        this._fetchAndPatchSingleCharge(chargeId, 'updated', isLocal);
+        this._fetchAndPatchSingleCharge(chargeId, 'updated', isOwnActor);
       } else if (model === 'SupplierInvoice') {
         const patched = patchLinkedInvoiceRefs(this.charges, d, {
           targetIdsField: 'charge_ids',
@@ -706,7 +764,7 @@ export default {
             this.markRecentlyInvoiced(rawIds);
           }
           this._syncWorkerAfterPatch();
-          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+          if (!isOwnActor) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
         }
       } else if (model === 'QualityControl') {
         const chargeId = Number(recordData?.charge_id || d.charge_id || 0);
@@ -722,7 +780,7 @@ export default {
           _qc_status: nextQc ? nextQc.status : null,
         });
         this._syncWorkerAfterPatch();
-        if (!isLocal) this._notifyWsSync(action, chargeId, 'QC');
+        if (!isOwnActor) this._notifyWsSync(action, chargeId, 'QC');
       } else if (model === 'RecordIssue') {
         const rt = recordData?.record_type || d.record_type;
         if (this._hasLoaded && (!rt || rt === 'Charge')) {
@@ -835,6 +893,7 @@ export default {
           this._cachedWorkerItems = toRaw(this.charges);
           this.dispatchWorkerFilter(0);
           this._hasLoaded = true;
+          this._wsDirty = false;
           this._lastWsSeq = getWsReconnectSeq();
           // Fetch open issue counts and merge
           this._fetchIssueCounts('Charge');

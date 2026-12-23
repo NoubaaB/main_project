@@ -24,6 +24,8 @@ use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Multimodal\AiFileIngestService;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
+use App\Services\Charges\ChargeReminderIntentService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,6 +46,7 @@ class AiAssistantController extends Controller
     private AiToolExecutionLogger $toolLogger;
     private AiFileIngestService $fileIngest;
     private AiMutationAuditService $mutationAudit;
+    private ChargeReminderIntentService $chargeReminderIntent;
 
     public function __construct(
         private UnslothClient $lm,
@@ -59,7 +62,8 @@ class AiAssistantController extends Controller
         ?AiToolExecutionLogger $toolLogger = null,
         ?AiFileIngestService $fileIngest = null,
         ?AiProposalToolRegistry $proposalToolRegistry = null,
-        ?AiMutationAuditService $mutationAudit = null
+        ?AiMutationAuditService $mutationAudit = null,
+        ?ChargeReminderIntentService $chargeReminderIntent = null
     ) {
         $this->orchestrator = $orchestrator ?? app(AiAgentOrchestrator::class);
         $this->toolRegistry = $toolRegistry ?? app(AiToolRegistry::class);
@@ -68,10 +72,11 @@ class AiAssistantController extends Controller
         $this->fileIngest = $fileIngest ?? app(AiFileIngestService::class);
         $this->proposalToolRegistry = $proposalToolRegistry ?? app(AiProposalToolRegistry::class);
         $this->mutationAudit = $mutationAudit ?? app(AiMutationAuditService::class);
+        $this->chargeReminderIntent = $chargeReminderIntent ?? app(ChargeReminderIntentService::class);
     }
 
     /**
-     * Discover all non-embedding LLMs/VLMs from Unsloth Studio filtered by user RBAC authorization.
+     * Discover all non-embedding LLMs/VLMs from the AI Engine filtered by user RBAC authorization.
      */
     public function models(Request $request): JsonResponse
     {
@@ -87,8 +92,9 @@ class AiAssistantController extends Controller
             $discovered = $this->lm->listLlmModels($refresh);
             $online = !empty($discovered);
         } catch (Throwable $e) {
-            $error = $e->getMessage();
-            Log::warning('[AiAssistantController] Model discovery failed: ' . $error);
+            $rawError = $e->getMessage();
+            $error = $this->lm->sanitizeClientError($rawError);
+            Log::warning('[AiAssistantController] Model discovery failed: ' . $rawError);
         }
 
         $authorized = [];
@@ -133,6 +139,19 @@ class AiAssistantController extends Controller
                 ? substr($userDefaultRaw, strrpos($userDefaultRaw, '/') + 1)
                 : $userDefaultRaw;
             $label = (string) ($fallbackMeta['name'] ?? $slug);
+            $fallbackModes = is_array($fallbackMeta['thinking_modes'] ?? null) && !empty($fallbackMeta['thinking_modes'])
+                ? array_values($fallbackMeta['thinking_modes'])
+                : ['off', 'low', 'medium', 'high'];
+            $fallbackEfforts = is_array($fallbackMeta['reasoning_effort_options'] ?? null)
+                ? array_values($fallbackMeta['reasoning_effort_options'])
+                : array_values(array_filter(
+                    $fallbackModes,
+                    static fn (string $m): bool => in_array($m, UnslothClient::THINKING_EFFORT_ORDER, true)
+                ));
+            $fallbackDefaultMode = is_string($fallbackMeta['default_thinking_mode'] ?? null) && in_array($fallbackMeta['default_thinking_mode'], $fallbackModes, true)
+                ? $fallbackMeta['default_thinking_mode']
+                : (in_array('medium', $fallbackModes, true) ? 'medium' : $fallbackModes[0]);
+
             $authorized[] = [
                 'id' => $userDefaultRaw,
                 'key' => $userDefaultRaw,
@@ -141,17 +160,24 @@ class AiAssistantController extends Controller
                 'label' => $label,
                 'display_label' => $label,
                 'display_name' => $label,
+                'publisher' => null,
                 'type' => 'llm',
                 'is_loaded' => false,
                 'state' => 'not-loaded',
                 'is_default' => true,
                 'is_embedding' => false,
-                'supports_reasoning' => true,
-                'thinking_modes' => ['off', 'low', 'medium', 'high'],
+                'supports_reasoning' => count(array_filter($fallbackModes, static fn (string $m): bool => !in_array($m, UnslothClient::THINKING_OFF_MODES, true))) > 0,
+                'reasoning_style' => null,
+                'reasoning_always_on' => false,
+                'reasoning_effort_options' => $fallbackEfforts,
+                'thinking_modes' => $fallbackModes,
+                'default_thinking_mode' => $fallbackDefaultMode,
+                'thinking_mode_options' => UnslothClient::buildThinkingModeOptions($fallbackModes, $fallbackDefaultMode, $fallbackEfforts),
                 'supports_vision' => false,
                 'supports_tools' => false,
                 'capabilities_detected' => false,
-                'tag' => $online ? 'Unsloth Studio' : 'Fallback',
+                'capabilities_source' => null,
+                'tag' => $online ? UnslothClient::TAG_AVAILABLE : 'Fallback',
             ];
             $resolvedDefault = $userDefaultRaw;
         }
@@ -169,7 +195,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Load the selected LLM model into Unsloth Studio memory on demand.
+     * Load the selected LLM model into AI Engine memory on demand.
      */
     public function loadModel(Request $request): JsonResponse
     {
@@ -227,13 +253,13 @@ class AiAssistantController extends Controller
 
             return response()->json([
                 'ok' => false,
-                'message' => $e->getMessage(),
+                'message' => $this->lm->sanitizeClientError($e->getMessage()),
             ], 502);
         }
     }
 
     /**
-     * Unload an active LLM model from Unsloth Studio memory.
+     * Unload an active LLM model from AI Engine memory.
      */
     public function unloadModel(Request $request): JsonResponse
     {
@@ -287,7 +313,7 @@ class AiAssistantController extends Controller
 
             return response()->json([
                 'ok' => false,
-                'message' => $e->getMessage(),
+                'message' => $this->lm->sanitizeClientError($e->getMessage()),
             ], 502);
         }
     }
@@ -586,6 +612,10 @@ class AiAssistantController extends Controller
             return $prepared;
         }
 
+        if ($this->shouldHandleChargeReminderTurn($prepared)) {
+            return $this->handleChargeReminderChat($prepared, true);
+        }
+
         return response()->stream(function () use ($prepared): void {
             @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
             @ignore_user_abort(true);
@@ -610,10 +640,11 @@ class AiAssistantController extends Controller
             $canViewSql = $user->canViewAISql();
 
             try {
-                // Step 1: Ensure selected model is loaded in Unsloth Studio (emitting loading_model stage if needed)
+                // Step 1: Ensure selected model is loaded in the AI Engine (emitting loading_model stage if needed)
                 $this->ensureModelLoadedIfNeeded($targetModel, function (array $stagePayload): void {
                     $this->emitSse('stage', $stagePayload);
                 });
+                $thinkingMode = $this->lm->resolveThinkingModeForModel($targetModel, $thinkingMode);
 
                 $visionCheck = $this->validateTurnVisionSupport($user, $targetModel, $attachments);
                 if ($visionCheck !== null) {
@@ -1287,7 +1318,7 @@ class AiAssistantController extends Controller
                     'usage' => $streamResult['usage'] ?? [],
                 ]);
             } catch (Throwable $e) {
-                $safeErr = $this->toolLogger->sanitizeError($e->getMessage());
+                $safeErr = $this->lm->sanitizeClientError($this->toolLogger->sanitizeError($e->getMessage()));
                 Log::error('[AiAssistantController] Stream pipeline error: ' . $safeErr, [
                     'user_id' => $user->id,
                     'model' => $targetModel,
@@ -1315,6 +1346,10 @@ class AiAssistantController extends Controller
             return $prepared;
         }
 
+        if ($this->shouldHandleChargeReminderTurn($prepared)) {
+            return $this->handleChargeReminderChat($prepared, false);
+        }
+
         @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
 
         /** @var User $user */
@@ -1338,6 +1373,7 @@ class AiAssistantController extends Controller
 
         try {
             $this->ensureModelLoadedIfNeeded($targetModel);
+            $thinkingMode = $this->lm->resolveThinkingModeForModel($targetModel, $thinkingMode);
 
             $visionCheck = $this->validateTurnVisionSupport($user, $targetModel, $attachments);
             if ($visionCheck !== null) {
@@ -1582,7 +1618,7 @@ class AiAssistantController extends Controller
                 'usage' => $chatResult['usage'] ?? [],
             ]);
         } catch (Throwable $e) {
-            $safeErr = $this->toolLogger->sanitizeError($e->getMessage());
+            $safeErr = $this->lm->sanitizeClientError($this->toolLogger->sanitizeError($e->getMessage()));
             Log::error('[AiAssistantController] Chat failed: ' . $safeErr, [
                 'user_id' => $user->id,
                 'model' => $targetModel,
@@ -1684,7 +1720,7 @@ class AiAssistantController extends Controller
         $validated = $request->validate([
             'title' => 'nullable|string|max:255',
             'model_id' => 'nullable|string|max:200',
-            'thinking_mode' => 'nullable|string|max:20',
+            'thinking_mode' => 'nullable|string|in:off,none,on,minimal,low,medium,high,xhigh,max',
         ]);
 
         $requestedModel = trim((string) ($validated['model_id'] ?? ''));
@@ -1709,7 +1745,7 @@ class AiAssistantController extends Controller
             'user_id' => $user->id,
             'title' => trim((string) ($validated['title'] ?? '')) ?: 'New Conversation',
             'model_id' => $modelId,
-            'thinking_mode' => $this->lm->normalizeThinkingMode($validated['thinking_mode'] ?? 'medium'),
+            'thinking_mode' => $this->lm->resolveThinkingModeForModel($modelId, $validated['thinking_mode'] ?? 'medium'),
             'last_message_at' => now(),
         ]);
 
@@ -1977,6 +2013,202 @@ class AiAssistantController extends Controller
     }
 
     /**
+     * Determine whether the prepared turn should be routed deterministically to Stage 8A Charge Reminders.
+     *
+     * @param array<string, mixed> $prepared
+     */
+    private function shouldHandleChargeReminderTurn(array $prepared): bool
+    {
+        if (!empty($prepared['excel_data'])) {
+            return false;
+        }
+
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = (string) ($prepared['prompt'] ?? '');
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'] ?? null;
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'] ?? null;
+
+        return $this->chargeReminderIntent->looksLikeChargeReminderIntent($prompt, $conversation, $replyTo, $user);
+    }
+
+    /**
+     * Execute a deterministic, zero-LLM Stage 8A Charge Reminder chat turn (streamed SSE or JSON).
+     *
+     * @param array<string, mixed> $prepared
+     */
+    private function handleChargeReminderChat(array $prepared, bool $stream): StreamedResponse|JsonResponse
+    {
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = (string) $prepared['prompt'];
+        $incognito = (bool) $prepared['incognito'];
+        $targetModel = (string) $prepared['model'];
+        $thinkingMode = (string) $prepared['thinking_mode'];
+        $excelMeta = is_array($prepared['excel_meta'] ?? null) ? $prepared['excel_meta'] : [];
+        /** @var EloquentCollection<int, AiAttachment> $attachments */
+        $attachments = $prepared['attachments'];
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'] ?? null;
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'] ?? null;
+
+        try {
+            $result = $this->chargeReminderIntent->handleChatTurn($user, $prompt, $conversation, $replyTo);
+        } catch (AuthorizationException $e) {
+            return response()->json([
+                'ok' => false,
+                'permission_denied' => true,
+                'required_permission' => 'charges.view',
+                'message' => $e->getMessage(),
+            ], 403);
+        }
+
+        $userMessage = null;
+        if (!$incognito) {
+            if ($conversation === null) {
+                $conversation = AiConversation::create([
+                    'user_id' => $user->id,
+                    'title' => $this->deriveConversationTitle($prompt, $excelMeta, $attachments),
+                    'model_id' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'last_message_at' => now(),
+                ]);
+            }
+
+            $userMessage = AiMessage::create([
+                'conversation_id' => $conversation->id,
+                'user_id' => $user->id,
+                'reply_to_id' => $replyTo?->id,
+                'role' => 'user',
+                'content' => $prompt,
+                'model_id' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+            ]);
+
+            $this->attachTurnAttachments($attachments, $conversation, $userMessage);
+        }
+
+        $uiComponents = is_array($result['ui_components'] ?? null) ? $result['ui_components'] : [];
+        $actionPayload = is_array($result['action_payload'] ?? null) ? $result['action_payload'] : null;
+
+        $persisted = $this->finalizeTurnPersistence(
+            $user,
+            $conversation,
+            $incognito,
+            $targetModel,
+            $thinkingMode,
+            (string) ($result['content'] ?? ''),
+            null,
+            null,
+            [],
+            $uiComponents,
+            $actionPayload,
+            null
+        );
+
+        $formattedMsg = $persisted['message'];
+
+        if (!$stream) {
+            return response()->json([
+                'ok' => true,
+                'incognito' => $incognito,
+                'conversation_id' => $conversation?->id,
+                'conversation' => $persisted['conversation'],
+                'user_message_id' => $userMessage?->id,
+                'assistant_message_id' => $persisted['assistant_message_id'],
+                'message' => $formattedMsg,
+                'answer' => $formattedMsg['content'],
+                'intent' => $result['intent'],
+                'reasoning' => null,
+                'thinking_ms' => null,
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'sql_queries' => [],
+                'ui_components' => $formattedMsg['ui_components'],
+                'action_payload' => $formattedMsg['action_payload'],
+                'trigger_payload' => null,
+                'charge_reminder_proposal' => $result['charge_reminder_proposal'],
+                'charge_reminder_event' => $result['charge_reminder_event'],
+                'usage' => [],
+            ]);
+        }
+
+        $canViewThinking = $user->canViewAIThinking();
+        $canViewSql = $user->canViewAISql();
+
+        return response()->stream(function () use (
+            $user,
+            $conversation,
+            $userMessage,
+            $persisted,
+            $formattedMsg,
+            $result,
+            $uiComponents,
+            $incognito,
+            $targetModel,
+            $thinkingMode,
+            $canViewThinking,
+            $canViewSql
+        ): void {
+            $this->emitSse('meta', [
+                'conversation_id' => $conversation?->id,
+                'user_message_id' => $userMessage?->id,
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'incognito' => $incognito,
+                'intent' => $result['intent'],
+                'permissions' => [
+                    'select_model' => $user->canSelectAIModel(),
+                    'view_thinking' => $canViewThinking,
+                    'view_sql' => $canViewSql,
+                ],
+            ]);
+
+            $this->emitSse('thinking_done', [
+                'elapsed_ms' => 0,
+                'has_reasoning' => false,
+            ]);
+
+            $answerText = (string) ($formattedMsg['content'] ?? '');
+            if ($answerText !== '') {
+                $this->emitSse('answer_delta', ['delta' => $answerText]);
+            }
+
+            if (!empty($result['sse_event']) && is_array($result['sse_payload'] ?? null)) {
+                $this->emitSse((string) $result['sse_event'], $result['sse_payload']);
+            }
+
+            if (!empty($uiComponents)) {
+                $this->emitSse('ui', ['ui_components' => $uiComponents]);
+            }
+
+            $this->emitSse('done', [
+                'ok' => true,
+                'incognito' => $incognito,
+                'conversation_id' => $conversation?->id,
+                'conversation' => $persisted['conversation'],
+                'user_message_id' => $userMessage?->id,
+                'assistant_message_id' => $persisted['assistant_message_id'],
+                'message' => $formattedMsg,
+                'model' => $targetModel,
+                'thinking_mode' => $thinkingMode,
+                'charge_reminder_proposal' => $result['charge_reminder_proposal'],
+                'charge_reminder_event' => $result['charge_reminder_event'],
+                'usage' => [],
+            ]);
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=UTF-8',
+            'Cache-Control' => 'no-cache, no-transform',
+            'X-Accel-Buffering' => 'no',
+            'Connection' => 'keep-alive',
+        ]);
+    }
+
+    /**
      * Validate request inputs, conversation ownership, reply target, and authorized model selection.
      *
      * @return array<string, mixed>|JsonResponse
@@ -1990,7 +2222,7 @@ class AiAssistantController extends Controller
             'message' => 'nullable|string|max:20000',
             'conversation_id' => 'nullable|integer|min:1',
             'model' => 'nullable|string|max:200',
-            'thinking_mode' => 'nullable|string|max:20',
+            'thinking_mode' => 'nullable|string|in:off,none,on,minimal,low,medium,high,xhigh,max',
             'incognito' => 'nullable|boolean',
             'reply_to_id' => 'nullable|integer|min:1',
             'auto_execute' => 'nullable|boolean',
@@ -2110,7 +2342,8 @@ class AiAssistantController extends Controller
             $replyTo = AiMessage::forUser($user)->with('toolCalls')->find((int) $validated['reply_to_id']);
         }
 
-        $thinkingMode = $this->lm->normalizeThinkingMode(
+        $thinkingMode = $this->lm->resolveThinkingModeForModel(
+            $resolvedModel,
             $validated['thinking_mode'] ?? ($conversation?->thinking_mode ?? 'medium')
         );
 
@@ -2130,7 +2363,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Check whether the target LLM is already loaded in Unsloth Studio and auto-load it on demand.
+     * Check whether the target LLM is already loaded in the AI Engine and auto-load it on demand.
      */
     private function ensureModelLoadedIfNeeded(string $targetModel, ?callable $onStage = null): void
     {
@@ -2520,7 +2753,7 @@ class AiAssistantController extends Controller
                     }
                 }
             } catch (Throwable $e) {
-                $sqlErrors[] = 'SQL generation error: ' . $e->getMessage();
+                $sqlErrors[] = 'SQL generation error: ' . $this->lm->sanitizeClientError($e->getMessage());
                 Log::warning('[AiAssistantController] SQL generation step failed: ' . $e->getMessage());
             }
         }
@@ -2535,7 +2768,7 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Request a read-only SQL query from Unsloth Studio, automatically retrying once with a 3,500-char
+     * Request a read-only SQL query from the AI Engine, automatically retrying once with a 3,500-char
      * priority-table schema if the model rejects the prompt for context overflow.
      *
      * @param array<int, string> $priorityTables

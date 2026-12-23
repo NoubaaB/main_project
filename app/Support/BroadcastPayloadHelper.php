@@ -9,12 +9,20 @@ namespace App\Support;
 class BroadcastPayloadHelper
 {
     /**
-     * Target wire JSON budget (leaves headroom for ModelChanged envelope + Pusher escaping inside 10KB Reverb limit).
+     * Target wire JSON budget for record_data (leaves headroom for ModelChanged envelope
+     * + Pusher double-JSON escaping inside Reverb's 10KB max_message_size ceiling).
      */
-    public const MAX_WIRE_BYTES = 8200;
+    public const MAX_WIRE_BYTES = 7800;
+
+    /**
+     * Maximum JSON-escaped byte length for record_data inside Pusher's `"data":"..."` string
+     * so the full HTTP/WS frame (envelope + channels + escaped data) NEVER breaches 10,000 bytes.
+     */
+    public const MAX_ESCAPED_WIRE_BYTES = 8500;
 
     private const DATE_KEYS = [
         'date',
+        'old_date',
         'due_date',
         'effective_due_date',
         'execution_date',
@@ -83,50 +91,185 @@ class BroadcastPayloadHelper
         'is_production',
     ];
 
-    private const BULK_METADATA_KEYS = [
+    private const SCALAR_BULK_METADATA_KEYS = [
         '_is_bulk_part',
         'is_bulk_summary',
-        'updated_ids',
+        'requires_refresh',
+        'source',
+        'ai_mutation',
+        'batch_uuid',
+        'proposal_uuid',
+        'target_table',
+        'operation',
+        'date',
+        'old_date',
+        'workforce_id',
+        'price',
+        'inserted_count',
         'updated_count',
-        'changed_fields',
+        'deleted_count',
+        'rolled_back_count',
+        'delta_reverted',
+        'affected_count',
+        'affected_dates_truncated',
         'detail_updated_count',
         'detail_added_count',
         'warehouse_touched',
+    ];
+
+    private const AI_PROPOSAL_SCALAR_KEYS = [
+        'id',
+        'uuid',
+        'user_id',
+        'actor_role',
+        'conversation_id',
+        'ai_message_id',
+        'agent_run_id',
+        'module_key',
+        'action_name',
+        'operation_type',
+        'domain_service',
+        'risk_level',
+        'is_bulk',
+        'atomicity_mode',
+        'duplicate_policy',
+        'status',
+        'executable',
+        'target_count',
+        'proposal_hash',
+        'requires_challenge',
+        'challenge_phrase',
+        'acknowledgment_text',
+        'acknowledged_at',
+        'idempotency_key',
+        'expires_at',
+        'is_expired',
+        'validated_at',
+        'previewed_at',
+        'confirmed_at',
+        'cancelled_at',
+        'cancellation_reason',
+        'created_at',
+        'updated_at',
+    ];
+
+    private const AI_BATCH_SCALAR_KEYS = [
+        'id',
+        'uuid',
+        'user_id',
+        'proposal_id',
+        'target_table',
+        'module',
+        'operation_type',
+        'source_type',
+        'is_synthetic',
+        'synthetic_label',
+        'duplicate_policy',
+        'status',
+        'total_rows',
+        'valid_rows',
+        'invalid_rows',
+        'total_chunks',
+        'processed_chunks',
+        'progress_percentage',
+        'inserted_count',
+        'updated_count',
+        'skipped_count',
+        'failed_count',
+        'rolled_back_count',
+        'canonical_hash',
+        'error_summary',
+        'can_rollback',
+        'is_resumable',
+        'chunk_size',
+        'estimated_chunks',
+        'started_at',
+        'finished_at',
+        'rolled_back_at',
+        'created_at',
+        'updated_at',
+    ];
+
+    private const EMERGENCY_STUB_KEYS = [
+        'id',
+        'uuid',
+        'status',
+        'target_table',
+        'module',
+        'module_key',
+        'action_name',
+        'operation',
+        'operation_type',
+        'date',
+        'old_date',
+        'workforce_id',
+        'price',
+        'is_bulk_summary',
+        'requires_refresh',
+        'source',
+        'ai_mutation',
+        'batch_uuid',
+        'proposal_uuid',
+        'inserted_count',
+        'updated_count',
+        'deleted_count',
+        'rolled_back_count',
+        'delta_reverted',
+        'affected_count',
+        'affected_dates_truncated',
+        'warehouse_touched',
+        '_is_bulk_part',
     ];
 
     /**
      * Compact a record payload for WebSocket broadcasting ONLY.
      * Audit logs and notification snapshots keep the full uncompacted data.
      */
-    public static function compact(string $model, array $recordData): array
+    public static function compact(string $model, array $recordData, ?int $maxRawBytes = null, ?int $maxEscapedBytes = null): array
     {
         if (empty($recordData)) {
             return [];
         }
 
+        $rawBudget = max(400, $maxRawBytes ?? self::MAX_WIRE_BYTES);
+        $escapedBudget = max(450, $maxEscapedBytes ?? self::MAX_ESCAPED_WIRE_BYTES);
+
         $modelName = class_basename($model);
-        $bulkMeta = array_intersect_key($recordData, array_flip(self::BULK_METADATA_KEYS));
         $payload = self::normalizeDatesRecursive($recordData);
+
+        $scalarBulkMeta = [];
+        foreach (self::SCALAR_BULK_METADATA_KEYS as $metaKey) {
+            if (array_key_exists($metaKey, $payload) && (is_scalar($payload[$metaKey]) || $payload[$metaKey] === null)) {
+                $scalarBulkMeta[$metaKey] = $payload[$metaKey];
+            }
+        }
 
         if ($modelName === 'SupplierInvoice' || $modelName === 'ClientInvoice') {
             $payload = self::slimInvoicePayload($modelName, $payload);
+        } elseif ($modelName === 'AiMutationProposal') {
+            $payload = self::slimAiMutationProposalPayload($payload);
+        } elseif ($modelName === 'AiDataEntryBatch') {
+            $payload = self::slimAiDataEntryBatchPayload($payload);
         }
 
-        if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return array_merge($payload, $bulkMeta);
+        $candidate = array_merge($payload, $scalarBulkMeta);
+        if (self::fitsWireBudget($candidate, $rawBudget, $escapedBudget)) {
+            return $candidate;
         }
 
         // Pass 1: strip created_at / updated_at / deleted_at inside nested relations (and deleted_at at root)
         $payload = self::stripNestedTimestamps($payload, true);
-        if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return array_merge($payload, $bulkMeta);
+        $candidate = array_merge($payload, $scalarBulkMeta);
+        if (self::fitsWireBudget($candidate, $rawBudget, $escapedBudget)) {
+            return $candidate;
         }
 
         // Pass 2: strip top-level timestamps and nested verbose descriptive fields
         unset($payload['created_at'], $payload['updated_at'], $payload['deleted_at']);
         $payload = self::stripNestedKeys($payload, self::NESTED_VERBOSE_KEYS, true);
-        if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return array_merge($payload, $bulkMeta);
+        $candidate = array_merge($payload, $scalarBulkMeta);
+        if (self::fitsWireBudget($candidate, $rawBudget, $escapedBudget)) {
+            return $candidate;
         }
 
         // Pass 3: drop verbose detail/line collection arrays ONLY from wire payload & flag _ws_details_omitted
@@ -142,17 +285,19 @@ class BroadcastPayloadHelper
         if ($omitted) {
             $payload['_ws_details_omitted'] = true;
         }
-        if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-            return array_merge($payload, $bulkMeta);
+        $candidate = array_merge($payload, $scalarBulkMeta);
+        if (self::fitsWireBudget($candidate, $rawBudget, $escapedBudget)) {
+            return $candidate;
         }
 
-        // Pass 4: emergency trim of huge array/string fields so frame never breaches Reverb max_message_size
+        // Pass 4: emergency trim of huge non-essential array/string fields
         $payload['_ws_details_omitted'] = true;
-        foreach (['export_details', 'description', 'notes', 'motif', 'trucks', 'sections', 'corporals', 'warehouses'] as $heavyKey) {
+        foreach (['export_details', 'description', 'notes', 'motif', 'trucks', 'sections', 'corporals', 'warehouses', 'preview_summary', 'normalized_payload', 'chunks', 'preview_sample', 'chunk_errors', 'validation_summary', 'compensation_log'] as $heavyKey) {
             if (array_key_exists($heavyKey, $payload)) {
                 unset($payload[$heavyKey]);
-                if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-                    return array_merge($payload, $bulkMeta);
+                $candidate = array_merge($payload, $scalarBulkMeta);
+                if (self::fitsWireBudget($candidate, $rawBudget, $escapedBudget)) {
+                    return $candidate;
                 }
             }
         }
@@ -162,16 +307,212 @@ class BroadcastPayloadHelper
                 'tracking_numbers', 'reception_tracking_number', 'production_tracking_number',
                 'shipping_tracking_number', 'inventory_tracking_number', 'transfer_tracking_number',
                 'charge_ids', 'shipping_ids', 'production_ids', 'invoice_settlement', 'invoice_settlements',
-                'updated_ids', 'changed_fields', 'skipped_invoiced_ids',
+                'updated_ids', 'changed_fields', 'skipped_invoiced_ids', 'affected_ids', 'affected_dates', 'affected_months', 'workforce_ids',
             ], true)) {
                 unset($payload[$key]);
-                if (self::encodedBytes($payload) <= self::MAX_WIRE_BYTES) {
-                    return array_merge($payload, $bulkMeta);
+                $candidate = array_merge($payload, $scalarBulkMeta);
+                if (self::fitsWireBudget($candidate, $rawBudget, $escapedBudget)) {
+                    return $candidate;
                 }
             }
         }
 
-        return array_merge($payload, $bulkMeta);
+        // Pass 5: hard byte-cap guarantee — drop largest remaining arrays (keeping small positional
+        // affected_dates / workforce_ids as last resort), then truncate long strings, then minimal stub.
+        $payload = array_merge($payload, $scalarBulkMeta);
+        $payload['_ws_details_omitted'] = true;
+        $payload['_truncated'] = true;
+
+        $arraySizes = [];
+        foreach ($payload as $key => $val) {
+            if (is_array($val)) {
+                $arraySizes[$key] = self::encodedBytes([$key => $val]);
+            }
+        }
+        arsort($arraySizes, SORT_NUMERIC);
+        // Drop non-positional arrays first before ever touching affected_dates / workforce_ids
+        $positionalKeys = ['affected_dates', 'affected_months', 'workforce_ids'];
+        $orderedDropKeys = array_merge(
+            array_values(array_diff(array_keys($arraySizes), $positionalKeys)),
+            array_values(array_intersect(array_keys($arraySizes), $positionalKeys))
+        );
+        foreach ($orderedDropKeys as $key) {
+            unset($payload[$key]);
+            if (self::fitsWireBudget($payload, $rawBudget, $escapedBudget)) {
+                return $payload;
+            }
+        }
+
+        $stringSizes = [];
+        foreach ($payload as $key => $val) {
+            if (is_string($val) && strlen($val) > 200) {
+                $stringSizes[$key] = strlen($val);
+            }
+        }
+        arsort($stringSizes, SORT_NUMERIC);
+        foreach (array_keys($stringSizes) as $key) {
+            $payload[$key] = mb_strcut((string) $payload[$key], 0, 200, 'UTF-8');
+            if (self::fitsWireBudget($payload, $rawBudget, $escapedBudget)) {
+                return $payload;
+            }
+        }
+
+        if (self::fitsWireBudget($payload, $rawBudget, $escapedBudget)) {
+            return $payload;
+        }
+
+        // Final fail-safe stub: mathematically guaranteed to fit Reverb's 10KB frame ceiling
+        $stub = [];
+        foreach (self::EMERGENCY_STUB_KEYS as $stubKey) {
+            if (array_key_exists($stubKey, $payload) && (is_scalar($payload[$stubKey]) || $payload[$stubKey] === null)) {
+                $val = $payload[$stubKey];
+                $stub[$stubKey] = is_string($val) && strlen($val) > 120
+                    ? mb_strcut($val, 0, 120, 'UTF-8')
+                    : $val;
+            }
+        }
+        $stub['_ws_details_omitted'] = true;
+        $stub['_truncated'] = true;
+
+        return $stub;
+    }
+
+    /**
+     * Slim AiMutationProposal payloads for WebSocket transport while preserving lifecycle metadata
+     * and compact execution/batch status summaries.
+     */
+    private static function slimAiMutationProposalPayload(array $payload): array
+    {
+        $slim = self::pickKeys($payload, self::AI_PROPOSAL_SCALAR_KEYS);
+        $omitted = false;
+
+        if (isset($slim['acknowledgment_text']) && is_string($slim['acknowledgment_text']) && strlen($slim['acknowledgment_text']) > 160) {
+            $slim['acknowledgment_text'] = mb_strcut($slim['acknowledgment_text'], 0, 160, 'UTF-8');
+            $omitted = true;
+        }
+        if (isset($slim['cancellation_reason']) && is_string($slim['cancellation_reason']) && strlen($slim['cancellation_reason']) > 160) {
+            $slim['cancellation_reason'] = mb_strcut($slim['cancellation_reason'], 0, 160, 'UTF-8');
+            $omitted = true;
+        }
+
+        if (isset($payload['required_permissions']) && is_array($payload['required_permissions'])) {
+            $slim['required_permissions'] = array_values(array_slice($payload['required_permissions'], 0, 12));
+            if (count($payload['required_permissions']) > 12) {
+                $omitted = true;
+            }
+        }
+
+        if (isset($payload['target_identifiers']) && is_array($payload['target_identifiers'])) {
+            $slim['target_identifiers'] = array_values(array_slice($payload['target_identifiers'], 0, 10));
+            if (count($payload['target_identifiers']) > 10) {
+                $omitted = true;
+            }
+        }
+
+        if (!empty($payload['normalized_payload']) && is_array($payload['normalized_payload'])) {
+            $np = $payload['normalized_payload'];
+            $slimNp = self::pickKeys($np, [
+                'batch_uuid', 'target_table', 'module', 'operation_type', 'duplicate_policy',
+                'total_rows', 'valid_rows', 'invalid_rows', 'total_chunks',
+            ]);
+            if (!empty($slimNp)) {
+                $slim['normalized_payload'] = $slimNp;
+            }
+            if (count($np) > count($slimNp)) {
+                $omitted = true;
+            }
+        }
+
+        if (!empty($payload['preview_summary']) && is_array($payload['preview_summary'])) {
+            $ps = $payload['preview_summary'];
+            $slimPs = [];
+            foreach (['stage', 'executable', 'operation_type', 'target_count', 'summary', 'target_table', 'module', 'batch_uuid', 'estimated_inserts', 'estimated_updates', 'estimated_skips'] as $k) {
+                if (array_key_exists($k, $ps) && (is_scalar($ps[$k]) || $ps[$k] === null)) {
+                    $slimPs[$k] = is_string($ps[$k]) && strlen($ps[$k]) > 240
+                        ? mb_strcut($ps[$k], 0, 240, 'UTF-8')
+                        : $ps[$k];
+                }
+            }
+            if (!empty($ps['execution_result']) && is_array($ps['execution_result'])) {
+                $slimExec = [];
+                foreach ($ps['execution_result'] as $ek => $ev) {
+                    if (is_scalar($ev) || $ev === null) {
+                        $slimExec[$ek] = is_string($ev) && strlen($ev) > 240
+                            ? mb_strcut($ev, 0, 240, 'UTF-8')
+                            : $ev;
+                    }
+                }
+                if (!empty($slimExec)) {
+                    $slimPs['execution_result'] = $slimExec;
+                }
+            }
+            if (!empty($slimPs)) {
+                $slim['preview_summary'] = $slimPs;
+            }
+            $omitted = true;
+        }
+
+        if (!empty($payload['data_entry_batch']) && is_array($payload['data_entry_batch'])) {
+            $slim['data_entry_batch'] = self::slimAiDataEntryBatchPayload($payload['data_entry_batch']);
+            $omitted = true;
+        }
+
+        if (isset($payload['target_versions'])) {
+            $omitted = true;
+        }
+
+        if ($omitted) {
+            $slim['_ws_details_omitted'] = true;
+        }
+
+        return $slim;
+    }
+
+    /**
+     * Slim AiDataEntryBatch payloads so progress/status broadcasts stay ~1KB regardless of chunk/row count.
+     */
+    private static function slimAiDataEntryBatchPayload(array $payload): array
+    {
+        $slim = self::pickKeys($payload, self::AI_BATCH_SCALAR_KEYS);
+        $omitted = false;
+
+        if (isset($slim['error_summary']) && is_string($slim['error_summary']) && strlen($slim['error_summary']) > 300) {
+            $slim['error_summary'] = mb_strcut($slim['error_summary'], 0, 300, 'UTF-8');
+            $omitted = true;
+        }
+
+        if (!empty($payload['reconciliation']) && is_array($payload['reconciliation'])) {
+            $slimRec = [];
+            foreach ($payload['reconciliation'] as $rk => $rv) {
+                if (is_scalar($rv) || $rv === null) {
+                    $slimRec[$rk] = $rv;
+                }
+            }
+            if (!empty($slimRec)) {
+                $slim['reconciliation'] = $slimRec;
+            }
+        }
+
+        foreach (['chunks' => 'chunks_count', 'chunk_errors' => 'chunk_errors_count', 'warnings' => 'warnings_count', 'preview_sample' => 'preview_sample_count'] as $arrKey => $countKey) {
+            if (array_key_exists($arrKey, $payload) && is_array($payload[$arrKey])) {
+                $slim[$countKey] = count($payload[$arrKey]);
+                if (!empty($payload[$arrKey])) {
+                    $omitted = true;
+                }
+            }
+        }
+
+        foreach (['validation_summary', 'compensation_log'] as $heavyArr) {
+            if (!empty($payload[$heavyArr])) {
+                $omitted = true;
+            }
+        }
+
+        if ($omitted) {
+            $slim['_ws_details_omitted'] = true;
+        }
+
+        return $slim;
     }
 
     /**
@@ -387,5 +728,31 @@ class BroadcastPayloadHelper
     {
         $json = json_encode($payload);
         return $json === false ? PHP_INT_MAX : strlen($json);
+    }
+
+    /**
+     * Byte size of `$payload` after Pusher's double-JSON encoding (`"data":"<json>"`).
+     */
+    public static function wireEscapedBytes(array $payload): int
+    {
+        $json = json_encode($payload);
+        if ($json === false) {
+            return PHP_INT_MAX;
+        }
+        $escaped = json_encode($json);
+
+        return $escaped === false ? PHP_INT_MAX : strlen($escaped);
+    }
+
+    /**
+     * Check whether `$payload` fits both raw and Pusher-escaped wire budgets.
+     */
+    public static function fitsWireBudget(array $payload, ?int $maxRawBytes = null, ?int $maxEscapedBytes = null): bool
+    {
+        $rawBudget = $maxRawBytes ?? self::MAX_WIRE_BYTES;
+        $escapedBudget = $maxEscapedBytes ?? self::MAX_ESCAPED_WIRE_BYTES;
+
+        return self::encodedBytes($payload) <= $rawBudget
+            && self::wireEscapedBytes($payload) <= $escapedBudget;
     }
 }

@@ -58,6 +58,17 @@ const routes = [
                         component: () => import("@/components/jupiter_dashboard/index.vue")
                     },
                     {
+                        path: "/kpi-dashboard",
+                        name: "kpi_dashboard",
+                        keeplive: true,
+                        component: () => import("@/components/kpi_dashboard/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            const auth = useAuth();
+                            if (auth.hasExplicitPermission('dashboard.view')) next();
+                            else next({ name: 'index' });
+                        }
+                    },
+                    {
                         path: "/user-statistics",
                         name: "user_statistics",
                         keeplive: false,
@@ -82,6 +93,23 @@ const routes = [
                         beforeEnter: (to, from, next) => {
                             const auth = useAuth();
                             if (auth.isAdmin) next();
+                            else next({ name: 'index' });
+                        }
+                    },
+                    {
+                        path: "/audit-logs",
+                        name: "audit_logs",
+                        keeplive: true,
+                        component: () => import("@/components/audit_logs/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            const auth = useAuth();
+                            const allowed = [
+                                'users.manage',
+                                'ai.mutations.view_audit',
+                                'accounting.fec.view',
+                                'ai_prompt.view',
+                            ].some((perm) => auth.hasExplicitPermission(perm));
+                            if (allowed) next();
                             else next({ name: 'index' });
                         }
                     },
@@ -383,6 +411,22 @@ const routes = [
                         name: 'order_transfers_page',
                         keeplive: true,
                         component: () => import('@/components/OrderTransfer/index.vue')
+                    },
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    //  ACCOUNTING & FEC EXPORT (STAGE 8B)
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    {
+                        path: '/accounting',
+                        redirect: { name: 'accounting_fec' }
+                    },
+                    {
+                        path: '/accounting/fec',
+                        name: 'accounting_fec',
+                        keeplive: true,
+                        component: () => import('@/components/accounting/FecAccountingWorkspace/index.vue'),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission('accounting.fec.view') ? next() : next({ name: 'index' });
+                        }
                     },
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     //  WAREHOUSES

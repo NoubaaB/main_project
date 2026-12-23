@@ -20,6 +20,7 @@ class AppRouteCatalogService
         'auth',
         'login',
         'command',
+        'audit_logs',
     ];
 
     /**

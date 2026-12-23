@@ -52,6 +52,35 @@ class SupplierPaymentController extends Controller
                 return SupplierPayment::create($data);
             });
         });
+
+        // Stage 8B FEC: Non-fatal automatic draft entry generation (BQ/CA/OD journal) when FY mappings are confirmed
+        try {
+            $freshPayment = $payment->fresh();
+            if ($freshPayment) {
+                $postResult = app(\App\Services\Accounting\AccountingAutoPostingService::class)
+                    ->postSupplierPayment($freshPayment, $request->user());
+                if (($postResult['status'] ?? null) === 'created' && !empty($postResult['entry'])) {
+                    $entry = $postResult['entry'];
+                    broadcast(new \App\Events\ModelChanged(
+                        'AccountingEntry',
+                        'created',
+                        (int) ($entry['entry_number'] ?? 0),
+                        $request->user()?->name ?? 'System',
+                        [
+                            'fiscal_year' => (int) ($entry['fiscal_year'] ?? date('Y')),
+                            'entry_number' => (int) ($entry['entry_number'] ?? 0),
+                            'journal_code' => $entry['journal_code'] ?? 'BQ',
+                            'status' => $entry['status'] ?? 'draft',
+                        ],
+                        $request->user()?->id,
+                        \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
+                    ))->toOthers();
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC AutoPost] SupplierPayment #' . $payment->id . ' skipped/failed: ' . $e->getMessage());
+        }
+
         $payment->load(['supplierInvoice', 'supplier']);
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
@@ -97,6 +126,21 @@ class SupplierPaymentController extends Controller
                 $supplierPayment->update($data);
             });
         });
+
+        // Stage 8B FEC Safeguard #5: Validated accounting entries remain 100% immutable (require OD extourne)
+        try {
+            $hasValidatedEntry = \App\Models\AccountingEntry::query()
+                ->where('source_type', \App\Models\AccountingEntry::SOURCE_SUPPLIER_PAYMENT)
+                ->where('source_id', (int) $supplierPayment->id)
+                ->where('status', \App\Models\AccountingEntry::STATUS_VALIDATED)
+                ->exists();
+            if ($hasValidatedEntry) {
+                \Illuminate\Support\Facades\Log::warning("[FEC Immutability] SupplierPayment #{$supplierPayment->id} updated while a validated accounting entry exists; validated ledger entry left untouched (OD extourne required).");
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC Immutability] Check failed on SupplierPayment #' . $supplierPayment->id . ': ' . $e->getMessage());
+        }
+
         $supplierPayment->load(['supplierInvoice', 'supplier']);
 
         app(InvoiceSettlementService::class)->resolveSettledNotifications();
@@ -153,6 +197,23 @@ class SupplierPaymentController extends Controller
         }
 
         $foundIds = $payments->pluck('id')->all();
+
+        // Stage 8B FEC Safeguard #5: Validated accounting entries remain 100% immutable (require OD extourne)
+        try {
+            $validatedPaymentIds = \App\Models\AccountingEntry::query()
+                ->where('source_type', \App\Models\AccountingEntry::SOURCE_SUPPLIER_PAYMENT)
+                ->whereIn('source_id', $foundIds)
+                ->where('status', \App\Models\AccountingEntry::STATUS_VALIDATED)
+                ->distinct()
+                ->pluck('source_id')
+                ->all();
+            if (!empty($validatedPaymentIds)) {
+                \Illuminate\Support\Facades\Log::warning('[FEC Immutability] SupplierPayment(s) #' . implode(', #', $validatedPaymentIds) . ' deleted while validated accounting entries exist; validated ledger entries left untouched (OD extourne required).');
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('[FEC Immutability] Delete check failed on SupplierPayment: ' . $e->getMessage());
+        }
+
         DB::transaction(function () use ($foundIds) {
             $this->withoutObserverBroadcast(['SupplierPayment'], function () use ($foundIds) {
                 SupplierPayment::whereIn('id', $foundIds)->delete();

@@ -85,6 +85,7 @@ test('can create a shipping voucher and register stock out movement', function (
                 'total_price' => 36000,
                 'warehouse_id' => $this->warehouse->id,
                 'warehouse_operation' => 'stock_out',
+                'selected_balance_id' => $this->initialBalance->id,
                 'nbr_box' => 80,
             ]
         ]

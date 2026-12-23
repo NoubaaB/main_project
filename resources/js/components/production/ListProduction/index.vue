@@ -2292,6 +2292,28 @@ export default {
   overflow: hidden !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+  transition: left var(--nav-drawer-open-ms, 340ms) var(--nav-ease-drawer, cubic-bezier(0.42, 0, 0.58, 1));
+}
+.app-drawer-rail .lp-fullscreen-mode {
+  transition-duration: var(--nav-drawer-close-ms, 300ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-fullscreen-mode,
+  .app-drawer-rail .lp-fullscreen-mode {
+    transition: left 240ms cubic-bezier(0.42, 0, 0.58, 1) !important;
+  }
+}
+.app-drawer-mobile .lp-fullscreen-mode,
+.app-drawer-mobile.app-drawer-rail .lp-fullscreen-mode {
+  left: 0 !important;
+  transition: none !important;
+}
+@media (max-width: 959.98px) {
+  .lp-fullscreen-mode,
+  .app-drawer-rail .lp-fullscreen-mode {
+    left: 0 !important;
+    transition: none !important;
+  }
 }
 .lp-fullscreen-mode .lp-toolbar,
 .lp-fullscreen-mode .lp-active-sorts-strip {

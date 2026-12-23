@@ -411,7 +411,7 @@ it('1. enforces default disabled kill switches and blocks Shippings execution wh
     expect(config('ai_mutations.enabled'))->toBeFalse()
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse()
         ->and(config('ai_mutations.stage'))->toBe('5a_data_entry_enabled')
-        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production', 'shippings', 'data_entry']);
+        ->and(config('ai_mutations.allowed_modules'))->toBe(['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash']);
 
     $deps = spSeedDependencies();
     $user = spRoleUser('ShipKillSwitchOp', spFullOperatorPermissions());
@@ -478,7 +478,7 @@ it('1. enforces default disabled kill switches and blocks Shippings execution wh
                 'enabled' => true,
                 'stage' => '5a_data_entry_enabled',
                 'execution_allowed' => false,
-                'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings', 'data_entry'],
+                'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash'],
             ]);
 
         $this->postJson("/api/ai/mutations/proposals/{$prodProposal['proposal']->uuid}/execute", [
@@ -1846,11 +1846,11 @@ it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeShippingM
     ]));
     Sanctum::actingAs($user);
 
-    // 7a. AiToolRegistry stays exact 10 read-only tools
+    // 7a. AiToolRegistry stays exact 11 read-only tools
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $allReadOnly = $readOnlyRegistry->all();
-    expect($allReadOnly)->toHaveCount(10);
+    expect($allReadOnly)->toHaveCount(11);
     foreach ($allReadOnly as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }

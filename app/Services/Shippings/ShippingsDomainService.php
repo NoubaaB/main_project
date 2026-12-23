@@ -1926,7 +1926,9 @@ class ShippingsDomainService
         int $recordId,
         array $recordData = [],
         array $oldData = [],
-        array $extraChannels = []
+        array $extraChannels = [],
+        bool $toOthers = true,
+        array $wireMeta = []
     ): void {
         WarehouseCacheService::bumpIfRelevant($model);
 
@@ -1937,9 +1939,9 @@ class ShippingsDomainService
             $permissionMap = Notification::permissionMap();
             $permissionKey = $permissionMap[$model] ?? '';
 
-            $wireData = static::compactBroadcastPayload($model, $recordData);
+            $wireData = static::compactBroadcastPayload($model, !empty($wireMeta) ? array_merge($recordData, $wireMeta) : $recordData);
 
-            broadcast(new ModelChanged(
+            $pending = broadcast(new ModelChanged(
                 $model,
                 $action,
                 $recordId,
@@ -1948,7 +1950,10 @@ class ShippingsDomainService
                 $userId,
                 $permissionKey,
                 $extraChannels
-            ))->toOthers();
+            ));
+            if ($toOthers) {
+                $pending->toOthers();
+            }
 
             $this->invalidateBootstrapCache();
 
@@ -1975,7 +1980,8 @@ class ShippingsDomainService
         string $modelName,
         string $action,
         array $summaryData,
-        array $auditRecords = []
+        array $auditRecords = [],
+        bool $toOthers = true
     ): void {
         $actorName = trim((string) $actor->name) !== '' ? (string) $actor->name : 'System';
         $actorId = (int) $actor->id;
@@ -2062,7 +2068,7 @@ class ShippingsDomainService
             }
 
             $wireSummary = static::compactBroadcastPayload($modelName, $summaryPayload);
-            broadcast(new ModelChanged(
+            $pending = broadcast(new ModelChanged(
                 $modelName,
                 $action,
                 0,
@@ -2071,7 +2077,10 @@ class ShippingsDomainService
                 $actorId,
                 $permissionKey,
                 array_values(array_unique($extraChannels))
-            ))->toOthers();
+            ));
+            if ($toOthers) {
+                $pending->toOthers();
+            }
         } catch (Throwable $e) {
             Log::warning('[ShippingsDomainService] dispatchBulkConsolidatedSummary failed: ' . $e->getMessage());
         }

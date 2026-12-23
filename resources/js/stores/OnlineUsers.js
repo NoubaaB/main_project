@@ -24,6 +24,63 @@ const AI_SILENT_WS_MODELS = new Set([
     'AiDataEntryBatch',
 ]);
 
+const BOOTSTRAP_REFERENCE_MODELS = new Set([
+    'FishType',
+    'FishFamily',
+    'FishProcessType',
+    'PackageType',
+    'GuanoType',
+    'ChargeCategory',
+    'ProductionCategory',
+    'ShippingCategory',
+    'DetailChargeCategory',
+    'DetailProductionCategory',
+    'DetailShippingCategory',
+    'DetailInventoryCategory',
+    'WarehouseTransferCategory',
+    'Fishery',
+    'Origin',
+    'Ship',
+    'Truck',
+    'Formula',
+]);
+
+function pruneDedupCache(now = Date.now()) {
+    if (_recentWsEvents.size > 250) {
+        for (const [k, ts] of _recentWsEvents.entries()) {
+            if ((now - ts) >= WS_DEDUP_TTL_MS) {
+                _recentWsEvents.delete(k);
+            }
+        }
+    }
+}
+
+function buildAiSyncDedupKey(data) {
+    if (!data || typeof data !== 'object') return '';
+    const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
+    const batchUuid = String(rd.batch_uuid || data.batch_uuid || '').trim();
+    const proposalUuid = String(rd.proposal_uuid || data.proposal_uuid || '').trim();
+    if (!batchUuid && !proposalUuid) return '';
+    const model = String(data.model || '').split(/[\\/]/).pop();
+    if (!model || AI_SILENT_WS_MODELS.has(model)) return '';
+    const actionLower = String(data.action || '').toLowerCase();
+    const stage = (
+        actionLower === 'deleted' ||
+        Number(rd.rolled_back_count || 0) > 0 ||
+        String(rd.operation || '').toLowerCase() === 'rollback'
+    )
+        ? 'rollback'
+        : 'apply';
+    const recordId = Number(data.record_id ?? rd.id ?? 0) || 0;
+    const progressSig = batchUuid
+        ? (stage === 'rollback'
+            ? `rb:${Number(rd.rolled_back_count || 0)}`
+            : `${Number(rd.inserted_count || 0)}:${Number(rd.updated_count || 0)}:${Number(rd.rolled_back_count || 0)}`)
+        : '';
+    const scopeKey = batchUuid ? `batch:${batchUuid}` : `proposal:${proposalUuid}`;
+    return `ai-sync|${model}|${scopeKey}|${stage}|${recordId}|${progressSig}`;
+}
+
 function buildWsDedupKey(data) {
     const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
     const updatedIds = Array.isArray(rd.updated_ids) ? rd.updated_ids.join(',') : '';
@@ -31,6 +88,7 @@ function buildWsDedupKey(data) {
         ? 'bulk-summary'
         : ((rd._is_bulk_part || data._is_bulk_part) ? 'bulk-part' : 'single');
     const changedFields = Array.isArray(rd.changed_fields) ? rd.changed_fields.join(',') : '';
+    const sourceRef = String(rd.batch_uuid || data.batch_uuid || rd.proposal_uuid || data.proposal_uuid || '').trim();
     return [
         data.model || '',
         data.action || '',
@@ -40,6 +98,7 @@ function buildWsDedupKey(data) {
         bulkKind,
         updatedIds,
         changedFields,
+        sourceRef,
     ].join('|');
 }
 
@@ -52,35 +111,130 @@ function isDuplicateWsEvent(data) {
     if (prev && (now - prev) < ttl) {
         return true;
     }
-    _recentWsEvents.set(key, now);
-    if (_recentWsEvents.size > 250) {
-        for (const [k, ts] of _recentWsEvents.entries()) {
-            if ((now - ts) >= WS_DEDUP_TTL_MS) {
-                _recentWsEvents.delete(k);
-            }
+
+    const aiKey = buildAiSyncDedupKey(data);
+    if (aiKey) {
+        const aiPrev = _recentWsEvents.get(aiKey);
+        if (aiPrev && (now - aiPrev) < WS_DEDUP_TTL_MS) {
+            _recentWsEvents.set(key, now);
+            return true;
         }
+        _recentWsEvents.set(aiKey, now);
     }
+
+    _recentWsEvents.set(key, now);
+    pruneDedupCache(now);
     return false;
+}
+
+const ACCOUNTING_FEC_WS_MODELS = new Set([
+    'AccountingEntry',
+    'AccountingAccount',
+    'AccountingAccountMapping',
+    'AccountingFecSetting',
+    'AccountingFecExport',
+]);
+
+function hasExplicitWsRolePermission(auth, permissionKey) {
+    if (!auth?.user || auth.user.is_active === false) return false;
+    if (!permissionKey) return true;
+    const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
+    return perms.includes(permissionKey);
 }
 
 function formatBulkSummarySnackbar(data) {
     const rd = (data.record_data && typeof data.record_data === 'object') ? data.record_data : {};
-    const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
+    const t = (key, params) => {
+        try {
+            if (i18n?.global?.t) {
+                const res = i18n.global.t(key, params);
+                if (res && res !== key) return res;
+            }
+        } catch {
+            // ignore i18n lookup failure
+        }
+        return key;
+    };
     const actor = data.user_name || t('system');
     const moduleKeyMap = {
         Charge: 'charges',
         Production: 'productions',
         Shipping: 'shippings',
+        FortnightActivity: 'fortnight_activities',
+        Workforce: 'workforces',
+        Team: 'teams',
+        Corporal: 'corporals',
+        Section: 'sections',
+        WorkforceMovement: 'workforce_movements',
+        SparePart: 'spare_parts',
+        SparePartCategory: 'spare_part_categories_title',
+        SparePartMovement: 'spare_parts_movements_journal',
+        Warehouse: 'warehouses',
+        WarehouseCategory: 'warehouse_categories',
+        FishType: 'fish_types',
+        FishFamily: 'fish_families',
+        FishProcessType: 'fish_process_types',
+        PackageType: 'package_types',
+        GuanoType: 'guano_types',
+        ChargeCategory: 'charge_categories',
+        ProductionCategory: 'production_categories',
+        ShippingCategory: 'shipping_categories',
+        DetailChargeCategory: 'detail_charge_categories',
+        DetailProductionCategory: 'detail_production_categories',
+        DetailShippingCategory: 'detail_shipping_categories',
+        DetailInventoryCategory: 'detail_inventory_categories',
+        WarehouseTransferCategory: 'warehouse_transfer_categories',
+        Fishery: 'fisheries',
+        Origin: 'origins',
+        Ship: 'ships',
+        Truck: 'trucks',
+        Client: 'clients',
+        Supplier: 'suppliers',
+        BankName: 'bank_names',
+        Inventory: 'inventories',
+        WarehouseTransfer: 'warehouse_transfers',
+        SupplierInvoice: 'supplier_invoices',
+        ClientInvoice: 'client_invoices',
     };
-    const moduleLabel = t(moduleKeyMap[data.model] || String(data.model || 'record').toLowerCase());
+    const rawModel = String(data.model || 'record');
+    const mappedKey = moduleKeyMap[rawModel];
+    const moduleLabel = mappedKey ? t(mappedKey) : rawModel;
+
+    const insertedCount = Number(rd.inserted_count ?? 0);
     const updatedCount = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
+    const deletedCount = Number(rd.deleted_count ?? 0);
+    const rolledBackCount = Number(rd.rolled_back_count ?? 0);
+    const affectedCount = Number(
+        rd.affected_count ?? (insertedCount + updatedCount + deletedCount + rolledBackCount)
+    );
     const detailUpdated = Number(rd.detail_updated_count ?? 0);
     const detailAdded = Number(rd.detail_added_count ?? 0);
-    const parts = [t('bulk_ws_summary_records', { count: updatedCount, module: moduleLabel })];
+    const isAiSource = rd.source === 'ai_data_entry' || rd.source === 'ai_mutation' || Boolean(rd.ai_mutation);
+
+    const parts = [];
+    if (rolledBackCount > 0) {
+        parts.push(t('bulk_ws_summary_rolled_back', { count: rolledBackCount, module: moduleLabel }));
+    } else if (insertedCount > 0 && updatedCount > 0) {
+        parts.push(t('bulk_ws_summary_created', { count: insertedCount, module: moduleLabel }));
+        parts.push(t('bulk_ws_summary_updated_count', { count: updatedCount }));
+    } else if (insertedCount > 0) {
+        parts.push(t('bulk_ws_summary_created', { count: insertedCount, module: moduleLabel }));
+    } else if (deletedCount > 0) {
+        parts.push(t('bulk_ws_summary_deleted', { count: deletedCount, module: moduleLabel }));
+    } else if (updatedCount > 0) {
+        parts.push(t('bulk_ws_summary_records', { count: updatedCount, module: moduleLabel }));
+    } else if (affectedCount > 0) {
+        parts.push(t('bulk_ws_summary_synced', { count: affectedCount, module: moduleLabel }));
+    } else {
+        parts.push(t('bulk_ws_summary_module_synced', { module: moduleLabel }));
+    }
+
     if (detailUpdated > 0) parts.push(t('bulk_ws_summary_details_updated', { count: detailUpdated }));
     if (detailAdded > 0) parts.push(t('bulk_ws_summary_details_added', { count: detailAdded }));
     if (rd.warehouse_touched) parts.push(t('bulk_warehouse_synced'));
-    return `${actor}: ${parts.join(' • ')}`;
+
+    const prefix = isAiSource ? `${t('ai_ws_summary_prefix')} • ` : '';
+    return `${prefix}${actor}: ${parts.join(' • ')}`;
 }
 
 // Import all stores that can be updated via WebSocket
@@ -127,6 +281,7 @@ import { useSupplierPayment } from '@/stores/SupplierPayment';
 import { useClientPayment } from '@/stores/ClientPayment';
 import { useDueInvoices } from '@/stores/DueInvoices';
 import { useSparePart } from '@/stores/SparePart';
+import { useAccountingFec, ACCOUNTING_FEC_SOURCE_MODELS } from '@/stores/AccountingFec';
 
 export const useOnlineUsers = defineStore('OnlineUsers', {
     state: () => ({
@@ -215,6 +370,9 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('client_invoices.view')) {
                 targets.push('accounting');
             }
+            if (hasExplicitWsRolePermission(auth, 'accounting.fec.view')) {
+                targets.push('accounting-fec');
+            }
             if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('supplier_invoices.settlement')) {
                 targets.push('supplier-invoices');
             }
@@ -274,6 +432,77 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             this._connected = false;
         },
 
+        hasRecentAiDomainSync(data) {
+            const aiKey = buildAiSyncDedupKey(data);
+            if (!aiKey) return false;
+            const prev = _recentWsEvents.get(aiKey);
+            return Boolean(prev && (Date.now() - prev) < WS_DEDUP_TTL_MS);
+        },
+
+        markDomainSyncDedup(data) {
+            const now = Date.now();
+            const aiKey = buildAiSyncDedupKey(data);
+            if (aiKey) {
+                _recentWsEvents.set(aiKey, now);
+            }
+            const wsKey = buildWsDedupKey(data);
+            if (wsKey) {
+                _recentWsEvents.set(wsKey, now);
+            }
+            pruneDedupCache(now);
+        },
+
+        /**
+         * Synchronize a locally-confirmed AI domain mutation (Data Entry or Stage 4B/4D/4E/4F)
+         * immediately across Pinia stores and mounted/keep-alive pages, deduplicated against
+         * the matching Reverb WebSocket broadcast.
+         */
+        syncLocalDomainModelChange(data) {
+            if (!data || !data.model) return false;
+            if (this.hasRecentAiDomainSync(data)) {
+                return false;
+            }
+            this.markDomainSyncDedup(data);
+
+            const localEvent = {
+                ...data,
+                _local: true,
+            };
+
+            const normalizedModel = String(localEvent.model || '').split(/[\\/]/).pop();
+            if (!AI_SILENT_WS_MODELS.has(normalizedModel)) {
+                this.updateLocalStore(localEvent);
+            }
+
+            mitt.emit('model-changed', localEvent);
+
+            const rd = (localEvent.record_data && typeof localEvent.record_data === 'object') ? localEvent.record_data : {};
+            if ((rd.is_bulk_summary || localEvent.is_bulk_summary) && rd.warehouse_touched && normalizedModel !== 'WarehouseBalance') {
+                const wbEvent = {
+                    model: 'WarehouseBalance',
+                    action: 'updated',
+                    record_id: 0,
+                    record_data: {
+                        warehouse_touched: true,
+                        is_bulk_summary: true,
+                        requires_refresh: true,
+                        source: rd.source || 'ai_mutation',
+                        ...(rd.proposal_uuid ? { proposal_uuid: rd.proposal_uuid } : {}),
+                        ...(rd.batch_uuid ? { batch_uuid: rd.batch_uuid } : {}),
+                    },
+                    actor_id: localEvent.actor_id,
+                    user_name: localEvent.user_name,
+                    timestamp: localEvent.timestamp,
+                    _local: true,
+                };
+                if (!this.hasRecentAiDomainSync(wbEvent)) {
+                    this.markDomainSyncDedup(wbEvent);
+                    mitt.emit('model-changed', wbEvent);
+                }
+            }
+            return true;
+        },
+
         /**
          * Handle incoming model change events.
          * 1) Deduplicate frames received across public & private subscribed channels
@@ -301,12 +530,86 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
 
             const rawModel = String(data.model || '');
             const normalizedModel = rawModel.split(/[\\/]/).pop();
+            const isChargeReminderModel = normalizedModel === 'ChargeReminder' || normalizedModel === 'charge_reminder';
+            const isAccountingFecModel = ACCOUNTING_FEC_WS_MODELS.has(normalizedModel);
             const isAiSilentModel = AI_SILENT_WS_MODELS.has(normalizedModel);
+            const hasAccountingFecPerm = !isAccountingFecModel
+                ? hasPerm
+                : (
+                    hasExplicitWsRolePermission(auth, 'accounting.fec.view') &&
+                    (!data.permission_key || hasExplicitWsRolePermission(auth, data.permission_key))
+                );
+            const hasChargeReminderPerm = !isChargeReminderModel
+                ? hasPerm
+                : (
+                    hasExplicitWsRolePermission(auth, data.permission_key || 'charges.view') &&
+                    hasExplicitWsRolePermission(auth, 'charges.view') &&
+                    (!Array.isArray(rd.required_permissions) || rd.required_permissions.every((p) => hasExplicitWsRolePermission(auth, p)))
+                );
 
-            // Only show snackbar + notification to OTHER users, never for local optimistic emits or the actor.
-            // Individual bulk part broadcasts (_is_bulk_part) update caches silently while is_bulk_summary fires ONE alert.
-            // AI-specific models are handled directly by aiChat.handleRealtimeEvent() via mitt to avoid duplicate snackbars.
-            if (!isOwnAction && !isBulkPart && !isAiSilentModel) {
+            // Stage 8A: User-scoped ChargeReminder threshold alerts (strict owner-only, ZERO isSuperAdmin bypass, delivered even if actor === owner)
+            if (isChargeReminderModel && !isLocal && (data.action === 'threshold_reached' || data.action === 'triggered')) {
+                const targetUserId = rd.target_user_id ?? rd.user_id ?? data.user_id ?? null;
+                const isStrictOwner = Boolean(
+                    auth.user?.id &&
+                    targetUserId !== null &&
+                    targetUserId !== undefined &&
+                    Number(targetUserId) === Number(auth.user.id)
+                );
+                if (isStrictOwner && hasChargeReminderPerm) {
+                    const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
+                    const metricKey = rd.metric ? `charge_reminder_metric_${rd.metric}` : 'charge_reminder_metric_total_weight';
+                    const metricLabel = rd.metric_label || t(metricKey);
+                    const unit = (rd.unit === 'kg' || rd.unit === 'Kg' || rd.metric === 'total_weight') ? 'Kg' : (rd.unit || 'MAD');
+                    const actualVal = rd.triggered_value ?? rd.actual_value ?? rd.current_value ?? null;
+                    const scopeStr = rd.charge_label || rd.charge_number || (rd.charge_id ? `${t('charge')} #${rd.charge_id}` : t('charge_reminder_scope_global'));
+                    const alertTitle = rd.title || t('notification_charge_reminder');
+                    const thresholdText = rd.threshold_value !== undefined && rd.threshold_value !== null
+                        ? `${rd.operator || '>='} ${rd.threshold_value} ${unit}`
+                        : '';
+                    const actualText = actualVal !== null && actualVal !== undefined ? `${actualVal} ${unit}` : '—';
+                    const alertMsg = rd.message || `${scopeStr} — ${metricLabel}: ${actualText} (${thresholdText})`;
+
+                    this.showSnackbar(`${alertTitle}: ${alertMsg}`, '#42A5F5');
+
+                    try {
+                        const toastStore = useNotification();
+                        toastStore.push({
+                            title: alertTitle,
+                            message: rd.message || scopeStr,
+                            icon: 'mdi-bell-ring-outline',
+                            color: '#42A5F5',
+                            fields: [
+                                { label: t('scope'), value: scopeStr, icon: 'mdi-truck-delivery-outline' },
+                                { label: t('charge_reminder_metric_label'), value: metricLabel, icon: 'mdi-tune-variant' },
+                                actualVal !== null && actualVal !== undefined
+                                    ? { label: t('charge_reminder_current_value'), value: actualText, icon: 'mdi-chart-line' }
+                                    : null,
+                                thresholdText
+                                    ? { label: t('charge_reminder_threshold'), value: thresholdText, icon: 'mdi-gauge' }
+                                    : null,
+                            ].filter(Boolean),
+                            duration: 9000,
+                        });
+                    } catch (e) {
+                        console.warn('[WebSocket] Failed to push ChargeReminder toast:', e);
+                    }
+
+                    try {
+                        const notifCenter = useNotificationCenter();
+                        notifCenter.handleRealtimeNotification(data);
+                    } catch (e) {
+                        console.warn('[WebSocket] Failed to push ChargeReminder notification:', e);
+                    }
+
+                    try {
+                        const webPush = useWebPush();
+                        webPush.notifyModelChange(data);
+                    } catch (e) {
+                        console.warn('[WebPush] Failed to trigger ChargeReminder desktop notification:', e);
+                    }
+                }
+            } else if (!isOwnAction && !isBulkPart && !isAiSilentModel) {
                 const t = (key, params) => (i18n?.global?.t ? i18n.global.t(key, params) : key);
                 let shouldAlertUser = true;
 
@@ -367,9 +670,32 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                             console.warn('[WebSocket] Failed to push AiTriggerAlert toast:', e);
                         }
                     }
+                } else if (isAccountingFecModel) {
+                    shouldAlertUser = Boolean(hasAccountingFecPerm);
+                    if (shouldAlertUser) {
+                        const actor = data.user_name || t('system');
+                        const fy = rd.fiscal_year ? ` (${rd.fiscal_year})` : '';
+                        const fecLabelMap = {
+                            AccountingEntry: t('fec_ws_model_entry'),
+                            AccountingAccount: t('fec_ws_model_account'),
+                            AccountingAccountMapping: t('fec_ws_model_mapping'),
+                            AccountingFecSetting: t('fec_ws_model_setting'),
+                            AccountingFecExport: t('fec_ws_model_export'),
+                        };
+                        const modelLabel = fecLabelMap[normalizedModel] || t('accounting_fec');
+                        const refHint = rd.entry_number
+                            ? ` #${rd.entry_number}`
+                            : (rd.filename ? ` — ${rd.filename}` : (rd.code ? ` ${rd.code}` : ''));
+                        const countHint = rd.created_entries !== undefined
+                            ? ` • +${Number(rd.created_entries)}`
+                            : (rd.updated_count !== undefined ? ` • ${Number(rd.updated_count)}` : '');
+                        const actionLabel = data.action || 'updated';
+                        this.showSnackbar(`${actor}: ${modelLabel}${refHint}${fy}${countHint} (${actionLabel})`, '#7B1FA2');
+                    }
                 } else if (isBulkSummary) {
                     if (hasPerm) {
-                        this.showSnackbar(formatBulkSummarySnackbar(data), 'info');
+                        const isAiSource = rd.source === 'ai_data_entry' || rd.source === 'ai_mutation' || Boolean(rd.ai_mutation);
+                        this.showSnackbar(formatBulkSummarySnackbar(data), isAiSource ? '#42A5F5' : 'info');
                     } else {
                         shouldAlertUser = false;
                     }
@@ -400,6 +726,8 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                             this.showSnackbar(`${actor} ${actionLabel} ${catLabel}`, '#2563EB');
                         }
                     }
+                } else if (isChargeReminderModel) {
+                    shouldAlertUser = false;
                 } else {
                     const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
                     const actionLabel = actionLabels[data.action] || data.action;
@@ -425,9 +753,28 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 }
             }
 
-            // Always update local store list for single-record events (skip aggregate bulk summary row id=0 and AI-managed models)
-            if (!isBulkSummary && !isAiSilentModel) {
+            // Always update local Pinia stores (both single-record patches and bulk summary refetches)
+            if (!isAiSilentModel && (!isAccountingFecModel || hasAccountingFecPerm)) {
                 this.updateLocalStore(data);
+            }
+
+            // Re-sync authorized private channels if Role or User permissions changed at runtime
+            if ((normalizedModel === 'Role' || normalizedModel === 'User') && !isLocal) {
+                try {
+                    const authStore = useAuth();
+                    const refreshPromise = typeof authStore.refreshBootstrapLists === 'function'
+                        ? authStore.refreshBootstrapLists()
+                        : Promise.resolve();
+                    Promise.resolve(refreshPromise)
+                        .then(() => {
+                            if (this._connected) {
+                                this._subscribeAuthorizedChannels();
+                            }
+                        })
+                        .catch(() => {});
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to refresh channels after Role/User change:', e);
+                }
             }
 
             // RecordIssue real-time handling (notify User B / notify User A / update counts)
@@ -464,20 +811,38 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 }
             }
 
-            // Emit event for DataTable-based pages (Charge, Production, Shipping, Warehouses, etc.) to patch surgically
-            mitt.emit('model-changed', data);
+            // Emit event for DataTable-based pages (Charge, Production, Shipping, Warehouses, etc.) to patch surgically.
+            // Attach _isOwnAction (without setting _local) so pages refresh data while suppressing duplicate actor snackbars.
+            if (!isAccountingFecModel || hasAccountingFecPerm) {
+                const emittedData = isOwnAction && !isLocal
+                    ? { ...data, _isOwnAction: true }
+                    : data;
+                mitt.emit('model-changed', emittedData);
+            }
 
             // If a bulk summary touched warehouses, notify Warehouse listeners once if not already WarehouseBalance
             if (isBulkSummary && rd.warehouse_touched && data.model !== 'WarehouseBalance') {
-                mitt.emit('model-changed', {
+                const wbWsEvent = {
                     model: 'WarehouseBalance',
                     action: 'updated',
                     record_id: 0,
-                    record_data: { warehouse_touched: true, is_bulk_summary: true },
+                    record_data: {
+                        warehouse_touched: true,
+                        is_bulk_summary: true,
+                        ...(rd.requires_refresh ? { requires_refresh: true } : {}),
+                        ...(rd.source ? { source: rd.source } : {}),
+                        ...(rd.proposal_uuid ? { proposal_uuid: rd.proposal_uuid } : {}),
+                        ...(rd.batch_uuid ? { batch_uuid: rd.batch_uuid } : {}),
+                    },
                     actor_id: data.actor_id,
                     user_name: data.user_name,
                     timestamp: data.timestamp,
-                });
+                    ...(isOwnAction && !isLocal ? { _isOwnAction: true } : {}),
+                };
+                if (!this.hasRecentAiDomainSync(wbWsEvent)) {
+                    this.markDomainSyncDedup(wbWsEvent);
+                    mitt.emit('model-changed', wbWsEvent);
+                }
             }
         },
 
@@ -595,16 +960,136 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
         },
 
         /**
+         * Refresh cached Pinia stores on bulk / summary WebSocket or AI Data Entry events.
+         */
+        refreshStoreForBulk(model, data = {}) {
+            if (!model) return;
+            const auth = useAuth();
+
+            if (BOOTSTRAP_REFERENCE_MODELS.has(model)) {
+                if (typeof auth.refreshBootstrapLists === 'function') {
+                    auth.refreshBootstrapLists().catch(() => {});
+                }
+                return;
+            }
+
+            const handlers = {
+                CompanySetting: () => {
+                    const csStore = useCompanySettings();
+                    const rd = data?.record_data;
+                    if (rd && typeof rd === 'object' && (rd.settings || rd.fiscal_context)) {
+                        csStore.setSettings(rd);
+                    } else if (typeof csStore.fetchSettings === 'function') {
+                        csStore.fetchSettings();
+                    }
+                },
+                Corporal: () => {
+                    const st = useCorporal();
+                    if (typeof st.fetch === 'function') st.fetch();
+                },
+                Section: () => {
+                    const st = useSection();
+                    if (typeof st.fetch === 'function') st.fetch();
+                },
+                Workforce: () => {
+                    const st = useWorkforce();
+                    if (typeof st.fetch === 'function') st.fetch();
+                    const wm = useWorkforceMovement();
+                    if (Array.isArray(wm.absences) && wm.absences.length > 0 && typeof wm.fetchAbsences === 'function') {
+                        wm.fetchAbsences().catch(() => {});
+                    }
+                },
+                Team: () => {
+                    const st = useTeam();
+                    if (typeof st.fetch === 'function') st.fetch();
+                },
+                WorkforceMovement: () => {
+                    const wm = useWorkforceMovement();
+                    if (Array.isArray(wm.absences) && wm.absences.length > 0 && typeof wm.fetchAbsences === 'function') {
+                        wm.fetchAbsences().catch(() => {});
+                    }
+                },
+                SupplierPaymentOrder: () => {
+                    const st = useSupplierPaymentOrder();
+                    if (st.hasFetched && typeof st.fetchOrders === 'function') {
+                        st.fetchOrders(st.lastFetchParams || {}, { force: true }).catch(() => {});
+                    }
+                },
+                SparePart: () => {
+                    const spStore = useSparePart();
+                    if (typeof spStore.handleWsUpdate === 'function') {
+                        spStore.handleWsUpdate({ model: 'SparePart', action: 'refresh', record_id: 0, record_data: data?.record_data || { is_bulk_summary: true } });
+                    }
+                    if (typeof spStore.invalidateSummary === 'function') spStore.invalidateSummary();
+                },
+                SparePartCategory: () => {
+                    const spStore = useSparePart();
+                    if (typeof spStore.handleWsUpdate === 'function') {
+                        spStore.handleWsUpdate({ model: 'SparePartCategory', action: 'refresh', record_id: 0, record_data: data?.record_data || { is_bulk_summary: true } });
+                    }
+                },
+                SparePartMovement: () => {
+                    const spStore = useSparePart();
+                    if (typeof spStore.handleWsUpdate === 'function') {
+                        spStore.handleWsUpdate({ model: 'SparePartMovement', action: 'refresh', record_id: 0, record_data: data?.record_data || { is_bulk_summary: true } });
+                    }
+                    if (typeof spStore.invalidateSummary === 'function') spStore.invalidateSummary();
+                },
+                Warehouse: () => {
+                    const st = useWarehouse();
+                    if (typeof st.fetchWarehouses === 'function') st.fetchWarehouses();
+                },
+                WarehouseCategory: () => {
+                    const st = useWarehouse();
+                    if (typeof st.fetchCategories === 'function') st.fetchCategories(true);
+                },
+                Client: () => {
+                    const st = useClient();
+                    if (typeof st.fetchClients === 'function') st.fetchClients();
+                },
+                Supplier: () => {
+                    const st = useSupplier();
+                    if (typeof st.fetchSuppliers === 'function') st.fetchSuppliers();
+                },
+                BankName: () => {
+                    const st = useBankName();
+                    if (typeof st.fetchAll === 'function') st.fetchAll();
+                },
+                FortnightSetting: () => {
+                    const st = useFortnightSetting();
+                    if (typeof st.fetch === 'function') st.fetch();
+                },
+                CustomChart: () => {
+                    const st = useCustomChart();
+                    if (typeof st.fetch === 'function') st.fetch();
+                },
+                StaticCharge: () => {
+                    const st = useStaticCharge();
+                    if (typeof st.fetch === 'function') st.fetch();
+                },
+            };
+
+            const fn = handlers[model];
+            if (fn) {
+                try {
+                    fn();
+                } catch (e) {
+                    console.warn(`[WebSocket] Bulk refresh failed for ${model}:`, e);
+                }
+            }
+        },
+
+        /**
          * Reactively update the Pinia store list.
          */
         updateLocalStore(data) {
-            const { model, action, recordId, recordData, isBulk } = extractWsPayload(data);
+            const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = extractWsPayload(data);
 
             // CompanySetting is a key-value store (record_id may be 0 or null); handle before bulk guard
             if (model === 'CompanySetting') {
                 try {
                     const csStore = useCompanySettings();
-                    if (recordData && typeof recordData === 'object') {
+                    if (recordData && typeof recordData === 'object' && !isBulkSummary) {
                         csStore.setSettings(recordData);
                     } else {
                         csStore.fetchSettings();
@@ -613,6 +1098,20 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     console.warn('[WebSocket] Failed to update CompanySettings:', e);
                 }
                 return;
+            }
+
+            if (ACCOUNTING_FEC_WS_MODELS.has(model) || ACCOUNTING_FEC_SOURCE_MODELS.has(model)) {
+                try {
+                    const auth = useAuth();
+                    if (hasExplicitWsRolePermission(auth, 'accounting.fec.view')) {
+                        useAccountingFec().handleWsUpdate(data);
+                    }
+                } catch (e) {
+                    console.warn(`[WebSocket] Failed to update AccountingFec for ${model}:`, e);
+                }
+                if (ACCOUNTING_FEC_WS_MODELS.has(model)) {
+                    return;
+                }
             }
 
             if (model === 'WorkforceMovement') {
@@ -626,9 +1125,11 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     if (typeof spStore.handleWsUpdate === 'function') {
                         spStore.handleWsUpdate({
                             model,
-                            action,
-                            record_id: recordId,
+                            action: (isBulk || isBulkSummary) ? 'refresh' : action,
+                            record_id: (isBulk || isBulkSummary) ? 0 : recordId,
                             record_data: recordData,
+                            is_bulk_summary: isBulkSummary,
+                            requires_refresh: requiresRefresh,
                         });
                     }
                     if (model !== 'SparePartCategory' && typeof spStore.invalidateSummary === 'function') {
@@ -685,26 +1186,8 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 return;
             }
 
-            if (isBulk) {
-                const fetchableStores = {
-                    'Corporal': () => useCorporal(),
-                    'Section': () => useSection(),
-                    'Workforce': () => useWorkforce(),
-                    'Team': () => useTeam(),
-                    'SupplierPaymentOrder': () => useSupplierPaymentOrder(),
-                };
-                if (fetchableStores[model]) {
-                    try {
-                        const st = fetchableStores[model]();
-                        if (model === 'SupplierPaymentOrder') {
-                            if (st.hasFetched && typeof st.fetchOrders === 'function') {
-                                st.fetchOrders(st.lastFetchParams || {}, { force: true }).catch(() => {});
-                            }
-                        } else if (typeof st.fetch === 'function' && Array.isArray(st.list) && st.list.length > 0) {
-                            st.fetch();
-                        }
-                    } catch (e) { /* ignore */ }
-                }
+            if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
+                this.refreshStoreForBulk(model, data);
                 return;
             }
 

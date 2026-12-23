@@ -862,9 +862,9 @@ export default {
     },
     _onMC(d) {
       if (!d) return;
-      const { model, action, recordId, recordData, isBulk, isLocal } = extractWsPayload(d);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(d);
       if (model !== 'Workforce') return;
-      if (isBulk) {
+      if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
         this.fetchData(true);
         return;
       }

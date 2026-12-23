@@ -85,6 +85,7 @@ class Notification extends Model
     {
         return [
             'Charge'             => 'charges.view',
+            'charge_reminder'    => 'charges.view',
             'Production'         => 'production.view',
             'Shipping'           => 'shippings.view',
             'Inventory'          => 'inventory.view',
@@ -115,6 +116,7 @@ class Notification extends Model
     {
         return [
             'Charge'             => 'view_charge',
+            'charge_reminder'    => 'view_charge',
             'Production'         => 'view_production',
             'Shipping'           => 'view_shipping',
             'Inventory'          => 'edit_inventory',

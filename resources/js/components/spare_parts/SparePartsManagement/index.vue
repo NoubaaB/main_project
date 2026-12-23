@@ -2772,7 +2772,13 @@ export default {
     },
     onModelChanged(d) {
       if (!d) return;
-      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(d);
+      const actorId = Number(d.actor_id || d.user_id || 0);
+      const isOwnActor = Boolean(
+        isLocal ||
+        d?._isOwnAction ||
+        (actorId > 0 && actorId === Number(this.auth.user?.id || 0))
+      );
 
       if (model === 'SupplierInvoice' || model === 'ClientInvoice') {
         this._lastWsSeq = getWsReconnectSeq();
@@ -2805,7 +2811,7 @@ export default {
           this.markRecentlyInvoicedMovements(movementIds);
         }
 
-        if (!isLocal && this._isActive && touchesSpareParts && Number(d.actor_id || d.user_id || 0) !== Number(this.auth.user?.id || 0)) {
+        if (!isOwnActor && this._isActive && touchesSpareParts) {
           const actor = d.user_name || '';
           const trackingText = this.formatInvoiceBadge(recordData, recordId);
           const totalTtc = Number(recordData?.total_ttc ?? recordData?.total_price ?? 0);
@@ -2846,22 +2852,77 @@ export default {
         return;
       }
 
-      if (!isLocal && this._isActive && Number(d.actor_id || d.user_id || 0) !== Number(this.auth.user?.id || 0)) {
+      if (!isOwnActor && this._isActive) {
         const actor = d.user_name || '';
+        const rd = (recordData && typeof recordData === 'object') ? recordData : {};
+        const hasDeletedIds = action === 'deleted' && Array.isArray(rd.deleted_ids) && rd.deleted_ids.length > 0;
+        const isBulkEvent = Boolean(
+          isBulk ||
+          isBulkSummary ||
+          (requiresRefresh && !recordId) ||
+          (!recordId && !hasDeletedIds)
+        );
+
+        if (isBulkEvent) {
+          const moduleLabel = model === 'SparePartMovement'
+            ? this.$t('spare_parts_movements_journal')
+            : (model === 'SparePartCategory' ? this.$t('spare_part_categories_title') : this.$t('spare_parts'));
+          const inserted = Number(rd.inserted_count ?? 0);
+          const updated = Number(rd.updated_count ?? (Array.isArray(rd.updated_ids) ? rd.updated_ids.length : 0));
+          const deleted = Number(rd.deleted_count ?? 0);
+          const rolledBack = Number(rd.rolled_back_count ?? 0);
+          const affected = Number(rd.affected_count ?? (inserted + updated + deleted + rolledBack));
+          const parts = [];
+          if (rolledBack > 0) {
+            parts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBack, module: moduleLabel }));
+          } else {
+            if (inserted > 0) parts.push(this.$t('bulk_ws_summary_created', { count: inserted, module: moduleLabel }));
+            if (updated > 0) {
+              parts.push(
+                inserted > 0
+                  ? this.$t('bulk_ws_summary_updated_count', { count: updated })
+                  : this.$t('bulk_ws_summary_records', { count: updated, module: moduleLabel })
+              );
+            }
+            if (deleted > 0) parts.push(this.$t('bulk_ws_summary_deleted', { count: deleted, module: moduleLabel }));
+            if (!parts.length) {
+              parts.push(
+                affected > 0
+                  ? this.$t('bulk_ws_summary_synced', { count: affected, module: moduleLabel })
+                  : this.$t('bulk_ws_summary_module_synced', { module: moduleLabel })
+              );
+            }
+          }
+          const source = String(rd.source ?? d.source ?? '').toLowerCase();
+          const isAiSource = source === 'ai_data_entry' || source === 'ai_mutation' || Boolean(rd.ai_mutation);
+          this.showSummarySnackbar({
+            title: isAiSource
+              ? `${this.$t('ai_ws_summary_prefix')} • ${this.$t('realtime_sync')}`
+              : `${this.$t('realtime_sync')}: ${moduleLabel}`,
+            partLabel: parts.join(' • '),
+            actor,
+            color: rolledBack > 0 ? 'warning' : (deleted > 0 && !inserted && !updated ? 'error' : '#2563EB'),
+          });
+          return;
+        }
+
         if (model === 'SparePartMovement' && recordData) {
           const mLabel = this.$t(`spare_part_movement_${recordData.type || 'stock_out'}`);
           const unit = recordData.spare_part?.unit || 'pcs';
           const delta = Number(recordData.quantity_delta || 0);
+          const hasStockRange = recordData.stock_before !== undefined && recordData.stock_after !== undefined;
           this.showSummarySnackbar({
-            title: `${mLabel} (${recordData.reference || `#${recordId}`})`,
-            partLabel: recordData.spare_part ? `${recordData.spare_part.reference} — ${recordData.spare_part.name}` : '',
+            title: `${mLabel} (${recordData.reference || (recordId ? `#${recordId}` : '')})`,
+            partLabel: recordData.spare_part ? [recordData.spare_part.reference, recordData.spare_part.name].filter(Boolean).join(' — ') : '',
             detail: [recordData.recipient_name || recordData.supplier?.name, recordData.machine_name].filter(Boolean).join(' • '),
-            stockChange: `${delta > 0 ? '+' : ''}${this.main.formatDisplayNumber(delta)} ${unit} (${this.main.formatDisplayNumber(recordData.stock_before)} → ${this.main.formatDisplayNumber(recordData.stock_after)})`,
+            stockChange: hasStockRange
+              ? `${delta > 0 ? '+' : ''}${this.main.formatDisplayNumber(delta)} ${unit} (${this.main.formatDisplayNumber(recordData.stock_before)} → ${this.main.formatDisplayNumber(recordData.stock_after)})`
+              : (delta !== 0 ? `${delta > 0 ? '+' : ''}${this.main.formatDisplayNumber(delta)} ${unit}` : ''),
             actor,
             color: recordData.type === 'stock_in' ? 'success' : '#2563EB',
           });
         } else if (model === 'SparePart') {
-          if (action === 'deleted' && Array.isArray(recordData?.deleted_ids)) {
+          if (hasDeletedIds) {
             const count = Number(recordData.deleted_count || recordData.deleted_ids.length);
             this.showSummarySnackbar({
               title: this.$t('spare_parts_deleted_success', { count }),
@@ -2872,15 +2933,16 @@ export default {
             });
           } else {
             const actionText = this.$t(action === 'created' ? 'created' : (action === 'updated' ? 'updated' : 'deleted'));
+            const partText = [recordData?.reference, recordData?.name].filter(Boolean).join(' — ');
             this.showSummarySnackbar({
               title: `${this.$t('spare_part_singular')}: ${actionText}`,
-              partLabel: recordData ? `${recordData.reference} — ${recordData.name}` : `#${recordId}`,
+              partLabel: partText || (recordId ? `#${recordId}` : this.$t('spare_parts')),
               actor,
               color: action === 'deleted' ? 'error' : '#2563EB',
             });
           }
         } else if (model === 'SparePartCategory') {
-          if (action === 'deleted' && Array.isArray(recordData?.deleted_ids)) {
+          if (hasDeletedIds) {
             const count = Number(recordData.deleted_count || recordData.deleted_ids.length);
             this.showSummarySnackbar({
               title: this.$t('spare_part_categories_deleted_success', { count }),
@@ -2891,9 +2953,10 @@ export default {
             });
           } else {
             const actionText = this.$t(action === 'created' ? 'created' : (action === 'updated' ? 'updated' : 'deleted'));
+            const catText = recordData ? this.localizedCategoryName(recordData) : '';
             this.showSummarySnackbar({
               title: `${this.$t('category')}: ${actionText}`,
-              partLabel: recordData ? this.localizedCategoryName(recordData) : `#${recordId}`,
+              partLabel: catText || (recordId ? `#${recordId}` : this.$t('spare_part_categories_title')),
               actor,
               color: action === 'deleted' ? 'error' : '#2563EB',
             });

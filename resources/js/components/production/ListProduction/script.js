@@ -47,6 +47,7 @@ export default {
       _analyticsInFlightKey: '',
       _analyticsSeq: 0,
       _lastWsSeq: 0,
+      _wsDirty: false,
       _closedYearsLoadedAt: 0,
       showBulkEdit: false,
       tableModuleKey: 'production',
@@ -624,7 +625,8 @@ export default {
     if (!this._closedYearsLoadedAt || Date.now() - this._closedYearsLoadedAt > 300000) {
       this.fetchClosedYears();
     }
-    if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
+    if (!this._hasLoaded || this._wsDirty || hasMissedWsSince(this._lastWsSeq)) {
+      this._wsDirty = false;
       this.fetchProductions(true);
       this.fetchAnalytics();
     }
@@ -749,16 +751,42 @@ export default {
       }
     },
     _formatBulkSummaryDetail(payload) {
-      const count = Number(payload?.updated_count ?? (Array.isArray(payload?.updated_ids) ? payload.updated_ids.length : (Array.isArray(payload?.records) ? payload.records.length : 0)));
-      const detailUpd = Number(payload?.detail_updated_count || 0);
-      const detailAdd = Number(payload?.detail_added_count || 0);
-      const skipped = Array.isArray(payload?.skipped_invoiced_ids) ? payload.skipped_invoiced_ids.length : 0;
-      const detailParts = [this.$t('bulk_ws_summary_records', { count, module: this.$t('productions') })];
+      const p = payload || {};
+      const moduleLabel = this.$t('productions');
+      const inserted = Number(p.inserted_count ?? 0);
+      const updated = Number(p.updated_count ?? (Array.isArray(p.updated_ids) ? p.updated_ids.length : (Array.isArray(p.records) ? p.records.length : 0)));
+      const deleted = Number(p.deleted_count ?? 0);
+      const rolledBack = Number(p.rolled_back_count ?? 0);
+      const affected = Number(p.affected_count ?? (inserted + updated + deleted + rolledBack));
+      const detailUpd = Number(p.detail_updated_count || 0);
+      const detailAdd = Number(p.detail_added_count || 0);
+      const skipped = Array.isArray(p.skipped_invoiced_ids) ? p.skipped_invoiced_ids.length : 0;
+      const detailParts = [];
+      if (rolledBack > 0) {
+        detailParts.push(this.$t('bulk_ws_summary_rolled_back', { count: rolledBack, module: moduleLabel }));
+      } else {
+        if (inserted > 0) detailParts.push(this.$t('bulk_ws_summary_created', { count: inserted, module: moduleLabel }));
+        if (updated > 0) {
+          detailParts.push(
+            inserted > 0
+              ? this.$t('bulk_ws_summary_updated_count', { count: updated })
+              : this.$t('bulk_ws_summary_records', { count: updated, module: moduleLabel })
+          );
+        }
+        if (deleted > 0) detailParts.push(this.$t('bulk_ws_summary_deleted', { count: deleted, module: moduleLabel }));
+        if (!detailParts.length) {
+          detailParts.push(
+            affected > 0
+              ? this.$t('bulk_ws_summary_synced', { count: affected, module: moduleLabel })
+              : this.$t('bulk_ws_summary_records', { count: updated, module: moduleLabel })
+          );
+        }
+      }
       if (detailUpd > 0) detailParts.push(this.$t('bulk_ws_summary_details_updated', { count: detailUpd }));
       if (detailAdd > 0) detailParts.push(this.$t('bulk_ws_summary_details_added', { count: detailAdd }));
-      if (payload?.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
+      if (p.warehouse_touched) detailParts.push(this.$t('bulk_warehouse_synced'));
       if (skipped > 0) detailParts.push(`${skipped} ${this.$t('invoiced')}`);
-      return { count, detail: detailParts.join(' • ') };
+      return { count: affected || updated, detail: detailParts.join(' • ') };
     },
     _notifyBulkWsSummary(d, recordData) {
       if (!this._isActive) return;
@@ -857,13 +885,32 @@ export default {
     },
     onMC(d) {
       if (!d) return;
-      const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
+      const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(d);
+      const isOwnActor = Boolean(
+        isLocal ||
+        d?._isOwnAction ||
+        (d?.actor_id && Number(d.actor_id) === Number(useAuth().user?.id || 0))
+      );
       if (model === 'Production') {
-        const isBulkSummary = Boolean(recordData?.is_bulk_summary || d.is_bulk_summary);
+        const source = String(recordData?.source ?? d.source ?? '').toLowerCase();
         if (isBulkSummary) {
-          if (!isLocal) {
+          const rd = recordData || {};
+          const needsBulkRefetch = Boolean(
+            requiresRefresh ||
+            rd.requires_refresh ||
+            source === 'ai_mutation' ||
+            source === 'ai_data_entry' ||
+            action === 'refresh'
+          );
+          if (needsBulkRefetch) {
+            if (this._isActive) {
+              this.fetchProductions(true);
+              this.fetchAnalytics();
+            } else {
+              this._wsDirty = true;
+            }
+          } else if (!isLocal) {
             this._recomputeAnalyticsFromProductions();
-            const rd = recordData || {};
             const changedFields = Array.isArray(rd.changed_fields) ? rd.changed_fields : [];
             if (
               Number(rd.detail_updated_count || 0) > 0 ||
@@ -872,13 +919,21 @@ export default {
             ) {
               this.fetchAnalytics();
             }
-            if (this._isActive) {
-              this._notifyBulkWsSummary(d, rd);
-            }
+          }
+          if (!isOwnActor && this._isActive) {
+            this._notifyBulkWsSummary(d, rd);
           }
           return;
         }
-        if (Number(recordId || 0) === 0) return;
+        if (isBulk || (requiresRefresh && !recordId) || Boolean(recordData?.requires_refresh || d.requires_refresh)) {
+          if (this._isActive) {
+            this.fetchProductions(true);
+            this.fetchAnalytics();
+          } else {
+            this._wsDirty = true;
+          }
+          return;
+        }
         const isBulkPart = Boolean(recordData?._is_bulk_part || d._is_bulk_part);
         const res = patchDateScopedList(this.productions, d, {
           dateRange: this.dateRange,
@@ -886,12 +941,16 @@ export default {
           mergeFieldsFn: (m, p) => this._mergeProductionFields(m, p),
         });
         if (res.needsFullRefresh) {
-          this.fetchProductions(true);
-          this.fetchAnalytics();
+          if (this._isActive) {
+            this.fetchProductions(true);
+            this.fetchAnalytics();
+          } else {
+            this._wsDirty = true;
+          }
           return;
         }
         if (res.needsSingleFetchId) {
-          this._fetchAndPatchSingleProduction(res.needsSingleFetchId, action, isLocal, isBulkPart);
+          this._fetchAndPatchSingleProduction(res.needsSingleFetchId, action, isOwnActor, isBulkPart);
           return;
         }
         if (res.changed) {
@@ -900,7 +959,7 @@ export default {
           }
           this._syncWorkerAfterPatch();
           this._recomputeAnalyticsFromProductions();
-          if (!isLocal && !isBulkPart) this._notifyWsSync(action, recordId);
+          if (!isOwnActor && !isBulkPart) this._notifyWsSync(action, recordId);
         }
       } else if (model === 'SupplierInvoice') {
         const patched = patchLinkedInvoiceRefs(this.productions, d, {
@@ -919,7 +978,7 @@ export default {
             this.markRecentlyInvoiced(wsProdIds);
           }
           this._syncWorkerAfterPatch();
-          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+          if (!isOwnActor) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
         }
       } else if (model === 'ClientInvoice') {
         const patched = patchLinkedInvoiceRefs(this.productions, d, {
@@ -938,7 +997,7 @@ export default {
             this.markRecentlyInvoiced(wsProdIds);
           }
           this._syncWorkerAfterPatch();
-          if (!isLocal) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+          if (!isOwnActor) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
         }
       } else if (model === 'QualityControl') {
         const prodId = Number(recordData?.production_id || d.production_id || 0);
@@ -952,9 +1011,9 @@ export default {
           quality_control: nextQc,
         });
         this._syncWorkerAfterPatch();
-        if (!isLocal) this._notifyWsSync(action, prodId, 'QC');
+        if (!isOwnActor) this._notifyWsSync(action, prodId, 'QC');
       } else if (model === 'PackageSecondaryConfig') {
-        if (!isLocal && this._isActive && typeof this.triggerSummarySnackbar === 'function') {
+        if (!isOwnActor && this._isActive && typeof this.triggerSummarySnackbar === 'function') {
           this.triggerSummarySnackbar(
             this.$t('realtime_sync'),
             this.$t('secondary_packaging_config') + (d.actor_name ? ` (${d.actor_name})` : ''),
@@ -1183,6 +1242,7 @@ export default {
           this._cachedWorkerItems = toRaw(this.productions);
           this.dispatchWorkerFilter(0);
           this._hasLoaded = true;
+          this._wsDirty = false;
           this._lastWsSeq = getWsReconnectSeq();
           // Fetch open issue counts and merge
           this._fetchIssueCounts('Production');

@@ -1439,7 +1439,7 @@ test('Unsloth Studio /v1/models + /api/inference/status discovery enriches metad
         ->and($models[0]['max_context_length'])->toBe(1048576)
         ->and($models[0]['loaded_context_length'])->toBe(131072)
         ->and($models[0]['params_string'])->toBe('35B-A3B')
-        ->and($models[0]['tag'])->toBe('Unsloth Studio • Loaded')
+        ->and($models[0]['tag'])->toBe('AI • Loaded')
         ->and($models[0]['supports_reasoning'])->toBeTrue()
         ->and($models[0]['supports_tools'])->toBeTrue()
         ->and($models[0]['supports_vision'])->toBeTrue();
@@ -1448,7 +1448,7 @@ test('Unsloth Studio /v1/models + /api/inference/status discovery enriches metad
         ->and($models[1]['quantization'])->toBe('Q4_K_M')
         ->and($models[1]['max_context_length'])->toBe(262144)
         ->and($models[1]['params_string'])->toBe('27B')
-        ->and($models[1]['tag'])->toBe('Unsloth Studio');
+        ->and($models[1]['tag'])->toBe('AI');
 
     expect((string) $history[0]['request']->getUri())->toContain('/v1/models')
         ->and((string) $history[1]['request']->getUri())->toContain('/api/inference/status')
@@ -1877,7 +1877,7 @@ test('Unsloth Studio loadModel pre-flight status guard fails fast when another m
         ], $history);
 
         expect(fn () => $lm->loadModel('lmstudio-community/Qwen3.8-27B-GGUF'))
-            ->toThrow(\RuntimeException::class, "Unsloth Studio is currently busy loading 'lmstudio-community/Qwen4-35B-A3B-GGUF'");
+            ->toThrow(\RuntimeException::class, "AI Engine is currently busy loading 'Qwen4-35B-A3B-GGUF'");
 
         expect($history)->toHaveCount(3);
         foreach ($history as $entry) {
@@ -1950,13 +1950,13 @@ test('Unsloth Studio GET /api/ai/models deduplicates bare-slug loaded runtime al
     expect($qwen38)->not->toBeNull()
         ->and($qwen38['is_loaded'])->toBeTrue()
         ->and($qwen38['state'])->toBe('loaded')
-        ->and($qwen38['tag'])->toBe('Unsloth Studio • Loaded')
+        ->and($qwen38['tag'])->toBe('AI • Loaded')
         ->and($qwen38['loaded_context_length'])->toBe(124672)
         ->and(collect($qwen38['loaded_instances'])->pluck('id')->all())->toContain('Qwen3.8-27B-GGUF');
 
     expect($qwen4)->not->toBeNull()
         ->and($qwen4['is_loaded'])->toBeFalse()
-        ->and($qwen4['tag'])->toBe('Unsloth Studio');
+        ->and($qwen4['tag'])->toBe('AI');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1968,13 +1968,13 @@ test('Default AI model is Qwen3.8-27B-GGUF and offline fallback reports capabili
         ->and(User::ALL_AI_MODELS[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
         ->and(User::ALL_AI_MODELS[1])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
         ->and(User::ALL_AI_MODELS_DETAILS[0]['id'])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
-        ->and(User::ALL_AI_MODELS_DETAILS[0]['tag'])->toBe('Unsloth Studio • Default')
+        ->and(User::ALL_AI_MODELS_DETAILS[0]['tag'])->toBe('AI • Default')
         ->and(User::ALL_AI_MODELS_DETAILS[0]['capabilities_detected'])->toBeFalse()
         ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_tools'])->toBeNull()
         ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_vision'])->toBeNull()
         ->and(User::ALL_AI_MODELS_DETAILS[0]['supports_reasoning'])->toBeNull()
         ->and(User::ALL_AI_MODELS_DETAILS[1]['id'])->toBe('lmstudio-community/Qwen4-35B-A3B-GGUF')
-        ->and(User::ALL_AI_MODELS_DETAILS[1]['tag'])->toBe('Unsloth Studio')
+        ->and(User::ALL_AI_MODELS_DETAILS[1]['tag'])->toBe('AI')
         ->and(config('services.unsloth.known_models')[0])->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
         ->and(config('services.lmstudio'))->toBeNull();
 
@@ -2045,7 +2045,7 @@ test('UnslothClient detectModelCapabilities parses Unsloth status & Jinja chat_t
     $unloadedEntry = collect($models)->firstWhere('id', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
 
     expect($loadedEntry['capabilities_detected'])->toBeTrue()
-        ->and($loadedEntry['capabilities_source'])->toBe('unsloth_inference_status')
+        ->and($loadedEntry['capabilities_source'])->toBe('engine_status')
         ->and($loadedEntry['parallel_slots'])->toBe(2)
         ->and($loadedEntry['reasoning_effort_options'])->toBe(['low', 'medium', 'xhigh'])
         ->and($loadedEntry['supports_tools'])->toBeTrue()
@@ -2066,7 +2066,7 @@ test('UnslothClient detectModelCapabilities parses Unsloth status & Jinja chat_t
     expect($capsLoaded)->toMatchArray([
         'model' => 'lmstudio-community/Qwen3.8-27B-GGUF',
         'detected' => true,
-        'source' => 'unsloth_inference_status',
+        'source' => 'engine_status',
         'is_loaded' => true,
         'supports_tools' => true,
         'supports_vision' => true,

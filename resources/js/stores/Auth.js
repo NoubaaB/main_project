@@ -26,11 +26,29 @@ import { useRole } from "./Role";
 import { useCompanySettings } from "./CompanySettings";
 import { useCustomChart } from "./CustomChart";
 import { useStaticCharge } from "./StaticCharge";
+import { clearAppCachesOnAuthBoundary } from "@/services/pwaCacheCleanup";
 
-function hasExplicitAiMutationPermission(state, key) {
-  if (!state.user?.role || state.user.is_active === false) return false;
+export const ACCOUNTING_FEC_PERMISSIONS = [
+  'accounting.fec.view',
+  'accounting.fec.validate',
+  'accounting.fec.backfill',
+  'accounting.fec.manage_mappings',
+  'accounting.fec.export',
+];
+
+export function hasExplicitRolePermission(state, key) {
+  if (!state?.user?.role || state.user.is_active === false) return false;
   return Array.isArray(state.user.role.permissions) && state.user.role.permissions.includes(key);
 }
+
+function hasExplicitAiMutationPermission(state, key) {
+  return hasExplicitRolePermission(state, key);
+}
+
+let _bootstrapRefreshTimer = null;
+let _bootstrapRefreshPromise = null;
+let _bootstrapRefreshResolvers = [];
+let _sessionExpiryPromise = null;
 
 export const useAuth = defineStore("Auth", {
   state: () => {
@@ -78,19 +96,30 @@ export const useAuth = defineStore("Auth", {
       this.user = null;
       this.token = null;
       try {
-        localStorage.removeItem("token");
+        if (typeof localStorage !== "undefined") {
+          localStorage.removeItem("token");
+        }
       } catch (_) {}
       delete axios.defaults.headers.common["Authorization"];
-      import("./aiChat")
-        .then(({ useAiChat }) => {
-          useAiChat().resetUserSessionState();
-        })
-        .catch(() => {});
+      return clearAppCachesOnAuthBoundary();
+    },
+    handleSessionExpired: async function () {
+      if (_sessionExpiryPromise) {
+        return _sessionExpiryPromise;
+      }
+      _sessionExpiryPromise = (async () => {
+        try {
+          await this.clearLocalAuth();
+        } finally {
+          _sessionExpiryPromise = null;
+        }
+      })();
+      return _sessionExpiryPromise;
     },
     attemp: async function () {
       const storedToken = localStorage.getItem("token");
       if (!storedToken || storedToken === "null" || storedToken === "undefined") {
-        this.clearLocalAuth();
+        await this.clearLocalAuth();
         return null;
       }
       this.token = storedToken;
@@ -105,7 +134,7 @@ export const useAuth = defineStore("Auth", {
         archive.loadForUser(this.user.id);
         return response.data;
       } catch (err) {
-        this.clearLocalAuth();
+        await this.clearLocalAuth();
         const path = typeof window !== "undefined" ? window.location.pathname : "";
         if (path.startsWith("/auth/reset-password") || path.startsWith("/reset-password")) {
           return null;
@@ -114,6 +143,7 @@ export const useAuth = defineStore("Auth", {
       }
     },
     login: async function (credentials = null) {
+      const previousUserId = this.user?.id ?? null;
       const payload = {
         email: (credentials?.email ?? this.model.email ?? "").trim(),
         password: credentials?.password ?? this.model.password ?? "",
@@ -123,6 +153,9 @@ export const useAuth = defineStore("Auth", {
         const err = new Error("Invalid authentication response");
         err.response = response;
         throw err;
+      }
+      if (previousUserId && String(previousUserId) !== String(response.data.user.id)) {
+        await clearAppCachesOnAuthBoundary();
       }
       this.user = response.data.user;
       // init local store
@@ -173,15 +206,81 @@ export const useAuth = defineStore("Auth", {
       // Static charges
       this.static_charge.list = response.data.static_charges || [];
     },
+    /**
+     * Debounced + coalesced refresh of all bootstrap reference Pinia stores (and current user permissions)
+     * via `/api/me` after bulk WebSocket / AI Data Entry updates.
+     */
+    refreshBootstrapLists: function ({ force = false, delayMs = 250 } = {}) {
+      if (!this.token || !this.user) {
+        return Promise.resolve(null);
+      }
+
+      if (_bootstrapRefreshPromise && !force) {
+        return _bootstrapRefreshPromise;
+      }
+
+      const executeFetch = () => {
+        if (_bootstrapRefreshTimer) {
+          clearTimeout(_bootstrapRefreshTimer);
+          _bootstrapRefreshTimer = null;
+        }
+        const pendingResolvers = _bootstrapRefreshResolvers;
+        _bootstrapRefreshResolvers = [];
+
+        const req = axios.get("/api/me")
+          .then((response) => {
+            if (response?.data) {
+              if (response.data.user) {
+                this.user = response.data.user;
+              }
+              this.init_local_store(response);
+            }
+            return response?.data ?? null;
+          })
+          .catch((err) => {
+            console.warn("[Auth] refreshBootstrapLists failed:", err);
+            return null;
+          })
+          .finally(() => {
+            if (_bootstrapRefreshPromise === req) {
+              _bootstrapRefreshPromise = null;
+            }
+          });
+
+        _bootstrapRefreshPromise = req;
+        req.then((val) => {
+          pendingResolvers.forEach((resolve) => resolve(val));
+        });
+        return req;
+      };
+
+      if (force || delayMs <= 0) {
+        return executeFetch();
+      }
+
+      return new Promise((resolve) => {
+        _bootstrapRefreshResolvers.push(resolve);
+        if (_bootstrapRefreshTimer) {
+          clearTimeout(_bootstrapRefreshTimer);
+        }
+        _bootstrapRefreshTimer = setTimeout(() => {
+          executeFetch();
+        }, delayMs);
+      });
+    },
     set_user: function (user) {
       this.user = user;
     },
     logout: async function () {
       try {
-        const response = await axios.post("/api/logout");
-        return response.data;
+        const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+        if (!isOnline) {
+          return null;
+        }
+        const response = await axios.post("/api/logout", {}, { timeout: 4000 }).catch(() => null);
+        return response?.data ?? null;
       } finally {
-        this.clearLocalAuth();
+        await this.clearLocalAuth();
       }
     },
     forget_password: async function (email = null, locale = null) {
@@ -242,9 +341,17 @@ export const useAuth = defineStore("Auth", {
       if (!state.user) return false;
       return state.user.can_recover_password !== false;
     },
+    hasExplicitPermission: (state) => (key) => {
+      return hasExplicitRolePermission(state, String(key || ''));
+    },
     hasPermission: (state) => (key) => {
-      if (String(key || '').startsWith('ai.mutations.')) {
-        return hasExplicitAiMutationPermission(state, key);
+      const normalizedKey = String(key || '');
+      if (
+        normalizedKey.startsWith('ai.mutations.') ||
+        normalizedKey.startsWith('accounting.fec.') ||
+        ACCOUNTING_FEC_PERMISSIONS.includes(normalizedKey)
+      ) {
+        return hasExplicitRolePermission(state, normalizedKey);
       }
       if (!state.user?.role) return false;
       if (state.user.role.is_super_admin) return true;
@@ -252,11 +359,11 @@ export const useAuth = defineStore("Auth", {
       // Master-key modules: <module>.manage grants all <module>.* sub-permissions
       const masterModules = ['settings', 'workforce', 'supplier_invoices', 'client_invoices', 'quality_control', 'users'];
       for (const mod of masterModules) {
-        if (key.startsWith(mod + '.') && key !== mod + '.manage') {
+        if (normalizedKey.startsWith(mod + '.') && normalizedKey !== mod + '.manage') {
           if (perms.includes(mod + '.manage')) return true;
         }
       }
-      return perms.includes(key);
+      return perms.includes(normalizedKey);
     },
     canProposeAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.propose'),
     canExecuteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.execute'),
@@ -264,6 +371,11 @@ export const useAuth = defineStore("Auth", {
     canHighImpactAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.high_impact'),
     canDeleteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.delete'),
     canViewAiMutationAudit: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.view_audit'),
+    canViewAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.view'),
+    canValidateAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.validate'),
+    canBackfillAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.backfill'),
+    canManageAccountingFecMappings: (state) => hasExplicitRolePermission(state, 'accounting.fec.manage_mappings'),
+    canExportAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.export'),
     canSelectAIModel: (state) => {
       if (!state.user) return false;
       if (state.user.role?.is_super_admin === true) return true;

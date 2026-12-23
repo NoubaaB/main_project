@@ -772,7 +772,7 @@
                           color="#AD1457"
                           variant="tonal"
                         >
-                          {{ item.raw?.tag || 'Unsloth Studio' }}
+                          {{ item.raw?.tag || 'LLM' }}
                         </v-chip>
                       </div>
                     </template>
@@ -835,7 +835,7 @@
                             color="#AD1457"
                             variant="tonal"
                           >
-                            {{ item.raw?.tag || 'Unsloth Studio' }}
+                            {{ item.raw?.tag || 'LLM' }}
                           </v-chip>
                         </div>
                       </template>
@@ -949,11 +949,52 @@
 
       <v-divider class="my-3" color="#AD1457" style="opacity: 0.25;"></v-divider>
 
-      <!-- Super Admin Callout -->
-      <div v-if="roleForm.is_super_admin" class="text-center pa-5 rounded-xl mb-3" style="background: rgba(173,20,87,.06); border: 1.5px solid rgba(173,20,87,.2);">
-        <v-icon size="44" color="#AD1457">mdi-crown</v-icon>
-        <div class="text-subtitle-1 font-weight-bold mt-2" style="color: #AD1457;">{{ $t('super_admin') }}</div>
-        <div class="text-body-2 font-weight-medium text-medium-emphasis mt-1">{{ $t('super_admin_all_permissions') }}</div>
+      <!-- Super Admin Callout + Explicit Opt-In FEC Permissions (ZERO Super Admin Bypass) -->
+      <div v-if="roleForm.is_super_admin">
+        <div class="text-center pa-5 rounded-xl mb-3" style="background: rgba(173,20,87,.06); border: 1.5px solid rgba(173,20,87,.2);">
+          <v-icon size="44" color="#AD1457">mdi-crown</v-icon>
+          <div class="text-subtitle-1 font-weight-bold mt-2" style="color: #AD1457;">{{ $t('super_admin') }}</div>
+          <div class="text-body-2 font-weight-medium text-medium-emphasis mt-1">{{ $t('super_admin_all_permissions') }}</div>
+        </div>
+
+        <div class="perm-group-card mb-3 rounded-xl border" style="border-left: 4px solid #7B1FA2 !important;">
+          <div class="perm-group-header d-flex align-center justify-space-between pa-3" style="background: rgba(123, 31, 162, 0.06);">
+            <div class="d-flex align-center ga-2">
+              <div class="perm-group-icon-pill" style="background: rgba(123, 31, 162, 0.14); color: #7B1FA2;">
+                <v-icon size="18">mdi-book-open-page-variant-outline</v-icon>
+              </div>
+              <div>
+                <div class="text-subtitle-2 font-weight-bold">{{ $t('perm_group_accounting') }} — {{ $t('fec_explicit_opt_in_title') }}</div>
+                <div class="text-caption text-medium-emphasis">{{ $t('fec_explicit_opt_in_hint') }}</div>
+              </div>
+            </div>
+            <v-chip size="x-small" color="#7B1FA2" variant="tonal" class="font-weight-bold">
+              {{ accountingFecExplicitSelectedCount }} / {{ accountingFecPermissionKeys.length }}
+            </v-chip>
+          </div>
+          <div class="perm-group-body pa-3">
+            <div class="perm-tiles-grid">
+              <div
+                v-for="perm in accountingFecPermissionKeys"
+                :key="'sa-fec-' + perm"
+                class="perm-tile rounded-lg border pa-2"
+                :class="{ 'perm-tile-selected': roleForm.permissions.includes(perm) }"
+              >
+                <v-checkbox
+                  v-model="roleForm.permissions"
+                  :value="perm"
+                  color="#7B1FA2"
+                  hide-details
+                  density="compact"
+                >
+                  <template #label>
+                    <span class="perm-tile-label">{{ $t('perm_' + perm.replace(/\./g, '_')) }}</span>
+                  </template>
+                </v-checkbox>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Granular Permission Matrix -->
@@ -1082,7 +1123,18 @@
                   :disabled="isCoveredByMaster(group)"
                 >
                   <template #label>
-                    <span class="perm-tile-label">{{ $t('perm_' + perm.replace(/\./g, '_')) }}</span>
+                    <div class="d-flex align-center ga-1 flex-wrap">
+                      <span class="perm-tile-label">{{ $t('perm_' + perm.replace(/\./g, '_')) }}</span>
+                      <v-chip
+                        v-if="isExplicitOptInPermission(perm)"
+                        size="x-small"
+                        color="#7B1FA2"
+                        variant="tonal"
+                        class="font-weight-bold"
+                      >
+                        {{ $t('fec_explicit_badge') }}
+                      </v-chip>
+                    </div>
                   </template>
                 </v-checkbox>
               </div>
@@ -1290,12 +1342,26 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
-const DEFAULT_AI_MODEL_ID = 'lmstudio-community/Qwen3.8-27B-GGUF';
+const DEFAULT_AI_MODEL_ID = '';
 const EMBEDDING_AI_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
-const FALLBACK_AI_MODELS = [
-  { id: 'lmstudio-community/Qwen3.8-27B-GGUF', slug: 'Qwen3.8-27B-GGUF', name: 'Qwen 3.8 27B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 262144, tag: 'Unsloth Studio • Default', type: 'llm', is_embedding: false },
-  { id: 'lmstudio-community/Qwen4-35B-A3B-GGUF', slug: 'Qwen4-35B-A3B-GGUF', name: 'Qwen4 35B A3B (Q4_K_M)', quantization: 'Q4_K_M', max_context_length: 1048576, tag: 'Unsloth Studio', type: 'llm', is_embedding: false },
-];
+const INTERNAL_ENGINE_BRAND_RE = /\bstudio\b/i;
+const FALLBACK_AI_MODELS = [];
+
+function sanitizeAiModelTag(rawTag, raw = {}) {
+  const cleaned = String(rawTag || '').trim();
+  if (cleaned && !INTERNAL_ENGINE_BRAND_RE.test(cleaned)) {
+    return cleaned;
+  }
+  return raw?.supports_vision ? 'VLM' : 'LLM';
+}
+
+function sanitizeAiModelDisplayName(rawName, slug, id) {
+  const candidate = String(rawName || slug || id || '').trim();
+  if (candidate.includes('/')) {
+    return candidate.slice(candidate.lastIndexOf('/') + 1).replace(/[-_]gguf$/i, '').trim() || candidate;
+  }
+  return candidate;
+}
 
 function isEmbeddingAiModel(item) {
   if (!item) return false;
@@ -1321,7 +1387,7 @@ function filterNonEmbeddingAiModels(list) {
     seen.add(id);
     if (typeof raw === 'string') {
       const slug = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
-      clean.push({ id, slug, name: slug, tag: 'Unsloth Studio', type: 'llm', is_embedding: false });
+      clean.push({ id, slug, name: sanitizeAiModelDisplayName(slug, slug, id), tag: 'LLM', type: 'llm', is_embedding: false });
     } else {
       const slug = String(raw.slug || (id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id));
       const isLoaded = Boolean(
@@ -1331,16 +1397,15 @@ function filterNonEmbeddingAiModels(list) {
         || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0)
         || raw.state === 'loaded'
       );
-      const fallbackTag = isLoaded ? 'Unsloth Studio • Loaded' : 'Unsloth Studio';
       clean.push({
         ...raw,
         id,
         slug,
-        name: String(raw.name || raw.display_name || raw.display_label || slug || id),
+        name: sanitizeAiModelDisplayName(raw.name || raw.display_name || raw.display_label, slug, id),
         is_loaded: isLoaded,
         quantization: String(raw.quantization || raw.quant || ''),
         max_context_length: raw.max_context_length ?? raw.native_context_length ?? raw.context_length ?? null,
-        tag: String(raw.tag || fallbackTag),
+        tag: sanitizeAiModelTag(raw.tag, raw),
         is_embedding: false,
       });
     }
@@ -1475,6 +1540,21 @@ export default {
     totalSystemPermissionsCount() {
       const all = Object.values(this.permissionGroups || {}).flat();
       return [...new Set(all)].length;
+    },
+
+    accountingFecPermissionKeys() {
+      return [
+        'accounting.fec.view',
+        'accounting.fec.validate',
+        'accounting.fec.backfill',
+        'accounting.fec.manage_mappings',
+        'accounting.fec.export',
+      ];
+    },
+
+    accountingFecExplicitSelectedCount() {
+      const perms = Array.isArray(this.roleForm?.permissions) ? this.roleForm.permissions : [];
+      return this.accountingFecPermissionKeys.filter((p) => perms.includes(p)).length;
     },
 
     filteredPermissionGroups() {
@@ -1789,7 +1869,7 @@ export default {
         || item.slug === modelId
         || (targetNorm && (normalize(item.id) === targetNorm || normalize(item.slug) === targetNorm))
       ));
-      return m ? m.name : modelId;
+      return m ? m.name : String(modelId).replace(/^.*\//, '').replace(/[-_]gguf$/i, '');
     },
 
     _syncRoleCountsAndRefs() {
@@ -1971,7 +2051,7 @@ export default {
           role_id: this.userForm.role_id,
           can_select_ai_model: this.userForm.can_select_ai_model,
           allowed_ai_models: this.userForm.allowed_ai_models && this.userForm.allowed_ai_models.length ? this.userForm.allowed_ai_models : null,
-          default_ai_model: this.userForm.default_ai_model || this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID,
+          default_ai_model: this.userForm.default_ai_model || this.allAiModels[0]?.id || DEFAULT_AI_MODEL_ID || null,
           can_recover_password: Boolean(this.userForm.can_recover_password),
           daily_recovery_limit: Math.max(1, Math.min(500, Number(this.userForm.daily_recovery_limit || 10))),
         };
@@ -2270,7 +2350,10 @@ export default {
       try {
         const r = await axios.get('/api/admin/roles');
         this.roles = r.data.roles;
-        this.permissionGroups = r.data.permission_groups || {};
+        const incomingGroups = { ...(r.data.permission_groups || {}) };
+        const existingAccounting = Array.isArray(incomingGroups.accounting) ? incomingGroups.accounting : ['accounting.chef'];
+        incomingGroups.accounting = [...new Set([...existingAccounting, ...this.accountingFecPermissionKeys])];
+        this.permissionGroups = incomingGroups;
         if (r.data.all_ai_models && Array.isArray(r.data.all_ai_models)) {
           const cleanModels = filterNonEmbeddingAiModels(r.data.all_ai_models);
           if (cleanModels.length > 0) {
@@ -2443,6 +2526,11 @@ export default {
     },
 
     // ============ PERMISSION HELPERS ============
+    isExplicitOptInPermission(perm) {
+      const key = String(perm || '');
+      return key.startsWith('accounting.fec.') || key.startsWith('ai.mutations.');
+    },
+
     getMasterKeyForGroup(group) {
       const candidates = [group + '.manage', 'users.manage'];
       const perms = this.permissionGroups[group] || [];

@@ -19,6 +19,7 @@ class WarehouseCacheService
         'WarehouseCategory',
         'WarehouseBalance',
         'WarehouseBalanceOperation',
+        'StockLotMovement',
         'WarehouseTransfer',
         'DetailWarehouseTransfer',
         'WarehouseStockReset',

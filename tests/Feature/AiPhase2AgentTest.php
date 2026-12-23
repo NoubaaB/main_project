@@ -1581,7 +1581,7 @@ test('AiToolRegistry rejects non-read-only tools, all 8 tools are read-only, and
 
     $appRegistry = app(AiToolRegistry::class);
     $allTools = $appRegistry->all();
-    expect($allTools)->toHaveCount(10);
+    expect($allTools)->toHaveCount(11);
     foreach ($allTools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }
@@ -2341,7 +2341,7 @@ test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero
     Sanctum::actingAs($admin);
     $adminTools = $this->getJson('/api/ai/tools')->assertOk()->json('tools');
     $adminRoutes = $this->getJson('/api/ai/routes')->assertOk()->json('routes');
-    expect(collect($adminTools)->pluck('name')->all())->toHaveCount(10)
+    expect(collect($adminTools)->pluck('name')->all())->toHaveCount(11)
         ->and(collect($adminRoutes)->pluck('path')->all())->toContain('/charges/list_charge', '/spare-parts');
 
     Sanctum::actingAs($stockUser);
@@ -2350,14 +2350,14 @@ test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero
     $stockToolNames = collect($stockTools)->pluck('name')->all();
     $stockRoutePaths = collect($stockRoutes)->pluck('path')->all();
 
-    expect($stockToolNames)->toHaveCount(8)
+    expect($stockToolNames)->toHaveCount(9)
         ->and($stockToolNames)->not->toContain('spare_parts_inventory', 'invoice_settlement_summary')
         ->and($stockRoutePaths)->not->toContain('/charges/list_charge', '/spare-parts')
         ->and($stockRoutePaths)->toContain('/warehouses/company');
 
     // Re-check Admin immediately after restricted user to confirm zero downward cache poisoning
     Sanctum::actingAs($admin);
-    expect(collect($this->getJson('/api/ai/tools')->assertOk()->json('tools'))->pluck('name')->all())->toHaveCount(10);
+    expect(collect($this->getJson('/api/ai/tools')->assertOk()->json('tools'))->pluck('name')->all())->toHaveCount(11);
 
     // 3. Cooperative cancellation on chatStream() skips persisting empty aborted assistant stub
     $beforeAssistantCount = AiMessage::where('role', 'assistant')->count();

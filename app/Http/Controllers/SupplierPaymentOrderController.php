@@ -564,6 +564,35 @@ class SupplierPaymentOrderController extends Controller
         $settlementsById = $this->buildInvoiceSettlementsMap($invoiceIds);
 
         foreach ($createdPayments as $payment) {
+            // Stage 8B FEC: Non-fatal auto-post from each created SupplierPayment (NEVER from SupplierPaymentOrder directly)
+            try {
+                $freshPayment = $payment->fresh();
+                if ($freshPayment) {
+                    $actor = Auth::user();
+                    $postResult = app(\App\Services\Accounting\AccountingAutoPostingService::class)
+                        ->postSupplierPayment($freshPayment, $actor);
+                    if (($postResult['status'] ?? null) === 'created' && !empty($postResult['entry'])) {
+                        $entry = $postResult['entry'];
+                        broadcast(new \App\Events\ModelChanged(
+                            'AccountingEntry',
+                            'created',
+                            (int) ($entry['entry_number'] ?? 0),
+                            $actor?->name ?? 'System',
+                            [
+                                'fiscal_year' => (int) ($entry['fiscal_year'] ?? date('Y')),
+                                'entry_number' => (int) ($entry['entry_number'] ?? 0),
+                                'journal_code' => $entry['journal_code'] ?? 'BQ',
+                                'status' => $entry['status'] ?? 'draft',
+                            ],
+                            $actor?->id,
+                            \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
+                        ))->toOthers();
+                    }
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('[FEC AutoPost] SupplierPayment #' . $payment->id . ' (from order) skipped/failed: ' . $e->getMessage());
+            }
+
             $payload = $payment->toArray();
             $invId = $payment->supplier_invoice_id ? (int) $payment->supplier_invoice_id : null;
             if ($invId && isset($settlementsById[$invId])) {

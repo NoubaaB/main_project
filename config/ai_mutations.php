@@ -19,7 +19,7 @@ return [
 
     'execution_allowed' => (bool) env('AI_MUTATIONS_EXECUTION_ALLOWED', false),
 
-    'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings', 'data_entry'],
+    'allowed_modules' => ['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash'],
 
     'spare_parts' => [
         'max_bulk_items' => (int) env('AI_MUTATIONS_SPARE_PARTS_MAX_BULK_ITEMS', 0),
@@ -69,6 +69,11 @@ return [
         'staging_disk' => 'local',
         'staging_directory' => 'private/ai_data_entry_batches',
         'allow_synthetic_in_production' => false,
+    ],
+
+    'trash' => [
+        'max_bulk_items' => (int) env('AI_MUTATIONS_TRASH_MAX_BULK_ITEMS', 500),
+        'sync_threshold' => (int) env('AI_MUTATIONS_TRASH_SYNC_THRESHOLD', 50),
     ],
 
     'proposal_ttl_minutes' => (int) env('AI_MUTATIONS_PROPOSAL_TTL_MINUTES', 10),

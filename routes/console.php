@@ -20,3 +20,7 @@ Schedule::command('ai:proactive-monitor')
 Schedule::command('ai:proactive-daily-report')
     ->dailyAt((string) config('ai_proactive.daily_report_time', '07:30'))
     ->when(fn () => config('ai_proactive.enabled') && config('ai_proactive.daily_report_enabled') && !(app()->environment('production') && !config('ai_proactive.allow_in_production')));
+
+Schedule::command('charges:check-reminders')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();

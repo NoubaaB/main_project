@@ -1552,7 +1552,9 @@ class ChargesDomainService
         int $recordId,
         array $recordData = [],
         array $oldData = [],
-        array $extraChannels = []
+        array $extraChannels = [],
+        bool $toOthers = true,
+        array $wireMeta = []
     ): void {
         WarehouseCacheService::bumpIfRelevant($model);
 
@@ -1563,9 +1565,9 @@ class ChargesDomainService
             $permissionMap = Notification::permissionMap();
             $permissionKey = $permissionMap[$model] ?? '';
 
-            $wireData = static::compactBroadcastPayload($model, $recordData);
+            $wireData = static::compactBroadcastPayload($model, !empty($wireMeta) ? array_merge($recordData, $wireMeta) : $recordData);
 
-            broadcast(new ModelChanged(
+            $pending = broadcast(new ModelChanged(
                 $model,
                 $action,
                 $recordId,
@@ -1574,7 +1576,10 @@ class ChargesDomainService
                 $userId,
                 $permissionKey,
                 $extraChannels
-            ))->toOthers();
+            ));
+            if ($toOthers) {
+                $pending->toOthers();
+            }
 
             $this->invalidateBootstrapCache();
 
@@ -1601,7 +1606,8 @@ class ChargesDomainService
         string $modelName,
         string $action,
         array $summaryData,
-        array $auditRecords = []
+        array $auditRecords = [],
+        bool $toOthers = true
     ): void {
         $actorName = trim((string) $actor->name) !== '' ? (string) $actor->name : 'System';
         $actorId = (int) $actor->id;
@@ -1688,7 +1694,7 @@ class ChargesDomainService
             }
 
             $wireSummary = static::compactBroadcastPayload($modelName, $summaryPayload);
-            broadcast(new ModelChanged(
+            $pending = broadcast(new ModelChanged(
                 $modelName,
                 $action,
                 0,
@@ -1697,7 +1703,10 @@ class ChargesDomainService
                 $actorId,
                 $permissionKey,
                 array_values(array_unique($extraChannels))
-            ))->toOthers();
+            ));
+            if ($toOthers) {
+                $pending->toOthers();
+            }
         } catch (Throwable $e) {
             Log::warning('[ChargesDomainService] dispatchBulkConsolidatedSummary failed: ' . $e->getMessage());
         }

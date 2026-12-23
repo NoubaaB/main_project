@@ -4,15 +4,410 @@ import axios from 'axios';
 import i18n from '@/plugins/i18n';
 import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
+import { useOnlineUsers } from '@/stores/OnlineUsers';
 import { useWebPush } from '@/stores/WebPush';
+import { normalizeYmd } from '@/utils/wsTablePatch';
+
+const DATA_ENTRY_TABLE_TO_MODEL = Object.freeze({
+  fortnight_activities: 'FortnightActivity',
+  charges: 'Charge',
+  production: 'Production',
+  productions: 'Production',
+  shippings: 'Shipping',
+  clients: 'Client',
+  suppliers: 'Supplier',
+  categories: 'Category',
+  workforces: 'Workforce',
+  teams: 'Team',
+  workforce_movements: 'WorkforceMovement',
+  detail_inventories: 'DetailInventory',
+  warehouse_transfers: 'WarehouseTransfer',
+  banks: 'BankName',
+  bank_names: 'BankName',
+  static_charges: 'StaticCharge',
+  sections: 'Section',
+  corporals: 'Corporal',
+  spare_parts: 'SparePart',
+  spare_part_categories: 'SparePartCategory',
+  warehouses: 'Warehouse',
+  warehouse_categories: 'WarehouseCategory',
+  fish_types: 'FishType',
+  fish_families: 'FishFamily',
+  fish_process_types: 'FishProcessType',
+  package_types: 'PackageType',
+  guano_types: 'GuanoType',
+  charge_categories: 'ChargeCategory',
+  fisheries: 'Fishery',
+  origins: 'Origin',
+  ships: 'Ship',
+  trucks: 'Truck',
+});
+
+const AI_MODULE_KEY_TO_MODEL = Object.freeze({
+  charges: 'Charge',
+  production: 'Production',
+  shippings: 'Shipping',
+  spare_parts: 'SparePart',
+  workforce: 'FortnightActivity',
+});
+
+function resolveTrashModelName(proposal, responseData = null) {
+  const rs = responseData?.realtime_sync || responseData?.execution_result?.realtime_sync || responseData?.result?.realtime_sync || null;
+  const directModel =
+    rs?.model_name
+    || rs?.model
+    || responseData?.model_name
+    || proposal?.model_name
+    || proposal?.model
+    || proposal?.preview_summary?.model_name
+    || proposal?.execution_result?.model_name
+    || proposal?.normalized_payload?.model_name
+    || '';
+  if (directModel && typeof directModel === 'string') {
+    return directModel.trim().split(/[\\/]/).pop();
+  }
+  const rawEntity = String(
+    rs?.entity
+    || responseData?.entity
+    || proposal?.entity
+    || proposal?.preview_summary?.entity
+    || proposal?.normalized_payload?.entity
+    || proposal?.target_table
+    || ''
+  ).trim().toLowerCase();
+  if (!rawEntity) return '';
+  const cleanEntity = rawEntity.includes('.') ? rawEntity.split('.').pop().trim() : rawEntity;
+  return DATA_ENTRY_TABLE_TO_MODEL[cleanEntity] || AI_MODULE_KEY_TO_MODEL[cleanEntity] || '';
+}
+
+function resolveDataEntryModelName(batch) {
+  if (!batch || typeof batch !== 'object') return '';
+  if (batch.model_name && typeof batch.model_name === 'string') {
+    return batch.model_name.trim().split(/[\\/]/).pop();
+  }
+  let rawTable = String(batch.target_table || '').trim().toLowerCase();
+  if (rawTable.includes('.')) {
+    rawTable = rawTable.split('.').pop().trim();
+  }
+  return DATA_ENTRY_TABLE_TO_MODEL[rawTable] || '';
+}
+
+function resolveDataEntryDomainAction(batch, { isRollback = false } = {}) {
+  const st = String(batch?.status || '').toLowerCase();
+  if (isRollback || st === 'rolled_back' || Number(batch?.rolled_back_count || 0) > 0) {
+    return 'deleted';
+  }
+  const inserted = Number(batch?.inserted_count || 0);
+  const updated = Number(batch?.updated_count || 0);
+  if (inserted > 0 && updated === 0) return 'created';
+  if (updated > 0 || inserted > 0) return 'updated';
+  return 'refresh';
+}
+
+function resolveProposalDomainAction(proposal) {
+  const actionName = String(proposal?.action_name || '').toLowerCase();
+  const opType = String(proposal?.operation_type || '').toLowerCase();
+  if (actionName.includes('restore') || opType === 'restore') {
+    return 'created';
+  }
+  if (actionName.includes('cancel') || actionName.includes('delete') || opType === 'delete' || opType === 'soft_delete') {
+    return 'deleted';
+  }
+  if (actionName.includes('create') || opType === 'create' || opType === 'insert') {
+    return 'created';
+  }
+  return 'updated';
+}
+
+function extractPositionalDateSyncMeta({ recordData = null, responseData = null, batch = null, proposal = null } = {}) {
+  const dateSet = new Set();
+  const monthSet = new Set();
+  const wfSet = new Set();
+  let datesTruncated = false;
+
+  const addDate = (raw) => {
+    const ymd = normalizeYmd(raw);
+    if (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      dateSet.add(ymd);
+      monthSet.add(ymd.slice(0, 7));
+    }
+  };
+
+  const inspect = (obj, { allowSingleDate = false } = {}) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+
+    if (obj.affected_dates_truncated === true) {
+      datesTruncated = true;
+    }
+
+    if (Array.isArray(obj.affected_dates)) {
+      for (const d of obj.affected_dates) addDate(d);
+    }
+
+    if (allowSingleDate) {
+      if (obj.date) addDate(obj.date);
+      if (obj.old_date) addDate(obj.old_date);
+    }
+
+    if (Array.isArray(obj.affected_months)) {
+      for (const m of obj.affected_months) {
+        const s = String(m || '').trim();
+        if (/^\d{4}-\d{2}$/.test(s)) monthSet.add(s);
+      }
+    }
+
+    if (Array.isArray(obj.workforce_ids)) {
+      for (const id of obj.workforce_ids) {
+        const n = Number(id);
+        if (Number.isInteger(n) && n > 0) wfSet.add(n);
+      }
+    }
+
+    if (obj.workforce_id !== undefined && obj.workforce_id !== null) {
+      const n = Number(obj.workforce_id);
+      if (Number.isInteger(n) && n > 0) wfSet.add(n);
+    }
+  };
+
+  const inspectContainer = (src, { allowSingleDate = false } = {}) => {
+    if (!src || typeof src !== 'object') return;
+    inspect(src, { allowSingleDate });
+    if (src.realtime_sync && typeof src.realtime_sync === 'object') {
+      inspect(src.realtime_sync, { allowSingleDate: true });
+    }
+    if (src.execution_result && typeof src.execution_result === 'object') {
+      inspect(src.execution_result, { allowSingleDate: true });
+      if (src.execution_result.realtime_sync && typeof src.execution_result.realtime_sync === 'object') {
+        inspect(src.execution_result.realtime_sync, { allowSingleDate: true });
+      }
+    }
+    if (src.result && typeof src.result === 'object') {
+      inspect(src.result, { allowSingleDate: true });
+      if (src.result.realtime_sync && typeof src.result.realtime_sync === 'object') {
+        inspect(src.result.realtime_sync, { allowSingleDate: true });
+      }
+    }
+    if (src.summary && typeof src.summary === 'object') {
+      inspect(src.summary, { allowSingleDate: false });
+    }
+    if (src.summary_meta && typeof src.summary_meta === 'object') {
+      inspect(src.summary_meta, { allowSingleDate: false });
+    }
+    if (src.meta && typeof src.meta === 'object') {
+      inspect(src.meta, { allowSingleDate: false });
+    }
+    if (src.preview_summary && typeof src.preview_summary === 'object') {
+      inspect(src.preview_summary, { allowSingleDate: false });
+    }
+  };
+
+  inspectContainer(recordData, { allowSingleDate: true });
+  inspectContainer(responseData, { allowSingleDate: false });
+  inspectContainer(batch, { allowSingleDate: false });
+  inspectContainer(proposal, { allowSingleDate: false });
+
+  const allDates = Array.from(dateSet).sort();
+  if (allDates.length > 31) {
+    datesTruncated = true;
+  }
+  const cappedDates = allDates.slice(0, 31);
+  const cappedMonths = Array.from(monthSet).sort().slice(0, 12);
+  const cappedWorkforceIds = Array.from(wfSet).slice(0, 30);
+
+  return {
+    ...(cappedDates.length > 0 || datesTruncated
+      ? { affected_dates: cappedDates, affected_dates_truncated: datesTruncated }
+      : {}),
+    ...(cappedMonths.length > 0 ? { affected_months: cappedMonths } : {}),
+    ...(cappedWorkforceIds.length > 0 ? { workforce_ids: cappedWorkforceIds } : {}),
+  };
+}
 
 const STORAGE_RECT_KEY = 'jupiter_ai_window_rect_v3';
 const STORAGE_FAB_KEY = 'jupiter_ai_fab_pos_v3';
 const STORAGE_THINKING_KEY = 'jupiter_ai_thinking_mode_v3';
+const STORAGE_MODEL_THINKING_KEY = 'jupiter_ai_model_thinking_v1';
 const STORAGE_MODEL_KEY = 'jupiter_ai_selected_model_v3';
 const STORAGE_SIDEBAR_KEY = 'jupiter_ai_sidebar_open_v3';
 
 const EMBEDDING_MODEL_RE = /(?:embedding|embeddings|\bembed\b|nomic|(?:^|[\/_.-])bge[-_]?|(?:^|[\/_.-])e5[-_]?|rerank|minilm)/i;
+const INTERNAL_ENGINE_LABEL_RE = /\bstudio\b/i;
+
+const CANONICAL_THINKING_ORDER = Object.freeze([
+  'off',
+  'none',
+  'on',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
+
+const THINKING_OFF_SET = new Set(['off', 'none']);
+
+const THINKING_MODE_META = Object.freeze({
+  off: { value: 'off', label_key: 'thinking_off', short_label_key: 'ai_thinking_short_off', description_key: '', is_off: true },
+  none: { value: 'none', label_key: 'thinking_none', short_label_key: 'ai_thinking_short_none', description_key: '', is_off: true },
+  on: { value: 'on', label_key: 'thinking_on', short_label_key: 'ai_thinking_short_on', description_key: '', is_off: false },
+  minimal: { value: 'minimal', label_key: 'thinking_minimal', short_label_key: 'ai_thinking_short_minimal', description_key: '', is_off: false },
+  low: { value: 'low', label_key: 'thinking_low', short_label_key: 'ai_thinking_short_low', description_key: '', is_off: false },
+  medium: { value: 'medium', label_key: 'thinking_medium', short_label_key: 'ai_thinking_short_medium', description_key: '', is_off: false },
+  high: { value: 'high', label_key: 'thinking_high', short_label_key: 'ai_thinking_short_high', description_key: '', is_off: false },
+  xhigh: { value: 'xhigh', label_key: 'thinking_xhigh', short_label_key: 'ai_thinking_short_xhigh', description_key: '', is_off: false },
+  max: { value: 'max', label_key: 'thinking_max', short_label_key: 'ai_thinking_short_max', description_key: '', is_off: false },
+});
+
+const THINKING_CLOSENESS_MAP = Object.freeze({
+  off: ['off', 'none', 'minimal', 'low', 'on', 'medium', 'high', 'xhigh', 'max'],
+  none: ['none', 'off', 'minimal', 'low', 'on', 'medium', 'high', 'xhigh', 'max'],
+  on: ['on', 'medium', 'low', 'high', 'minimal', 'xhigh', 'max'],
+  minimal: ['minimal', 'low', 'on', 'medium', 'off', 'none', 'high', 'xhigh', 'max'],
+  low: ['low', 'minimal', 'on', 'medium', 'high', 'xhigh', 'max'],
+  medium: ['medium', 'on', 'high', 'low', 'minimal', 'xhigh', 'max'],
+  high: ['high', 'xhigh', 'max', 'on', 'medium', 'low', 'minimal'],
+  xhigh: ['xhigh', 'max', 'high', 'on', 'medium', 'low', 'minimal'],
+  max: ['max', 'xhigh', 'high', 'on', 'medium', 'low', 'minimal'],
+});
+
+function sanitizeWhiteLabelTag(rawTag, raw = {}) {
+  const cleaned = String(rawTag || '').trim();
+  if (cleaned && !INTERNAL_ENGINE_LABEL_RE.test(cleaned)) {
+    return cleaned;
+  }
+  return raw?.supports_vision ? 'VLM' : 'LLM';
+}
+
+function sanitizeDisplayLabel(rawLabel, fallback = '') {
+  const s = String(rawLabel || '').trim();
+  if (!s) return fallback;
+  if (s.includes('/')) {
+    return s.slice(s.lastIndexOf('/') + 1).trim() || fallback;
+  }
+  return s;
+}
+
+export function normalizeModelThinkingProfile(raw = {}) {
+  const backendOptsByVal = new Map();
+  if (Array.isArray(raw.thinking_mode_options)) {
+    for (const opt of raw.thinking_mode_options) {
+      if (!opt || typeof opt !== 'object') continue;
+      const val = String(opt.value || '').trim().toLowerCase();
+      if (!val) continue;
+      backendOptsByVal.set(val, opt);
+    }
+  }
+
+  let rawModes = [];
+  if (Array.isArray(raw.thinking_modes) && raw.thinking_modes.length > 0) {
+    rawModes = raw.thinking_modes;
+  } else if (backendOptsByVal.size > 0) {
+    rawModes = Array.from(backendOptsByVal.keys());
+  } else if (Array.isArray(raw.reasoning_effort_options) && raw.reasoning_effort_options.length > 0) {
+    rawModes = raw.reasoning_effort_options;
+  } else {
+    rawModes = raw.supports_reasoning === false ? ['off'] : ['off', 'low', 'medium', 'high'];
+  }
+
+  const seen = new Set();
+  const normalized = [];
+  for (const entry of rawModes) {
+    const val = String(entry || '').trim().toLowerCase();
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    normalized.push(val);
+  }
+
+  // Sort known canonical levels cleanly while keeping any unexpected custom value at the end
+  normalized.sort((a, b) => {
+    const ia = CANONICAL_THINKING_ORDER.indexOf(a);
+    const ib = CANONICAL_THINKING_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+
+  let modes = normalized.length > 0 ? normalized : ['off'];
+  const explicitlyUnsupported = raw.supports_reasoning === false;
+  if (explicitlyUnsupported) {
+    const offOnly = modes.filter((m) => THINKING_OFF_SET.has(m));
+    modes = offOnly.length > 0 ? [offOnly[0]] : ['off'];
+  }
+
+  const rawDefault = String(raw.default_thinking_mode || '').trim().toLowerCase();
+  const flaggedDefault = Array.from(backendOptsByVal.values()).find((o) => o.is_default === true)?.value;
+  let defaultMode = '';
+  if (rawDefault && modes.includes(rawDefault)) {
+    defaultMode = rawDefault;
+  } else if (flaggedDefault && modes.includes(String(flaggedDefault).toLowerCase())) {
+    defaultMode = String(flaggedDefault).toLowerCase();
+  } else {
+    defaultMode =
+      ['medium', 'on', 'low', 'high', 'minimal', 'off', 'none'].find((m) => modes.includes(m))
+      || modes[0]
+      || 'off';
+  }
+
+  const options = modes.map((val) => {
+    const backendOpt = backendOptsByVal.get(val);
+    const meta = THINKING_MODE_META[val] || {
+      value: val,
+      label_key: `thinking_${val}`,
+      short_label_key: `ai_thinking_short_${val}`,
+      description_key: '',
+      is_off: THINKING_OFF_SET.has(val),
+    };
+    const isOff = backendOpt?.is_off !== undefined ? Boolean(backendOpt.is_off) : Boolean(meta.is_off);
+    return {
+      value: val,
+      label_key: String(backendOpt?.label_key || meta.label_key),
+      short_label_key: String(backendOpt?.short_label_key || meta.short_label_key),
+      description_key: String(backendOpt?.description_key || meta.description_key || ''),
+      is_off: isOff,
+      is_default: backendOpt?.is_default !== undefined ? Boolean(backendOpt.is_default) : (val === defaultMode),
+      reasoning_effort:
+        backendOpt?.reasoning_effort !== undefined
+          ? backendOpt.reasoning_effort
+          : (isOff ? null : val),
+    };
+  });
+
+  const hasActiveMode = options.some((o) => !o.is_off);
+  const supportsReasoning = !explicitlyUnsupported && hasActiveMode;
+  const effortOptions = Array.isArray(raw.reasoning_effort_options) && raw.reasoning_effort_options.length > 0
+    ? raw.reasoning_effort_options.map((v) => String(v || '').trim().toLowerCase()).filter(Boolean)
+    : options.filter((o) => !o.is_off).map((o) => o.reasoning_effort || o.value);
+
+  return {
+    supports_reasoning: supportsReasoning,
+    thinking_modes: modes,
+    thinking_mode_options: options,
+    default_thinking_mode: defaultMode,
+    reasoning_effort_options: effortOptions,
+  };
+}
+
+export function resolveClosestThinkingMode(desiredMode, allowedModes, defaultMode = null) {
+  const allowed = Array.isArray(allowedModes)
+    ? allowedModes.map((m) => String(m || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (allowed.length === 0) return 'off';
+
+  const desired = String(desiredMode || '').trim().toLowerCase();
+  if (desired && allowed.includes(desired)) return desired;
+
+  const chain = THINKING_CLOSENESS_MAP[desired] || [];
+  for (const candidate of chain) {
+    if (allowed.includes(candidate)) return candidate;
+  }
+
+  const def = String(defaultMode || '').trim().toLowerCase();
+  if (def && allowed.includes(def)) return def;
+
+  return allowed[0];
+}
 
 function tSafe(key, params = {}, fallback = '') {
   try {
@@ -48,6 +443,7 @@ function sanitizeModelEntry(raw, index = 0) {
     const id = raw.trim();
     if (!id) return null;
     const slug = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
+    const thinkingProfile = normalizeModelThinkingProfile({ supports_reasoning: true });
     return {
       id,
       key: id,
@@ -56,8 +452,7 @@ function sanitizeModelEntry(raw, index = 0) {
       label: slug,
       display_label: slug,
       is_loaded: false,
-      supports_reasoning: true,
-      thinking_modes: ['off', 'low', 'medium', 'high'],
+      ...thinkingProfile,
       supports_vision: false,
       supports_tools: false,
       capabilities_detected: false,
@@ -75,20 +470,19 @@ function sanitizeModelEntry(raw, index = 0) {
   if (!id) return null;
 
   const slug = String(raw.slug || (id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id)).trim();
-  const displayLabel = String(
-    raw.display_label || raw.display_name || raw.label || raw.name || slug || `AI Model ${index + 1}`
-  ).trim();
-  const thinkingModes = Array.isArray(raw.thinking_modes) && raw.thinking_modes.length
-    ? raw.thinking_modes
-    : (raw.supports_reasoning === false ? ['off'] : ['off', 'low', 'medium', 'high']);
+  const displayLabel = sanitizeDisplayLabel(
+    raw.display_label || raw.display_name || raw.label || raw.name || slug || `AI Model ${index + 1}`,
+    slug || `AI Model ${index + 1}`
+  );
+  const thinkingProfile = normalizeModelThinkingProfile(raw);
 
   return {
     ...raw,
     id,
     key: String(raw.key || id),
     slug,
-    name: String(raw.name || displayLabel),
-    label: String(raw.label || displayLabel),
+    name: sanitizeDisplayLabel(raw.name || displayLabel, displayLabel),
+    label: sanitizeDisplayLabel(raw.label || displayLabel, displayLabel),
     display_label: displayLabel,
     is_loaded: Boolean(
       raw.is_loaded
@@ -97,8 +491,7 @@ function sanitizeModelEntry(raw, index = 0) {
       || (Array.isArray(raw.loaded_instances) && raw.loaded_instances.length > 0)
       || raw.state === 'loaded'
     ),
-    supports_reasoning: raw.supports_reasoning !== false,
-    thinking_modes: thinkingModes,
+    ...thinkingProfile,
     supports_vision: Boolean(raw.supports_vision),
     supports_tools: Boolean(raw.supports_tools),
     capabilities_detected: Boolean(raw.capabilities_detected),
@@ -106,7 +499,7 @@ function sanitizeModelEntry(raw, index = 0) {
     quantization: raw.quantization || raw.quant || '',
     params_string: raw.params_string || raw.params || '',
     architecture: raw.architecture || raw.arch || '',
-    tag: raw.tag || (raw.owned_by === 'unsloth-studio' ? 'Unsloth Studio' : (raw.supports_vision ? 'VLM' : 'LLM')),
+    tag: sanitizeWhiteLabelTag(raw.tag, raw),
     is_embedding: false,
   };
 }
@@ -200,7 +593,7 @@ function sanitizeToolCallRecord(raw, allowSql = true) {
 function normalizeMessageRecord(raw, allowSql = true) {
   if (!raw || typeof raw !== 'object') return null;
   const rawTools = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
-  const rawAction = raw.action_payload || raw.action || null;
+  const rawAction = raw.action_payload || raw.action || (raw.charge_reminder_proposal ? { ...raw.charge_reminder_proposal, kind: 'charge_reminder_proposal' } : null) || null;
   const rawMutationProposal = raw.mutation_proposal
     || (rawAction && rawAction.kind === 'mutation_proposal' ? rawAction : null);
   const normalizedActionPayload = rawMutationProposal
@@ -289,9 +682,17 @@ export const useAiChat = defineStore('aiChat', () => {
   const switchingModel = ref(false);
   const loadingModelTarget = ref('');
   const unloadingModel = ref('');
-  const defaultModel = ref('lmstudio-community/Qwen3.8-27B-GGUF');
+  const defaultModel = ref('');
   const selectedModel = ref(localStorage.getItem(STORAGE_MODEL_KEY) || '');
   const thinkingMode = ref(localStorage.getItem(STORAGE_THINKING_KEY) || 'medium');
+  const modelThinkingPrefs = ref((() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_MODEL_THINKING_KEY) || '{}');
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+      return {};
+    }
+  })());
   const modelFeedback = ref({ show: false, message: '', color: '#42A5F5' });
   const lmOnline = ref(true);
   const serverPermissions = ref({
@@ -361,7 +762,7 @@ export const useAiChat = defineStore('aiChat', () => {
     event_driven_enabled: false,
     daily_report_enabled: false,
     daily_report_email_enabled: false,
-    unsloth_narrative_enabled: false,
+    ai_narrative_enabled: false,
     environment: '',
     mutations_enabled: false,
     execution_allowed: false,
@@ -413,7 +814,7 @@ export const useAiChat = defineStore('aiChat', () => {
     enabled: false,
     stage: '4f_shipping_pilot',
     execution_allowed: false,
-    allowed_modules: ['spare_parts'],
+    allowed_modules: ['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash'],
     permissions: {},
   });
   const activeMutationProposal = ref(null);
@@ -421,6 +822,8 @@ export const useAiChat = defineStore('aiChat', () => {
   const mutationExecuting = ref(false);
   const mutationActionError = ref('');
   const lastMutationExecutionResult = ref(null);
+  const chargeReminderActionUuid = ref('');
+  const _handledChargeReminderEvents = new Set();
 
   /* ── AI Data Entry Batch Engine State (Wave 2B) ───── */
   // Cache of server-authoritative batch status payloads keyed by batch uuid (numeric id as fallback).
@@ -492,6 +895,20 @@ export const useAiChat = defineStore('aiChat', () => {
       return m.thinking_modes;
     }
     return ['off', 'low', 'medium', 'high'];
+  });
+
+  const availableThinkingModeOptions = computed(() => {
+    const m = currentModelObj.value;
+    if (m && Array.isArray(m.thinking_mode_options) && m.thinking_mode_options.length > 0) {
+      return m.thinking_mode_options;
+    }
+    return normalizeModelThinkingProfile({ thinking_modes: availableThinkingModes.value }).thinking_mode_options;
+  });
+
+  const supportsThinking = computed(() => {
+    const m = currentModelObj.value;
+    if (m && m.supports_reasoning === false) return false;
+    return availableThinkingModeOptions.value.some((o) => !o.is_off);
   });
 
   const filteredConversations = computed(() => {
@@ -607,14 +1024,72 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
-  function setThinkingMode(mode) {
-    const allowed = availableThinkingModes.value;
-    const next = allowed.includes(mode) ? mode : (allowed[0] || 'off');
+  function persistModelThinkingPref(modelObj, mode) {
+    const key = modelObj?.id || selectedModel.value;
+    if (!key || !mode) return;
+    modelThinkingPrefs.value = {
+      ...modelThinkingPrefs.value,
+      [key]: mode,
+    };
+    try {
+      localStorage.setItem(STORAGE_MODEL_THINKING_KEY, JSON.stringify(modelThinkingPrefs.value));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function reconcileThinkingModeForModel(modelObj = currentModelObj.value, { preferredMode = null } = {}) {
+    if (!modelObj || typeof modelObj !== 'object') return thinkingMode.value;
+    const allowed = Array.isArray(modelObj.thinking_modes) && modelObj.thinking_modes.length > 0
+      ? modelObj.thinking_modes
+      : ['off'];
+    const options = Array.isArray(modelObj.thinking_mode_options) && modelObj.thinking_mode_options.length > 0
+      ? modelObj.thinking_mode_options
+      : normalizeModelThinkingProfile(modelObj).thinking_mode_options;
+    const hasActive = modelObj.supports_reasoning !== false && options.some((o) => !o.is_off);
+
+    let next;
+    if (!hasActive) {
+      next = allowed[0] || 'off';
+    } else {
+      const explicitPref = String(preferredMode || '').trim().toLowerCase();
+      const savedPref = String(modelThinkingPrefs.value?.[modelObj.id] || '').trim().toLowerCase();
+      const currentVal = String(thinkingMode.value || '').trim().toLowerCase();
+
+      if (explicitPref && allowed.includes(explicitPref)) {
+        next = explicitPref;
+      } else if (savedPref && allowed.includes(savedPref)) {
+        next = savedPref;
+      } else if (currentVal && allowed.includes(currentVal)) {
+        next = currentVal;
+      } else {
+        next = resolveClosestThinkingMode(currentVal, allowed, modelObj.default_thinking_mode);
+      }
+    }
+
     thinkingMode.value = next;
     try {
       localStorage.setItem(STORAGE_THINKING_KEY, next);
     } catch {
       // ignore
+    }
+    return next;
+  }
+
+  function setThinkingMode(mode) {
+    const normalized = String(mode || '').trim().toLowerCase();
+    const allowed = availableThinkingModes.value;
+    const next = allowed.includes(normalized)
+      ? normalized
+      : resolveClosestThinkingMode(normalized, allowed, currentModelObj.value?.default_thinking_mode);
+    thinkingMode.value = next;
+    try {
+      localStorage.setItem(STORAGE_THINKING_KEY, next);
+    } catch {
+      // ignore
+    }
+    if (supportsThinking.value && currentModelObj.value) {
+      persistModelThinkingPref(currentModelObj.value, next);
     }
   }
 
@@ -710,6 +1185,9 @@ export const useAiChat = defineStore('aiChat', () => {
         }
       }
 
+      // Reconcile thinkingMode against the active model's actual capabilities
+      reconcileThinkingModeForModel(currentModelObj.value);
+
       if (refresh) {
         modelFeedback.value = {
           show: true,
@@ -724,7 +1202,7 @@ export const useAiChat = defineStore('aiChat', () => {
       if (refresh) {
         modelFeedback.value = {
           show: true,
-          message: err?.response?.data?.message || tSafe('ai_models_offline_fallback', {}, 'Unsloth Studio unreachable'),
+          message: err?.response?.data?.message || tSafe('ai_models_offline_fallback', {}, 'AI Engine unreachable'),
           color: 'warning',
         };
       }
@@ -753,7 +1231,8 @@ export const useAiChat = defineStore('aiChat', () => {
       } catch {
         // ignore
       }
-      setThinkingMode(prevThinkingMode);
+      const prevObj = models.value.find((m) => m.id === prevModel || m.slug === prevModel);
+      reconcileThinkingModeForModel(prevObj || currentModelObj.value, { preferredMode: prevThinkingMode });
     };
 
     selectedModel.value = resolvedId;
@@ -763,10 +1242,8 @@ export const useAiChat = defineStore('aiChat', () => {
       // ignore
     }
 
-    // Clamp thinkingMode if newly selected model doesn't support reasoning
-    if (targetObj && !targetObj.supports_reasoning) {
-      setThinkingMode('off');
-    }
+    // Reconcile thinkingMode to the newly selected model's actual supported levels
+    reconcileThinkingModeForModel(targetObj || currentModelObj.value);
 
     // If already loaded, no need to show heavy loader unless server confirms
     if (targetObj?.is_loaded) {
@@ -903,6 +1380,8 @@ export const useAiChat = defineStore('aiChat', () => {
       const { data } = await axios.get(`/api/ai/conversations/${conversationId}/messages`);
       const list = Array.isArray(data?.messages) ? data.messages : (Array.isArray(data) ? data : []);
       messages.value = list.map((m) => normalizeMessageRecord(m, canViewSql.value)).filter(Boolean);
+      const convThinkingMode = data?.conversation?.thinking_mode || null;
+      reconcileThinkingModeForModel(currentModelObj.value, { preferredMode: convThinkingMode });
     } catch (err) {
       console.warn('[aiChat] selectConversation failed:', err);
       messages.value = [];
@@ -1242,12 +1721,48 @@ export const useAiChat = defineStore('aiChat', () => {
         break;
       }
 
+      case 'charge_reminder_proposal': {
+        const prop = data.proposal || data.action_payload || data;
+        if (prop && typeof prop === 'object') {
+          const payload = { ...prop, kind: 'charge_reminder_proposal' };
+          assistantMsg.action_payload = payload;
+          if (payload.proposal_uuid && ['confirmed', 'cancelled', 'expired'].includes(payload.status)) {
+            syncChargeReminderProposalAcrossMessages(payload.proposal_uuid, payload);
+          }
+        }
+        break;
+      }
+
+      case 'charge_reminder_event': {
+        const evt = data.event || data.action_payload || data;
+        if (evt && typeof evt === 'object') {
+          const payload = { ...evt, kind: 'charge_reminder_event' };
+          assistantMsg.action_payload = payload;
+          notifyChargeReminderEvent(payload);
+        }
+        break;
+      }
+
       case 'action':
       case 'action_payload': {
         const act = data.action_payload || data.action || data;
         if (act && act.kind === 'mutation_proposal') {
           assistantMsg.mutation_proposal = act;
           assistantMsg.action_payload = { ...act, kind: 'mutation_proposal' };
+          break;
+        }
+        if (act && act.kind === 'charge_reminder_proposal') {
+          const payload = { ...act, kind: 'charge_reminder_proposal' };
+          assistantMsg.action_payload = payload;
+          if (payload.proposal_uuid && ['confirmed', 'cancelled', 'expired'].includes(payload.status)) {
+            syncChargeReminderProposalAcrossMessages(payload.proposal_uuid, payload);
+          }
+          break;
+        }
+        if (act && act.kind === 'charge_reminder_event') {
+          const payload = { ...act, kind: 'charge_reminder_event' };
+          assistantMsg.action_payload = payload;
+          notifyChargeReminderEvent(payload);
           break;
         }
         assistantMsg.action_payload = act;
@@ -1320,6 +1835,9 @@ export const useAiChat = defineStore('aiChat', () => {
             if (srv.action_payload && !assistantMsg.action_payload) assistantMsg.action_payload = srv.action_payload;
             if (srv.trigger_payload && !assistantMsg.trigger_payload) assistantMsg.trigger_payload = srv.trigger_payload;
           }
+        }
+        if (assistantMsg.action_payload?.kind === 'charge_reminder_event') {
+          notifyChargeReminderEvent(assistantMsg.action_payload);
         }
         const topLevelProp = data.mutation_proposal || data.message?.mutation_proposal || null;
         if (topLevelProp && typeof topLevelProp === 'object') {
@@ -1472,7 +1990,7 @@ export const useAiChat = defineStore('aiChat', () => {
       event_driven_enabled: false,
       daily_report_enabled: false,
       daily_report_email_enabled: false,
-      unsloth_narrative_enabled: false,
+      ai_narrative_enabled: false,
       environment: '',
       mutations_enabled: false,
       execution_allowed: false,
@@ -1715,8 +2233,8 @@ export const useAiChat = defineStore('aiChat', () => {
       reply_to_id: null,
       created_at: new Date().toISOString(),
       isStreaming: true,
-      isThinking: thinkingMode.value !== 'off',
-      stage: thinkingMode.value !== 'off' ? 'thinking' : 'answering',
+      isThinking: supportsThinking.value && !THINKING_OFF_SET.has(String(thinkingMode.value || 'off').toLowerCase()),
+      stage: (supportsThinking.value && !THINKING_OFF_SET.has(String(thinkingMode.value || 'off').toLowerCase())) ? 'thinking' : 'answering',
       thinkingCollapsed: false,
     });
 
@@ -2060,6 +2578,137 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  /* ── Unified AI Domain Real-Time Sync Helper ─────── */
+  function emitAiDomainModelSync({
+    model = '',
+    action = '',
+    recordId = 0,
+    recordData = {},
+    responseData = null,
+    batch = null,
+    proposal = null,
+    source = null,
+    isRollback = false,
+  } = {}) {
+    const resolvedModel =
+      String(model || '').trim()
+      || resolveDataEntryModelName(batch)
+      || resolveTrashModelName(proposal, responseData)
+      || AI_MODULE_KEY_TO_MODEL[String(proposal?.module_key || '').trim().toLowerCase()]
+      || '';
+    if (!resolvedModel) return false;
+
+    const resolvedSource = source || (batch ? 'ai_data_entry' : 'ai_mutation');
+    const numRecordId = Number(recordId || 0) || 0;
+    const baseRd = (recordData && typeof recordData === 'object' && !Array.isArray(recordData))
+      ? { ...recordData }
+      : {};
+
+    const isBulkPayload = Boolean(
+      batch
+      || numRecordId === 0
+      || baseRd.is_bulk_summary
+      || proposal?.is_bulk
+      || String(proposal?.action_name || '').toLowerCase().startsWith('bulk_')
+    );
+
+    const batchInserted = batch ? Number(batch.inserted_count ?? 0) : Number(baseRd.inserted_count ?? 0);
+    const batchUpdated = batch ? Number(batch.updated_count ?? 0) : Number(baseRd.updated_count ?? 0);
+    const batchRolledBack = batch
+      ? Number(baseRd.rolled_back_count ?? batch.rolled_back_count ?? 0)
+      : Number(baseRd.rolled_back_count ?? 0);
+    const affectedCount = Number(
+      baseRd.affected_count
+      ?? (batch
+        ? (isRollback || batchRolledBack > 0 ? batchRolledBack : (batchInserted + batchUpdated))
+        : (proposal?.target_count ?? (numRecordId > 0 ? 1 : 0)))
+    );
+
+    const resolvedAction =
+      action
+      || (batch ? resolveDataEntryDomainAction(batch, { isRollback }) : resolveProposalDomainAction(proposal));
+
+    const positionalMeta = extractPositionalDateSyncMeta({
+      recordData: baseRd,
+      responseData,
+      batch,
+      proposal,
+    });
+
+    const enrichedRecordData = {
+      ...baseRd,
+      ...positionalMeta,
+      source: resolvedSource,
+      ai_mutation: true,
+      requires_refresh: true,
+      ...(isBulkPayload ? { is_bulk_summary: true } : {}),
+      ...(batch?.uuid ? { batch_uuid: String(batch.uuid) } : {}),
+      ...(batch?.target_table ? { target_table: String(batch.target_table) } : {}),
+      ...(batch?.operation_type ? { operation: isRollback ? 'rollback' : String(batch.operation_type) } : {}),
+      ...(proposal?.uuid ? { proposal_uuid: String(proposal.uuid) } : {}),
+      ...(batch
+        ? {
+            inserted_count: batchInserted,
+            updated_count: batchUpdated,
+            rolled_back_count: batchRolledBack,
+            affected_count: affectedCount,
+          }
+        : (affectedCount > 0 ? { affected_count: affectedCount } : {})),
+    };
+
+    const payload = {
+      model: resolvedModel,
+      action: resolvedAction,
+      record_id: isBulkPayload ? 0 : numRecordId,
+      record_data: enrichedRecordData,
+      actor_id: auth().user?.id ?? null,
+      user_name: auth().user?.name || '',
+      timestamp: new Date().toISOString(),
+      _local: true,
+    };
+
+    let synced = false;
+    try {
+      const online = useOnlineUsers();
+      if (typeof online.syncLocalDomainModelChange === 'function') {
+        synced = online.syncLocalDomainModelChange(payload);
+      } else {
+        online.updateLocalStore(payload);
+        mitt.emit('model-changed', payload);
+        synced = true;
+      }
+    } catch (e) {
+      console.warn('[aiChat] emitAiDomainModelSync fallback to mitt:', e);
+      mitt.emit('model-changed', payload);
+      synced = true;
+    }
+
+    // Companion sync for SparePart Data Entry batches that create/revert opening-stock movements
+    if (
+      synced
+      && batch
+      && resolvedModel === 'SparePart'
+      && (batchInserted > 0 || batchUpdated > 0 || batchRolledBack > 0)
+    ) {
+      emitAiDomainModelSync({
+        model: 'SparePartMovement',
+        action: resolvedAction,
+        recordId: 0,
+        recordData: {
+          ...enrichedRecordData,
+          is_bulk_summary: true,
+          requires_refresh: true,
+        },
+        batch,
+        proposal,
+        source: resolvedSource,
+        isRollback,
+      });
+    }
+
+    return synced;
+  }
+
   /* ── CRUD Action Execution ───────────────────────── */
   function emitModelChangesFromAction(actionResult) {
     const modelName = actionResult?.model_name || actionResult?.model;
@@ -2107,6 +2756,254 @@ export const useAiChat = defineStore('aiChat', () => {
       ...message.action_payload,
       status: 'cancelled',
     };
+  }
+
+  /* ── Stage 8A AI Charge Reminders ─────────────────── */
+  function resolveChargeReminderMetricLabel(metric, fallbackLabel = '') {
+    if (metric === 'total_weight') return tSafe('charge_reminder_metric_total_weight', {}, 'Total Weight (Kg)');
+    if (metric === 'total_price') return tSafe('charge_reminder_metric_total_price', {}, 'Total Price HT');
+    if (metric === 'total_ttc') return tSafe('charge_reminder_metric_total_ttc', {}, 'Total TTC');
+    return fallbackLabel || metric || '—';
+  }
+
+  function resolveChargeReminderUnit(unit, metric) {
+    if (unit === 'kg' || unit === 'Kg' || metric === 'total_weight') return 'Kg';
+    return unit || 'MAD';
+  }
+
+  function resolveChargeReminderScopeLabel(source) {
+    if (!source || typeof source !== 'object') return '—';
+    if (source.charge_label) return String(source.charge_label);
+    const chargeId = source.charge_id;
+    if (source.scope === 'specific' && chargeId) {
+      return `${tSafe('charge', {}, 'Charge')} #${chargeId}`;
+    }
+    return tSafe('charge_reminder_scope_global', {}, 'Any Charge (Global)');
+  }
+
+  function buildChargeReminderDetails(source, statusLabel = '') {
+    if (!source || typeof source !== 'object') return [];
+    const metric = source.metric || 'total_weight';
+    const unit = resolveChargeReminderUnit(source.unit, metric);
+    const threshold = source.threshold_value !== undefined && source.threshold_value !== null
+      ? `${source.operator || '>='} ${source.threshold_value} ${unit}`
+      : '—';
+    return [
+      { label: tSafe('scope', {}, 'Scope'), value: resolveChargeReminderScopeLabel(source), icon: 'mdi-truck-delivery-outline' },
+      { label: tSafe('charge_reminder_metric_label', {}, 'Metric'), value: resolveChargeReminderMetricLabel(metric, source.metric_label), icon: 'mdi-tune-variant' },
+      { label: tSafe('charge_reminder_threshold', {}, 'Threshold'), value: threshold, icon: 'mdi-gauge' },
+      statusLabel ? { label: tSafe('status', {}, 'Status'), value: statusLabel, icon: 'mdi-tag-outline' } : null,
+    ].filter(Boolean);
+  }
+
+  function syncChargeReminderProposalAcrossMessages(proposalUuid, patch = {}) {
+    if (!proposalUuid) return;
+    const applyPatch = (list) => {
+      for (const msg of list) {
+        if (
+          msg?.action_payload?.kind === 'charge_reminder_proposal' &&
+          String(msg.action_payload.proposal_uuid) === String(proposalUuid)
+        ) {
+          msg.action_payload = {
+            ...msg.action_payload,
+            ...patch,
+            kind: 'charge_reminder_proposal',
+          };
+        }
+      }
+    };
+    applyPatch(messages.value);
+    applyPatch(incognitoMessages.value);
+  }
+
+  function notifyChargeReminderEvent(evtPayload) {
+    if (!evtPayload || typeof evtPayload !== 'object') return;
+    const reminder = evtPayload.reminder || {};
+    const sb = evtPayload.snackbar || {};
+    const op = String(evtPayload.operation || (reminder.status === 'cancelled' ? 'cancelled' : 'created')).toLowerCase();
+
+    if (evtPayload.proposal?.proposal_uuid) {
+      syncChargeReminderProposalAcrossMessages(evtPayload.proposal.proposal_uuid, {
+        ...evtPayload.proposal,
+        ...(reminder.id ? { created_reminder_id: reminder.id } : {}),
+      });
+    } else if (op === 'cancelled' && reminder.id) {
+      for (const list of [messages.value, incognitoMessages.value]) {
+        for (const m of list) {
+          if (
+            m?.action_payload?.kind === 'charge_reminder_proposal' &&
+            Number(m.action_payload.created_reminder_id || 0) === Number(reminder.id) &&
+            m.action_payload.status !== 'cancelled'
+          ) {
+            m.action_payload = { ...m.action_payload, status: 'cancelled' };
+          }
+        }
+      }
+    }
+
+    const dedupKey = `${op}:${reminder.id || ''}:${reminder.status || ''}:${sb.title || ''}`;
+    if (_handledChargeReminderEvents.has(dedupKey)) return;
+    _handledChargeReminderEvents.add(dedupKey);
+    if (_handledChargeReminderEvents.size > 100) {
+      const firstKey = _handledChargeReminderEvents.values().next().value;
+      if (firstKey) _handledChargeReminderEvents.delete(firstKey);
+    }
+
+    const isCancelled = op === 'cancelled';
+    const statusLabel = isCancelled
+      ? tSafe('charge_reminder_status_cancelled', {}, 'Cancelled')
+      : tSafe('charge_reminder_status_active', {}, 'Active');
+
+    showSummarySnackbar({
+      title: sb.title || (isCancelled
+        ? tSafe('charge_reminder_snackbar_cancelled_title', {}, 'Charge Reminder Cancelled')
+        : tSafe('charge_reminder_snackbar_created_title', {}, 'Charge Reminder Created')),
+      subtitle: sb.subtitle || '',
+      icon: isCancelled ? 'mdi-bell-cancel-outline' : 'mdi-bell-check-outline',
+      color: '#42A5F5',
+      actor: sb.actor_name || auth().user?.name || '',
+      details: Array.isArray(sb.details) && sb.details.length > 0
+        ? sb.details
+        : buildChargeReminderDetails(reminder, statusLabel),
+    });
+
+    if (reminder.id) {
+      mitt.emit('model-changed', {
+        model: 'ChargeReminder',
+        action: isCancelled ? 'cancelled' : 'created',
+        record_id: Number(reminder.id),
+        record_data: reminder,
+        _local: true,
+      });
+    }
+  }
+
+  async function confirmChargeReminderProposal(messageOrUuid, maybeUuid) {
+    const isStringArg = typeof messageOrUuid === 'string';
+    const msg = isStringArg ? null : messageOrUuid;
+    const proposalUuid = String(
+      maybeUuid ||
+      (isStringArg ? messageOrUuid : msg?.action_payload?.proposal_uuid) ||
+      ''
+    ).trim();
+    if (!proposalUuid || chargeReminderActionUuid.value) return { ok: false };
+
+    chargeReminderActionUuid.value = proposalUuid;
+    try {
+      const { data } = await axios.post(`/api/charge-reminders/proposals/${encodeURIComponent(proposalUuid)}/confirm`);
+      const reminder = data?.reminder || {};
+      const proposal = data?.proposal || {};
+      const sb = data?.snackbar || {};
+      const patch = {
+        ...proposal,
+        status: proposal.status || 'confirmed',
+        ...(reminder.id ? { created_reminder_id: reminder.id } : {}),
+      };
+
+      syncChargeReminderProposalAcrossMessages(proposalUuid, patch);
+      if (msg?.action_payload) {
+        msg.action_payload = { ...msg.action_payload, ...patch, kind: 'charge_reminder_proposal' };
+      }
+
+      const source = { ...(msg?.action_payload || {}), ...proposal, ...reminder };
+      showSummarySnackbar({
+        title: sb.title || tSafe('charge_reminder_snackbar_created_title', {}, 'Charge Reminder Created'),
+        subtitle: sb.subtitle || data?.message || '',
+        icon: 'mdi-bell-check-outline',
+        color: '#42A5F5',
+        actor: sb.actor_name || auth().user?.name || '',
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : buildChargeReminderDetails(source, tSafe('charge_reminder_status_active', {}, 'Active')),
+      });
+
+      mitt.emit('model-changed', {
+        model: 'ChargeReminder',
+        action: 'created',
+        record_id: Number(reminder.id || 0),
+        record_data: reminder,
+        _local: true,
+      });
+
+      return data;
+    } catch (err) {
+      const serverProposal = err?.response?.data?.proposal;
+      if (serverProposal) {
+        syncChargeReminderProposalAcrossMessages(proposalUuid, serverProposal);
+      }
+      showSummarySnackbar({
+        title: tSafe('error', {}, 'Error'),
+        subtitle: err?.response?.data?.message || tSafe('charge_reminder_confirm_failed', {}, 'Failed to confirm charge reminder proposal'),
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, error: err };
+    } finally {
+      chargeReminderActionUuid.value = '';
+    }
+  }
+
+  async function cancelChargeReminderProposal(messageOrUuid, maybeUuid) {
+    const isStringArg = typeof messageOrUuid === 'string';
+    const msg = isStringArg ? null : messageOrUuid;
+    const proposalUuid = String(
+      maybeUuid ||
+      (isStringArg ? messageOrUuid : msg?.action_payload?.proposal_uuid) ||
+      ''
+    ).trim();
+    if (!proposalUuid || chargeReminderActionUuid.value) return { ok: false };
+
+    chargeReminderActionUuid.value = proposalUuid;
+    try {
+      const { data } = await axios.post(`/api/charge-reminders/proposals/${encodeURIComponent(proposalUuid)}/cancel`);
+      const proposal = data?.proposal || {};
+      const sb = data?.snackbar || {};
+      const patch = {
+        ...proposal,
+        status: proposal.status || 'cancelled',
+      };
+
+      syncChargeReminderProposalAcrossMessages(proposalUuid, patch);
+      if (msg?.action_payload) {
+        msg.action_payload = { ...msg.action_payload, ...patch, kind: 'charge_reminder_proposal' };
+      }
+
+      const source = { ...(msg?.action_payload || {}), ...proposal };
+      showSummarySnackbar({
+        title: sb.title || tSafe('charge_reminder_snackbar_proposal_cancelled_title', {}, 'Proposal Cancelled'),
+        subtitle: sb.subtitle || data?.message || '',
+        icon: 'mdi-bell-cancel-outline',
+        color: '#42A5F5',
+        actor: sb.actor_name || auth().user?.name || '',
+        details: Array.isArray(sb.details) && sb.details.length > 0
+          ? sb.details
+          : buildChargeReminderDetails(source, tSafe('charge_reminder_status_cancelled', {}, 'Cancelled')),
+      });
+
+      mitt.emit('model-changed', {
+        model: 'ChargeReminder',
+        action: 'cancelled',
+        record_id: Number(proposal?.created_reminder_id || 0),
+        record_data: proposal,
+        _local: true,
+      });
+
+      return data;
+    } catch (err) {
+      const serverProposal = err?.response?.data?.proposal;
+      if (serverProposal) {
+        syncChargeReminderProposalAcrossMessages(proposalUuid, serverProposal);
+      }
+      showSummarySnackbar({
+        title: tSafe('error', {}, 'Error'),
+        subtitle: err?.response?.data?.message || tSafe('charge_reminder_cancel_failed', {}, 'Failed to cancel charge reminder'),
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return { ok: false, error: err };
+    } finally {
+      chargeReminderActionUuid.value = '';
+    }
   }
 
   /* ── Stage 4B Mutation Safety & Execution Actions ── */
@@ -2402,6 +3299,23 @@ export const useAiChat = defineStore('aiChat', () => {
           && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(nextStatus)
         ) {
           notifyDataEntryBatchStateChange(batch, { realtime: true });
+          const committedRows = Number(batch.inserted_count || 0) + Number(batch.updated_count || 0);
+          const revertedRows = Number(batch.rolled_back_count || 0);
+          if (
+            nextStatus === 'completed'
+            || nextStatus === 'partial_completed'
+            || nextStatus === 'rolled_back'
+            || committedRows > 0
+            || revertedRows > 0
+          ) {
+            emitAiDomainModelSync({
+              batch,
+              proposal: data?.proposal || null,
+              responseData: data,
+              isRollback: nextStatus === 'rolled_back',
+              source: 'ai_data_entry',
+            });
+          }
         }
         if (!isDataEntryBatchActive(batch)) {
           stopDataEntryPolling(key);
@@ -2451,6 +3365,21 @@ export const useAiChat = defineStore('aiChat', () => {
           record_data: batch,
           _local: true,
         });
+        const resumedStatus = String(batch.status || '').toLowerCase();
+        const resumedCommitted = Number(batch.inserted_count || 0) + Number(batch.updated_count || 0);
+        if (
+          data?.executed
+          || resumedStatus === 'completed'
+          || (resumedStatus === 'partial_completed' && resumedCommitted > 0)
+          || (!isDataEntryBatchActive(batch) && resumedCommitted > 0)
+        ) {
+          emitAiDomainModelSync({
+            batch,
+            proposal: data?.proposal || null,
+            responseData: data,
+            source: 'ai_data_entry',
+          });
+        }
         if (isDataEntryBatchActive(batch)) {
           startDataEntryPolling(extractDataEntryBatchKey(batch) || key);
         }
@@ -2497,6 +3426,22 @@ export const useAiChat = defineStore('aiChat', () => {
           record_data: batch,
           _local: true,
         });
+        const revertedCount = Number(data?.reverted_count ?? batch.rolled_back_count ?? 0);
+        if (data?.rolled_back || String(batch.status || '').toLowerCase() === 'rolled_back' || revertedCount > 0) {
+          emitAiDomainModelSync({
+            batch,
+            proposal: data?.proposal || null,
+            responseData: data,
+            action: 'deleted',
+            recordData: {
+              operation: 'rollback',
+              rolled_back_count: revertedCount,
+              affected_count: revertedCount,
+            },
+            isRollback: true,
+            source: 'ai_data_entry',
+          });
+        }
       }
       return { ok: true, batch, data };
     } catch (err) {
@@ -2597,10 +3542,44 @@ export const useAiChat = defineStore('aiChat', () => {
       }
     }
 
+    const errBatchRaw = extractDataEntryBatchFromPayload(errData);
+    const errBatch = errBatchRaw ? upsertDataEntryBatch(errBatchRaw, { syncProposals: false }) : null;
+
     const extraSync = {
       ...(errData.audit_ref ? { audit_ref: errData.audit_ref } : {}),
+      ...(errBatch ? { data_entry_batch: errBatch } : {}),
       ...(setExecutionResult ? { execution_result: lastMutationExecutionResult.value } : {}),
     };
+
+    if (errBatch) {
+      const committedPartial = Number(errBatch.inserted_count || 0) + Number(errBatch.updated_count || 0);
+      const revertedPartial = Number(errData.reverted_count ?? errBatch.rolled_back_count ?? 0);
+      if (errData.partial_rollback && revertedPartial > 0) {
+        emitAiDomainModelSync({
+          batch: errBatch,
+          proposal: errData.proposal || null,
+          responseData: errData,
+          action: 'deleted',
+          recordData: {
+            operation: 'rollback',
+            rolled_back_count: revertedPartial,
+            affected_count: revertedPartial,
+          },
+          isRollback: true,
+          source: 'ai_data_entry',
+        });
+      } else if (
+        (errData.partial_completed || String(errBatch.status || '').toLowerCase() === 'partial_completed')
+        && committedPartial > 0
+      ) {
+        emitAiDomainModelSync({
+          batch: errBatch,
+          proposal: errData.proposal || null,
+          responseData: errData,
+          source: 'ai_data_entry',
+        });
+      }
+    }
 
     if (errData.proposal && typeof errData.proposal === 'object') {
       syncMutationProposalAcrossMessages(errData.proposal, extraSync, true);
@@ -3074,14 +4053,17 @@ export const useAiChat = defineStore('aiChat', () => {
       const isProduction = modLower === 'production';
       const isShipping = modLower === 'shippings';
       const isDataEntry = modLower === 'data_entry';
+      const opTypeLower = String(updatedProposal?.operation_type || '').toLowerCase();
+      const isTrash = modLower === 'trash' || ['soft_delete', 'restore'].includes(opTypeLower);
+      const isTrashRestore = isTrash && (opTypeLower === 'restore' || String(updatedProposal?.action_name || '').toLowerCase().includes('restore'));
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const targetCount = updatedProposal?.target_count ?? sb.target_count;
       const isExecutable = Boolean(updatedProposal?.executable ?? sb.executable);
       showSummarySnackbar({
         title: sb.title || tSafe('ai_mutation_snackbar_confirmed_title', {}, 'Proposal Confirmed'),
         subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_snackbar_confirmed_desc', {}, 'Confirmation recorded in audit log.'),
-        icon: sb.icon || (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : (isDataEntry ? 'mdi-database-import-outline' : 'mdi-shield-check-outline'))),
-        color: sb.color || (isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5')))),
+        icon: sb.icon || (isTrash ? (isTrashRestore ? 'mdi-restore' : 'mdi-trash-can-outline') : (isProduction ? 'mdi-factory' : (isShipping ? 'mdi-truck-fast-outline' : (isDataEntry ? 'mdi-database-import-outline' : 'mdi-shield-check-outline')))),
+        color: sb.color || (isTrash ? (isTrashRestore ? '#10B981' : '#D97706') : (isProduction ? '#00897B' : (isShipping ? '#4643a0' : ((isCharges || isDataEntry) ? '#42A5F5' : (isExecutable ? '#2563EB' : '#42A5F5'))))),
         actor: sb.actor_name || sb.actor || auth().user?.name || '',
         realtime: Boolean(sb.realtime),
         details: Array.isArray(sb.details) && sb.details.length > 0
@@ -3147,23 +4129,44 @@ export const useAiChat = defineStore('aiChat', () => {
       const isProduction = modLower === 'production';
       const isShipping = modLower === 'shippings';
       const isDataEntry = modLower === 'data_entry' || Boolean(cachedBatch);
+      const opTypeLower = String(updatedProposal?.operation_type || data?.realtime_sync?.operation_type || '').toLowerCase();
+      const isTrash = modLower === 'trash' || ['soft_delete', 'restore'].includes(opTypeLower);
+      const realtimeSync = (data?.realtime_sync && typeof data.realtime_sync === 'object')
+        ? data.realtime_sync
+        : ((data?.execution_result?.realtime_sync && typeof data.execution_result.realtime_sync === 'object')
+            ? data.execution_result.realtime_sync
+            : ((data?.result?.realtime_sync && typeof data.result.realtime_sync === 'object') ? data.result.realtime_sync : null));
       const actionLabel = updatedProposal?.action_name || sb.action_name || '';
       const affectedCount = data?.affected_count ?? updatedProposal?.target_count ?? sb.affected_count;
       const auditRef = data?.audit_ref || updatedProposal?.audit_ref || sb.audit_ref || '';
-      const movementObj = data?.movement || data?.spare_part_movement || data?.result?.movement || null;
-      const partObj = data?.spare_part || data?.result?.spare_part || null;
-      const chargeObj = data?.charge || data?.result?.charge || null;
-      const productionObj = data?.production || data?.result?.production || data?.execution_result?.production || null;
-      const shippingObj = data?.shipping || data?.result?.shipping || data?.execution_result?.shipping || null;
-      const movementRef = movementObj?.reference || data?.movement_reference || '';
-      const partRef = partObj?.reference || data?.spare_part_reference || '';
+      const execRes = (data?.execution_result && typeof data.execution_result === 'object') ? data.execution_result : null;
+      const movementObj = data?.movement || data?.spare_part_movement || data?.result?.movement || execRes?.movement || execRes?.opening_movement || null;
+      const partObj = data?.spare_part || data?.result?.spare_part || execRes?.spare_part || null;
+      const chargeObj = data?.charge || data?.result?.charge || execRes?.charge || null;
+      const productionObj = data?.production || data?.result?.production || execRes?.production || null;
+      const shippingObj = data?.shipping || data?.result?.shipping || execRes?.shipping || null;
+      const resolvedProductionId = Number(productionObj?.id || data?.production_id || data?.result?.production_id || execRes?.production_id || 0) || 0;
+      const resolvedShippingId = Number(shippingObj?.id || data?.shipping_id || data?.result?.shipping_id || execRes?.shipping_id || 0) || 0;
+      const resolvedChargeId = Number(chargeObj?.id || data?.charge_id || data?.result?.charge_id || execRes?.charge_id || 0) || 0;
+      const resolvedPartId = Number(partObj?.id || data?.spare_part_id || data?.result?.spare_part_id || execRes?.spare_part_id || 0) || 0;
+      const resolvedMovementId = Number(
+        movementObj?.id
+        || data?.movement_id
+        || data?.opening_movement_id
+        || execRes?.movement_id
+        || execRes?.opening_movement_id
+        || 0
+      ) || 0;
+      const movementRef = movementObj?.reference || data?.movement_reference || execRes?.movement_reference || '';
+      const partRef = partObj?.reference || data?.spare_part_reference || execRes?.spare_part_reference || '';
 
       if (cachedBatch && (data?.queued || isDataEntryBatchActive(cachedBatch))) {
         const bKey = extractDataEntryBatchKey(cachedBatch);
         if (bKey) startDataEntryPolling(bKey);
       }
 
-      if (data?.executed && !data?.idempotent_replay) {
+      const wasExecuted = Boolean(data?.executed || String(updatedProposal?.status || '').toLowerCase() === 'executed');
+      if (wasExecuted && !data?.idempotent_replay) {
         if (isDataEntry) {
           if (cachedBatch) {
             notifyDataEntryBatchStateChange(cachedBatch, {
@@ -3179,7 +4182,35 @@ export const useAiChat = defineStore('aiChat', () => {
               record_data: cachedBatch,
               _local: true,
             });
+            const committedRows = Number(cachedBatch.inserted_count || 0) + Number(cachedBatch.updated_count || 0);
+            const batchSt = String(cachedBatch.status || '').toLowerCase();
+            if (batchSt === 'completed' || batchSt === 'partial_completed' || committedRows > 0) {
+              emitAiDomainModelSync({
+                batch: cachedBatch,
+                proposal: updatedProposal,
+                responseData: data,
+                source: 'ai_data_entry',
+              });
+            }
           } else {
+            const fallbackTable =
+              updatedProposal?.normalized_payload?.target_table
+              || updatedProposal?.preview_summary?.target_table
+              || data?.target_table
+              || '';
+            if (fallbackTable) {
+              emitAiDomainModelSync({
+                batch: {
+                  uuid: updatedProposal?.normalized_payload?.batch_uuid || data?.batch_uuid || '',
+                  target_table: fallbackTable,
+                  status: 'completed',
+                  inserted_count: Number(affectedCount || 0),
+                },
+                proposal: updatedProposal,
+                responseData: data,
+                source: 'ai_data_entry',
+              });
+            }
             showSummarySnackbar({
               title: sb.title || tSafe('ai_mutation_data_entry_snackbar_summary', {}, 'AI Data Entry Batch Updated'),
               subtitle: sb.subtitle || data?.message || tSafe('ai_mutation_data_entry_subtitle', {}, 'Server-validated, chunked, and auditable batch data entry'),
@@ -3195,18 +4226,91 @@ export const useAiChat = defineStore('aiChat', () => {
               ].filter(Boolean),
             });
           }
+        } else if (isTrash) {
+          const isRestoreExec = Boolean(
+            realtimeSync?.restored
+            || opTypeLower === 'restore'
+            || String(actionLabel || '').toLowerCase().includes('restore')
+            || Number(realtimeSync?.restored_count ?? data?.restored_count ?? 0) > 0
+          );
+          const syncModel = resolveTrashModelName(updatedProposal, data);
+          const syncAction = realtimeSync?.action || (isRestoreExec ? 'created' : 'deleted');
+          const trashCount = Number(
+            (isRestoreExec
+              ? (realtimeSync?.restored_count ?? data?.restored_count ?? realtimeSync?.inserted_count)
+              : (realtimeSync?.deleted_count ?? data?.deleted_count))
+            ?? affectedCount
+            ?? 0
+          );
+          const trashEntityLabel =
+            updatedProposal?.preview_summary?.entity_label
+            || realtimeSync?.entity
+            || updatedProposal?.preview_summary?.entity
+            || syncModel
+            || 'records';
+
+          if (syncModel) {
+            emitAiDomainModelSync({
+              model: syncModel,
+              action: syncAction,
+              recordId: Number(realtimeSync?.record_id ?? 0) || 0,
+              recordData: {
+                ...(realtimeSync || {}),
+                is_bulk_summary: true,
+                requires_refresh: true,
+                source: 'ai_mutation',
+                ai_mutation: true,
+                affected_count: trashCount,
+                ...(isRestoreExec
+                  ? { restored: true, restored_count: trashCount, inserted_count: trashCount }
+                  : { restored: false, deleted_count: trashCount }),
+              },
+              responseData: data,
+              proposal: updatedProposal,
+              source: 'ai_mutation',
+            });
+          }
+
+          const syncedDates = Array.isArray(realtimeSync?.affected_dates)
+            ? realtimeSync.affected_dates
+            : (Array.isArray(updatedProposal?.preview_summary?.affected_dates) ? updatedProposal.preview_summary.affected_dates : []);
+          const dateDetail = syncedDates.length
+            ? (syncedDates.length <= 3 ? syncedDates.join(', ') : `${syncedDates[0]} → ${syncedDates[syncedDates.length - 1]}`)
+            : '';
+
+          showSummarySnackbar({
+            title: sb.title || (isRestoreExec
+              ? tSafe('ai_mutation_trash_snackbar_restored_title', {}, 'Restored from Trash')
+              : tSafe('ai_mutation_trash_snackbar_deleted_title', {}, 'Moved to Trash')),
+            subtitle: sb.subtitle || data?.message || (isRestoreExec
+              ? tSafe('ai_mutation_trash_snackbar_restored_desc', { count: trashCount, entity: trashEntityLabel }, `Restored ${trashCount} ${trashEntityLabel} record(s) from trash.`)
+              : tSafe('ai_mutation_trash_snackbar_deleted_desc', { count: trashCount, entity: trashEntityLabel }, `Moved ${trashCount} ${trashEntityLabel} record(s) to trash (recoverable).`)),
+            icon: sb.icon || (isRestoreExec ? 'mdi-restore' : 'mdi-trash-can-outline'),
+            color: sb.color || (isRestoreExec ? '#10B981' : '#D97706'),
+            actor: sb.actor_name || sb.actor || auth().user?.name || '',
+            realtime: true,
+            details: Array.isArray(sb.details) && sb.details.length > 0
+              ? sb.details
+              : [
+                  { label: tSafe('ai_mutation_trash_entity_label', {}, 'Entity'), value: String(trashEntityLabel), icon: 'mdi-table' },
+                  { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(trashCount), icon: 'mdi-layers-triple-outline' },
+                  dateDetail ? { label: tSafe('ai_mutation_trash_dates_label', {}, 'Affected Dates'), value: dateDetail, icon: 'mdi-calendar-range' } : null,
+                  auditRef ? { label: tSafe('ai_mutation_audit_ref', {}, 'Audit Ref'), value: String(auditRef), icon: 'mdi-file-document-check-outline' } : null,
+                ].filter(Boolean),
+          });
         } else if (isProduction) {
           const prodAction = updatedProposal?.action_name === 'cancel_draft_production'
             ? 'deleted'
             : (['create_draft_production', 'bulk_create_draft_productions'].includes(updatedProposal?.action_name)
                 ? 'created'
                 : 'updated');
-          mitt.emit('model-changed', {
+          emitAiDomainModelSync({
             model: 'Production',
             action: prodAction,
-            record_id: Number(productionObj?.id || data?.production_id || data?.result?.production_id || 0),
-            record_data: productionObj || data?.result || { affected_count: affectedCount },
-            _local: true,
+            recordId: resolvedProductionId,
+            recordData: productionObj || execRes || data?.result || { affected_count: affectedCount },
+            proposal: updatedProposal,
+            source: 'ai_mutation',
           });
 
           const prodSum = updatedProposal?.preview_summary?.production_summary;
@@ -3258,12 +4362,13 @@ export const useAiChat = defineStore('aiChat', () => {
             : (['create_draft_shipping', 'bulk_create_draft_shippings'].includes(updatedProposal?.action_name)
                 ? 'created'
                 : 'updated');
-          mitt.emit('model-changed', {
+          emitAiDomainModelSync({
             model: 'Shipping',
             action: shippingAction,
-            record_id: Number(shippingObj?.id || data?.shipping_id || data?.result?.shipping_id || 0),
-            record_data: shippingObj || data?.result || { affected_count: affectedCount },
-            _local: true,
+            recordId: resolvedShippingId,
+            recordData: shippingObj || execRes || data?.result || { affected_count: affectedCount },
+            proposal: updatedProposal,
+            source: 'ai_mutation',
           });
 
           const shipSum = updatedProposal?.preview_summary?.shipping_summary;
@@ -3316,12 +4421,13 @@ export const useAiChat = defineStore('aiChat', () => {
             : (['create_draft_charge', 'bulk_create_draft_charges'].includes(updatedProposal?.action_name)
                 ? 'created'
                 : 'updated');
-          mitt.emit('model-changed', {
+          emitAiDomainModelSync({
             model: 'Charge',
             action: chargeAction,
-            record_id: Number(chargeObj?.id || data?.charge_id || 0),
-            record_data: chargeObj || data?.result || { affected_count: affectedCount },
-            _local: true,
+            recordId: resolvedChargeId,
+            recordData: chargeObj || execRes || data?.result || { affected_count: affectedCount },
+            proposal: updatedProposal,
+            source: 'ai_mutation',
           });
 
           const fin = updatedProposal?.preview_summary?.financial_summary;
@@ -3360,24 +4466,27 @@ export const useAiChat = defineStore('aiChat', () => {
                 ].filter(Boolean),
           });
         } else {
+          const isBulkMovementAction = String(updatedProposal?.action_name || '').toLowerCase() === 'bulk_spare_part_movements';
           const partAction = ['create_spare_part', 'bulk_create_spare_parts'].includes(updatedProposal?.action_name)
             ? 'created'
             : 'updated';
-          mitt.emit('model-changed', {
-            model: 'SparePart',
-            action: partAction,
-            record_id: Number(partObj?.id || data?.spare_part_id || 0),
-            record_data: partObj || data?.result || { affected_count: affectedCount },
-            _local: true,
+          emitAiDomainModelSync({
+            model: isBulkMovementAction ? 'SparePartMovement' : 'SparePart',
+            action: isBulkMovementAction ? 'created' : partAction,
+            recordId: isBulkMovementAction ? 0 : resolvedPartId,
+            recordData: partObj || execRes || data?.result || { affected_count: affectedCount },
+            proposal: updatedProposal,
+            source: 'ai_mutation',
           });
 
-          if (movementObj || data?.movement_id) {
-            mitt.emit('model-changed', {
+          if (!isBulkMovementAction && (movementObj || resolvedMovementId > 0)) {
+            emitAiDomainModelSync({
               model: 'SparePartMovement',
               action: 'created',
-              record_id: Number(movementObj?.id || data?.movement_id || 0),
-              record_data: movementObj || { reference: movementRef, spare_part: partObj || undefined },
-              _local: true,
+              recordId: resolvedMovementId,
+              recordData: movementObj || { reference: movementRef, spare_part: partObj || undefined },
+              proposal: updatedProposal,
+              source: 'ai_mutation',
             });
           }
 
@@ -3434,6 +4543,100 @@ export const useAiChat = defineStore('aiChat', () => {
         fallbackMsg: 'Failed to execute mutation proposal',
         fallbackTitleKey: 'ai_mutation_snackbar_execute_blocked_title',
         fallbackTitle: 'Execution Blocked',
+        setExecutionResult: true,
+      });
+    } finally {
+      mutationExecuting.value = false;
+    }
+  }
+
+  async function rollbackMutationProposal(uuid) {
+    if (!uuid) return { ok: false };
+    mutationExecuting.value = true;
+    mutationActionError.value = '';
+    try {
+      const { data } = await axios.post(`/api/ai/mutations/proposals/${encodeURIComponent(uuid)}/rollback`);
+      lastMutationExecutionResult.value = data || null;
+
+      const updatedProposal = data?.proposal || activeMutationProposal.value;
+      if (updatedProposal) {
+        syncMutationProposalAcrossMessages(
+          updatedProposal,
+          {
+            ...(data?.audit_ref ? { audit_ref: data.audit_ref } : {}),
+            execution_result: data,
+          },
+          true
+        );
+      }
+
+      const rs = (data?.realtime_sync && typeof data.realtime_sync === 'object') ? data.realtime_sync : null;
+      const syncModel = resolveTrashModelName(updatedProposal, data);
+      const isRestoredNow = Boolean(rs?.restored || Number(rs?.restored_count ?? data?.restored_count ?? 0) > 0 || rs?.action === 'created');
+      const count = Number(
+        (isRestoredNow ? (rs?.restored_count ?? data?.restored_count ?? rs?.inserted_count) : (rs?.deleted_count ?? data?.deleted_count))
+        ?? data?.affected_count
+        ?? updatedProposal?.target_count
+        ?? 0
+      );
+      const entityLabel =
+        updatedProposal?.preview_summary?.entity_label
+        || rs?.entity
+        || updatedProposal?.preview_summary?.entity
+        || syncModel
+        || 'records';
+
+      if (syncModel) {
+        emitAiDomainModelSync({
+          model: syncModel,
+          action: rs?.action || (isRestoredNow ? 'created' : 'deleted'),
+          recordId: Number(rs?.record_id ?? 0) || 0,
+          recordData: {
+            ...(rs || {}),
+            is_bulk_summary: true,
+            requires_refresh: true,
+            source: 'ai_mutation',
+            ai_mutation: true,
+            affected_count: count,
+            ...(isRestoredNow
+              ? { restored: true, restored_count: count, inserted_count: count }
+              : { restored: false, deleted_count: count }),
+          },
+          responseData: data,
+          proposal: updatedProposal,
+          source: 'ai_mutation',
+        });
+      }
+
+      const sb = data?.snackbar || {};
+      const syncedDates = Array.isArray(rs?.affected_dates) ? rs.affected_dates : [];
+      const dateDetail = syncedDates.length
+        ? (syncedDates.length <= 3 ? syncedDates.join(', ') : `${syncedDates[0]} → ${syncedDates[syncedDates.length - 1]}`)
+        : '';
+
+      showSummarySnackbar({
+        title: sb.title || (isRestoredNow
+          ? tSafe('ai_mutation_trash_snackbar_restored_title', {}, 'Restored from Trash')
+          : tSafe('ai_mutation_trash_snackbar_deleted_title', {}, 'Moved to Trash')),
+        subtitle: sb.subtitle || data?.message || (isRestoredNow
+          ? tSafe('ai_mutation_trash_snackbar_restored_desc', { count, entity: entityLabel }, `Restored ${count} ${entityLabel} record(s) from trash.`)
+          : tSafe('ai_mutation_trash_snackbar_deleted_desc', { count, entity: entityLabel }, `Moved ${count} ${entityLabel} record(s) to trash (recoverable).`)),
+        icon: sb.icon || (isRestoredNow ? 'mdi-restore' : 'mdi-trash-can-outline'),
+        color: sb.color || (isRestoredNow ? '#10B981' : '#D97706'),
+        actor: sb.actor_name || sb.actor || auth().user?.name || '',
+        realtime: true,
+        details: [
+          { label: tSafe('ai_mutation_trash_entity_label', {}, 'Entity'), value: String(entityLabel), icon: 'mdi-table' },
+          { label: tSafe('ai_mutation_affected_count', {}, 'Affected Records'), value: String(count), icon: 'mdi-layers-triple-outline' },
+          dateDetail ? { label: tSafe('ai_mutation_trash_dates_label', {}, 'Affected Dates'), value: dateDetail, icon: 'mdi-calendar-range' } : null,
+        ].filter(Boolean),
+      });
+
+      return { ok: true, data };
+    } catch (err) {
+      return handleStage4bError(err, uuid, {
+        fallbackMsgKey: 'an_error_occurred',
+        fallbackMsg: 'Failed to undo mutation action',
         setExecutionResult: true,
       });
     } finally {
@@ -4406,12 +5609,89 @@ export const useAiChat = defineStore('aiChat', () => {
       if (rd?.uuid) {
         syncMutationProposalAcrossMessages(rd, {}, false);
       }
-      if (!wsData._local && wsData.snackbar) {
-        showSummarySnackbar({
-          ...wsData.snackbar,
-          actor: wsData.user_name || wsData.snackbar.actor || '',
-          realtime: true,
-        });
+      if (!wsData._local) {
+        const propStatus = String(rd?.status || wsData.action || '').toLowerCase();
+        const propMod = String(rd?.module_key || '').toLowerCase();
+        const isTrashRolledBack = propMod === 'trash' && (propStatus === 'rolled_back' || String(wsData.action || '').toLowerCase() === 'rolled_back');
+        if ((propStatus === 'executed' || isTrashRolledBack) && propMod && propMod !== 'data_entry') {
+          const actionNameLower = String(rd?.action_name || '').toLowerCase();
+          const isBulkProp = Boolean(rd?.is_bulk) || actionNameLower.startsWith('bulk_');
+          const propExecRes = rd?.execution_result || rd?.preview_summary?.execution_result || {};
+          const propRtSync = propExecRes?.realtime_sync || rd?.realtime_sync || null;
+          const firstTarget = Array.isArray(rd?.target_identifiers) && rd.target_identifiers.length > 0
+            ? rd.target_identifiers[0]
+            : null;
+          const targetFallbackId =
+            (firstTarget && typeof firstTarget === 'object')
+              ? (firstTarget.id ?? firstTarget.charge_id ?? firstTarget.production_id ?? firstTarget.shipping_id ?? firstTarget.spare_part_id ?? 0)
+              : (Number(firstTarget) || 0);
+
+          let propModel = propMod === 'trash'
+            ? resolveTrashModelName(rd, propExecRes)
+            : (AI_MODULE_KEY_TO_MODEL[propMod] || '');
+          let propRecordId = 0;
+          if (propMod === 'trash') {
+            propRecordId = Number(propRtSync?.record_id ?? 0) || 0;
+          } else if (actionNameLower === 'bulk_spare_part_movements') {
+            propModel = 'SparePartMovement';
+            propRecordId = 0;
+          } else if (!isBulkProp) {
+            const rawSingleId =
+              propMod === 'charges'
+                ? (propExecRes?.charge_id ?? propExecRes?.charge?.id ?? targetFallbackId)
+                : (propMod === 'production'
+                    ? (propExecRes?.production_id ?? propExecRes?.production?.id ?? targetFallbackId)
+                    : (propMod === 'shippings'
+                        ? (propExecRes?.shipping_id ?? propExecRes?.shipping?.id ?? targetFallbackId)
+                        : (propExecRes?.spare_part_id ?? propExecRes?.spare_part?.id ?? targetFallbackId)));
+            propRecordId = Number(rawSingleId || 0) || 0;
+          }
+
+          if (propModel) {
+            const trashMergedRd = propMod === 'trash'
+              ? {
+                  ...(rd && typeof rd === 'object' ? rd : {}),
+                  ...(propExecRes && typeof propExecRes === 'object' ? propExecRes : {}),
+                  ...(propRtSync && typeof propRtSync === 'object' ? propRtSync : {}),
+                  is_bulk_summary: true,
+                  requires_refresh: true,
+                }
+              : (propRtSync && typeof propRtSync === 'object' ? propRtSync : {});
+            const trashActionOverride = propMod === 'trash'
+              ? (propRtSync?.action || (isTrashRolledBack
+                  ? (actionNameLower.includes('restore') ? 'deleted' : 'created')
+                  : (actionNameLower.includes('restore') ? 'created' : 'deleted')))
+              : (propRtSync?.action || undefined);
+            emitAiDomainModelSync({
+              model: propModel,
+              action: trashActionOverride,
+              recordId: propRecordId,
+              recordData: trashMergedRd,
+              responseData: propExecRes,
+              proposal: rd,
+              source: 'ai_mutation',
+              isRollback: isTrashRolledBack,
+            });
+          }
+
+          const propMovId = Number(propExecRes?.movement_id ?? propExecRes?.opening_movement_id ?? 0) || 0;
+          if (propMod === 'spare_parts' && actionNameLower !== 'bulk_spare_part_movements' && propMovId > 0) {
+            emitAiDomainModelSync({
+              model: 'SparePartMovement',
+              action: 'created',
+              recordId: propMovId,
+              proposal: rd,
+              source: 'ai_mutation',
+            });
+          }
+        }
+        if (wsData.snackbar) {
+          showSummarySnackbar({
+            ...wsData.snackbar,
+            actor: wsData.user_name || wsData.snackbar.actor || '',
+            realtime: true,
+          });
+        }
       }
     } else if (model === 'AiDataEntryBatch') {
       const batchPayload = extractDataEntryBatchFromPayload(rd) || (rd && (rd.uuid || rd.id) ? rd : null);
@@ -4420,13 +5700,33 @@ export const useAiChat = defineStore('aiChat', () => {
         stopDataEntryPolling(extractDataEntryBatchKey(cachedBatch));
       }
       if (!wsData._local) {
+        const batchStatus = String(cachedBatch?.status || wsData.action || '').toLowerCase();
+        const committedCount = Number(cachedBatch?.inserted_count || 0) + Number(cachedBatch?.updated_count || 0);
+        const revertedCount = Number(cachedBatch?.rolled_back_count || 0);
+        if (
+          cachedBatch
+          && (
+            batchStatus === 'completed'
+            || batchStatus === 'rolled_back'
+            || (batchStatus === 'partial_completed' && committedCount > 0)
+            || (batchStatus === 'failed' && committedCount > 0)
+            || revertedCount > 0
+          )
+        ) {
+          emitAiDomainModelSync({
+            batch: cachedBatch,
+            responseData: rd,
+            isRollback: batchStatus === 'rolled_back',
+            source: 'ai_data_entry',
+          });
+        }
         if (wsData.snackbar) {
           showSummarySnackbar({
             ...wsData.snackbar,
             actor: wsData.user_name || wsData.snackbar.actor || '',
             realtime: true,
           });
-        } else if (cachedBatch && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(String(cachedBatch.status || '').toLowerCase())) {
+        } else if (cachedBatch && ['completed', 'partial_completed', 'failed', 'rolled_back'].includes(batchStatus)) {
           notifyDataEntryBatchStateChange(cachedBatch, {
             actor: wsData.user_name || '',
             realtime: true,
@@ -4552,6 +5852,8 @@ export const useAiChat = defineStore('aiChat', () => {
     hasPendingImageAttachment,
     pendingImageCount,
     availableThinkingModes,
+    availableThinkingModeOptions,
+    supportsThinking,
     filteredConversations,
     // Actions
     saveWindowRect,
@@ -4562,12 +5864,14 @@ export const useAiChat = defineStore('aiChat', () => {
     closeWidget,
     toggleWidget,
     setThinkingMode,
+    reconcileThinkingModeForModel,
     toggleIncognito,
     showSummarySnackbar,
     closeSummarySnackbar,
     fetchModels,
     fetchAvailableTools,
     fetchToolHistory,
+    selectModel: selectAndLoadModel,
     selectAndLoadModel,
     unloadModel,
     fetchConversations,
@@ -4593,6 +5897,9 @@ export const useAiChat = defineStore('aiChat', () => {
     bulkDeleteSelectedMessages,
     executeAction,
     cancelAction,
+    chargeReminderActionUuid,
+    confirmChargeReminderProposal,
+    cancelChargeReminderProposal,
     fetchMutationStatus,
     openMutationPreview,
     closeMutationPreview,
@@ -4602,6 +5909,7 @@ export const useAiChat = defineStore('aiChat', () => {
     fetchMutationProposal,
     confirmMutationProposal,
     executeMutationProposal,
+    rollbackMutationProposal,
     cancelMutationProposal,
     getDataEntryBatch,
     fetchDataEntryBatchStatus,

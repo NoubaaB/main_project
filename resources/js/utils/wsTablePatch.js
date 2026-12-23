@@ -153,7 +153,7 @@ export function isDateInRange(dateVal, dateRange) {
  * Normalize a WebSocket `model-changed` or local `mitt` payload into a consistent structure.
  *
  * @param {Object|null|undefined} d
- * @returns {{ model: string, action: string, recordId: number, recordData: Object|null, isBulk: boolean, isLocal: boolean }}
+ * @returns {{ model: string, action: string, recordId: number, recordData: Object|null, isBulk: boolean, isBulkSummary: boolean, requiresRefresh: boolean, isLocal: boolean }}
  */
 export function extractWsPayload(d) {
   if (!d || typeof d !== 'object') {
@@ -163,6 +163,8 @@ export function extractWsPayload(d) {
       recordId: 0,
       recordData: null,
       isBulk: true,
+      isBulkSummary: false,
+      requiresRefresh: false,
       isLocal: false,
     };
   }
@@ -173,7 +175,20 @@ export function extractWsPayload(d) {
   const parsedId = Number(rawId);
   const recordId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : 0;
   const action = String(d.action ?? '');
-  const isBulk = action === 'refresh' || (!recordId && !recordData);
+  const actionLower = action.toLowerCase();
+  const source = String(recordData?.source ?? d.source ?? '').toLowerCase();
+  const isBulkSummary = Boolean(recordData?.is_bulk_summary || d.is_bulk_summary);
+  const requiresRefresh = Boolean(
+    recordData?.requires_refresh ||
+    d.requires_refresh ||
+    source === 'ai_data_entry' ||
+    source === 'ai_mutation'
+  );
+  const isBulk =
+    actionLower === 'refresh' ||
+    actionLower.startsWith('bulk') ||
+    isBulkSummary ||
+    (!recordId && (!recordData || actionLower !== 'deleted'));
 
   return {
     model: String(d.model ?? ''),
@@ -181,6 +196,8 @@ export function extractWsPayload(d) {
     recordId,
     recordData,
     isBulk,
+    isBulkSummary,
+    requiresRefresh,
     isLocal: Boolean(d._local),
   };
 }
@@ -206,9 +223,9 @@ export function patchDateScopedList(
     return { changed: false, op: 'invalid_list', needsFullRefresh: false, needsSingleFetchId: null };
   }
 
-  const { action, recordId, recordData, isBulk } = extractWsPayload(d);
+  const { action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = extractWsPayload(d);
 
-  if (isBulk) {
+  if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
     return { changed: false, op: 'bulk', needsFullRefresh: true, needsSingleFetchId: null };
   }
 
@@ -302,9 +319,9 @@ export function patchUnscopedList(
     return { changed: false, op: 'invalid_list', needsFullRefresh: false, needsSingleFetchId: null };
   }
 
-  const { action, recordId, recordData, isBulk } = extractWsPayload(d);
+  const { action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh } = extractWsPayload(d);
 
-  if (isBulk) {
+  if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
     return { changed: false, op: 'bulk', needsFullRefresh: true, needsSingleFetchId: null };
   }
 
@@ -325,12 +342,20 @@ export function patchUnscopedList(
       return {
         changed: false,
         op: 'missing_payload',
-        needsFullRefresh: false,
+        needsFullRefresh: !recordId,
         needsSingleFetchId: recordId || null,
       };
     }
 
     const targetId = recordId || Number(recordData.id || 0);
+    if (!targetId) {
+      return {
+        changed: false,
+        op: 'missing_id',
+        needsFullRefresh: true,
+        needsSingleFetchId: null,
+      };
+    }
     const idx = targetId ? list.findIndex((x) => Number(x?.id) === targetId) : -1;
     const prev = idx !== -1 ? list[idx] : null;
     let mapped = typeof mapFn === 'function'

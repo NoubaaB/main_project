@@ -943,7 +943,7 @@ it('Suite 2d: rejects all 13 forbidden business modules, enforces spare_parts-on
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $allReadOnlyTools = $readOnlyRegistry->all();
-    expect(count($allReadOnlyTools))->toBe(10);
+    expect(count($allReadOnlyTools))->toBe(11);
     foreach ($allReadOnlyTools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }

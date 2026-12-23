@@ -42,6 +42,18 @@
         >
           {{ $t('year_open') }}
         </v-chip>
+        <v-btn
+          v-if="auth.hasPermission('accounting.fec.view')"
+          color="#7B1FA2"
+          variant="elevated"
+          size="small"
+          rounded="pill"
+          prepend-icon="mdi-book-open-page-variant-outline"
+          class="font-weight-bold text-white"
+          :to="{ name: 'accounting_fec', query: { year: currentYear } }"
+        >
+          {{ $t('accounting_fec') }}
+        </v-btn>
       </div>
     </div>
   </div>
@@ -1887,12 +1899,14 @@
 <script>
 import script from './script.js';
 import print from 'vue3-print-nb';
+import { useAuth } from '@/stores/Auth';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 export default {
   ...script,
   components: { ...script.components, AuditLogDialog, SegmentedPillToggle },
   directives: { print },
+  computed: { ...script.computed, auth() { return useAuth(); } },
   data(){ return { ...script.data.call(this), printCfg: { id: 'cs-print-area', popTitle: 'Client Settlement' }, auditLogDialogOpen: false, auditLogRecordId: 0 }; },
   methods: { ...script.methods, openAuditLog(id) { this.auditLogRecordId = id; this.auditLogDialogOpen = true; } },
 };
