@@ -21,6 +21,8 @@ use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
 use App\Services\Ai\UnslothClient;
+use App\Services\Ai\ImageExtraction\AiImageExtractionService;
+use App\Services\Ai\ImageExtraction\ImageExtractionPermissionGuard;
 use App\Services\Ai\Multimodal\AiFileIngestService;
 use App\Services\Ai\Mutations\AiMutationAuditService;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
@@ -47,6 +49,8 @@ class AiAssistantController extends Controller
     private AiFileIngestService $fileIngest;
     private AiMutationAuditService $mutationAudit;
     private ChargeReminderIntentService $chargeReminderIntent;
+    private AiImageExtractionService $imageExtraction;
+    private ImageExtractionPermissionGuard $imageExtractionGuard;
 
     public function __construct(
         private UnslothClient $lm,
@@ -63,7 +67,9 @@ class AiAssistantController extends Controller
         ?AiFileIngestService $fileIngest = null,
         ?AiProposalToolRegistry $proposalToolRegistry = null,
         ?AiMutationAuditService $mutationAudit = null,
-        ?ChargeReminderIntentService $chargeReminderIntent = null
+        ?ChargeReminderIntentService $chargeReminderIntent = null,
+        ?AiImageExtractionService $imageExtraction = null,
+        ?ImageExtractionPermissionGuard $imageExtractionGuard = null
     ) {
         $this->orchestrator = $orchestrator ?? app(AiAgentOrchestrator::class);
         $this->toolRegistry = $toolRegistry ?? app(AiToolRegistry::class);
@@ -73,6 +79,8 @@ class AiAssistantController extends Controller
         $this->proposalToolRegistry = $proposalToolRegistry ?? app(AiProposalToolRegistry::class);
         $this->mutationAudit = $mutationAudit ?? app(AiMutationAuditService::class);
         $this->chargeReminderIntent = $chargeReminderIntent ?? app(ChargeReminderIntentService::class);
+        $this->imageExtraction = $imageExtraction ?? app(AiImageExtractionService::class);
+        $this->imageExtractionGuard = $imageExtractionGuard ?? app(ImageExtractionPermissionGuard::class);
     }
 
     /**
@@ -616,6 +624,11 @@ class AiAssistantController extends Controller
             return $this->handleChargeReminderChat($prepared, true);
         }
 
+        $imageExtractionTurn = $this->resolveImageExtractionTurn($prepared);
+        if ($imageExtractionTurn !== null) {
+            return $this->handleImageExtractionChat($prepared, $imageExtractionTurn, true);
+        }
+
         return response()->stream(function () use ($prepared): void {
             @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
             @ignore_user_abort(true);
@@ -939,7 +952,8 @@ class AiAssistantController extends Controller
                     $replyTo,
                     $intentInfo,
                     $context,
-                    $contextLength
+                    $contextLength,
+                    $attachments->all()
                 );
 
                 $thinkingDeltaEmitted = false;
@@ -1350,6 +1364,11 @@ class AiAssistantController extends Controller
             return $this->handleChargeReminderChat($prepared, false);
         }
 
+        $imageExtractionTurn = $this->resolveImageExtractionTurn($prepared);
+        if ($imageExtractionTurn !== null) {
+            return $this->handleImageExtractionChat($prepared, $imageExtractionTurn, false);
+        }
+
         @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
 
         /** @var User $user */
@@ -1532,7 +1551,8 @@ class AiAssistantController extends Controller
                 $replyTo,
                 $intentInfo,
                 $context,
-                $contextLength
+                $contextLength,
+                $attachments->all()
             );
 
             $chatResult = $this->lm->chat($messages, $targetModel, ['thinking_mode' => $thinkingMode]);
@@ -2209,6 +2229,448 @@ class AiAssistantController extends Controller
     }
 
     /**
+     * Determine whether an incoming turn with current or recent conversation images
+     * requests interactive ERP form extraction (rather than pure read-only image analysis).
+     *
+     * @param array<string, mixed> $prepared
+     * @return array{images: EloquentCollection<int, AiAttachment>, target_module: ?string}|null
+     */
+    private function resolveImageExtractionTurn(array $prepared): ?array
+    {
+        if (!empty($prepared['excel_data'])) {
+            return null;
+        }
+
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = (string) ($prepared['prompt'] ?? '');
+        /** @var EloquentCollection<int, AiAttachment> $attachments */
+        $attachments = $prepared['attachments'];
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'] ?? null;
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'] ?? null;
+
+        $turnImages = $attachments->where('kind', AiAttachment::KIND_IMAGE)->values();
+        $recentImages = $turnImages->isEmpty()
+            ? $this->imageExtraction->resolveRecentConversationImages($user, $conversation, $replyTo)
+            : collect();
+
+        $candidateImages = $turnImages->isNotEmpty() ? $turnImages : $recentImages;
+        if ($candidateImages->isEmpty()) {
+            return null;
+        }
+
+        $intent = $this->imageExtraction->detectExtractionIntent(
+            $prompt,
+            $turnImages->isNotEmpty(),
+            $recentImages->isNotEmpty()
+        );
+
+        if (empty($intent['is_extraction'])) {
+            return null;
+        }
+
+        return [
+            'images' => new EloquentCollection($candidateImages->all()),
+            'target_module' => $intent['target_module'] ?? null,
+        ];
+    }
+
+    /**
+     * Execute an AI Image Analysis & Interactive Form-Extraction-to-Save turn (SSE or JSON),
+     * persisting the `image_extraction_draft` in `AiMessage.action_payload` for conversation reload hydration.
+     *
+     * @param array<string, mixed> $prepared
+     * @param array{images: EloquentCollection<int, AiAttachment>, target_module: ?string} $extractionTurn
+     */
+    private function handleImageExtractionChat(array $prepared, array $extractionTurn, bool $stream): StreamedResponse|JsonResponse
+    {
+        /** @var User $user */
+        $user = $prepared['user'];
+        $prompt = (string) $prepared['prompt'];
+        $incognito = (bool) $prepared['incognito'];
+        $targetModel = (string) $prepared['model'];
+        $thinkingMode = (string) $prepared['thinking_mode'];
+        $excelMeta = is_array($prepared['excel_meta'] ?? null) ? $prepared['excel_meta'] : [];
+        /** @var EloquentCollection<int, AiAttachment> $attachments */
+        $attachments = $prepared['attachments'];
+        /** @var AiConversation|null $conversation */
+        $conversation = $prepared['conversation'] ?? null;
+        /** @var AiMessage|null $replyTo */
+        $replyTo = $prepared['reply_to'] ?? null;
+        /** @var EloquentCollection<int, AiAttachment> $candidateImages */
+        $candidateImages = $extractionTurn['images'];
+        $requestedModule = $extractionTurn['target_module'];
+
+        try {
+            $freshUser = $this->imageExtractionGuard->assertAiAccess($user);
+        } catch (AuthorizationException $e) {
+            return response()->json([
+                'ok' => false,
+                'permission_denied' => true,
+                'required_permission' => ImageExtractionPermissionGuard::PERM_AI_VIEW,
+                'message' => $e->getMessage(),
+            ], 403);
+        }
+
+        $canViewThinking = $freshUser->canViewAIThinking();
+        $canViewSql = $freshUser->canViewAISql();
+
+        if (!$stream) {
+            @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
+
+            try {
+                $this->ensureModelLoadedIfNeeded($targetModel);
+                $thinkingMode = $this->lm->resolveThinkingModeForModel($targetModel, $thinkingMode);
+
+                $visionCheck = $this->validateTurnVisionSupport($freshUser, $targetModel, $candidateImages);
+                if ($visionCheck !== null) {
+                    return response()->json($visionCheck, 422);
+                }
+
+                $userMessage = null;
+                if (!$incognito) {
+                    if ($conversation === null) {
+                        $conversation = AiConversation::create([
+                            'user_id' => $freshUser->id,
+                            'title' => $this->deriveConversationTitle($prompt, $excelMeta, $attachments),
+                            'model_id' => $targetModel,
+                            'thinking_mode' => $thinkingMode,
+                            'last_message_at' => now(),
+                        ]);
+                    }
+
+                    $userMessage = AiMessage::create([
+                        'conversation_id' => $conversation->id,
+                        'user_id' => $freshUser->id,
+                        'reply_to_id' => $replyTo?->id,
+                        'role' => 'user',
+                        'content' => $prompt,
+                        'model_id' => $targetModel,
+                        'thinking_mode' => $thinkingMode,
+                        'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+                    ]);
+
+                    $this->attachTurnAttachments($attachments, $conversation, $userMessage);
+                }
+
+                $draft = $this->imageExtraction->extractFromAttachments(
+                    $freshUser,
+                    $candidateImages,
+                    $requestedModule,
+                    $prompt,
+                    $targetModel
+                );
+
+                $answerText = $this->buildImageExtractionAssistantSummary($draft, $prompt);
+
+                $persisted = $this->finalizeTurnPersistence(
+                    $freshUser,
+                    $conversation,
+                    $incognito,
+                    $targetModel,
+                    $thinkingMode,
+                    $answerText,
+                    null,
+                    null,
+                    [],
+                    [],
+                    $draft,
+                    null
+                );
+
+                $formattedMsg = $persisted['message'];
+
+                return response()->json([
+                    'ok' => true,
+                    'incognito' => $incognito,
+                    'conversation_id' => $conversation?->id,
+                    'conversation' => $persisted['conversation'],
+                    'user_message_id' => $userMessage?->id,
+                    'assistant_message_id' => $persisted['assistant_message_id'],
+                    'message' => $formattedMsg,
+                    'answer' => $formattedMsg['content'],
+                    'intent' => 'image_form_extraction',
+                    'reasoning' => null,
+                    'thinking_ms' => null,
+                    'model' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'sql_queries' => [],
+                    'ui_components' => $formattedMsg['ui_components'],
+                    'action_payload' => $formattedMsg['action_payload'],
+                    'image_extraction' => $draft,
+                    'trigger_payload' => null,
+                    'usage' => [],
+                ]);
+            } catch (AuthorizationException $e) {
+                return response()->json([
+                    'ok' => false,
+                    'permission_denied' => true,
+                    'message' => $e->getMessage(),
+                ], 403);
+            } catch (Throwable $e) {
+                $safeErr = $this->lm->sanitizeClientError($this->toolLogger->sanitizeError($e->getMessage()));
+                Log::error('[AiAssistantController] Image extraction chat failed: ' . $safeErr, [
+                    'user_id' => $freshUser->id,
+                    'model' => $targetModel,
+                ]);
+
+                return response()->json([
+                    'ok' => false,
+                    'message' => $safeErr !== '' ? $safeErr : 'AI image extraction request failed.',
+                ], 502);
+            }
+        }
+
+        return response()->stream(function () use (
+            $freshUser,
+            $prompt,
+            $incognito,
+            $targetModel,
+            $thinkingMode,
+            $excelMeta,
+            $attachments,
+            $conversation,
+            $replyTo,
+            $candidateImages,
+            $requestedModule,
+            $canViewThinking,
+            $canViewSql
+        ): void {
+            @set_time_limit(max(360, $this->lm->getTimeout() * 2 + 60));
+            @ignore_user_abort(true);
+
+            try {
+                $this->ensureModelLoadedIfNeeded($targetModel, function (array $stagePayload): void {
+                    $this->emitSse('stage', $stagePayload);
+                });
+                $thinkingMode = $this->lm->resolveThinkingModeForModel($targetModel, $thinkingMode);
+
+                $visionCheck = $this->validateTurnVisionSupport($freshUser, $targetModel, $candidateImages);
+                if ($visionCheck !== null) {
+                    $this->emitSse('error', $visionCheck);
+
+                    return;
+                }
+
+                $userMessage = null;
+                if (!$incognito) {
+                    if ($conversation === null) {
+                        $conversation = AiConversation::create([
+                            'user_id' => $freshUser->id,
+                            'title' => $this->deriveConversationTitle($prompt, $excelMeta, $attachments),
+                            'model_id' => $targetModel,
+                            'thinking_mode' => $thinkingMode,
+                            'last_message_at' => now(),
+                        ]);
+                    }
+
+                    $userMessage = AiMessage::create([
+                        'conversation_id' => $conversation->id,
+                        'user_id' => $freshUser->id,
+                        'reply_to_id' => $replyTo?->id,
+                        'role' => 'user',
+                        'content' => $prompt,
+                        'model_id' => $targetModel,
+                        'thinking_mode' => $thinkingMode,
+                        'excel_meta' => !empty($excelMeta) ? $excelMeta : null,
+                    ]);
+
+                    $this->attachTurnAttachments($attachments, $conversation, $userMessage);
+                }
+
+                $this->emitSse('meta', [
+                    'conversation_id' => $conversation?->id,
+                    'user_message_id' => $userMessage?->id,
+                    'model' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'incognito' => $incognito,
+                    'intent' => 'image_form_extraction',
+                    'attachments' => $attachments->map(fn (AiAttachment $a) => $a->toClientPayload())->values()->all(),
+                    'permissions' => [
+                        'select_model' => $freshUser->canSelectAIModel(),
+                        'view_thinking' => $canViewThinking,
+                        'view_sql' => $canViewSql,
+                    ],
+                ]);
+
+                $this->emitSse('stage', [
+                    'stage' => 'extracting_image_form',
+                    'label' => 'Extracting structured ERP form from image...',
+                    'target_module' => $requestedModule,
+                ]);
+
+                $draft = $this->imageExtraction->extractFromAttachments(
+                    $freshUser,
+                    $candidateImages,
+                    $requestedModule,
+                    $prompt,
+                    $targetModel
+                );
+
+                $answerText = $this->buildImageExtractionAssistantSummary($draft, $prompt);
+
+                $persisted = $this->finalizeTurnPersistence(
+                    $freshUser,
+                    $conversation,
+                    $incognito,
+                    $targetModel,
+                    $thinkingMode,
+                    $answerText,
+                    null,
+                    null,
+                    [],
+                    [],
+                    $draft,
+                    null
+                );
+
+                $this->emitSse('thinking_done', [
+                    'elapsed_ms' => 0,
+                    'has_reasoning' => false,
+                ]);
+
+                if ($answerText !== '') {
+                    $this->emitSse('answer_delta', ['delta' => $answerText]);
+                }
+
+                $this->emitSse('image_extraction', ['draft' => $draft]);
+                $this->emitSse('action_payload', ['action_payload' => $draft]);
+
+                $this->emitSse('done', [
+                    'ok' => true,
+                    'incognito' => $incognito,
+                    'conversation_id' => $conversation?->id,
+                    'conversation' => $persisted['conversation'],
+                    'user_message_id' => $userMessage?->id,
+                    'assistant_message_id' => $persisted['assistant_message_id'],
+                    'message' => $persisted['message'],
+                    'model' => $targetModel,
+                    'thinking_mode' => $thinkingMode,
+                    'image_extraction' => $draft,
+                    'action_payload' => $draft,
+                    'usage' => [],
+                ]);
+            } catch (Throwable $e) {
+                $safeErr = $this->lm->sanitizeClientError($this->toolLogger->sanitizeError($e->getMessage()));
+                Log::error('[AiAssistantController] Image extraction stream error: ' . $safeErr, [
+                    'user_id' => $freshUser->id,
+                    'model' => $targetModel,
+                ]);
+                $this->emitSse('error', [
+                    'ok' => false,
+                    'message' => $safeErr !== '' ? $safeErr : 'AI image extraction streaming failed.',
+                ]);
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=UTF-8',
+            'Cache-Control' => 'no-cache, no-transform',
+            'X-Accel-Buffering' => 'no',
+            'Connection' => 'keep-alive',
+        ]);
+    }
+
+    /**
+     * Build a clear multilingual assistant summary message accompanying an `image_extraction_draft` card.
+     *
+     * @param array<string, mixed> $draft
+     */
+    private function buildImageExtractionAssistantSummary(array $draft, string $prompt): string
+    {
+        $lang = $this->detectShortPromptLanguage($prompt, is_string($draft['document_language'] ?? null) ? $draft['document_language'] : null);
+        $moduleKey = (string) ($draft['module'] ?? 'charges');
+        $confidencePct = (int) round(((float) ($draft['confidence'] ?? 0)) * 100);
+        $summary = trim((string) ($draft['summary'] ?? ''));
+        $warnings = is_array($draft['warnings'] ?? null) ? array_values(array_filter(array_map('strval', $draft['warnings']))) : [];
+        $missing = is_array($draft['missing_required_fields'] ?? null) ? array_values(array_filter(array_map('strval', $draft['missing_required_fields']))) : [];
+        $canSave = !empty($draft['can_save']);
+        $permMsg = trim((string) ($draft['missing_permission_message'] ?? ''));
+
+        $formData = is_array($draft['form_data'] ?? null) ? $draft['form_data'] : [];
+        $itemCount = 0;
+        if (is_array($formData['details'] ?? null)) {
+            $itemCount = count($formData['details']);
+        } elseif (is_array($formData['rows'] ?? null)) {
+            $itemCount = count($formData['rows']);
+        } elseif (is_array($formData['spare_part_items'] ?? null)) {
+            $itemCount = count($formData['spare_part_items']);
+        }
+
+        $lines = [];
+        if ($lang === 'fr') {
+            $lines[] = "J'ai analysé l'image et préparé un brouillon de formulaire **{$moduleKey}** (confiance : **{$confidencePct}%**).";
+            if ($summary !== '') {
+                $lines[] = $summary;
+            }
+            if ($itemCount > 0) {
+                $lines[] = "- **Lignes extraites :** {$itemCount}";
+            }
+            if (!empty($missing)) {
+                $lines[] = '- **Champs requis à compléter :** `' . implode('`, `', array_slice($missing, 0, 8)) . '`';
+            }
+            if (!empty($warnings)) {
+                $lines[] = '- **Avertissements :** ' . implode(' ; ', array_slice($warnings, 0, 4));
+            }
+            $lines[] = $canSave
+                ? "Veuillez vérifier et modifier les champs pré-remplis dans le formulaire ci-dessous avant de cliquer sur **Enregistrer** (aucune donnée n'a encore été enregistrée)."
+                : ($permMsg !== '' ? $permMsg : "Vous pouvez consulter les données extraites ci-dessous, mais votre rôle ne dispose pas de la permission d'enregistrement.");
+        } elseif ($lang === 'es') {
+            $lines[] = "He analizado la imagen y preparado un borrador de formulario **{$moduleKey}** (confianza: **{$confidencePct}%**).";
+            if ($summary !== '') {
+                $lines[] = $summary;
+            }
+            if ($itemCount > 0) {
+                $lines[] = "- **Líneas extraídas:** {$itemCount}";
+            }
+            if (!empty($missing)) {
+                $lines[] = '- **Campos obligatorios por completar:** `' . implode('`, `', array_slice($missing, 0, 8)) . '`';
+            }
+            if (!empty($warnings)) {
+                $lines[] = '- **Advertencias:** ' . implode('; ', array_slice($warnings, 0, 4));
+            }
+            $lines[] = $canSave
+                ? 'Por favor, revise y ajuste los campos rellenados en el formulario antes de hacer clic en **Guardar** (aún no se ha guardado ningún registro).'
+                : ($permMsg !== '' ? $permMsg : 'Puede revisar los datos extraídos, pero su rol no tiene permiso para guardar registros en este módulo.');
+        } else {
+            $lines[] = "I analyzed the image and prepared a pre-filled **{$moduleKey}** form draft (confidence: **{$confidencePct}%**).";
+            if ($summary !== '') {
+                $lines[] = $summary;
+            }
+            if ($itemCount > 0) {
+                $lines[] = "- **Extracted lines/rows:** {$itemCount}";
+            }
+            if (!empty($missing)) {
+                $lines[] = '- **Required fields to verify/complete:** `' . implode('`, `', array_slice($missing, 0, 8)) . '`';
+            }
+            if (!empty($warnings)) {
+                $lines[] = '- **Warnings:** ' . implode('; ', array_slice($warnings, 0, 4));
+            }
+            $lines[] = $canSave
+                ? 'Please review and edit the pre-filled form card below before clicking **Save** (nothing has been written to the database yet).'
+                : ($permMsg !== '' ? $permMsg : 'You can review the extracted values below, but your role lacks permission to save records in this module.');
+        }
+
+        return implode("\n\n", $lines);
+    }
+
+    private function detectShortPromptLanguage(string $prompt, ?string $fallbackDocLang = null): string
+    {
+        $lower = mb_strtolower($prompt, 'UTF-8');
+        if (preg_match('/\b(enregistrer|enregistre|ins[eé]rer|cr[eé]er|ajouter|facture|livraison|quinzaine|r[eè]glement|fournisseur|formulaire|veuillez|extraire)\b/iu', $lower)) {
+            return 'fr';
+        }
+        if (preg_match('/\b(guardar|insertar|crear|registrar|factura|env[ií]o|proveedor|formulario|extraer|pago)\b/iu', $lower)) {
+            return 'es';
+        }
+        if ($fallbackDocLang !== null && in_array(strtolower($fallbackDocLang), ['fr', 'es', 'en'], true)) {
+            return strtolower($fallbackDocLang);
+        }
+
+        return 'en';
+    }
+
+    /**
      * Validate request inputs, conversation ownership, reply target, and authorized model selection.
      *
      * @return array<string, mixed>|JsonResponse
@@ -2833,7 +3295,8 @@ class AiAssistantController extends Controller
      *
      * @param array<string, mixed> $intentInfo
      * @param array<string, mixed> $context
-     * @return array<int, array{role: string, content: string}>
+     * @param array<int, AiAttachment> $attachments
+     * @return array<int, array<string, mixed>>
      */
     private function buildLlmMessages(
         User $user,
@@ -2843,9 +3306,21 @@ class AiAssistantController extends Controller
         ?AiMessage $replyTo,
         array $intentInfo,
         array $context,
-        ?int $contextLength = null
+        ?int $contextLength = null,
+        array $attachments = []
     ): array {
         $isTightCtx = $contextLength !== null && $contextLength <= 9000;
+
+        $visionDataUrls = [];
+        foreach ($attachments as $att) {
+            if (!$att instanceof AiAttachment || $att->kind !== AiAttachment::KIND_IMAGE) {
+                continue;
+            }
+            $dataUrl = $this->fileIngest->buildVisionDataUrl($att);
+            if ($dataUrl !== null) {
+                $visionDataUrls[] = $dataUrl;
+            }
+        }
 
         $systemPrompt = $this->promptBuilder->buildResponseSynthesisPrompt($user, [
             'sql_results' => $context['sql_results'],
@@ -2909,10 +3384,7 @@ class AiAssistantController extends Controller
             $userTurnContent = "[Replying to earlier {$replyTo->role} message: \"{$snippet}\"]\n\n{$prompt}";
         }
 
-        $messages[] = [
-            'role' => 'user',
-            'content' => $userTurnContent,
-        ];
+        $messages[] = UnslothClient::buildMultimodalUserMessage($userTurnContent, $visionDataUrls);
 
         return $messages;
     }

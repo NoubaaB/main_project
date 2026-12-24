@@ -135,6 +135,42 @@ const ACCOUNTING_FEC_WS_MODELS = new Set([
     'AccountingFecExport',
 ]);
 
+const MODEL_HEX_COLOR_MAP = Object.freeze({
+    Charge: '#42A5F5',
+    ChargeCategory: '#42A5F5',
+    DetailChargeCategory: '#42A5F5',
+    Production: '#00897B',
+    ProductionCategory: '#00897B',
+    DetailProductionCategory: '#00897B',
+    Shipping: '#4643a0',
+    ShippingCategory: '#4643a0',
+    DetailShippingCategory: '#4643a0',
+    FortnightActivity: '#42A5F5',
+    FortnightSetting: '#42A5F5',
+    Workforce: '#42A5F5',
+    Team: '#42A5F5',
+    Corporal: '#42A5F5',
+    Section: '#42A5F5',
+    WorkforceMovement: '#42A5F5',
+    SupplierInvoice: '#E65100',
+    SupplierPayment: '#E65100',
+    SupplierPaymentOrder: '#E65100',
+    ClientInvoice: '#00838F',
+    ClientPayment: '#00838F',
+    Warehouse: '#a21ee5',
+    WarehouseCategory: '#a21ee5',
+    WarehouseBalance: '#a21ee5',
+    Inventory: '#6D4C41',
+    DetailInventoryCategory: '#6D4C41',
+    WarehouseTransfer: '#F9A825',
+    WarehouseTransferCategory: '#F9A825',
+    GuanoType: '#388E3C',
+    PackageType: '#546E7A',
+    SparePart: '#2563EB',
+    SparePartCategory: '#2563EB',
+    SparePartMovement: '#2563EB',
+});
+
 function hasExplicitWsRolePermission(auth, permissionKey) {
     if (!auth?.user || auth.user.is_active === false) return false;
     if (!permissionKey) return true;
@@ -195,6 +231,8 @@ function formatBulkSummarySnackbar(data) {
         WarehouseTransfer: 'warehouse_transfers',
         SupplierInvoice: 'supplier_invoices',
         ClientInvoice: 'client_invoices',
+        SupplierPayment: 'supplier_payments',
+        ClientPayment: 'client_payments',
     };
     const rawModel = String(data.model || 'record');
     const mappedKey = moduleKeyMap[rawModel];
@@ -694,8 +732,9 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     }
                 } else if (isBulkSummary) {
                     if (hasPerm) {
-                        const isAiSource = rd.source === 'ai_data_entry' || rd.source === 'ai_mutation' || Boolean(rd.ai_mutation);
-                        this.showSnackbar(formatBulkSummarySnackbar(data), isAiSource ? '#42A5F5' : 'info');
+                        const isAiSource = rd.source === 'ai_data_entry' || rd.source === 'ai_mutation' || rd.source === 'ai_image_extraction' || Boolean(rd.ai_mutation);
+                        const bulkHex = MODEL_HEX_COLOR_MAP[normalizedModel] || '#42A5F5';
+                        this.showSnackbar(formatBulkSummarySnackbar(data), isAiSource ? bulkHex : bulkHex);
                     } else {
                         shouldAlertUser = false;
                     }
@@ -729,9 +768,13 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                 } else if (isChargeReminderModel) {
                     shouldAlertUser = false;
                 } else {
-                    const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
-                    const actionLabel = actionLabels[data.action] || data.action;
-                    this.showSnackbar(`${data.user_name} ${actionLabel} a ${data.model} record`, 'info');
+                    shouldAlertUser = hasPerm;
+                    if (shouldAlertUser) {
+                        const actionLabels = { created: 'created', updated: 'updated', deleted: 'deleted' };
+                        const actionLabel = actionLabels[data.action] || data.action;
+                        const modelHex = MODEL_HEX_COLOR_MAP[normalizedModel] || '#42A5F5';
+                        this.showSnackbar(`${data.user_name} ${actionLabel} a ${data.model} record`, modelHex);
+                    }
                 }
 
                 if (shouldAlertUser) {
@@ -1013,6 +1056,32 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     const st = useSupplierPaymentOrder();
                     if (st.hasFetched && typeof st.fetchOrders === 'function') {
                         st.fetchOrders(st.lastFetchParams || {}, { force: true }).catch(() => {});
+                    }
+                },
+                SupplierInvoice: () => {
+                    const st = useSupplierInvoice();
+                    if (typeof st.handleWsUpdate === 'function') {
+                        st.handleWsUpdate({ action: 'refresh', id: 0, data: data?.record_data || { is_bulk_summary: true } });
+                    } else if (data?.record_data?.id) {
+                        if (Array.isArray(st.supplier_invoice_fetch_items)) {
+                            patchUnscopedList(st.supplier_invoice_fetch_items, data);
+                        }
+                        if (Array.isArray(st.list)) {
+                            patchUnscopedList(st.list, data);
+                        }
+                    }
+                },
+                ClientInvoice: () => {
+                    const st = useClientInvoice();
+                    if (typeof st.handleWsUpdate === 'function') {
+                        st.handleWsUpdate({ action: 'refresh', id: 0, data: data?.record_data || { is_bulk_summary: true } });
+                    } else if (data?.record_data?.id) {
+                        if (Array.isArray(st.client_invoice_fetch_items)) {
+                            patchUnscopedList(st.client_invoice_fetch_items, data);
+                        }
+                        if (Array.isArray(st.list)) {
+                            patchUnscopedList(st.list, data);
+                        }
                     }
                 },
                 SparePart: () => {

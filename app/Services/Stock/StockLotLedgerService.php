@@ -289,7 +289,6 @@ class StockLotLedgerService
             ];
         });
 
-        WarehouseCacheService::bumpVersion();
         $this->dispatchMovementBroadcast(
             $result['movement'],
             $result['lot'],
@@ -606,7 +605,6 @@ class StockLotLedgerService
             ];
         });
 
-        WarehouseCacheService::bumpVersion();
         $this->dispatchMovementBroadcast(
             $result['movement'],
             $result['lot'],
@@ -831,7 +829,6 @@ class StockLotLedgerService
             ];
         });
 
-        WarehouseCacheService::bumpVersion();
         $this->dispatchMovementBroadcast(
             $result['movement'],
             $result['lot'],
@@ -1020,7 +1017,6 @@ class StockLotLedgerService
             ];
         });
 
-        WarehouseCacheService::bumpVersion();
         $this->dispatchMovementBroadcast(
             $result['movement'],
             $result['lot'],
@@ -2526,6 +2522,7 @@ class StockLotLedgerService
         $actorId = $actor?->id;
 
         TransactionAfterCommit::run($lot->getConnectionName(), function () use ($action, $movement, $userName, $payload, $actorId): void {
+            WarehouseCacheService::bumpVersion();
             try {
                 broadcast(new ModelChanged(
                     'StockLotMovement',

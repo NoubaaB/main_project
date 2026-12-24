@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\FishTypeWap;
+use App\Support\TransactionAfterCommit;
 use Illuminate\Support\Facades\Cache;
 
 class WarehouseCacheService
@@ -68,25 +69,37 @@ class WarehouseCacheService
             WarehouseValuationService::clearStaticCaches();
         }
 
-        $next = 1;
-        try {
-            $current = (int) Cache::get(self::VERSION_KEY, 1);
-            $next = max(2, $current + 1);
-            Cache::forever(self::VERSION_KEY, $next);
+        $bumped = null;
 
-            if (config('cache.default') !== 'file' && !app()->runningUnitTests()) {
-                try {
-                    $fileCurrent = (int) Cache::store('file')->get(self::VERSION_KEY, 1);
-                    Cache::store('file')->forever(self::VERSION_KEY, max(2, $fileCurrent + 1));
-                } catch (\Throwable $ce) {
-                    // Ignore if file store is unavailable
-                }
+        TransactionAfterCommit::run(null, static function () use (&$bumped): void {
+            if (class_exists(FishTypeWap::class)) {
+                FishTypeWap::clearCachedRules();
             }
-        } catch (\Throwable $e) {
-            // Do not interrupt mutations if cache store has an issue
-        }
+            if (class_exists(WarehouseValuationService::class)) {
+                WarehouseValuationService::clearStaticCaches();
+            }
 
-        return $next;
+            $next = 1;
+            try {
+                $current = (int) Cache::get(self::VERSION_KEY, 1);
+                $next = max(2, $current + 1);
+                Cache::forever(self::VERSION_KEY, $next);
+
+                if (config('cache.default') !== 'file' && !app()->runningUnitTests()) {
+                    try {
+                        $fileCurrent = (int) Cache::store('file')->get(self::VERSION_KEY, 1);
+                        Cache::store('file')->forever(self::VERSION_KEY, max(2, $fileCurrent + 1));
+                    } catch (\Throwable $ce) {
+                        // Ignore if file store is unavailable
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Do not interrupt mutations if cache store has an issue
+            }
+            $bumped = $next;
+        });
+
+        return $bumped ?? self::getVersion();
     }
 
     /**

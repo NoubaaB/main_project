@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
             __DIR__.'/../routes/accounting_fec.php',
             __DIR__.'/../routes/kpi.php',
             __DIR__.'/../routes/audit.php',
+            __DIR__.'/../routes/ai_image_extraction.php',
         ],
         commands: __DIR__.'/../routes/console.php',
         channels: __DIR__.'/../routes/channels.php',

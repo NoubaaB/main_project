@@ -8,6 +8,7 @@ use App\Models\Notification;
 use App\Models\User;
 use App\Observers\ModelChangeObserver;
 use App\Support\BroadcastPayloadHelper;
+use App\Support\TransactionAfterCommit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -53,9 +54,6 @@ trait BroadcastsModelChanges
      */
     protected function broadcastChange(string $model, string $action, int $recordId, array $recordData = [], array $oldData = [], array $extraChannels = []): void
     {
-        \App\Services\WarehouseCacheService::bumpIfRelevant($model);
-        \App\Services\Kpi\KpiCacheService::bumpIfRelevant($model);
-
         try {
             $user = Auth::user();
             $userName = $user?->name ?? 'System';
@@ -68,22 +66,43 @@ trait BroadcastsModelChanges
             // keep full $recordData / $oldData untouched for notifications and audit logs.
             $wireData = static::compactBroadcastPayload($model, $recordData);
 
-            // Broadcast via WebSocket
-            broadcast(new ModelChanged(
-                $model, $action, $recordId, $userName, $wireData, $userId, $permissionKey, $extraChannels
-            ))->toOthers();
+            TransactionAfterCommit::run(null, function () use (
+                $model,
+                $action,
+                $recordId,
+                $recordData,
+                $oldData,
+                $extraChannels,
+                $userName,
+                $userId,
+                $permissionKey,
+                $wireData
+            ): void {
+                \App\Services\WarehouseCacheService::bumpIfRelevant($model);
+                \App\Services\Kpi\KpiCacheService::bumpIfRelevant($model);
 
-            $this->invalidateBootstrapCache();
+                try {
+                    // Broadcast via WebSocket
+                    broadcast(new ModelChanged(
+                        $model, $action, $recordId, $userName, $wireData, $userId, $permissionKey, $extraChannels
+                    ))->toOthers();
 
-            // Persist notifications for all eligible users (skip for individual items inside a >1 bulk batch)
-            if ($permissionKey && empty($recordData['_is_bulk_part'])) {
-                $this->createNotifications($model, $action, $recordId, $recordData, $userName, $userId, $permissionKey);
-            }
+                    $this->invalidateBootstrapCache();
 
-            // Audit log (for all tracked modules)
-            if ($permissionKey) {
-                $this->createAuditLog($model, $action, $recordId, $userName, $userId, $oldData, $recordData);
-            }
+                    // Persist notifications for all eligible users (skip for individual items inside a >1 bulk batch)
+                    if ($permissionKey && empty($recordData['_is_bulk_part'])) {
+                        $this->createNotifications($model, $action, $recordId, $recordData, $userName, $userId, $permissionKey);
+                    }
+
+                    // Audit log (for all tracked modules)
+                    if ($permissionKey) {
+                        $this->createAuditLog($model, $action, $recordId, $userName, $userId, $oldData, $recordData);
+                    }
+                } catch (\Throwable $e) {
+                    // Silently fail if broadcasting is not configured
+                    \Log::warning('[BroadcastsModelChanges] Failed: ' . $e->getMessage());
+                }
+            });
         } catch (\Throwable $e) {
             // Silently fail if broadcasting is not configured
             \Log::warning('[BroadcastsModelChanges] Failed: ' . $e->getMessage());
@@ -100,13 +119,6 @@ trait BroadcastsModelChanges
         array $summaryData,
         bool $warehouseTouched = false
     ): void {
-        \App\Services\WarehouseCacheService::bumpIfRelevant($model);
-        \App\Services\Kpi\KpiCacheService::bumpIfRelevant($model);
-        if ($warehouseTouched) {
-            \App\Services\WarehouseCacheService::bumpIfRelevant('WarehouseBalance');
-            \App\Services\Kpi\KpiCacheService::bumpIfRelevant('WarehouseBalance');
-        }
-
         try {
             $user = Auth::user();
             $actorName = $user?->name ?? 'System';
@@ -119,69 +131,91 @@ trait BroadcastsModelChanges
                 'is_bulk_summary' => true,
                 'warehouse_touched' => $warehouseTouched,
             ]);
-
-            $this->invalidateBootstrapCache();
-
-            $query = User::where('is_active', true);
-            if ($actorId) {
-                $query->where('id', '!=', $actorId);
-            }
-            $users = $query->with('role')->get();
-
-            $notifications = [];
-            $eligibleUserIds = [];
-            $extraChannels = $warehouseTouched ? ['warehouses'] : [];
-            $now = now();
-
-            foreach ($users as $recipient) {
-                $hasModulePerm = !$permissionKey || $recipient->hasPermission($permissionKey);
-                $hasWarehousePerm = $warehouseTouched && $recipient->hasPermission('warehouses.view');
-                if (!$hasModulePerm && !$hasWarehousePerm) {
-                    continue;
-                }
-
-                $eligibleUserIds[] = (int) $recipient->id;
-                $extraChannels[] = 'App.Models.User.' . (int) $recipient->id;
-
-                $notifications[] = [
-                    'user_id'        => $recipient->id,
-                    'type'           => $model,
-                    'action'         => $action,
-                    'record_id'      => 0,
-                    'data'           => json_encode($summaryPayload),
-                    'actor_name'     => $actorName,
-                    'actor_id'       => $actorId,
-                    'permission_key' => $hasModulePerm ? $permissionKey : 'warehouses.view',
-                    'read_at'        => null,
-                    'created_at'     => $now,
-                    'updated_at'     => $now,
-                ];
-            }
-
-            if (!empty($notifications)) {
-                Notification::insert($notifications);
-
-                try {
-                    $webPush = app(\App\Services\WebPushService::class);
-                    $pushPayload = $webPush->buildModelPayload($model, $action, 0, $actorName, $summaryPayload);
-                    $webPush->sendToUsers($eligibleUserIds, $pushPayload);
-                    $webPush->recordDomainPushDispatch($eligibleUserIds, "{$model}:{$action}:0");
-                } catch (\Throwable $pe) {
-                    \Log::warning('[BroadcastsModelChanges] Failed to dispatch bulk summary web push: ' . $pe->getMessage());
-                }
-            }
-
             $wireSummary = static::compactBroadcastPayload($model, $summaryPayload);
-            broadcast(new ModelChanged(
+
+            TransactionAfterCommit::run(null, function () use (
                 $model,
                 $action,
-                0,
+                $warehouseTouched,
                 $actorName,
-                $wireSummary,
                 $actorId,
                 $permissionKey,
-                array_values(array_unique($extraChannels))
-            ))->toOthers();
+                $summaryPayload,
+                $wireSummary
+            ): void {
+                \App\Services\WarehouseCacheService::bumpIfRelevant($model);
+                \App\Services\Kpi\KpiCacheService::bumpIfRelevant($model);
+                if ($warehouseTouched) {
+                    \App\Services\WarehouseCacheService::bumpIfRelevant('WarehouseBalance');
+                    \App\Services\Kpi\KpiCacheService::bumpIfRelevant('WarehouseBalance');
+                }
+
+                try {
+                    $this->invalidateBootstrapCache();
+
+                    $query = User::where('is_active', true);
+                    if ($actorId) {
+                        $query->where('id', '!=', $actorId);
+                    }
+                    $users = $query->with('role')->get();
+
+                    $notifications = [];
+                    $eligibleUserIds = [];
+                    $extraChannels = $warehouseTouched ? ['warehouses'] : [];
+                    $now = now();
+
+                    foreach ($users as $recipient) {
+                        $hasModulePerm = !$permissionKey || $recipient->hasPermission($permissionKey);
+                        $hasWarehousePerm = $warehouseTouched && $recipient->hasPermission('warehouses.view');
+                        if (!$hasModulePerm && !$hasWarehousePerm) {
+                            continue;
+                        }
+
+                        $eligibleUserIds[] = (int) $recipient->id;
+                        $extraChannels[] = 'App.Models.User.' . (int) $recipient->id;
+
+                        $notifications[] = [
+                            'user_id'        => $recipient->id,
+                            'type'           => $model,
+                            'action'         => $action,
+                            'record_id'      => 0,
+                            'data'           => json_encode($summaryPayload),
+                            'actor_name'     => $actorName,
+                            'actor_id'       => $actorId,
+                            'permission_key' => $hasModulePerm ? $permissionKey : 'warehouses.view',
+                            'read_at'        => null,
+                            'created_at'     => $now,
+                            'updated_at'     => $now,
+                        ];
+                    }
+
+                    if (!empty($notifications)) {
+                        Notification::insert($notifications);
+
+                        try {
+                            $webPush = app(\App\Services\WebPushService::class);
+                            $pushPayload = $webPush->buildModelPayload($model, $action, 0, $actorName, $summaryPayload);
+                            $webPush->sendToUsers($eligibleUserIds, $pushPayload);
+                            $webPush->recordDomainPushDispatch($eligibleUserIds, "{$model}:{$action}:0");
+                        } catch (\Throwable $pe) {
+                            \Log::warning('[BroadcastsModelChanges] Failed to dispatch bulk summary web push: ' . $pe->getMessage());
+                        }
+                    }
+
+                    broadcast(new ModelChanged(
+                        $model,
+                        $action,
+                        0,
+                        $actorName,
+                        $wireSummary,
+                        $actorId,
+                        $permissionKey,
+                        array_values(array_unique($extraChannels))
+                    ))->toOthers();
+                } catch (\Throwable $e) {
+                    \Log::warning('[BroadcastsModelChanges] broadcastBulkSummary failed: ' . $e->getMessage());
+                }
+            });
         } catch (\Throwable $e) {
             \Log::warning('[BroadcastsModelChanges] broadcastBulkSummary failed: ' . $e->getMessage());
         }
@@ -219,8 +253,13 @@ trait BroadcastsModelChanges
             $notifications = [];
             $now = now();
             foreach ($users as $user) {
-                // Check if user has permission to see this module
-                if (!$user->hasPermission($permissionKey)) {
+                // Check if user has permission to see this module (payments notify settlement OR view holders, matching routes/channels.php)
+                $eligible = match ($model) {
+                    'SupplierPayment' => $user->hasPermission('supplier_invoices.settlement') || $user->hasPermission('supplier_invoices.view'),
+                    'ClientPayment'   => $user->hasPermission('client_invoices.settlement') || $user->hasPermission('client_invoices.view'),
+                    default           => $user->hasPermission($permissionKey),
+                };
+                if (!$eligible) {
                     continue;
                 }
 
@@ -284,21 +323,68 @@ trait BroadcastsModelChanges
                 break;
 
             case 'Production':
-                if (isset($data['production_tracking_numbers'])) {
-                    $trackNums = $data['production_tracking_numbers'];
-                    $snapshot['tracking'] = is_array($trackNums) ? implode(', ', $trackNums) : $trackNums;
+                $prodTrack = $data['production_tracking_number'] ?? $data['production_tracking_numbers'] ?? null;
+                if ($prodTrack !== null && $prodTrack !== '' && $prodTrack !== []) {
+                    $snapshot['tracking'] = is_array($prodTrack) ? implode(', ', $prodTrack) : $prodTrack;
                 }
-                if (isset($data['total_fresh_weight'])) $snapshot['weight'] = $data['total_fresh_weight'];
+                if (isset($data['total_weight'])) {
+                    $snapshot['weight'] = $data['total_weight'];
+                } elseif (isset($data['total_fresh_weight'])) {
+                    $snapshot['weight'] = $data['total_fresh_weight'];
+                }
+                if (isset($data['total_price'])) $snapshot['price'] = $data['total_price'];
                 if (isset($data['production_category']['name_fr'])) $snapshot['category'] = $data['production_category']['name_fr'];
                 break;
 
             case 'Shipping':
-                if (isset($data['shipping_tracking_numbers'])) {
-                    $trackNums = $data['shipping_tracking_numbers'];
-                    $snapshot['tracking'] = is_array($trackNums) ? implode(', ', $trackNums) : $trackNums;
+                $shipTrack = $data['shipping_tracking_number'] ?? $data['shipping_tracking_numbers'] ?? null;
+                if ($shipTrack !== null && $shipTrack !== '' && $shipTrack !== []) {
+                    $snapshot['tracking'] = is_array($shipTrack) ? implode(', ', $shipTrack) : $shipTrack;
                 }
                 if (isset($data['total_weight'])) $snapshot['weight'] = $data['total_weight'];
                 if (isset($data['total_price'])) $snapshot['price'] = $data['total_price'];
+                if (isset($data['client']['name'])) $snapshot['client'] = $data['client']['name'];
+                break;
+
+            case 'FortnightActivity':
+                if (isset($data['price'])) $snapshot['price'] = $data['price'];
+                if (isset($data['fortnight_period'])) $snapshot['fortnight_period'] = $data['fortnight_period'];
+                if (!empty($data['workforce']['full_name'])) $snapshot['workforce'] = $data['workforce']['full_name'];
+                if (!empty($data['section']['name'])) {
+                    $snapshot['section'] = $data['section']['name'];
+                    $snapshot['category'] = $data['section']['name'];
+                } elseif (!empty($data['corporal']['full_name'])) {
+                    $snapshot['corporal'] = $data['corporal']['full_name'];
+                    $snapshot['category'] = $data['corporal']['full_name'];
+                }
+                break;
+
+            case 'SupplierPayment':
+                if (isset($data['amount'])) {
+                    $snapshot['amount'] = $data['amount'];
+                    $snapshot['price'] = $data['amount'];
+                }
+                if (isset($data['payment_type'])) $snapshot['payment_type'] = $data['payment_type'];
+                if (!empty($data['reference'])) {
+                    $snapshot['reference'] = $data['reference'];
+                    $snapshot['tracking'] = $data['reference'];
+                }
+                if (!empty($data['bank_name'])) $snapshot['bank_name'] = $data['bank_name'];
+                if (!empty($data['supplier']['name'])) $snapshot['supplier'] = $data['supplier']['name'];
+                break;
+
+            case 'ClientPayment':
+                if (isset($data['amount'])) {
+                    $snapshot['amount'] = $data['amount'];
+                    $snapshot['price'] = $data['amount'];
+                }
+                if (isset($data['payment_type'])) $snapshot['payment_type'] = $data['payment_type'];
+                if (!empty($data['reference'])) {
+                    $snapshot['reference'] = $data['reference'];
+                    $snapshot['tracking'] = $data['reference'];
+                }
+                if (!empty($data['bank_name'])) $snapshot['bank_name'] = $data['bank_name'];
+                if (!empty($data['client']['name'])) $snapshot['client'] = $data['client']['name'];
                 break;
 
             case 'SupplierInvoice':

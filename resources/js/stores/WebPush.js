@@ -665,9 +665,11 @@ export const useWebPush = defineStore('webPush', () => {
       WarehouseTransfer: `/edit_warehouse_transfer/${eventData.record_id}`,
       SupplierInvoice: '/supplier_invoice/list_supplier_invoice',
       SupplierInvoiceDue: '/supplier_invoice/list_supplier_invoice',
+      SupplierPayment: '/supplier_invoice/supplier_settlement',
       SupplierPaymentOrder: '/supplier_invoice/payment_orders',
       ClientInvoice: '/client_invoice/list_client_invoice',
       ClientInvoiceDue: '/client_invoice/list_client_invoice',
+      ClientPayment: '/client_invoice/client_settlement',
       StorageInvoice: '/storage_invoices',
       OrderTransfer: '/order_transfers_page',
       FortnightActivity: '/fortnight_management',
@@ -768,6 +770,8 @@ export const useWebPush = defineStore('webPush', () => {
       detailParts.push(`${Number(data.total_amount).toFixed(2)} ${currency}`);
     } else if (data.total_ttc && Number(data.total_ttc) > 0) {
       detailParts.push(`${Number(data.total_ttc).toFixed(2)} ${currency}`);
+    } else if (data.amount !== undefined && data.amount !== null && Number(data.amount) > 0) {
+      detailParts.push(`${Number(data.amount).toFixed(2)} ${currency}`);
     } else if (data.price || data.total_price) {
       detailParts.push(`${Number(data.price ?? data.total_price).toFixed(2)} ${currency}`);
     } else if (data.total_cost !== undefined && data.total_cost !== null && Number(data.total_cost) > 0) {

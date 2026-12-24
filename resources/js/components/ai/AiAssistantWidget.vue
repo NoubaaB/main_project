@@ -1313,6 +1313,8 @@
                     @review-mutation-proposal="handleReviewMutationProposal"
                     @confirm-charge-reminder="(p) => store.confirmChargeReminderProposal(p?.message, p?.proposal_uuid)"
                     @cancel-charge-reminder="(p) => store.cancelChargeReminderProposal(p?.message, p?.proposal_uuid)"
+                    @open-image-extraction="handleOpenImageExtraction"
+                    @extract-from-attachments="handleExtractFromAttachments"
                     @open-triggers="switchTab('triggers')"
                     @navigate="handleDynamicNavigate"
                     @prompt="sendQuickPrompt"
@@ -1537,6 +1539,21 @@
                     <v-progress-circular indeterminate size="13" width="2" color="#42A5F5" class="mr-2" />
                     {{ $t('ai_attachment_uploading') }}
                   </v-chip>
+
+                  <v-btn
+                    v-if="store.hasPendingImageAttachment && !store.uploadingAttachments && !store.streaming"
+                    type="button"
+                    size="small"
+                    variant="flat"
+                    color="#42A5F5"
+                    rounded="pill"
+                    prepend-icon="mdi-file-document-edit-outline"
+                    class="text-white text-none font-weight-bold flex-shrink-0 px-3"
+                    :loading="store.imageExtractionAnalyzing"
+                    @click="handleExtractFromPendingImages"
+                  >
+                    {{ $t('ai_img_extract_quick_btn') }}
+                  </v-btn>
                 </div>
 
                 <!-- Reply Quote Target Banner -->
@@ -1688,6 +1705,26 @@
       :removable="previewAttachmentRemovable"
       @use-prompt="(p) => { attachmentPreviewOpen = false; handleSend(p, false); }"
       @remove="(uuid) => { attachmentPreviewOpen = false; store.removePendingAttachment(uuid, true); }"
+      @extract-to-form="handleExtractFromAttachmentPreview"
+    />
+
+    <!-- Interactive AI Image Analysis & Form Extraction Dialog -->
+    <AiImageExtractionFormDialog
+      :model-value="Boolean(store.activeImageExtractionDraft)"
+      :draft="store.activeImageExtractionDraft"
+      :ai-message-id="store.activeImageExtractionMessageId"
+      :modules-meta="store.imageExtractionModules"
+      :options="activeImageExtractionOptions"
+      :loading-options="store.imageExtractionOptionsLoading"
+      :analyzing="store.imageExtractionAnalyzing"
+      :saving="store.imageExtractionSaving"
+      :error-message="store.imageExtractionError"
+      :field-errors="store.imageExtractionFieldErrors"
+      @update:model-value="handleImageExtractionDialogToggle"
+      @switch-module="handleImageExtractionSwitchModule"
+      @reanalyze="handleImageExtractionReanalyze"
+      @save="handleImageExtractionSave"
+      @navigate="handleImageExtractionNavigate"
     />
 
     <!-- Stage 4B Mutation Preview, Confirmation & Execution Dialog -->
@@ -1758,7 +1795,7 @@
       <span class="font-weight-medium">{{ store.modelFeedback.message }}</span>
     </v-snackbar>
 
-    <!-- Rule 5 Summary Snackbar with #42A5F5 Countdown Progress Bar (matches AddCharge/index.vue) -->
+    <!-- Rule 5 Summary Snackbar with Dynamic Module Hex Countdown Progress Bar (matches AddCharge/index.vue) -->
     <v-snackbar
       v-model="store.summarySnackbar.show"
       :timeout="8000"
@@ -1773,7 +1810,7 @@
     >
       <v-progress-linear
         :model-value="store.summarySnackbar.progress"
-        color="#42A5F5"
+        :color="store.summarySnackbar.progressColor || '#42A5F5'"
         height="3"
         class="mb-2"
         rounded
@@ -1784,7 +1821,7 @@
         <v-chip
           v-if="store.summarySnackbar.realtime"
           size="x-small"
-          color="#42A5F5"
+          :color="store.summarySnackbar.progressColor || '#42A5F5'"
           variant="tonal"
           class="ml-auto font-weight-bold"
         >
@@ -1798,7 +1835,7 @@
           {{ store.summarySnackbar.subtitle }}
         </div>
         <div v-if="store.summarySnackbar.actor" class="text-caption">
-          <v-icon size="14" color="#42A5F5" class="mr-1">mdi-account-outline</v-icon>
+          <v-icon size="14" :color="store.summarySnackbar.progressColor || '#42A5F5'" class="mr-1">mdi-account-outline</v-icon>
           <span class="text-medium-emphasis">{{ $t('ai_snackbar_updated_by', { user: store.summarySnackbar.actor }) }}</span>
         </div>
         <div
@@ -1806,7 +1843,7 @@
           :key="'sb-det-' + dIdx"
           class="text-caption"
         >
-          <v-icon v-if="det.icon" size="14" color="#42A5F5" class="mr-1">{{ det.icon }}</v-icon>
+          <v-icon v-if="det.icon" size="14" :color="store.summarySnackbar.progressColor || '#42A5F5'" class="mr-1">{{ det.icon }}</v-icon>
           <span class="text-medium-emphasis">{{ det.label }}:</span>
           <strong class="ml-1">{{ det.value }}</strong>
         </div>
@@ -1847,6 +1884,7 @@ import AiProactivePanel from './AiProactivePanel.vue';
 import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
 import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
 import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
+import AiImageExtractionFormDialog from './AiImageExtractionFormDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -2905,6 +2943,99 @@ function handleMutationNavigate(routePath) {
   if (routePath) {
     handleTriggerNavigate(routePath);
   }
+}
+
+/* ── AI Image Extraction-to-Form Dialog Handlers ────── */
+const activeImageExtractionModule = ref('charges');
+
+const activeImageExtractionOptions = computed(() => {
+  const mod = activeImageExtractionModule.value || store.activeImageExtractionDraft?.module || 'charges';
+  return store.imageExtractionOptions?.[mod] || {};
+});
+
+function handleOpenImageExtraction(payload) {
+  const draft = payload?.draft || payload;
+  if (!draft) return;
+  activeImageExtractionModule.value = draft.module || 'charges';
+  store.openImageExtractionDialog(draft, payload?.message?.id ?? null);
+}
+
+async function handleExtractFromAttachments(payload) {
+  const atts = Array.isArray(payload?.attachments) ? payload.attachments : [];
+  const uuids = atts.map((a) => a?.uuid).filter(Boolean);
+  if (!uuids.length) return;
+  const res = await store.analyzeImageForForm({
+    attachmentUuids: uuids,
+    prompt: payload?.message?.content || '',
+    aiMessageId: null,
+    openDialog: true,
+  });
+  if (res?.ok && res?.draft?.module) {
+    activeImageExtractionModule.value = res.draft.module;
+  }
+}
+
+async function handleExtractFromPendingImages() {
+  const imgs = (store.pendingAttachments || []).filter((a) => a?.kind === 'image' && a?.uuid);
+  if (!imgs.length) return;
+  const res = await store.analyzeImageForForm({
+    attachmentUuids: imgs.map((a) => a.uuid),
+    prompt: draftInput.value.trim(),
+    openDialog: true,
+  });
+  if (res?.ok && res?.draft?.module) {
+    activeImageExtractionModule.value = res.draft.module;
+  }
+}
+
+async function handleExtractFromAttachmentPreview(att) {
+  if (!att?.uuid) return;
+  attachmentPreviewOpen.value = false;
+  const res = await store.analyzeImageForForm({
+    attachmentUuids: [att.uuid],
+    openDialog: true,
+  });
+  if (res?.ok && res?.draft?.module) {
+    activeImageExtractionModule.value = res.draft.module;
+  }
+}
+
+function handleImageExtractionDialogToggle(val) {
+  if (!val) {
+    store.closeImageExtractionDialog();
+  }
+}
+
+async function handleImageExtractionSwitchModule(newMod) {
+  if (!newMod) return;
+  activeImageExtractionModule.value = newMod;
+  await store.fetchImageExtractionOptions(newMod, { force: true });
+}
+
+async function handleImageExtractionReanalyze(payload) {
+  if (!payload?.attachmentUuids?.length) return;
+  if (payload.targetModule) {
+    activeImageExtractionModule.value = payload.targetModule;
+  }
+  const res = await store.analyzeImageForForm({
+    attachmentUuids: payload.attachmentUuids,
+    targetModule: payload.targetModule || null,
+    prompt: payload.prompt || '',
+    aiMessageId: payload.aiMessageId ?? store.activeImageExtractionMessageId ?? null,
+    openDialog: true,
+  });
+  if (res?.ok && res?.draft?.module) {
+    activeImageExtractionModule.value = res.draft.module;
+  }
+}
+
+async function handleImageExtractionSave(payload) {
+  await store.saveImageExtractionForm(payload);
+}
+
+function handleImageExtractionNavigate(routeTarget) {
+  store.closeImageExtractionDialog();
+  handleDynamicNavigate(routeTarget);
 }
 
 function handleReply(message) {

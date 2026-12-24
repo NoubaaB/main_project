@@ -3,6 +3,7 @@
 namespace App\Services\Kpi;
 
 use App\Models\User;
+use App\Support\TransactionAfterCommit;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -88,25 +89,30 @@ class KpiCacheService
 
     public static function bumpVersion(): int
     {
-        $next = 2;
-        try {
-            $current = (int) Cache::get(self::VERSION_KEY, 1);
-            $next = max(2, $current + 1);
-            Cache::forever(self::VERSION_KEY, $next);
+        $bumped = null;
 
-            if (config('cache.default') !== 'file' && !app()->runningUnitTests()) {
-                try {
-                    $fileCurrent = (int) Cache::store('file')->get(self::VERSION_KEY, 1);
-                    Cache::store('file')->forever(self::VERSION_KEY, max(2, $fileCurrent + 1));
-                } catch (\Throwable) {
-                    // Ignore if file store is unavailable
+        TransactionAfterCommit::run(null, static function () use (&$bumped): void {
+            $next = 2;
+            try {
+                $current = (int) Cache::get(self::VERSION_KEY, 1);
+                $next = max(2, $current + 1);
+                Cache::forever(self::VERSION_KEY, $next);
+
+                if (config('cache.default') !== 'file' && !app()->runningUnitTests()) {
+                    try {
+                        $fileCurrent = (int) Cache::store('file')->get(self::VERSION_KEY, 1);
+                        Cache::store('file')->forever(self::VERSION_KEY, max(2, $fileCurrent + 1));
+                    } catch (\Throwable) {
+                        // Ignore if file store is unavailable
+                    }
                 }
+            } catch (\Throwable) {
+                // Non-blocking
             }
-        } catch (\Throwable) {
-            // Non-blocking
-        }
+            $bumped = $next;
+        });
 
-        return $next;
+        return $bumped ?? self::getVersion();
     }
 
     public static function isInvalidatingModel(string $modelName): bool

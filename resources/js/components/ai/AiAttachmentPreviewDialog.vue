@@ -176,6 +176,17 @@
           <div class="d-flex flex-wrap ga-2 mt-4">
             <v-btn
               size="small"
+              variant="flat"
+              color="#42A5F5"
+              rounded="pill"
+              prepend-icon="mdi-file-document-edit-outline"
+              class="ai-att-btn text-none text-white font-weight-bold px-4"
+              @click="emit('extract-to-form', attachment)"
+            >
+              {{ $t('ai_img_extract_quick_btn') }}
+            </v-btn>
+            <v-btn
+              size="small"
               variant="tonal"
               color="#42A5F5"
               rounded="pill"
@@ -457,7 +468,7 @@ const props = defineProps({
   removable: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['update:modelValue', 'use-prompt', 'remove']);
+const emit = defineEmits(['update:modelValue', 'use-prompt', 'remove', 'extract-to-form']);
 
 const { t, locale } = useI18n();
 const theme = useTheme();

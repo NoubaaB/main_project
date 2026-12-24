@@ -18,6 +18,7 @@ use App\Services\MoroccanTaxService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class ClientInvoiceController extends Controller
@@ -362,9 +363,9 @@ class ClientInvoiceController extends Controller
                     'total_ttc' => $tax['total_ttc'],
                 ];
 
-                // Persist export-specific fields
+                // Persist export-specific fields only when those optional columns exist in the table schema
                 if ($typeInvoice === 'export') {
-                    $invoiceData = array_merge($invoiceData, [
+                    $optionalExportFields = [
                         'incoterm' => $data['incoterm'] ?? null,
                         'currency' => $data['currency'] ?? null,
                         'total_gross_weight' => $data['total_gross_weight'] ?? null,
@@ -375,9 +376,14 @@ class ClientInvoiceController extends Controller
                         'destination_address' => $data['destination_address'] ?? null,
                         'destination_country' => $data['destination_country'] ?? null,
                         'shipment_country' => $data['shipment_country'] ?? null,
-                        'tax_percentage' => $tax['tva_rate'],
                         'export_details' => $data['export_details'] ?? null,
-                    ]);
+                    ];
+                    foreach ($optionalExportFields as $col => $val) {
+                        if (Schema::hasColumn('client_invoices', $col)) {
+                            $invoiceData[$col] = $val;
+                        }
+                    }
+                    $invoiceData['tax_percentage'] = $tax['tva_rate'];
                 }
 
                 $client_invoice = ClientInvoice::create($invoiceData);
@@ -489,20 +495,31 @@ class ClientInvoiceController extends Controller
                     ->postClientInvoice($freshInvoice, $request->user());
                 if (($postResult['status'] ?? null) === 'created' && !empty($postResult['entry'])) {
                     $entry = $postResult['entry'];
-                    broadcast(new \App\Events\ModelChanged(
-                        'AccountingEntry',
-                        'created',
-                        (int) ($entry['entry_number'] ?? 0),
-                        $request->user()?->name ?? 'System',
-                        [
-                            'fiscal_year' => (int) ($entry['fiscal_year'] ?? date('Y')),
-                            'entry_number' => (int) ($entry['entry_number'] ?? 0),
-                            'journal_code' => $entry['journal_code'] ?? 'VT',
-                            'status' => $entry['status'] ?? 'draft',
-                        ],
-                        $request->user()?->id,
-                        \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
-                    ))->toOthers();
+                    $entryNumber = (int) ($entry['entry_number'] ?? 0);
+                    $actorName = $request->user()?->name ?? 'System';
+                    $actorId = $request->user()?->id;
+                    $entryData = [
+                        'fiscal_year' => (int) ($entry['fiscal_year'] ?? date('Y')),
+                        'entry_number' => $entryNumber,
+                        'journal_code' => $entry['journal_code'] ?? 'VT',
+                        'status' => $entry['status'] ?? 'draft',
+                    ];
+
+                    \App\Support\TransactionAfterCommit::run(null, function () use ($entryNumber, $actorName, $entryData, $actorId): void {
+                        try {
+                            broadcast(new \App\Events\ModelChanged(
+                                'AccountingEntry',
+                                'created',
+                                $entryNumber,
+                                $actorName,
+                                $entryData,
+                                $actorId,
+                                \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW
+                            ))->toOthers();
+                        } catch (\Throwable $be) {
+                            \Illuminate\Support\Facades\Log::warning('[FEC AutoPost] AccountingEntry broadcast failed: ' . $be->getMessage());
+                        }
+                    });
                 }
             }
         } catch (\Throwable $e) {

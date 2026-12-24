@@ -477,10 +477,20 @@ class WebPushService
                 ? implode(', ', $recordData['reception_tracking_number'])
                 : $recordData['reception_tracking_number'];
             $details[] = 'Ref: ' . $val;
+        } elseif (!empty($recordData['production_tracking_number'])) {
+            $val = is_array($recordData['production_tracking_number'])
+                ? implode(', ', $recordData['production_tracking_number'])
+                : $recordData['production_tracking_number'];
+            $details[] = 'Ref: ' . $val;
         } elseif (!empty($recordData['production_tracking_numbers'])) {
             $val = is_array($recordData['production_tracking_numbers'])
                 ? implode(', ', $recordData['production_tracking_numbers'])
                 : $recordData['production_tracking_numbers'];
+            $details[] = 'Ref: ' . $val;
+        } elseif (!empty($recordData['shipping_tracking_number'])) {
+            $val = is_array($recordData['shipping_tracking_number'])
+                ? implode(', ', $recordData['shipping_tracking_number'])
+                : $recordData['shipping_tracking_number'];
             $details[] = 'Ref: ' . $val;
         } elseif (!empty($recordData['shipping_tracking_numbers'])) {
             $val = is_array($recordData['shipping_tracking_numbers'])
@@ -489,6 +499,8 @@ class WebPushService
             $details[] = 'Ref: ' . $val;
         } elseif (!empty($recordData['tracking_number'])) {
             $details[] = 'Ref: ' . $recordData['tracking_number'];
+        } elseif (!empty($recordData['reference'])) {
+            $details[] = 'Ref: ' . $recordData['reference'];
         }
 
         if (!empty($recordData['weight']) || !empty($recordData['total_weight'])) {
@@ -501,9 +513,15 @@ class WebPushService
             $details[] = number_format((float)$recordData['remaining_amount'], 2) . " {$currency}";
         } elseif (!empty($recordData['total_amount'])) {
             $details[] = number_format((float)$recordData['total_amount'], 2) . " {$currency}";
+        } elseif (!empty($recordData['amount'])) {
+            $details[] = number_format((float)$recordData['amount'], 2) . " {$currency}";
         } elseif (!empty($recordData['price']) || !empty($recordData['total_price'])) {
             $p = $recordData['price'] ?? $recordData['total_price'];
             $details[] = number_format((float)$p, 2) . " {$currency}";
+        }
+
+        if (!empty($recordData['payment_type'])) {
+            $details[] = ucwords(str_replace('_', ' ', (string) $recordData['payment_type']));
         }
 
         if (!empty($recordData['supplier'])) {
@@ -590,8 +608,10 @@ class WebPushService
                 'WarehouseBalance'  => '/warehouses',
                 default             => match ($model) {
                     'SupplierInvoice', 'SupplierInvoiceDue' => '/list_supplier_invoice',
+                    'SupplierPayment' => '/supplier_invoice/supplier_settlement',
                     'SupplierPaymentOrder' => '/supplier_invoice/payment_orders',
                     'ClientInvoice', 'ClientInvoiceDue' => '/list_client_invoice',
+                    'ClientPayment' => '/client_invoice/client_settlement',
                     'StorageInvoice' => '/storage_invoices',
                     'OrderTransfer' => '/order_transfers_page',
                     'FortnightActivity' => '/fortnight_management',
@@ -614,9 +634,11 @@ class WebPushService
             'WarehouseTransfer' => "/edit_warehouse_transfer/{$recordId}",
             'SupplierInvoice'      => "/list_supplier_invoice",
             'SupplierInvoiceDue'   => "/list_supplier_invoice",
+            'SupplierPayment'      => "/supplier_invoice/supplier_settlement",
             'SupplierPaymentOrder' => "/supplier_invoice/payment_orders",
             'ClientInvoice'        => "/list_client_invoice",
             'ClientInvoiceDue'     => "/list_client_invoice",
+            'ClientPayment'        => "/client_invoice/client_settlement",
             'StorageInvoice'    => "/storage_invoices",
             'OrderTransfer'     => "/order_transfers_page",
             'FortnightActivity' => "/fortnight_management",

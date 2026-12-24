@@ -6,6 +6,7 @@ import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
 import { useWebPush } from '@/stores/WebPush';
+import { useWarehouse } from '@/stores/Warehouse';
 import { normalizeYmd } from '@/utils/wsTablePatch';
 
 const DATA_ENTRY_TABLE_TO_MODEL = Object.freeze({
@@ -14,6 +15,10 @@ const DATA_ENTRY_TABLE_TO_MODEL = Object.freeze({
   production: 'Production',
   productions: 'Production',
   shippings: 'Shipping',
+  supplier_invoices: 'SupplierInvoice',
+  client_invoices: 'ClientInvoice',
+  supplier_payments: 'SupplierPayment',
+  client_payments: 'ClientPayment',
   clients: 'Client',
   suppliers: 'Supplier',
   categories: 'Category',
@@ -49,6 +54,22 @@ const AI_MODULE_KEY_TO_MODEL = Object.freeze({
   shippings: 'Shipping',
   spare_parts: 'SparePart',
   workforce: 'FortnightActivity',
+  fortnight: 'FortnightActivity',
+  supplier_invoices: 'SupplierInvoice',
+  client_invoices: 'ClientInvoice',
+  supplier_payments: 'SupplierPayment',
+  client_payments: 'ClientPayment',
+});
+
+const IMAGE_EXTRACTION_MODULE_ACCENTS = Object.freeze({
+  charges: '#42A5F5',
+  shippings: '#4643a0',
+  production: '#00897B',
+  fortnight: '#42A5F5',
+  supplier_invoices: '#E65100',
+  client_invoices: '#00838F',
+  supplier_payments: '#E65100',
+  client_payments: '#00838F',
 });
 
 function resolveTrashModelName(proposal, responseData = null) {
@@ -593,7 +614,11 @@ function sanitizeToolCallRecord(raw, allowSql = true) {
 function normalizeMessageRecord(raw, allowSql = true) {
   if (!raw || typeof raw !== 'object') return null;
   const rawTools = Array.isArray(raw.tool_calls) ? raw.tool_calls : [];
-  const rawAction = raw.action_payload || raw.action || (raw.charge_reminder_proposal ? { ...raw.charge_reminder_proposal, kind: 'charge_reminder_proposal' } : null) || null;
+  const rawAction = raw.action_payload
+    || raw.action
+    || (raw.image_extraction_draft ? { ...raw.image_extraction_draft, kind: 'image_extraction_draft' } : null)
+    || (raw.charge_reminder_proposal ? { ...raw.charge_reminder_proposal, kind: 'charge_reminder_proposal' } : null)
+    || null;
   const rawMutationProposal = raw.mutation_proposal
     || (rawAction && rawAction.kind === 'mutation_proposal' ? rawAction : null);
   const normalizedActionPayload = rawMutationProposal
@@ -836,6 +861,18 @@ export const useAiChat = defineStore('aiChat', () => {
   const dataEntryNotified = {};
   const dataEntryPollers = {};
 
+  /* ── AI Image Analysis & Extraction-to-Form State ── */
+  const activeImageExtractionDraft = ref(null);
+  const activeImageExtractionMessageId = ref(null);
+  const imageExtractionModules = ref([]);
+  const imageExtractionOptions = ref({});
+  const imageExtractionAnalyzing = ref(false);
+  const imageExtractionOptionsLoading = ref(false);
+  const imageExtractionSaving = ref(false);
+  const imageExtractionError = ref('');
+  const imageExtractionFieldErrors = ref({});
+  const imageExtractionLastStatus = ref(null);
+
   /* ── Rule 5 Summary Snackbar State ───────────────── */
   const summarySnackbar = ref({
     show: false,
@@ -843,6 +880,7 @@ export const useAiChat = defineStore('aiChat', () => {
     subtitle: '',
     icon: 'mdi-check-circle',
     color: 'success',
+    progressColor: '#42A5F5',
     details: [],
     actor: '',
     realtime: false,
@@ -1115,6 +1153,7 @@ export const useAiChat = defineStore('aiChat', () => {
       subtitle: opts.subtitle || '',
       icon: opts.icon || 'mdi-check-circle',
       color: opts.color || 'success',
+      progressColor: opts.progressColor || (typeof opts.color === 'string' && opts.color.startsWith('#') ? opts.color : '#42A5F5'),
       details: Array.isArray(opts.details) ? opts.details : [],
       actor: opts.actor || auth().user?.name || '',
       realtime: Boolean(opts.realtime),
@@ -1743,9 +1782,25 @@ export const useAiChat = defineStore('aiChat', () => {
         break;
       }
 
+      case 'image_extraction': {
+        const draft = data.draft || data.action_payload || data;
+        if (draft && typeof draft === 'object') {
+          const payload = { ...draft, kind: 'image_extraction_draft' };
+          assistantMsg.action_payload = payload;
+          prefetchDraftAttachments(payload);
+        }
+        break;
+      }
+
       case 'action':
       case 'action_payload': {
         const act = data.action_payload || data.action || data;
+        if (act && act.kind === 'image_extraction_draft') {
+          const payload = { ...act, kind: 'image_extraction_draft' };
+          assistantMsg.action_payload = payload;
+          prefetchDraftAttachments(payload);
+          break;
+        }
         if (act && act.kind === 'mutation_proposal') {
           assistantMsg.mutation_proposal = act;
           assistantMsg.action_payload = { ...act, kind: 'mutation_proposal' };
@@ -1838,6 +1893,12 @@ export const useAiChat = defineStore('aiChat', () => {
         }
         if (assistantMsg.action_payload?.kind === 'charge_reminder_event') {
           notifyChargeReminderEvent(assistantMsg.action_payload);
+        }
+        const topLevelDraft = data.image_extraction || data.draft || data.image_extraction_draft || data.message?.image_extraction_draft || null;
+        if (topLevelDraft && typeof topLevelDraft === 'object' && (!assistantMsg.action_payload || assistantMsg.action_payload.kind !== 'image_extraction_draft')) {
+          const payload = { ...topLevelDraft, kind: 'image_extraction_draft' };
+          assistantMsg.action_payload = payload;
+          prefetchDraftAttachments(payload);
         }
         const topLevelProp = data.mutation_proposal || data.message?.mutation_proposal || null;
         if (topLevelProp && typeof topLevelProp === 'object') {
@@ -1973,6 +2034,16 @@ export const useAiChat = defineStore('aiChat', () => {
     mutationExecuting.value = false;
     mutationActionError.value = '';
     lastMutationExecutionResult.value = null;
+    activeImageExtractionDraft.value = null;
+    activeImageExtractionMessageId.value = null;
+    imageExtractionModules.value = [];
+    imageExtractionOptions.value = {};
+    imageExtractionAnalyzing.value = false;
+    imageExtractionOptionsLoading.value = false;
+    imageExtractionSaving.value = false;
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
     proactiveAlerts.value = [];
     proactiveReports.value = [];
     proactiveLatestRuns.value = [];
@@ -2025,7 +2096,8 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function loadAttachmentPreviewUrl(attachment) {
-    if (!attachment || attachment.kind !== 'image' || !attachment.uuid) return null;
+    if (!attachment || !attachment.uuid) return null;
+    if (attachment.kind && attachment.kind !== 'image') return null;
     const uuid = String(attachment.uuid);
     if (attachmentBlobCache.value[uuid]) {
       return attachmentBlobCache.value[uuid];
@@ -2756,6 +2828,466 @@ export const useAiChat = defineStore('aiChat', () => {
       ...message.action_payload,
       status: 'cancelled',
     };
+  }
+
+  /* ── AI Image Analysis & Interactive Form-Extraction-to-Save ── */
+  function prefetchDraftAttachments(draft) {
+    if (!draft || typeof draft !== 'object') return;
+    const list = Array.isArray(draft.attachments) ? draft.attachments : [];
+    const seen = new Set();
+    for (const att of list) {
+      if (att?.uuid && !seen.has(att.uuid)) {
+        seen.add(att.uuid);
+        loadAttachmentPreviewUrl({ ...att, kind: att.kind || 'image' });
+      }
+    }
+    const uuids = Array.isArray(draft.attachment_uuids) ? draft.attachment_uuids : [];
+    for (const uuid of uuids) {
+      if (uuid && !seen.has(uuid)) {
+        seen.add(uuid);
+        loadAttachmentPreviewUrl({ uuid, kind: 'image' });
+      }
+    }
+  }
+
+  function syncImageExtractionDraftAcrossMessages(draftUuid, aiMessageId, updatedPayload) {
+    if (!updatedPayload || typeof updatedPayload !== 'object') return;
+    const normalized = { ...updatedPayload, kind: 'image_extraction_draft' };
+    const lists = [messages.value, incognitoMessages.value];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const msg of list) {
+        if (!msg) continue;
+        const msgMatchById = aiMessageId !== null && aiMessageId !== undefined && Number(msg.id) === Number(aiMessageId);
+        const msgMatchByDraft = Boolean(
+          draftUuid
+          && msg.action_payload?.kind === 'image_extraction_draft'
+          && msg.action_payload?.draft_uuid === draftUuid
+        );
+        if (msgMatchById || msgMatchByDraft) {
+          const preservedDraftUuid =
+            normalized.draft_uuid
+            || msg.action_payload?.draft_uuid
+            || draftUuid
+            || null;
+          msg.action_payload = {
+            ...(msg.action_payload && typeof msg.action_payload === 'object' ? msg.action_payload : {}),
+            ...normalized,
+            ...(preservedDraftUuid ? { draft_uuid: preservedDraftUuid } : {}),
+            kind: 'image_extraction_draft',
+          };
+        }
+      }
+    }
+  }
+
+  async function fetchImageExtractionModules({ force = false } = {}) {
+    if (!force && imageExtractionModules.value.length > 0) {
+      return imageExtractionModules.value;
+    }
+    try {
+      const { data } = await axios.get('/api/ai/image-extract/modules');
+      const list = Array.isArray(data?.modules) ? data.modules : [];
+      imageExtractionModules.value = list;
+      return list;
+    } catch (err) {
+      console.warn('[aiChat] fetchImageExtractionModules failed:', err);
+      return imageExtractionModules.value;
+    }
+  }
+
+  async function fetchImageExtractionOptions(module, { force = false } = {}) {
+    const cleanMod = String(module || '').trim();
+    if (!cleanMod) return {};
+    if (!force && imageExtractionOptions.value[cleanMod]) {
+      return imageExtractionOptions.value[cleanMod];
+    }
+    imageExtractionOptionsLoading.value = true;
+    try {
+      const { data } = await axios.get(`/api/ai/image-extract/options/${encodeURIComponent(cleanMod)}`);
+      const opts = (data?.options && typeof data.options === 'object') ? data.options : {};
+      imageExtractionOptions.value = {
+        ...imageExtractionOptions.value,
+        [cleanMod]: opts,
+      };
+      return opts;
+    } catch (err) {
+      console.warn(`[aiChat] fetchImageExtractionOptions(${cleanMod}) failed:`, err);
+      return imageExtractionOptions.value[cleanMod] || {};
+    } finally {
+      imageExtractionOptionsLoading.value = false;
+    }
+  }
+
+  function openImageExtractionDialog(draft, aiMessageId = null) {
+    if (!draft || typeof draft !== 'object') return;
+    const normalized = { ...draft, kind: 'image_extraction_draft' };
+    activeImageExtractionDraft.value = normalized;
+    activeImageExtractionMessageId.value = aiMessageId ?? null;
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
+    prefetchDraftAttachments(normalized);
+    fetchImageExtractionModules();
+    if (normalized.module) {
+      fetchImageExtractionOptions(normalized.module, { force: true });
+    }
+  }
+
+  function closeImageExtractionDialog() {
+    activeImageExtractionDraft.value = null;
+    activeImageExtractionMessageId.value = null;
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
+  }
+
+  async function switchImageExtractionModule(module) {
+    const cleanMod = String(module || '').trim();
+    if (!cleanMod) return {};
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
+    // Preserve activeImageExtractionDraft.draft_uuid untouched across module switches
+    return fetchImageExtractionOptions(cleanMod, { force: true });
+  }
+
+  async function analyzeImageForForm({
+    attachmentUuids = [],
+    targetModule = null,
+    prompt = '',
+    model = null,
+    conversationId = null,
+    aiMessageId = null,
+    openDialog = true,
+  } = {}) {
+    const cleanUuids = Array.isArray(attachmentUuids)
+      ? attachmentUuids.map((u) => String(u || '').trim()).filter(Boolean)
+      : [];
+    if (cleanUuids.length === 0) {
+      const msg = tSafe('ai_img_extract_no_images_error', {}, 'Please attach at least one image first.');
+      imageExtractionError.value = msg;
+      return { ok: false, message: msg };
+    }
+
+    imageExtractionAnalyzing.value = true;
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
+    try {
+      const payload = {
+        attachment_uuids: cleanUuids,
+        ...(targetModule ? { target_module: targetModule } : {}),
+        ...(prompt ? { prompt: String(prompt) } : {}),
+        model: model || selectedModel.value || defaultModel.value || undefined,
+        conversation_id: conversationId !== null && conversationId !== undefined
+          ? conversationId
+          : (incognito.value ? null : activeConversationId.value),
+        ...(aiMessageId ? { ai_message_id: aiMessageId } : {}),
+      };
+      const { data } = await axios.post('/api/ai/image-extract/analyze', payload, { timeout: 180000 });
+      if (!data?.ok || !data?.draft) {
+        const errMsg = data?.message || tSafe('ai_img_extract_analyze_failed', {}, 'Failed to analyze image.');
+        imageExtractionError.value = errMsg;
+        return { ok: false, message: errMsg };
+      }
+
+      const draft = { ...data.draft, kind: 'image_extraction_draft' };
+      if (data.options && typeof data.options === 'object' && draft.module) {
+        imageExtractionOptions.value = {
+          ...imageExtractionOptions.value,
+          [draft.module]: data.options,
+        };
+      }
+      prefetchDraftAttachments(draft);
+      fetchImageExtractionModules();
+      if (aiMessageId || draft.draft_uuid) {
+        syncImageExtractionDraftAcrossMessages(draft.draft_uuid, aiMessageId, draft);
+      }
+      if (openDialog) {
+        activeImageExtractionDraft.value = draft;
+        activeImageExtractionMessageId.value = aiMessageId ?? activeImageExtractionMessageId.value ?? null;
+      }
+      return { ok: true, draft, options: data.options || null };
+    } catch (err) {
+      const errData = err?.response?.data || {};
+      const errMsg = errData.message || err?.message || tSafe('ai_img_extract_analyze_failed', {}, 'Failed to analyze image.');
+      imageExtractionError.value = errMsg;
+      showSummarySnackbar({
+        title: tSafe('ai_img_extract_analyze_failed_title', {}, 'Image Extraction Failed'),
+        subtitle: errMsg,
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+        progressColor: '#EF5350',
+      });
+      return { ok: false, message: errMsg, status: err?.response?.status };
+    } finally {
+      imageExtractionAnalyzing.value = false;
+    }
+  }
+
+  async function saveImageExtractionForm({
+    draftUuid = null,
+    aiMessageId = null,
+    module,
+    attachmentUuids = [],
+    formData,
+  } = {}) {
+    if (imageExtractionSaving.value) {
+      return {
+        ok: false,
+        in_flight: true,
+        message: tSafe('ai_img_extract_save_in_flight', {}, 'A save request is already in progress.'),
+      };
+    }
+
+    const cleanMod = String(module || '').trim();
+    if (!cleanMod || !formData || typeof formData !== 'object') {
+      return { ok: false, message: tSafe('ai_img_extract_save_failed', {}, 'Invalid form payload.') };
+    }
+
+    const resolvedDraftUuid = String(draftUuid ?? activeImageExtractionDraft.value?.draft_uuid ?? '').trim();
+
+    imageExtractionSaving.value = true;
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
+
+    try {
+      const socketId = typeof window !== 'undefined' && window.Echo?.socketId ? window.Echo.socketId() : null;
+      const headers = socketId ? { 'X-Socket-Id': socketId } : {};
+      const reqBody = {
+        draft_uuid: resolvedDraftUuid,
+        ...(aiMessageId ? { ai_message_id: aiMessageId } : {}),
+        module: cleanMod,
+        attachment_uuids: Array.isArray(attachmentUuids) ? attachmentUuids.filter(Boolean) : [],
+        form_data: formData,
+      };
+      const { data } = await axios.post('/api/ai/image-extract/save', reqBody, { headers });
+      const accentHex = data?.accent_color || IMAGE_EXTRACTION_MODULE_ACCENTS[cleanMod] || '#42A5F5';
+      const resolvedModel = data?.model || AI_MODULE_KEY_TO_MODEL[cleanMod] || '';
+      const savedRecords = Array.isArray(data?.saved_records) ? data.saved_records : [];
+      const createdCount = Number(data?.created_count ?? savedRecords.length ?? 1);
+
+      const updatedPayload = data?.action_payload && typeof data.action_payload === 'object'
+        ? {
+            ...data.action_payload,
+            kind: 'image_extraction_draft',
+            draft_uuid: data.action_payload.draft_uuid || resolvedDraftUuid || activeImageExtractionDraft.value?.draft_uuid || null,
+          }
+        : {
+            ...(activeImageExtractionDraft.value && typeof activeImageExtractionDraft.value === 'object'
+              ? activeImageExtractionDraft.value
+              : {}),
+            kind: 'image_extraction_draft',
+            draft_uuid: resolvedDraftUuid || activeImageExtractionDraft.value?.draft_uuid || null,
+            module: cleanMod,
+            model: resolvedModel,
+            accent_color: accentHex,
+            route_name: data?.route_name || activeImageExtractionDraft.value?.route_name || '',
+            status: 'saved',
+            saved_records: savedRecords,
+            saved_at: new Date().toISOString(),
+            saved_by: auth().user?.name || '',
+            form_data: formData,
+          };
+
+      activeImageExtractionDraft.value = updatedPayload;
+      syncImageExtractionDraftAcrossMessages(
+        resolvedDraftUuid || updatedPayload.draft_uuid,
+        aiMessageId ?? activeImageExtractionMessageId.value,
+        updatedPayload
+      );
+
+      // Invalidate module options cache so uninvoiced/unpaid dropdowns stay fresh
+      if (imageExtractionOptions.value[cleanMod]) {
+        const nextOpts = { ...imageExtractionOptions.value };
+        delete nextOpts[cleanMod];
+        imageExtractionOptions.value = nextOpts;
+      }
+
+      // Rule 3: Real-time local Pinia cache & keep-alive page sync (deduplicated against Reverb WS)
+      if (resolvedModel) {
+        const detailsList = Array.isArray(formData?.details) ? formData.details : [];
+        const warehouseTouched = Boolean(
+          ['charges', 'shippings', 'production'].includes(cleanMod)
+          && detailsList.some((d) => Boolean(d?.warehouse_id || d?.selected_balance_id))
+        );
+
+        if (savedRecords.length === 1) {
+          const firstRec = savedRecords[0];
+          const primaryId = Number(data?.primary_record_id ?? firstRec?.id ?? 0);
+          const recData = (firstRec?.record_data && typeof firstRec.record_data === 'object')
+            ? { ...firstRec.record_data }
+            : {};
+          emitAiDomainModelSync({
+            model: resolvedModel,
+            action: 'created',
+            recordId: primaryId,
+            recordData: {
+              ...recData,
+              id: primaryId || recData.id,
+              ...(warehouseTouched ? { warehouse_touched: true } : {}),
+            },
+            responseData: data,
+            source: 'ai_image_extraction',
+          });
+        } else {
+          const affectedDates = new Set();
+          const workforceIds = new Set();
+          for (const rec of savedRecords) {
+            const rd = rec?.record_data || {};
+            const dYmd = normalizeYmd(rd.date);
+            if (dYmd) affectedDates.add(dYmd);
+            const wfId = Number(rd.workforce_id || 0);
+            if (wfId > 0) workforceIds.add(wfId);
+          }
+          if (Array.isArray(formData?.rows)) {
+            for (const row of formData.rows) {
+              const dYmd = normalizeYmd(row?.date);
+              if (dYmd) affectedDates.add(dYmd);
+              const wfId = Number(row?.workforce_id || 0);
+              if (wfId > 0) workforceIds.add(wfId);
+            }
+          }
+          emitAiDomainModelSync({
+            model: resolvedModel,
+            action: 'created',
+            recordId: 0,
+            recordData: {
+              is_bulk_summary: true,
+              inserted_count: createdCount,
+              affected_count: createdCount,
+              ...(affectedDates.size > 0 ? { affected_dates: Array.from(affectedDates).sort() } : {}),
+              ...(workforceIds.size > 0 ? { workforce_ids: Array.from(workforceIds) } : {}),
+              ...(warehouseTouched ? { warehouse_touched: true } : {}),
+            },
+            responseData: data,
+            source: 'ai_image_extraction',
+          });
+        }
+
+        if (warehouseTouched) {
+          if (savedRecords.length === 1) {
+            mitt.emit('model-changed', {
+              model: 'WarehouseBalance',
+              action: 'updated',
+              record_id: 0,
+              record_data: {
+                warehouse_touched: true,
+                requires_refresh: true,
+                source: 'ai_image_extraction',
+              },
+              actor_id: auth().user?.id ?? null,
+              user_name: auth().user?.name || '',
+              timestamp: new Date().toISOString(),
+              _local: true,
+            });
+          }
+          try {
+            const whStore = useWarehouse();
+            if (typeof whStore.bumpLotVersion === 'function') {
+              whStore.bumpLotVersion();
+            } else if (typeof whStore.lotVersion === 'number') {
+              whStore.lotVersion += 1;
+            }
+          } catch {
+            // ignore if warehouse store unavailable in isolated tests
+          }
+        }
+      }
+
+      // Rule 5: Summary Snackbar with exact CLAUDE.md module hex color & countdown bar
+      const sb = data?.snackbar && typeof data.snackbar === 'object' ? data.snackbar : {};
+      const sbColor = sb.color || accentHex;
+      showSummarySnackbar({
+        title: sb.title || tSafe('ai_img_extract_saved_snackbar_title', {}, 'Record Saved Successfully'),
+        subtitle: sb.subtitle || updatedPayload.summary || '',
+        icon: sb.icon || 'mdi-check-decagram-outline',
+        color: sbColor,
+        progressColor: sbColor,
+        actor: sb.actor_name || auth().user?.name || '',
+        realtime: true,
+        details: Array.isArray(sb.details) ? sb.details : [],
+      });
+
+      return { ok: true, data, action_payload: updatedPayload };
+    } catch (err) {
+      const status = err?.response?.status ?? null;
+      const errData = err?.response?.data || {};
+      const fieldErrors = (errData.errors && typeof errData.errors === 'object') ? errData.errors : {};
+      const draftUuidError = Array.isArray(fieldErrors.draft_uuid)
+        ? fieldErrors.draft_uuid[0]
+        : (fieldErrors.draft_uuid || '');
+      const firstFieldError = Object.values(fieldErrors).flat().find(Boolean) || '';
+
+      let errMsg = errData.message || firstFieldError || err?.message || tSafe('ai_img_extract_save_failed', {}, 'Failed to save record.');
+      if (status === 422 && draftUuidError && !errData.message) {
+        errMsg = tSafe(
+          'ai_img_extract_missing_draft_uuid',
+          {},
+          'Draft identifier is missing or invalid. Please re-extract the image before saving.'
+        );
+      }
+
+      imageExtractionLastStatus.value = status;
+      imageExtractionError.value = errMsg;
+      if (Object.keys(fieldErrors).length > 0) {
+        imageExtractionFieldErrors.value = fieldErrors;
+      }
+
+      let syncedPayload = null;
+      if (status === 409 && errData?.action_payload && typeof errData.action_payload === 'object') {
+        syncedPayload = {
+          ...errData.action_payload,
+          kind: 'image_extraction_draft',
+          draft_uuid: errData.action_payload.draft_uuid || resolvedDraftUuid || activeImageExtractionDraft.value?.draft_uuid || null,
+        };
+        activeImageExtractionDraft.value = syncedPayload;
+        syncImageExtractionDraftAcrossMessages(
+          resolvedDraftUuid || syncedPayload.draft_uuid,
+          aiMessageId ?? activeImageExtractionMessageId.value,
+          syncedPayload
+        );
+      }
+
+      const isConflict = status === 409;
+      const isForbidden = status === 403;
+      const isValidation = status === 422;
+
+      const snackbarTitle = isConflict
+        ? tSafe('ai_img_extract_conflict_title', {}, 'Draft Already Saved / Conflict')
+        : (isForbidden
+            ? tSafe('permission_denied', {}, 'Permission Denied')
+            : (isValidation
+                ? tSafe('validation_error', {}, 'Validation Error')
+                : tSafe('ai_img_extract_save_failed_title', {}, 'Save Failed')));
+
+      const snackbarSubtitle = isConflict
+        ? (errData.message || tSafe('ai_img_extract_conflict_desc', {}, 'This extraction draft has already been saved or is currently being processed.'))
+        : (draftUuidError || errMsg);
+
+      showSummarySnackbar({
+        title: snackbarTitle,
+        subtitle: snackbarSubtitle,
+        icon: isConflict
+          ? 'mdi-source-branch-sync'
+          : (isForbidden ? 'mdi-shield-lock-outline' : 'mdi-alert-circle-outline'),
+        color: isConflict ? 'warning' : 'error',
+        progressColor: isConflict ? '#FB8C00' : '#EF5350',
+      });
+
+      return {
+        ok: false,
+        status,
+        conflict: isConflict,
+        message: errMsg,
+        errors: fieldErrors,
+        ...(syncedPayload ? { action_payload: syncedPayload } : {}),
+      };
+    } finally {
+      imageExtractionSaving.value = false;
+    }
   }
 
   /* ── Stage 8A AI Charge Reminders ─────────────────── */
@@ -3694,6 +4226,16 @@ export const useAiChat = defineStore('aiChat', () => {
     mutationExecuting.value = false;
     mutationActionError.value = '';
     lastMutationExecutionResult.value = null;
+    activeImageExtractionDraft.value = null;
+    activeImageExtractionMessageId.value = null;
+    imageExtractionModules.value = [];
+    imageExtractionOptions.value = {};
+    imageExtractionAnalyzing.value = false;
+    imageExtractionOptionsLoading.value = false;
+    imageExtractionSaving.value = false;
+    imageExtractionError.value = '';
+    imageExtractionFieldErrors.value = {};
+    imageExtractionLastStatus.value = null;
   }
 
   async function proposeChargeMutation({
@@ -5840,6 +6382,17 @@ export const useAiChat = defineStore('aiChat', () => {
     dataEntryActionLoading,
     dataEntryActionBatchId,
     dataEntryActionKind,
+    // AI Image Analysis & Extraction-to-Form
+    activeImageExtractionDraft,
+    activeImageExtractionMessageId,
+    imageExtractionModules,
+    imageExtractionOptions,
+    imageExtractionAnalyzing,
+    imageExtractionOptionsLoading,
+    imageExtractionSaving,
+    imageExtractionError,
+    imageExtractionFieldErrors,
+    imageExtractionLastStatus,
     // Summary snackbar
     summarySnackbar,
     // Getters
@@ -5897,6 +6450,15 @@ export const useAiChat = defineStore('aiChat', () => {
     bulkDeleteSelectedMessages,
     executeAction,
     cancelAction,
+    openImageExtractionDialog,
+    closeImageExtractionDialog,
+    switchImageExtractionModule,
+    fetchImageExtractionModules,
+    fetchImageExtractionOptions,
+    analyzeImageForForm,
+    saveImageExtractionForm,
+    syncImageExtractionDraftAcrossMessages,
+    emitAiDomainModelSync,
     chargeReminderActionUuid,
     confirmChargeReminderProposal,
     cancelChargeReminderProposal,

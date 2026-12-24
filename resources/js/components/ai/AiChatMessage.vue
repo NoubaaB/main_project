@@ -97,7 +97,7 @@
           <div
             v-if="userAttachments.length > 0"
             class="d-flex flex-wrap ga-2"
-            :class="{ 'mb-3': Boolean(message.content) }"
+            :class="{ 'mb-2': userImageAttachments.length > 0, 'mb-3': userImageAttachments.length === 0 && Boolean(message.content) }"
           >
             <template v-for="att in userAttachments" :key="att.uuid || att.id">
               <!-- Image Thumbnail Card -->
@@ -143,6 +143,27 @@
                 </v-chip>
               </div>
             </template>
+          </div>
+
+          <!-- Quick Extract-to-ERP-Form action on User Messages containing Images -->
+          <div
+            v-if="userImageAttachments.length > 0"
+            class="d-flex justify-end"
+            :class="{ 'mb-2': Boolean(message.content) }"
+          >
+            <v-btn
+              type="button"
+              size="x-small"
+              color="white"
+              variant="tonal"
+              rounded="pill"
+              prepend-icon="mdi-file-document-edit-outline"
+              class="text-white text-none font-weight-bold"
+              :loading="store.imageExtractionAnalyzing"
+              @click.stop="$emit('extract-from-attachments', { attachments: userImageAttachments, message })"
+            >
+              {{ $t('ai_img_extract_quick_btn') }}
+            </v-btn>
           </div>
 
           <div
@@ -1598,6 +1619,177 @@
                   </div>
                 </v-card>
 
+                <!-- Interactive AI Image Extraction-to-Form Card (CLAUDE.md exact module hex) -->
+                <v-card
+                  v-else-if="isImageExtractionDraft"
+                  class="rounded-xl border pa-3 pa-sm-4 mt-4 ai-action-card ai-img-extract-card"
+                  :style="{ borderInlineStart: `3.5px solid ${imgExtractAccent}` }"
+                  elevation="0"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                    <div class="d-flex align-center ga-3 min-w-0">
+                      <v-avatar
+                        size="34"
+                        rounded="lg"
+                        :color="imgExtractAccent"
+                        variant="tonal"
+                        class="flex-shrink-0"
+                      >
+                        <v-icon size="19" :color="imgExtractAccent">{{ imgExtractIcon }}</v-icon>
+                      </v-avatar>
+                      <div class="min-w-0">
+                        <div class="d-flex align-center flex-wrap ga-2">
+                          <span class="text-subtitle-2 font-weight-bold" style="line-height: 1.25;">
+                            {{ $t('ai_img_extract_card_title') }}
+                          </span>
+                          <v-chip
+                            size="x-small"
+                            :color="imgExtractAccent"
+                            variant="tonal"
+                            class="font-weight-bold"
+                          >
+                            {{ $t(imgExtractModuleLabelKey) }}
+                          </v-chip>
+                        </div>
+                        <div v-if="imageExtractionDraft.summary" class="text-caption ai-muted-text mt-1">
+                          {{ imageExtractionDraft.summary }}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="d-flex align-center flex-wrap ga-1 flex-shrink-0">
+                      <v-chip
+                        v-if="imgExtractConfidencePct !== null"
+                        size="x-small"
+                        :color="imgExtractConfidencePct >= 80 ? 'success' : (imgExtractConfidencePct >= 50 ? 'warning' : 'error')"
+                        variant="tonal"
+                        class="font-weight-bold ai-tabular"
+                      >
+                        <v-icon start size="11">mdi-target</v-icon>
+                        {{ imgExtractConfidencePct }}%
+                      </v-chip>
+                      <v-chip
+                        size="x-small"
+                        :color="imgExtractIsSaved ? 'success' : imgExtractAccent"
+                        :variant="imgExtractIsSaved ? 'flat' : 'tonal'"
+                        :class="['font-weight-bold', { 'text-white': imgExtractIsSaved }]"
+                      >
+                        <v-icon start size="12">
+                          {{ imgExtractIsSaved ? 'mdi-check-decagram-outline' : 'mdi-file-edit-outline' }}
+                        </v-icon>
+                        {{ imgExtractIsSaved ? $t('ai_img_extract_status_saved') : $t('ai_img_extract_status_draft') }}
+                      </v-chip>
+                    </div>
+                  </div>
+
+                  <!-- Extracted Key Metadata Chips -->
+                  <div v-if="imgExtractMetaChips.length > 0" class="d-flex flex-wrap ga-2 mb-3">
+                    <v-chip
+                      v-for="(chip, cIdx) in imgExtractMetaChips"
+                      :key="'img-ext-chip-' + cIdx"
+                      size="x-small"
+                      :color="chip.color || imgExtractAccent"
+                      variant="tonal"
+                      class="font-weight-medium ai-tabular"
+                    >
+                      <v-icon v-if="chip.icon" start size="12">{{ chip.icon }}</v-icon>
+                      <span>{{ chip.label }}:</span>
+                      <strong class="ml-1">{{ chip.value }}</strong>
+                    </v-chip>
+                  </div>
+
+                  <!-- Warnings Alert -->
+                  <v-alert
+                    v-if="!imgExtractIsSaved && imgExtractWarnings.length > 0"
+                    color="warning"
+                    variant="tonal"
+                    density="compact"
+                    rounded="lg"
+                    icon="mdi-alert-outline"
+                    class="text-caption mb-3"
+                  >
+                    {{ imgExtractWarnings.slice(0, 2).join(' · ') }}
+                  </v-alert>
+
+                  <!-- Missing Permission Hint -->
+                  <v-alert
+                    v-if="!imgExtractIsSaved && imageExtractionDraft.can_save === false"
+                    color="warning"
+                    variant="tonal"
+                    density="compact"
+                    rounded="lg"
+                    icon="mdi-shield-lock-outline"
+                    class="text-caption mb-3"
+                  >
+                    {{ imageExtractionDraft.missing_permission_message || $t('ai_img_extract_no_permission_desc') }}
+                  </v-alert>
+
+                  <!-- Saved State Footer -->
+                  <div
+                    v-if="imgExtractIsSaved"
+                    class="d-flex align-center justify-space-between flex-wrap ga-2 pt-2 border-t"
+                  >
+                    <div class="d-flex align-center flex-wrap ga-1">
+                      <v-chip
+                        v-for="(rec, rIdx) in (imageExtractionDraft.saved_records || [])"
+                        :key="'saved-rec-' + rIdx"
+                        size="x-small"
+                        color="success"
+                        variant="tonal"
+                        class="font-weight-bold ai-tabular"
+                      >
+                        <v-icon start size="11">mdi-check</v-icon>
+                        #{{ rec.id }}{{ rec.label ? ` · ${rec.label}` : '' }}
+                      </v-chip>
+                    </div>
+                    <div class="d-flex align-center ga-2">
+                      <v-btn
+                        type="button"
+                        size="small"
+                        variant="tonal"
+                        :color="imgExtractAccent"
+                        rounded="pill"
+                        prepend-icon="mdi-eye-outline"
+                        class="text-none font-weight-bold"
+                        @click.stop="$emit('open-image-extraction', { draft: imageExtractionDraft, message })"
+                      >
+                        {{ $t('ai_img_extract_view_form_btn') }}
+                      </v-btn>
+                      <v-btn
+                        type="button"
+                        size="small"
+                        variant="flat"
+                        :color="imgExtractAccent"
+                        rounded="pill"
+                        prepend-icon="mdi-open-in-new"
+                        class="text-none text-white font-weight-bold px-4"
+                        @click.stop="$emit('navigate', { name: imgExtractRouteName })"
+                      >
+                        {{ $t('ai_img_extract_open_in_module') }}
+                      </v-btn>
+                    </div>
+                  </div>
+
+                  <!-- Draft State Footer -->
+                  <div
+                    v-else
+                    class="d-flex align-center justify-end flex-wrap ga-2 pt-2 border-t"
+                  >
+                    <v-btn
+                      type="button"
+                      size="small"
+                      variant="flat"
+                      :color="imgExtractAccent"
+                      rounded="pill"
+                      prepend-icon="mdi-form-select"
+                      class="ai-pressable text-none text-white font-weight-bold px-4"
+                      @click.stop="$emit('open-image-extraction', { draft: imageExtractionDraft, message })"
+                    >
+                      {{ $t('ai_img_extract_review_edit_btn') }}
+                    </v-btn>
+                  </div>
+                </v-card>
+
                 <!-- Legacy Direct CRUD Card (Permanently Retired - Read-Only Warning, NO Execute Button) -->
                 <v-card
                   v-else-if="message.action_payload"
@@ -1902,6 +2094,8 @@ const emit = defineEmits([
   'review-mutation-proposal',
   'confirm-charge-reminder',
   'cancel-charge-reminder',
+  'open-image-extraction',
+  'extract-from-attachments',
   'open-triggers',
   'navigate',
   'prompt',
@@ -1938,6 +2132,9 @@ const codeCopyTimers = new Map();
 const isUser = computed(() => props.message.role === 'user');
 const userAttachments = computed(() =>
   Array.isArray(props.message?.attachments) ? props.message.attachments.filter(Boolean) : []
+);
+const userImageAttachments = computed(() =>
+  userAttachments.value.filter((att) => String(att?.kind || '').toLowerCase() === 'image' && Boolean(att?.uuid))
 );
 
 watch(
@@ -2293,6 +2490,8 @@ const stageText = computed(() => {
       return t('ai_stage_querying');
     case 'analyzing_excel':
       return t('ai_stage_analyzing_excel');
+    case 'extracting_image_form':
+      return t('ai_img_extract_analyzing_image');
     case 'synthesizing':
       return t('ai_stage_synthesizing');
     case 'thinking':
@@ -2561,6 +2760,101 @@ const foldedPreviewText = computed(() => {
     .replace(/[#>*_`|\-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+});
+
+/* ── AI Image Extraction-to-Form Card Helpers ────── */
+const IMG_EXTRACT_MODULE_STYLES = Object.freeze({
+  charges: { accent: '#42A5F5', icon: 'mdi-truck-delivery-outline', labelKey: 'ai_img_extract_mod_charges', routeName: 'list_charge' },
+  shippings: { accent: '#4643a0', icon: 'mdi-truck-fast-outline', labelKey: 'ai_img_extract_mod_shippings', routeName: 'list_shipping' },
+  production: { accent: '#00897B', icon: 'mdi-factory', labelKey: 'ai_img_extract_mod_production', routeName: 'production_list' },
+  fortnight: { accent: '#42A5F5', icon: 'mdi-account-hard-hat', labelKey: 'ai_img_extract_mod_fortnight', routeName: 'fortnight_management' },
+  supplier_invoices: { accent: '#E65100', icon: 'mdi-file-document-outline', labelKey: 'ai_img_extract_mod_supplier_invoices', routeName: 'list_supplier_invoice' },
+  client_invoices: { accent: '#00838F', icon: 'mdi-receipt-text-outline', labelKey: 'ai_img_extract_mod_client_invoices', routeName: 'list_client_invoice' },
+  supplier_payments: { accent: '#E65100', icon: 'mdi-cash-minus', labelKey: 'ai_img_extract_mod_supplier_payments', routeName: 'supplier_settlement' },
+  client_payments: { accent: '#00838F', icon: 'mdi-cash-plus', labelKey: 'ai_img_extract_mod_client_payments', routeName: 'client_settlement' },
+});
+
+const imageExtractionDraft = computed(() => {
+  const act = props.message.action_payload;
+  if (act && typeof act === 'object' && act.kind === 'image_extraction_draft') {
+    return act;
+  }
+  return null;
+});
+
+const isImageExtractionDraft = computed(() => Boolean(imageExtractionDraft.value));
+
+const imgExtractStyle = computed(() =>
+  IMG_EXTRACT_MODULE_STYLES[imageExtractionDraft.value?.module] || IMG_EXTRACT_MODULE_STYLES.charges
+);
+
+const imgExtractAccent = computed(() =>
+  imageExtractionDraft.value?.accent_color || imgExtractStyle.value.accent
+);
+
+const imgExtractIcon = computed(() =>
+  imageExtractionDraft.value?.icon || imgExtractStyle.value.icon
+);
+
+const imgExtractModuleLabelKey = computed(() => imgExtractStyle.value.labelKey);
+
+const imgExtractRouteName = computed(() =>
+  imageExtractionDraft.value?.route_name || imgExtractStyle.value.routeName
+);
+
+const imgExtractIsSaved = computed(() =>
+  String(imageExtractionDraft.value?.status || '').toLowerCase() === 'saved'
+);
+
+const imgExtractConfidencePct = computed(() => {
+  const c = imageExtractionDraft.value?.confidence;
+  if (c === null || c === undefined || Number.isNaN(Number(c))) return null;
+  const val = Number(c);
+  return Math.round(val <= 1 ? val * 100 : val);
+});
+
+const imgExtractWarnings = computed(() =>
+  Array.isArray(imageExtractionDraft.value?.warnings)
+    ? imageExtractionDraft.value.warnings.filter(Boolean)
+    : []
+);
+
+const imgExtractMetaChips = computed(() => {
+  const d = imageExtractionDraft.value;
+  if (!d || typeof d !== 'object') return [];
+  const fd = d.form_data && typeof d.form_data === 'object' ? d.form_data : {};
+  const chips = [];
+  if (fd.date) {
+    chips.push({ label: t('date'), value: String(fd.date).slice(0, 10), icon: 'mdi-calendar' });
+  }
+  if (Array.isArray(fd.details) && fd.details.length > 0) {
+    chips.push({ label: t('detail_lines'), value: String(fd.details.length), icon: 'mdi-format-list-bulleted' });
+    const totWeight = fd.details.reduce((s, r) => s + (Number(r?.weight) || 0), 0);
+    if (totWeight > 0) {
+      chips.push({ label: t('total_weight'), value: `${totWeight.toLocaleString(locale.value || undefined, { maximumFractionDigits: 2 })} Kg`, icon: 'mdi-weight-kilogram' });
+    }
+    const totPrice = fd.details.reduce((s, r) => s + (Number(r?.total_price) || 0), 0);
+    if (totPrice > 0) {
+      chips.push({ label: t('total_price'), value: totPrice.toLocaleString(locale.value || undefined, { maximumFractionDigits: 2 }), icon: 'mdi-cash', color: 'success' });
+    }
+  }
+  if (Array.isArray(fd.rows) && fd.rows.length > 0) {
+    chips.push({ label: t('workforces_count'), value: String(fd.rows.length), icon: 'mdi-account-hard-hat' });
+    const totPay = fd.rows.reduce((s, r) => s + (Number(r?.price) || 0), 0);
+    if (totPay > 0) {
+      chips.push({ label: t('total_price'), value: totPay.toLocaleString(locale.value || undefined, { maximumFractionDigits: 2 }), icon: 'mdi-cash', color: 'success' });
+    }
+  }
+  if (Array.isArray(fd.tracking_numbers) && fd.tracking_numbers.length > 0) {
+    chips.push({ label: t('ai_img_extract_invoice_numbers'), value: fd.tracking_numbers.join(', '), icon: 'mdi-pound' });
+  }
+  if (fd.amount && Number(fd.amount) > 0) {
+    chips.push({ label: t('payment_amount'), value: Number(fd.amount).toLocaleString(locale.value || undefined, { maximumFractionDigits: 2 }), icon: 'mdi-cash', color: 'success' });
+  }
+  if (fd.reference) {
+    chips.push({ label: t('payment_reference'), value: String(fd.reference), icon: 'mdi-pound' });
+  }
+  return chips.slice(0, 5);
 });
 
 /* ── Stage 8A Charge Reminder Card Helpers ───────── */
