@@ -166,11 +166,26 @@
                 v-if="comp.rows.length > 0"
                 type="button"
                 size="small"
+                variant="flat"
+                color="#42A5F5"
+                rounded="pill"
+                class="ai-ui-btn text-white text-none font-weight-bold px-3 flex-shrink-0"
+                prepend-icon="mdi-microsoft-excel"
+                :loading="Boolean(tableExportingExcel[comp.id])"
+                :title="$t('ai_ui_export_table_excel')"
+                @click="exportTableExcel(comp)"
+              >
+                {{ $t('export_excel') }}
+              </v-btn>
+              <v-btn
+                v-if="comp.rows.length > 0"
+                type="button"
+                size="small"
                 variant="tonal"
                 color="#42A5F5"
                 rounded="pill"
                 class="ai-ui-btn text-none font-weight-bold px-3 flex-shrink-0"
-                prepend-icon="mdi-download-outline"
+                prepend-icon="mdi-file-delimited-outline"
                 :title="$t('ai_ui_export_table_csv')"
                 @click="exportTableCsv(comp)"
               >
@@ -399,6 +414,173 @@
             @prompt="p => emit('prompt', p)"
           />
         </v-card>
+
+        <!-- 8. SERVER-SIDE TABULAR FILE EXPORT CARD (Excel .xlsx & CSV .csv) -->
+        <v-card
+          v-else-if="comp.type === 'file_export'"
+          class="ai-ui-card ai-export-card ai-card-surface rounded-xl border overflow-hidden"
+          elevation="0"
+        >
+          <div class="ai-export-accent-bar" aria-hidden="true"></div>
+          <div class="pa-3 pa-sm-4">
+            <!-- Header Row -->
+            <div class="d-flex align-start justify-space-between flex-wrap ga-3">
+              <div class="d-flex align-start ga-3 min-w-0 flex-grow-1">
+                <v-avatar
+                  size="40"
+                  rounded="lg"
+                  color="#42A5F5"
+                  variant="tonal"
+                  class="flex-shrink-0"
+                >
+                  <v-icon size="22" color="#42A5F5">mdi-file-download-outline</v-icon>
+                </v-avatar>
+                <div class="min-w-0 flex-grow-1">
+                  <div class="text-subtitle-2 font-weight-bold ai-card-title ai-export-title">
+                    {{ comp.title || $t('ai_export_ready_title') }}
+                  </div>
+                  <div class="text-caption ai-card-subtitle mt-1">
+                    {{ comp.subtitle || $t('ai_export_ready_subtitle', { count: comp.row_count.toLocaleString() }) }}
+                  </div>
+                </div>
+              </div>
+
+              <v-chip
+                size="small"
+                color="#42A5F5"
+                variant="tonal"
+                prepend-icon="mdi-table-row"
+                class="font-weight-bold ai-tabular flex-shrink-0"
+              >
+                {{ comp.row_count === 1 ? $t('ai_row_count_one') : $t('ai_row_count_many', { count: comp.row_count.toLocaleString() }) }}
+              </v-chip>
+            </div>
+
+            <!-- Filename & File Size Metadata Strip -->
+            <div
+              v-if="comp.filename_base || comp.xlsx_size_bytes || comp.csv_size_bytes"
+              class="d-flex align-center flex-wrap ga-2 mt-3"
+            >
+              <span
+                v-if="comp.filename_base"
+                class="ai-export-filename-pill d-inline-flex align-center ga-1 text-caption"
+                dir="ltr"
+              >
+                <v-icon size="13" color="#42A5F5">mdi-file-outline</v-icon>
+                <code>{{ comp.filename_base }}</code>
+              </span>
+              <v-chip
+                v-if="comp.xlsx_size_bytes"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                prepend-icon="mdi-microsoft-excel"
+                class="font-weight-medium ai-tabular"
+              >
+                XLSX · {{ formatByteSize(comp.xlsx_size_bytes) }}
+              </v-chip>
+              <v-chip
+                v-if="comp.csv_size_bytes"
+                size="x-small"
+                color="#42A5F5"
+                variant="tonal"
+                prepend-icon="mdi-file-delimited-outline"
+                class="font-weight-medium ai-tabular"
+              >
+                CSV · {{ formatByteSize(comp.csv_size_bytes) }}
+              </v-chip>
+            </div>
+
+            <!-- Truncated Row-Limit Warning Banner -->
+            <v-alert
+              v-if="comp.truncated"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              rounded="lg"
+              border="start"
+              color="#F57C00"
+              icon="mdi-alert-outline"
+              class="ai-export-truncated-alert text-caption mt-3"
+            >
+              {{ $t('ai_export_truncated_notice', { count: comp.row_count.toLocaleString() }) }}
+            </v-alert>
+
+            <!-- Columns Preview Strip (up to 8 chips + overflow badge) -->
+            <div v-if="comp.columns.length > 0" class="mt-3">
+              <div class="d-flex align-center ga-1 text-caption ai-card-subtitle mb-2">
+                <v-icon size="13" color="#42A5F5">mdi-view-column-outline</v-icon>
+                <span>{{ $t('ai_export_columns_label', { count: comp.columns.length }) }}</span>
+              </div>
+              <div class="d-flex flex-wrap ga-1">
+                <v-chip
+                  v-for="(colName, colIdx) in comp.columns.slice(0, 8)"
+                  :key="`${comp.id}-col-${colIdx}`"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="tonal"
+                  class="ai-export-col-chip font-weight-medium"
+                >
+                  {{ colName }}
+                </v-chip>
+                <v-chip
+                  v-if="comp.columns.length > 8"
+                  size="x-small"
+                  color="#42A5F5"
+                  variant="outlined"
+                  class="ai-export-col-chip font-weight-bold ai-tabular"
+                  :title="comp.columns.slice(8).join(', ')"
+                >
+                  +{{ comp.columns.length - 8 }}
+                </v-chip>
+              </div>
+            </div>
+
+            <!-- Action Buttons + Subtle Expiry Note -->
+            <div class="ai-export-footer d-flex align-center justify-space-between flex-wrap ga-2 mt-4 pt-3">
+              <div class="ai-export-actions d-flex align-center flex-wrap ga-2">
+                <v-btn
+                  v-if="comp.formats.includes('xlsx') && comp.xlsx_url"
+                  type="button"
+                  size="small"
+                  variant="flat"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-ui-btn ai-export-cta text-white text-none font-weight-bold px-4"
+                  prepend-icon="mdi-microsoft-excel"
+                  :loading="isExporting(comp, 'xlsx')"
+                  :disabled="isAnyExporting(comp)"
+                  @click="handleDownloadExport(comp, 'xlsx')"
+                >
+                  {{ $t('ai_export_download_excel') }}
+                </v-btn>
+                <v-btn
+                  v-if="comp.formats.includes('csv') && comp.csv_url"
+                  type="button"
+                  size="small"
+                  variant="tonal"
+                  color="#42A5F5"
+                  rounded="pill"
+                  class="ai-ui-btn ai-export-cta text-none font-weight-bold px-4"
+                  prepend-icon="mdi-file-delimited-outline"
+                  :loading="isExporting(comp, 'csv')"
+                  :disabled="isAnyExporting(comp)"
+                  @click="handleDownloadExport(comp, 'csv')"
+                >
+                  {{ $t('ai_export_download_csv') }}
+                </v-btn>
+              </div>
+
+              <div
+                v-if="comp.expires_at"
+                class="ai-export-expiry d-inline-flex align-center ga-1 text-caption ai-card-subtitle"
+              >
+                <v-icon size="13" color="#42A5F5">mdi-clock-outline</v-icon>
+                <span>{{ $t('ai_export_expires_at', { time: formatExportExpiry(comp.expires_at) }) }}</span>
+              </div>
+            </div>
+          </div>
+        </v-card>
       </template>
     </div>
   </div>
@@ -406,6 +588,7 @@
 
 <script setup>
 import { computed, defineComponent, h, reactive } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useTheme } from 'vuetify';
 import {
@@ -526,12 +709,18 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  exportingDownloads: {
+    type: Object,
+    default: () => ({}),
+  },
 });
 
-const emit = defineEmits(['navigate', 'prompt']);
+const emit = defineEmits(['navigate', 'prompt', 'download-export', 'table-exported']);
+const { t, locale } = useI18n();
 const router = useRouter();
 const theme = useTheme();
 const tableSearch = reactive({});
+const tableExportingExcel = reactive({});
 
 const isDark = computed(() => Boolean(theme?.global?.current?.value?.dark));
 
@@ -652,11 +841,63 @@ function handleNavigate(routeTarget) {
   }
 }
 
+function exportDownloadKey(block, format) {
+  const safeFormat = String(format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+  const idPart = block?.export_uuid || (safeFormat === 'csv' ? block?.csv_url : block?.xlsx_url) || '';
+  return `${idPart}:${safeFormat}`;
+}
+
+function isExporting(block, format) {
+  return Boolean(props.exportingDownloads?.[exportDownloadKey(block, format)]);
+}
+
+function isAnyExporting(block) {
+  return isExporting(block, 'xlsx') || isExporting(block, 'csv');
+}
+
+function handleDownloadExport(block, format) {
+  emit('download-export', { block, format });
+}
+
+function formatByteSize(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) {
+    const kb = n / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatExportExpiry(isoStr) {
+  if (!isoStr) return '';
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return String(isoStr);
+  try {
+    return new Intl.DateTimeFormat(locale.value || undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(dt);
+  } catch {
+    return dt.toLocaleString();
+  }
+}
+
+function neutralizeSpreadsheetFormula(val) {
+  if (typeof val !== 'string') return val;
+  if (/^[=+@\t\r]/.test(val) || /^-(?!\d)/.test(val)) {
+    return `'${val}`;
+  }
+  return val;
+}
+
 function exportTableCsv(comp) {
   if (!comp || !Array.isArray(comp.headers) || !Array.isArray(comp.rows) || comp.rows.length === 0) return;
 
   const escapeCsv = (val) => {
-    const str = String(val ?? '');
+    const safeVal = neutralizeSpreadsheetFormula(val === null || val === undefined ? '' : val);
+    const str = String(safeVal);
     if (/[",\n\r;]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }
@@ -672,13 +913,66 @@ function exportTableCsv(comp) {
   const url = URL.createObjectURL(blob);
 
   const link = document.createElement('a');
-  const safeName = (comp.title || 'ai_table').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
+  const safeName = (comp.title || 'ai_table').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'ai_table';
+  const filename = `${safeName}.csv`;
   link.href = url;
-  link.setAttribute('download', `${safeName}.csv`);
+  link.setAttribute('download', filename);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+
+  emit('table-exported', {
+    title: comp.title || t('table'),
+    filename,
+    format: 'csv',
+    rowCount: comp.rows.length,
+  });
+}
+
+async function exportTableExcel(comp) {
+  if (!comp || !Array.isArray(comp.headers) || !Array.isArray(comp.rows) || comp.rows.length === 0) return;
+  if (tableExportingExcel[comp.id]) return;
+
+  tableExportingExcel[comp.id] = true;
+  try {
+    const XLSX = await import('xlsx');
+    const headers = comp.headers.map((h) => neutralizeSpreadsheetFormula(String(h.title || h.key || '')));
+    const rows = comp.rows.map((row) =>
+      comp.headers.map((h) => {
+        const val = row[h.key];
+        if (val === null || val === undefined) return '';
+        if (typeof val === 'number' || typeof val === 'boolean') return val;
+        return neutralizeSpreadsheetFormula(String(val));
+      })
+    );
+
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = comp.headers.map((h, colIdx) => {
+      const maxLen = Math.max(
+        String(headers[colIdx] || '').length,
+        ...rows.slice(0, 100).map((r) => String(r[colIdx] ?? '').length)
+      );
+      return { wch: Math.min(42, Math.max(12, maxLen + 2)) };
+    });
+
+    const wb = XLSX.utils.book_new();
+    const sheetTitle = String(comp.title || 'Export').replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31) || 'Export';
+    XLSX.utils.book_append_sheet(wb, ws, sheetTitle);
+
+    const safeName = (comp.title || 'ai_table').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'ai_table';
+    const filename = `${safeName}.xlsx`;
+    XLSX.writeFile(wb, filename);
+
+    emit('table-exported', {
+      title: comp.title || t('table'),
+      filename,
+      format: 'xlsx',
+      rowCount: comp.rows.length,
+    });
+  } finally {
+    tableExportingExcel[comp.id] = false;
+  }
 }
 </script>
 
@@ -1009,6 +1303,67 @@ function exportTableCsv(comp) {
   color: #42A5F5 !important;
 }
 
+/* File Export Card */
+.ai-export-accent-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, #1565C0 0%, #1E88E5 45%, #42A5F5 100%);
+}
+
+.ai-export-title {
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-export-filename-pill {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background: var(--ai-surface-subtle, #F1F5F9);
+  border: 1px solid var(--ai-border, rgba(21, 101, 192, 0.14));
+  color: var(--ai-text-primary, #0F172A);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ai-export-filename-pill code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ai-dynamic-renderer--dark .ai-export-filename-pill {
+  background: var(--ai-surface-subtle, #1A243B);
+  border-color: var(--ai-border, rgba(66, 165, 245, 0.22));
+  color: var(--ai-text-primary, #F1F5F9);
+}
+
+.ai-export-col-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px !important;
+}
+
+.ai-export-truncated-alert {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-export-footer {
+  border-top: 1px solid var(--ai-border, rgba(21, 101, 192, 0.10));
+}
+
+.ai-dynamic-renderer--dark .ai-export-footer {
+  border-top-color: var(--ai-border, rgba(66, 165, 245, 0.14));
+}
+
+.ai-export-cta {
+  letter-spacing: 0.01em;
+}
+
+.ai-export-expiry {
+  white-space: nowrap;
+}
+
 @container ai-dynamic (max-width: 480px) {
   .ai-dt-title-group {
     flex-basis: 100%;
@@ -1025,6 +1380,14 @@ function exportTableCsv(comp) {
 
   .ai-kpi-value {
     font-size: 1.04rem;
+  }
+
+  .ai-export-actions {
+    width: 100%;
+  }
+
+  .ai-export-cta {
+    flex: 1 1 140px;
   }
 }
 

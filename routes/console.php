@@ -12,6 +12,7 @@ Schedule::command('invoices:check-due-settlements')->dailyAt('08:00');
 Schedule::command('ai:evaluate-triggers')->everyMinute();
 Schedule::command('ai:prune-attachments')->hourly();
 Schedule::command('ai:prune-mutation-exports')->hourly();
+Schedule::command('ai:prune-expired-exports')->daily();
 
 Schedule::command('ai:proactive-monitor')
     ->everyThirtyMinutes()

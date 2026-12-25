@@ -13,6 +13,7 @@ class AiUiBlueprintService
         'route_buttons',
         'comparison_grid',
         'alert_banner',
+        'file_export',
         'custom_vuetify',
     ];
 
@@ -186,13 +187,15 @@ class AiUiBlueprintService
                 )) {
                     return '';
                 }
-                if (preg_match('/"(?:type"\s*:\s*"(?:kpi_cards|data_table|apex_chart|route_buttons|comparison_grid|alert_banner|custom_vuetify)|operation"\s*:\s*"(?:insert|update|delete)|target_table"\s*:)/i', $body)) {
+                if (preg_match('/"(?:type"\s*:\s*"(?:kpi_cards|data_table|apex_chart|route_buttons|comparison_grid|alert_banner|file_export|data_export|export_card|download_export|custom_vuetify)|operation"\s*:\s*"(?:insert|update|delete)|target_table"\s*:)/i', $body)) {
                     return '';
                 }
                 return $m[0];
             },
             $clean
         ) ?? $clean;
+
+        $clean = AiContentSanitizer::stripLeakedToolCallXml($clean);
 
         return trim((string) preg_replace("/\n{3,}/", "\n\n", $clean));
     }
@@ -306,13 +309,14 @@ class AiUiBlueprintService
 
     private function isVillamarUiPayload(array $decoded): bool
     {
+        $allowedAliases = [...self::SUPPORTED_TYPES, 'chart', 'apexchart', 'table', 'kpis', 'kpi', 'buttons', 'routes', 'navigation', 'comparison', 'alert', 'banner', 'data_export', 'export_card', 'download_export'];
         if (isset($decoded['type'])) {
             $t = strtolower((string) $decoded['type']);
-            return in_array($t, [...self::SUPPORTED_TYPES, 'chart', 'apexchart', 'table', 'kpis', 'kpi', 'buttons', 'routes', 'navigation', 'comparison', 'alert', 'banner'], true);
+            return in_array($t, $allowedAliases, true);
         }
         if (array_is_list($decoded) && !empty($decoded) && is_array($decoded[0]) && isset($decoded[0]['type'])) {
             $t = strtolower((string) $decoded[0]['type']);
-            return in_array($t, [...self::SUPPORTED_TYPES, 'chart', 'apexchart', 'table', 'kpis', 'kpi', 'buttons', 'routes', 'navigation', 'comparison', 'alert', 'banner'], true);
+            return in_array($t, $allowedAliases, true);
         }
 
         return false;
@@ -480,6 +484,8 @@ class AiUiBlueprintService
             $type = 'comparison_grid';
         } elseif ($type === 'alert' || $type === 'banner') {
             $type = 'alert_banner';
+        } elseif (in_array($type, ['data_export', 'export_card', 'download_export'], true)) {
+            $type = 'file_export';
         }
 
         if (!in_array($type, self::SUPPORTED_TYPES, true)) {
@@ -493,6 +499,7 @@ class AiUiBlueprintService
             'route_buttons' => $this->normalizeRouteButtons($item, $user),
             'comparison_grid' => $this->normalizeComparisonGrid($item),
             'alert_banner' => $this->normalizeAlertBanner($item, $user),
+            'file_export' => $this->normalizeFileExport($item),
             'custom_vuetify' => $this->normalizeCustomVuetifyNode($item),
         };
     }
@@ -832,6 +839,128 @@ class AiUiBlueprintService
             'route_path' => $routePath,
             'route_label' => $routePath ? (string) ($item['route_label'] ?? 'Open') : null,
         ], fn ($v) => $v !== null);
+    }
+
+    private function normalizeFileExport(array $item): ?array
+    {
+        $rawUuid = trim((string) ($item['export_uuid'] ?? $item['export_id'] ?? $item['uuid'] ?? ''));
+        $exportUuid = ($rawUuid !== '' && preg_match('/^[a-zA-Z0-9\-]{8,64}$/', $rawUuid))
+            ? $rawUuid
+            : null;
+
+        $xlsxUrl = $this->sanitizeExportDownloadUrl($item['xlsx_url'] ?? null);
+        $csvUrl = $this->sanitizeExportDownloadUrl($item['csv_url'] ?? null);
+
+        $rawFormats = is_array($item['formats'] ?? null) ? $item['formats'] : [];
+        $formats = [];
+        foreach ($rawFormats as $fmt) {
+            $f = strtolower(trim((string) $fmt));
+            if ($f === 'xlsx' && $xlsxUrl !== null && !in_array('xlsx', $formats, true)) {
+                $formats[] = 'xlsx';
+            } elseif ($f === 'csv' && $csvUrl !== null && !in_array('csv', $formats, true)) {
+                $formats[] = 'csv';
+            }
+        }
+        if (empty($formats)) {
+            if ($xlsxUrl !== null) {
+                $formats[] = 'xlsx';
+            }
+            if ($csvUrl !== null) {
+                $formats[] = 'csv';
+            }
+        }
+
+        // Reject any file_export card without at least one verified /api/ai/exports/ download URL
+        if (empty($formats)) {
+            return null;
+        }
+
+        $columns = [];
+        if (is_array($item['columns'] ?? null)) {
+            foreach ($item['columns'] as $col) {
+                if (is_scalar($col) && trim((string) $col) !== '') {
+                    $columns[] = trim((string) $col);
+                } elseif (is_array($col) && !empty($col['key'])) {
+                    $columns[] = trim((string) $col['key']);
+                }
+            }
+        }
+
+        $rowCount = isset($item['row_count']) && is_numeric($item['row_count'])
+            ? max(0, (int) $item['row_count'])
+            : 0;
+        $truncated = (bool) ($item['truncated'] ?? false);
+
+        $title = trim((string) ($item['title'] ?? 'Data Export'));
+        if ($title === '') {
+            $title = 'Data Export';
+        }
+
+        $filenameBase = trim((string) ($item['filename_base'] ?? 'export'));
+        if ($filenameBase === '') {
+            $filenameBase = 'export';
+        }
+
+        $subtitle = isset($item['subtitle']) && trim((string) $item['subtitle']) !== ''
+            ? trim((string) $item['subtitle'])
+            : sprintf(
+                '%s row%s · %d column%s%s',
+                number_format($rowCount),
+                $rowCount === 1 ? '' : 's',
+                count($columns),
+                count($columns) === 1 ? '' : 's',
+                $truncated ? ' (capped)' : ''
+            );
+
+        $normalized = [
+            'type' => 'file_export',
+            'export_uuid' => $exportUuid,
+            'title' => $title,
+            'subtitle' => $subtitle,
+            'filename_base' => $filenameBase,
+            'row_count' => $rowCount,
+            'truncated' => $truncated,
+            'columns' => array_values($columns),
+            'formats' => $formats,
+            'expires_at' => isset($item['expires_at']) && is_string($item['expires_at']) && trim($item['expires_at']) !== ''
+                ? trim($item['expires_at'])
+                : null,
+        ];
+
+        if (in_array('xlsx', $formats, true) && $xlsxUrl !== null) {
+            $normalized['xlsx_url'] = $xlsxUrl;
+            if (isset($item['xlsx_size_bytes']) && is_numeric($item['xlsx_size_bytes'])) {
+                $normalized['xlsx_size_bytes'] = max(0, (int) $item['xlsx_size_bytes']);
+            }
+        }
+
+        if (in_array('csv', $formats, true) && $csvUrl !== null) {
+            $normalized['csv_url'] = $csvUrl;
+            if (isset($item['csv_size_bytes']) && is_numeric($item['csv_size_bytes'])) {
+                $normalized['csv_size_bytes'] = max(0, (int) $item['csv_size_bytes']);
+            }
+        }
+
+        return array_filter($normalized, static fn ($v): bool => $v !== null);
+    }
+
+    private function sanitizeExportDownloadUrl(mixed $raw): ?string
+    {
+        if (!is_string($raw)) {
+            return null;
+        }
+        $clean = trim($raw);
+        if ($clean === '' || !str_starts_with($clean, '/api/ai/exports/')) {
+            return null;
+        }
+        if (str_contains($clean, '..') || preg_match('/\s/', $clean)) {
+            return null;
+        }
+        if (!preg_match('#^/api/ai/exports/[a-zA-Z0-9\-]+/download(?:\?format=(?:xlsx|csv))?$#', $clean)) {
+            return null;
+        }
+
+        return $clean;
     }
 
     private function normalizeCustomVuetifyNode(array $node): ?array

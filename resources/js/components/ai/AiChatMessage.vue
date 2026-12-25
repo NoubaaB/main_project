@@ -719,14 +719,17 @@
                   class="mt-4"
                 />
 
-                <!-- 3) Dynamic Rendered UI Components (Charts, Tables, KPI Cards, Route Buttons) -->
+                <!-- 3) Dynamic Rendered UI Components (Charts, Tables, KPI Cards, Route Buttons, File Exports) -->
                 <div v-if="hasUiComponents" class="mt-4 ai-dynamic-wrap">
                   <AiDynamicRenderer
                     :components="message.ui_components"
                     :loading="false"
                     :compact="!isBoxExpanded && compact"
+                    :exporting-downloads="store.exportingDownloads"
                     @navigate="$emit('navigate', $event)"
                     @prompt="$emit('prompt', $event)"
+                    @download-export="handleDownloadExport"
+                    @table-exported="handleTableExported"
                   />
                 </div>
 
@@ -1986,7 +1989,7 @@
           :class="{ 'ai-action-btn--copied': copiedBody }"
           :title="copiedBody ? $t('ai_copied') : $t('copy')"
           :aria-label="copiedBody ? $t('ai_copied') : $t('copy')"
-          @click.stop="copyText(isUser ? message.content : (visibleContent || message.content || errorDisplayText), 'body')"
+          @click.stop="copyText(isUser ? message.content : (visibleContent || errorDisplayText), 'body')"
         >
           <v-icon size="15">{{ copiedBody ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
           <span v-if="copiedBody" class="ai-action-btn-label">{{ $t('ai_copied') }}</span>
@@ -2069,6 +2072,7 @@ import { useI18n } from 'vue-i18n';
 import { useTheme } from 'vuetify';
 import DOMPurify from 'dompurify';
 import { useAiChat } from '@/stores/aiChat';
+import { stripLeakedToolCallXml } from '@/utils/aiContentSanitizer';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiDynamicRenderer from './AiDynamicRenderer.vue';
 
@@ -2553,17 +2557,18 @@ function renderInlineMarkdown(text) {
   return out;
 }
 
-function stripSpecialAiFences(text) {
+function stripSpecialAiFences(text, streaming = false) {
   if (!text) return '';
   let cleaned = String(text).replace(/\r\n/g, '\n');
   cleaned = cleaned.replace(/```(?:ui-json|action-json|trigger-json)\b[\s\S]*?(?:```|$)/gi, '');
   cleaned = cleaned.replace(/(?:^|\n)[ \t]*(?:ui-json|action-json|trigger-json)[ \t]*\r?\n?[ \t]*[\[{][\s\S]*$/gi, '');
-  cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
-  return cleaned;
+  cleaned = stripLeakedToolCallXml(cleaned, { streaming: Boolean(streaming) });
+  cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
+  return streaming ? cleaned : cleaned.trim();
 }
 
-function buildMarkdownPayload(md, copyLabel) {
-  const raw = stripSpecialAiFences(md);
+function buildMarkdownPayload(md, copyLabel, streaming = false) {
+  const raw = stripSpecialAiFences(md, streaming);
   if (!raw) return { html: '', codeBlocks: [] };
 
   const codeBlocks = [];
@@ -2695,10 +2700,47 @@ function buildMarkdownPayload(md, copyLabel) {
   return { html, codeBlocks };
 }
 
-const visibleContent = computed(() => stripSpecialAiFences(props.message.content));
-const markdownPayload = computed(() => buildMarkdownPayload(props.message.content, t('ai_copy_code')));
+const visibleContent = computed(() =>
+  stripSpecialAiFences(props.message.content, Boolean(props.message.isStreaming))
+);
+const markdownPayload = computed(() =>
+  buildMarkdownPayload(props.message.content, t('ai_copy_code'), Boolean(props.message.isStreaming))
+);
 const sanitizedHtml = computed(() => markdownPayload.value.html);
 const errorDisplayText = computed(() => sanitizeErrorText(props.message.error_message || ''));
+
+function handleDownloadExport({ block, format } = {}) {
+  if (!block) return;
+  store.downloadAiExport(block, format);
+}
+
+function handleTableExported({ title, filename, format, rowCount } = {}) {
+  const safeFormat = format === 'xlsx' ? 'xlsx' : 'csv';
+  const formatIcon = safeFormat === 'xlsx' ? 'mdi-microsoft-excel' : 'mdi-file-delimited-outline';
+  const details = [
+    ...(filename ? [{ label: t('ai_export_file_label'), value: filename, icon: formatIcon }] : []),
+    {
+      label: t('ai_export_format_label'),
+      value: safeFormat === 'xlsx' ? t('ai_export_format_excel') : t('ai_export_format_csv'),
+      icon: 'mdi-file-cog-outline',
+    },
+  ];
+  if (Number(rowCount) > 0) {
+    details.push({
+      label: t('total_rows'),
+      value: Number(rowCount).toLocaleString(),
+      icon: 'mdi-table-row',
+    });
+  }
+  store.showSummarySnackbar({
+    title: t('ai_export_download_success'),
+    subtitle: title || filename || '',
+    icon: formatIcon,
+    color: 'success',
+    progressColor: '#42A5F5',
+    details,
+  });
+}
 
 async function handleMarkdownClick(event) {
   const btn = event?.target?.closest?.('[data-code-idx]');

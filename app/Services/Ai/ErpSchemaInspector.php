@@ -43,6 +43,7 @@ class ErpSchemaInspector
         'ai_query_messages',
         'ai_tool_calls',
         'ai_attachments',
+        'ai_exports',
         'ai_mutation_proposals',
         'ai_mutation_audit_logs',
         'ai_data_entry_batches',

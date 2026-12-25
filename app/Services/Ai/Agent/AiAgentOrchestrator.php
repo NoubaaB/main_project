@@ -4,6 +4,7 @@ namespace App\Services\Ai\Agent;
 
 use App\Models\AiToolCall;
 use App\Models\User;
+use App\Services\Ai\AiContentSanitizer;
 use App\Services\Ai\AiUiBlueprintService;
 use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
@@ -48,6 +49,7 @@ class AiAgentOrchestrator
      *   sql_queries: array<int, array<string, mixed>>,
      *   ui_components: array<int, array<string, mixed>>,
      *   mutation_proposals: array<int, array<string, mixed>>,
+     *   export_uuids: array<int, string>,
      *   aborted: bool,
      *   finish_reason: ?string
      * }
@@ -76,6 +78,7 @@ class AiAgentOrchestrator
                 'sql_queries' => [],
                 'ui_components' => [],
                 'mutation_proposals' => [],
+                'export_uuids' => [],
                 'aborted' => false,
                 'finish_reason' => 'denied',
             ];
@@ -119,6 +122,7 @@ class AiAgentOrchestrator
         $sqlQueries = [];
         $uiComponents = [];
         $mutationProposals = [];
+        $exportUuids = [];
         $inMemorySignatures = [];
         $lastContent = '';
         $reasoningParts = [];
@@ -132,10 +136,9 @@ class AiAgentOrchestrator
         $finishReason = null;
         $aborted = false;
         $exhaustedWithToolCalls = false;
-        $needsStreamSeparator = false;
-        $lastStreamedTail = '';
+        $hasStreamedAnswer = false;
 
-        $wrapStreamCallbacks = function (array $baseCallbacks, string &$roundStreamedText) use ($stream, &$needsStreamSeparator, &$lastStreamedTail): array {
+        $wrapStreamCallbacks = function (array $baseCallbacks) use ($stream, &$hasStreamedAnswer): array {
             if (!$stream || !is_callable($baseCallbacks['onAnswerDelta'] ?? null)) {
                 return $baseCallbacks;
             }
@@ -144,21 +147,12 @@ class AiAgentOrchestrator
             $wrapped = $baseCallbacks;
             $wrapped['onAnswerDelta'] = static function (string $delta) use (
                 $origOnAnswerDelta,
-                &$roundStreamedText,
-                &$needsStreamSeparator,
-                &$lastStreamedTail
+                &$hasStreamedAnswer
             ): void {
                 if ($delta === '') {
                     return;
                 }
-                if ($needsStreamSeparator) {
-                    $needsStreamSeparator = false;
-                    if (!preg_match('/^\s/', $delta) && !str_ends_with($lastStreamedTail, "\n\n")) {
-                        $origOnAnswerDelta(str_ends_with($lastStreamedTail, "\n") ? "\n" : "\n\n");
-                    }
-                }
-                $roundStreamedText .= $delta;
-                $lastStreamedTail = substr($roundStreamedText, -2);
+                $hasStreamedAnswer = true;
                 $origOnAnswerDelta($delta);
             };
 
@@ -179,8 +173,7 @@ class AiAgentOrchestrator
                 'agent_run_id' => $agentRunId,
             ]]);
 
-            $roundStreamedText = '';
-            $roundCallbacks = $wrapStreamCallbacks($callbacks, $roundStreamedText);
+            $roundCallbacks = $wrapStreamCallbacks($callbacks);
             $callOptions = $this->buildLmOptions($options, $thinkingMode, $openAiTools);
             $response = $this->invokeModel(
                 $workingMessages,
@@ -216,8 +209,15 @@ class AiAgentOrchestrator
                 break;
             }
 
-            if ($roundStreamedText !== '') {
-                $needsStreamSeparator = true;
+            // Discard any intermediate pre-tool narration streamed during a tool-calling round
+            // so the final user-visible answer ONLY contains the final non-tool synthesis round.
+            if ($hasStreamedAnswer) {
+                $hasStreamedAnswer = false;
+                $this->emitCallback($callbacks, 'onAnswerReset', [[
+                    'reason' => 'tool_round',
+                    'round' => $round,
+                    'agent_run_id' => $agentRunId,
+                ]]);
             }
 
             // Ensure every tool call has normalized structure even if UnslothClient was mocked.
@@ -306,6 +306,7 @@ class AiAgentOrchestrator
                     sqlQueries: $sqlQueries,
                     uiComponents: $uiComponents,
                     mutationProposals: $mutationProposals,
+                    exportUuids: $exportUuids,
                     callbacks: $callbacks,
                     attachmentUuids: $attachmentUuids,
                     isProposalTool: $isProposalTool
@@ -319,11 +320,12 @@ class AiAgentOrchestrator
                 $toolResultsByCallId[$toolCallId] = $this->formatToolResultForLlm($toolResultPayload, $canViewSql);
             }
 
+            $sanitizedRoundContent = AiContentSanitizer::stripLeakedToolCallXml((string) ($response['content'] ?? ''));
             $workingMessages = UnslothClient::appendToolRoundMessages(
                 $workingMessages,
                 $normalizedToolCalls,
                 $toolResultsByCallId,
-                $response['content'] ?? null
+                $sanitizedRoundContent !== '' ? $sanitizedRoundContent : null
             );
 
             if ($round === self::MAX_ROUNDS) {
@@ -338,8 +340,12 @@ class AiAgentOrchestrator
                 'agent_run_id' => $agentRunId,
             ]]);
 
-            $synthesisStreamedText = '';
-            $synthesisCallbacks = $wrapStreamCallbacks($callbacks, $synthesisStreamedText);
+            $workingMessages[] = [
+                'role' => 'user',
+                'content' => '[System Notice: Maximum tool-calling rounds reached and tools are now disabled for this final response. Synthesize a clear, concise final answer for the user using ONLY the tool results already retrieved above. NEVER emit <tool_call>, <function=...>, <parameter=...>, or raw tool invocation markup.]',
+            ];
+
+            $synthesisCallbacks = $wrapStreamCallbacks($callbacks);
             $synthesisOptions = $this->buildLmOptions($options, $thinkingMode, []);
             $synthesisResponse = $this->invokeModel(
                 $workingMessages,
@@ -371,9 +377,25 @@ class AiAgentOrchestrator
         }
 
         $extracted = $this->uiBlueprintService->extractAllFences($lastContent, $user);
-        $cleanContent = trim((string) ($extracted['clean_text'] ?? $lastContent));
+        $cleanContent = AiContentSanitizer::stripLeakedToolCallXml(trim((string) ($extracted['clean_text'] ?? $lastContent)));
         if (!empty($extracted['ui_components'])) {
             $this->appendValidatedUiComponents($extracted['ui_components'], $user, $uiComponents, $callbacks);
+        }
+
+        // Collect any export UUIDs present in validated file_export UI blocks
+        foreach ($uiComponents as $comp) {
+            if (is_array($comp) && ($comp['type'] ?? null) === 'file_export' && !empty($comp['export_uuid']) && is_string($comp['export_uuid'])) {
+                $exportUuids[] = $comp['export_uuid'];
+            }
+        }
+        $exportUuids = array_values(array_unique($exportUuids));
+
+        // If stripping leaked XML left prose empty while a file_export card is ready, produce a concise summary sentence
+        if ($cleanContent === '' && !$aborted) {
+            $exportSummary = $this->buildFileExportFallbackSummary($uiComponents);
+            if ($exportSummary !== null) {
+                $cleanContent = $exportSummary;
+            }
         }
 
         $combinedReasoning = trim(implode("\n\n", array_filter($reasoningParts, static fn (string $r): bool => trim($r) !== '')));
@@ -391,6 +413,7 @@ class AiAgentOrchestrator
             'sql_queries' => $canViewSql ? $sqlQueries : [],
             'ui_components' => $uiComponents,
             'mutation_proposals' => $mutationProposals,
+            'export_uuids' => $exportUuids,
             'aborted' => $aborted,
             'finish_reason' => $finishReason,
         ];
@@ -427,6 +450,7 @@ class AiAgentOrchestrator
         array &$sqlQueries,
         array &$uiComponents,
         array &$mutationProposals,
+        array &$exportUuids,
         array $callbacks,
         array $attachmentUuids = [],
         bool $isProposalTool = false
@@ -536,6 +560,9 @@ class AiAgentOrchestrator
             $this->logger->markSuccess($record, $rawResult, $durationMs);
 
             $this->collectSqlMetadata($rawResult, $toolName, $durationMs, $sqlQueries, $canViewSql, $callbacks);
+            if (!empty($rawResult['export_uuid']) && is_string($rawResult['export_uuid'])) {
+                $exportUuids[] = $rawResult['export_uuid'];
+            }
             if (!empty($rawResult['ui_components']) && is_array($rawResult['ui_components'])) {
                 $this->appendValidatedUiComponents($rawResult['ui_components'], $user, $uiComponents, $callbacks);
             }
@@ -732,6 +759,48 @@ class AiAgentOrchestrator
 
         array_push($uiComponents, ...$validated);
         $this->emitCallback($callbacks, 'onUi', [$validated]);
+    }
+
+    /**
+     * Build a concise fallback summary sentence when final prose is empty after stripping leaked markup
+     * and one or more validated `file_export` blocks are ready for download.
+     *
+     * @param array<int, array<string, mixed>> $uiComponents
+     */
+    private function buildFileExportFallbackSummary(array $uiComponents): ?string
+    {
+        $exportBlock = null;
+        foreach ($uiComponents as $comp) {
+            if (is_array($comp) && ($comp['type'] ?? null) === 'file_export') {
+                $exportBlock = $comp;
+                break;
+            }
+        }
+
+        if ($exportBlock === null) {
+            return null;
+        }
+
+        $title = trim((string) ($exportBlock['title'] ?? 'Data Export'));
+        $rowCount = (int) ($exportBlock['row_count'] ?? 0);
+        $formats = is_array($exportBlock['formats'] ?? null) ? $exportBlock['formats'] : [];
+
+        $formatLabels = [];
+        if (in_array('xlsx', $formats, true)) {
+            $formatLabels[] = 'Excel (.xlsx)';
+        }
+        if (in_array('csv', $formats, true)) {
+            $formatLabels[] = 'CSV (.csv)';
+        }
+        $formatText = !empty($formatLabels) ? implode(' and ', $formatLabels) : 'Excel/CSV';
+
+        return sprintf(
+            'Your export **%s** (%s row%s) is ready to download below in %s format.',
+            $title,
+            number_format($rowCount),
+            $rowCount === 1 ? '' : 's',
+            $formatText
+        );
     }
 
     /**

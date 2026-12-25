@@ -32,6 +32,7 @@ class ModelChangeObserver
         'ai_data_entry_chunks',
         'ai_tool_calls',
         'ai_attachments',
+        'ai_exports',
         'ai_proactive_runs',
         'ai_proactive_alerts',
         'ai_proactive_alert_states',

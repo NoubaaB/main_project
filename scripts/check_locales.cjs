@@ -1268,6 +1268,28 @@ const keysToCheck = [
   'notification_supplier_payment',
   'notification_client_payment',
   'lot_step2_entry_bon',
+
+  // AI Tabular File Exports (Excel & CSV)
+  'export_excel',
+  'ai_ui_export_table_csv',
+  'ai_ui_export_table_excel',
+  'ai_export_ready_title',
+  'ai_export_ready_subtitle',
+  'ai_export_download_excel',
+  'ai_export_download_csv',
+  'ai_export_truncated_notice',
+  'ai_export_columns_label',
+  'ai_export_expires_at',
+  'ai_export_file_label',
+  'ai_export_format_label',
+  'ai_export_format_excel',
+  'ai_export_format_csv',
+  'ai_export_download_success',
+  'ai_export_download_failed',
+  'ai_export_download_failed_desc',
+  'ai_export_invalid_url',
+  'ai_export_expired_title',
+  'ai_export_not_found_title',
 ];
 
 let hasErrors = false;

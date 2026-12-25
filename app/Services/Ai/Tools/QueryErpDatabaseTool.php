@@ -5,6 +5,7 @@ namespace App\Services\Ai\Tools;
 use App\Models\User;
 use App\Services\Ai\Agent\AiToolInterface;
 use App\Services\Ai\ErpSchemaInspector;
+use App\Services\Ai\Export\AiTabularExportService;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -14,6 +15,7 @@ use Throwable;
 class QueryErpDatabaseTool implements AiToolInterface
 {
     private const IDENTIFIER_REGEX = '/^[a-zA-Z_][a-zA-Z0-9_]*$/';
+    private const ALIAS_REGEX = '/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/';
 
     private const ALLOWED_OPERATORS = [
         '=', '!=', '>', '>=', '<', '<=', 'like', 'in', 'not_in', 'between', 'is_null', 'is_not_null',
@@ -32,9 +34,14 @@ class QueryErpDatabaseTool implements AiToolInterface
     private const MAX_GROUP_BY = 6;
     private const MAX_ORDER_BY = 5;
 
+    private AiTabularExportService $exportService;
+
     public function __construct(
-        private ErpSchemaInspector $schemaInspector
-    ) {}
+        private ErpSchemaInspector $schemaInspector,
+        ?AiTabularExportService $exportService = null
+    ) {
+        $this->exportService = $exportService ?? app(AiTabularExportService::class);
+    }
 
     public function name(): string
     {
@@ -43,7 +50,7 @@ class QueryErpDatabaseTool implements AiToolInterface
 
     public function description(): string
     {
-        return 'Inspect authorized ERP database schema (`mode: "describe_schema"`) or run a strictly read-only, RBAC-enforced structured query (`mode: "query"`) across accessible ERP modules (charges, production, quality control, shippings, warehouses, transfers, inventory, workforce/fortnight, invoices, order transfers, spare parts, settings). Never executes raw SQL strings.';
+        return 'Inspect authorized ERP database schema (`mode: "describe_schema"`), run a strictly read-only RBAC-enforced structured query (`mode: "query"`, up to 100 rows), or generate a private downloadable Excel (.xlsx) and/or CSV (.csv) export file (`mode: "export"`, up to 25,000 rows) across accessible ERP modules (charges, production, quality control, shippings, warehouses, transfers, inventory, workforce/fortnight, invoices, order transfers, spare parts, settings). Never executes raw SQL strings.';
     }
 
     public function parametersSchema(): array
@@ -53,8 +60,8 @@ class QueryErpDatabaseTool implements AiToolInterface
             'properties' => [
                 'mode' => [
                     'type' => 'string',
-                    'enum' => ['describe_schema', 'query'],
-                    'description' => 'Operation mode: "describe_schema" to inspect authorized tables/columns/relations, or "query" to run a structured read-only query.',
+                    'enum' => ['describe_schema', 'query', 'export'],
+                    'description' => 'Operation mode: "describe_schema" to inspect authorized tables/columns/relations, "query" to run a bounded read-only query (<=100 rows), or "export" to generate downloadable Excel (.xlsx) and/or CSV (.csv) files up to 25,000 rows.',
                 ],
                 'tables' => [
                     'type' => 'array',
@@ -67,7 +74,7 @@ class QueryErpDatabaseTool implements AiToolInterface
                 ],
                 'table' => [
                     'type' => 'string',
-                    'description' => 'Primary table name (required when mode is "query").',
+                    'description' => 'Primary table name (required when mode is "query" or "export").',
                 ],
                 'select' => [
                     'type' => 'array',
@@ -84,7 +91,7 @@ class QueryErpDatabaseTool implements AiToolInterface
                             ],
                         ],
                     ],
-                    'description' => 'Columns to project (e.g. "charges.date" or {"column": "total_price", "alias": "amount"}).',
+                    'description' => 'Columns to project (e.g. "charges.date", "suppliers.name as supplier_name", or {"column": "total_price", "alias": "amount"}).',
                 ],
                 'aggregates' => [
                     'type' => 'array',
@@ -172,7 +179,29 @@ class QueryErpDatabaseTool implements AiToolInterface
                     'type' => 'integer',
                     'minimum' => 1,
                     'maximum' => 100,
-                    'description' => 'Maximum rows to return (1..100, default 50).',
+                    'description' => 'Maximum rows to return in "query" mode (1..100, default 50).',
+                ],
+                'title' => [
+                    'type' => 'string',
+                    'description' => 'Human-readable title for the export card and Excel worksheet (used in "export" mode).',
+                ],
+                'filename_prefix' => [
+                    'type' => 'string',
+                    'description' => 'Short filename prefix without extension, e.g. "charges_2026_11" (used in "export" mode).',
+                ],
+                'formats' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'string',
+                        'enum' => ['xlsx', 'csv'],
+                    ],
+                    'description' => 'Export file formats to generate in "export" mode (default: ["xlsx", "csv"]).',
+                ],
+                'max_rows' => [
+                    'type' => 'integer',
+                    'minimum' => 1,
+                    'maximum' => 25000,
+                    'description' => 'Maximum rows to export in "export" mode (1..25000, default 10000).',
                 ],
             ],
             'required' => [],
@@ -198,8 +227,8 @@ class QueryErpDatabaseTool implements AiToolInterface
     {
         $errors = [];
         $mode = strtolower(trim((string) ($arguments['mode'] ?? 'query')));
-        if (!in_array($mode, ['describe_schema', 'query'], true)) {
-            $errors[] = 'Invalid mode. Allowed values: describe_schema, query.';
+        if (!in_array($mode, ['describe_schema', 'query', 'export'], true)) {
+            $errors[] = 'Invalid mode. Allowed values: describe_schema, query, export.';
             return ['valid' => false, 'arguments' => [], 'errors' => $errors];
         }
 
@@ -236,10 +265,10 @@ class QueryErpDatabaseTool implements AiToolInterface
             ];
         }
 
-        // mode === 'query'
+        // mode === 'query' || mode === 'export'
         $table = $this->cleanIdentifier((string) ($arguments['table'] ?? ''));
         if ($table === '' || !preg_match(self::IDENTIFIER_REGEX, $table)) {
-            $errors[] = 'A valid primary table name is required for query mode.';
+            $errors[] = "A valid primary table name is required for {$mode} mode.";
         }
 
         $select = [];
@@ -251,20 +280,20 @@ class QueryErpDatabaseTool implements AiToolInterface
             } else {
                 foreach ($arguments['select'] as $item) {
                     if (is_string($item)) {
-                        $col = $this->cleanQualifiedColumn($item);
-                        if ($col === null) {
+                        $parsed = $this->parseSelectString($item);
+                        if ($parsed === null) {
                             $errors[] = "Invalid select column '{$item}'.";
                         } else {
-                            $select[] = ['column' => $col, 'alias' => null];
+                            $select[] = $parsed;
                         }
                     } elseif (is_array($item)) {
                         $col = $this->cleanQualifiedColumn((string) ($item['column'] ?? ''));
                         $alias = isset($item['alias']) && trim((string) $item['alias']) !== ''
-                            ? trim((string) $item['alias'])
+                            ? trim((string) $item['alias'], " \t\n\r\0\x0B`\"[]")
                             : null;
                         if ($col === null) {
                             $errors[] = 'Invalid select object column.';
-                        } elseif ($alias !== null && !preg_match(self::IDENTIFIER_REGEX, $alias)) {
+                        } elseif ($alias !== null && !preg_match(self::ALIAS_REGEX, $alias)) {
                             $errors[] = "Invalid select alias '{$alias}'.";
                         } else {
                             $select[] = ['column' => $col, 'alias' => $alias];
@@ -532,20 +561,68 @@ class QueryErpDatabaseTool implements AiToolInterface
         $limit = isset($arguments['limit']) ? (int) $arguments['limit'] : 50;
         $limit = max(1, min(100, $limit));
 
+        $validated = [
+            'mode' => $mode,
+            'table' => $table,
+            'select' => $select,
+            'aggregates' => $aggregates,
+            'joins' => $joins,
+            'filters' => $filters,
+            'date_range' => $dateRange,
+            'group_by' => $groupBy,
+            'order_by' => $orderBy,
+            'limit' => $limit,
+        ];
+
+        if ($mode === 'export') {
+            $title = isset($arguments['title']) ? trim((string) $arguments['title']) : null;
+            if ($title === '') {
+                $title = null;
+            } elseif ($title !== null) {
+                $title = mb_substr($title, 0, 255, 'UTF-8');
+            }
+
+            $filenamePrefix = isset($arguments['filename_prefix']) ? trim((string) $arguments['filename_prefix']) : null;
+            if ($filenamePrefix === '') {
+                $filenamePrefix = null;
+            } elseif ($filenamePrefix !== null) {
+                $filenamePrefix = mb_substr($filenamePrefix, 0, 120, 'UTF-8');
+            }
+
+            $formats = ['xlsx', 'csv'];
+            if (array_key_exists('formats', $arguments) && $arguments['formats'] !== null) {
+                if (!is_array($arguments['formats']) || empty($arguments['formats'])) {
+                    $errors[] = 'formats must be a non-empty array containing "xlsx" and/or "csv".';
+                } else {
+                    $cleanFormats = [];
+                    foreach ($arguments['formats'] as $fmt) {
+                        $f = strtolower(trim((string) $fmt));
+                        if (!in_array($f, ['xlsx', 'csv'], true)) {
+                            $errors[] = "Unsupported export format '{$f}'. Allowed: xlsx, csv.";
+                        } elseif (!in_array($f, $cleanFormats, true)) {
+                            $cleanFormats[] = $f;
+                        }
+                    }
+                    if (!empty($cleanFormats)) {
+                        $formats = $cleanFormats;
+                    }
+                }
+            }
+
+            $maxRows = isset($arguments['max_rows'])
+                ? (int) $arguments['max_rows']
+                : AiTabularExportService::DEFAULT_MAX_ROWS;
+            $maxRows = max(1, min(AiTabularExportService::MAX_ALLOWED_ROWS, $maxRows));
+
+            $validated['title'] = $title;
+            $validated['filename_prefix'] = $filenamePrefix;
+            $validated['formats'] = $formats;
+            $validated['max_rows'] = $maxRows;
+        }
+
         return [
             'valid' => empty($errors),
-            'arguments' => [
-                'mode' => 'query',
-                'table' => $table,
-                'select' => $select,
-                'aggregates' => $aggregates,
-                'joins' => $joins,
-                'filters' => $filters,
-                'date_range' => $dateRange,
-                'group_by' => $groupBy,
-                'order_by' => $orderBy,
-                'limit' => $limit,
-            ],
+            'arguments' => $validated,
             'errors' => $errors,
         ];
     }
@@ -555,6 +632,9 @@ class QueryErpDatabaseTool implements AiToolInterface
         $mode = $validatedArguments['mode'] ?? 'query';
         if ($mode === 'describe_schema') {
             return $this->executeDescribeSchema($user, $validatedArguments);
+        }
+        if ($mode === 'export') {
+            return $this->executeStructuredExport($user, $validatedArguments, $context);
         }
 
         return $this->executeStructuredQuery($user, $validatedArguments, $context);
@@ -659,7 +739,24 @@ class QueryErpDatabaseTool implements AiToolInterface
         ];
     }
 
-    private function executeStructuredQuery(User $user, array $args, array $context): array
+    /**
+     * Build and validate the RBAC-enforced structured Laravel Query Builder shared by
+     * both `mode: "query"` and `mode: "export"`.
+     *
+     * @return array{
+     *   ok: bool,
+     *   query?: Builder,
+     *   requested_tables?: array<int, string>,
+     *   columns?: array<int, string>,
+     *   driver?: string,
+     *   mode?: string,
+     *   permission_denied?: bool,
+     *   denied_tables?: array<int, string>,
+     *   tables_referenced?: array<int, string>,
+     *   error?: string
+     * }
+     */
+    private function prepareStructuredQuery(User $user, array $args, string $mode): array
     {
         $primaryTable = $args['table'];
         $joins = $args['joins'] ?? [];
@@ -680,7 +777,7 @@ class QueryErpDatabaseTool implements AiToolInterface
         if (!empty($deniedTables)) {
             return [
                 'ok' => false,
-                'mode' => 'query',
+                'mode' => $mode,
                 'permission_denied' => true,
                 'denied_tables' => $deniedTables,
                 'tables_referenced' => $requestedTables,
@@ -693,7 +790,7 @@ class QueryErpDatabaseTool implements AiToolInterface
             if (!isset($authorizedSchema[$tbl])) {
                 return [
                     'ok' => false,
-                    'mode' => 'query',
+                    'mode' => $mode,
                     'permission_denied' => false,
                     'tables_referenced' => $requestedTables,
                     'error' => "Table '{$tbl}' was not found in the database schema.",
@@ -740,16 +837,16 @@ class QueryErpDatabaseTool implements AiToolInterface
 
             $first = $this->resolveColumnRef($j['first'], $activeTables, $primaryTable, $tableColumns);
             if (!$first['ok']) {
-                return $this->queryValidationFailure($first, $requestedTables);
+                return $this->queryValidationFailure($first, $requestedTables, $mode);
             }
             $second = $this->resolveColumnRef($j['second'], $activeTables, $primaryTable, $tableColumns);
             if (!$second['ok']) {
-                return $this->queryValidationFailure($second, $requestedTables);
+                return $this->queryValidationFailure($second, $requestedTables, $mode);
             }
 
             $jSoftDeletes = $this->hasSoftDeletes($tableMeta[$jTable], $tableColumns[$jTable]);
 
-            if ($j['type'] === 'left') {
+            if (($j['type'] ?? 'inner') === 'left') {
                 $query->leftJoin($jTable, function (JoinClause $join) use ($first, $second, $jSoftDeletes, $jTable): void {
                     $join->on($first['qualified'], '=', $second['qualified']);
                     if ($jSoftDeletes) {
@@ -768,11 +865,11 @@ class QueryErpDatabaseTool implements AiToolInterface
         foreach ($args['filters'] ?? [] as $filter) {
             $colRef = $this->resolveColumnRef($filter['column'], $activeTables, $primaryTable, $tableColumns);
             if (!$colRef['ok']) {
-                return $this->queryValidationFailure($colRef, $requestedTables);
+                return $this->queryValidationFailure($colRef, $requestedTables, $mode);
             }
             $qCol = $colRef['qualified'];
             $op = $filter['operator'];
-            $val = $filter['value'];
+            $val = $filter['value'] ?? null;
 
             match ($op) {
                 'is_null' => $query->whereNull($qCol),
@@ -790,7 +887,7 @@ class QueryErpDatabaseTool implements AiToolInterface
             $dr = $args['date_range'];
             $colRef = $this->resolveColumnRef($dr['column'], $activeTables, $primaryTable, $tableColumns);
             if (!$colRef['ok']) {
-                return $this->queryValidationFailure($colRef, $requestedTables);
+                return $this->queryValidationFailure($colRef, $requestedTables, $mode);
             }
             $qCol = $colRef['qualified'];
             $colType = $colRef['type'];
@@ -804,60 +901,173 @@ class QueryErpDatabaseTool implements AiToolInterface
             }
         }
 
-        // 5. Track aliases and compile group_by, select, and aggregates
+        // 5. Track aliases and compile group_by, select (with collision auto-disambiguation), and aggregates
         $definedAliases = [];
+        $usedOutputNames = [];
         $selectExpressions = [];
+        $outputColumns = [];
         $groupByItems = $args['group_by'] ?? [];
 
         foreach ($groupByItems as $g) {
             $colRef = $this->resolveColumnRef($g['column'], $activeTables, $primaryTable, $tableColumns);
             if (!$colRef['ok']) {
-                return $this->queryValidationFailure($colRef, $requestedTables);
+                return $this->queryValidationFailure($colRef, $requestedTables, $mode);
             }
 
-            if ($g['granularity'] !== null) {
+            if (($g['granularity'] ?? null) !== null) {
                 $wrappedCol = $grammar->wrap($colRef['qualified']);
                 $dateExpr = $this->compileDateBucketExpression($wrappedCol, $g['granularity'], $driver);
                 $alias = $g['alias'] ?? 'period';
-                $definedAliases[$alias] = true;
+                $definedAliases[strtolower($alias)] = $alias;
+                $usedOutputNames[strtolower($alias)] = true;
                 $selectExpressions[] = DB::raw("{$dateExpr} as " . $grammar->wrap($alias));
+                $outputColumns[] = $alias;
                 $query->groupByRaw($dateExpr);
             } else {
                 $query->groupBy($colRef['qualified']);
-                if ($g['alias'] !== null) {
-                    $definedAliases[$g['alias']] = true;
+                if (($g['alias'] ?? null) !== null) {
+                    $definedAliases[strtolower($g['alias'])] = $g['alias'];
                 }
             }
         }
 
-        $selectItems = $args['select'] ?? [];
+        $rawSelectItems = $args['select'] ?? [];
         $aggregateItems = $args['aggregates'] ?? [];
 
-        foreach ($selectItems as $sel) {
+        // Reserve explicit aliases across select & aggregates first so unaliased columns never collide with them
+        $resolvedSelects = [];
+        $bareCounts = [];
+        foreach ($rawSelectItems as $selRaw) {
+            if (is_string($selRaw)) {
+                $parsed = $this->parseSelectString($selRaw);
+                if ($parsed === null) {
+                    return [
+                        'ok' => false,
+                        'mode' => $mode,
+                        'tables_referenced' => $requestedTables,
+                        'error' => "Invalid select column '{$selRaw}'.",
+                    ];
+                }
+                $sel = $parsed;
+            } else {
+                $sel = [
+                    'column' => (string) ($selRaw['column'] ?? ''),
+                    'alias' => $selRaw['alias'] ?? null,
+                ];
+            }
+
             $colRef = $this->resolveColumnRef($sel['column'], $activeTables, $primaryTable, $tableColumns);
             if (!$colRef['ok']) {
-                return $this->queryValidationFailure($colRef, $requestedTables);
+                return $this->queryValidationFailure($colRef, $requestedTables, $mode);
             }
+
             if ($sel['alias'] !== null) {
-                $definedAliases[$sel['alias']] = true;
-                $selectExpressions[] = "{$colRef['qualified']} as {$sel['alias']}";
+                $usedOutputNames[strtolower($sel['alias'])] = true;
             } else {
+                $bareLower = strtolower($colRef['column']);
+                $bareCounts[$bareLower] = ($bareCounts[$bareLower] ?? 0) + 1;
+            }
+
+            $resolvedSelects[] = [
+                'colRef' => $colRef,
+                'alias' => $sel['alias'],
+            ];
+        }
+
+        foreach ($aggregateItems as $agg) {
+            $aggAlias = (string) ($agg['alias'] ?? '');
+            if ($aggAlias !== '') {
+                $usedOutputNames[strtolower($aggAlias)] = true;
+            }
+        }
+
+        // Emit SELECT expressions with explicit aliases & automatic collision disambiguation
+        foreach ($resolvedSelects as $entry) {
+            $colRef = $entry['colRef'];
+            $explicitAlias = $entry['alias'];
+
+            if ($explicitAlias !== null) {
+                $definedAliases[strtolower($explicitAlias)] = $explicitAlias;
+                $usedOutputNames[strtolower($explicitAlias)] = true;
+                $selectExpressions[] = "{$colRef['qualified']} as {$explicitAlias}";
+                $outputColumns[] = $explicitAlias;
+                continue;
+            }
+
+            $bare = $colRef['column'];
+            $bareLower = strtolower($bare);
+            $collides = ($bareCounts[$bareLower] ?? 0) > 1 || isset($usedOutputNames[$bareLower]);
+
+            if (!$collides) {
                 $selectExpressions[] = $colRef['qualified'];
+                $outputColumns[] = $bare;
+                $usedOutputNames[$bareLower] = true;
+            } elseif ($colRef['table'] === $primaryTable && !isset($usedOutputNames[$bareLower])) {
+                // Keep primary table bare column name when available; joined tables get table_column
+                $selectExpressions[] = $colRef['qualified'];
+                $outputColumns[] = $bare;
+                $usedOutputNames[$bareLower] = true;
+            } else {
+                $baseCandidate = "{$colRef['table']}_{$bare}";
+                $candidate = $baseCandidate;
+                $suffix = 2;
+                while (isset($usedOutputNames[strtolower($candidate)])) {
+                    $candidate = "{$baseCandidate}_{$suffix}";
+                    $suffix++;
+                }
+                $definedAliases[strtolower($candidate)] = $candidate;
+                $usedOutputNames[strtolower($candidate)] = true;
+                $selectExpressions[] = "{$colRef['qualified']} as {$candidate}";
+                $outputColumns[] = $candidate;
             }
         }
 
         // Auto-include plain group_by columns in SELECT if user didn't specify select explicitly
-        if (empty($selectItems) && !empty($groupByItems)) {
+        if (empty($resolvedSelects) && !empty($groupByItems)) {
+            $gbResolved = [];
+            $gbBareCounts = [];
             foreach ($groupByItems as $g) {
-                if ($g['granularity'] === null) {
+                if (($g['granularity'] ?? null) === null) {
                     $colRef = $this->resolveColumnRef($g['column'], $activeTables, $primaryTable, $tableColumns);
                     if ($colRef['ok']) {
-                        if ($g['alias'] !== null) {
-                            $selectExpressions[] = "{$colRef['qualified']} as {$g['alias']}";
-                        } else {
-                            $selectExpressions[] = $colRef['qualified'];
+                        if (($g['alias'] ?? null) === null) {
+                            $bLow = strtolower($colRef['column']);
+                            $gbBareCounts[$bLow] = ($gbBareCounts[$bLow] ?? 0) + 1;
                         }
+                        $gbResolved[] = ['colRef' => $colRef, 'alias' => $g['alias'] ?? null];
                     }
+                }
+            }
+
+            foreach ($gbResolved as $gbEntry) {
+                $colRef = $gbEntry['colRef'];
+                $gbAlias = $gbEntry['alias'];
+                if ($gbAlias !== null) {
+                    $selectExpressions[] = "{$colRef['qualified']} as {$gbAlias}";
+                    $outputColumns[] = $gbAlias;
+                    $usedOutputNames[strtolower($gbAlias)] = true;
+                    continue;
+                }
+
+                $bare = $colRef['column'];
+                $bareLower = strtolower($bare);
+                $collides = ($gbBareCounts[$bareLower] ?? 0) > 1 || isset($usedOutputNames[$bareLower]);
+                if (!$collides || ($colRef['table'] === $primaryTable && !isset($usedOutputNames[$bareLower]))) {
+                    $selectExpressions[] = $colRef['qualified'];
+                    $outputColumns[] = $bare;
+                    $usedOutputNames[$bareLower] = true;
+                } else {
+                    $baseCandidate = "{$colRef['table']}_{$bare}";
+                    $candidate = $baseCandidate;
+                    $suffix = 2;
+                    while (isset($usedOutputNames[strtolower($candidate)])) {
+                        $candidate = "{$baseCandidate}_{$suffix}";
+                        $suffix++;
+                    }
+                    $definedAliases[strtolower($candidate)] = $candidate;
+                    $usedOutputNames[strtolower($candidate)] = true;
+                    $selectExpressions[] = "{$colRef['qualified']} as {$candidate}";
+                    $outputColumns[] = $candidate;
                 }
             }
         }
@@ -865,14 +1075,15 @@ class QueryErpDatabaseTool implements AiToolInterface
         foreach ($aggregateItems as $agg) {
             $fnUpper = strtoupper($agg['fn']);
             $alias = $agg['alias'];
-            $definedAliases[$alias] = true;
+            $definedAliases[strtolower($alias)] = $alias;
+            $usedOutputNames[strtolower($alias)] = true;
 
             if ($agg['column'] === '*') {
                 $expr = 'COUNT(*)';
             } else {
                 $colRef = $this->resolveColumnRef($agg['column'], $activeTables, $primaryTable, $tableColumns);
                 if (!$colRef['ok']) {
-                    return $this->queryValidationFailure($colRef, $requestedTables);
+                    return $this->queryValidationFailure($colRef, $requestedTables, $mode);
                 }
                 $wrappedCol = $grammar->wrap($colRef['qualified']);
                 $distinctSql = ($agg['fn'] === 'count' && !empty($agg['distinct'])) ? 'DISTINCT ' : '';
@@ -880,19 +1091,21 @@ class QueryErpDatabaseTool implements AiToolInterface
             }
 
             $selectExpressions[] = DB::raw("{$expr} as " . $grammar->wrap($alias));
+            $outputColumns[] = $alias;
         }
 
         // Never use SELECT *: always project explicit non-redacted columns when no select/aggregates/group_by specified
         if (empty($selectExpressions)) {
             foreach ($tableColumns[$primaryTable] as $colMeta) {
                 $selectExpressions[] = "{$primaryTable}.{$colMeta['name']}";
+                $outputColumns[] = $colMeta['name'];
             }
         }
 
         if (empty($selectExpressions)) {
             return [
                 'ok' => false,
-                'mode' => 'query',
+                'mode' => $mode,
                 'tables_referenced' => $requestedTables,
                 'error' => "No non-redacted columns available on table '{$primaryTable}'.",
             ];
@@ -903,17 +1116,18 @@ class QueryErpDatabaseTool implements AiToolInterface
         // 6. Validate & apply order_by
         foreach ($args['order_by'] ?? [] as $ord) {
             $target = $ord['target'];
+            $targetLower = strtolower($target);
             $dir = $ord['direction'];
 
-            if (isset($definedAliases[$target])) {
-                $query->orderBy($target, $dir);
+            if (isset($definedAliases[$targetLower])) {
+                $query->orderBy($definedAliases[$targetLower], $dir);
                 continue;
             }
 
-            if ($ord['is_alias']) {
+            if (!empty($ord['is_alias'])) {
                 return [
                     'ok' => false,
-                    'mode' => 'query',
+                    'mode' => $mode,
                     'tables_referenced' => $requestedTables,
                     'error' => "Unknown order_by alias '{$target}'.",
                 ];
@@ -921,10 +1135,31 @@ class QueryErpDatabaseTool implements AiToolInterface
 
             $colRef = $this->resolveColumnRef($target, $activeTables, $primaryTable, $tableColumns);
             if (!$colRef['ok']) {
-                return $this->queryValidationFailure($colRef, $requestedTables);
+                return $this->queryValidationFailure($colRef, $requestedTables, $mode);
             }
             $query->orderBy($colRef['qualified'], $dir);
         }
+
+        return [
+            'ok' => true,
+            'query' => $query,
+            'requested_tables' => $requestedTables,
+            'columns' => $outputColumns,
+            'driver' => $driver,
+        ];
+    }
+
+    private function executeStructuredQuery(User $user, array $args, array $context): array
+    {
+        $prepared = $this->prepareStructuredQuery($user, $args, 'query');
+        if (empty($prepared['ok'])) {
+            return $prepared;
+        }
+
+        /** @var Builder $query */
+        $query = $prepared['query'];
+        $requestedTables = $prepared['requested_tables'];
+        $driver = $prepared['driver'];
 
         $limit = (int) ($args['limit'] ?? 50);
         $query->limit($limit + 1);
@@ -937,19 +1172,7 @@ class QueryErpDatabaseTool implements AiToolInterface
         $timeoutSeconds = max(1, (int) ($context['timeout_seconds'] ?? $this->timeoutSeconds()));
 
         try {
-            if (in_array($driver, ['mysql', 'mariadb'], true)) {
-                try {
-                    DB::statement('SET SESSION max_statement_time = ' . (float) $timeoutSeconds);
-                    $timeoutVarApplied = 'max_statement_time';
-                } catch (Throwable) {
-                    try {
-                        DB::statement('SET SESSION max_execution_time = ' . ($timeoutSeconds * 1000));
-                        $timeoutVarApplied = 'max_execution_time';
-                    } catch (Throwable) {
-                        $timeoutVarApplied = null;
-                    }
-                }
-            }
+            $timeoutVarApplied = $this->applySessionQueryTimeout($driver, $timeoutSeconds);
 
             $rawRows = $query->get();
             $durationMs = round((microtime(true) - $started) * 1000, 2);
@@ -970,7 +1193,7 @@ class QueryErpDatabaseTool implements AiToolInterface
                 $rows = array_slice($rows, 0, $limit);
             }
 
-            $columns = !empty($rows) ? array_keys($rows[0]) : [];
+            $columns = !empty($rows) ? array_keys($rows[0]) : ($prepared['columns'] ?? []);
 
             $result = [
                 'ok' => true,
@@ -993,48 +1216,205 @@ class QueryErpDatabaseTool implements AiToolInterface
 
             return $result;
         } catch (Throwable $e) {
-            $durationMs = round((microtime(true) - $started) * 1000, 2);
-            $msg = $e->getMessage();
-            $code = (string) $e->getCode();
-            $errorInfo = property_exists($e, 'errorInfo') && is_array($e->errorInfo) ? $e->errorInfo : [];
-            $sqlState = (string) ($errorInfo[0] ?? '');
-            $driverCode = (string) ($errorInfo[1] ?? '');
-
-            $isTimeout = $code === '70100'
-                || $sqlState === '70100'
-                || in_array($driverCode, ['1969', '3024'], true)
-                || in_array($code, ['1969', '3024'], true)
-                || (bool) preg_match(
-                    '/(max_statement_time|max_execution_time|statement timeout|query execution was interrupted|timed?\s*out|timeout|SQLSTATE\[70100\]|\b1969\b|\b3024\b)/i',
-                    $msg
-                );
-
-            return [
-                'ok' => false,
-                'mode' => 'query',
-                'timeout' => $isTimeout,
-                'timed_out' => $isTimeout,
-                'duration_ms' => $durationMs,
-                'tables_referenced' => $requestedTables,
-                'error' => $canViewSql
-                    ? mb_substr(trim((string) (preg_replace('/\s+/', ' ', $msg) ?? $msg)), 0, 400)
-                    : $this->sanitizeErrorForNonSqlUser($msg, $isTimeout),
-            ];
+            return $this->handleExecutionException($e, $started, $requestedTables, $canViewSql, 'query');
         } finally {
-            if ($timeoutVarApplied === 'max_statement_time') {
-                try {
-                    DB::statement('SET SESSION max_statement_time = 0');
-                } catch (Throwable) {
-                    // Non-fatal cleanup
-                }
-            } elseif ($timeoutVarApplied === 'max_execution_time') {
-                try {
-                    DB::statement('SET SESSION max_execution_time = 0');
-                } catch (Throwable) {
-                    // Non-fatal cleanup
-                }
+            $this->resetSessionQueryTimeout($timeoutVarApplied);
+        }
+    }
+
+    private function executeStructuredExport(User $user, array $args, array $context): array
+    {
+        $prepared = $this->prepareStructuredQuery($user, $args, 'export');
+        if (empty($prepared['ok'])) {
+            return $prepared;
+        }
+
+        /** @var Builder $query */
+        $query = $prepared['query'];
+        $requestedTables = $prepared['requested_tables'];
+        $outputColumns = $prepared['columns'];
+        $driver = $prepared['driver'];
+
+        $maxRows = max(
+            1,
+            min(
+                AiTabularExportService::MAX_ALLOWED_ROWS,
+                (int) ($args['max_rows'] ?? AiTabularExportService::DEFAULT_MAX_ROWS)
+            )
+        );
+        $formats = is_array($args['formats'] ?? null) && !empty($args['formats'])
+            ? $args['formats']
+            : ['xlsx', 'csv'];
+
+        $canViewSql = (bool) ($context['can_view_sql'] ?? $user->canViewAISql());
+        $previewQuery = (clone $query)->limit($maxRows);
+        $compiledSql = $this->renderDebugSql($previewQuery);
+
+        $started = microtime(true);
+        $timeoutVarApplied = null;
+        $timeoutSeconds = max(1, (int) ($context['timeout_seconds'] ?? $this->timeoutSeconds()));
+
+        try {
+            $timeoutVarApplied = $this->applySessionQueryTimeout($driver, $timeoutSeconds);
+
+            $exportResult = $this->exportService->exportFromQueryBuilder(
+                user: $user,
+                builder: $query,
+                tablesReferenced: $requestedTables,
+                columnKeys: $outputColumns,
+                options: [
+                    'title' => $args['title'] ?? null,
+                    'filename_prefix' => $args['filename_prefix'] ?? null,
+                    'formats' => $formats,
+                    'max_rows' => $maxRows,
+                    'conversation_id' => $context['conversation_id'] ?? null,
+                    'ai_message_id' => $context['ai_message_id'] ?? null,
+                ]
+            );
+
+            $durationMs = round((microtime(true) - $started) * 1000, 2);
+            $export = $exportResult['export'];
+            $uiBlock = $exportResult['ui_block'];
+
+            $result = [
+                'ok' => true,
+                'mode' => 'export',
+                'tool_kind' => 'database_export',
+                'export_uuid' => $export->uuid,
+                'title' => $export->title,
+                'filename_base' => $export->filename_base,
+                'formats' => $uiBlock['formats'] ?? $formats,
+                'row_count' => (int) $export->row_count,
+                'truncated' => (bool) $export->truncated,
+                'columns' => $exportResult['columns'],
+                'sample_rows' => $exportResult['sample_rows'],
+                'tables_referenced' => $requestedTables,
+                'duration_ms' => $durationMs,
+                'ui_components' => [$uiBlock],
+                'sql_summary' => $canViewSql
+                    ? $compiledSql
+                    : sprintf('Structured export on %s (%d row(s))', implode(', ', $requestedTables), (int) $export->row_count),
+            ];
+
+            if ($canViewSql) {
+                $result['sql'] = $compiledSql;
+            }
+
+            return $result;
+        } catch (Throwable $e) {
+            return $this->handleExecutionException($e, $started, $requestedTables, $canViewSql, 'export');
+        } finally {
+            $this->resetSessionQueryTimeout($timeoutVarApplied);
+        }
+    }
+
+    private function applySessionQueryTimeout(string $driver, int $timeoutSeconds): ?string
+    {
+        if (!in_array($driver, ['mysql', 'mariadb'], true)) {
+            return null;
+        }
+
+        try {
+            DB::statement('SET SESSION max_statement_time = ' . (float) $timeoutSeconds);
+            return 'max_statement_time';
+        } catch (Throwable) {
+            try {
+                DB::statement('SET SESSION max_execution_time = ' . ($timeoutSeconds * 1000));
+                return 'max_execution_time';
+            } catch (Throwable) {
+                return null;
             }
         }
+    }
+
+    private function resetSessionQueryTimeout(?string $timeoutVarApplied): void
+    {
+        if ($timeoutVarApplied === 'max_statement_time') {
+            try {
+                DB::statement('SET SESSION max_statement_time = 0');
+            } catch (Throwable) {
+                // Non-fatal cleanup
+            }
+        } elseif ($timeoutVarApplied === 'max_execution_time') {
+            try {
+                DB::statement('SET SESSION max_execution_time = 0');
+            } catch (Throwable) {
+                // Non-fatal cleanup
+            }
+        }
+    }
+
+    private function handleExecutionException(
+        Throwable $e,
+        float $started,
+        array $requestedTables,
+        bool $canViewSql,
+        string $mode
+    ): array {
+        $durationMs = round((microtime(true) - $started) * 1000, 2);
+        $msg = $e->getMessage();
+        $code = (string) $e->getCode();
+        $errorInfo = property_exists($e, 'errorInfo') && is_array($e->errorInfo) ? $e->errorInfo : [];
+        $sqlState = (string) ($errorInfo[0] ?? '');
+        $driverCode = (string) ($errorInfo[1] ?? '');
+
+        $isTimeout = $code === '70100'
+            || $sqlState === '70100'
+            || in_array($driverCode, ['1969', '3024'], true)
+            || in_array($code, ['1969', '3024'], true)
+            || (bool) preg_match(
+                '/(max_statement_time|max_execution_time|statement timeout|query execution was interrupted|timed?\s*out|timeout|SQLSTATE\[70100\]|\b1969\b|\b3024\b)/i',
+                $msg
+            );
+
+        return [
+            'ok' => false,
+            'mode' => $mode,
+            'timeout' => $isTimeout,
+            'timed_out' => $isTimeout,
+            'duration_ms' => $durationMs,
+            'tables_referenced' => $requestedTables,
+            'error' => $canViewSql
+                ? mb_substr(trim((string) (preg_replace('/\s+/', ' ', $msg) ?? $msg)), 0, 400)
+                : $this->sanitizeErrorForNonSqlUser($msg, $isTimeout),
+        ];
+    }
+
+    /**
+     * Parse `"table.column as alias"`, `"table.column AS alias"`, `"column as alias"`,
+     * or plain `"table.column"` / `"column"` select string expressions safely.
+     *
+     * @return array{column: string, alias: ?string}|null
+     */
+    private function parseSelectString(string $raw): ?array
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^(.+?)\s+as\s+([^\s]+)$/i', $trimmed, $m)) {
+            $col = $this->cleanQualifiedColumn($m[1]);
+            $alias = trim($m[2], " \t\n\r\0\x0B`\"[]");
+            if ($col === null || $alias === '' || !preg_match(self::ALIAS_REGEX, $alias)) {
+                return null;
+            }
+
+            return [
+                'column' => $col,
+                'alias' => $alias,
+            ];
+        }
+
+        $col = $this->cleanQualifiedColumn($trimmed);
+        if ($col === null) {
+            return null;
+        }
+
+        return [
+            'column' => $col,
+            'alias' => null,
+        ];
     }
 
     private function cleanIdentifier(string $raw): string
@@ -1164,11 +1544,11 @@ class QueryErpDatabaseTool implements AiToolInterface
         ];
     }
 
-    private function queryValidationFailure(array $colRef, array $requestedTables): array
+    private function queryValidationFailure(array $colRef, array $requestedTables, string $mode = 'query'): array
     {
         return [
             'ok' => false,
-            'mode' => 'query',
+            'mode' => $mode,
             'permission_denied' => (bool) ($colRef['permission_denied'] ?? false),
             'tables_referenced' => $requestedTables,
             'error' => (string) ($colRef['error'] ?? 'Invalid query column reference.'),

@@ -13,6 +13,7 @@ use App\Http\Controllers\SejourRateController;
 use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\Ai\AiAssistantController;
+use App\Http\Controllers\Ai\AiExportController;
 use App\Http\Controllers\Ai\AiDataEntryController;
 use App\Http\Controllers\Ai\AiMutationFoundationController;
 use App\Http\Controllers\Ai\AiTriggerController;
@@ -693,6 +694,10 @@ Route::middleware(["auth:sanctum"])->group(
             Route::get('attachments/{uuid}/download', [AiAssistantController::class, 'downloadAttachment'])
                 ->middleware('throttle:ai-attachment-read');
             Route::delete('attachments/{uuid}', [AiAssistantController::class, 'deleteAttachment'])
+                ->middleware('throttle:ai-attachment-read');
+
+            // Server-Side Tabular Exports (strict owner + live RBAC + rate limited)
+            Route::get('exports/{uuid}/download', [AiExportController::class, 'download'])
                 ->middleware('throttle:ai-attachment-read');
 
             // CoT SSE Streaming & Synchronous Chat

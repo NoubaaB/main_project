@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Ai;
 use App\Http\Controllers\Controller;
 use App\Models\AiAttachment;
 use App\Models\AiConversation;
+use App\Models\AiExport;
 use App\Models\AiMessage;
 use App\Models\AiMutationProposal;
 use App\Models\AiToolCall;
@@ -14,6 +15,7 @@ use App\Services\Ai\Agent\AiPermissionGuard;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
 use App\Services\Ai\Agent\AiToolInterface;
 use App\Services\Ai\Agent\AiToolRegistry;
+use App\Services\Ai\AiContentSanitizer;
 use App\Services\Ai\AiCrudExecutorService;
 use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\AiUiBlueprintService;
@@ -804,6 +806,13 @@ class AiAssistantController extends Controller
                                 ]);
                             },
                             'onAnswerDelta' => $fenceProcessor['onDelta'],
+                            'onAnswerReset' => function (array $payload) use ($fenceProcessor): void {
+                                ($fenceProcessor['reset'])();
+                                $this->emitSse('answer_reset', [
+                                    'reason' => (string) ($payload['reason'] ?? 'tool_round'),
+                                    'round' => isset($payload['round']) ? (int) $payload['round'] : null,
+                                ]);
+                            },
                             'shouldAbort' => fn (): bool => !app()->runningUnitTests() && connection_aborted() === 1,
                         ]
                     );
@@ -812,6 +821,7 @@ class AiAssistantController extends Controller
                     $visibleAnswer = ($fenceProcessor['getVisibleAnswer'])();
 
                     $agentUiComponents = is_array($agentResult['ui_components'] ?? null) ? $agentResult['ui_components'] : [];
+                    $agentExportUuids = is_array($agentResult['export_uuids'] ?? null) ? $agentResult['export_uuids'] : [];
                     $agentProposals = !empty($streamedProposals)
                         ? $streamedProposals
                         : (is_array($agentResult['mutation_proposals'] ?? null) ? $agentResult['mutation_proposals'] : []);
@@ -825,8 +835,10 @@ class AiAssistantController extends Controller
 
                     $rawClean = trim((string) ($agentResult['content'] ?? ''));
                     $hasMultipleRounds = ((int) ($agentResult['rounds'] ?? 1)) > 1;
-                    $cleanAnswer = $this->uiBlueprint->stripResidualFences(
-                        $rawClean !== '' ? $rawClean : ($hasMultipleRounds ? '' : $visibleAnswer)
+                    $cleanAnswer = AiContentSanitizer::stripLeakedToolCallXml(
+                        $this->uiBlueprint->stripResidualFences(
+                            $rawClean !== '' ? $rawClean : ($hasMultipleRounds ? '' : $visibleAnswer)
+                        )
                     );
                     $isAbortedEmpty = !empty($agentResult['aborted']) && $cleanAnswer === '' && empty($agentUiComponents) && empty($agentActionPayload);
 
@@ -892,6 +904,15 @@ class AiAssistantController extends Controller
                                 (int) $persisted['assistant_message_id'],
                                 $persisted
                             );
+                        }
+
+                        if (!$incognito && $conversation !== null && $persisted['assistant_message_id'] !== null && !empty($agentExportUuids)) {
+                            AiExport::whereIn('uuid', $agentExportUuids)
+                                ->where('user_id', $user->id)
+                                ->update([
+                                    'conversation_id' => $conversation->id,
+                                    'ai_message_id' => (int) $persisted['assistant_message_id'],
+                                ]);
                         }
                     }
 
@@ -1461,6 +1482,7 @@ class AiAssistantController extends Controller
                 );
 
                 $agentUiComponents = is_array($agentResult['ui_components'] ?? null) ? $agentResult['ui_components'] : [];
+                $agentExportUuids = is_array($agentResult['export_uuids'] ?? null) ? $agentResult['export_uuids'] : [];
                 $agentProposals = is_array($agentResult['mutation_proposals'] ?? null) ? $agentResult['mutation_proposals'] : [];
                 $agentActionPayload = null;
                 if (!empty($agentProposals)) {
@@ -1470,7 +1492,9 @@ class AiAssistantController extends Controller
                     }
                 }
 
-                $cleanAnswer = $this->uiBlueprint->stripResidualFences(trim((string) ($agentResult['content'] ?? '')));
+                $cleanAnswer = AiContentSanitizer::stripLeakedToolCallXml(
+                    $this->uiBlueprint->stripResidualFences(trim((string) ($agentResult['content'] ?? '')))
+                );
                 if ($cleanAnswer === '') {
                     $cleanAnswer = $this->buildEmptyAnswerFallback($agentActionPayload, null, $agentUiComponents);
                 }
@@ -1503,6 +1527,15 @@ class AiAssistantController extends Controller
                         (int) $persisted['assistant_message_id'],
                         $persisted
                     );
+                }
+
+                if (!$incognito && $conversation !== null && $persisted['assistant_message_id'] !== null && !empty($agentExportUuids)) {
+                    AiExport::whereIn('uuid', $agentExportUuids)
+                        ->where('user_id', $user->id)
+                        ->update([
+                            'conversation_id' => $conversation->id,
+                            'ai_message_id' => (int) $persisted['assistant_message_id'],
+                        ]);
                 }
 
                 $formattedMsg = $persisted['message'];
@@ -3507,11 +3540,13 @@ class AiAssistantController extends Controller
     }
 
     /**
-     * Create a streaming Fence Holdback Processor that strips special JSON fences from live answer deltas.
+     * Create a streaming Fence Holdback Processor that strips special JSON fences and
+     * leaked `<tool_call>` / `<function=` / `<parameter=` XML from live answer deltas.
      *
      * @return array{
      *   onDelta: callable(string): void,
      *   flush: callable(bool=): void,
+     *   reset: callable(): void,
      *   getVisibleAnswer: callable(): string
      * }
      */
@@ -3527,12 +3562,21 @@ class AiAssistantController extends Controller
         $visibleAnswer = '';
         $synthesizingStageSent = false;
 
-        $emitProse = static function (string $text) use (&$visibleAnswer, $onProse): void {
+        $xmlFilter = AiContentSanitizer::createStreamXmlFilter(
+            static function (string $safeText) use (&$visibleAnswer, $onProse): void {
+                if ($safeText === '') {
+                    return;
+                }
+                $visibleAnswer .= $safeText;
+                $onProse($safeText);
+            }
+        );
+
+        $emitProse = static function (string $text) use ($xmlFilter): void {
             if ($text === '') {
                 return;
             }
-            $visibleAnswer .= $text;
-            $onProse($text);
+            ($xmlFilter['push'])($text);
         };
 
         $flush = static function (bool $forceAll = false) use (
@@ -3669,6 +3713,31 @@ class AiAssistantController extends Controller
             }
         };
 
+        $flushOuter = static function (bool $forceAll = false) use ($flush, $xmlFilter): void {
+            $flush($forceAll);
+            if ($forceAll) {
+                ($xmlFilter['flush'])();
+            }
+        };
+
+        $reset = static function () use (
+            &$inSpecialFence,
+            &$specialFenceLang,
+            &$specialFenceBody,
+            &$pendingBuffer,
+            &$visibleAnswer,
+            &$synthesizingStageSent,
+            $xmlFilter
+        ): void {
+            $inSpecialFence = false;
+            $specialFenceLang = '';
+            $specialFenceBody = '';
+            $pendingBuffer = '';
+            $visibleAnswer = '';
+            $synthesizingStageSent = false;
+            ($xmlFilter['reset'])();
+        };
+
         $onDelta = static function (string $delta) use (&$inSpecialFence, &$specialFenceBody, &$pendingBuffer, $flush): void {
             if ($inSpecialFence) {
                 $specialFenceBody .= $delta;
@@ -3680,7 +3749,8 @@ class AiAssistantController extends Controller
 
         return [
             'onDelta' => $onDelta,
-            'flush' => $flush,
+            'flush' => $flushOuter,
+            'reset' => $reset,
             'getVisibleAnswer' => static function () use (&$visibleAnswer): string {
                 return $visibleAnswer;
             },
@@ -4167,6 +4237,30 @@ class AiAssistantController extends Controller
             return 'Created real-time watcher: **' . ($triggerPayload['title'] ?? 'AI Trigger') . '**.';
         }
         if (!empty($uiComponents)) {
+            foreach ($uiComponents as $comp) {
+                if (is_array($comp) && ($comp['type'] ?? null) === 'file_export') {
+                    $title = trim((string) ($comp['title'] ?? 'Data Export'));
+                    $rowCount = (int) ($comp['row_count'] ?? 0);
+                    $formats = is_array($comp['formats'] ?? null) ? $comp['formats'] : [];
+                    $formatLabels = [];
+                    if (in_array('xlsx', $formats, true)) {
+                        $formatLabels[] = 'Excel (.xlsx)';
+                    }
+                    if (in_array('csv', $formats, true)) {
+                        $formatLabels[] = 'CSV (.csv)';
+                    }
+                    $formatText = !empty($formatLabels) ? implode(' and ', $formatLabels) : 'Excel/CSV';
+
+                    return sprintf(
+                        'Your export **%s** (%s row%s) is ready to download below in %s format.',
+                        $title,
+                        number_format($rowCount),
+                        $rowCount === 1 ? '' : 's',
+                        $formatText
+                    );
+                }
+            }
+
             return 'Here is the requested visual summary.';
         }
 

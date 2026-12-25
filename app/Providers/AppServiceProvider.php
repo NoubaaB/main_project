@@ -19,6 +19,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(\App\Services\Ai\UnslothClient::class);
         $this->app->singleton(\App\Services\Ai\Multimodal\AiFileIngestService::class);
+        $this->app->singleton(\App\Services\Ai\Export\AiTabularExportService::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolExecutionLogger::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolRegistry::class, function ($app) {

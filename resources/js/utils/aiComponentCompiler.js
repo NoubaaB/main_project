@@ -115,6 +115,9 @@ const MDI_ALIAS_MAP = {
   excel: 'mdi-microsoft-excel',
   'mdi-excel': 'mdi-microsoft-excel',
   spreadsheet: 'mdi-microsoft-excel',
+  csv: 'mdi-file-delimited-outline',
+  export: 'mdi-file-download-outline',
+  download: 'mdi-file-download-outline',
   table: 'mdi-table-large',
   database: 'mdi-database-search-outline',
   sql: 'mdi-database-search-outline',
@@ -1581,6 +1584,113 @@ export function normalizeCustomVuetify(raw) {
 }
 
 /**
+ * Strictly validate an AI export download URL.
+ * Only relative `/api/ai/exports/...` paths are permitted — rejects external URLs,
+ * protocol-relative URLs, `javascript:` / `data:` schemes, and path traversal.
+ */
+export function resolveSafeExportUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (!trimmed.startsWith('/api/ai/exports/')) return '';
+  if (/^(?:https?:|javascript:|data:|vbscript:|\/\/)/i.test(trimmed)) return '';
+  if (trimmed.includes('..') || /[\r\n\0]/.test(trimmed)) return '';
+  return trimmed;
+}
+
+/**
+ * Normalize `file_export` (server-side CSV/Excel download card).
+ */
+export function normalizeFileExport(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const exportUuid = String(src.export_uuid ?? src.export_id ?? src.uuid ?? '').trim();
+  const safeUuid = /^[a-zA-Z0-9_-]{4,128}$/.test(exportUuid) ? exportUuid : '';
+
+  const hasExplicitXlsxUrl = src.xlsx_url !== undefined || src.xlsxUrl !== undefined;
+  const hasExplicitCsvUrl = src.csv_url !== undefined || src.csvUrl !== undefined;
+
+  const rawXlsxUrl = hasExplicitXlsxUrl ? (src.xlsx_url ?? src.xlsxUrl) : '';
+  const rawCsvUrl = hasExplicitCsvUrl ? (src.csv_url ?? src.csvUrl) : '';
+
+  let xlsxUrl = hasExplicitXlsxUrl && String(rawXlsxUrl || '').trim() !== ''
+    ? resolveSafeExportUrl(String(rawXlsxUrl))
+    : '';
+  let csvUrl = hasExplicitCsvUrl && String(rawCsvUrl || '').trim() !== ''
+    ? resolveSafeExportUrl(String(rawCsvUrl))
+    : '';
+
+  const requestedFormats = Array.isArray(src.formats)
+    ? [...new Set(
+        src.formats
+          .map((f) => String(f || '').trim().toLowerCase())
+          .filter((f) => f === 'xlsx' || f === 'csv')
+      )]
+    : [];
+
+  const desiredFormats = requestedFormats.length > 0 ? requestedFormats : ['xlsx', 'csv'];
+
+  // Synthesize safe internal download URLs from export_uuid only when explicit URL was omitted
+  if (!xlsxUrl && (!hasExplicitXlsxUrl || String(rawXlsxUrl || '').trim() === '') && safeUuid && desiredFormats.includes('xlsx')) {
+    xlsxUrl = `/api/ai/exports/${encodeURIComponent(safeUuid)}/download?format=xlsx`;
+  }
+  if (!csvUrl && (!hasExplicitCsvUrl || String(rawCsvUrl || '').trim() === '') && safeUuid && desiredFormats.includes('csv')) {
+    csvUrl = `/api/ai/exports/${encodeURIComponent(safeUuid)}/download?format=csv`;
+  }
+
+  const effectiveFormats = desiredFormats.filter((fmt) =>
+    (fmt === 'xlsx' && Boolean(xlsxUrl)) || (fmt === 'csv' && Boolean(csvUrl))
+  );
+
+  const columns = Array.isArray(src.columns)
+    ? src.columns
+        .map((c) => {
+          if (typeof c === 'string') return c.trim();
+          if (c && typeof c === 'object') return String(c.label ?? c.title ?? c.key ?? '').trim();
+          return '';
+        })
+        .filter(Boolean)
+    : [];
+
+  const parseSize = (val) => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = toFiniteNumber(val, NaN);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+  };
+
+  const rowCount = Math.max(0, Math.floor(toFiniteNumber(src.row_count ?? src.rowCount ?? 0, 0)));
+  const filenameBase = String(src.filename_base ?? src.filenameBase ?? '').trim();
+  const xlsxSizeBytes = parseSize(src.xlsx_size_bytes ?? src.xlsxSizeBytes);
+  const csvSizeBytes = parseSize(src.csv_size_bytes ?? src.csvSizeBytes);
+  const rawExpires = src.expires_at ?? src.expiresAt ?? null;
+  const expiresAt = rawExpires ? String(rawExpires).trim() : null;
+
+  return {
+    type: 'file_export',
+    export_uuid: exportUuid,
+    exportUuid,
+    title: String(src.title || ''),
+    subtitle: String(src.subtitle || ''),
+    filename_base: filenameBase,
+    filenameBase,
+    row_count: rowCount,
+    rowCount,
+    truncated: Boolean(src.truncated),
+    columns,
+    formats: effectiveFormats,
+    xlsx_url: xlsxUrl,
+    xlsxUrl,
+    csv_url: csvUrl,
+    csvUrl,
+    xlsx_size_bytes: xlsxSizeBytes,
+    xlsxSizeBytes,
+    csv_size_bytes: csvSizeBytes,
+    csvSizeBytes,
+    expires_at: expiresAt,
+    expiresAt,
+  };
+}
+
+/**
  * Normalize any single UI component descriptor into a canonical typed object.
  */
 export function normalizeUiComponent(raw, index = 0, isDark = false) {
@@ -1588,6 +1698,13 @@ export function normalizeUiComponent(raw, index = 0, isDark = false) {
   const rawType = String(raw.type || raw.component_type || raw.kind || '').trim().toLowerCase();
 
   // 1. Explicit type match always takes priority over structural heuristics
+  if (['file_export', 'data_export', 'export_card', 'download_export'].includes(rawType)) {
+    const comp = normalizeFileExport(raw);
+    return comp.formats.length > 0 && (comp.xlsx_url || comp.csv_url)
+      ? { id: raw.id || `ui-${index}-export`, ...comp }
+      : null;
+  }
+
   if (['kpi_cards', 'kpi', 'kpis', 'kpi_grid', 'stat_cards', 'summary_cards', 'metrics'].includes(rawType)) {
     const comp = normalizeKpiCards(raw);
     return comp.cards.length > 0 ? { id: raw.id || `ui-${index}-kpi`, ...comp } : null;
@@ -1624,6 +1741,12 @@ export function normalizeUiComponent(raw, index = 0, isDark = false) {
   }
 
   // 2. Fallback structural inference when `type` is omitted
+  if (!rawType && (raw.export_uuid || raw.export_id || raw.xlsx_url || raw.csv_url)) {
+    const comp = normalizeFileExport(raw);
+    return comp.formats.length > 0 && (comp.xlsx_url || comp.csv_url)
+      ? { id: raw.id || `ui-${index}-export`, ...comp }
+      : null;
+  }
   if (Array.isArray(raw.cards)) {
     const comp = normalizeKpiCards(raw);
     return comp.cards.length > 0 ? { id: raw.id || `ui-${index}-kpi`, ...comp } : null;

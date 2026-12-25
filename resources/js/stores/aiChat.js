@@ -8,6 +8,9 @@ import { useOnlineUsers } from '@/stores/OnlineUsers';
 import { useWebPush } from '@/stores/WebPush';
 import { useWarehouse } from '@/stores/Warehouse';
 import { normalizeYmd } from '@/utils/wsTablePatch';
+import { stripLeakedToolCallXml } from '@/utils/aiContentSanitizer';
+import { resolveSafeExportUrl } from '@/utils/aiComponentCompiler';
+import { parseContentDispositionFilename, parseBlobErrorPayload } from '@/stores/AccountingFec';
 
 const DATA_ENTRY_TABLE_TO_MODEL = Object.freeze({
   fortnight_activities: 'FortnightActivity',
@@ -525,13 +528,14 @@ function sanitizeModelEntry(raw, index = 0) {
   };
 }
 
-function stripSpecialFences(text, trim = true) {
+function stripSpecialFences(text, streaming = false) {
   if (!text) return '';
-  const cleaned = String(text)
+  let cleaned = String(text)
     .replace(/```(?:ui-json|action-json|trigger-json)[\s\S]*?(?:```|$)/gi, '')
-    .replace(/(?:^|\n)[ \t]*(?:ui-json|action-json|trigger-json)[ \t]*\r?\n?[ \t]*[\[{][\s\S]*$/gi, '')
-    .replace(/\n{3,}/g, '\n\n');
-  return trim ? cleaned.trimEnd() : cleaned;
+    .replace(/(?:^|\n)[ \t]*(?:ui-json|action-json|trigger-json)[ \t]*\r?\n?[ \t]*[\[{][\s\S]*$/gi, '');
+  cleaned = stripLeakedToolCallXml(cleaned, { streaming: Boolean(streaming) });
+  cleaned = cleaned.replace(/\n{3,}/g, '\n\n');
+  return streaming ? cleaned : cleaned.trimEnd();
 }
 
 function isSqlMetadataKey(key) {
@@ -753,6 +757,9 @@ export const useAiChat = defineStore('aiChat', () => {
   const attachmentError = ref('');
   const attachmentBlobCache = ref({});
   const attachmentBlobPromises = new Map();
+
+  /* ── AI Tabular File Export Download State ───────── */
+  const exportingDownloads = ref({});
 
   /* ── Multi-Select Mode ───────────────────────────── */
   const multiSelectMode = ref(false);
@@ -1583,7 +1590,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   function applySseEvent(eventName, payload, userMsg, assistantMsg) {
-    if (!payload && eventName !== 'thinking_done' && eventName !== 'done') return;
+    if (!payload && eventName !== 'thinking_done' && eventName !== 'done' && eventName !== 'answer_reset') return;
 
     const data = typeof payload === 'object' && payload !== null ? payload : { delta: String(payload ?? '') };
 
@@ -1636,6 +1643,11 @@ export const useAiChat = defineStore('aiChat', () => {
         if (switchingModel.value) {
           switchingModel.value = false;
           loadingModelTarget.value = '';
+        }
+        // Discard any pre-tool intermediate narration so multi-round chatter never concatenates into the final answer.
+        if (assistantMsg.content || assistantMsg._rawStreamContent) {
+          assistantMsg.content = '';
+          assistantMsg._rawStreamContent = '';
         }
         assistantMsg.isThinking = false;
         assistantMsg.stage = 'running_tools';
@@ -1711,6 +1723,12 @@ export const useAiChat = defineStore('aiChat', () => {
         break;
       }
 
+      case 'answer_reset': {
+        assistantMsg.content = '';
+        assistantMsg._rawStreamContent = '';
+        break;
+      }
+
       case 'answer_delta': {
         if (switchingModel.value) {
           switchingModel.value = false;
@@ -1720,7 +1738,9 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stage = 'answering';
         const chunk = data.delta ?? data.text ?? '';
         if (chunk) {
-          assistantMsg.content = stripSpecialFences(`${assistantMsg.content || ''}${chunk}`, false);
+          const nextRaw = `${assistantMsg._rawStreamContent ?? assistantMsg.content ?? ''}${chunk}`;
+          assistantMsg._rawStreamContent = nextRaw;
+          assistantMsg.content = stripSpecialFences(nextRaw, true);
         }
         break;
       }
@@ -1730,7 +1750,8 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stage = 'answering';
         const fullText = data.content ?? data.answer ?? data.text ?? '';
         if (fullText) {
-          assistantMsg.content = stripSpecialFences(String(fullText));
+          assistantMsg._rawStreamContent = String(fullText);
+          assistantMsg.content = stripSpecialFences(String(fullText), false);
         }
         break;
       }
@@ -1868,27 +1889,34 @@ export const useAiChat = defineStore('aiChat', () => {
         assistantMsg.stage = data.aborted ? 'aborted' : 'done';
         switchingModel.value = false;
         loadingModelTarget.value = '';
-        if (assistantMsg.content) {
-          assistantMsg.content = stripSpecialFences(assistantMsg.content);
+        const rawDraft = assistantMsg._rawStreamContent ?? assistantMsg.content;
+        if (rawDraft) {
+          assistantMsg.content = stripSpecialFences(rawDraft, false);
         }
+        delete assistantMsg._rawStreamContent;
         const resolvedRunId = data.agent_run_id || data.message?.agent_run_id || null;
         if (resolvedRunId) {
           assistantMsg.agent_run_id = resolvedRunId;
         }
         if (data.message && typeof data.message === 'object') {
+          const hasServerContent = typeof data.message.content === 'string' || typeof data.message.answer === 'string';
           const srv = normalizeMessageRecord(data.message, canViewSql.value);
           if (srv) {
             assistantMsg.id = srv.id ?? assistantMsg.id;
             assistantMsg.created_at = srv.created_at || assistantMsg.created_at;
             if (srv.agent_run_id) assistantMsg.agent_run_id = srv.agent_run_id;
-            if (srv.content && !assistantMsg.content) assistantMsg.content = srv.content;
+            if (hasServerContent && typeof srv.content === 'string' && (srv.content.trim().length > 0 || !data.aborted)) {
+              assistantMsg.content = stripSpecialFences(srv.content, false);
+            }
             if (srv.reasoning && !assistantMsg.reasoning && canViewThinking.value) assistantMsg.reasoning = srv.reasoning;
             if (srv.thinking_ms) assistantMsg.thinking_ms = srv.thinking_ms;
             if (srv.sql_queries?.length && canViewSql.value) assistantMsg.sql_queries = srv.sql_queries;
-            if (srv.ui_components?.length && !assistantMsg.ui_components?.length) assistantMsg.ui_components = srv.ui_components;
-            if (srv.mutation_proposal && !assistantMsg.mutation_proposal) assistantMsg.mutation_proposal = srv.mutation_proposal;
-            if (srv.action_payload && !assistantMsg.action_payload) assistantMsg.action_payload = srv.action_payload;
-            if (srv.trigger_payload && !assistantMsg.trigger_payload) assistantMsg.trigger_payload = srv.trigger_payload;
+            if (Array.isArray(srv.ui_components) && srv.ui_components.length > 0) {
+              assistantMsg.ui_components = srv.ui_components;
+            }
+            if (srv.mutation_proposal) assistantMsg.mutation_proposal = srv.mutation_proposal;
+            if (srv.action_payload) assistantMsg.action_payload = srv.action_payload;
+            if (srv.trigger_payload) assistantMsg.trigger_payload = srv.trigger_payload;
           }
         }
         if (assistantMsg.action_payload?.kind === 'charge_reminder_event') {
@@ -2005,6 +2033,7 @@ export const useAiChat = defineStore('aiChat', () => {
     pendingAttachments.value = [];
     uploadingAttachments.value = false;
     attachmentError.value = '';
+    exportingDownloads.value = {};
     messages.value = [];
     incognitoMessages.value = [];
     conversations.value = [];
@@ -2145,6 +2174,167 @@ export const useAiChat = defineStore('aiChat', () => {
       }, 1500);
     } catch (err) {
       attachmentError.value = err?.response?.data?.message || tSafe('ai_attachment_upload_failed', {}, 'Failed to download file');
+    }
+  }
+
+  async function downloadAiExport(exportBlock, format = 'xlsx') {
+    const safeFormat = String(format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
+    const exportUuid = String(exportBlock?.export_uuid ?? exportBlock?.export_id ?? exportBlock?.uuid ?? '').trim();
+    const rawUrl = safeFormat === 'csv'
+      ? (exportBlock?.csv_url ?? exportBlock?.csvUrl ?? '')
+      : (exportBlock?.xlsx_url ?? exportBlock?.xlsxUrl ?? '');
+
+    let candidateUrl = String(rawUrl || '').trim();
+    if (!candidateUrl && /^[a-zA-Z0-9_-]{4,128}$/.test(exportUuid)) {
+      candidateUrl = `/api/ai/exports/${encodeURIComponent(exportUuid)}/download?format=${safeFormat}`;
+    }
+
+    const safeUrl = resolveSafeExportUrl(candidateUrl);
+    const formatLabel = safeFormat === 'xlsx'
+      ? tSafe('ai_export_format_excel', {}, 'Excel (.xlsx)')
+      : tSafe('ai_export_format_csv', {}, 'CSV (.csv)');
+    const formatIcon = safeFormat === 'xlsx' ? 'mdi-microsoft-excel' : 'mdi-file-delimited-outline';
+
+    if (!safeUrl) {
+      const invalidMsg = tSafe('ai_export_invalid_url', {}, 'Invalid or unauthorized export download link.');
+      showSummarySnackbar({
+        title: tSafe('ai_export_download_failed', {}, 'Export Download Failed'),
+        subtitle: invalidMsg,
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+        progressColor: '#42A5F5',
+      });
+      return { ok: false, status: 400, message: invalidMsg };
+    }
+
+    const downloadKey = `${exportUuid || safeUrl}:${safeFormat}`;
+    if (exportingDownloads.value[downloadKey]) {
+      return { ok: false, inFlight: true };
+    }
+
+    exportingDownloads.value = {
+      ...exportingDownloads.value,
+      [downloadKey]: true,
+    };
+
+    try {
+      const res = await axios.get(safeUrl, { responseType: 'blob' });
+      const contentType = String(res?.headers?.['content-type'] || '').toLowerCase();
+
+      if (contentType.includes('application/json') && res?.data && typeof res.data.text === 'function') {
+        const txt = await res.data.text();
+        let parsed = null;
+        try {
+          parsed = JSON.parse(txt);
+        } catch {
+          // ignore malformed JSON
+        }
+        const errMsg = parsed?.message || tSafe('ai_export_download_failed_desc', {}, 'Unable to download the requested export file.');
+        const status = Number(res?.status || 422);
+        showSummarySnackbar({
+          title: tSafe('ai_export_download_failed', {}, 'Export Download Failed'),
+          subtitle: errMsg,
+          icon: 'mdi-alert-circle-outline',
+          color: 'error',
+          progressColor: '#42A5F5',
+          details: [
+            { label: tSafe('ai_export_format_label', {}, 'Format'), value: formatLabel, icon: formatIcon },
+          ],
+        });
+        return { ok: false, status, message: errMsg };
+      }
+
+      const safeBase = String(exportBlock?.filename_base ?? exportBlock?.filenameBase ?? 'ai_export')
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'ai_export';
+      const fallbackFilename = `${safeBase}.${safeFormat}`;
+      const filename = parseContentDispositionFilename(
+        res?.headers?.['content-disposition'],
+        fallbackFilename
+      );
+
+      if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof URL?.createObjectURL === 'function') {
+        const blob = res.data instanceof Blob ? res.data : new Blob([res.data]);
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try {
+            URL.revokeObjectURL(blobUrl);
+          } catch {
+            // ignore
+          }
+        }, 1500);
+      }
+
+      const rowCount = Number(exportBlock?.row_count ?? exportBlock?.rowCount ?? 0);
+      const details = [
+        { label: tSafe('ai_export_file_label', {}, 'File'), value: filename, icon: formatIcon },
+        { label: tSafe('ai_export_format_label', {}, 'Format'), value: formatLabel, icon: 'mdi-file-cog-outline' },
+      ];
+      if (Number.isFinite(rowCount) && rowCount > 0) {
+        details.push({
+          label: tSafe('total_rows', {}, 'Total Rows'),
+          value: rowCount.toLocaleString(),
+          icon: 'mdi-table-row',
+        });
+      }
+
+      showSummarySnackbar({
+        title: tSafe('ai_export_download_success', {}, 'Export Downloaded'),
+        subtitle: exportBlock?.title || filename,
+        icon: formatIcon,
+        color: 'success',
+        progressColor: '#42A5F5',
+        details,
+      });
+
+      return { ok: true, filename, format: safeFormat, row_count: rowCount };
+    } catch (err) {
+      const parsed = await parseBlobErrorPayload(err);
+      const status = Number(parsed?.status || 0);
+      let title = tSafe('ai_export_download_failed', {}, 'Export Download Failed');
+      let icon = 'mdi-alert-circle-outline';
+      let color = 'error';
+
+      if (status === 403) {
+        title = tSafe('permission_denied', {}, 'Permission denied');
+        icon = 'mdi-shield-lock-outline';
+        color = 'warning';
+      } else if (status === 410) {
+        title = tSafe('ai_export_expired_title', {}, 'Export Link Expired');
+        icon = 'mdi-clock-alert-outline';
+        color = 'warning';
+      } else if (status === 404) {
+        title = tSafe('ai_export_not_found_title', {}, 'Export File Not Found');
+        icon = 'mdi-file-alert-outline';
+        color = 'error';
+      }
+
+      const errMsg = parsed?.message || tSafe('ai_export_download_failed_desc', {}, 'Unable to download the requested export file.');
+      showSummarySnackbar({
+        title,
+        subtitle: errMsg,
+        icon,
+        color,
+        progressColor: '#42A5F5',
+        details: [
+          ...(exportBlock?.title
+            ? [{ label: tSafe('ai_export_file_label', {}, 'File'), value: exportBlock.title, icon: formatIcon }]
+            : []),
+          { label: tSafe('ai_export_format_label', {}, 'Format'), value: formatLabel, icon: 'mdi-file-cog-outline' },
+        ],
+      });
+
+      return { ok: false, status, message: errMsg };
+    } finally {
+      const next = { ...exportingDownloads.value };
+      delete next[downloadKey];
+      exportingDownloads.value = next;
     }
   }
 
@@ -2403,6 +2593,9 @@ export const useAiChat = defineStore('aiChat', () => {
 
       const flushFrame = () => {
         if (currentDataLines.length === 0) {
+          if (currentEvent === 'answer_reset') {
+            applySseEvent('answer_reset', {}, reactiveUserMsg, reactiveAssistantMsg);
+          }
           currentEvent = 'message';
           return;
         }
@@ -2470,6 +2663,7 @@ export const useAiChat = defineStore('aiChat', () => {
     } finally {
       reactiveAssistantMsg.isStreaming = false;
       reactiveAssistantMsg.isThinking = false;
+      delete reactiveAssistantMsg._rawStreamContent;
       if (
         !reactiveAssistantMsg.stage
         || reactiveAssistantMsg.stage === 'thinking'
@@ -6323,6 +6517,8 @@ export const useAiChat = defineStore('aiChat', () => {
     uploadingAttachments,
     attachmentError,
     attachmentBlobCache,
+    // AI Tabular File Exports
+    exportingDownloads,
     // Multi-select
     multiSelectMode,
     selectedMessageIds,
@@ -6438,6 +6634,7 @@ export const useAiChat = defineStore('aiChat', () => {
     clearPendingAttachments,
     loadAttachmentPreviewUrl,
     downloadAttachment,
+    downloadAiExport,
     resetUserSessionState,
     stopStreaming,
     submitFeedback,

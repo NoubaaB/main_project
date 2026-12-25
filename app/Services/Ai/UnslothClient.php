@@ -1964,6 +1964,15 @@ class UnslothClient
         $combinedReasoning = $this->combineReasoning($nativeReasoning, $inlineReasoning);
         $toolCalls = $this->normalizeToolCalls(is_array($msg['tool_calls'] ?? null) ? $msg['tool_calls'] : []);
 
+        $toolsSent = !empty($payload['tools']);
+        if ($toolsSent && empty($toolCalls) && AiContentSanitizer::hasLeakedToolCallXml($cleanAnswer)) {
+            $recovered = AiContentSanitizer::extractXmlToolCalls($cleanAnswer);
+            if (!empty($recovered)) {
+                $toolCalls = $this->normalizeToolCalls($recovered);
+            }
+        }
+        $cleanAnswer = AiContentSanitizer::stripLeakedToolCallXml($cleanAnswer);
+
         $thinkingMs = null;
         if ($combinedReasoning !== '') {
             $thinkingMs = $elapsedMs;
@@ -2089,6 +2098,8 @@ class UnslothClient
 
         $fullReasoning = '';
         $fullAnswer = '';
+        $rawStreamedAnswer = '';
+        $toolsSent = !empty($payload['tools']);
         $usage = [];
         $finishReason = null;
         $actualModel = $resolved['execution'];
@@ -2145,19 +2156,32 @@ class UnslothClient
             }
         };
 
-        $emitAnswer = function (string $delta) use (
+        $emitCleanAnswer = function (string $cleanDelta) use (
             &$fullAnswer,
             $finishThinking,
             $onAnswerDelta
         ): void {
-            if ($delta === '') {
+            if ($cleanDelta === '') {
                 return;
             }
             $finishThinking();
-            $fullAnswer .= $delta;
+            $fullAnswer .= $cleanDelta;
             if (is_callable($onAnswerDelta)) {
-                $onAnswerDelta($delta);
+                $onAnswerDelta($cleanDelta);
             }
+        };
+
+        $xmlAnswerFilter = AiContentSanitizer::createStreamXmlFilter($emitCleanAnswer);
+
+        $emitAnswer = function (string $delta) use (
+            &$rawStreamedAnswer,
+            $xmlAnswerFilter
+        ): void {
+            if ($delta === '') {
+                return;
+            }
+            $rawStreamedAnswer .= $delta;
+            ($xmlAnswerFilter['push'])($delta);
         };
 
         $processContentChunk = function (string $chunk) use (
@@ -2395,18 +2419,28 @@ class UnslothClient
             $closeBuffer = '';
         }
 
+        ($xmlAnswerFilter['flush'])();
         $finishThinking();
 
         ksort($rawToolCallsByIndex);
         $toolCalls = $this->normalizeToolCalls(array_values($rawToolCallsByIndex));
+
+        if (!$aborted && $toolsSent && empty($toolCalls) && AiContentSanitizer::hasLeakedToolCallXml($rawStreamedAnswer)) {
+            $recovered = AiContentSanitizer::extractXmlToolCalls($rawStreamedAnswer);
+            if (!empty($recovered)) {
+                $toolCalls = $this->normalizeToolCalls($recovered);
+            }
+        }
+
         if (!$aborted && !empty($toolCalls) && is_callable($onToolCallsComplete)) {
             $onToolCallsComplete($toolCalls);
         }
 
         $cleanReasoning = trim($fullReasoning);
+        $cleanFinalAnswer = AiContentSanitizer::stripLeakedToolCallXml(trim($fullAnswer));
 
         return [
-            'content' => trim($fullAnswer),
+            'content' => $cleanFinalAnswer,
             'reasoning' => $cleanReasoning !== '' ? $cleanReasoning : null,
             'thinking_ms' => $cleanReasoning !== '' ? $thinkingElapsedMs : null,
             'total_ms' => max(0, (int) round((microtime(true) - $streamStartedAt) * 1000)),
