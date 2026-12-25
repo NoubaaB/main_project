@@ -18,6 +18,9 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(\App\Services\Ai\UnslothClient::class);
+        $this->app->singleton(\App\Services\Ai\Voice\AiVoiceAudioValidator::class);
+        $this->app->singleton(\App\Services\Ai\Voice\AiVoiceTranscriptNormalizer::class);
+        $this->app->singleton(\App\Services\Ai\Voice\AiVoiceSttClient::class);
         $this->app->singleton(\App\Services\Ai\Multimodal\AiFileIngestService::class);
         $this->app->singleton(\App\Services\Ai\Export\AiTabularExportService::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiPermissionGuard::class);
@@ -190,6 +193,19 @@ class AppServiceProvider extends ServiceProvider
             $key = $request->user()?->id ? 'ai_att_rd:' . $request->user()->id : 'ai_att_rd_ip:' . $request->ip();
 
             return Limit::perMinute(120)->by($key);
+        });
+
+        RateLimiter::for('ai-voice-read', function (Request $request) {
+            $key = $request->user()?->id ? 'ai_voice_rd:' . $request->user()->id : 'ai_voice_rd_ip:' . $request->ip();
+
+            return Limit::perMinute(60)->by($key);
+        });
+
+        RateLimiter::for('ai-voice-transcribe', function (Request $request) {
+            $key = $request->user()?->id ? 'ai_voice_tr:' . $request->user()->id : 'ai_voice_tr_ip:' . $request->ip();
+            $maxPerMinute = max(1, (int) config('ai_voice.requests_per_minute', 10));
+
+            return Limit::perMinute($maxPerMinute)->by($key);
         });
     }
 }

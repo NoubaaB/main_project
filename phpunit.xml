@@ -37,5 +37,6 @@
         <env name="AI_PROACTIVE_CHANGE_INTELLIGENCE_ENABLED" value="false"/>
         <env name="AI_PROACTIVE_CHANGE_AI_ENABLED" value="false"/>
         <env name="AI_PROACTIVE_WEB_PUSH_ENABLED" value="false"/>
+        <env name="AI_VOICE_ENABLED" value="false"/>
     </php>
 </phpunit>

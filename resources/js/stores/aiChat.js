@@ -761,6 +761,25 @@ export const useAiChat = defineStore('aiChat', () => {
   /* ── AI Tabular File Export Download State ───────── */
   const exportingDownloads = ref({});
 
+  /* ── Private LAN Voice-to-Text / Dictate State ───── */
+  const defaultVoiceCapabilities = () => ({
+    enabled: true,
+    available: false,
+    busy: false,
+    reason: null,
+    max_duration_seconds: 90,
+    max_bytes: 20971520,
+    max_upload_mb: 20,
+    supported_languages: ['auto', 'ar', 'fr', 'en', 'es'],
+    default_language: 'auto',
+    supported_mime_types: ['audio/webm', 'audio/ogg', 'audio/wav', 'audio/mp4', 'audio/mpeg'],
+  });
+  const voiceCapabilities = ref(defaultVoiceCapabilities());
+  const voiceCapabilitiesLoaded = ref(false);
+  const voiceCapabilitiesLoading = ref(false);
+  const voiceTranscribing = ref(false);
+  let voiceCapabilitiesPromise = null;
+
   /* ── Multi-Select Mode ───────────────────────────── */
   const multiSelectMode = ref(false);
   const selectedMessageIds = ref([]);
@@ -1043,6 +1062,7 @@ export const useAiChat = defineStore('aiChat', () => {
     fetchModels(false);
     fetchAvailableTools();
     fetchMutationStatus();
+    fetchVoiceCapabilities(false);
     if (!incognito.value && conversations.value.length === 0) {
       fetchConversations();
     }
@@ -2034,6 +2054,11 @@ export const useAiChat = defineStore('aiChat', () => {
     uploadingAttachments.value = false;
     attachmentError.value = '';
     exportingDownloads.value = {};
+    voiceCapabilities.value = defaultVoiceCapabilities();
+    voiceCapabilitiesLoaded.value = false;
+    voiceCapabilitiesLoading.value = false;
+    voiceTranscribing.value = false;
+    voiceCapabilitiesPromise = null;
     messages.value = [];
     incognitoMessages.value = [];
     conversations.value = [];
@@ -2335,6 +2360,211 @@ export const useAiChat = defineStore('aiChat', () => {
       const next = { ...exportingDownloads.value };
       delete next[downloadKey];
       exportingDownloads.value = next;
+    }
+  }
+
+  /* ── Private LAN Voice-to-Text (Capabilities & Transcribe) ── */
+  async function fetchVoiceCapabilities(force = false) {
+    if (!force && voiceCapabilitiesLoaded.value) {
+      return voiceCapabilities.value;
+    }
+    if (!force && voiceCapabilitiesPromise) {
+      return voiceCapabilitiesPromise;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      voiceCapabilities.value = {
+        ...voiceCapabilities.value,
+        available: false,
+        busy: false,
+        reason: 'offline',
+      };
+      voiceCapabilitiesLoaded.value = true;
+      return voiceCapabilities.value;
+    }
+
+    voiceCapabilitiesLoading.value = true;
+    const req = (force
+      ? axios.get('/api/ai/voice/capabilities', { params: { refresh: 1 } })
+      : axios.get('/api/ai/voice/capabilities'))
+      .then(({ data }) => {
+        const enabled = data?.enabled !== undefined ? Boolean(data.enabled) : true;
+        const available = data?.available !== undefined
+          ? Boolean(data.available)
+          : (data?.server_stt_available !== undefined ? Boolean(data.server_stt_available) : enabled);
+        const maxDurationSec = Number(data?.max_duration_seconds);
+        const maxBytesVal = Number(data?.max_bytes);
+        const maxUploadMbVal = Number(data?.max_upload_mb);
+        const supportedLangs = Array.isArray(data?.supported_languages) && data.supported_languages.length > 0
+          ? data.supported_languages.map((l) => String(l || '').trim().toLowerCase()).filter(Boolean)
+          : ['auto', 'ar', 'fr', 'en', 'es'];
+        const supportedMimes = Array.isArray(data?.supported_mime_types) && data.supported_mime_types.length > 0
+          ? data.supported_mime_types.map((m) => String(m || '').trim()).filter(Boolean)
+          : ['audio/webm', 'audio/ogg', 'audio/wav', 'audio/mp4', 'audio/mpeg'];
+
+        voiceCapabilities.value = {
+          enabled,
+          available,
+          busy: Boolean(data?.busy),
+          reason: data?.reason ?? null,
+          max_duration_seconds: Number.isFinite(maxDurationSec) && maxDurationSec > 0 ? Math.round(maxDurationSec) : 90,
+          max_bytes: Number.isFinite(maxBytesVal) && maxBytesVal > 0 ? Math.round(maxBytesVal) : 20971520,
+          max_upload_mb: Number.isFinite(maxUploadMbVal) && maxUploadMbVal > 0 ? maxUploadMbVal : 20,
+          supported_languages: supportedLangs,
+          default_language: String(data?.default_language || 'auto').trim().toLowerCase() || 'auto',
+          supported_mime_types: supportedMimes,
+        };
+        voiceCapabilitiesLoaded.value = true;
+        return voiceCapabilities.value;
+      })
+      .catch((err) => {
+        const status = Number(err?.response?.status || 0);
+        const serverCode = String(err?.response?.data?.code || err?.response?.data?.error || '').trim().toLowerCase();
+        let reason = 'offline';
+        let enabled = voiceCapabilities.value.enabled;
+        if (status === 403) {
+          reason = 'forbidden';
+          enabled = false;
+        } else if (status >= 500 || status === 503) {
+          reason = serverCode || 'voice_service_unavailable';
+        } else if (serverCode) {
+          reason = serverCode;
+        } else if (status > 0) {
+          reason = 'voice_service_unavailable';
+        }
+
+        voiceCapabilities.value = {
+          ...voiceCapabilities.value,
+          enabled,
+          available: false,
+          busy: false,
+          reason,
+        };
+        voiceCapabilitiesLoaded.value = true;
+        return voiceCapabilities.value;
+      })
+      .finally(() => {
+        voiceCapabilitiesLoading.value = false;
+        if (voiceCapabilitiesPromise === req) {
+          voiceCapabilitiesPromise = null;
+        }
+      });
+
+    voiceCapabilitiesPromise = req;
+    return req;
+  }
+
+  async function transcribeVoiceAudio(
+    blob,
+    { language = 'auto', durationMs = 0, extension = 'webm', signal = null } = {}
+  ) {
+    if (!blob || Number(blob.size || 0) <= 0) {
+      const emptyErr = new Error(tSafe('ai_voice_err_empty_desc', {}, 'No audio was captured.'));
+      emptyErr.status = 422;
+      emptyErr.code = 'empty_audio';
+      emptyErr.requestId = '';
+      throw emptyErr;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineErr = new Error(tSafe('ai_voice_err_offline_desc', {}, 'You appear to be offline.'));
+      offlineErr.status = 0;
+      offlineErr.code = 'offline';
+      offlineErr.requestId = '';
+      throw offlineErr;
+    }
+
+    const safeExt = String(extension || 'webm').replace(/^\.+/, '').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'webm';
+    const allowedLangs = ['auto', 'ar', 'fr', 'en', 'es'];
+    const rawLang = String(language || 'auto').trim().toLowerCase();
+    const safeLang = allowedLangs.includes(rawLang)
+      ? rawLang
+      : (allowedLangs.includes(rawLang.split(/[-_]/)[0]) ? rawLang.split(/[-_]/)[0] : 'auto');
+    const safeDurationMs = Math.max(0, Math.round(Number(durationMs) || 0));
+
+    const fd = new FormData();
+    fd.append('audio', blob, `recording.${safeExt}`);
+    fd.append('language', safeLang);
+    fd.append('duration_ms', String(safeDurationMs));
+
+    voiceTranscribing.value = true;
+    try {
+      const config = {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      };
+      if (signal) {
+        config.signal = signal;
+      }
+
+      const { data } = await axios.post('/api/ai/voice/transcribe', fd, config);
+      if (data?.ok === false) {
+        const apiErr = new Error(data?.message || tSafe('ai_voice_err_generic_desc', {}, 'Transcription failed.'));
+        apiErr.status = 200;
+        apiErr.code = String(data?.code || data?.error || 'transcription_failed');
+        apiErr.requestId = String(data?.request_id || '');
+        throw apiErr;
+      }
+
+      const transcript = String(data?.transcript ?? data?.text ?? '').trim();
+      return {
+        ok: true,
+        transcript,
+        text: transcript,
+        detected_language: String(data?.detected_language || data?.language || '').trim().toLowerCase(),
+        language_probability: data?.language_probability ?? null,
+        duration_ms: Number.isFinite(Number(data?.duration_ms)) && Number(data.duration_ms) > 0
+          ? Math.round(Number(data.duration_ms))
+          : safeDurationMs,
+        latency_ms: Number.isFinite(Number(data?.latency_ms)) ? Math.round(Number(data.latency_ms)) : null,
+        request_id: String(data?.request_id || ''),
+      };
+    } catch (err) {
+      if (
+        err?.code === 'ERR_CANCELED'
+        || err?.name === 'AbortError'
+        || err?.name === 'CanceledError'
+      ) {
+        const abortErr = new Error('aborted');
+        abortErr.status = 0;
+        abortErr.code = 'aborted';
+        abortErr.requestId = '';
+        throw abortErr;
+      }
+
+      if (err && typeof err === 'object' && 'status' in err && 'code' in err && 'requestId' in err) {
+        throw err;
+      }
+
+      const status = Number(err?.response?.status || 0);
+      const resData = err?.response?.data && typeof err.response.data === 'object' ? err.response.data : {};
+      let code = String(resData?.code || resData?.error || '').trim().toLowerCase();
+      if (!code) {
+        if (!err?.response) {
+          code = typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'offline'
+            : 'voice_service_unavailable';
+        } else if (status === 429) {
+          code = 'voice_busy';
+        } else if (status === 503 || status === 502 || status === 504) {
+          code = 'voice_service_unavailable';
+        } else if (status === 422) {
+          code = 'invalid_audio';
+        } else if (status === 403) {
+          code = 'forbidden';
+        } else {
+          code = 'transcription_failed';
+        }
+      }
+
+      const message = String(resData?.message || err?.message || '').trim()
+        || tSafe('ai_voice_err_generic_desc', {}, 'Transcription failed.');
+      const structuredErr = new Error(message);
+      structuredErr.status = status;
+      structuredErr.code = code;
+      structuredErr.requestId = String(resData?.request_id || '');
+      throw structuredErr;
+    } finally {
+      voiceTranscribing.value = false;
     }
   }
 
@@ -6519,6 +6749,11 @@ export const useAiChat = defineStore('aiChat', () => {
     attachmentBlobCache,
     // AI Tabular File Exports
     exportingDownloads,
+    // Private LAN Voice-to-Text
+    voiceCapabilities,
+    voiceCapabilitiesLoaded,
+    voiceCapabilitiesLoading,
+    voiceTranscribing,
     // Multi-select
     multiSelectMode,
     selectedMessageIds,
@@ -6635,6 +6870,8 @@ export const useAiChat = defineStore('aiChat', () => {
     loadAttachmentPreviewUrl,
     downloadAttachment,
     downloadAiExport,
+    fetchVoiceCapabilities,
+    transcribeVoiceAudio,
     resetUserSessionState,
     stopStreaming,
     submitFeedback,

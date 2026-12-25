@@ -17,6 +17,7 @@ use App\Http\Controllers\Ai\AiExportController;
 use App\Http\Controllers\Ai\AiDataEntryController;
 use App\Http\Controllers\Ai\AiMutationFoundationController;
 use App\Http\Controllers\Ai\AiTriggerController;
+use App\Http\Controllers\Ai\AiVoiceController;
 use App\Http\Controllers\Api\AiProactiveController;
 
 #region non-authentication routes
@@ -703,6 +704,14 @@ Route::middleware(["auth:sanctum"])->group(
             // CoT SSE Streaming & Synchronous Chat
             Route::post('chat/stream', [AiAssistantController::class, 'chatStream']);
             Route::post('chat', [AiAssistantController::class, 'chat']);
+
+            // Private Voice-to-Text (Stateless LAN ASR)
+            Route::get('voice/capabilities', [AiVoiceController::class, 'capabilities'])
+                ->middleware('throttle:ai-voice-read');
+            Route::post('voice/transcribe', [AiVoiceController::class, 'transcribe'])
+                ->middleware('throttle:ai-voice-transcribe');
+            Route::post('transcribe', [AiVoiceController::class, 'transcribe'])
+                ->middleware('throttle:ai-voice-transcribe');
 
             // Role-Gated Unlimited CRUD Execution
             Route::post('actions/execute', [AiAssistantController::class, 'executeAction']);

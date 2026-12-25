@@ -1594,7 +1594,44 @@
                 />
 
                 <!-- Unified Floating Composer Dock -->
-                <div class="ai-composer-dock">
+                <div
+                  class="ai-composer-dock"
+                  :class="{
+                    'ai-composer-dock--voice-active': voice.isActive.value,
+                    'ai-composer-dock--voice-recording': voice.status.value === 'recording',
+                  }"
+                >
+                  <!-- Private LAN Voice Recording Deck / Error Banner / Post-Dictation Editable Review Strip -->
+                  <AiVoiceRecordingPanel
+                    :status="voice.status.value"
+                    :language="voice.language.value"
+                    :supported-languages="voice.supportedLanguages.value"
+                    :elapsed-ms="voice.elapsedMs.value"
+                    :max-duration-ms="voice.maxDurationMs.value"
+                    :remaining-seconds="voice.remainingSeconds.value"
+                    :is-near-cap="voice.isNearCap.value"
+                    :audio-level="voice.audioLevel.value"
+                    :analyser-node="voice.analyserNode.value"
+                    :error-code="voice.errorCode.value"
+                    :error-message="voice.errorMessage.value"
+                    :last-result="voice.lastResult.value"
+                    :show-review-strip="showVoiceReviewStrip"
+                    :can-undo="preDictationDraft !== null"
+                    :is-dark="main.is_dark"
+                    :compact="isCompactShell"
+                    :menu-theme-class="menuThemeClass"
+                    @pause="voice.pauseRecording()"
+                    @resume="voice.resumeRecording()"
+                    @finish="voice.stopAndTranscribe()"
+                    @cancel="voice.cancelRecording()"
+                    @retry="handleRetryVoiceRecording"
+                    @dismiss-error="voice.dismissError()"
+                    @select-language="voice.setLanguage($event)"
+                    @dictate-more="handleDictateMore"
+                    @undo-dictation="handleUndoVoiceDictation"
+                    @dismiss-review="showVoiceReviewStrip = false"
+                  />
+
                   <v-textarea
                     ref="composerInputRef"
                     v-model="draftInput"
@@ -1647,6 +1684,16 @@
                     </div>
 
                     <div class="d-flex align-center ga-2 flex-shrink-0">
+                      <AiVoiceInputButton
+                        v-if="showVoiceButton"
+                        :status="voice.status.value"
+                        :disabled="store.streaming || store.uploadingAttachments"
+                        :unavailable="isVoiceUnavailable"
+                        :tooltip-text="voiceButtonTooltip"
+                        :aria-label="voiceButtonAriaLabel"
+                        @click="handleToggleVoiceRecording"
+                      />
+
                       <v-btn
                         v-if="store.streaming"
                         type="button"
@@ -1877,6 +1924,11 @@ import { useMain } from '@/stores/Main';
 import { useAiChat } from '@/stores/aiChat';
 import { useWebPush } from '@/stores/WebPush';
 import { useAiExcelImporter, isSupportedSpreadsheetFile } from '@/composables/useAiExcelImporter';
+import {
+  useAiVoiceRecording,
+  mergeTranscriptAtCursor,
+  formatDurationMmSs,
+} from '@/composables/useAiVoiceRecording';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiChatMessage from './AiChatMessage.vue';
 import AiTriggersPanel from './AiTriggersPanel.vue';
@@ -1885,6 +1937,8 @@ import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
 import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
 import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
 import AiImageExtractionFormDialog from './AiImageExtractionFormDialog.vue';
+import AiVoiceInputButton from './AiVoiceInputButton.vue';
+import AiVoiceRecordingPanel from './AiVoiceRecordingPanel.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -1901,6 +1955,10 @@ const fileInputRef = ref(null);
 const composerInputRef = ref(null);
 
 const draftInput = ref('');
+const showVoiceReviewStrip = ref(false);
+const preDictationDraft = ref(null);
+const savedComposerSelection = ref({ start: null, end: null });
+const isBrowserOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
 const fabHovered = ref(false);
 const excelPreviewOpen = ref(false);
 const previewAttachmentItem = ref(null);
@@ -2370,11 +2428,226 @@ function onFabClick() {
   store.openWidget('chat');
 }
 
-/* ── Composer, Quick Prompts & Multimodal Attachments ── */
+/* ── Composer, Voice Dictation, Quick Prompts & Multimodal Attachments ── */
+const VOICE_LANGUAGE_LABELS = Object.freeze({
+  ar: 'العربية (AR)',
+  fr: 'Français (FR)',
+  en: 'English (EN)',
+  es: 'Español (ES)',
+});
+
+function getComposerTextareaEl() {
+  const comp = composerInputRef.value;
+  if (!comp) return null;
+  if (comp.$el && typeof comp.$el.querySelector === 'function') {
+    return comp.$el.querySelector('textarea');
+  }
+  return null;
+}
+
+function captureComposerSelection(forceEnd = false) {
+  const len = draftInput.value.length;
+  if (forceEnd) {
+    savedComposerSelection.value = { start: len, end: len };
+    return;
+  }
+  const el = getComposerTextareaEl();
+  if (el && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
+    savedComposerSelection.value = { start: el.selectionStart, end: el.selectionEnd };
+  } else {
+    savedComposerSelection.value = { start: len, end: len };
+  }
+}
+
+function focusComposerAtPosition(pos) {
+  nextTick(() => {
+    const el = getComposerTextareaEl();
+    if (el) {
+      el.focus();
+      if (typeof el.setSelectionRange === 'function' && Number.isFinite(pos)) {
+        const clamped = Math.max(0, Math.min(draftInput.value.length, pos));
+        el.setSelectionRange(clamped, clamped);
+      }
+    } else {
+      composerInputRef.value?.focus?.();
+    }
+  });
+}
+
+function resolveVoiceErrorSnackbar(code) {
+  const warnCodes = new Set(['offline', 'voice_busy', 'voice_service_busy', 'empty_audio', 'duration_exceeded', 'rate_limited']);
+  const color = warnCodes.has(code) ? 'warning' : 'error';
+  switch (code) {
+    case 'offline':
+      return { title: t('ai_voice_err_offline_title'), subtitle: t('ai_voice_err_offline_desc'), icon: 'mdi-wifi-off', color };
+    case 'permission_denied':
+      return { title: t('ai_voice_err_permission_title'), subtitle: t('ai_voice_err_permission_desc'), icon: 'mdi-microphone-off', color };
+    case 'no_microphone':
+      return { title: t('ai_voice_err_no_mic_title'), subtitle: t('ai_voice_err_no_mic_desc'), icon: 'mdi-microphone-off', color };
+    case 'mic_in_use':
+      return { title: t('ai_voice_err_mic_in_use_title'), subtitle: t('ai_voice_err_mic_in_use_desc'), icon: 'mdi-microphone-off', color };
+    case 'insecure_context':
+      return { title: t('ai_voice_err_insecure_title'), subtitle: t('ai_voice_err_insecure_desc'), icon: 'mdi-shield-alert-outline', color };
+    case 'unsupported_browser':
+      return { title: t('ai_voice_err_unsupported_title'), subtitle: t('ai_voice_err_unsupported_desc'), icon: 'mdi-microphone-off', color };
+    case 'voice_disabled':
+    case 'voice_not_configured':
+      return { title: t('ai_voice_err_disabled_title'), subtitle: t('ai_voice_err_disabled_desc'), icon: 'mdi-server-network-off', color };
+    case 'voice_busy':
+    case 'voice_service_busy':
+    case 'rate_limited':
+      return { title: t('ai_voice_err_busy_title'), subtitle: t('ai_voice_err_busy_desc'), icon: 'mdi-clock-alert-outline', color };
+    case 'voice_service_unavailable':
+      return { title: t('ai_voice_err_unavailable_title'), subtitle: t('ai_voice_err_unavailable_desc'), icon: 'mdi-server-network-off', color };
+    case 'empty_audio':
+      return { title: t('ai_voice_err_empty_title'), subtitle: t('ai_voice_err_empty_desc'), icon: 'mdi-microphone-outline', color };
+    case 'undecodable_audio':
+    case 'invalid_audio':
+      return { title: t('ai_voice_err_generic_title'), subtitle: t('ai_voice_err_undecodable_desc'), icon: 'mdi-alert-circle-outline', color };
+    case 'duration_exceeded':
+    case 'file_too_large':
+      return { title: t('ai_voice_err_too_long_title'), subtitle: t('ai_voice_err_too_long_desc'), icon: 'mdi-timer-alert-outline', color };
+    default:
+      return { title: t('ai_voice_err_generic_title'), subtitle: t('ai_voice_err_generic_desc'), icon: 'mdi-alert-circle-outline', color };
+  }
+}
+
+const voiceCapabilitiesRef = computed(() => store.voiceCapabilities);
+
+const voice = useAiVoiceRecording({
+  capabilitiesRef: voiceCapabilitiesRef,
+  transcribeFn: (blob, opts) => store.transcribeVoiceAudio(blob, opts),
+  onTranscribed: (result) => {
+    // STRICT NO AUTO-SEND: insert cleanly into editable composer draft and let user review/edit/submit
+    preDictationDraft.value = draftInput.value;
+    const merged = mergeTranscriptAtCursor(
+      draftInput.value,
+      result.transcript,
+      savedComposerSelection.value.start,
+      savedComposerSelection.value.end
+    );
+    draftInput.value = merged.text;
+    savedComposerSelection.value = { start: merged.cursorPos, end: merged.cursorPos };
+    showVoiceReviewStrip.value = true;
+    focusComposerAtPosition(merged.cursorPos);
+
+    // Rule 5 Summary Snackbar
+    const details = [];
+    const detLang = String(result.detected_language || '').toLowerCase();
+    if (detLang && detLang !== 'auto') {
+      details.push({
+        label: t('ai_voice_snackbar_language'),
+        value: VOICE_LANGUAGE_LABELS[detLang] || detLang.toUpperCase(),
+        icon: 'mdi-translate',
+      });
+    }
+    if (result.duration_ms > 0) {
+      details.push({
+        label: t('ai_voice_snackbar_duration'),
+        value: formatDurationMmSs(result.duration_ms),
+        icon: 'mdi-timer-outline',
+      });
+    }
+    if (result.word_count > 0) {
+      details.push({
+        label: t('ai_voice_snackbar_words'),
+        value: t(result.word_count === 1 ? 'ai_voice_word_count_one' : 'ai_voice_word_count_many', { count: result.word_count }),
+        icon: 'mdi-text-short',
+      });
+    }
+
+    store.showSummarySnackbar({
+      title: t('ai_voice_snackbar_ready_title'),
+      subtitle: t('ai_voice_snackbar_ready_subtitle'),
+      icon: 'mdi-microphone-check',
+      color: '#42A5F5',
+      progressColor: '#42A5F5',
+      details,
+    });
+  },
+  onError: ({ code }) => {
+    const meta = resolveVoiceErrorSnackbar(code);
+    store.showSummarySnackbar({
+      title: meta.title,
+      subtitle: meta.subtitle,
+      icon: meta.icon,
+      color: meta.color,
+      progressColor: '#42A5F5',
+    });
+  },
+});
+
+const showVoiceButton = computed(() => {
+  if (store.streaming) return false;
+  if (store.voiceCapabilitiesLoaded && store.voiceCapabilities?.enabled === false) return false;
+  return true;
+});
+
+const isVoiceUnavailable = computed(() => (
+  !isBrowserOnline.value
+  || (store.voiceCapabilitiesLoaded && store.voiceCapabilities?.available === false)
+));
+
+const voiceButtonTooltip = computed(() => {
+  if (voice.status.value === 'recording') return `${t('ai_voice_stop_tooltip')} (Alt+M)`;
+  if (voice.status.value === 'paused') return `${t('ai_voice_finish_transcribe')} (Alt+M)`;
+  if (voice.status.value === 'transcribing') return t('ai_voice_status_transcribing');
+  if (!isBrowserOnline.value) return t('ai_voice_err_offline_title');
+  if (store.voiceCapabilitiesLoaded && store.voiceCapabilities?.available === false) {
+    return t('ai_voice_err_unavailable_title');
+  }
+  return `${t('ai_voice_dictate_tooltip')} (Alt+M)`;
+});
+
+const voiceButtonAriaLabel = computed(() => {
+  if (voice.status.value === 'recording' || voice.status.value === 'paused') {
+    return t('ai_voice_finish_transcribe');
+  }
+  return t('ai_voice_dictate_tooltip');
+});
+
+async function handleToggleVoiceRecording({ appendAtEnd = false } = {}) {
+  if (store.streaming || store.uploadingAttachments) return;
+  if (voice.status.value === 'recording' || voice.status.value === 'paused') {
+    voice.stopAndTranscribe();
+    return;
+  }
+  if (voice.status.value === 'requesting_permission' || voice.status.value === 'transcribing') {
+    return;
+  }
+
+  if (!store.voiceCapabilitiesLoaded || !store.voiceCapabilities?.available) {
+    await store.fetchVoiceCapabilities(true);
+  }
+  captureComposerSelection(appendAtEnd);
+  showVoiceReviewStrip.value = false;
+  await voice.startRecording();
+}
+
+async function handleRetryVoiceRecording() {
+  voice.dismissError();
+  await store.fetchVoiceCapabilities(true);
+  captureComposerSelection(false);
+  await voice.startRecording();
+}
+
+async function handleDictateMore() {
+  await handleToggleVoiceRecording({ appendAtEnd: true });
+}
+
+function handleUndoVoiceDictation() {
+  if (preDictationDraft.value === null) return;
+  draftInput.value = preDictationDraft.value;
+  preDictationDraft.value = null;
+  showVoiceReviewStrip.value = false;
+  focusComposerAtPosition(draftInput.value.length);
+}
+
 const canSend = computed(() =>
   Boolean(draftInput.value.trim() || excelImporter.hasWorkbook.value || store.pendingAttachments.length > 0)
   && !store.streaming
   && !store.uploadingAttachments
+  && !voice.isActive.value
 );
 
 const quickPrompts = computed(() => [
@@ -2826,7 +3099,7 @@ async function onComposerPaste(e) {
 async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
   const text = overridePrompt !== null ? String(overridePrompt) : draftInput.value;
   if (!text.trim() && !excelImporter.hasWorkbook.value && store.pendingAttachments.length === 0) return;
-  if (store.streaming || store.uploadingAttachments) return;
+  if (store.streaming || store.uploadingAttachments || voice.isActive.value) return;
 
   const excelData = excelImporter.hasWorkbook.value
     ? excelImporter.buildApiPayload({ includeAllRows: includeAllExcelRows })
@@ -2839,6 +3112,9 @@ async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
 
   if (overridePrompt === null) {
     draftInput.value = '';
+    showVoiceReviewStrip.value = false;
+    preDictationDraft.value = null;
+    voice.lastResult.value = null;
   }
 
   await store.sendMessage({
@@ -3047,6 +3323,10 @@ function handleReply(message) {
 
 function onComposerKeydown(e) {
   if (e.key === 'Enter' && !e.shiftKey) {
+    if (voice.isActive.value) {
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     handleSend();
   }
@@ -3088,8 +3368,32 @@ watch(
 watch(
   () => store.activeConversationId,
   (newId, oldId) => {
+    if (newId !== oldId) {
+      voice.cleanup({ resetResult: true });
+      showVoiceReviewStrip.value = false;
+      preDictationDraft.value = null;
+    }
     if (oldId !== null && newId !== oldId) {
       expandedMessageKey.value = null;
+    }
+  }
+);
+
+watch(
+  () => store.isOpen,
+  (open) => {
+    if (!open) {
+      voice.cleanup({ resetResult: false });
+      showVoiceReviewStrip.value = false;
+    }
+  }
+);
+
+watch(
+  () => store.activeTab,
+  (tab) => {
+    if (tab !== 'chat') {
+      voice.cleanup({ resetResult: false });
     }
   }
 );
@@ -3098,6 +3402,9 @@ watch(
   () => store.incognito,
   () => {
     expandedMessageKey.value = null;
+    voice.cleanup({ resetResult: true });
+    showVoiceReviewStrip.value = false;
+    preDictationDraft.value = null;
   }
 );
 
@@ -3120,6 +3427,49 @@ function handleGlobalKeydown(e) {
   if (e.altKey && (e.key === 'a' || e.key === 'A')) {
     e.preventDefault();
     store.toggleWidget();
+    return;
+  }
+  if (
+    e.altKey
+    && (e.key === 'm' || e.key === 'M')
+    && store.isOpen
+    && store.activeTab === 'chat'
+    && !store.streaming
+    && showVoiceButton.value
+  ) {
+    e.preventDefault();
+    handleToggleVoiceRecording();
+    return;
+  }
+  if (e.key === 'Escape' && store.isOpen && voice.isActive.value) {
+    e.preventDefault();
+    voice.cancelRecording();
+  }
+}
+
+function handleDocumentVisibilityChange() {
+  if (document.hidden && voice.isActive.value) {
+    voice.cleanup({ resetResult: false });
+  }
+}
+
+function handleNetworkOffline() {
+  isBrowserOnline.value = false;
+  store.voiceCapabilities = {
+    ...store.voiceCapabilities,
+    available: false,
+    busy: false,
+    reason: 'offline',
+  };
+  if (voice.isActive.value) {
+    voice.handleOffline();
+  }
+}
+
+function handleNetworkOnline() {
+  isBrowserOnline.value = true;
+  if (store.isOpen) {
+    store.fetchVoiceCapabilities(true);
   }
 }
 
@@ -3150,6 +3500,9 @@ watch(
 onMounted(() => {
   window.addEventListener('resize', handleWindowResize);
   window.addEventListener('keydown', handleGlobalKeydown);
+  window.addEventListener('offline', handleNetworkOffline);
+  window.addEventListener('online', handleNetworkOnline);
+  document.addEventListener('visibilitychange', handleDocumentVisibilityChange);
   mitt.on('model-changed', onModelChanged);
   store.fetchTriggers();
   store.fetchProactiveAlerts(null, { silent: true });
@@ -3166,11 +3519,15 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  voice.cleanup({ resetResult: true });
   detachShellObserver();
   if (boxExpandResizeTimer) clearTimeout(boxExpandResizeTimer);
   if (layoutResizeTimer) clearTimeout(layoutResizeTimer);
   window.removeEventListener('resize', handleWindowResize);
   window.removeEventListener('keydown', handleGlobalKeydown);
+  window.removeEventListener('offline', handleNetworkOffline);
+  window.removeEventListener('online', handleNetworkOnline);
+  document.removeEventListener('visibilitychange', handleDocumentVisibilityChange);
   window.removeEventListener('pointermove', onWindowDragMove);
   window.removeEventListener('pointerup', stopWindowDrag);
   window.removeEventListener('pointercancel', stopWindowDrag);
