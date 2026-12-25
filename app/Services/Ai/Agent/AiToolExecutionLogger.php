@@ -4,6 +4,7 @@ namespace App\Services\Ai\Agent;
 
 use App\Models\AiToolCall;
 use App\Models\User;
+use App\Services\Ai\ErpSchemaInspector;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 
@@ -94,11 +95,12 @@ class AiToolExecutionLogger
     }
 
     /**
-     * Scrub credentials/tokens from error messages and cap length.
+     * Scrub credentials/tokens and database engine/driver fingerprints from error messages and cap length.
      */
     public function sanitizeError(string $error): string
     {
         $clean = $this->scrubSecretsFromString(trim($error));
+        $clean = ErpSchemaInspector::scrubDatabaseError($clean, false);
 
         return $this->truncateString($clean, self::MAX_ERROR_STRING_LENGTH);
     }
@@ -419,7 +421,7 @@ class AiToolExecutionLogger
             '/\bsk-[A-Za-z0-9_-]{8,}\b/' => '[REDACTED]',
             '/\bBearer\s+\S+/i' => 'Bearer [REDACTED]',
             '/\b(password|passwd|pwd)\s*([=:])\s*\S+/i' => '$1$2[REDACTED]',
-            '/\bmysql:\/\/[^@\s]+@/i' => 'mysql://[REDACTED]@',
+            '/\b(?:mysql|mariadb|pgsql|postgres|postgresql|sqlite|mongodb|redis):\/\/[^\s\'",;\]\)]+/i' => '[REDACTED]',
             '/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/' => '[REDACTED]',
             '/\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/' => '[REDACTED]',
             '/(?<!\w)\+[1-9]\d{0,2}(?:[\s.\-]?\d{2,4}){2,5}\b/' => '[REDACTED]',

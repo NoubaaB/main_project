@@ -6,7 +6,7 @@ import Fonts from 'unplugin-fonts/vite';
 import Layouts from 'vite-plugin-vue-layouts';
 import fs from 'node:fs';
 
-let appVersionInfo = { version: '1.0.1', build: 1, build_time: '', commit: '' };
+let appVersionInfo = { version: '1.0.1', build: 1, build_time: '' };
 try {
     const raw = fs.readFileSync(new URL('./version.json', import.meta.url), 'utf8');
     appVersionInfo = JSON.parse(raw);
@@ -17,7 +17,6 @@ export default defineConfig({
         __APP_VERSION__: JSON.stringify(appVersionInfo.version),
         __APP_BUILD__: JSON.stringify(appVersionInfo.build),
         __APP_BUILD_TIME__: JSON.stringify(appVersionInfo.build_time),
-        __APP_COMMIT__: JSON.stringify(appVersionInfo.commit),
     },
     plugins: [
         laravel({

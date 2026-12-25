@@ -2,7 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 
-Route::get('/sad_spa', fn() => view("system_architecture"));
+Route::get('/up', fn() => response()->json(['status' => 'ok']));
 
 // Dynamic PWA Manifest syncing theme_color and background_color
 Route::get('/manifest.json', function (\Illuminate\Http\Request $request) {
@@ -49,5 +49,5 @@ Route::get('/offline.html', function () {
 });
 
 Route::get('/{vue_capture?}', fn() => view('welcome'))
-    ->where('vue_capture', '[\/\w\.-]*');
+    ->where('vue_capture', '(?!sad_spa(?:/|$))[\/\w\.-]*');
 

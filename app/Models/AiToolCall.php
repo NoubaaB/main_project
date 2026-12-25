@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Ai\ErpSchemaInspector;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -126,8 +127,8 @@ class AiToolCall extends Model
         }
 
         $errorMessage = $this->error_message;
-        if (is_string($errorMessage) && $errorMessage !== '' && !$canViewSql) {
-            $errorMessage = $this->sanitizeErrorMessageForClient($errorMessage);
+        if (is_string($errorMessage) && $errorMessage !== '') {
+            $errorMessage = $this->sanitizeErrorMessageForClient($errorMessage, !$canViewSql);
         }
 
         return [
@@ -167,15 +168,12 @@ class AiToolCall extends Model
     }
 
     /**
-     * Strip Laravel Connection/SQL exception suffixes and raw SQL clauses for users without ai.view_sql.
+     * Scrub database engine/driver/PDO/SQLSTATE/connection tokens for all users,
+     * and strip raw SQL clauses when SQL visibility is disabled.
      */
-    private function sanitizeErrorMessageForClient(string $message): string
+    private function sanitizeErrorMessageForClient(string $message, bool $stripSql = true): string
     {
-        $cleaned = preg_replace('/\s*\((?:Connection:\s*[^,)]+,\s*)?SQL:[\s\S]*$/i', '', $message) ?? $message;
-        $cleaned = preg_replace('/\b(?:SELECT|WITH)\s+[\s\S]*?\b(?:FROM|JOIN|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT)\b[\s\S]*$/i', '', $cleaned) ?? $cleaned;
-        $cleaned = preg_replace('/\bSQL:\s*[\s\S]*$/i', '', $cleaned) ?? $cleaned;
-        $cleaned = trim((string) (preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned), " \t\n\r\0\x0B:-");
-
+        $cleaned = ErpSchemaInspector::scrubDatabaseError($message, $stripSql);
         if ($cleaned === '') {
             return 'Database query failed due to an execution error.';
         }

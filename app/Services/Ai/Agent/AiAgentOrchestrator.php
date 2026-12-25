@@ -6,6 +6,7 @@ use App\Models\AiToolCall;
 use App\Models\User;
 use App\Services\Ai\AiContentSanitizer;
 use App\Services\Ai\AiUiBlueprintService;
+use App\Services\Ai\ErpSchemaInspector;
 use App\Services\Ai\UnslothClient;
 use App\Services\Ai\Mutations\AiProposalToolRegistry;
 use Illuminate\Support\Str;
@@ -585,7 +586,7 @@ class AiAgentOrchestrator
                     'timeout' => true,
                     'timed_out' => true,
                     'error' => $canViewSql
-                        ? $this->logger->sanitizeError($timeoutErr)
+                        ? ErpSchemaInspector::scrubDatabaseError($this->logger->sanitizeError($timeoutErr), false)
                         : "Tool '{$toolName}' timed out before completion.",
                 ];
             }
@@ -593,12 +594,9 @@ class AiAgentOrchestrator
             $this->logger->markError($record, $e->getMessage(), $durationMs);
 
             $clientErr = $this->logger->sanitizeError($e->getMessage());
-            if (!$canViewSql) {
-                $clientErr = preg_replace('/\s*\((?:Connection:\s*[^,)]+,\s*)?SQL:[\s\S]*$/i', '', $clientErr) ?? $clientErr;
-                $clientErr = trim((string) preg_replace('/\b(?:SELECT|WITH)\s+[\s\S]*?\b(?:FROM|JOIN|WHERE)\b[\s\S]*$/i', '', $clientErr));
-                if ($clientErr === '') {
-                    $clientErr = 'Tool execution failed.';
-                }
+            $clientErr = ErpSchemaInspector::scrubDatabaseError($clientErr, !$canViewSql);
+            if ($clientErr === '') {
+                $clientErr = 'Tool execution failed.';
             }
 
             return [

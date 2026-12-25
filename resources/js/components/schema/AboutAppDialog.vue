@@ -42,7 +42,10 @@
 
       <v-card-text class="pa-5">
         <!-- Details Grid -->
-        <div class="about-details-grid mb-4">
+        <div
+          class="about-details-grid"
+          :class="pwa.update_available ? 'mb-3' : 'mb-0'"
+        >
           <!-- Build Time -->
           <div class="about-info-item pa-3 rounded-xl">
             <div class="d-flex align-center ga-2 text-caption text-medium-emphasis mb-1">
@@ -51,28 +54,6 @@
             </div>
             <div class="text-body-2 font-weight-bold">
               {{ main.app_build_time || '-' }}
-            </div>
-          </div>
-
-          <!-- Commit Hash -->
-          <div class="about-info-item pa-3 rounded-xl">
-            <div class="d-flex align-center ga-2 text-caption text-medium-emphasis mb-1">
-              <v-icon size="14" color="secondary">mdi-source-commit</v-icon>
-              <span>{{ $t('git_commit') || 'Git Commit' }}</span>
-            </div>
-            <div class="text-body-2 font-weight-bold font-mono">
-              <code>{{ main.app_commit || 'local' }}</code>
-            </div>
-          </div>
-
-          <!-- Environment -->
-          <div class="about-info-item pa-3 rounded-xl">
-            <div class="d-flex align-center ga-2 text-caption text-medium-emphasis mb-1">
-              <v-icon size="14" color="#7B1FA2">mdi-server-network</v-icon>
-              <span>{{ $t('environment') || 'Environment' }}</span>
-            </div>
-            <div class="text-body-2 font-weight-bold text-capitalize">
-              {{ main.app_env || 'production' }}
             </div>
           </div>
 
@@ -100,7 +81,7 @@
         <!-- PWA Update Available Banner inside About Dialog -->
         <div
           v-if="pwa.update_available"
-          class="about-pwa-update pa-3 rounded-xl mb-3 d-flex align-center justify-space-between flex-wrap ga-2"
+          class="about-pwa-update pa-3 rounded-xl d-flex align-center justify-space-between flex-wrap ga-2"
         >
           <div class="d-flex align-center ga-2 min-w-0">
             <v-icon size="18" color="#7B1FA2">mdi-update</v-icon>
@@ -124,15 +105,6 @@
           >
             {{ $t('pwa_update_now') }}
           </v-btn>
-        </div>
-
-        <!-- Tech Stack Pill Strip -->
-        <div class="d-flex align-center justify-center flex-wrap ga-2 pt-1 mb-2">
-          <v-chip size="x-small" variant="tonal" color="primary">Vue 3.5</v-chip>
-          <v-chip size="x-small" variant="tonal" color="#42A5F5">Vuetify 3</v-chip>
-          <v-chip size="x-small" variant="tonal" color="error">Laravel 12</v-chip>
-          <v-chip size="x-small" variant="tonal" color="purple">PHP 8.2</v-chip>
-          <v-chip size="x-small" variant="tonal" color="teal">Pusher / Echo</v-chip>
         </div>
       </v-card-text>
 
@@ -263,8 +235,6 @@ export default {
           this.main.app_version = versionRes.data.version || this.main.app_version;
           this.main.app_build = versionRes.data.build || this.main.app_build;
           this.main.app_build_time = versionRes.data.build_time || this.main.app_build_time;
-          this.main.app_commit = versionRes.data.commit || this.main.app_commit;
-          this.main.app_env = versionRes.data.environment || this.main.app_env;
         }
 
         const newVersion = this.main.app_version;
@@ -408,10 +378,6 @@ export default {
 .about-pwa-update {
   background: rgba(123, 31, 162, 0.08);
   border: 1px solid rgba(123, 31, 162, 0.28);
-}
-
-.font-mono {
-  font-family: 'JetBrains Mono', 'Roboto Mono', monospace;
 }
 </style>
 

@@ -55,6 +55,9 @@ class ErpSchemaInspector
         'ai_change_evaluations',
         'ai_alert_deliveries',
         'ai_user_alert_preferences',
+        'ai_image_extraction_saves',
+        'charge_reminders',
+        'permissions',
         'chat_messages',
         'chat_conversations',
         'websockets_statistics_entries',
@@ -155,7 +158,7 @@ class ErpSchemaInspector
         'static_charges' => ['charges.view', 'dashboard.view', 'settings.static_charges', 'settings.manage'],
         'cost_configurations' => ['charges.view', 'production.view', 'dashboard.view', 'settings.cost_configuration', 'settings.manage'],
         'bank_names' => ['supplier_invoices.view', 'client_invoices.view', 'order_transfers.view', 'settings.banks', 'settings.manage'],
-        'company_settings' => ['ai_prompt.view', 'dashboard.view', 'settings.company', 'settings.manage'],
+        'company_settings' => ['settings.company', 'settings.manage'],
         'invoice_layout_settings' => ['settings.company', 'settings.manage', 'supplier_invoices.view', 'client_invoices.view'],
         'fortnight_settings' => ['workforce.view', 'workforce.fortnight', 'settings.fortnight', 'settings.manage'],
         'custom_charts' => ['dashboard.view', 'settings.charts', 'settings.manage'],
@@ -164,7 +167,7 @@ class ErpSchemaInspector
 
         // Admin tables
         'users' => ['users.manage'],
-        'roles' => ['users.manage', 'users.roles'],
+        'roles' => ['users.manage'],
         'audit_logs' => ['users.manage'],
     ];
 
@@ -176,12 +179,15 @@ class ErpSchemaInspector
     public const REDACTED_COLUMNS = [
         'password',
         'password_hash',
+        'encrypted_password',
         'remember_token',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'recovery_codes',
         'token',
         'secret',
         'api_token',
+        'api_key',
         'smtp_password',
         'mail_password',
         'app_secret',
@@ -190,6 +196,11 @@ class ErpSchemaInspector
         'private_key',
         'encryption_key',
         'session_id',
+        'webhook_url',
+        'challenge_phrase',
+        'challenge_phrase_hash',
+        'ip_address',
+        'user_agent',
     ];
 
     /**
@@ -459,7 +470,73 @@ class ErpSchemaInspector
             }
         }
 
+        $authorizedSet = array_fill_keys(array_map('strtolower', array_keys($authorized)), true);
+        foreach ($authorized as $tableName => $meta) {
+            $authorized[$tableName]['foreign_keys'] = $this->filterForeignKeysToAuthorized(
+                is_array($meta['foreign_keys'] ?? null) ? $meta['foreign_keys'] : [],
+                $authorizedSet
+            );
+            $authorized[$tableName]['relationships'] = $this->filterRelationshipsToAuthorized(
+                is_array($meta['relationships'] ?? null) ? $meta['relationships'] : [],
+                $authorizedSet
+            );
+        }
+
         return $authorized;
+    }
+
+    /**
+     * Filter foreign key metadata entries strictly to authorized target tables.
+     *
+     * @param array<int, array<string, mixed>> $foreignKeys
+     * @param array<string, bool> $authorizedSet
+     * @return array<int, array<string, mixed>>
+     */
+    public function filterForeignKeysToAuthorized(array $foreignKeys, array $authorizedSet): array
+    {
+        $filtered = [];
+        foreach ($foreignKeys as $fk) {
+            if (!is_array($fk)) {
+                continue;
+            }
+            $refTable = strtolower(trim((string) ($fk['foreign_table'] ?? '')));
+            if ($refTable !== '' && isset($authorizedSet[$refTable])) {
+                $filtered[] = $fk;
+            }
+        }
+
+        return $filtered;
+    }
+
+    /**
+     * Filter Eloquent relationship metadata entries strictly to authorized target tables.
+     *
+     * @param array<string, array<string, mixed>> $relationships
+     * @param array<string, bool> $authorizedSet
+     * @return array<string, array<string, mixed>>
+     */
+    public function filterRelationshipsToAuthorized(array $relationships, array $authorizedSet): array
+    {
+        $filtered = [];
+        foreach ($relationships as $relName => $relInfo) {
+            if (!is_array($relInfo)) {
+                continue;
+            }
+            $relTable = strtolower(trim((string) ($relInfo['table'] ?? '')));
+            if ($relTable === '') {
+                $relType = strtolower((string) ($relInfo['type'] ?? ''));
+                $relNameLower = strtolower((string) $relName);
+                if ($relType === 'morphto' && !preg_match('/(?:user|role|audit|permission|creator|updater|actor)/i', $relNameLower)) {
+                    $filtered[$relName] = $relInfo;
+                }
+                continue;
+            }
+            if (isset($authorizedSet[$relTable])) {
+                $filtered[$relName] = $relInfo;
+            }
+        }
+
+        return $filtered;
     }
 
     /**
@@ -484,9 +561,12 @@ class ErpSchemaInspector
             'information_schema',
             'mysql',
             'performance_schema',
+            'pg_catalog',
             'sys',
             'sqlite_master',
+            'sqlite_temp_master',
             'sqlite_schema',
+            'sqlite_temp_schema',
         ];
 
         if (
@@ -498,7 +578,9 @@ class ErpSchemaInspector
         }
 
         if (
-            str_starts_with($clean, 'sqlite_')
+            str_starts_with($clean, 'ai_')
+            || str_starts_with($base, 'ai_')
+            || str_starts_with($clean, 'sqlite_')
             || str_starts_with($base, 'sqlite_')
             || str_starts_with($clean, 'pma__')
             || str_starts_with($base, 'pma__')
@@ -652,14 +734,14 @@ class ErpSchemaInspector
     ): string {
         $maxChars = max(1200, $maxChars);
         $authorized = $this->getAuthorizedSchema($user);
-        $driver = $this->getDatabaseDriver();
+        $authorizedTableSet = array_fill_keys(array_map('strtolower', array_keys($authorized)), true);
         $fiscal = $this->safeFiscalContext();
 
         $orderedNames = $this->rankAuthorizedTables($authorized, $priorityTables, $keywords);
 
         $headerLines = [
             '=== LIVE DATABASE SCHEMA (STRICTLY RBAC-FILTERED) ===',
-            "SQL Dialect: {$driver} | Current Date: " . date('Y-m-d') . ' | Current Year: ' . date('Y'),
+            'Current Date: ' . date('Y-m-d') . ' | Current Year: ' . date('Y'),
             'Fiscal Context: ' . ($fiscal['badge_label'] ?? 'Dakhla • 0% TVA') . ' — ' . ($fiscal['explanation'] ?? ''),
             'CRITICAL ACCOUNTING RULES:',
             '- Dakhla / Southern Provinces & Free Zones (ZAI): 0% TVA / Hors Champ (tva_rate = 0, tva_amount = 0, total_ttc = total_price / HT = Net).',
@@ -698,7 +780,7 @@ class ErpSchemaInspector
             $meta = $authorized[$tableName];
 
             if ($inDetailPhase) {
-                $fullBlock = $this->formatFullTableBlock($tableName, $meta);
+                $fullBlock = $this->formatFullTableBlock($tableName, $meta, $authorizedTableSet);
                 $candidateLen = strlen($output) + 1 + strlen($fullBlock);
 
                 if ($candidateLen <= $detailBudget || ($idx === 0 && $candidateLen <= $maxChars - 120)) {
@@ -828,8 +910,9 @@ class ErpSchemaInspector
      * Format full table metadata (columns, foreign keys, Eloquent relationships, scopes).
      *
      * @param array<string, mixed> $meta
+     * @param array<string, bool> $authorizedTableSet
      */
-    private function formatFullTableBlock(string $tableName, array $meta): string
+    private function formatFullTableBlock(string $tableName, array $meta, array $authorizedTableSet = []): string
     {
         $colParts = [];
         foreach ($meta['columns'] as $col) {
@@ -853,9 +936,13 @@ class ErpSchemaInspector
 
         $lines = [$header, '  cols: ' . implode(', ', $colParts)];
 
-        if (!empty($meta['foreign_keys'])) {
+        $foreignKeys = is_array($meta['foreign_keys'] ?? null) ? $meta['foreign_keys'] : [];
+        if (!empty($authorizedTableSet)) {
+            $foreignKeys = $this->filterForeignKeysToAuthorized($foreignKeys, $authorizedTableSet);
+        }
+        if (!empty($foreignKeys)) {
             $fkParts = [];
-            foreach ($meta['foreign_keys'] as $fk) {
+            foreach ($foreignKeys as $fk) {
                 $localCols = implode('+', $fk['columns']);
                 $refCols = implode('+', $fk['foreign_columns']);
                 $fkParts[] = "{$localCols}->{$fk['foreign_table']}.{$refCols}";
@@ -863,9 +950,13 @@ class ErpSchemaInspector
             $lines[] = '  fk: ' . implode(', ', $fkParts);
         }
 
-        if (!empty($meta['relationships'])) {
+        $relationships = is_array($meta['relationships'] ?? null) ? $meta['relationships'] : [];
+        if (!empty($authorizedTableSet)) {
+            $relationships = $this->filterRelationshipsToAuthorized($relationships, $authorizedTableSet);
+        }
+        if (!empty($relationships)) {
             $relParts = [];
-            foreach (array_slice($meta['relationships'], 0, 8) as $relName => $relInfo) {
+            foreach (array_slice($relationships, 0, 8) as $relName => $relInfo) {
                 $relTarget = $relInfo['table'] ? "({$relInfo['table']})" : '';
                 $relParts[] = "{$relName}:{$relInfo['type']}{$relTarget}";
             }
@@ -981,15 +1072,28 @@ class ErpSchemaInspector
             }
         }
 
+        // Unconditionally block database system variables (@@version, @@hostname, @@datadir, etc.)
+        if (preg_match('/@@\s*[a-zA-Z_]/i', $strippedForChecks)) {
+            return $this->validationFailure($noTrailingSemi, [], true, ['system_metadata'], 'Access to database system variables is blocked.');
+        }
+
+        // Unconditionally block database-fingerprinting scalar functions even when empty($tables)
+        if (
+            preg_match('/\b(?:VERSION|SQLITE_VERSION|SQLITE_SOURCE_ID|SQLITE_COMPILEOPTION_USED|SQLITE_COMPILEOPTION_GET|DATABASE|SCHEMA|USER|CURRENT_USER|SYSTEM_USER|SESSION_USER|CONNECTION_ID|LOAD_FILE|BENCHMARK|SLEEP|PG_BACKEND_PID|INET_SERVER_ADDR|INET_SERVER_PORT)\s*\(/i', $strippedForChecks)
+            || preg_match('/\b(?:CURRENT_USER|SYSTEM_USER|SESSION_USER)\b/i', $strippedForChecks)
+        ) {
+            return $this->validationFailure($noTrailingSemi, [], true, ['system_metadata'], 'Database metadata and fingerprinting functions are blocked.');
+        }
+
         $tables = $this->extractReferencedTables($noTrailingSemi);
-        if (preg_match('/\b(?:information_schema|performance_schema|mysql|sys)\s*\.\s*[a-zA-Z0-9_`"\[\]]+|\b(?:sqlite_master|sqlite_schema)\b/i', $strippedForChecks)) {
+        if (preg_match('/\b(?:information_schema|performance_schema|pg_catalog|sqlite_master|sqlite_temp_master|sqlite_schema|sqlite_temp_schema)\b|\b(?:mysql|sys)\s*\.\s*[a-zA-Z0-9_`"\[\]]+/i', $strippedForChecks)) {
             return $this->validationFailure($noTrailingSemi, $tables, true, ['system_catalog'], 'Access to internal metadata schemas is blocked.');
         }
 
         if (empty($tables)) {
-            // Allow scalar expressions like SELECT 1+1 or CURRENT_DATE if no table referenced,
-            // UNLESS it looks like an obfuscated access attempt
-            if (preg_match('/\b(?:information_schema|sqlite_master|sqlite_schema|mysql|performance_schema|sys)\b/i', $strippedForChecks)) {
+            // Allow benign scalar expressions like SELECT 1+1 or CURRENT_DATE if no table referenced,
+            // while blocking any obfuscated catalog/engine references.
+            if (preg_match('/\b(?:information_schema|sqlite_master|sqlite_temp_master|sqlite_schema|sqlite_temp_schema|pg_catalog|mysql|performance_schema|sys)\b/i', $strippedForChecks)) {
                 return $this->validationFailure($noTrailingSemi, [], true, ['system_catalog'], 'Access to internal metadata schemas is blocked.');
             }
         }
@@ -1081,9 +1185,20 @@ class ErpSchemaInspector
             $rawRows = DB::select($querySql);
             $durationMs = round((microtime(true) - $started) * 1000, 2);
 
+            $filterSensitiveCompanySettings = in_array('company_settings', $validation['tables_referenced'], true);
             $rows = [];
             foreach ($rawRows as $row) {
                 $assoc = is_array($row) ? $row : (array) $row;
+                if ($filterSensitiveCompanySettings && array_key_exists('key', $assoc)) {
+                    $settingKey = strtolower(trim((string) ($assoc['key'] ?? '')));
+                    if (
+                        str_starts_with($settingKey, 'recovery_')
+                        || str_starts_with($settingKey, 'smtp_')
+                        || str_starts_with($settingKey, 'mail_')
+                    ) {
+                        continue;
+                    }
+                }
                 foreach (array_keys($assoc) as $colKey) {
                     if (in_array(strtolower((string) $colKey), self::REDACTED_COLUMNS, true)) {
                         unset($assoc[$colKey]);
@@ -1301,9 +1416,59 @@ class ErpSchemaInspector
         ];
     }
 
+    /**
+     * Scrub database engine/driver/PDO/SQLSTATE/connection fingerprints from error messages.
+     * When $stripSql is true, also removes raw SQL clauses and Laravel (Connection: ..., SQL: ...) tails.
+     */
+    public static function scrubDatabaseError(string $rawMessage, bool $stripSql = false): string
+    {
+        if (trim($rawMessage) === '') {
+            return '';
+        }
+
+        $cleaned = $rawMessage;
+
+        if ($stripSql) {
+            $cleaned = preg_replace('/\s*\((?:Connection:\s*[^,)]+,\s*)?SQL:[\s\S]*$/i', '', $cleaned) ?? $cleaned;
+            $cleaned = preg_replace('/\b(?:SELECT|WITH)\s+[\s\S]*?\b(?:FROM|JOIN|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT)\b[\s\S]*$/i', '', $cleaned) ?? $cleaned;
+            $cleaned = preg_replace('/\bSQL:\s*[\s\S]*$/i', '', $cleaned) ?? $cleaned;
+        }
+
+        // Remove Laravel connection driver labels without disclosing mysql/mariadb/sqlite/pgsql
+        $cleaned = preg_replace('/\s*\(\s*Connection:\s*[^,)]+\s*\)/i', '', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\(\s*Connection:\s*[^,)]+,\s*/i', '(', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/\bConnection:\s*[a-zA-Z0-9_.-]+,?\s*/i', '', $cleaned) ?? $cleaned;
+
+        // Remove SQLSTATE codes (e.g. SQLSTATE[42S22]: or SQLSTATE[HY000] [2002])
+        $cleaned = preg_replace('/\bSQLSTATE\[[^\]]*\](?:\s*\[\d+\])?\s*:?\s*/i', '', $cleaned) ?? $cleaned;
+
+        // Remove engine-specific syntax manual hints (e.g. MariaDB/MySQL server version)
+        $cleaned = preg_replace('/;\s*check the manual that corresponds to your [^;]*?server version[^.;]*/i', '', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace('/check the manual that corresponds to your [^;]*?server version[^.;]*/i', 'invalid query syntax', $cleaned) ?? $cleaned;
+
+        // Replace driver/engine/PDO exception class identifiers
+        $cleaned = preg_replace(
+            '/\b(?:PDOException|SQLite3?Exception|PostgreSQLException|MariaDBException|MySQLi?(?:_[a-zA-Z0-9_]+|Exception))\b\s*:?\s*/i',
+            'Database error: ',
+            $cleaned
+        ) ?? $cleaned;
+        // Replace remaining driver/engine/PDO identifiers
+        $cleaned = preg_replace('/\b(?:MariaDB|MySQLi?|SQLite3?|PostgreSQL|Postgres|PgSQL|ODBC|PDO)\b/i', 'database', $cleaned) ?? $cleaned;
+        // Collapse any repeated "Database error:" prefixes from chained exceptions
+        $cleaned = preg_replace('/(?:\bDatabase error:\s*){2,}/i', 'Database error: ', $cleaned) ?? $cleaned;
+
+        $cleaned = trim((string) (preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned), " \t\n\r\0\x0B:-;");
+
+        if ($cleaned === '') {
+            return 'Database query failed due to an execution error.';
+        }
+
+        return $cleaned;
+    }
+
     private function formatSqlError(string $rawMessage): string
     {
-        $msg = trim(preg_replace('/\s+/', ' ', $rawMessage) ?? $rawMessage);
+        $msg = self::scrubDatabaseError($rawMessage, false);
         if (strlen($msg) > 400) {
             $msg = substr($msg, 0, 397) . '...';
         }

@@ -51,11 +51,13 @@ class GraphQLController extends Controller
             $output = $result->toArray($debug);
             return response()->json($output);
         } catch (Throwable $e) {
+            $isDebug = (bool) config('app.debug', false);
+
             return response()->json([
                 'errors' => [
                     [
-                        'message' => $e->getMessage(),
-                        'trace' => config('app.debug') ? $e->getTraceAsString() : null,
+                        'message' => $isDebug ? $e->getMessage() : 'Internal server error.',
+                        'trace' => $isDebug ? $e->getTraceAsString() : null,
                     ]
                 ]
             ], 500);

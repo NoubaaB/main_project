@@ -87,6 +87,7 @@ class AiCrudExecutorService
         'ai_query_messages',
         'ai_tool_calls',
         'ai_attachments',
+        'ai_exports',
         'ai_mutation_proposals',
         'ai_mutation_audit_logs',
         'ai_data_entry_batches',
@@ -98,6 +99,8 @@ class AiCrudExecutorService
         'ai_change_evaluations',
         'ai_alert_deliveries',
         'ai_user_alert_preferences',
+        'ai_image_extraction_saves',
+        'charge_reminders',
         'chat_messages',
         'chat_conversations',
         'migrations',
@@ -671,7 +674,7 @@ class AiCrudExecutorService
         $cleanTable = strtolower(trim($table));
         $op = $this->normalizeOperation($operation);
 
-        if ($cleanTable === '' || in_array($cleanTable, self::FORBIDDEN_TABLES, true)) {
+        if ($cleanTable === '' || str_starts_with($cleanTable, 'ai_') || in_array($cleanTable, self::FORBIDDEN_TABLES, true)) {
             return [
                 'allowed' => false,
                 'required_permission' => 'system.protected',
@@ -766,7 +769,7 @@ class AiCrudExecutorService
             ];
         }
 
-        if (in_array($table, self::FORBIDDEN_TABLES, true)) {
+        if (str_starts_with($table, 'ai_') || in_array($table, self::FORBIDDEN_TABLES, true)) {
             return [
                 'ok' => false,
                 'executed' => false,

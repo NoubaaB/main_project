@@ -163,7 +163,6 @@ class AiProactiveMonitorService
             'enabled' => (bool) config('ai_proactive.enabled', false),
             'runtime_allowed' => $runtime['allowed'],
             'reason' => $runtime['reason'],
-            'environment' => (string) app()->environment(),
             'allow_in_production' => (bool) config('ai_proactive.allow_in_production', false),
             'event_driven_enabled' => (bool) config('ai_proactive.event_driven_enabled', false),
             'daily_report_enabled' => (bool) config('ai_proactive.daily_report_enabled', false),

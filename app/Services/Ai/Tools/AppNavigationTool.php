@@ -19,7 +19,7 @@ class AppNavigationTool implements AiToolInterface
 
     public function description(): string
     {
-        return 'Discover exact verified Vue application routes permitted for the current user (e.g. charges, production, shippings, warehouses, spare parts, invoices, workforce, settings) so navigation links and route_buttons always use real, RBAC-allowed paths.';
+        return 'Discover exact verified application routes permitted for the current user (e.g. charges, production, shippings, warehouses, spare parts, invoices, workforce, settings) so navigation links and route_buttons always use real, RBAC-allowed paths.';
     }
 
     public function parametersSchema(): array

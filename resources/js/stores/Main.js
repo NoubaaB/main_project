@@ -36,8 +36,6 @@ export const useMain = defineStore("main", {
             app_version: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.version) || versionJson.version || '1.0.2',
             app_build: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.build) || versionJson.build || 1,
             app_build_time: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.build_time) || versionJson.build_time || '',
-            app_commit: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.commit) || versionJson.commit || '',
-            app_env: (typeof window !== 'undefined' && window.__APP_VERSION_INFO__?.env) || versionJson.env || 'production',
             sidebar_mini: getInitialSidebarMini(),
             command_drawer: false,
             not_aviable_color: "grey",
@@ -168,8 +166,6 @@ export const useMain = defineStore("main", {
                     this.app_version = res.data.version || this.app_version;
                     this.app_build = res.data.build || this.app_build;
                     this.app_build_time = res.data.build_time || this.app_build_time;
-                    this.app_commit = res.data.commit || this.app_commit;
-                    this.app_env = res.data.environment || this.app_env;
                 }
             } catch (e) {
                 // Keep locally cached/injected version

@@ -96,12 +96,19 @@ const jsonStr = JSON.stringify(updatedData, null, 2) + '\n';
 // Write version.json (root)
 fs.writeFileSync(versionJsonPath, jsonStr, 'utf8');
 
-// Write resources/js/version.json
+// Write sanitized resources/js/version.json (client bundle: never expose commit/env)
+const clientVersionData = {
+  name: updatedData.name,
+  version: updatedData.version,
+  build: updatedData.build,
+  build_time: updatedData.build_time,
+};
+const clientJsonStr = JSON.stringify(clientVersionData, null, 2) + '\n';
 const jsDir = path.dirname(jsVersionJsonPath);
 if (!fs.existsSync(jsDir)) {
   fs.mkdirSync(jsDir, { recursive: true });
 }
-fs.writeFileSync(jsVersionJsonPath, jsonStr, 'utf8');
+fs.writeFileSync(jsVersionJsonPath, clientJsonStr, 'utf8');
 
 // Update package.json
 if (fs.existsSync(packageJsonPath)) {

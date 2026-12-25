@@ -139,7 +139,6 @@ function isNeverCachePath(pathname, href) {
     lowerPath === '/service-worker.js' ||
     lowerPath === '/sw.js' ||
     lowerPath === '/build/manifest.json' ||
-    lowerPath === '/sad_spa' ||
     lowerHref.includes('pusher') ||
     lowerHref.includes('sockjs')
   ) {

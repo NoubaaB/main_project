@@ -109,7 +109,13 @@ class AppVersionCommand extends Command
             if (!is_dir(dirname($jsVersionFile))) {
                 @mkdir(dirname($jsVersionFile), 0755, true);
             }
-            file_put_contents($jsVersionFile, $jsonString);
+            $clientVersionData = [
+                'name' => $data['name'] ?? 'Jupiter',
+                'version' => $data['version'],
+                'build' => $data['build'],
+                'build_time' => $data['build_time'],
+            ];
+            file_put_contents($jsVersionFile, json_encode($clientVersionData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
 
             if (file_exists($packageJsonFile)) {
                 $pkg = json_decode(file_get_contents($packageJsonFile), true);

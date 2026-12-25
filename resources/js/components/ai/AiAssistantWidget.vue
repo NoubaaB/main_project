@@ -1222,6 +1222,12 @@
                 ref="messagesScrollRef"
                 class="ai-messages-scroll ai-scroll-pane flex-grow-1 min-h-0 overflow-y-auto px-3 px-sm-5 py-4 pb-8 position-relative"
                 @scroll="onMessagesScroll"
+                @wheel.passive="onMessagesWheel"
+                @touchstart.passive="onMessagesTouchStart"
+                @touchmove.passive="onMessagesTouchMove"
+                @touchend.passive="onMessagesTouchEnd"
+                @pointerdown.passive="onMessagesPointerDown"
+                @keydown="onMessagesKeyDown"
               >
                 <!-- Loading Conversation Messages Skeleton (Zero-CLS Structural Mirror) -->
                 <div v-if="store.loadingMessages" class="ai-messages-inner d-flex flex-column ga-4 py-2">
@@ -1288,6 +1294,7 @@
                 <!-- Messages Feed -->
                 <div
                   v-else
+                  ref="messagesInnerRef"
                   class="ai-messages-inner"
                   :class="{ 'ai-messages-inner--expanded': expandedMessageKey !== null }"
                 >
@@ -1320,6 +1327,11 @@
                     @prompt="sendQuickPrompt"
                     @preview-attachment="(att) => openAttachmentPreview(att, false)"
                   />
+                  <div
+                    ref="messagesBottomAnchorRef"
+                    class="ai-messages-bottom-anchor"
+                    aria-hidden="true"
+                  />
                 </div>
               </div>
 
@@ -1334,7 +1346,7 @@
                   rounded="pill"
                   class="ai-scroll-bottom-btn text-white text-none font-weight-bold px-3"
                   prepend-icon="mdi-arrow-down"
-                  @click="scrollToBottom(true)"
+                  @click="scrollToBottom({ smooth: true, force: true })"
                 >
                   {{ $t('ai_scroll_to_bottom') }}
                 </v-btn>
@@ -1929,6 +1941,7 @@ import {
   mergeTranscriptAtCursor,
   formatDurationMmSs,
 } from '@/composables/useAiVoiceRecording';
+import { useAiChatAutoScroll } from '@/composables/useAiChatAutoScroll';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiChatMessage from './AiChatMessage.vue';
 import AiTriggersPanel from './AiTriggersPanel.vue';
@@ -1951,6 +1964,8 @@ const excelImporter = useAiExcelImporter();
 
 const shellRef = ref(null);
 const messagesScrollRef = ref(null);
+const messagesInnerRef = ref(null);
+const messagesBottomAnchorRef = ref(null);
 const fileInputRef = ref(null);
 const composerInputRef = ref(null);
 
@@ -1966,9 +1981,33 @@ const attachmentPreviewOpen = ref(false);
 const previewAttachmentRemovable = ref(false);
 const clearAllDialog = ref(false);
 const isDragOverFile = ref(false);
-const showScrollToBottom = ref(false);
 const expandedMessageKey = ref(null);
 const compactMoreMenuOpen = ref(false);
+
+const {
+  autoFollowEnabled,
+  showScrollToBottom,
+  pendingSubmitScroll,
+  onScroll: onMessagesScroll,
+  onWheel: onMessagesWheel,
+  onTouchStart: onMessagesTouchStart,
+  onTouchMove: onMessagesTouchMove,
+  onTouchEnd: onMessagesTouchEnd,
+  onPointerDown: onMessagesPointerDown,
+  onKeyDown: onMessagesKeyDown,
+  scrollToBottom,
+  requestSmoothScrollToLatest,
+  flushPendingSubmitScroll,
+  snapToBottom,
+  followOnContentChange,
+  attachContentObserver,
+  detachContentObserver,
+  cleanup: cleanupAutoScroll,
+} = useAiChatAutoScroll({
+  getScrollEl: () => messagesScrollRef.value,
+  getContentEl: () => messagesInnerRef.value,
+  threshold: 120,
+});
 
 function createReusableTemplate() {
   let renderFn = null;
@@ -3339,29 +3378,56 @@ async function confirmClearAll() {
 }
 
 /* ── Auto-Scroll Management ──────────────────────────── */
-function onMessagesScroll() {
-  const el = messagesScrollRef.value;
-  if (!el) return;
-  const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-  showScrollToBottom.value = distFromBottom > 120;
-}
-
-function scrollToBottom(force = false) {
-  const el = messagesScrollRef.value;
-  if (!el) return;
-  if (force || !showScrollToBottom.value) {
-    el.scrollTo({ top: el.scrollHeight, behavior: force ? 'smooth' : 'auto' });
+watch(
+  () => store.scrollToBottomNonce,
+  (nonce) => {
+    if (nonce > 0) {
+      requestSmoothScrollToLatest();
+    }
   }
-}
+);
+
+watch(
+  [() => store.isOpen, () => store.activeTab, () => Boolean(messagesScrollRef.value)],
+  ([open, tab, hasScrollEl]) => {
+    if (open && tab === 'chat' && hasScrollEl && pendingSubmitScroll.value) {
+      flushPendingSubmitScroll();
+    }
+  },
+  { flush: 'post' }
+);
+
+watch(
+  [messagesInnerRef, () => store.isOpen, () => store.activeTab],
+  ([innerEl, open, tab]) => {
+    if (open && tab === 'chat' && innerEl) {
+      attachContentObserver(innerEl);
+    } else {
+      detachContentObserver();
+    }
+  },
+  { flush: 'post' }
+);
 
 watch(
   () => {
     const list = store.currentMessages;
     const last = list[list.length - 1];
-    return [list.length, last?.content?.length || 0, last?.reasoning?.length || 0, last?.ui_components?.length || 0];
+    return [
+      list.length,
+      last?.content?.length || 0,
+      last?.reasoning?.length || 0,
+      last?.ui_components?.length || 0,
+      last?.stage || null,
+      Boolean(last?.isThinking),
+      last?.tool_calls?.length || 0,
+      Boolean(last?.action_payload),
+      Boolean(last?.error_message),
+      Boolean(last?.isStreaming),
+    ];
   },
   () => {
-    nextTick(() => scrollToBottom(false));
+    nextTick(() => followOnContentChange());
   }
 );
 
@@ -3372,6 +3438,10 @@ watch(
       voice.cleanup({ resetResult: true });
       showVoiceReviewStrip.value = false;
       preDictationDraft.value = null;
+      if (newId === null && store.currentMessages.length === 0) {
+        showScrollToBottom.value = false;
+        autoFollowEnabled.value = true;
+      }
     }
     if (oldId !== null && newId !== oldId) {
       expandedMessageKey.value = null;
@@ -3405,16 +3475,27 @@ watch(
     voice.cleanup({ resetResult: true });
     showVoiceReviewStrip.value = false;
     preDictationDraft.value = null;
+    if (store.currentMessages.length === 0) {
+      showScrollToBottom.value = false;
+      autoFollowEnabled.value = true;
+    } else {
+      nextTick(() => onMessagesScroll());
+    }
   }
 );
 
 watch(
   () => store.loadingMessages,
-  (loading) => {
-    if (!loading) {
-      nextTick(() => onMessagesScroll());
+  (loading, prevLoading) => {
+    if (prevLoading && !loading) {
+      if (pendingSubmitScroll.value) {
+        flushPendingSubmitScroll();
+      } else {
+        snapToBottom();
+      }
     }
-  }
+  },
+  { flush: 'post' }
 );
 
 /* ── Global Resize, Keyboard Shortcut & WebSocket Listeners ── */
@@ -3520,6 +3601,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   voice.cleanup({ resetResult: true });
+  cleanupAutoScroll();
   detachShellObserver();
   if (boxExpandResizeTimer) clearTimeout(boxExpandResizeTimer);
   if (layoutResizeTimer) clearTimeout(layoutResizeTimer);
@@ -3743,6 +3825,13 @@ onBeforeUnmount(() => {
   right: 16px;
   left: auto;
   z-index: 15;
+  transition:
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.ai-scroll-bottom-btn:active {
+  transform: scale(0.97);
 }
 
 .ai-composer-textarea :deep(.v-field) {

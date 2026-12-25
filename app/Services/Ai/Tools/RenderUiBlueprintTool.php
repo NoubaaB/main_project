@@ -37,7 +37,7 @@ class RenderUiBlueprintTool implements AiToolInterface
 
     public function description(): string
     {
-        return 'Validate and emit declarative rich UI blocks (kpi_cards, data_table, apex_chart, comparison_grid, alert_banner, route_buttons) so the frontend renders interactive cards, charts, tables, and RBAC-verified navigation buttons via AiDynamicRenderer.vue.';
+        return 'Validate and emit declarative rich UI blocks (kpi_cards, data_table, apex_chart, comparison_grid, alert_banner, route_buttons) so the interface renders interactive cards, charts, tables, and RBAC-verified navigation buttons.';
     }
 
     public function parametersSchema(): array

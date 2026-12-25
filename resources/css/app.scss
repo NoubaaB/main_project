@@ -1829,6 +1829,12 @@ body,
   overscroll-behavior: contain;
 }
 
+.ai-messages-bottom-anchor {
+  height: 1px;
+  flex-shrink: 0;
+  scroll-margin-bottom: 16px;
+}
+
 /* ── Shared AI Elevated Cards, Tables & Outlined Inputs ── */
 .ai-card-surface {
   background: var(--ai-surface);

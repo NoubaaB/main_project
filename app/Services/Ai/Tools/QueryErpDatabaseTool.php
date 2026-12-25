@@ -664,6 +664,8 @@ class QueryErpDatabaseTool implements AiToolInterface
             }
         }
 
+        $authorizedSet = array_fill_keys(array_map('strtolower', array_keys($authorized)), true);
+
         $matched = [];
         foreach ($authorized as $tableName => $meta) {
             if (!empty($requestedTables) && !in_array($tableName, $requestedTables, true)) {
@@ -699,8 +701,14 @@ class QueryErpDatabaseTool implements AiToolInterface
                 'model' => $meta['model'] ?? null,
                 'soft_deletes' => (bool) ($meta['soft_deletes'] ?? false),
                 'columns' => $columns,
-                'foreign_keys' => $meta['foreign_keys'] ?? [],
-                'relationships' => $meta['relationships'] ?? [],
+                'foreign_keys' => $this->schemaInspector->filterForeignKeysToAuthorized(
+                    is_array($meta['foreign_keys'] ?? null) ? $meta['foreign_keys'] : [],
+                    $authorizedSet
+                ),
+                'relationships' => $this->schemaInspector->filterRelationshipsToAuthorized(
+                    is_array($meta['relationships'] ?? null) ? $meta['relationships'] : [],
+                    $authorizedSet
+                ),
                 'scopes' => $meta['scopes'] ?? [],
             ];
         }
@@ -728,7 +736,6 @@ class QueryErpDatabaseTool implements AiToolInterface
             'ok' => true,
             'mode' => 'describe_schema',
             'tool_kind' => 'schema_introspection',
-            'driver' => $this->schemaInspector->getDatabaseDriver(),
             'authorized_table_count' => count($authorized),
             'matched_count' => count($matched),
             'tables' => $detailedTables,
@@ -827,6 +834,19 @@ class QueryErpDatabaseTool implements AiToolInterface
             $query->whereNull("{$primaryTable}.deleted_at");
         }
 
+        // Never expose SMTP/recovery diagnostic keys from company_settings via AI queries or exports
+        if ($primaryTable === 'company_settings' && isset($tableColumns['company_settings']['key'])) {
+            $keyCol = $grammar->wrap('company_settings.key');
+            $query->where(function ($q) use ($keyCol): void {
+                $q->whereNull('company_settings.key')
+                    ->orWhere(function ($q2) use ($keyCol): void {
+                        $q2->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['recovery_%'])
+                            ->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['smtp_%'])
+                            ->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['mail_%']);
+                    });
+            });
+        }
+
         // 2. Validate & apply joins
         $activeTables = [$primaryTable];
         foreach ($joins as $j) {
@@ -845,18 +865,41 @@ class QueryErpDatabaseTool implements AiToolInterface
             }
 
             $jSoftDeletes = $this->hasSoftDeletes($tableMeta[$jTable], $tableColumns[$jTable]);
+            $jFilterCompanySettings = $jTable === 'company_settings' && isset($tableColumns['company_settings']['key']);
 
             if (($j['type'] ?? 'inner') === 'left') {
-                $query->leftJoin($jTable, function (JoinClause $join) use ($first, $second, $jSoftDeletes, $jTable): void {
+                $query->leftJoin($jTable, function (JoinClause $join) use ($first, $second, $jSoftDeletes, $jTable, $jFilterCompanySettings, $grammar): void {
                     $join->on($first['qualified'], '=', $second['qualified']);
                     if ($jSoftDeletes) {
                         $join->whereNull("{$jTable}.deleted_at");
+                    }
+                    if ($jFilterCompanySettings) {
+                        $keyCol = $grammar->wrap('company_settings.key');
+                        $join->where(function ($jq) use ($keyCol): void {
+                            $jq->whereNull('company_settings.key')
+                                ->orWhere(function ($jq2) use ($keyCol): void {
+                                    $jq2->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['recovery_%'])
+                                        ->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['smtp_%'])
+                                        ->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['mail_%']);
+                                });
+                        });
                     }
                 });
             } else {
                 $query->join($jTable, $first['qualified'], '=', $second['qualified']);
                 if ($jSoftDeletes) {
                     $query->whereNull("{$jTable}.deleted_at");
+                }
+                if ($jFilterCompanySettings) {
+                    $keyCol = $grammar->wrap('company_settings.key');
+                    $query->where(function ($q) use ($keyCol): void {
+                        $q->whereNull('company_settings.key')
+                            ->orWhere(function ($q2) use ($keyCol): void {
+                                $q2->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['recovery_%'])
+                                    ->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['smtp_%'])
+                                    ->whereRaw("LOWER({$keyCol}) NOT LIKE ?", ['mail_%']);
+                            });
+                    });
                 }
             }
         }
@@ -1375,7 +1418,7 @@ class QueryErpDatabaseTool implements AiToolInterface
             'duration_ms' => $durationMs,
             'tables_referenced' => $requestedTables,
             'error' => $canViewSql
-                ? mb_substr(trim((string) (preg_replace('/\s+/', ' ', $msg) ?? $msg)), 0, 400)
+                ? mb_substr(ErpSchemaInspector::scrubDatabaseError($msg, false), 0, 400)
                 : $this->sanitizeErrorForNonSqlUser($msg, $isTimeout),
         ];
     }
@@ -1618,11 +1661,7 @@ class QueryErpDatabaseTool implements AiToolInterface
             return 'Database query exceeded the execution time limit.';
         }
 
-        $cleaned = preg_replace('/\s*\((?:Connection:\s*[^,)]+,\s*)?SQL:[\s\S]*$/i', '', $rawMsg) ?? $rawMsg;
-        $cleaned = preg_replace('/\b(?:SELECT|WITH)\s+[\s\S]*?\b(?:FROM|JOIN|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT)\b[\s\S]*$/i', '', $cleaned) ?? $cleaned;
-        $cleaned = preg_replace('/\bSQL:\s*[\s\S]*$/i', '', $cleaned) ?? $cleaned;
-        $cleaned = trim((string) (preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned), " \t\n\r\0\x0B:-");
-
+        $cleaned = ErpSchemaInspector::scrubDatabaseError($rawMsg, true);
         if ($cleaned === '') {
             return 'Database query failed due to an execution error.';
         }

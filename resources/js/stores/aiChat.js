@@ -745,6 +745,7 @@ export const useAiChat = defineStore('aiChat', () => {
   const messages = ref([]);
   const incognitoMessages = ref([]);
   const streaming = ref(false);
+  const scrollToBottomNonce = ref(0);
   const abortController = ref(null);
   const replyToMessage = ref(null);
   const lastExcelData = ref(null);
@@ -814,11 +815,16 @@ export const useAiChat = defineStore('aiChat', () => {
     daily_report_enabled: false,
     daily_report_email_enabled: false,
     ai_narrative_enabled: false,
-    environment: '',
     mutations_enabled: false,
     execution_allowed: false,
     cooldown_minutes: 240,
   });
+
+  function mergeProactiveStatus(incoming) {
+    if (!incoming || typeof incoming !== 'object') return;
+    const { environment: _ignoredEnv, ...safeStatus } = incoming;
+    proactiveStatus.value = { ...proactiveStatus.value, ...safeStatus };
+  }
   const proactiveLoading = ref(false);
   const proactiveReportsLoading = ref(false);
   const proactiveRunning = ref(false);
@@ -2061,6 +2067,7 @@ export const useAiChat = defineStore('aiChat', () => {
     voiceCapabilitiesPromise = null;
     messages.value = [];
     incognitoMessages.value = [];
+    scrollToBottomNonce.value = 0;
     conversations.value = [];
     activeConversationId.value = null;
     toolHistory.value = [];
@@ -2116,7 +2123,6 @@ export const useAiChat = defineStore('aiChat', () => {
       daily_report_enabled: false,
       daily_report_email_enabled: false,
       ai_narrative_enabled: false,
-      environment: '',
       mutations_enabled: false,
       execution_allowed: false,
       cooldown_minutes: 240,
@@ -2732,6 +2738,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
     targetList.push(userMsg);
     targetList.push(assistantMsg);
+    scrollToBottomNonce.value += 1;
 
     // Get reactive proxies inside targetList so mutations trigger immediate re-renders
     const reactiveUserMsg = targetList[targetList.length - 2];
@@ -5870,7 +5877,7 @@ export const useAiChat = defineStore('aiChat', () => {
     try {
       const { data } = await axios.get('/api/ai/proactive/alerts', { params });
       if (data?.status && typeof data.status === 'object') {
-        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+        mergeProactiveStatus(data.status);
       }
       if (data?.counts && typeof data.counts === 'object') {
         proactiveCounts.value = { ...proactiveCounts.value, ...data.counts };
@@ -5885,7 +5892,7 @@ export const useAiChat = defineStore('aiChat', () => {
       const statusCode = err?.response?.status;
       const errData = err?.response?.data || {};
       if (errData?.status && typeof errData.status === 'object') {
-        proactiveStatus.value = { ...proactiveStatus.value, ...errData.status };
+        mergeProactiveStatus(errData.status);
       }
       if (!silent) {
         showSummarySnackbar({
@@ -5909,7 +5916,7 @@ export const useAiChat = defineStore('aiChat', () => {
     try {
       const { data } = await axios.post('/api/ai/proactive/run');
       if (data?.status && typeof data.status === 'object') {
-        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+        mergeProactiveStatus(data.status);
       }
       await fetchProactiveAlerts(null, { silent: true });
 
@@ -5936,7 +5943,7 @@ export const useAiChat = defineStore('aiChat', () => {
       const errCode = String(errData?.code || errData?.error || '');
 
       if (errData?.status && typeof errData.status === 'object') {
-        proactiveStatus.value = { ...proactiveStatus.value, ...errData.status };
+        mergeProactiveStatus(errData.status);
       }
 
       if (statusCode === 403 && (errCode === 'proactive_disabled' || /disabled/i.test(String(errData?.message || '')))) {
@@ -6081,7 +6088,7 @@ export const useAiChat = defineStore('aiChat', () => {
     try {
       const { data } = await axios.get('/api/ai/proactive/reports');
       if (data?.status && typeof data.status === 'object') {
-        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+        mergeProactiveStatus(data.status);
       }
       proactiveReports.value = Array.isArray(data?.reports) ? data.reports : [];
       return data;
@@ -6300,7 +6307,7 @@ export const useAiChat = defineStore('aiChat', () => {
       const obs = data?.observability || data;
       proactiveObservability.value = obs || null;
       if (data?.status && typeof data.status === 'object') {
-        proactiveStatus.value = { ...proactiveStatus.value, ...data.status };
+        mergeProactiveStatus(data.status);
       }
       return proactiveObservability.value;
     } catch (err) {
@@ -6741,6 +6748,7 @@ export const useAiChat = defineStore('aiChat', () => {
     incognitoMessages,
     currentMessages,
     streaming,
+    scrollToBottomNonce,
     replyToMessage,
     // Multimodal Attachments
     pendingAttachments,

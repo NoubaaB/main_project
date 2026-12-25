@@ -1100,16 +1100,6 @@
 
           <div class="d-flex align-center flex-wrap ga-2">
             <v-chip
-              v-if="store.proactiveStatus?.environment"
-              size="x-small"
-              color="#42A5F5"
-              variant="tonal"
-              class="font-weight-bold"
-            >
-              {{ $t('ai_proactive_env_label') }}: {{ store.proactiveStatus.environment }}
-            </v-chip>
-
-            <v-chip
               size="x-small"
               :color="store.proactiveStatus?.event_driven_enabled ? 'success' : '#42A5F5'"
               variant="tonal"

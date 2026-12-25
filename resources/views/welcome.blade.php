@@ -31,7 +31,17 @@
                 document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
             } catch(e) {}
         })();
-        window.__APP_VERSION_INFO__ = {!! json_encode(file_exists(base_path('version.json')) ? json_decode(file_get_contents(base_path('version.json')), true) : ['name' => 'Jupiter', 'version' => '1.0.2', 'build' => 1]) !!};
+        @php
+            $__rawVersion = file_exists(base_path('version.json')) ? json_decode(file_get_contents(base_path('version.json')), true) : [];
+            $__rawVersion = is_array($__rawVersion) ? $__rawVersion : [];
+            $__publicVersionInfo = [
+                'name' => $__rawVersion['name'] ?? config('app.name', 'Jupiter'),
+                'version' => $__rawVersion['version'] ?? '1.0.2',
+                'build' => $__rawVersion['build'] ?? 1,
+                'build_time' => $__rawVersion['build_time'] ?? null,
+            ];
+        @endphp
+        window.__APP_VERSION_INFO__ = {!! json_encode($__publicVersionInfo, JSON_UNESCAPED_SLASHES) !!};
         window.__WS_CONFIG__ = {
             appKey: "{{ env('REVERB_APP_KEY', 'bqaxiguwwluoutcadzq2') }}",
             tunnelHost: "{{ env('TUNNEL_REVERB_HOST', 'brotherhoodsocket.congelationvillamar.com') }}",

@@ -281,7 +281,7 @@
     "ai_model_access_control": "Control de Acceso al Modelo de IA",
     "ai_model_available": "Disponible",
     "ai_model_ctx": "{ctx} ctx",
-    "ai_model_label": "Gemini 3.5 Flash • Inteligencia Jupiter",
+    "ai_model_label": "Inteligencia Jupiter",
     "ai_model_load_failed": "Error al cargar el modelo de IA",
     "ai_model_loaded": "Cargado",
     "ai_model_loaded_toast": "{model} está cargado y listo",
