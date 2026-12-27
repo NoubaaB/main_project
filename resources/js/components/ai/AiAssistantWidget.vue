@@ -6,51 +6,58 @@
     <div
       v-if="!store.isOpen"
       class="ai-fab-anchor"
-      :class="{ 'ai-fab-anchor--dragging': isDraggingFab }"
+      :class="{
+        'v-theme--dark': main.is_dark,
+        'v-theme--light': !main.is_dark,
+        'ai-fab-anchor--dragging': isDraggingFab,
+      }"
       :style="fabStyle"
       @pointerdown="onFabPointerDown"
     >
       <v-tooltip location="left">
         <template #activator="{ props: tipProps }">
           <v-badge
-            v-if="store.streaming || store.proactiveCriticalUnreadCount > 0 || store.proactiveUnreadCount > 0 || store.activeTriggerCount > 0"
-            :content="store.streaming ? '•••' : formatHeaderBadge(store.proactiveCriticalUnreadCount || store.proactiveUnreadCount || store.activeTriggerCount)"
-            :color="store.streaming ? 'success' : (store.proactiveCriticalUnreadCount > 0 ? 'error' : (store.proactiveUnreadCount > 0 ? 'amber-darken-2' : '#1565C0'))"
+            :model-value="showFabBadge"
+            :color="fabBadgeDisplay.color"
+            class="ai-fab-badge"
+            :class="{ 'ai-fab-badge--working': fabBadgeDisplay.working }"
+            :aria-label="isFabWorking ? $t('thinking_in_progress') : undefined"
+            transition="ai-fab-badge-pop"
             offset-x="4"
             offset-y="4"
           >
+            <template #badge>
+              <span
+                v-if="fabBadgeDisplay.working"
+                class="ai-fab-wave-dots"
+                aria-hidden="true"
+              >
+                <span class="ai-fab-wave-dot" />
+                <span class="ai-fab-wave-dot" />
+                <span class="ai-fab-wave-dot" />
+              </span>
+              <span v-else>{{ fabBadgeDisplay.count }}</span>
+            </template>
+
             <v-btn
               v-bind="tipProps"
               icon
               size="56"
               class="ai-fab-trigger elevation-8"
-              :aria-label="$t('ai_open_assistant')"
+              :aria-label="fabAriaLabel"
               @mouseenter="fabHovered = true"
               @mouseleave="fabHovered = false"
               @click="onFabClick"
             >
               <v-icon size="27" color="white">
-                {{ (fabHovered || store.streaming) ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
+                {{ (fabHovered || isFabWorking) ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
               </v-icon>
             </v-btn>
           </v-badge>
-          <v-btn
-            v-else
-            v-bind="tipProps"
-            icon
-            size="56"
-            class="ai-fab-trigger elevation-8"
-            :aria-label="$t('ai_open_assistant')"
-            @mouseenter="fabHovered = true"
-            @mouseleave="fabHovered = false"
-            @click="onFabClick"
-          >
-            <v-icon size="27" color="white">
-              {{ fabHovered ? 'mdi-robot-excited-outline' : 'mdi-robot-outline' }}
-            </v-icon>
-          </v-btn>
         </template>
-        <span>{{ $t('ai_open_assistant') }} (Alt+A)</span>
+        <span>
+          {{ $t('ai_open_assistant') }} (Alt+A)<template v-if="isFabWorking"> · {{ $t('thinking_in_progress') }}</template>
+        </span>
       </v-tooltip>
     </div>
 
@@ -1997,8 +2004,9 @@ const {
   onKeyDown: onMessagesKeyDown,
   scrollToBottom,
   requestSmoothScrollToLatest,
+  requestConversationOpenScroll,
   flushPendingSubmitScroll,
-  snapToBottom,
+  resetScrollState,
   followOnContentChange,
   attachContentObserver,
   detachContentObserver,
@@ -2006,6 +2014,13 @@ const {
 } = useAiChatAutoScroll({
   getScrollEl: () => messagesScrollRef.value,
   getContentEl: () => messagesInnerRef.value,
+  isContentReady: () => (
+    Boolean(store.isOpen)
+    && store.activeTab === 'chat'
+    && !store.loadingMessages
+    && Boolean(messagesInnerRef.value)
+    && store.currentMessages.length > 0
+  ),
   threshold: 120,
 });
 
@@ -2389,6 +2404,58 @@ function resetWindowLayout() {
 /* ── Draggable Floating Robot FAB ────────────────────── */
 let fabDragState = null;
 let fabDraggedDistance = 0;
+
+const isFabWorking = computed(() => Boolean(
+  store.streaming
+  || store.voiceTranscribing
+  || store.switchingModel
+  || store.imageExtractionAnalyzing
+  || store.proactiveRunning
+  || store.proactiveGeneratingReport
+  || store.mutationExecuting
+));
+
+const showFabBadge = computed(() => (
+  isFabWorking.value
+  || store.proactiveCriticalUnreadCount > 0
+  || store.proactiveUnreadCount > 0
+  || store.activeTriggerCount > 0
+));
+
+const fabBadgeCount = computed(() => formatHeaderBadge(
+  store.proactiveCriticalUnreadCount
+  || store.proactiveUnreadCount
+  || store.activeTriggerCount
+));
+
+const fabBadgeColor = computed(() => {
+  if (isFabWorking.value) return 'success';
+  if (store.proactiveCriticalUnreadCount > 0) return 'error';
+  if (store.proactiveUnreadCount > 0) return 'amber-darken-2';
+  return '#1565C0';
+});
+
+// Latch the last visible badge payload so the 140ms leave transition never flashes an empty blue circle.
+const fabBadgeDisplay = ref({
+  working: false,
+  color: 'success',
+  count: '',
+});
+
+watch(
+  [showFabBadge, isFabWorking, fabBadgeColor, fabBadgeCount],
+  ([visible, working, color, count]) => {
+    if (!visible) return;
+    fabBadgeDisplay.value = { working, color, count };
+  },
+  { immediate: true, flush: 'sync' }
+);
+
+const fabAriaLabel = computed(() => (
+  isFabWorking.value
+    ? `${t('ai_open_assistant')} — ${t('thinking_in_progress')}`
+    : t('ai_open_assistant')
+));
 
 const fabStyle = computed(() => {
   const pos = store.fabPosition || { right: 26, bottom: 26 };
@@ -3384,13 +3451,30 @@ watch(
     if (nonce > 0) {
       requestSmoothScrollToLatest();
     }
-  }
+  },
+  { flush: 'sync' }
 );
 
 watch(
-  [() => store.isOpen, () => store.activeTab, () => Boolean(messagesScrollRef.value)],
-  ([open, tab, hasScrollEl]) => {
-    if (open && tab === 'chat' && hasScrollEl && pendingSubmitScroll.value) {
+  () => store.conversationOpenScrollNonce,
+  (nonce) => {
+    if (nonce > 0) {
+      requestConversationOpenScroll();
+    }
+  },
+  { flush: 'sync' }
+);
+
+watch(
+  [
+    () => store.isOpen,
+    () => store.activeTab,
+    () => store.loadingMessages,
+    () => Boolean(messagesScrollRef.value),
+    () => Boolean(messagesInnerRef.value),
+  ],
+  ([open, tab, loading, hasScrollEl, hasInnerEl]) => {
+    if (open && tab === 'chat' && !loading && hasScrollEl && hasInnerEl && pendingSubmitScroll.value) {
       flushPendingSubmitScroll();
     }
   },
@@ -3407,6 +3491,86 @@ watch(
     }
   },
   { flush: 'post' }
+);
+
+watch(
+  () => store.activeConversationId,
+  (newId, oldId) => {
+    if (newId !== oldId) {
+      voice.cleanup({ resetResult: true });
+      showVoiceReviewStrip.value = false;
+      preDictationDraft.value = null;
+      if (newId === null && store.currentMessages.length === 0) {
+        resetScrollState();
+      } else if (
+        newId !== null
+        && !store.loadingMessages
+        && !store.streaming
+        && store.currentMessages.length > 0
+        && !pendingSubmitScroll.value
+      ) {
+        requestConversationOpenScroll();
+      }
+    }
+    if (oldId !== null && newId !== oldId) {
+      expandedMessageKey.value = null;
+    }
+  }
+);
+
+watch(
+  () => store.isOpen,
+  (open, prevOpen) => {
+    if (!open) {
+      voice.cleanup({ resetResult: false });
+      showVoiceReviewStrip.value = false;
+    } else if (
+      !prevOpen
+      && store.activeTab === 'chat'
+      && !store.loadingMessages
+      && store.currentMessages.length > 0
+      && !pendingSubmitScroll.value
+    ) {
+      requestConversationOpenScroll();
+    }
+  }
+);
+
+watch(
+  () => store.activeTab,
+  (tab, prevTab) => {
+    if (tab !== 'chat') {
+      voice.cleanup({ resetResult: false });
+    } else if (
+      prevTab !== 'chat'
+      && store.isOpen
+      && !store.loadingMessages
+      && store.currentMessages.length > 0
+      && !pendingSubmitScroll.value
+    ) {
+      requestConversationOpenScroll();
+    }
+  }
+);
+
+watch(
+  () => store.incognito,
+  () => {
+    expandedMessageKey.value = null;
+    voice.cleanup({ resetResult: true });
+    showVoiceReviewStrip.value = false;
+    preDictationDraft.value = null;
+    if (store.currentMessages.length === 0) {
+      resetScrollState();
+    } else if (
+      store.isOpen
+      && store.activeTab === 'chat'
+      && !store.loadingMessages
+      && !pendingSubmitScroll.value
+    ) {
+      requestConversationOpenScroll();
+    }
+  }
 );
 
 watch(
@@ -3432,66 +3596,21 @@ watch(
 );
 
 watch(
-  () => store.activeConversationId,
-  (newId, oldId) => {
-    if (newId !== oldId) {
-      voice.cleanup({ resetResult: true });
-      showVoiceReviewStrip.value = false;
-      preDictationDraft.value = null;
-      if (newId === null && store.currentMessages.length === 0) {
-        showScrollToBottom.value = false;
-        autoFollowEnabled.value = true;
-      }
-    }
-    if (oldId !== null && newId !== oldId) {
-      expandedMessageKey.value = null;
-    }
-  }
-);
-
-watch(
-  () => store.isOpen,
-  (open) => {
-    if (!open) {
-      voice.cleanup({ resetResult: false });
-      showVoiceReviewStrip.value = false;
-    }
-  }
-);
-
-watch(
-  () => store.activeTab,
-  (tab) => {
-    if (tab !== 'chat') {
-      voice.cleanup({ resetResult: false });
-    }
-  }
-);
-
-watch(
-  () => store.incognito,
-  () => {
-    expandedMessageKey.value = null;
-    voice.cleanup({ resetResult: true });
-    showVoiceReviewStrip.value = false;
-    preDictationDraft.value = null;
-    if (store.currentMessages.length === 0) {
-      showScrollToBottom.value = false;
-      autoFollowEnabled.value = true;
-    } else {
-      nextTick(() => onMessagesScroll());
-    }
-  }
-);
-
-watch(
   () => store.loadingMessages,
   (loading, prevLoading) => {
+    if (loading && !prevLoading) {
+      resetScrollState();
+      return;
+    }
     if (prevLoading && !loading) {
+      if (store.currentMessages.length === 0) {
+        resetScrollState();
+        return;
+      }
       if (pendingSubmitScroll.value) {
         flushPendingSubmitScroll();
       } else {
-        snapToBottom();
+        requestConversationOpenScroll();
       }
     }
   },

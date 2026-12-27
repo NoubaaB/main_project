@@ -63,8 +63,11 @@ const UPWARD_SCROLL_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 export function useAiChatAutoScroll({
   getScrollEl,
   getContentEl = () => null,
+  isContentReady = () => true,
   threshold = 120,
   settleMs = 450,
+  maxProgrammaticMs = 4000,
+  openSettleMs = 1200,
   prefersReducedMotionFn = defaultPrefersReducedMotion,
 } = {}) {
   const autoFollowEnabled = ref(true);
@@ -73,6 +76,11 @@ export function useAiChatAutoScroll({
 
   let isProgrammaticScrolling = false;
   let programmaticTimer = null;
+  let programmaticStartedAt = 0;
+  let lastProgrammaticScrollTop = null;
+  let isOpenSettling = false;
+  let openSettleTimer = null;
+  let pendingOpenSettle = false;
   let raf1 = null;
   let raf2 = null;
   let pendingRunToken = 0;
@@ -95,6 +103,14 @@ export function useAiChatAutoScroll({
       return typeof getContentEl === 'function' ? getContentEl() : null;
     } catch {
       return null;
+    }
+  }
+
+  function resolveContentReady() {
+    try {
+      return typeof isContentReady === 'function' ? Boolean(isContentReady()) : true;
+    } catch {
+      return true;
     }
   }
 
@@ -122,28 +138,74 @@ export function useAiChatAutoScroll({
     raf2 = null;
   }
 
+  function clearOpenSettleWindow() {
+    isOpenSettling = false;
+    if (openSettleTimer !== null) {
+      clearTimeout(openSettleTimer);
+      openSettleTimer = null;
+    }
+  }
+
+  function armOpenSettleWindow(durationMs = openSettleMs) {
+    clearOpenSettleWindow();
+    if (disposed || !(durationMs > 0)) return;
+    isOpenSettling = true;
+    openSettleTimer = setTimeout(() => {
+      openSettleTimer = null;
+      isOpenSettling = false;
+    }, durationMs);
+  }
+
   function clearProgrammaticLock() {
     isProgrammaticScrolling = false;
+    programmaticStartedAt = 0;
+    lastProgrammaticScrollTop = null;
     if (programmaticTimer !== null) {
       clearTimeout(programmaticTimer);
       programmaticTimer = null;
     }
   }
 
-  function armProgrammaticLock(durationMs = settleMs) {
+  function armProgrammaticLock(durationMs = settleMs, { preserveStart = false } = {}) {
+    const now = Date.now();
+    if (!preserveStart || !isProgrammaticScrolling || programmaticStartedAt === 0) {
+      programmaticStartedAt = now;
+      const el = resolveScrollEl();
+      lastProgrammaticScrollTop = el ? (Number(el.scrollTop) || 0) : null;
+    }
+
     isProgrammaticScrolling = true;
     if (programmaticTimer !== null) {
       clearTimeout(programmaticTimer);
+      programmaticTimer = null;
     }
+
+    const elapsed = Math.max(0, now - programmaticStartedAt);
+    const remainingCap = Math.max(0, maxProgrammaticMs - elapsed);
+    const effectiveDelay = preserveStart
+      ? Math.min(durationMs, remainingCap)
+      : Math.min(durationMs, maxProgrammaticMs);
+
+    if (effectiveDelay <= 0) {
+      clearProgrammaticLock();
+      const el = resolveScrollEl();
+      if (el && isNearBottom(el, threshold)) {
+        showScrollToBottom.value = false;
+      }
+      return;
+    }
+
     programmaticTimer = setTimeout(() => {
       programmaticTimer = null;
       isProgrammaticScrolling = false;
+      programmaticStartedAt = 0;
+      lastProgrammaticScrollTop = null;
       const el = resolveScrollEl();
       if (!el) return;
       if (isNearBottom(el, threshold)) {
         showScrollToBottom.value = false;
       }
-    }, durationMs);
+    }, effectiveDelay);
   }
 
   function performScroll(el, behavior) {
@@ -180,6 +242,27 @@ export function useAiChatAutoScroll({
     return true;
   }
 
+  function checkTouchMoveUpwardIntent(event) {
+    const currentY = event?.touches?.[0]?.clientY;
+    if (typeof currentY !== 'number') return false;
+    if (lastTouchY === null) {
+      lastTouchY = currentY;
+      return false;
+    }
+    const delta = currentY - lastTouchY;
+    if (delta < 0) {
+      lastTouchY = currentY;
+      return false;
+    }
+    // Finger moving downward scrolls viewport upward toward older history;
+    // preserve anchor across small high-refresh-rate (120Hz) increments until > 4px.
+    if (delta > 4) {
+      lastTouchY = currentY;
+      return true;
+    }
+    return false;
+  }
+
   function onUserScrollIntent(event = null) {
     if (disposed) return false;
 
@@ -191,21 +274,14 @@ export function useAiChatAutoScroll({
         return false;
       }
       if (event.type === 'touchmove') {
-        const currentY = event.touches?.[0]?.clientY;
-        if (typeof currentY !== 'number') return false;
-        if (lastTouchY === null) {
-          lastTouchY = currentY;
-          return false;
-        }
-        const delta = currentY - lastTouchY;
-        lastTouchY = currentY;
-        // Finger moving downward scrolls viewport upward toward older history
-        if (delta <= 4) return false;
+        if (!checkTouchMoveUpwardIntent(event)) return false;
       }
     }
 
     cancelPendingFrames();
     clearProgrammaticLock();
+    clearOpenSettleWindow();
+    pendingOpenSettle = false;
     pendingSubmitScroll.value = false;
     autoFollowEnabled.value = false;
 
@@ -227,15 +303,7 @@ export function useAiChatAutoScroll({
   }
 
   function onTouchMove(event) {
-    const currentY = event?.touches?.[0]?.clientY;
-    if (typeof currentY !== 'number') return false;
-    if (lastTouchY === null) {
-      lastTouchY = currentY;
-      return false;
-    }
-    const delta = currentY - lastTouchY;
-    lastTouchY = currentY;
-    if (delta > 4) {
+    if (checkTouchMoveUpwardIntent(event)) {
       return onUserScrollIntent();
     }
     return false;
@@ -274,15 +342,41 @@ export function useAiChatAutoScroll({
     const el = resolveScrollEl();
     if (!el) return;
 
-    if (isNearBottom(el, threshold)) {
+    const scrollHeight = Number(el.scrollHeight) || 0;
+    const scrollTop = Number(el.scrollTop) || 0;
+    const clientHeight = Number(el.clientHeight) || 0;
+    const distFromBottom = scrollHeight - scrollTop - clientHeight;
+
+    if (distFromBottom <= threshold) {
       showScrollToBottom.value = false;
       autoFollowEnabled.value = true;
+      if (isProgrammaticScrolling) {
+        if (distFromBottom <= 2) {
+          clearProgrammaticLock();
+        } else {
+          lastProgrammaticScrollTop = scrollTop;
+        }
+      }
       return;
     }
 
     if (isProgrammaticScrolling) {
+      // Meaningful upward movement while still away from bottom indicates genuine
+      // upward user scroll (e.g. slow touch drag, middle-click autoscroll, or
+      // PageUp outside focus) — immediately yield control to the user.
+      if (lastProgrammaticScrollTop !== null && scrollTop < lastProgrammaticScrollTop - 2) {
+        onUserScrollIntent();
+        return;
+      }
       // Intermediate scroll events during smooth programmatic glide must not
-      // prematurely show the pill or disable auto-follow.
+      // prematurely show the pill or disable auto-follow. While scrollTop is
+      // monotonically advancing downward toward scrollHeight (e.g. long 5,000px+
+      // conversations taking longer than settleMs), refresh the idle lock up
+      // to maxProgrammaticMs.
+      if (lastProgrammaticScrollTop === null || scrollTop > lastProgrammaticScrollTop + 0.5) {
+        lastProgrammaticScrollTop = scrollTop;
+        armProgrammaticLock(settleMs, { preserveStart: true });
+      }
       return;
     }
 
@@ -309,25 +403,34 @@ export function useAiChatAutoScroll({
           if (!autoFollowEnabled.value || !pendingSubmitScroll.value) return;
 
           const el = resolveScrollEl();
-          if (!el) {
-            // Still unmounted — keep pendingSubmitScroll true until mounted
+          if (!el || !resolveContentReady()) {
+            // Still unmounted or showing loading skeleton — keep pending armed until ready
             return;
           }
+          const shouldOpenSettle = pendingOpenSettle;
+          pendingOpenSettle = false;
           pendingSubmitScroll.value = false;
+          if (shouldOpenSettle) {
+            armOpenSettleWindow(openSettleMs);
+          }
           scrollToBottom({ smooth: true, force: true });
         });
       });
     });
   }
 
-  function requestSmoothScrollToLatest() {
+  function requestSmoothScrollToLatest({ openSettle = false } = {}) {
     if (disposed) return false;
     autoFollowEnabled.value = true;
     showScrollToBottom.value = false;
     pendingSubmitScroll.value = true;
+    pendingOpenSettle = Boolean(openSettle);
+    if (!openSettle) {
+      clearOpenSettleWindow();
+    }
 
     const el = resolveScrollEl();
-    if (!el) {
+    if (!el || !resolveContentReady()) {
       return false;
     }
 
@@ -335,18 +438,35 @@ export function useAiChatAutoScroll({
     return true;
   }
 
+  function requestConversationOpenScroll() {
+    return requestSmoothScrollToLatest({ openSettle: true });
+  }
+
   function flushPendingSubmitScroll() {
     if (disposed || !pendingSubmitScroll.value) return false;
     const el = resolveScrollEl();
-    if (!el) return false;
+    if (!el || !resolveContentReady()) return false;
     scheduleDoubleRafSmoothScroll();
     return true;
+  }
+
+  function resetScrollState() {
+    if (disposed) return;
+    cancelPendingFrames();
+    clearProgrammaticLock();
+    clearOpenSettleWindow();
+    pendingOpenSettle = false;
+    pendingSubmitScroll.value = false;
+    autoFollowEnabled.value = true;
+    showScrollToBottom.value = false;
   }
 
   function snapToBottom() {
     if (disposed) return false;
     cancelPendingFrames();
     clearProgrammaticLock();
+    clearOpenSettleWindow();
+    pendingOpenSettle = false;
     pendingSubmitScroll.value = false;
     autoFollowEnabled.value = true;
     showScrollToBottom.value = false;
@@ -364,9 +484,10 @@ export function useAiChatAutoScroll({
 
   function followOnContentChange() {
     if (disposed || !autoFollowEnabled.value) return false;
-    // Let a pending question-submit smooth scroll run uninterrupted instead of snapping early
+    if (!resolveContentReady()) return false;
+    // Let a pending smooth scroll run uninterrupted instead of snapping early
     if (pendingSubmitScroll.value) return false;
-    return scrollToBottom({ smooth: isProgrammaticScrolling, force: false });
+    return scrollToBottom({ smooth: isProgrammaticScrolling || isOpenSettling, force: false });
   }
 
   function detachContentObserver() {
@@ -410,7 +531,7 @@ export function useAiChatAutoScroll({
       if (!autoFollowEnabled.value) return;
       if (pendingSubmitScroll.value) return;
 
-      scrollToBottom({ smooth: isProgrammaticScrolling, force: false });
+      scrollToBottom({ smooth: isProgrammaticScrolling || isOpenSettling, force: false });
     });
 
     contentObserver.observe(contentEl);
@@ -421,7 +542,9 @@ export function useAiChatAutoScroll({
     disposed = true;
     cancelPendingFrames();
     clearProgrammaticLock();
+    clearOpenSettleWindow();
     detachContentObserver();
+    pendingOpenSettle = false;
     lastTouchY = null;
   }
 
@@ -439,7 +562,9 @@ export function useAiChatAutoScroll({
     onScroll,
     scrollToBottom,
     requestSmoothScrollToLatest,
+    requestConversationOpenScroll,
     flushPendingSubmitScroll,
+    resetScrollState,
     snapToBottom,
     followOnContentChange,
     attachContentObserver,

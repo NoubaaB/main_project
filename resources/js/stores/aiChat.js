@@ -746,6 +746,8 @@ export const useAiChat = defineStore('aiChat', () => {
   const incognitoMessages = ref([]);
   const streaming = ref(false);
   const scrollToBottomNonce = ref(0);
+  const conversationOpenScrollNonce = ref(0);
+  let selectConversationSeq = 0;
   const abortController = ref(null);
   const replyToMessage = ref(null);
   const lastExcelData = ref(null);
@@ -1057,14 +1059,40 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
-  function setActiveTab(tab = 'chat') {
+  function requestConversationOpenScrollSignal() {
+    conversationOpenScrollNonce.value += 1;
+  }
+
+  function setActiveTab(tab = 'chat', { triggerScroll = true } = {}) {
+    const prevTab = activeTab.value;
     activeTab.value = tab;
     proactivePanelOpen.value = tab === 'proactive';
+    if (
+      triggerScroll
+      && tab === 'chat'
+      && prevTab !== 'chat'
+      && isOpen.value
+      && !loadingMessages.value
+      && currentMessages.value.length > 0
+    ) {
+      requestConversationOpenScrollSignal();
+    }
   }
 
   function openWidget(tab = 'chat') {
+    const wasOpen = isOpen.value;
+    const prevTab = activeTab.value;
     isOpen.value = true;
     setActiveTab(tab);
+    if (
+      tab === 'chat'
+      && !wasOpen
+      && prevTab === 'chat'
+      && !loadingMessages.value
+      && currentMessages.value.length > 0
+    ) {
+      requestConversationOpenScrollSignal();
+    }
     fetchModels(false);
     fetchAvailableTools();
     fetchMutationStatus();
@@ -1171,6 +1199,13 @@ export const useAiChat = defineStore('aiChat', () => {
     selectedMessageIds.value = [];
     if (incognito.value) {
       incognitoMessages.value = [];
+    } else if (
+      isOpen.value
+      && activeTab.value === 'chat'
+      && !loadingMessages.value
+      && messages.value.length > 0
+    ) {
+      requestConversationOpenScrollSignal();
     }
   }
 
@@ -1422,6 +1457,8 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   function startNewChat() {
+    selectConversationSeq += 1;
+    loadingMessages.value = false;
     activeConversationId.value = null;
     if (incognito.value) {
       incognitoMessages.value = [];
@@ -1440,25 +1477,46 @@ export const useAiChat = defineStore('aiChat', () => {
     if (incognito.value) {
       incognito.value = false;
     }
+
+    const isSameConversationWithMessages = (
+      Number(activeConversationId.value) === Number(conversationId)
+      && messages.value.length > 0
+      && !loadingMessages.value
+    );
+
+    const requestSeq = ++selectConversationSeq;
+    if (!isSameConversationWithMessages) {
+      loadingMessages.value = true;
+    }
     activeConversationId.value = conversationId;
-    setActiveTab('chat');
     multiSelectMode.value = false;
     selectedMessageIds.value = [];
     replyToMessage.value = null;
     attachmentError.value = '';
-    loadingMessages.value = true;
+    setActiveTab('chat');
 
     try {
       const { data } = await axios.get(`/api/ai/conversations/${conversationId}/messages`);
+      if (requestSeq !== selectConversationSeq) return;
       const list = Array.isArray(data?.messages) ? data.messages : (Array.isArray(data) ? data : []);
-      messages.value = list.map((m) => normalizeMessageRecord(m, canViewSql.value)).filter(Boolean);
+      const normalized = list.map((m) => normalizeMessageRecord(m, canViewSql.value)).filter(Boolean);
+      messages.value = normalized;
       const convThinkingMode = data?.conversation?.thinking_mode || null;
       reconcileThinkingModeForModel(currentModelObj.value, { preferredMode: convThinkingMode });
-    } catch (err) {
-      console.warn('[aiChat] selectConversation failed:', err);
-      messages.value = [];
-    } finally {
       loadingMessages.value = false;
+      if (normalized.length > 0) {
+        requestConversationOpenScrollSignal();
+      }
+    } catch (err) {
+      if (requestSeq !== selectConversationSeq) return;
+      console.warn('[aiChat] selectConversation failed:', err);
+      if (!isSameConversationWithMessages) {
+        messages.value = [];
+      }
+    } finally {
+      if (requestSeq === selectConversationSeq) {
+        loadingMessages.value = false;
+      }
     }
   }
 
@@ -1468,6 +1526,8 @@ export const useAiChat = defineStore('aiChat', () => {
       await axios.delete(`/api/ai/conversations/${conversationId}`);
       conversations.value = conversations.value.filter((c) => Number(c.id) !== Number(conversationId));
       if (Number(activeConversationId.value) === Number(conversationId)) {
+        selectConversationSeq += 1;
+        loadingMessages.value = false;
         revokeAttachmentsInMessages(messages.value);
         activeConversationId.value = null;
         messages.value = [];
@@ -1491,6 +1551,8 @@ export const useAiChat = defineStore('aiChat', () => {
   async function clearAllConversations() {
     try {
       await axios.delete('/api/ai/conversations');
+      selectConversationSeq += 1;
+      loadingMessages.value = false;
       revokeAttachmentsInMessages(messages.value);
       conversations.value = [];
       activeConversationId.value = null;
@@ -2068,6 +2130,9 @@ export const useAiChat = defineStore('aiChat', () => {
     messages.value = [];
     incognitoMessages.value = [];
     scrollToBottomNonce.value = 0;
+    conversationOpenScrollNonce.value = 0;
+    selectConversationSeq += 1;
+    loadingMessages.value = false;
     conversations.value = [];
     activeConversationId.value = null;
     toolHistory.value = [];
@@ -2736,6 +2801,10 @@ export const useAiChat = defineStore('aiChat', () => {
       thinkingCollapsed: false,
     });
 
+    selectConversationSeq += 1;
+    loadingMessages.value = false;
+    setActiveTab('chat', { triggerScroll: false });
+
     targetList.push(userMsg);
     targetList.push(assistantMsg);
     scrollToBottomNonce.value += 1;
@@ -2746,7 +2815,6 @@ export const useAiChat = defineStore('aiChat', () => {
 
     replyToMessage.value = null;
     streaming.value = true;
-    setActiveTab('chat');
 
     const controller = new AbortController();
     abortController.value = controller;
@@ -6749,6 +6817,7 @@ export const useAiChat = defineStore('aiChat', () => {
     currentMessages,
     streaming,
     scrollToBottomNonce,
+    conversationOpenScrollNonce,
     replyToMessage,
     // Multimodal Attachments
     pendingAttachments,

@@ -214,4 +214,204 @@ describe('Scope A Privacy Non-Disclosure & Scope B aiChat Store Scroll Nonce', (
     });
     await sendPromise2;
   });
+
+  it('aiChat store increments conversationOpenScrollNonce across uncached, already-loaded, widget-open, tab-return, and incognito-exit paths', async () => {
+    const store = useAiChat();
+    expect(store.conversationOpenScrollNonce).toBe(0);
+
+    const axiosGetSpy = vi.spyOn(axios, 'get').mockImplementation((url) => {
+      if (url === '/api/ai/conversations/10/messages') {
+        return Promise.resolve({
+          data: {
+            conversation: { id: 10, thinking_mode: 'medium' },
+            messages: [
+              { id: 1, conversation_id: 10, role: 'user', content: 'First question' },
+              { id: 2, conversation_id: 10, role: 'assistant', content: 'Latest answer' },
+            ],
+          },
+        });
+      }
+      if (url === '/api/ai/conversations/11/messages') {
+        return Promise.resolve({
+          data: {
+            conversation: { id: 11, thinking_mode: 'medium' },
+            messages: [],
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    // 1. Uncached conversation open -> fetches messages and increments conversationOpenScrollNonce
+    store.isOpen = true;
+    await store.selectConversation(10);
+    expect(store.activeConversationId).toBe(10);
+    expect(store.loadingMessages).toBe(false);
+    expect(store.messages).toHaveLength(2);
+    expect(store.conversationOpenScrollNonce).toBe(1);
+    const getCountAfterFirstSelect = axiosGetSpy.mock.calls.filter((c) => c[0] === '/api/ai/conversations/10/messages').length;
+    expect(getCountAfterFirstSelect).toBe(1);
+
+    // 2. Re-selecting already-loaded active conversation -> keeps loadingMessages=false (no skeleton flash), still refreshes & increments nonce!
+    let sawLoadingTrueOnReopen = false;
+    const stopWatch = (await import('vue')).watch(
+      () => store.loadingMessages,
+      (v) => { if (v) sawLoadingTrueOnReopen = true; },
+      { flush: 'sync' }
+    );
+    await store.selectConversation(10);
+    stopWatch();
+    expect(sawLoadingTrueOnReopen).toBe(false);
+    expect(store.loadingMessages).toBe(false);
+    expect(store.conversationOpenScrollNonce).toBe(2);
+    expect(axiosGetSpy.mock.calls.filter((c) => c[0] === '/api/ai/conversations/10/messages')).toHaveLength(2);
+
+    // 3. Closing and reopening widget with active messages -> increments conversationOpenScrollNonce
+    store.closeWidget();
+    expect(store.isOpen).toBe(false);
+    store.openWidget('chat');
+    expect(store.isOpen).toBe(true);
+    expect(store.conversationOpenScrollNonce).toBe(3);
+
+    // Calling openWidget('chat') while ALREADY open on 'chat' does NOT yank scroll
+    store.openWidget('chat');
+    expect(store.conversationOpenScrollNonce).toBe(3);
+
+    // 4. Switching away to triggers / proactive tab and returning to chat -> increments conversationOpenScrollNonce
+    store.setActiveTab('triggers');
+    expect(store.conversationOpenScrollNonce).toBe(3);
+    store.setActiveTab('chat');
+    expect(store.conversationOpenScrollNonce).toBe(4);
+
+    store.setActiveTab('proactive');
+    expect(store.conversationOpenScrollNonce).toBe(4);
+    store.setActiveTab('chat');
+    expect(store.conversationOpenScrollNonce).toBe(5);
+
+    // 5. Entering and exiting incognito back to saved conversation -> increments conversationOpenScrollNonce on exit
+    store.toggleIncognito();
+    expect(store.incognito).toBe(true);
+    expect(store.conversationOpenScrollNonce).toBe(5);
+    store.toggleIncognito();
+    expect(store.incognito).toBe(false);
+    expect(store.conversationOpenScrollNonce).toBe(6);
+
+    // 6. Opening an empty conversation does NOT increment conversationOpenScrollNonce
+    await store.selectConversation(11);
+    expect(store.messages).toHaveLength(0);
+    expect(store.conversationOpenScrollNonce).toBe(6);
+
+    // 7. Out-of-order concurrent selectConversation calls ignore stale response
+    let resolveSlow;
+    let resolveFast;
+    axiosGetSpy.mockImplementation((url) => {
+      if (url === '/api/ai/conversations/20/messages') {
+        return new Promise((r) => { resolveSlow = r; });
+      }
+      if (url === '/api/ai/conversations/21/messages') {
+        return new Promise((r) => { resolveFast = r; });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const pSlow = store.selectConversation(20);
+    const pFast = store.selectConversation(21);
+    resolveFast({
+      data: {
+        conversation: { id: 21 },
+        messages: [{ id: 210, conversation_id: 21, role: 'assistant', content: 'Conv 21' }],
+      },
+    });
+    await pFast;
+    expect(store.activeConversationId).toBe(21);
+    expect(store.messages[0].content).toBe('Conv 21');
+    expect(store.conversationOpenScrollNonce).toBe(7);
+
+    // Stale Conv 20 resolves later -> must be ignored without clobbering messages or incrementing nonce
+    resolveSlow({
+      data: {
+        conversation: { id: 20 },
+        messages: [{ id: 200, conversation_id: 20, role: 'assistant', content: 'Stale Conv 20' }],
+      },
+    });
+    await pSlow;
+    expect(store.activeConversationId).toBe(21);
+    expect(store.messages[0].content).toBe('Conv 21');
+    expect(store.conversationOpenScrollNonce).toBe(7);
+
+    // 8. Session reset clears conversationOpenScrollNonce
+    store.resetUserSessionState();
+    expect(store.conversationOpenScrollNonce).toBe(0);
+  });
+
+  it('sendMessage invalidates in-flight selectConversation fetches and switches tab before incrementing scrollToBottomNonce without bumping conversationOpenScrollNonce', async () => {
+    const store = useAiChat();
+    store.isOpen = true;
+    store.messages = [
+      { id: 1, conversation_id: 5, role: 'user', content: 'Old message' },
+    ];
+    store.activeConversationId = 5;
+    store.setActiveTab('triggers');
+    const openNonceBeforeSend = store.conversationOpenScrollNonce;
+
+    // Start a slow selectConversation(99) fetch so loadingMessages=true is in-flight
+    let resolveSlowSelect;
+    vi.spyOn(axios, 'get').mockImplementation((url) => {
+      if (url === '/api/ai/conversations/99/messages') {
+        return new Promise((resolve) => { resolveSlowSelect = resolve; });
+      }
+      return Promise.resolve({ data: { conversations: [] } });
+    });
+    const pendingSelect = store.selectConversation(99);
+    expect(store.loadingMessages).toBe(true);
+
+    // Move back to triggers tab while slow select is still in-flight, then submit a prompt
+    store.setActiveTab('triggers');
+    let resolveStream;
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStream = resolve; })
+    );
+
+    const sendPromise = store.sendMessage({ text: 'Fresh streaming question' });
+
+    // Synchronously: loadingMessages cleared, activeTab switched to 'chat', submit nonce bumped, open nonce untouched!
+    expect(store.loadingMessages).toBe(false);
+    expect(store.activeTab).toBe('chat');
+    expect(store.scrollToBottomNonce).toBe(1);
+    expect(store.conversationOpenScrollNonce).toBe(openNonceBeforeSend);
+    expect(store.currentMessages.some((m) => m.content === 'Fresh streaming question')).toBe(true);
+
+    // Stale slow selectConversation(99) resolves mid-stream -> must be discarded without wiping active stream!
+    resolveSlowSelect({
+      data: {
+        conversation: { id: 99 },
+        messages: [{ id: 990, conversation_id: 99, role: 'assistant', content: 'Stale conv 99' }],
+      },
+    });
+    await pendingSelect;
+
+    expect(store.currentMessages.some((m) => m.content === 'Fresh streaming question')).toBe(true);
+    expect(store.currentMessages.some((m) => m.content === 'Stale conv 99')).toBe(false);
+    expect(store.conversationOpenScrollNonce).toBe(openNonceBeforeSend);
+
+    resolveStream({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/event-stream' },
+      body: {
+        getReader: () => ({
+          read: vi.fn().mockResolvedValueOnce({ done: true, value: undefined }),
+        }),
+      },
+    });
+    await sendPromise;
+  });
+
+  it('AiAssistantWidget.vue wires smooth conversation-open scroll across loadingMessages, nonce, widget open, and tab switch without abrupt snapToBottom()', () => {
+    const widgetSrc = readProjectFile('resources/js/components/ai/AiAssistantWidget.vue');
+    expect(widgetSrc).toContain('requestConversationOpenScroll');
+    expect(widgetSrc).toContain('store.conversationOpenScrollNonce');
+    expect(widgetSrc).toMatch(/if\s*\(\s*loading\s*&&\s*!prevLoading\s*\)\s*\{\s*resetScrollState\(\);/);
+    expect(widgetSrc).not.toContain('snapToBottom(');
+  });
 });

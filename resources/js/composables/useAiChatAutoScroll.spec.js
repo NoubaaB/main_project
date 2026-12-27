@@ -374,4 +374,529 @@ describe('useAiChatAutoScroll composable & pure helpers', () => {
       ctrl.cleanup();
     });
   });
+
+  describe('conversation-open smooth scroll, long-thread lock & open-settle ResizeObserver', () => {
+    it('smoothly scrolls to bottom when opening an uncached conversation (defers while loading skeleton is shown, flushes on ready)', async () => {
+      const el = createMockScrollEl({ scrollHeight: 350, clientHeight: 500, scrollTop: 0 });
+      let loading = true;
+      let hasMessages = false;
+
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        isContentReady: () => !loading && hasMessages,
+        threshold: 120,
+        prefersReducedMotionFn: () => false,
+      });
+
+      // Conversation fetch starts: request armed before messages finish loading must NOT consume on skeleton
+      expect(ctrl.requestConversationOpenScroll()).toBe(false);
+      expect(ctrl.pendingSubmitScroll.value).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+
+      await flushDoubleRaf();
+      expect(el.scrollTo).not.toHaveBeenCalled();
+      expect(ctrl.pendingSubmitScroll.value).toBe(true);
+
+      // Messages arrive & render: followOnContentChange must NOT snap abruptly before double-rAF runs
+      loading = false;
+      hasMessages = true;
+      el.scrollHeight = 4200;
+      expect(ctrl.followOnContentChange()).toBe(false);
+      expect(el.scrollTo).not.toHaveBeenCalled();
+
+      // Post-flush watcher flushes the pending smooth scroll once content is ready
+      expect(ctrl.flushPendingSubmitScroll()).toBe(true);
+      await flushDoubleRaf();
+
+      expect(ctrl.pendingSubmitScroll.value).toBe(false);
+      expect(el.scrollTo).toHaveBeenCalledTimes(1);
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: 4200, behavior: 'smooth' });
+
+      ctrl.cleanup();
+    });
+
+    it('smoothly scrolls to bottom when opening a cached / already-loaded conversation (no loadingMessages transition)', async () => {
+      const el = createMockScrollEl({ scrollHeight: 3200, clientHeight: 500, scrollTop: 150 });
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        isContentReady: () => true,
+        threshold: 120,
+        prefersReducedMotionFn: () => false,
+      });
+
+      // User was scrolled up before re-selecting / switching to a cached conversation
+      ctrl.onScroll();
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+
+      // Cached conversation open runs immediately without any loading state transition
+      const scheduled = ctrl.requestConversationOpenScroll();
+      expect(scheduled).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+
+      await flushDoubleRaf();
+
+      expect(ctrl.pendingSubmitScroll.value).toBe(false);
+      expect(el.scrollTo).toHaveBeenCalledTimes(1);
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: 3200, behavior: 'smooth' });
+
+      ctrl.cleanup();
+    });
+
+    it('defers smooth scroll when opening the widget or switching back to chat tab and flushes smoothly on mount', async () => {
+      let mountedEl = null;
+      let widgetOpen = false;
+      let activeTab = 'triggers';
+
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => mountedEl,
+        isContentReady: () => widgetOpen && activeTab === 'chat' && Boolean(mountedEl),
+        threshold: 120,
+        prefersReducedMotionFn: () => false,
+      });
+
+      // 1. Re-opening widget from closed state with an active conversation
+      expect(ctrl.requestConversationOpenScroll()).toBe(false);
+      expect(ctrl.pendingSubmitScroll.value).toBe(true);
+
+      widgetOpen = true;
+      activeTab = 'chat';
+      mountedEl = createMockScrollEl({ scrollHeight: 2800, clientHeight: 500, scrollTop: 0 });
+      expect(ctrl.flushPendingSubmitScroll()).toBe(true);
+
+      await flushDoubleRaf();
+      expect(mountedEl.scrollTo).toHaveBeenCalledTimes(1);
+      expect(mountedEl.scrollTo).toHaveBeenCalledWith({ top: 2800, behavior: 'smooth' });
+
+      // 2. Switching away to triggers tab (unmounts scroll container), then returning to chat tab
+      activeTab = 'triggers';
+      mountedEl = null;
+
+      expect(ctrl.requestConversationOpenScroll()).toBe(false);
+      expect(ctrl.pendingSubmitScroll.value).toBe(true);
+
+      activeTab = 'chat';
+      mountedEl = createMockScrollEl({ scrollHeight: 2800, clientHeight: 500, scrollTop: 0 });
+      expect(ctrl.flushPendingSubmitScroll()).toBe(true);
+
+      await flushDoubleRaf();
+      expect(mountedEl.scrollTo).toHaveBeenCalledTimes(1);
+      expect(mountedEl.scrollTo).toHaveBeenCalledWith({ top: 2800, behavior: 'smooth' });
+
+      ctrl.cleanup();
+    });
+
+    it('keeps programmatic lock active past 450ms during a long 5,500px downward smooth scroll and releases cleanly on arrival', async () => {
+      const el = createMockScrollEl({ scrollHeight: 5500, clientHeight: 500, scrollTop: 0 });
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        threshold: 120,
+        settleMs: 450,
+        maxProgrammaticMs: 4000,
+        prefersReducedMotionFn: () => false,
+      });
+
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: 5500, behavior: 'smooth' });
+
+      // Simulate browser smoothly gliding downward over 1,200ms (well past 450ms settleMs!)
+      const progressSteps = [
+        { dt: 200, top: 900 },
+        { dt: 200, top: 2000 },
+        { dt: 250, top: 3200 }, // t = 650ms > 450ms!
+        { dt: 250, top: 4300 }, // t = 900ms > 450ms!
+        { dt: 200, top: 4800 }, // t = 1100ms, dist = 200 > 120
+      ];
+
+      for (const step of progressSteps) {
+        vi.advanceTimersByTime(step.dt);
+        el.scrollTop = step.top;
+        ctrl.onScroll();
+        expect(ctrl.autoFollowEnabled.value).toBe(true);
+        expect(ctrl.showScrollToBottom.value).toBe(false);
+      }
+
+      // Reaches the very bottom -> clears programmatic lock immediately
+      vi.advanceTimersByTime(100);
+      el.scrollTop = 5000;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+
+      // Immediately after reaching bottom, genuine scroll away detects user is above bottom
+      el.scrollTop = 2000;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+
+      ctrl.cleanup();
+    });
+
+    it('cancels long-conversation smooth scroll immediately past 450ms on genuine upward user intent', async () => {
+      const el = createMockScrollEl({ scrollHeight: 6000, clientHeight: 500, scrollTop: 0 });
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        threshold: 120,
+        settleMs: 450,
+        maxProgrammaticMs: 4000,
+        prefersReducedMotionFn: () => false,
+      });
+
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+
+      // Advance past 450ms with downward progress
+      vi.advanceTimersByTime(250);
+      el.scrollTop = 1400;
+      ctrl.onScroll();
+      vi.advanceTimersByTime(300);
+      el.scrollTop = 2900;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+
+      // User scrolls up via wheel at t = 600ms -> immediately yields control!
+      vi.advanceTimersByTime(50);
+      expect(ctrl.onWheel({ deltaY: -80 })).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+
+      // Even if a subsequent scroll event fires while still away from bottom, auto-follow stays off
+      el.scrollTop = 2600;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+
+      ctrl.cleanup();
+    });
+
+    it('bounds programmatic lock by settleMs if scroll stalls and by maxProgrammaticMs upper cap', async () => {
+      const el = createMockScrollEl({ scrollHeight: 8000, clientHeight: 500, scrollTop: 0 });
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        threshold: 120,
+        settleMs: 450,
+        maxProgrammaticMs: 1200,
+        prefersReducedMotionFn: () => false,
+      });
+
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+
+      // Downward progress keeps extending up to maxProgrammaticMs (1200ms)
+      for (let i = 1; i <= 5; i += 1) {
+        vi.advanceTimersByTime(300);
+        el.scrollTop = i * 500;
+        ctrl.onScroll();
+      }
+      // Total elapsed is 1500ms > maxProgrammaticMs (1200ms), so lock has expired
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+
+      ctrl.cleanup();
+    });
+
+    it('downgrades conversation-open smooth scroll and open-settle ResizeObserver growth to auto under prefers-reduced-motion: reduce', async () => {
+      const observerInstances = [];
+      class FakeResizeObserver {
+        constructor(callback) {
+          this.callback = callback;
+          this.observe = vi.fn();
+          this.disconnect = vi.fn();
+          observerInstances.push(this);
+        }
+        trigger(height) {
+          this.callback([{ contentRect: { height } }]);
+        }
+      }
+      globalThis.ResizeObserver = FakeResizeObserver;
+
+      const scrollEl = createMockScrollEl({ scrollHeight: 2400, clientHeight: 500, scrollTop: 0 });
+      const contentEl = { offsetHeight: 2400, scrollHeight: 2400 };
+
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => scrollEl,
+        getContentEl: () => contentEl,
+        threshold: 120,
+        openSettleMs: 1200,
+        prefersReducedMotionFn: () => true,
+      });
+
+      ctrl.attachContentObserver();
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+
+      expect(scrollEl.scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollEl.scrollTo).toHaveBeenCalledWith({ top: 2400, behavior: 'auto' });
+
+      // Async image/chart expands during open-settle window -> still uses 'auto' under reduced motion
+      scrollEl.scrollHeight = 2950;
+      contentEl.offsetHeight = 2950;
+      observerInstances[0].trigger(2950);
+
+      expect(scrollEl.scrollTo).toHaveBeenCalledTimes(2);
+      expect(scrollEl.scrollTo).toHaveBeenLastCalledWith({ top: 2950, behavior: 'auto' });
+
+      ctrl.cleanup();
+    });
+
+    it('smoothly follows async height growth from images/charts/tables during open-settle window and stops immediately on manual upward scroll', async () => {
+      const observerInstances = [];
+      class FakeResizeObserver {
+        constructor(callback) {
+          this.callback = callback;
+          this.observe = vi.fn();
+          this.disconnect = vi.fn();
+          observerInstances.push(this);
+        }
+        trigger(height) {
+          this.callback([{ contentRect: { height } }]);
+        }
+      }
+      globalThis.ResizeObserver = FakeResizeObserver;
+
+      const scrollEl = createMockScrollEl({ scrollHeight: 1800, clientHeight: 500, scrollTop: 0 });
+      const contentEl = { offsetHeight: 1800, scrollHeight: 1800 };
+
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => scrollEl,
+        getContentEl: () => contentEl,
+        threshold: 120,
+        settleMs: 450,
+        openSettleMs: 1200,
+        prefersReducedMotionFn: () => false,
+      });
+
+      ctrl.attachContentObserver();
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+
+      expect(scrollEl.scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollEl.scrollTo).toHaveBeenCalledWith({ top: 1800, behavior: 'smooth' });
+
+      // Simulate landing at bottom after 250ms (clears programmatic lock)
+      vi.advanceTimersByTime(250);
+      scrollEl.scrollTop = 1300;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+
+      // At t = 600ms (inside 1200ms openSettleMs), an attached image / ApexChart finishes rendering (+450px)
+      vi.advanceTimersByTime(350);
+      scrollEl.scrollHeight = 2250;
+      contentEl.offsetHeight = 2250;
+      observerInstances[0].trigger(2250);
+
+      expect(scrollEl.scrollTo).toHaveBeenCalledTimes(2);
+      expect(scrollEl.scrollTo).toHaveBeenLastCalledWith({ top: 2250, behavior: 'smooth' });
+
+      // User now scrolls upward with PageUp -> immediately cancels auto-follow & open-settle
+      scrollEl.scrollTop = 400;
+      expect(ctrl.onKeyDown({ key: 'PageUp' })).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+
+      // Another late table/image expands (+300px) -> MUST NOT yank user back down
+      scrollEl.scrollHeight = 2550;
+      contentEl.offsetHeight = 2550;
+      observerInstances[0].trigger(2550);
+      expect(scrollEl.scrollTo).toHaveBeenCalledTimes(2);
+
+      ctrl.cleanup();
+    });
+
+    it('resetScrollState clears pending open scroll and resets follow & pill state cleanly', async () => {
+      const el = createMockScrollEl({ scrollHeight: 2000, clientHeight: 500, scrollTop: 0 });
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        threshold: 120,
+      });
+
+      ctrl.requestConversationOpenScroll();
+      expect(ctrl.pendingSubmitScroll.value).toBe(true);
+
+      ctrl.resetScrollState();
+      expect(ctrl.pendingSubmitScroll.value).toBe(false);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+
+      await flushDoubleRaf();
+      expect(el.scrollTo).not.toHaveBeenCalled();
+
+      ctrl.cleanup();
+    });
+
+    it('clears stale showScrollToBottom pill and active openSettle timers via resetScrollState when loading next uncached conversation', async () => {
+      const observerInstances = [];
+      class FakeResizeObserver {
+        constructor(callback) {
+          this.callback = callback;
+          this.observe = vi.fn();
+          this.disconnect = vi.fn();
+          observerInstances.push(this);
+        }
+        trigger(height) {
+          this.callback([{ contentRect: { height } }]);
+        }
+      }
+      globalThis.ResizeObserver = FakeResizeObserver;
+
+      const el = createMockScrollEl({ scrollHeight: 3000, clientHeight: 500, scrollTop: 0 });
+      const contentEl = { offsetHeight: 3000, scrollHeight: 3000 };
+      let loading = false;
+      let hasMessages = true;
+
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        getContentEl: () => contentEl,
+        isContentReady: () => !loading && hasMessages,
+        threshold: 120,
+        prefersReducedMotionFn: () => false,
+      });
+
+      ctrl.attachContentObserver();
+      // User is scrolled at top of Conv A -> pill is visible
+      ctrl.onScroll();
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+
+      // User clicks uncached Conv B -> loadingMessages becomes true -> widget calls resetScrollState()
+      loading = true;
+      hasMessages = false;
+      ctrl.resetScrollState();
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.pendingSubmitScroll.value).toBe(false);
+
+      // Conv B finishes loading -> smoothly scrolls to bottom
+      loading = false;
+      hasMessages = true;
+      el.scrollHeight = 4500;
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+      expect(el.scrollTo).toHaveBeenCalledTimes(1);
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: 4500, behavior: 'smooth' });
+
+      ctrl.cleanup();
+    });
+
+    it('accumulates small 120Hz upward touchmove deltas (>4px cumulative) and resets anchor on downward swipe', () => {
+      const el = createMockScrollEl({ scrollHeight: 2400, clientHeight: 500, scrollTop: 400 });
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        threshold: 120,
+        prefersReducedMotionFn: () => false,
+      });
+
+      // Continuous slow finger drag downward (viewport scrolls up): +2px per 120Hz frame
+      ctrl.onTouchStart({ touches: [{ clientY: 300 }] });
+      expect(ctrl.onTouchMove({ touches: [{ clientY: 302 }] })).toBe(false);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.onTouchMove({ touches: [{ clientY: 304 }] })).toBe(false);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      // 3rd frame reaches +6px cumulative > 4 -> immediately cancels auto-follow
+      expect(ctrl.onTouchMove({ touches: [{ clientY: 306 }] })).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+      ctrl.onTouchEnd();
+
+      // Re-enable and verify downward swipe (finger moves up -> delta < 0) resets anchor without cancelling
+      ctrl.autoFollowEnabled.value = true;
+      ctrl.showScrollToBottom.value = false;
+      ctrl.onTouchStart({ touches: [{ clientY: 300 }] });
+      expect(ctrl.onTouchMove({ touches: [{ clientY: 290 }] })).toBe(false);
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      // Reversing upward by +2px, +3px (+5px from new anchor 290) triggers intent via onUserScrollIntent too
+      expect(ctrl.onUserScrollIntent({ type: 'touchmove', touches: [{ clientY: 292 }] })).toBe(false);
+      expect(ctrl.onUserScrollIntent({ type: 'touchmove', touches: [{ clientY: 295 }] })).toBe(true);
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      ctrl.onTouchEnd();
+
+      ctrl.cleanup();
+    });
+
+    it('treats upward scrollTop movement during programmatic smooth scroll as immediate user override', async () => {
+      const observerInstances = [];
+      class FakeResizeObserver {
+        constructor(callback) {
+          this.callback = callback;
+          this.observe = vi.fn();
+          this.disconnect = vi.fn();
+          observerInstances.push(this);
+        }
+        trigger(height) {
+          this.callback([{ contentRect: { height } }]);
+        }
+      }
+      globalThis.ResizeObserver = FakeResizeObserver;
+
+      const el = createMockScrollEl({ scrollHeight: 5000, clientHeight: 500, scrollTop: 0 });
+      const contentEl = { offsetHeight: 5000, scrollHeight: 5000 };
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        getContentEl: () => contentEl,
+        threshold: 120,
+        settleMs: 450,
+        openSettleMs: 1200,
+        prefersReducedMotionFn: () => false,
+      });
+
+      ctrl.attachContentObserver();
+      ctrl.requestConversationOpenScroll();
+      await flushDoubleRaf();
+      expect(el.scrollTo).toHaveBeenCalledTimes(1);
+
+      // Programmatic glide advances downward
+      vi.advanceTimersByTime(150);
+      el.scrollTop = 1600;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+      expect(ctrl.showScrollToBottom.value).toBe(false);
+
+      // Viewport moves upward without wheel/key event (e.g. middle-click autoscroll or unfocused PageUp)
+      vi.advanceTimersByTime(50);
+      el.scrollTop = 1400;
+      ctrl.onScroll();
+      expect(ctrl.autoFollowEnabled.value).toBe(false);
+      expect(ctrl.showScrollToBottom.value).toBe(true);
+
+      // Subsequent ResizeObserver growth must NOT yank the viewport back down
+      el.scrollHeight = 5600;
+      contentEl.offsetHeight = 5600;
+      observerInstances[0].trigger(5600);
+      expect(el.scrollTo).toHaveBeenCalledTimes(1);
+
+      ctrl.cleanup();
+    });
+
+    it('followOnContentChange does not snap empty Welcome Screen to bottom when isContentReady is false', () => {
+      const el = createMockScrollEl({ scrollHeight: 900, clientHeight: 420, scrollTop: 0 });
+      let ready = false;
+
+      const ctrl = useAiChatAutoScroll({
+        getScrollEl: () => el,
+        isContentReady: () => ready,
+        threshold: 120,
+        prefersReducedMotionFn: () => false,
+      });
+
+      // Switching to New Chat resets autoFollowEnabled = true while Welcome Screen overflows compact viewport
+      ctrl.resetScrollState();
+      expect(ctrl.autoFollowEnabled.value).toBe(true);
+
+      // currentMessages watcher fires followOnContentChange() -> must NOT snap Welcome Screen to bottom
+      expect(ctrl.followOnContentChange()).toBe(false);
+      expect(el.scrollTo).not.toHaveBeenCalled();
+
+      // Once messages are mounted & ready, followOnContentChange resumes normally
+      ready = true;
+      expect(ctrl.followOnContentChange()).toBe(true);
+      expect(el.scrollTo).toHaveBeenCalledTimes(1);
+      expect(el.scrollTo).toHaveBeenCalledWith({ top: 900, behavior: 'auto' });
+
+      ctrl.cleanup();
+    });
+  });
 });
