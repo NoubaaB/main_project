@@ -29,6 +29,7 @@ use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
+use App\Support\FishProcessTypeFilterHelper;
 use App\Support\TransactionAfterCommit;
 use App\Traits\BroadcastsModelChanges;
 use Carbon\Carbon;
@@ -2088,7 +2089,10 @@ class ShippingsDomainService
 
     public function loadShippingRelations(Shipping $shipping): Shipping
     {
-        $shipping->load(self::SHIPPING_RELATIONS);
+        $shipping->load(FishProcessTypeFilterHelper::withStockableMorph(
+            self::SHIPPING_RELATIONS,
+            'detailShippings.stockable'
+        ));
 
         return $shipping;
     }

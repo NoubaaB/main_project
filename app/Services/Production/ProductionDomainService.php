@@ -33,6 +33,7 @@ use App\Services\PlafondService;
 use App\Services\SecondaryPackagingService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
+use App\Support\FishProcessTypeFilterHelper;
 use App\Support\TransactionAfterCommit;
 use App\Traits\BroadcastsModelChanges;
 use Carbon\Carbon;
@@ -2265,7 +2266,10 @@ class ProductionDomainService
 
     public function loadProductionRelations(Production $production): Production
     {
-        $production->load(self::PRODUCTION_RELATIONS);
+        $production->load(FishProcessTypeFilterHelper::withStockableMorph(
+            self::PRODUCTION_RELATIONS,
+            ['detailProductions.stockable', 'charge.detailCharges.stockable']
+        ));
 
         return $production;
     }

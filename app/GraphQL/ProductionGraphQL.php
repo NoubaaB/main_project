@@ -4,6 +4,9 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ProductionController;
 use App\Models\Production;
+use App\Support\DetailTotalsSummaryHelper;
+use App\Support\FishProcessTypeFilterHelper;
+use GraphQL\Error\UserError;
 use Illuminate\Http\Request;
 
 class ProductionGraphQL
@@ -18,7 +21,18 @@ extend type Query {
         per_page: Int
         page: Int
         all: Boolean
+        fish_process_type_id: Int
+        fish_process_type_ids: [Int]
     ): [Production]
+    productionsDetailSummary(
+        date_start: String
+        date_end: String
+        per_page: Int
+        page: Int
+        all: Boolean
+        fish_process_type_id: Int
+        fish_process_type_ids: [Int]
+    ): ListDetailSummary
     production(id: ID!): Production
     productionAnalytics(
         date_start: String
@@ -132,9 +146,24 @@ GQL;
         return [
             'productions' => function ($root, array $args, $context) {
                 $controller = app(ProductionController::class);
-                $resp = $controller->index(new Request($args));
+                $resp = $controller->index(FishProcessTypeFilterHelper::graphqlListRequest($args));
                 $data = $resp->getData(true);
                 return $data['productions'] ?? [];
+            },
+            'productionsDetailSummary' => function ($root, array $args, $context) {
+                $user = $context['user'] ?? auth()->user();
+                if (!$user || !$user->hasPermission('production.view')) {
+                    throw new UserError('You do not have permission to perform this action.');
+                }
+
+                $request = FishProcessTypeFilterHelper::graphqlListRequest($args);
+                $controller = app(ProductionController::class);
+                $resp = $controller->index($request);
+                $data = $resp->getData(true);
+
+                return $data['summary'] ?? DetailTotalsSummaryHelper::emptySummary(
+                    !empty(FishProcessTypeFilterHelper::parseProcessTypeIds($request))
+                );
             },
             'production' => function ($root, array $args, $context) {
                 $prod = Production::with([
@@ -148,7 +177,7 @@ GQL;
                     'supplierInvoice',
                     'clientInvoice',
                     'detailProductions.detailProductionCategory',
-                    'detailProductions.stockable',
+                    'detailProductions.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
                     'detailProductions.warehouse',
                     'detailProductions.packageType',
                     'detailProductions.truck',

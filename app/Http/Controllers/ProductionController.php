@@ -20,6 +20,8 @@ use App\Models\PackageSecondaryConfig;
 use App\Rules\WarehouseStockScopeRule;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
+use App\Support\DetailTotalsSummaryHelper;
+use App\Support\FishProcessTypeFilterHelper;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -229,22 +231,41 @@ class ProductionController extends Controller
             'supplierInvoice',
             'clientInvoice',
             'detailProductions.detailProductionCategory',
-            'detailProductions.stockable',
+            'detailProductions.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailProductions.warehouse',
             'detailProductions.packageType',
             'detailProductions.truck',
         ]);
 
-        if ($request->has('date_start') && $request->has('date_end')) {
+        $fishProcessTypeIds = FishProcessTypeFilterHelper::parseProcessTypeIds($request);
+        $isDetailFiltered = !empty($fishProcessTypeIds);
+
+        FishProcessTypeFilterHelper::applyFishProcessTypeFilter(
+            $query,
+            'detailProductions',
+            'detail_productions',
+            $fishProcessTypeIds
+        );
+
+        if ($request->filled('date_start') && $request->filled('date_end')) {
             $query->whereBetween('date', [$request->date_start, $request->date_end]);
-        } elseif ($request->has('per_page') || $request->has('page')) {
-            $perPage = (int) $request->input('per_page', 50);
-            return response()->json(['productions' => $query->orderBy('date', 'desc')->paginate($perPage)->items()]);
+        } elseif ($request->filled('per_page') || $request->filled('page')) {
+            $perPage = max(1, (int) $request->input('per_page', 50));
+            $page = max(1, (int) $request->input('page', 1));
+            $productions = $query->orderBy('date', 'desc')->paginate($perPage, ['*'], 'page', $page)->items();
+            return response()->json([
+                'productions' => $productions,
+                'summary' => DetailTotalsSummaryHelper::summarize($productions, 'detail_productions', 'production', $isDetailFiltered),
+            ]);
         } elseif (!$request->has('all')) {
             $query->where('date', '>=', now()->startOfYear()->toDateString());
         }
 
-        return response()->json(['productions' => $query->orderBy('date', 'desc')->get()]);
+        $productions = $query->orderBy('date', 'desc')->get();
+        return response()->json([
+            'productions' => $productions,
+            'summary' => DetailTotalsSummaryHelper::summarize($productions, 'detail_productions', 'production', $isDetailFiltered),
+        ]);
     }
 
     public function store(Request $request)
@@ -353,20 +374,20 @@ class ProductionController extends Controller
 
     public function show(Production $production)
     {
-        $production->load(
+        $production->load([
             'detailProductions.detailProductionCategory',
             'detailProductions.packageType',
             'detailProductions.warehouse',
             'detailProductions.selectedBalance',
             'detailProductions.truck',
-            'detailProductions.stockable',
+            'detailProductions.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'supplier',
             'client',
             'productionCategory',
-            'charge.detailCharges.stockable',
+            'charge.detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'qualityControls.creator',
-            'qualityControls.approver'
-        );
+            'qualityControls.approver',
+        ]);
         return response()->json(['production' => $production]);
     }
 
@@ -513,13 +534,13 @@ class ProductionController extends Controller
             'fishery',
             'ship',
             'origin',
-            'charge.detailCharges.stockable',
+            'charge.detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'supplierInvoice',
             'clientInvoice',
             'qualityControls.creator',
             'qualityControls.approver',
             'detailProductions.detailProductionCategory',
-            'detailProductions.stockable',
+            'detailProductions.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailProductions.warehouse',
             'detailProductions.packageType',
             'detailProductions.truck',

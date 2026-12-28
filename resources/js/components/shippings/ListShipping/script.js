@@ -14,7 +14,13 @@ import { useWarehouse } from '@/stores/Warehouse';
 import { useFishProcessType } from '@/stores/FishProcessType';
 import mitt from '@/plugins/mitt.js';
 import * as XLSX from 'xlsx';
-import { createListWorker, extractAdvFilterOptions } from '@/utils/listDataWorker.js';
+import {
+  createListWorker,
+  extractAdvFilterOptions,
+  filterDetailsForItem,
+  computeDetailTotalsForItems,
+  getDetailMatchKey,
+} from '@/utils/listDataWorker.js';
 import TableEmptyState from '@/components/common/TableEmptyState.vue';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import {
@@ -88,6 +94,12 @@ export default {
       workerChartBuckets: null,
       workerFilterOptions: {},
       workerFilterOptionCounts: {},
+      workerHasDetailFilter: false,
+      workerFilteredDetailIdsByParent: null,
+      workerFilteredDetailStatsByParent: null,
+      workerDetailTotals: null,
+      workerDetailStatsByParent: null,
+      _detailFilterVersion: 0,
       isWorkerFiltering: false,
     };
   },
@@ -123,6 +135,27 @@ export default {
     allWarehouses() { return useWarehouse().list },
     warehouses() { return useWarehouse().merchandiseWarehouses },
     fishProcessTypes() { return useFishProcessType().list },
+    fishFamilyById() {
+      const m = new Map();
+      for (const f of (this.fishFamilies || [])) {
+        if (f && f.id != null) m.set(Number(f.id), f);
+      }
+      return m;
+    },
+    fishTypeById() {
+      const m = new Map();
+      for (const ft of (this.fishTypes || [])) {
+        if (ft && ft.id != null) m.set(Number(ft.id), ft);
+      }
+      return m;
+    },
+    fishProcessTypeById() {
+      const m = new Map();
+      for (const p of (this.fishProcessTypes || [])) {
+        if (p && p.id != null) m.set(Number(p.id), p);
+      }
+      return m;
+    },
     today() { return new Date().toISOString().slice(0, 10) },
     datePresetOptions() { return getDatePresetOptions(this.$t); },
     dateRangeVC: { get() { return { start: this.dateRange[0], end: this.dateRange[1] || this.dateRange[0] } }, set(v) { if (v && v.start && v.end) this.dateRange = [v.start, v.end] } },
@@ -187,6 +220,21 @@ export default {
       if (af.guanoTypes?.length) count += af.guanoTypes.length;
       if (af.packageTypes?.length) count += af.packageTypes.length;
       return count;
+    },
+    isAnyListFilterActive() {
+      if (this.activeAdvFilterCount > 0) return true;
+      if (this.searchQuery && String(this.searchQuery).trim().length > 0) return true;
+      if (this.invoiceStatusFilter && this.invoiceStatusFilter !== 'all') return true;
+      if (this.colFilters && typeof this.colFilters === 'object') {
+        const vals = Object.values(this.colFilters);
+        for (let i = 0; i < vals.length; i++) {
+          const v = vals[i];
+          if (Array.isArray(v) ? v.length > 0 : (v !== null && v !== undefined && String(v).trim() !== '')) {
+            return true;
+          }
+        }
+      }
+      return false;
     },
     dynamicAdvOptions() {
       if (this.workerAdvOptions) {
@@ -302,6 +350,59 @@ export default {
       }
       return this.colFilteredItems.reduce((s, c) => s + Number(c.total_price || 0), 0);
     },
+    tfootSummary() {
+      void this._detailFilterVersion;
+      if (!this.isAnyListFilterActive) {
+        const dt = this.workerDetailTotals;
+        return {
+          weight: Number(this.totalWeight || 0),
+          weightInvoice: 0,
+          price: Number(this.totalPrice || 0),
+          secondaryPackagingCost: 0,
+          boxes: Number(dt?.totalBoxes || 0),
+          matchedDetailCount: Number(dt?.matchedDetailCount || 0),
+          totalDetailCount: Number(dt?.totalDetailCount || 0),
+          isDetailFiltered: false,
+        };
+      }
+      if (this.invoiceStatusFilter === 'all' && this.workerDetailTotals && !this.isWorkerFiltering) {
+        const dt = this.workerDetailTotals;
+        return {
+          weight: Number(dt.totalWeight || 0),
+          weightInvoice: 0,
+          price: Number(dt.totalPrice || 0),
+          secondaryPackagingCost: 0,
+          boxes: Number(dt.totalBoxes || 0),
+          matchedDetailCount: Number(dt.matchedDetailCount || 0),
+          totalDetailCount: Number(dt.totalDetailCount || 0),
+          isDetailFiltered: Boolean(dt.isDetailFiltered),
+        };
+      }
+      const dt = computeDetailTotalsForItems(this.colFilteredItems, {
+        moduleType: 'shipping',
+        advFilter: this.advFilter,
+        searchQuery: this.searchQuery,
+        lookups: this._buildDetailFilterLookups(),
+        lang: this.currentLang || this.$i18n?.locale || 'en',
+        detailStatsByParent: !this.isWorkerFiltering ? this.workerDetailStatsByParent : null,
+      });
+      return {
+        weight: Number(dt?.totalWeight || 0),
+        weightInvoice: 0,
+        price: Number(dt?.totalPrice || 0),
+        secondaryPackagingCost: 0,
+        boxes: Number(dt?.totalBoxes || 0),
+        matchedDetailCount: Number(dt?.matchedDetailCount || 0),
+        totalDetailCount: Number(dt?.totalDetailCount || 0),
+        isDetailFiltered: Boolean(dt?.isDetailFiltered),
+      };
+    },
+    tfootTotalWeight() {
+      return this.main.formatDisplayNumber(this.tfootSummary.weight);
+    },
+    tfootTotalPrice() {
+      return this.main.formatDisplayNumber(this.tfootSummary.price);
+    },
     totalInvoiced() {
       if (this.invoiceStatusFilter === 'all' && this.workerTotals && typeof this.workerTotals.totalInvoiced === 'number') {
         return this.workerTotals.totalInvoiced;
@@ -400,6 +501,7 @@ export default {
   },
   mounted() {
     useWarehouse().initSync?.();
+    useFishProcessType().ensureLoaded?.();
     this._isActive = true;
     this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
@@ -418,7 +520,12 @@ export default {
     }
     if (!this._hasLoaded || this._wsDirty || hasMissedWsSince(this._lastWsSeq)) {
       this._wsDirty = false;
+      this._wsCatalogDirty = false;
       this.fetchShippings(true);
+    } else if (this._wsCatalogDirty) {
+      this._wsCatalogDirty = false;
+      this._clearGroupDetailsCache();
+      this._syncWorkerAfterPatch(0);
     }
   },
   deactivated() {
@@ -430,13 +537,17 @@ export default {
       clearInterval(this.snackbarTimer);
       this.snackbarTimer = null;
     }
+    if (this._wsWorkerSyncTimer) {
+      clearTimeout(this._wsWorkerSyncTimer);
+      this._wsWorkerSyncTimer = null;
+    }
     if (this._recentlyInvoicedTimers) {
       Object.values(this._recentlyInvoicedTimers).forEach((t) => clearTimeout(t));
       this._recentlyInvoicedTimers = {};
     }
-    if (this._listWorker) {
-      this._listWorker.terminate();
-    }
+    this._workerReqSeq = (this._workerReqSeq || 0) + 1;
+    this._listWorker?.terminate?.();
+    this._listWorker = null;
   },
   methods: {
     initWorker() {
@@ -446,9 +557,8 @@ export default {
     },
     async dispatchWorkerFilter(debounceMs = 0) {
       this.initWorker();
-      if (!this._cachedWorkerItems || !this._cachedWorkerItems.length) {
-        this._cachedWorkerItems = toRaw(this.shippings || []);
-      }
+      this._cachedWorkerItems = toRaw(this.shippings || []);
+      const reqSeq = (this._workerReqSeq = (this._workerReqSeq || 0) + 1);
       this.isWorkerFiltering = true;
       const payload = {
         items: toRaw(this._cachedWorkerItems),
@@ -469,26 +579,109 @@ export default {
         allHeaderKeys: this.allHeaders.map(h => h.key),
       };
       try {
-        const res = await this._listWorker.execute(payload, debounceMs);
-        if (res) {
-          this.workerFilteredIds = res.filteredIds;
-          this.workerTotals = res.totals;
-          this.workerCategoryStats = res.categoryStats;
-          this.workerChartBuckets = res.chartBuckets;
-          this.workerFilterOptions = res.filterOptions || {};
-          this.workerFilterOptionCounts = res.filterOptionCounts || {};
-          if (res.advFilterOptions) {
-            this.workerAdvOptions = res.advFilterOptions;
-          }
+        const workerCall = this._listWorker?.execute || this._listWorker?.run;
+        const res = workerCall ? await workerCall(payload, debounceMs) : null;
+        if (!res || reqSeq !== this._workerReqSeq) return;
+        this.workerFilteredIds = res.filteredIds;
+        this.workerTotals = res.totals;
+        this.workerCategoryStats = res.categoryStats;
+        this.workerChartBuckets = res.chartBuckets;
+        this.workerFilterOptions = res.filterOptions || {};
+        this.workerFilterOptionCounts = res.filterOptionCounts || {};
+        if (res.advFilterOptions) {
+          this.workerAdvOptions = res.advFilterOptions;
         }
+        this.workerHasDetailFilter = Boolean(res.hasDetailFilter);
+        this.workerFilteredDetailIdsByParent = res.filteredDetailIdsByParent || null;
+        this.workerFilteredDetailStatsByParent = res.filteredDetailStatsByParent || null;
+        this.workerDetailTotals = res.detailTotals || null;
+        this.workerDetailStatsByParent = res.detailStatsByParent || null;
+        this._detailFilterVersion = (this._detailFilterVersion || 0) + 1;
+        this._clearGroupDetailsCache();
       } catch (e) {
+        if (reqSeq !== this._workerReqSeq) return;
         console.error('[dispatchWorkerFilter error]', e);
       } finally {
-        this.isWorkerFiltering = false;
+        if (reqSeq === this._workerReqSeq) {
+          this.isWorkerFiltering = false;
+        }
       }
     },
-    _syncWorkerAfterPatch() {
-      this._cachedWorkerItems = toRaw(this.shippings);
+    _clearGroupDetailsCache() {
+      if (this._cachedGroupDetails) this._cachedGroupDetails = null;
+      for (const row of (this.shippings || [])) {
+        if (row) {
+          if (row._cachedGroupDetails) delete row._cachedGroupDetails;
+          if (row._cachedGroupDetailsVersion !== undefined) delete row._cachedGroupDetailsVersion;
+        }
+      }
+    },
+    _invalidateDetailFilterCache(clearWorkerMaps = true) {
+      if (clearWorkerMaps) {
+        this.workerHasDetailFilter = false;
+        this.workerFilteredDetailIdsByParent = null;
+        this.workerFilteredDetailStatsByParent = null;
+        this.workerDetailTotals = null;
+        this.workerDetailStatsByParent = null;
+      }
+      this._detailFilterVersion = (this._detailFilterVersion || 0) + 1;
+      this._clearGroupDetailsCache();
+    },
+    _buildDetailFilterLookups() {
+      return {
+        cats: this.cats || [],
+        fishFamilies: this.fishFamilies || [],
+        fishTypes: this.fishTypes || [],
+        fishProcessTypes: this.fishProcessTypes || [],
+        guanoTypes: this.guanoTypes || [],
+        packageTypes: this.packageTypes || [],
+        warehouses: this.allWarehouses?.length ? this.allWarehouses : (this.warehouses || []),
+      };
+    },
+    _syncCatalogRefsOnRows(model, recordData) {
+      if (!recordData || recordData.id == null) return;
+      const recId = Number(recordData.id);
+      if (!Number.isFinite(recId)) return;
+      for (const row of (this.shippings || [])) {
+        const details = row?.detail_shippings;
+        if (!Array.isArray(details)) continue;
+        for (const dc of details) {
+          if (!dc?.stockable || !String(dc.stockable_type || '').includes('FishType')) continue;
+          if (model === 'FishType' && Number(dc.stockable_id ?? dc.stockable.id) === recId) {
+            const nextStockable = { ...dc.stockable, ...recordData };
+            if (recordData.fish_process_type_id !== undefined && !recordData.fish_process_type) {
+              const proc = this.fishProcessTypeById.get(Number(recordData.fish_process_type_id));
+              nextStockable.fish_process_type = proc ? { id: proc.id, name: proc.name, productivity_color: proc.productivity_color } : null;
+            }
+            dc.stockable = nextStockable;
+          } else if (model === 'FishProcessType') {
+            const curPid = Number(dc.stockable.fish_process_type_id ?? dc.stockable.fish_process_type?.id);
+            if (curPid === recId) {
+              dc.stockable = {
+                ...dc.stockable,
+                fish_process_type: { ...(dc.stockable.fish_process_type || {}), ...recordData },
+              };
+            }
+          }
+        }
+      }
+    },
+    _syncWorkerAfterPatch(debounceMs = 0) {
+      this._invalidateDetailFilterCache(true);
+      this._cachedWorkerItems = toRaw(this.shippings || []);
+      if (debounceMs > 0) {
+        if (this._wsWorkerSyncTimer) clearTimeout(this._wsWorkerSyncTimer);
+        this._wsWorkerSyncTimer = setTimeout(() => {
+          this._wsWorkerSyncTimer = null;
+          this._cachedWorkerItems = toRaw(this.shippings || []);
+          this.dispatchWorkerFilter(0);
+        }, debounceMs);
+        return;
+      }
+      if (this._wsWorkerSyncTimer) {
+        clearTimeout(this._wsWorkerSyncTimer);
+        this._wsWorkerSyncTimer = null;
+      }
       this.dispatchWorkerFilter(0);
     },
     markRecentlyInvoiced(ids) {
@@ -523,7 +716,7 @@ export default {
       if (typeof this.showSummarySnackbar === 'function') {
         this.showSummarySnackbar({ title: label });
       } else {
-        this.main.add_snackbar({ show: true, message: label, color: 'info' });
+        this.main.add_snackbar({ show: true, message: label, color: '#4643a0' });
       }
     },
     _formatBulkSummaryDetail(payload) {
@@ -572,7 +765,7 @@ export default {
       if (typeof this.showSummarySnackbar === 'function') {
         this.showSummarySnackbar({ title, detail });
       } else {
-        this.main.add_snackbar({ show: true, message: `${title} — ${detail}`, color: 'info' });
+        this.main.add_snackbar({ show: true, message: `${title} — ${detail}`, color: '#4643a0' });
       }
     },
     _closeExpandedForIds(ids = []) {
@@ -594,9 +787,13 @@ export default {
       }
     },
     _mergeShippingFields(mapped, prev) {
-      if (mapped && mapped._cachedGroupDetails) delete mapped._cachedGroupDetails;
+      if (mapped) {
+        if (mapped._cachedGroupDetails) delete mapped._cachedGroupDetails;
+        if (mapped._cachedGroupDetailsVersion !== undefined) delete mapped._cachedGroupDetailsVersion;
+      }
       if (!prev) return;
       if (prev._cachedGroupDetails) delete prev._cachedGroupDetails;
+      if (prev._cachedGroupDetailsVersion !== undefined) delete prev._cachedGroupDetailsVersion;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
     },
     async _fetchAndPatchSingleShipping(id, action, isLocal = false, suppressNotify = false) {
@@ -681,6 +878,10 @@ export default {
           this._syncWorkerAfterPatch();
           if (!isOwnActor && !isBulkPart) this._notifyWsSync(action, recordId);
         }
+      } else if (model === 'DetailShipping') {
+        const shippingId = Number(recordData?.shipping_id || d.shipping_id || 0);
+        if (!shippingId || !this.shippings.some(s => Number(s.id) === shippingId)) return;
+        this._fetchAndPatchSingleShipping(shippingId, 'updated', isOwnActor);
       } else if (model === 'ClientInvoice') {
         const patched = patchLinkedInvoiceRefs(this.shippings, d, {
           targetIdsField: 'shipping_ids',
@@ -696,6 +897,14 @@ export default {
           }
           this._syncWorkerAfterPatch();
           if (!isOwnActor) this._notifyWsSync(action, recordId, `${patched} ${this.$t('records')}`);
+        }
+      } else if (model === 'FishProcessType' || model === 'FishType' || model === 'FishFamily') {
+        this._syncCatalogRefsOnRows(model, recordData);
+        this._invalidateDetailFilterCache(true);
+        if (this._isActive) {
+          this._syncWorkerAfterPatch(50);
+        } else {
+          this._wsCatalogDirty = true;
         }
       } else if (model === 'RecordIssue') {
         const rt = recordData?.record_type || d.record_type;
@@ -788,6 +997,7 @@ export default {
           }
           if (seq !== this._fetchSeq) return;
           this.shippings = (items || []).map(c => this.mapShipping(c));
+          this._invalidateDetailFilterCache(true);
           this._cachedWorkerItems = toRaw(this.shippings);
           this.dispatchWorkerFilter(0);
           this._hasLoaded = true;
@@ -816,6 +1026,7 @@ export default {
         const r = await axios.post('/api/record-issues/batch-counts', { record_type: type, record_ids: ids });
         const counts = r.data.counts || {};
         this.shippings = this.shippings.map(c => ({ ...c, _open_issues: counts[c.id] || 0 }));
+        this._cachedWorkerItems = toRaw(this.shippings || []);
       } catch (e) { /* silent */ }
     },
     fmtDate(d) { if (!d) return ''; if (typeof d === 'string') return d; const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, '0'); const day = String(d.getDate()).padStart(2, '0'); return `${y}-${m}-${day}` },
@@ -848,6 +1059,7 @@ export default {
       return counts;
     },
     onColFilterChange() {
+      this._invalidateDetailFilterCache(true);
       this.dispatchWorkerFilter(0);
     },
     sortItems(items) { if (!this.colSorts || !this.colSorts.length) return items; return [...items].sort((a, b) => { for (const { key, dir } of this.colSorts) { let va = key === 'shipping_category_id' ? this.catName(a[key]) : a[key], vb = key === 'shipping_category_id' ? this.catName(b[key]) : b[key]; if (va == null) va = ''; if (vb == null) vb = ''; const n = typeof va === 'number' && typeof vb === 'number'; if (n) { if (va !== vb) return dir === 'asc' ? va - vb : vb - va } else { const c = String(va).localeCompare(String(vb)); if (c) return dir === 'asc' ? c : -c } } return 0 }) },
@@ -859,11 +1071,160 @@ export default {
         this.selected.push(id);
       }
     },
+    getFilteredDetails(shipping) {
+      void this._detailFilterVersion;
+      const rawDetails = Array.isArray(shipping?.detail_shippings) ? shipping.detail_shippings : [];
+      const hasSearch = Boolean(this.searchQuery && String(this.searchQuery).trim());
+      if (!rawDetails.length || (!this.activeAdvFilterCount && !hasSearch)) {
+        return rawDetails;
+      }
+      const parentKey = shipping && shipping.id != null ? String(shipping.id) : null;
+      if (
+        parentKey !== null &&
+        this.workerHasDetailFilter &&
+        this.workerFilteredDetailIdsByParent &&
+        Object.prototype.hasOwnProperty.call(this.workerFilteredDetailIdsByParent, parentKey)
+      ) {
+        const allowedIds = this.workerFilteredDetailIdsByParent[parentKey];
+        if (!Array.isArray(allowedIds) || !allowedIds.length) {
+          return [];
+        }
+        const allowedSet = new Set(allowedIds);
+        const matched = [];
+        for (let i = 0; i < rawDetails.length; i++) {
+          const dc = rawDetails[i];
+          if (allowedSet.has(getDetailMatchKey(dc, i))) {
+            matched.push(dc);
+          }
+        }
+        return matched;
+      }
+      if (
+        parentKey !== null &&
+        !this.isWorkerFiltering &&
+        this.workerDetailStatsByParent &&
+        Object.prototype.hasOwnProperty.call(this.workerDetailStatsByParent, parentKey) &&
+        !this.workerDetailStatsByParent[parentKey]?.isDetailNarrowed &&
+        !this.activeAdvFilterCount
+      ) {
+        return rawDetails;
+      }
+      const res = filterDetailsForItem(shipping, {
+        moduleType: 'shipping',
+        advFilter: this.advFilter,
+        searchQuery: this.searchQuery,
+        lookups: this._buildDetailFilterLookups(),
+        lang: this.currentLang || this.$i18n?.locale || 'en',
+      });
+      return Array.isArray(res?.details) ? res.details : rawDetails;
+    },
+    getDetailFilterMeta(shipping) {
+      void this._detailFilterVersion;
+      const rawDetails = Array.isArray(shipping?.detail_shippings) ? shipping.detail_shippings : [];
+      const totalCount = rawDetails.length;
+      const hasSearch = Boolean(this.searchQuery && String(this.searchQuery).trim());
+      const isFilteredByProcessType = Boolean(this.advFilter?.fishProcessTypes?.length > 0);
+      if (!this.activeAdvFilterCount && !hasSearch) {
+        return {
+          isFiltered: false,
+          matchedCount: totalCount,
+          totalCount,
+          isFilteredByProcessType: false,
+          stats: null,
+        };
+      }
+      const parentKey = shipping && shipping.id != null ? String(shipping.id) : null;
+      const workerFilteredStats = (
+        parentKey !== null &&
+        this.workerHasDetailFilter &&
+        this.workerFilteredDetailStatsByParent &&
+        Object.prototype.hasOwnProperty.call(this.workerFilteredDetailStatsByParent, parentKey)
+      )
+        ? this.workerFilteredDetailStatsByParent[parentKey]
+        : null;
+      const workerParentStats = (
+        !workerFilteredStats &&
+        parentKey !== null &&
+        !this.isWorkerFiltering &&
+        this.workerDetailStatsByParent &&
+        Object.prototype.hasOwnProperty.call(this.workerDetailStatsByParent, parentKey)
+      )
+        ? this.workerDetailStatsByParent[parentKey]
+        : null;
+      const workerStats = workerFilteredStats || workerParentStats;
+      if (workerStats) {
+        const matchedCount = Number(workerStats.matchedCount ?? 0);
+        const statTotal = Number(workerStats.totalCount ?? totalCount);
+        const isNarrowed = Boolean(
+          this.activeAdvFilterCount > 0 ||
+          workerStats.isDetailNarrowed ||
+          matchedCount < statTotal
+        );
+        if (!isNarrowed) {
+          return {
+            isFiltered: false,
+            matchedCount: statTotal,
+            totalCount: statTotal,
+            isFilteredByProcessType: false,
+            stats: null,
+          };
+        }
+        return {
+          isFiltered: true,
+          matchedCount,
+          totalCount: statTotal,
+          isFilteredByProcessType,
+          stats: workerStats,
+        };
+      }
+      const res = filterDetailsForItem(shipping, {
+        moduleType: 'shipping',
+        advFilter: this.advFilter,
+        searchQuery: this.searchQuery,
+        lookups: this._buildDetailFilterLookups(),
+        lang: this.currentLang || this.$i18n?.locale || 'en',
+      });
+      const matchedCount = Number(res?.matchedCount ?? 0);
+      const resTotal = Number(res?.totalCount ?? totalCount);
+      const isNarrowed = Boolean(
+        this.activeAdvFilterCount > 0 ||
+        res?.isDetailNarrowed ||
+        matchedCount < resTotal
+      );
+      if (!isNarrowed) {
+        return {
+          isFiltered: false,
+          matchedCount: resTotal,
+          totalCount: resTotal,
+          isFilteredByProcessType: false,
+          stats: null,
+        };
+      }
+      return {
+        isFiltered: true,
+        matchedCount,
+        totalCount: resTotal,
+        isFilteredByProcessType,
+        stats: {
+          matchedCount,
+          totalCount: resTotal,
+          weight: Number(res?.weight || 0),
+          weightInvoice: 0,
+          price: Number(res?.price || 0),
+          boxes: Number(res?.boxes || 0),
+          secondaryPackagingCost: 0,
+          isDetailNarrowed: Boolean(res?.isDetailNarrowed),
+        },
+      };
+    },
     groupDetails(shipping) {
       if (!shipping) return [];
-      if (shipping._cachedGroupDetails) return shipping._cachedGroupDetails;
+      const version = this._detailFilterVersion || 0;
+      if (shipping._cachedGroupDetails && shipping._cachedGroupDetailsVersion === version) {
+        return shipping._cachedGroupDetails;
+      }
       const groups = {};
-      (shipping.detail_shippings || []).forEach(dc => {
+      this.getFilteredDetails(shipping).forEach(dc => {
         const catId = dc.detail_shipping_category_id;
         if (!groups[catId]) groups[catId] = { category: dc.detail_shipping_category, items: [], totalW: 0, totalP: 0 };
         groups[catId].items.push(dc);
@@ -871,10 +1232,46 @@ export default {
         groups[catId].totalP += Number(dc.total_price || 0);
       });
       shipping._cachedGroupDetails = Object.values(groups);
+      shipping._cachedGroupDetailsVersion = version;
       return shipping._cachedGroupDetails;
     },
+    resolveFishProcessTypeName(pid) {
+      const numId = Number(pid);
+      const opt = (this.fishProcessTypeOptions || []).find(p => Number(p.value) === numId);
+      if (opt?.rawTitle) return opt.rawTitle;
+      const proc = this.fishProcessTypeById.get(numId);
+      if (proc) return proc[`name_${this.currentLang}`] || proc.name || `#${pid}`;
+      return opt?.title || `#${pid}`;
+    },
     articleName(dc) { if (!dc.stockable_type || dc.stockable_type === 'text') return dc.article_description || '-'; const s = dc.stockable; return s ? (s.name || s[`name_${this.currentLang}`] || '-') : '-' },
-    articleFamily(dc) { if ((dc.stockable_type === 'FishType' || dc.stockable_type?.includes('FishType')) && dc.stockable) { const fam = this.fishFamilies.find(f => f.id === dc.stockable.fish_family_id); return fam ? (fam[`name_${this.currentLang}`] || fam.name || '-') : '-' } return '-' },
+    articleFamily(dc) {
+      if (dc?.stockable_type === 'FishType' || String(dc?.stockable_type || '').includes('FishType')) {
+        const storeFt = this.fishTypeById.get(Number(dc.stockable_id ?? dc.stockable?.id));
+        const famId = dc.stockable?.fish_family_id ?? storeFt?.fish_family_id;
+        if (famId != null) {
+          const fam = this.fishFamilyById.get(Number(famId));
+          return fam ? (fam[`name_${this.currentLang}`] || fam.name || '-') : '-';
+        }
+      }
+      return '-';
+    },
+    articleProcessType(dc) {
+      if (!dc?.stockable_type || (dc.stockable_type !== 'FishType' && !String(dc.stockable_type).includes('FishType'))) {
+        return null;
+      }
+      const storeFt = this.fishTypeById.get(Number(dc.stockable_id ?? dc.stockable?.id));
+      const rawPid = dc.stockable?.fish_process_type_id ?? dc.stockable?.fish_process_type?.id ?? storeFt?.fish_process_type_id ?? null;
+      const pid = rawPid != null && rawPid !== '' ? Number(rawPid) : null;
+      const proc = (pid != null && Number.isFinite(pid)) ? this.fishProcessTypeById.get(pid) : null;
+      const inlineProc = dc.stockable?.fish_process_type || null;
+      const langKey = `name_${this.currentLang}`;
+      const name = proc?.[langKey] || proc?.name || inlineProc?.[langKey] || inlineProc?.name || dc.stockable?.process || storeFt?.process || null;
+      if (!name) return null;
+      return {
+        name,
+        color: proc?.productivity_color || inlineProc?.productivity_color || '#4643a0',
+      };
+    },
     confirmDelete(id) { this.deleteId = id; this.deleteBulk = false; this.deleteDialog = true },
     confirmBulkDelete() { this.deleteBulk = true; this.deleteDialog = true },
     async execDelete() {
@@ -933,9 +1330,7 @@ export default {
         });
       }
       this._closeExpandedForIds(updatedIds);
-      for (const s of this.shippings) {
-        if (s && s._cachedGroupDetails) delete s._cachedGroupDetails;
-      }
+      this._invalidateDetailFilterCache(true);
       if (changed || updated.length > 0) this._syncWorkerAfterPatch();
       this.selected = [];
       const { count, detail } = this._formatBulkSummaryDetail(payload);
@@ -1122,6 +1517,7 @@ export default {
         packageTypes: [],
         warehouses: [],
       };
+      this._invalidateDetailFilterCache(true);
       this.dispatchWorkerFilter(0);
     },
     clearAllFilters() {
@@ -1134,10 +1530,11 @@ export default {
     removeAdvFilterItem(category, val) {
       if (!this.advFilter) return;
       if (Array.isArray(this.advFilter[category])) {
-        this.advFilter[category] = this.advFilter[category].filter(x => x !== val);
-      } else if (this.advFilter[category] === val) {
+        this.advFilter[category] = this.advFilter[category].filter(x => String(x) !== String(val));
+      } else if (String(this.advFilter[category]) === String(val)) {
         this.advFilter[category] = null;
       }
+      this._invalidateDetailFilterCache(true);
       this.dispatchWorkerFilter(0);
     },
     getCheckboxColWidth() {
@@ -1165,7 +1562,9 @@ export default {
   },
   watch: {
     searchQuery() {
-      this.dispatchWorkerFilter(150);
+      this._invalidateDetailFilterCache(true);
+      const delay = this.searchQuery && String(this.searchQuery).trim() ? 150 : 0;
+      this.dispatchWorkerFilter(delay);
       if (this.resetTableScroll) this.resetTableScroll();
     },
     invoiceStatusFilter() {
@@ -1173,6 +1572,7 @@ export default {
     },
     colFilters: {
       handler() {
+        this._invalidateDetailFilterCache(true);
         this.dispatchWorkerFilter(0);
         if (this.resetTableScroll) this.resetTableScroll();
       },
@@ -1180,6 +1580,7 @@ export default {
     },
     advFilter: {
       handler() {
+        this._invalidateDetailFilterCache(true);
         this.dispatchWorkerFilter(0);
         if (this.resetTableScroll) this.resetTableScroll();
       },
@@ -1193,6 +1594,24 @@ export default {
     },
     chartMode() {
       this.dispatchWorkerFilter(0);
+    },
+    'fishProcessTypes.length'() {
+      this._invalidateDetailFilterCache(true);
+      if (this._hasLoaded || (this.shippings && this.shippings.length)) {
+        this._syncWorkerAfterPatch(50);
+      }
+    },
+    'fishTypes.length'() {
+      this._invalidateDetailFilterCache(true);
+      if (this._hasLoaded || (this.shippings && this.shippings.length)) {
+        this._syncWorkerAfterPatch(50);
+      }
+    },
+    currentLang() {
+      this._invalidateDetailFilterCache(false);
+      if (this._hasLoaded || (this.shippings && this.shippings.length)) {
+        this._syncWorkerAfterPatch(50);
+      }
     },
     'csStore.defaultTvaRate'() {
       if (!this.invTaxOverridden) {

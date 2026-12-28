@@ -31,13 +31,28 @@ export async function graphqlRequest(query, variables = {}, operationName = null
   }
 }
 
+function normalizeIntIdList(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return null;
+  const normalized = [];
+  const seen = new Set();
+  for (let i = 0; i < ids.length; i++) {
+    const n = Number(ids[i]);
+    if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+      seen.add(n);
+      normalized.push(n);
+    }
+  }
+  return normalized.length > 0 ? normalized : null;
+}
+
 /**
  * 1. Productions
  */
-export async function gqlGetProductions({ date_start = null, date_end = null, per_page = null, page = null, all = false } = {}) {
+export async function gqlGetProductions({ date_start = null, date_end = null, per_page = null, page = null, all = false, fish_process_type_ids = null } = {}) {
+  const normalizedProcessTypeIds = normalizeIntIdList(fish_process_type_ids);
   const query = `
-    query GetProductions($date_start: String, $date_end: String, $per_page: Int, $page: Int, $all: Boolean) {
-      productions(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all) {
+    query GetProductions($date_start: String, $date_end: String, $per_page: Int, $page: Int, $all: Boolean, $fish_process_type_ids: [Int]) {
+      productions(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all, fish_process_type_ids: $fish_process_type_ids) {
         id
         date
         production_category_id
@@ -81,7 +96,7 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
           article_description
           stockable_id
           stockable_type
-          stockable { id name name_fr name_en name_es name_in_invoice type }
+          stockable { id name name_fr name_en name_es name_in_invoice type fish_family_id fish_process_type_id fish_process_type { id name productivity_color } }
           warehouse_id
           warehouse { id name }
           warehouse_operation
@@ -103,7 +118,14 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
       }
     }
   `;
-  const data = await graphqlRequest(query, { date_start, date_end, per_page, page, all });
+  const data = await graphqlRequest(query, {
+    date_start,
+    date_end,
+    per_page,
+    page,
+    all,
+    fish_process_type_ids: normalizedProcessTypeIds,
+  });
   return data?.productions || [];
 }
 
@@ -129,10 +151,11 @@ export async function gqlGetProductionAnalytics({ date_start = null, date_end = 
 /**
  * 2. Charges
  */
-export async function gqlGetCharges({ date_start = null, date_end = null, per_page = null, page = null, all = false } = {}) {
+export async function gqlGetCharges({ date_start = null, date_end = null, per_page = null, page = null, all = false, fish_process_type_ids = null } = {}) {
+  const normalizedProcessTypeIds = normalizeIntIdList(fish_process_type_ids);
   const query = `
-    query GetCharges($date_start: String, $date_end: String, $per_page: Int, $page: Int, $all: Boolean) {
-      charges(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all) {
+    query GetCharges($date_start: String, $date_end: String, $per_page: Int, $page: Int, $all: Boolean, $fish_process_type_ids: [Int]) {
+      charges(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all, fish_process_type_ids: $fish_process_type_ids) {
         id
         date
         total_price
@@ -170,7 +193,7 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
           article_description
           stockable_id
           stockable_type
-          stockable { id name name_fr name_en name_es name_in_invoice type }
+          stockable { id name name_fr name_en name_es name_in_invoice type fish_family_id fish_process_type_id fish_process_type { id name productivity_color } }
           warehouse_id
           warehouse { id name }
           warehouse_operation
@@ -194,17 +217,25 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
       }
     }
   `;
-  const data = await graphqlRequest(query, { date_start, date_end, per_page, page, all });
+  const data = await graphqlRequest(query, {
+    date_start,
+    date_end,
+    per_page,
+    page,
+    all,
+    fish_process_type_ids: normalizedProcessTypeIds,
+  });
   return data?.charges || [];
 }
 
 /**
  * 3. Shippings
  */
-export async function gqlGetShippings({ date_start = null, date_end = null, per_page = null, page = null, all = false } = {}) {
+export async function gqlGetShippings({ date_start = null, date_end = null, per_page = null, page = null, all = false, fish_process_type_ids = null } = {}) {
+  const normalizedProcessTypeIds = normalizeIntIdList(fish_process_type_ids);
   const query = `
-    query GetShippings($date_start: String, $date_end: String, $per_page: Int, $page: Int, $all: Boolean) {
-      shippings(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all) {
+    query GetShippings($date_start: String, $date_end: String, $per_page: Int, $page: Int, $all: Boolean, $fish_process_type_ids: [Int]) {
+      shippings(date_start: $date_start, date_end: $date_end, per_page: $per_page, page: $page, all: $all, fish_process_type_ids: $fish_process_type_ids) {
         id
         date
         total_weight
@@ -240,7 +271,7 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
           article_description
           stockable_id
           stockable_type
-          stockable { id name name_fr name_en name_es name_in_invoice type }
+          stockable { id name name_fr name_en name_es name_in_invoice type fish_family_id fish_process_type_id fish_process_type { id name productivity_color } }
           warehouse_id
           warehouse { id name }
           warehouse_operation
@@ -260,7 +291,14 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
       }
     }
   `;
-  const data = await graphqlRequest(query, { date_start, date_end, per_page, page, all });
+  const data = await graphqlRequest(query, {
+    date_start,
+    date_end,
+    per_page,
+    page,
+    all,
+    fish_process_type_ids: normalizedProcessTypeIds,
+  });
   return data?.shippings || [];
 }
 

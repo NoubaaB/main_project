@@ -7308,5 +7308,12 @@
     "ai_triggers_explicit_opt_in_hint": "Les permissions Déclencheurs IA ne s’héritent jamais du Super Admin ni des jokers. Cochez chaque droit explicitement.",
     "ai_proactive_explicit_opt_in_hint": "Les permissions Alertes Proactives ne s’héritent jamais du Super Admin ni des jokers. Cochez chaque droit explicitement.",
     "ai_mutations_explicit_opt_in_hint": "Les permissions Mutations IA ne s’héritent jamais du Super Admin ni des jokers. Cochez chaque droit de gouvernance explicitement.",
-    "ai_segment_permission_denied": "Vous n'avez pas l'autorisation d'effectuer cette action IA."
+    "ai_segment_permission_denied": "Vous n'avez pas l'autorisation d'effectuer cette action IA.",
+    "details_filtered_count": "Affichage de {shown} sur {total} détails",
+    "filtered_by_fish_process_type": "Filtré par type de traitement",
+    "filtered_details_badge": "Détails filtrés",
+    "filtered_subtotal": "Sous-total filtré",
+    "tfoot_filtered_articles_summary": "{count} articles correspondants",
+    "tfoot_filtered_articles_ratio": "{shown}/{total} articles",
+    "tfoot_filtered_details_tooltip": "Totaux calculés à partir des articles détaillés correspondants ({shown} sur {total})"
 }

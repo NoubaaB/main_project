@@ -13,6 +13,12 @@ type Point2D {
     label: String
 }
 
+type FishProcessType {
+    id: ID!
+    name: String
+    productivity_color: String
+}
+
 type StockableItem {
     id: ID!
     name: String
@@ -21,6 +27,9 @@ type StockableItem {
     name_es: String
     name_in_invoice: String
     type: String
+    fish_family_id: Int
+    fish_process_type_id: Int
+    fish_process_type: FishProcessType
 }
 
 type PackageType {
@@ -127,6 +136,17 @@ type UserSummary {
     id: ID
     name: String
     email: String
+}
+
+type ListDetailSummary {
+    record_count: Int!
+    detail_count: Int!
+    total_weight: Float!
+    total_weight_invoice: Float!
+    total_price: Float!
+    total_secondary_packaging_cost: Float!
+    total_boxes: Float!
+    is_detail_filtered: Boolean!
 }
 GQL;
     }

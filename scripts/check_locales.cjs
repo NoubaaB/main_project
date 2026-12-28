@@ -1375,6 +1375,20 @@ const keysToCheck = [
   'ai_mutations_explicit_opt_in_hint',
   'ai_bk_explicit_opt_in_hint',
   'ai_segment_permission_denied',
+
+  // Fish Process Type Filtering (Charges, Productions, Shippings)
+  'fish_process_type',
+  'fish_process_types',
+  'select_fish_process_type',
+  'details_filtered_count',
+  'filtered_by_fish_process_type',
+  'filtered_details_badge',
+  'filtered_subtotal',
+
+  // Filtered Detail-Level Summary Totals in .erp-tfoot-pin
+  'tfoot_filtered_articles_summary',
+  'tfoot_filtered_articles_ratio',
+  'tfoot_filtered_details_tooltip',
 ];
 
 let hasErrors = false;

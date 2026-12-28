@@ -4,7 +4,9 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ChargeController;
 use App\Models\Charge;
-use Illuminate\Http\Request;
+use App\Support\DetailTotalsSummaryHelper;
+use App\Support\FishProcessTypeFilterHelper;
+use GraphQL\Error\UserError;
 
 class ChargeGraphQL
 {
@@ -18,7 +20,18 @@ extend type Query {
         per_page: Int
         page: Int
         all: Boolean
+        fish_process_type_id: Int
+        fish_process_type_ids: [Int]
     ): [Charge]
+    chargesDetailSummary(
+        date_start: String
+        date_end: String
+        per_page: Int
+        page: Int
+        all: Boolean
+        fish_process_type_id: Int
+        fish_process_type_ids: [Int]
+    ): ListDetailSummary
     charge(id: ID!): Charge
 }
 
@@ -110,12 +123,27 @@ GQL;
         return [
             'charges' => function ($root, array $args, $context) {
                 $controller = app(ChargeController::class);
-                $resp = $controller->get_charges(new Request($args));
+                $resp = $controller->get_charges(FishProcessTypeFilterHelper::graphqlListRequest($args));
                 $data = $resp->getData(true);
                 return $data['charges'] ?? [];
             },
+            'chargesDetailSummary' => function ($root, array $args, $context) {
+                $user = $context['user'] ?? auth()->user();
+                if (!$user || !$user->hasPermission('charges.view')) {
+                    throw new UserError('You do not have permission to perform this action.');
+                }
+
+                $request = FishProcessTypeFilterHelper::graphqlListRequest($args);
+                $controller = app(ChargeController::class);
+                $resp = $controller->get_charges($request);
+                $data = $resp->getData(true);
+
+                return $data['summary'] ?? DetailTotalsSummaryHelper::emptySummary(
+                    !empty(FishProcessTypeFilterHelper::parseProcessTypeIds($request))
+                );
+            },
             'charge' => function ($root, array $args, $context) {
-                $charge = Charge::with([
+                $relations = [
                     'chargeCategory',
                     'supplier',
                     'trucks',
@@ -124,14 +152,18 @@ GQL;
                     'origin',
                     'production',
                     'supplierInvoice',
-                    'qualityControl',
                     'detailCharges.detailChargeCategory',
-                    'detailCharges.stockable',
+                    'detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
                     'detailCharges.warehouse',
                     'detailCharges.packageType',
                     'detailCharges.truck',
                     'detailCharges.supplier',
-                ])->find($args['id'] ?? null);
+                ];
+                if (method_exists(Charge::class, 'qualityControl')) {
+                    $relations[] = 'qualityControl';
+                }
+
+                $charge = Charge::with($relations)->find($args['id'] ?? null);
 
                 return $charge ? $charge->toArray() : null;
             },

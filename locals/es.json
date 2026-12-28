@@ -7308,5 +7308,12 @@
     "ai_triggers_explicit_opt_in_hint": "Los permisos de Disparadores IA nunca se heredan del Super Admin ni de comodines. Marque cada permiso explícitamente.",
     "ai_proactive_explicit_opt_in_hint": "Los permisos de Alertas Proactivas nunca se heredan del Super Admin ni de comodines. Marque cada permiso explícitamente.",
     "ai_mutations_explicit_opt_in_hint": "Los permisos de Mutaciones IA nunca se heredan del Super Admin ni de comodines. Marque cada permiso de gobernanza explícitamente.",
-    "ai_segment_permission_denied": "No tiene permiso para realizar esta acción de IA."
+    "ai_segment_permission_denied": "No tiene permiso para realizar esta acción de IA.",
+    "details_filtered_count": "Mostrando {shown} de {total} detalles",
+    "filtered_by_fish_process_type": "Filtrado por tipo de tratamiento",
+    "filtered_details_badge": "Detalles filtrados",
+    "filtered_subtotal": "Subtotal filtrado",
+    "tfoot_filtered_articles_summary": "{count} artículos coincidentes",
+    "tfoot_filtered_articles_ratio": "{shown}/{total} artículos",
+    "tfoot_filtered_details_tooltip": "Totales calculados a partir de los artículos detallados coincidentes ({shown} de {total})"
 }

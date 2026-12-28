@@ -4,7 +4,9 @@ namespace App\GraphQL;
 
 use App\Http\Controllers\ShippingController;
 use App\Models\Shipping;
-use Illuminate\Http\Request;
+use App\Support\DetailTotalsSummaryHelper;
+use App\Support\FishProcessTypeFilterHelper;
+use GraphQL\Error\UserError;
 
 class ShippingGraphQL
 {
@@ -18,7 +20,18 @@ extend type Query {
         per_page: Int
         page: Int
         all: Boolean
+        fish_process_type_id: Int
+        fish_process_type_ids: [Int]
     ): [Shipping]
+    shippingsDetailSummary(
+        date_start: String
+        date_end: String
+        per_page: Int
+        page: Int
+        all: Boolean
+        fish_process_type_id: Int
+        fish_process_type_ids: [Int]
+    ): ListDetailSummary
     shipping(id: ID!): Shipping
 }
 
@@ -103,9 +116,24 @@ GQL;
         return [
             'shippings' => function ($root, array $args, $context) {
                 $controller = app(ShippingController::class);
-                $resp = $controller->get_shippings(new Request($args));
+                $resp = $controller->get_shippings(FishProcessTypeFilterHelper::graphqlListRequest($args));
                 $data = $resp->getData(true);
                 return $data['shippings'] ?? [];
+            },
+            'shippingsDetailSummary' => function ($root, array $args, $context) {
+                $user = $context['user'] ?? auth()->user();
+                if (!$user || !$user->hasPermission('shippings.view')) {
+                    throw new UserError('You do not have permission to perform this action.');
+                }
+
+                $request = FishProcessTypeFilterHelper::graphqlListRequest($args);
+                $controller = app(ShippingController::class);
+                $resp = $controller->get_shippings($request);
+                $data = $resp->getData(true);
+
+                return $data['summary'] ?? DetailTotalsSummaryHelper::emptySummary(
+                    !empty(FishProcessTypeFilterHelper::parseProcessTypeIds($request))
+                );
             },
             'shipping' => function ($root, array $args, $context) {
                 $shipping = Shipping::with([
@@ -117,7 +145,7 @@ GQL;
                     'origin',
                     'clientInvoice',
                     'detailShippings.detailShippingCategory',
-                    'detailShippings.stockable',
+                    'detailShippings.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
                     'detailShippings.warehouse',
                     'detailShippings.packageType',
                     'detailShippings.truck',

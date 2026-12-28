@@ -15,6 +15,8 @@ use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
+use App\Support\DetailTotalsSummaryHelper;
+use App\Support\FishProcessTypeFilterHelper;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -123,8 +125,9 @@ class ShippingController extends Controller
 
     public function show(Shipping $shipping)
     {
-        $shipping->load(
+        $shipping->load([
             'detailShippings.detailShippingCategory',
+            'detailShippings.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailShippings.packageType',
             'detailShippings.warehouse',
             'detailShippings.selectedBalance',
@@ -134,8 +137,8 @@ class ShippingController extends Controller
             'shippingCategory',
             'fishery',
             'ship',
-            'origin'
-        );
+            'origin',
+        ]);
         return response()->json(['shipping' => $shipping]);
     }
 
@@ -274,7 +277,7 @@ class ShippingController extends Controller
             'origin',
             'clientInvoice',
             'detailShippings.detailShippingCategory',
-            'detailShippings.stockable',
+            'detailShippings.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailShippings.warehouse',
             'detailShippings.packageType',
             'detailShippings.truck',
@@ -292,22 +295,41 @@ class ShippingController extends Controller
             'origin',
             'clientInvoice',
             'detailShippings.detailShippingCategory',
-            'detailShippings.stockable',
+            'detailShippings.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailShippings.warehouse',
             'detailShippings.packageType',
             'detailShippings.truck',
         ]);
 
-        if ($request->has('date_start') && $request->has('date_end')) {
+        $fishProcessTypeIds = FishProcessTypeFilterHelper::parseProcessTypeIds($request);
+        $isDetailFiltered = !empty($fishProcessTypeIds);
+
+        FishProcessTypeFilterHelper::applyFishProcessTypeFilter(
+            $query,
+            'detailShippings',
+            'detail_shippings',
+            $fishProcessTypeIds
+        );
+
+        if ($request->filled('date_start') && $request->filled('date_end')) {
             $query->whereBetween('date', [$request->date_start, $request->date_end]);
-        } elseif ($request->has('per_page') || $request->has('page')) {
-            $perPage = (int) $request->input('per_page', 50);
-            return response()->json(['shippings' => $query->orderBy('date', 'desc')->paginate($perPage)->items()]);
+        } elseif ($request->filled('per_page') || $request->filled('page')) {
+            $perPage = max(1, (int) $request->input('per_page', 50));
+            $page = max(1, (int) $request->input('page', 1));
+            $shippings = $query->orderBy('date', 'desc')->paginate($perPage, ['*'], 'page', $page)->items();
+            return response()->json([
+                'shippings' => $shippings,
+                'summary' => DetailTotalsSummaryHelper::summarize($shippings, 'detail_shippings', 'shipping', $isDetailFiltered),
+            ]);
         } elseif (!$request->has('all')) {
             $query->where('date', '>=', now()->startOfYear()->toDateString());
         }
 
-        return response()->json(['shippings' => $query->orderBy('date', 'desc')->get()]);
+        $shippings = $query->orderBy('date', 'desc')->get();
+        return response()->json([
+            'shippings' => $shippings,
+            'summary' => DetailTotalsSummaryHelper::summarize($shippings, 'detail_shippings', 'shipping', $isDetailFiltered),
+        ]);
     }
 
     public function checkShippingTrackingNumberUniqueness(Request $request)

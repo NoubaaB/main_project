@@ -16,6 +16,8 @@ use App\Rules\WarehouseStockScopeRule;
 use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
+use App\Support\DetailTotalsSummaryHelper;
+use App\Support\FishProcessTypeFilterHelper;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -157,8 +159,9 @@ class ChargeController extends Controller
 
     public function show(Charge $charge)
     {
-        $charge->load(
+        $charge->load([
             'detailCharges.detailChargeCategory',
+            'detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailCharges.packageType',
             'detailCharges.warehouse',
             'detailCharges.selectedBalance',
@@ -170,8 +173,8 @@ class ChargeController extends Controller
             'ship',
             'origin',
             'production',
-            'supplierInvoice'
-        );
+            'supplierInvoice',
+        ]);
         return response()->json(['charge' => $charge]);
     }
 
@@ -357,7 +360,7 @@ class ChargeController extends Controller
             'production.qualityControls',
             'supplierInvoice',
             'detailCharges.detailChargeCategory',
-            'detailCharges.stockable',
+            'detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailCharges.warehouse',
             'detailCharges.packageType',
             'detailCharges.truck',
@@ -381,24 +384,42 @@ class ChargeController extends Controller
             'production',
             'supplierInvoice',
             'detailCharges.detailChargeCategory',
-            'detailCharges.stockable',
+            'detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailCharges.warehouse',
             'detailCharges.packageType',
             'detailCharges.truck',
             'detailCharges.supplier',
         ]);
 
-        if ($request->has('date_start') && $request->has('date_end')) {
+        $fishProcessTypeIds = FishProcessTypeFilterHelper::parseProcessTypeIds($request);
+        $isDetailFiltered = !empty($fishProcessTypeIds);
+
+        FishProcessTypeFilterHelper::applyFishProcessTypeFilter(
+            $query,
+            'detailCharges',
+            'detail_charges',
+            $fishProcessTypeIds
+        );
+
+        if ($request->filled('date_start') && $request->filled('date_end')) {
             $query->whereBetween('date', [$request->date_start, $request->date_end]);
-        } elseif ($request->has('per_page') || $request->has('page')) {
-            $perPage = (int) $request->input('per_page', 50);
-            return response()->json(['charges' => $query->orderBy('date', 'desc')->paginate($perPage)->items()]);
+        } elseif ($request->filled('per_page') || $request->filled('page')) {
+            $perPage = max(1, (int) $request->input('per_page', 50));
+            $page = max(1, (int) $request->input('page', 1));
+            $charges = $query->orderBy('date', 'desc')->paginate($perPage, ['*'], 'page', $page)->items();
+            return response()->json([
+                'charges' => $charges,
+                'summary' => DetailTotalsSummaryHelper::summarize($charges, 'detail_charges', 'charge', $isDetailFiltered),
+            ]);
         } elseif (!$request->has('all')) {
             $query->where('date', '>=', now()->startOfYear()->toDateString());
         }
 
         $charges = $query->orderBy('date', 'desc')->get();
-        return response()->json(['charges' => $charges]);
+        return response()->json([
+            'charges' => $charges,
+            'summary' => DetailTotalsSummaryHelper::summarize($charges, 'detail_charges', 'charge', $isDetailFiltered),
+        ]);
     }
 
     /**
@@ -415,7 +436,7 @@ class ChargeController extends Controller
             'ship',
             'origin',
             'detailCharges.detailChargeCategory',
-            'detailCharges.stockable',
+            'detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailCharges.warehouse',
             'detailCharges.packageType',
         ])

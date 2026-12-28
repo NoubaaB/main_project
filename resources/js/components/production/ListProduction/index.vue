@@ -391,7 +391,7 @@
               <v-badge
                 v-if="activeFilterCount > 0"
                 :content="activeFilterCount"
-                color="#00897B"
+                :color="showAdvanced ? '#00695C' : '#00897B'"
                 inline
                 class="ml-1"
               ></v-badge>
@@ -857,17 +857,17 @@
                     <template #chip="{ item, props }">
                       <v-chip v-bind="props" color="#00897B" variant="tonal" size="small" rounded="lg">
                         <v-icon start size="13">mdi-cog-outline</v-icon>
-                        {{ item.raw.rawTitle || item.title }}
+                        {{ item.raw?.rawTitle || resolveFishProcessTypeName(item.value) }}
                       </v-chip>
                     </template>
                     <template #item="{ props, item }">
-                      <v-list-item v-bind="props" :title="item.raw.rawTitle || item.title">
+                      <v-list-item v-bind="props" :title="item.raw?.rawTitle || item.title">
                         <template #prepend>
                           <v-icon size="16" color="#00897B" class="mr-2">mdi-cog-outline</v-icon>
                         </template>
                         <template #append>
                           <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
-                            {{ item.raw.count }} {{ $t('in_table') }}
+                            {{ item.raw?.count ?? 0 }} {{ $t('in_table') }}
                           </v-chip>
                         </template>
                       </v-list-item>
@@ -1117,10 +1117,11 @@
               rounded="lg"
               color="#00897B"
               variant="tonal"
+              prepend-icon="mdi-cog-outline"
               closable
               @click:close="removeAdvFilterItem('fishProcessTypes', pid)"
             >
-              {{ fishProcessTypeOptions.find(p => p.value === pid)?.rawTitle || pid }}
+              {{ resolveFishProcessTypeName(pid) }}
             </v-chip>
             <v-chip
               v-for="ftid in (advFilter.fishTypes || [])"
@@ -1587,8 +1588,34 @@
                   </v-tooltip>
                 </div>
               </td>
-              <td v-for="h in headers" :key="h.key" class="lp-td" :class="{'lp-col-pin': isPinned(h.key) || h.fixed, 'lp-td-actions': h.key === 'actions'}" :style="headerPinStyles[h.key]">
-                <template v-if="h.key==='expand'"><v-btn icon variant="text" size="24" @click="toggleExpand(item.id)"><v-icon size="16">{{ expanded[item.id]?'mdi-chevron-up':'mdi-chevron-down' }}</v-icon></v-btn></template>
+              <td v-for="h in headers" :key="h.key" class="lp-td" :class="{'lp-col-pin': isPinned(h.key) || h.fixed, 'lp-td-actions': h.key === 'actions', 'lp-td-expand': h.key === 'expand'}" :style="headerPinStyles[h.key]">
+                <template v-if="h.key==='expand'">
+                  <template v-for="meta in [getDetailFilterMeta(item)]" :key="'exp-' + item.id">
+                    <v-tooltip
+                      v-if="meta.isFiltered && meta.matchedCount < meta.totalCount"
+                      location="right"
+                    >
+                      <template #activator="{ props: expTipProps }">
+                        <span v-bind="expTipProps" class="lp-expand-btn-wrap">
+                          <v-btn
+                            icon
+                            variant="text"
+                            size="24"
+                            :color="expanded[item.id] ? '#00897B' : undefined"
+                            @click="toggleExpand(item.id)"
+                          >
+                            <v-icon size="16">{{ expanded[item.id] ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+                          </v-btn>
+                          <span class="lp-expand-filter-dot" :aria-label="$t('filtered_details_badge')"></span>
+                        </span>
+                      </template>
+                      <span>{{ $t('details_filtered_count', { shown: meta.matchedCount, total: meta.totalCount }) }}</span>
+                    </v-tooltip>
+                    <v-btn v-else icon variant="text" size="24" @click="toggleExpand(item.id)">
+                      <v-icon size="16">{{ expanded[item.id] ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+                    </v-btn>
+                  </template>
+                </template>
                 <template v-else-if="h.key==='date'">{{ main.formateDate(item.date) }}</template>
                 <template v-else-if="h.key==='production_category_id'"><v-chip size="small" color="#00897B" variant="tonal">{{ catName(item.production_category_id) }}</v-chip></template>
                 <template v-else-if="h.key==='production_type'"><v-chip v-if="item.production_type" size="x-small" :color="productionTypeColor(item.production_type)" variant="tonal">{{ $t(item.production_type) }}</v-chip><span v-else class="text-grey">-</span></template>
@@ -1710,18 +1737,90 @@
             </tr>
             <tr v-if="expanded[item.id]"><td :colspan="headers.length+1" class="pa-0">
               <div class="lp-expand-content">
+                <template v-for="meta in [getDetailFilterMeta(item)]" :key="'df-banner-' + item.id">
+                  <div
+                    v-if="(meta.isFiltered && meta.matchedCount < meta.totalCount) || meta.isFilteredByProcessType"
+                    class="lp-detail-filter-banner mb-2"
+                  >
+                    <div class="lp-detail-filter-banner__left">
+                      <v-icon size="16" color="#00897B">mdi-filter-check-outline</v-icon>
+                      <span class="lp-detail-filter-banner__count">
+                        {{ $t('details_filtered_count', { shown: meta.matchedCount, total: meta.totalCount }) }}
+                      </span>
+                      <v-chip
+                        v-if="meta.isFilteredByProcessType"
+                        size="x-small"
+                        color="#00897B"
+                        variant="outlined"
+                        rounded="pill"
+                        class="font-weight-medium"
+                      >
+                        {{ $t('filtered_by_fish_process_type') }}
+                      </v-chip>
+                      <template v-if="advFilter.fishProcessTypes && advFilter.fishProcessTypes.length">
+                        <v-chip
+                          v-for="pid in advFilter.fishProcessTypes"
+                          :key="'exp-fpt-' + pid"
+                          size="x-small"
+                          color="#00897B"
+                          variant="tonal"
+                          rounded="pill"
+                          prepend-icon="mdi-cog-outline"
+                          class="font-weight-bold"
+                        >
+                          {{ resolveFishProcessTypeName(pid) }}
+                        </v-chip>
+                      </template>
+                    </div>
+                    <div v-if="meta.stats" class="lp-detail-filter-banner__right">
+                      <span class="lp-detail-filter-banner__sub-lbl">{{ $t('filtered_subtotal') }}:</span>
+                      <v-chip size="x-small" color="#00897B" variant="tonal" rounded="pill" class="font-weight-bold">
+                        <v-icon start size="12">mdi-weight-kilogram</v-icon>
+                        {{ main.formatDisplayNumber(meta.stats.weight) }} Kg
+                      </v-chip>
+                      <v-chip size="x-small" color="success" variant="tonal" rounded="pill" class="font-weight-bold">
+                        <v-icon start size="12">mdi-cash</v-icon>
+                        {{ main.formatDisplayNumber(meta.stats.price) }} {{ main.currency }}
+                      </v-chip>
+                      <v-chip
+                        v-if="meta.stats.secondaryPackagingCost > 0"
+                        size="x-small"
+                        color="blue-grey"
+                        variant="tonal"
+                        rounded="pill"
+                        class="font-weight-bold"
+                      >
+                        <v-icon start size="12">mdi-package-variant-closed</v-icon>
+                        {{ main.formatDisplayNumber(meta.stats.secondaryPackagingCost) }} {{ currentCurrency }}
+                      </v-chip>
+                    </div>
+                  </div>
+                </template>
                 <div v-for="(grp,gi) in groupDetails(item)" :key="gi" class="lp-detail-group mb-2">
                   <div class="lp-detail-group-header"><v-icon size="16" color="#00897B" class="mr-1">mdi-tag</v-icon><b>{{ grp.category?grp.category[`name_${currentLang}`]||grp.category.name:'-' }}</b></div>
-                  <table class="lp-detail-table"><thead><tr><th>{{ $t('classification') }}</th><th>{{ $t('product') }}</th><th>{{ $t('product_family') }}</th><th>{{ $t('warehouse') }}</th><th>{{ $t('total_weight') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th><th>{{ $t('secondary_packaging_cost') }}</th><th>{{ $t('package_type') }}</th><th>{{ $t('total_package_count') }}</th></tr></thead>
-                  <tbody><tr v-for="dc in grp.items" :key="dc.id">
+                  <table class="lp-detail-table"><thead><tr><th>{{ $t('classification') }}</th><th>{{ $t('product') }}</th><th>{{ $t('product_family') }}</th><th>{{ $t('fish_process_type') }}</th><th>{{ $t('warehouse') }}</th><th>{{ $t('total_weight') }}</th><th>{{ $t('unit_price') }}</th><th>{{ $t('total_price') }}</th><th>{{ $t('secondary_packaging_cost') }}</th><th>{{ $t('package_type') }}</th><th>{{ $t('total_package_count') }}</th></tr></thead>
+                  <tbody><tr v-for="(dc, dcIdx) in grp.items" :key="dc.id ?? dcIdx">
                     <td><v-chip size="x-small" color="#00897B" variant="tonal">{{ dc.stockable_type||$t('text') }}</v-chip></td>
                     <td class="font-weight-bold">{{ articleName(dc) }}</td><td>{{ articleFamily(dc) }}</td>
+                    <td>
+                      <v-chip
+                        v-if="articleProcessType(dc)"
+                        size="x-small"
+                        :color="articleProcessType(dc).color"
+                        variant="tonal"
+                        prepend-icon="mdi-cog-outline"
+                        class="font-weight-medium"
+                      >
+                        {{ articleProcessType(dc).name }}
+                      </v-chip>
+                      <span v-else class="text-grey">-</span>
+                    </td>
                     <td><span v-if="dc.warehouse">{{ dc.warehouse[`name_${currentLang}`]||dc.warehouse.name }}</span><span v-else>{{ $t('non_stockable') }}</span></td>
                     <td>{{ main.formatDisplayNumber(dc.weight) }}</td><td>{{ main.formatDisplayNumber(dc.unit_price) }}</td><td>{{ main.formatDisplayNumber(dc.total_price) }}</td>
                     <td><span v-if="dc.secondary_packaging_cost > 0" class="font-weight-bold text-blue-grey">{{ main.formatDisplayNumber(dc.secondary_packaging_cost) }} {{ currentCurrency }}</span><span v-else class="text-grey">-</span></td>
                     <td>{{ dc.package_type?dc.package_type.name:'N/A' }}</td><td>{{ dc.nbr_box||'-' }}</td>
                   </tr></tbody>
-                  <tfoot><tr class="lp-detail-foot"><td colspan="4" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalW) }}</td><td></td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalP) }}</td><td colspan="3"></td></tr></tfoot>
+                  <tfoot><tr class="lp-detail-foot"><td colspan="5" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalW) }}</td><td></td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalP) }}</td><td class="font-weight-bold"><span v-if="grp.totalSecPack > 0" class="text-blue-grey">{{ main.formatDisplayNumber(grp.totalSecPack) }} {{ currentCurrency }}</span></td><td colspan="2"></td></tr></tfoot>
                   </table>
                 </div>
               </div>
@@ -1744,19 +1843,60 @@
               class="lp-td text-center font-weight-bold"
               :class="{'lp-col-pin erp-tfoot-pin': isPinned(h.key) || h.fixed, 'lp-td-actions': h.key === 'actions'}"
             >
-              <div v-if="h.key === 'total_weight'" class="erp-tfoot-metric erp-tfoot-metric--primary">
-                <span class="erp-tfoot-metric__sig">Σ</span>
-                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalWeight) }}</span>
-                <span class="erp-tfoot-metric__unit">Kg</span>
-              </div>
-              <div v-else-if="h.key === 'total_price'" class="erp-tfoot-metric erp-tfoot-metric--money">
-                <span class="erp-tfoot-metric__sig">Σ</span>
-                <span class="erp-tfoot-metric__val">{{ main.formatDisplayNumber(totalPrice) }}</span>
-                <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
-              </div>
-              <div v-else-if="h.key === tfootSummaryColKey" class="erp-tfoot-summary-tag">
-                <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
-                <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+              <v-tooltip
+                v-if="h.key === 'total_weight'"
+                :disabled="!tfootSummary.isDetailFiltered"
+                location="top"
+              >
+                <template #activator="{ props: tipProps }">
+                  <div
+                    v-bind="tipProps"
+                    class="erp-tfoot-metric erp-tfoot-metric--primary"
+                    :class="{ 'lp-tfoot-metric--filtered': tfootSummary.isDetailFiltered }"
+                  >
+                    <span class="erp-tfoot-metric__sig">Σ</span>
+                    <span class="erp-tfoot-metric__val">{{ tfootTotalWeight }}</span>
+                    <span class="erp-tfoot-metric__unit">Kg</span>
+                  </div>
+                </template>
+                <span>{{ $t('tfoot_filtered_details_tooltip', { shown: tfootSummary.matchedDetailCount, total: tfootSummary.totalDetailCount }) }}</span>
+              </v-tooltip>
+              <v-tooltip
+                v-else-if="h.key === 'total_price'"
+                :disabled="!tfootSummary.isDetailFiltered"
+                location="top"
+              >
+                <template #activator="{ props: tipProps }">
+                  <div
+                    v-bind="tipProps"
+                    class="erp-tfoot-metric erp-tfoot-metric--money"
+                    :class="{ 'lp-tfoot-metric--filtered': tfootSummary.isDetailFiltered }"
+                  >
+                    <span class="erp-tfoot-metric__sig">Σ</span>
+                    <span class="erp-tfoot-metric__val">{{ tfootTotalPrice }}</span>
+                    <span class="erp-tfoot-metric__unit">{{ main.currency }}</span>
+                  </div>
+                </template>
+                <span>{{ $t('tfoot_filtered_details_tooltip', { shown: tfootSummary.matchedDetailCount, total: tfootSummary.totalDetailCount }) }}</span>
+              </v-tooltip>
+              <div
+                v-else-if="h.key === tfootSummaryColKey"
+                class="lp-tfoot-summary-wrap"
+                :class="{ 'lp-tfoot-summary-wrap--filtered': tfootSummary.isDetailFiltered }"
+              >
+                <div class="erp-tfoot-summary-tag">
+                  <span class="erp-tfoot-summary-tag__label">{{ $t('total') }}</span>
+                  <span class="erp-tfoot-summary-tag__count">{{ colFilteredItems.length }}</span>
+                </div>
+                <v-tooltip v-if="tfootSummary.isDetailFiltered" location="top">
+                  <template #activator="{ props: ratioTipProps }">
+                    <span v-bind="ratioTipProps" class="lp-tfoot-detail-pill">
+                      <v-icon size="10" class="lp-tfoot-detail-pill__ico">mdi-filter-check-outline</v-icon>
+                      <span class="lp-tfoot-detail-pill__txt">{{ $t('tfoot_filtered_articles_ratio', { shown: tfootSummary.matchedDetailCount, total: tfootSummary.totalDetailCount }) }}</span>
+                    </span>
+                  </template>
+                  <span>{{ $t('tfoot_filtered_details_tooltip', { shown: tfootSummary.matchedDetailCount, total: tfootSummary.totalDetailCount }) }}</span>
+                </v-tooltip>
               </div>
             </td>
           </tr>
@@ -1791,7 +1931,7 @@
   <v-progress-linear :model-value="snackbarProgress" color="#00897B" height="3" class="mb-2" rounded></v-progress-linear>
   <div class="d-flex align-center mb-2">
     <v-icon :color="summarySnackbar.isError ? 'error' : (summarySnackbar.color || 'success')" class="mr-2">
-      {{ summarySnackbar.isError || summarySnackbar.color === 'error' ? 'mdi-alert-circle' : (summarySnackbar.color === 'info' ? 'mdi-information' : 'mdi-check-circle') }}
+      {{ summarySnackbar.isError || summarySnackbar.color === 'error' ? 'mdi-alert-circle' : (summarySnackbar.color === '#00897B' ? 'mdi-information' : 'mdi-check-circle') }}
     </v-icon>
     <span class="text-subtitle-1 font-weight-bold">{{ summarySnackbar.title }}</span>
   </div>
@@ -1825,7 +1965,7 @@
         <div>
           <v-icon size="14" color="#00897B" class="mr-1">mdi-percent-outline</v-icon>
           <span class="text-medium-emphasis">{{ $t('tva_amount') }} ({{ summarySnackbar.tvaRate }}%):</span>
-          <strong class="text-teal">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
+          <strong style="color: #00897B">{{ summarySnackbar.tvaAmount }} {{ main.currency }}</strong>
         </div>
         <div>
           <v-icon size="14" color="success" class="mr-1">mdi-cash-check</v-icon>
@@ -1963,10 +2103,10 @@ export default {
         navigator.clipboard.writeText(String(text)).then(() => {
           this.main.add_snackbar({ show: true, message: this.$t('copy_success'), color: 'success' });
         }).catch(() => {
-          this.main.add_snackbar({ show: true, message: String(text), color: 'info' });
+          this.main.add_snackbar({ show: true, message: String(text), color: '#00897B' });
         });
       } else {
-        this.main.add_snackbar({ show: true, message: String(text), color: 'info' });
+        this.main.add_snackbar({ show: true, message: String(text), color: '#00897B' });
       }
     },
     getProductionMenuSections(item) {
@@ -2190,6 +2330,22 @@ export default {
 }
 .lp-row:hover{background:rgba(0,137,123,.04)}.lp-row-expanded{background:rgba(0,137,123,.06)}
 .lp-expand-content{padding:12px 24px;background:rgba(var(--v-border-color),.03)}
+.lp-td-expand{padding:4px 2px!important;overflow:visible!important}
+.lp-expand-btn-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px}
+.lp-expand-filter-dot{position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;background:#00897B;border:1.5px solid rgb(var(--v-theme-surface));box-shadow:0 0 0 1.5px rgba(0,137,123,.28);pointer-events:none}
+.lp-detail-filter-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:7px 12px;border-radius:10px;background:rgba(0,137,123,.08);border:1px solid rgba(0,137,123,.24);font-size:12px}
+.lp-detail-filter-banner__left,.lp-detail-filter-banner__right{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.lp-detail-filter-banner__count{font-weight:700;color:#00695C}
+.lp-detail-filter-banner__sub-lbl{font-size:11px;font-weight:600;opacity:.78}
+:deep(.v-theme--dark) .lp-detail-filter-banner,.v-theme--dark .lp-detail-filter-banner{background:rgba(0,137,123,.14);border-color:rgba(0,137,123,.34)}
+:deep(.v-theme--dark) .lp-detail-filter-banner__count,.v-theme--dark .lp-detail-filter-banner__count{color:#80CBC4}
+.lp-tfoot-summary-wrap{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;max-width:100%}
+.lp-tfoot-summary-wrap--filtered .erp-tfoot-summary-tag{padding:1px 7px}
+.lp-tfoot-detail-pill{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:1px 6px;border-radius:9999px;font-size:9.5px;font-weight:700;line-height:1.15;letter-spacing:.15px;font-variant-numeric:tabular-nums;background:rgba(0,137,123,.14);border:1px solid rgba(0,137,123,.36);color:#00695C;cursor:help;overflow:hidden}
+.lp-tfoot-detail-pill__ico{flex-shrink:0}
+.lp-tfoot-detail-pill__txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lp-tfoot-metric--filtered{cursor:help}
+:deep(.v-theme--dark) .lp-tfoot-detail-pill,.v-theme--dark .lp-tfoot-detail-pill{background:rgba(0,137,123,.24);border-color:rgba(38,166,154,.45);color:#80CBC4}
 .lp-detail-group{border:1px solid rgba(var(--v-border-color),.12);border-radius:10px;overflow-x:auto}
 .lp-detail-group-header{padding:8px 14px;background:rgba(0,137,123,.06);font-size:13px}
 .lp-detail-table{width:100%;border-collapse:collapse;font-size:12px}

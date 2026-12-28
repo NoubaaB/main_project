@@ -30,6 +30,7 @@ use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
+use App\Support\FishProcessTypeFilterHelper;
 use App\Support\TransactionAfterCommit;
 use App\Traits\BroadcastsModelChanges;
 use Carbon\Carbon;
@@ -1714,7 +1715,10 @@ class ChargesDomainService
 
     public function loadChargeRelations(Charge $charge): Charge
     {
-        $relations = self::CHARGE_RELATIONS;
+        $relations = FishProcessTypeFilterHelper::withStockableMorph(
+            self::CHARGE_RELATIONS,
+            'detailCharges.stockable'
+        );
         if (method_exists($charge, 'qualityControl')) {
             $relations[] = 'qualityControl';
         }
