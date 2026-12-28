@@ -391,13 +391,13 @@ function expTestSeedChargesDataset(): array
 // 1. STRICT INVARIANTS GUARD
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('1. strict invariants: 11 read-only tools, 6 proposal tools, 6 mutation modules, MAX_ROUNDS=6, and ai_exports blocked/excluded everywhere', function () {
+test('1. strict invariants: 13 read-only tools, 6 proposal tools, 6 mutation modules, MAX_ROUNDS=6, and ai_exports blocked/excluded everywhere', function () {
     $superAdmin = expTestRoleUser('SuperAdmin', [], isSuperAdmin: true);
 
-    // 1. AiToolRegistry::all() remains exact count = 11 read-only tools
+    // 1. AiToolRegistry::all() remains exact count = 13 read-only tools
     $toolRegistry = app(AiToolRegistry::class);
     $allReadOnlyTools = $toolRegistry->all();
-    expect($allReadOnlyTools)->toHaveCount(11)
+    expect($allReadOnlyTools)->toHaveCount(13)
         ->and(array_keys($allReadOnlyTools))->toEqualCanonicalizing([
             'query_erp_database',
             'warehouse_stock_overview',
@@ -410,6 +410,8 @@ test('1. strict invariants: 11 read-only tools, 6 proposal tools, 6 mutation mod
             'app_navigation',
             'render_ui_blueprint',
             'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
         ]);
 
     foreach ($allReadOnlyTools as $tool) {

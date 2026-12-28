@@ -12,6 +12,7 @@ use App\Models\AiToolCall;
 use App\Models\User;
 use App\Services\Ai\Agent\AiAgentOrchestrator;
 use App\Services\Ai\Agent\AiPermissionGuard;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use App\Services\Ai\Agent\AiToolExecutionLogger;
 use App\Services\Ai\Agent\AiToolInterface;
 use App\Services\Ai\Agent\AiToolRegistry;
@@ -47,6 +48,7 @@ class AiAssistantController extends Controller
     private AiToolRegistry $toolRegistry;
     private AiProposalToolRegistry $proposalToolRegistry;
     private AiPermissionGuard $permissionGuard;
+    private AiSegmentPermissionGuard $segmentGuard;
     private AiToolExecutionLogger $toolLogger;
     private AiFileIngestService $fileIngest;
     private AiMutationAuditService $mutationAudit;
@@ -71,11 +73,13 @@ class AiAssistantController extends Controller
         ?AiMutationAuditService $mutationAudit = null,
         ?ChargeReminderIntentService $chargeReminderIntent = null,
         ?AiImageExtractionService $imageExtraction = null,
-        ?ImageExtractionPermissionGuard $imageExtractionGuard = null
+        ?ImageExtractionPermissionGuard $imageExtractionGuard = null,
+        ?AiSegmentPermissionGuard $segmentGuard = null
     ) {
         $this->orchestrator = $orchestrator ?? app(AiAgentOrchestrator::class);
         $this->toolRegistry = $toolRegistry ?? app(AiToolRegistry::class);
         $this->permissionGuard = $permissionGuard ?? app(AiPermissionGuard::class);
+        $this->segmentGuard = $segmentGuard ?? app(AiSegmentPermissionGuard::class);
         $this->toolLogger = $toolLogger ?? app(AiToolExecutionLogger::class);
         $this->fileIngest = $fileIngest ?? app(AiFileIngestService::class);
         $this->proposalToolRegistry = $proposalToolRegistry ?? app(AiProposalToolRegistry::class);
@@ -83,6 +87,27 @@ class AiAssistantController extends Controller
         $this->chargeReminderIntent = $chargeReminderIntent ?? app(ChargeReminderIntentService::class);
         $this->imageExtraction = $imageExtraction ?? app(AiImageExtractionService::class);
         $this->imageExtractionGuard = $imageExtractionGuard ?? app(ImageExtractionPermissionGuard::class);
+    }
+
+    /**
+     * Return live fresh-DB per-segment AI capabilities and explicit permission flags
+     * for the authenticated caller (zero Super Admin / Admin bypass).
+     */
+    public function segmentCapabilities(Request $request): JsonResponse
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+        if (!$user) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Unauthorized.',
+            ], 401);
+        }
+
+        return response()->json(array_merge(
+            ['ok' => true],
+            $this->segmentGuard->capabilitiesFor($user)
+        ));
     }
 
     /**
@@ -3360,7 +3385,7 @@ class AiAssistantController extends Controller
             'excel_data' => $context['excel_summary'],
             'wants_ui' => $intentInfo['wants_ui'],
             'wants_crud' => $intentInfo['wants_crud'],
-            'wants_trigger' => $intentInfo['wants_trigger'],
+            'wants_trigger' => !empty($intentInfo['wants_trigger']) && $this->segmentGuard->canCreateTriggers($user),
             'context_length' => $contextLength,
         ]);
 
@@ -3435,7 +3460,7 @@ class AiAssistantController extends Controller
             return false;
         }
 
-        if (($intentInfo['intent'] ?? '') === 'create_trigger') {
+        if (($intentInfo['intent'] ?? '') === 'create_trigger' && $this->segmentGuard->canCreateTriggers($user)) {
             return false;
         }
 
@@ -3781,7 +3806,7 @@ class AiAssistantController extends Controller
         callable $onTrigger,
         ?int $contextLength = null
     ): array {
-        if ($triggerPayload === null && !empty($intentInfo['wants_trigger'])) {
+        if ($triggerPayload === null && !empty($intentInfo['wants_trigger']) && $this->segmentGuard->canCreateTriggers($user)) {
             try {
                 $trigPrompts = $this->promptBuilder->buildTriggerExtractionPrompt($user, $prompt, $contextLength);
                 $trigJson = $this->lm->chatJson([
@@ -3913,6 +3938,11 @@ class AiAssistantController extends Controller
      */
     private function processTriggerSpec(User $user, array $spec, string $prompt): array
     {
+        // Strict zero-bypass Triggers creation gate: skip silently if caller lacks explicit ai.triggers.create
+        if (!$this->segmentGuard->canCreateTriggers($user)) {
+            return ['created' => null, 'banner' => null];
+        }
+
         if (empty($spec['natural_prompt'])) {
             $spec['natural_prompt'] = $prompt;
         }
@@ -3928,7 +3958,7 @@ class AiAssistantController extends Controller
                     $user->name,
                     $trigger,
                     $user->id,
-                    'ai_prompt.view',
+                    AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
                     ['App.Models.User.' . $user->id]
                 ))->toOthers();
             } catch (Throwable) {

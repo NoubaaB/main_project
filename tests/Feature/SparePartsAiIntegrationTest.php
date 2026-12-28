@@ -535,7 +535,7 @@ test('AiTriggerEvaluatorService routes spare_parts and spare_part_movements aler
     ]);
 
     // Unauthorized user without spare_parts.view cannot create triggers on spare_parts or spare_part_movements
-    $noSpareUser = spareAiRoleUser(['ai_prompt.view', 'charges.view']);
+    $noSpareUser = spareAiRoleUser(['ai_prompt.view', 'ai.triggers.view', 'ai.triggers.create', 'charges.view']);
     Sanctum::actingAs($noSpareUser);
 
     $this->postJson('/api/ai/triggers', [
@@ -550,6 +550,8 @@ test('AiTriggerEvaluatorService routes spare_parts and spare_part_movements aler
     // Authorized storekeeper creates triggers on both spare_parts and spare_part_movements
     $storekeeper = spareAiRoleUser([
         'ai_prompt.view',
+        'ai.triggers.view',
+        'ai.triggers.create',
         'spare_parts.view',
         'spare_parts.stock_out',
     ]);

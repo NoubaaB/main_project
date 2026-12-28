@@ -17,7 +17,7 @@
     <!-- due invoice settlement alerts & dialog -->
     <DueInvoicesSnackbar v-if="auth.is_auth"/>
     <!-- futuristic AI Assistant widget -->
-    <AiAssistantWidget v-if="auth.is_auth && auth.hasPermission('ai_prompt.view')" />
+    <AiAssistantWidget v-if="auth.is_auth && auth.canAccessAnyAiSegment" />
     <!-- navigation drawer start -->
     <NavigationDrawer v-if="auth.is_auth"/>
     <!-- navigation drawer end -->

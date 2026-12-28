@@ -24,9 +24,10 @@ const { authMock } = vi.hoisted(() => {
       user: {
         id: 15,
         name: 'Finance Operator',
+        is_active: true,
         role: {
           name: 'Finance',
-          permissions: ['ai_prompt.view', 'charges.view'],
+          permissions: ['ai_prompt.view', 'ai.chat.view', 'charges.view'],
         },
       },
       token: 'test-sanctum-token',
@@ -35,7 +36,17 @@ const { authMock } = vi.hoisted(() => {
       canViewAIThinking: true,
       canViewAISql: true,
       canExecuteAiMutations: false,
-      hasPermission: vi.fn((perm) => ['ai_prompt.view', 'charges.view'].includes(perm)),
+      canAccessAiChat: true,
+      canViewAiTriggers: false,
+      canCreateAiTriggers: false,
+      canEditAiTriggers: false,
+      canDeleteAiTriggers: false,
+      canViewAiProactive: false,
+      canRunAiProactive: false,
+      canViewBusinessKnowledge: false,
+      canAccessAnyAiSegment: true,
+      allowedAiSegments: ['chat'],
+      hasPermission: vi.fn((perm) => ['ai_prompt.view', 'ai.chat.view', 'charges.view'].includes(perm)),
     },
   };
 });

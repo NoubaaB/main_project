@@ -199,11 +199,27 @@ class AiProactivePermissionGuard
 
     /**
      * Determine whether the user is active and explicitly authorized to open the Proactive AI Center.
-     * Zero Super Admin / Admin bypass: requires explicit `ai_prompt.view` on the user's role.
+     * Zero Super Admin / Admin bypass: requires explicit `ai.proactive.view` on the user's role.
      */
     public function canUseProactiveCenter(User $user): bool
     {
-        return $this->hasExplicitPermissionOrAny($user, 'ai_prompt.view');
+        return $this->hasExplicitRolePermission($user, 'ai.proactive.view');
+    }
+
+    /**
+     * Determine whether the user is active and explicitly authorized to run proactive monitors
+     * or generate daily digest reports. Zero Super Admin / Admin bypass:
+     * requires BOTH explicit `ai.proactive.view` AND explicit `ai.proactive.run`.
+     */
+    public function canRunProactive(User $user): bool
+    {
+        $freshUser = $this->resolveFreshActiveUser($user);
+        if ($freshUser === null || $freshUser->role === null) {
+            return false;
+        }
+
+        return $this->roleHasExplicitPermission($freshUser->role, 'ai.proactive.view')
+            && $this->roleHasExplicitPermission($freshUser->role, 'ai.proactive.run');
     }
 
     /**
@@ -670,7 +686,7 @@ class AiProactivePermissionGuard
 
                 $sectionKey = (string) ($sectionData['key'] ?? $key);
                 $perm = trim((string) ($sectionData['required_permission'] ?? self::SECTION_DEFAULT_PERMISSIONS[$sectionKey] ?? ''));
-                if ($perm === '' || !$this->hasPermissionOrAny($user, $perm)) {
+                if ($perm === '' || !$this->hasExplicitPermissionOrAny($user, $perm)) {
                     continue;
                 }
 
@@ -853,7 +869,7 @@ class AiProactivePermissionGuard
     public function canRunMonitor(User $user, string $monitorKey): bool
     {
         $freshUser = $this->resolveFreshActiveUser($user);
-        if ($freshUser === null || !$this->canUseProactiveCenter($freshUser)) {
+        if ($freshUser === null || !$this->canRunProactive($freshUser)) {
             return false;
         }
 

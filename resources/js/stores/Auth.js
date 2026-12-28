@@ -36,6 +36,50 @@ export const ACCOUNTING_FEC_PERMISSIONS = [
   'accounting.fec.export',
 ];
 
+export const AI_CHAT_PERMISSIONS = [
+  'ai.chat.view',
+];
+
+export const AI_TRIGGER_PERMISSIONS = [
+  'ai.triggers.view',
+  'ai.triggers.create',
+  'ai.triggers.edit',
+  'ai.triggers.delete',
+];
+
+export const AI_PROACTIVE_PERMISSIONS = [
+  'ai.proactive.view',
+  'ai.proactive.run',
+];
+
+export const AI_MUTATION_PERMISSIONS = [
+  'ai.mutations.propose',
+  'ai.mutations.execute',
+  'ai.mutations.bulk',
+  'ai.mutations.high_impact',
+  'ai.mutations.delete',
+  'ai.mutations.view_audit',
+];
+
+export const AI_BUSINESS_KNOWLEDGE_PERMISSIONS = [
+  'ai.business_knowledge.view',
+  'ai.business_knowledge.use',
+  'ai.business_knowledge.create',
+  'ai.business_knowledge.edit',
+  'ai.business_knowledge.test',
+  'ai.business_knowledge.approve',
+  'ai.business_knowledge.archive',
+];
+
+export const EXPLICIT_OPT_IN_PERMISSIONS = [
+  ...AI_CHAT_PERMISSIONS,
+  ...AI_TRIGGER_PERMISSIONS,
+  ...AI_PROACTIVE_PERMISSIONS,
+  ...AI_MUTATION_PERMISSIONS,
+  ...AI_BUSINESS_KNOWLEDGE_PERMISSIONS,
+  ...ACCOUNTING_FEC_PERMISSIONS,
+];
+
 export function hasExplicitRolePermission(state, key) {
   if (!state?.user?.role || state.user.is_active === false) return false;
   return Array.isArray(state.user.role.permissions) && state.user.role.permissions.includes(key);
@@ -347,9 +391,19 @@ export const useAuth = defineStore("Auth", {
     hasPermission: (state) => (key) => {
       const normalizedKey = String(key || '');
       if (
+        normalizedKey.startsWith('ai.chat.') ||
+        AI_CHAT_PERMISSIONS.includes(normalizedKey) ||
+        normalizedKey.startsWith('ai.triggers.') ||
+        AI_TRIGGER_PERMISSIONS.includes(normalizedKey) ||
+        normalizedKey.startsWith('ai.proactive.') ||
+        AI_PROACTIVE_PERMISSIONS.includes(normalizedKey) ||
         normalizedKey.startsWith('ai.mutations.') ||
+        AI_MUTATION_PERMISSIONS.includes(normalizedKey) ||
+        normalizedKey.startsWith('ai.business_knowledge.') ||
+        AI_BUSINESS_KNOWLEDGE_PERMISSIONS.includes(normalizedKey) ||
         normalizedKey.startsWith('accounting.fec.') ||
-        ACCOUNTING_FEC_PERMISSIONS.includes(normalizedKey)
+        ACCOUNTING_FEC_PERMISSIONS.includes(normalizedKey) ||
+        EXPLICIT_OPT_IN_PERMISSIONS.includes(normalizedKey)
       ) {
         return hasExplicitRolePermission(state, normalizedKey);
       }
@@ -365,12 +419,58 @@ export const useAuth = defineStore("Auth", {
       }
       return perms.includes(normalizedKey);
     },
+    canAccessAiChat: (state) => (
+      hasExplicitRolePermission(state, 'ai.chat.view') ||
+      hasExplicitRolePermission(state, 'ai_prompt.view')
+    ),
+    canViewAiTriggers: (state) => hasExplicitRolePermission(state, 'ai.triggers.view'),
+    canCreateAiTriggers: (state) => hasExplicitRolePermission(state, 'ai.triggers.create'),
+    canEditAiTriggers: (state) => hasExplicitRolePermission(state, 'ai.triggers.edit'),
+    canDeleteAiTriggers: (state) => hasExplicitRolePermission(state, 'ai.triggers.delete'),
+    canViewAiProactive: (state) => hasExplicitRolePermission(state, 'ai.proactive.view'),
+    canRunAiProactive: (state) => (
+      hasExplicitRolePermission(state, 'ai.proactive.view') &&
+      hasExplicitRolePermission(state, 'ai.proactive.run')
+    ),
+    canAccessAnyAiSegment: (state) => (
+      hasExplicitRolePermission(state, 'ai.chat.view') ||
+      hasExplicitRolePermission(state, 'ai_prompt.view') ||
+      hasExplicitRolePermission(state, 'ai.triggers.view') ||
+      hasExplicitRolePermission(state, 'ai.proactive.view') ||
+      hasExplicitRolePermission(state, 'ai.business_knowledge.view')
+    ),
+    allowedAiSegments: (state) => {
+      const segments = [];
+      if (
+        hasExplicitRolePermission(state, 'ai.chat.view') ||
+        hasExplicitRolePermission(state, 'ai_prompt.view')
+      ) {
+        segments.push('chat');
+      }
+      if (hasExplicitRolePermission(state, 'ai.triggers.view')) {
+        segments.push('triggers');
+      }
+      if (hasExplicitRolePermission(state, 'ai.proactive.view')) {
+        segments.push('proactive');
+      }
+      if (hasExplicitRolePermission(state, 'ai.business_knowledge.view')) {
+        segments.push('knowledge');
+      }
+      return segments;
+    },
     canProposeAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.propose'),
     canExecuteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.execute'),
     canBulkAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.bulk'),
     canHighImpactAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.high_impact'),
     canDeleteAiMutations: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.delete'),
     canViewAiMutationAudit: (state) => hasExplicitAiMutationPermission(state, 'ai.mutations.view_audit'),
+    canViewBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.view'),
+    canUseBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.use'),
+    canCreateBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.create'),
+    canEditBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.edit'),
+    canTestBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.test'),
+    canApproveBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.approve'),
+    canArchiveBusinessKnowledge: (state) => hasExplicitRolePermission(state, 'ai.business_knowledge.archive'),
     canViewAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.view'),
     canValidateAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.validate'),
     canBackfillAccountingFec: (state) => hasExplicitRolePermission(state, 'accounting.fec.backfill'),

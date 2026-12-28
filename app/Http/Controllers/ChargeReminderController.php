@@ -4,9 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Charge;
 use App\Models\ChargeReminder;
+use App\Models\User;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use App\Services\Charges\ChargeReminderEvaluatorService;
 use App\Services\Charges\ChargeReminderIntentService;
 use App\Services\Charges\ChargeReminderPermissionGuard;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -19,11 +22,16 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 class ChargeReminderController extends Controller
 {
+    private AiSegmentPermissionGuard $segmentGuard;
+
     public function __construct(
         private ChargeReminderPermissionGuard $permissionGuard,
         private ChargeReminderEvaluatorService $evaluator,
-        private ChargeReminderIntentService $intentService
-    ) {}
+        private ChargeReminderIntentService $intentService,
+        ?AiSegmentPermissionGuard $segmentGuard = null
+    ) {
+        $this->segmentGuard = $segmentGuard ?? app(AiSegmentPermissionGuard::class);
+    }
 
     /**
      * GET /api/charge-reminders
@@ -161,7 +169,7 @@ class ChargeReminderController extends Controller
      */
     public function confirmProposal(Request $request, string $proposalUuid): JsonResponse
     {
-        $freshUser = $this->permissionGuard->assertPermission($request->user(), ['ai_prompt.view', 'charges.view'], true);
+        $freshUser = $this->assertChatAndChargesPermission($request->user());
 
         try {
             $confirmed = $this->intentService->confirmProposal($freshUser, $proposalUuid, 'ai_chat');
@@ -185,7 +193,7 @@ class ChargeReminderController extends Controller
      */
     public function cancelProposal(Request $request, string $proposalUuid): JsonResponse
     {
-        $freshUser = $this->permissionGuard->assertPermission($request->user(), ['ai_prompt.view', 'charges.view'], true);
+        $freshUser = $this->assertChatAndChargesPermission($request->user());
 
         try {
             $cancelled = $this->intentService->cancelProposal($freshUser, $proposalUuid);
@@ -246,5 +254,23 @@ class ChargeReminderController extends Controller
             'reminder' => $payload,
             'snackbar' => $snackbar,
         ]);
+    }
+
+    /**
+     * Assert fresh active user holds explicit `charges.view` AND explicit AI chat access
+     * (`ai.chat.view` or `ai_prompt.view`), with zero Super Admin bypass.
+     *
+     * @throws AuthorizationException
+     */
+    private function assertChatAndChargesPermission(?User $user): User
+    {
+        $freshUser = $this->permissionGuard->assertPermission($user, 'charges.view');
+        if (!$this->segmentGuard->canAccessChat($freshUser)) {
+            throw new AuthorizationException(
+                'You do not have explicit permission (ai.chat.view, charges.view) to perform this action.'
+            );
+        }
+
+        return $freshUser;
     }
 }

@@ -105,7 +105,7 @@
             </v-btn>
 
             <v-btn
-              v-if="canUseAi"
+              v-if="canOpenAiAssistant"
               variant="tonal"
               color="#42A5F5"
               rounded="lg"
@@ -925,8 +925,12 @@ export default {
         : this.$t("home_ws_connecting");
     },
 
+    canOpenAiAssistant() {
+      return Boolean(this.auth.canAccessAnyAiSegment);
+    },
+
     canUseAi() {
-      return this.auth.hasPermission("ai_prompt.view");
+      return Boolean(this.auth.canAccessAiChat);
     },
 
     canViewSpareParts() {
@@ -1649,10 +1653,12 @@ export default {
     },
 
     openAiAssistant() {
-      this.aiChat.openWidget("chat");
+      if (!this.auth.canAccessAnyAiSegment) return;
+      this.aiChat.openWidget(this.aiChat.resolveFirstAllowedTab());
     },
 
     sendAiStarterPrompt(text) {
+      if (!this.auth.canAccessAiChat) return;
       this.aiChat.openWidget("chat");
       if (!this.aiChat.streaming) {
         this.aiChat.sendMessage({ text });

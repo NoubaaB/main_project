@@ -190,6 +190,24 @@ class BroadcastPayloadHelper
         'updated_at',
     ];
 
+    private const AI_BUSINESS_KNOWLEDGE_SCALAR_KEYS = [
+        'id',
+        'code',
+        'category',
+        'scope',
+        'status',
+        'version_number',
+        'name_en',
+        'name_fr',
+        'name_es',
+        'title_en',
+        'title_fr',
+        'title_es',
+        'is_archived',
+        'action',
+        'updated_at',
+    ];
+
     private const EMERGENCY_STUB_KEYS = [
         'id',
         'uuid',
@@ -250,6 +268,8 @@ class BroadcastPayloadHelper
             $payload = self::slimAiMutationProposalPayload($payload);
         } elseif ($modelName === 'AiDataEntryBatch') {
             $payload = self::slimAiDataEntryBatchPayload($payload);
+        } elseif ($modelName === 'AiBusinessRule' || $modelName === 'AiBusinessKnowledgeNote') {
+            return self::slimAiBusinessKnowledgePayload($payload);
         }
 
         $candidate = array_merge($payload, $scalarBulkMeta);
@@ -510,6 +530,28 @@ class BroadcastPayloadHelper
 
         if ($omitted) {
             $slim['_ws_details_omitted'] = true;
+        }
+
+        return $slim;
+    }
+
+    /**
+     * Compact AiBusinessRule & AiBusinessKnowledgeNote payloads strictly to safe scalar metadata
+     * (never leaking formula_ast, variables, note contents, mock_inputs, or rejection reasons).
+     */
+    private static function slimAiBusinessKnowledgePayload(array $payload): array
+    {
+        $slim = [];
+        foreach (self::AI_BUSINESS_KNOWLEDGE_SCALAR_KEYS as $key) {
+            if (!array_key_exists($key, $payload)) {
+                continue;
+            }
+            $val = $payload[$key];
+            if ($val === null || is_bool($val) || is_int($val) || is_float($val)) {
+                $slim[$key] = $val;
+            } elseif (is_string($val)) {
+                $slim[$key] = strlen($val) > 240 ? mb_strcut($val, 0, 240, 'UTF-8') : $val;
+            }
         }
 
         return $slim;

@@ -1835,11 +1835,26 @@ it('6. preserves Stage 4-9 AiMutationCatalogRegistry, AiToolRegistry, and AiProp
         'trash',
     ]);
 
-    // 2. AiToolRegistry count & read-only invariant unchanged (11 read-only tools)
+    // 2. AiToolRegistry count & read-only invariant unchanged (13 read-only tools)
     /** @var AiToolRegistry $toolRegistry */
     $toolRegistry = app(AiToolRegistry::class);
     $allTools = $toolRegistry->all();
-    expect($allTools)->toHaveCount(11);
+    expect($allTools)->toHaveCount(13)
+        ->and(array_keys($allTools))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ]);
     foreach ($allTools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }

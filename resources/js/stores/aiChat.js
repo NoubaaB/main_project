@@ -7,6 +7,7 @@ import { useAuth } from '@/stores/Auth';
 import { useOnlineUsers } from '@/stores/OnlineUsers';
 import { useWebPush } from '@/stores/WebPush';
 import { useWarehouse } from '@/stores/Warehouse';
+import { useAiBusinessKnowledge } from '@/stores/aiBusinessKnowledge';
 import { normalizeYmd } from '@/utils/wsTablePatch';
 import { stripLeakedToolCallXml } from '@/utils/aiContentSanitizer';
 import { resolveSafeExportUrl } from '@/utils/aiComponentCompiler';
@@ -687,7 +688,7 @@ export const useAiChat = defineStore('aiChat', () => {
       ? localStorage.getItem(STORAGE_SIDEBAR_KEY) === 'true'
       : true
   );
-  const activeTab = ref('chat'); // 'chat' | 'triggers'
+  const activeTab = ref('chat'); // 'chat' | 'triggers' | 'proactive' | 'knowledge'
 
   const windowRect = ref(
     parseStoredJson(STORAGE_RECT_KEY, {
@@ -927,6 +928,102 @@ export const useAiChat = defineStore('aiChat', () => {
   /* ── Computed Getters ────────────────────────────── */
   const auth = () => useAuth();
 
+  /* ── Per-Segment Explicit Opt-In RBAC Helpers (Zero Super Admin Bypass) ── */
+  function hasExplicitAuthPerm(key) {
+    const a = auth();
+    if (!a?.user?.role || a.user.is_active === false) return false;
+    return Array.isArray(a.user.role.permissions) && a.user.role.permissions.includes(key);
+  }
+
+  function canAccessAiChat() {
+    const a = auth();
+    if (typeof a?.canAccessAiChat === 'boolean') return a.canAccessAiChat;
+    return hasExplicitAuthPerm('ai.chat.view') || hasExplicitAuthPerm('ai_prompt.view');
+  }
+
+  function canViewAiTriggers() {
+    const a = auth();
+    if (typeof a?.canViewAiTriggers === 'boolean') return a.canViewAiTriggers;
+    return hasExplicitAuthPerm('ai.triggers.view');
+  }
+
+  function canCreateAiTriggers() {
+    const a = auth();
+    if (typeof a?.canCreateAiTriggers === 'boolean') return a.canCreateAiTriggers;
+    return hasExplicitAuthPerm('ai.triggers.create');
+  }
+
+  function canEditAiTriggers() {
+    const a = auth();
+    if (typeof a?.canEditAiTriggers === 'boolean') return a.canEditAiTriggers;
+    return hasExplicitAuthPerm('ai.triggers.edit');
+  }
+
+  function canDeleteAiTriggers() {
+    const a = auth();
+    if (typeof a?.canDeleteAiTriggers === 'boolean') return a.canDeleteAiTriggers;
+    return hasExplicitAuthPerm('ai.triggers.delete');
+  }
+
+  function canViewAiProactive() {
+    const a = auth();
+    if (typeof a?.canViewAiProactive === 'boolean') return a.canViewAiProactive;
+    return hasExplicitAuthPerm('ai.proactive.view');
+  }
+
+  function canRunAiProactive() {
+    const a = auth();
+    if (typeof a?.canRunAiProactive === 'boolean') return a.canRunAiProactive;
+    return hasExplicitAuthPerm('ai.proactive.view') && hasExplicitAuthPerm('ai.proactive.run');
+  }
+
+  function canViewBusinessKnowledge() {
+    const a = auth();
+    if (typeof a?.canViewBusinessKnowledge === 'boolean') return a.canViewBusinessKnowledge;
+    return hasExplicitAuthPerm('ai.business_knowledge.view');
+  }
+
+  function canAccessSegment(tab) {
+    switch (String(tab || '').toLowerCase()) {
+      case 'chat':
+        return canAccessAiChat();
+      case 'triggers':
+        return canViewAiTriggers();
+      case 'proactive':
+        return canViewAiProactive();
+      case 'knowledge':
+        return canViewBusinessKnowledge();
+      default:
+        return false;
+    }
+  }
+
+  function resolveFirstAllowedTab() {
+    for (const tab of ['chat', 'triggers', 'proactive', 'knowledge']) {
+      if (canAccessSegment(tab)) return tab;
+    }
+    return 'chat';
+  }
+
+  function hasAnyAllowedSegment() {
+    return (
+      canAccessAiChat() ||
+      canViewAiTriggers() ||
+      canViewAiProactive() ||
+      canViewBusinessKnowledge()
+    );
+  }
+
+  function notifySegmentPermissionDenied(subtitle = '') {
+    showSummarySnackbar({
+      title: tSafe('permission_denied', {}, 'Permission denied'),
+      subtitle: subtitle || tSafe('ai_segment_permission_denied', {}, 'You do not have permission to perform this AI action.'),
+      icon: 'mdi-shield-lock-outline',
+      color: 'warning',
+      progressColor: '#42A5F5',
+    });
+  }
+
   const currentMessages = computed(() =>
     incognito.value ? incognitoMessages.value : messages.value
   );
@@ -1064,12 +1161,16 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   function setActiveTab(tab = 'chat', { triggerScroll = true } = {}) {
+    const allowedTabs = ['chat', 'triggers', 'proactive', 'knowledge'];
+    const requestedTab = allowedTabs.includes(tab) ? tab : resolveFirstAllowedTab();
+    const normalizedTab = canAccessSegment(requestedTab) ? requestedTab : resolveFirstAllowedTab();
     const prevTab = activeTab.value;
-    activeTab.value = tab;
-    proactivePanelOpen.value = tab === 'proactive';
+    activeTab.value = normalizedTab;
+    proactivePanelOpen.value = normalizedTab === 'proactive' && canViewAiProactive();
     if (
       triggerScroll
-      && tab === 'chat'
+      && normalizedTab === 'chat'
+      && canAccessAiChat()
       && prevTab !== 'chat'
       && isOpen.value
       && !loadingMessages.value
@@ -1079,13 +1180,20 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
-  function openWidget(tab = 'chat') {
+  function openWidget(tab = null) {
+    if (!hasAnyAllowedSegment()) {
+      isOpen.value = false;
+      return;
+    }
     const wasOpen = isOpen.value;
     const prevTab = activeTab.value;
+    const requestedTab = tab && canAccessSegment(tab) ? tab : resolveFirstAllowedTab();
     isOpen.value = true;
-    setActiveTab(tab);
+    setActiveTab(requestedTab);
+    const resolvedTab = activeTab.value;
     if (
-      tab === 'chat'
+      resolvedTab === 'chat'
+      && canAccessAiChat()
       && !wasOpen
       && prevTab === 'chat'
       && !loadingMessages.value
@@ -1093,21 +1201,32 @@ export const useAiChat = defineStore('aiChat', () => {
     ) {
       requestConversationOpenScrollSignal();
     }
-    fetchModels(false);
-    fetchAvailableTools();
-    fetchMutationStatus();
-    fetchVoiceCapabilities(false);
-    if (!incognito.value && conversations.value.length === 0) {
-      fetchConversations();
+    if (canAccessAiChat()) {
+      fetchModels(false);
+      fetchAvailableTools();
+      fetchMutationStatus();
+      fetchVoiceCapabilities(false);
+      if (!incognito.value && conversations.value.length === 0) {
+        fetchConversations();
+      }
     }
-    if (tab === 'triggers' || !triggersLoadedOnce.value) {
+    if (canViewAiTriggers() && (resolvedTab === 'triggers' || !triggersLoadedOnce.value)) {
       fetchTriggers();
     }
-    if (tab === 'proactive') {
-      fetchProactiveAlerts();
-      fetchProactiveReports({ silent: true });
-    } else if (!proactiveLoadedOnce.value) {
-      fetchProactiveAlerts(null, { silent: true });
+    if (canViewAiProactive()) {
+      if (resolvedTab === 'proactive') {
+        fetchProactiveAlerts();
+        fetchProactiveReports({ silent: true });
+      } else if (!proactiveLoadedOnce.value) {
+        fetchProactiveAlerts(null, { silent: true });
+      }
+    }
+    if (resolvedTab === 'knowledge' && canViewBusinessKnowledge()) {
+      try {
+        useAiBusinessKnowledge().fetchCapabilities(false).catch(() => {});
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -1119,7 +1238,7 @@ export const useAiChat = defineStore('aiChat', () => {
     if (isOpen.value) {
       closeWidget();
     } else {
-      openWidget('chat');
+      openWidget(resolveFirstAllowedTab());
     }
   }
 
@@ -1255,6 +1374,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
   /* ── Models Discovery & Load ─────────────────────── */
   async function fetchModels(refresh = false) {
+    if (!canAccessAiChat()) return [];
     loadingModels.value = true;
     try {
       const { data } = await axios.get('/api/ai/models', {
@@ -1319,6 +1439,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function selectAndLoadModel(modelId) {
+    if (!canAccessAiChat()) return;
     if (!modelId || isEmbeddingModelEntry(modelId)) return;
     if (!canSelectModel.value) return;
 
@@ -1401,6 +1522,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function unloadModel(modelId) {
+    if (!canAccessAiChat()) return;
     if (!modelId || !canSelectModel.value || unloadingModel.value || switchingModel.value) return;
 
     const targetObj = models.value.find((m) => m.id === modelId || m.slug === modelId || m.key === modelId);
@@ -1444,6 +1566,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
   /* ── Conversations CRUD ──────────────────────────── */
   async function fetchConversations() {
+    if (!canAccessAiChat()) return [];
     loadingConversations.value = true;
     try {
       const { data } = await axios.get('/api/ai/conversations');
@@ -1457,6 +1580,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   function startNewChat() {
+    if (!canAccessAiChat()) return;
     selectConversationSeq += 1;
     loadingMessages.value = false;
     activeConversationId.value = null;
@@ -1473,6 +1597,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function selectConversation(conversationId) {
+    if (!canAccessAiChat()) return;
     if (!conversationId) return;
     if (incognito.value) {
       incognito.value = false;
@@ -1521,6 +1646,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function deleteConversation(conversationId) {
+    if (!canAccessAiChat()) return;
     if (!conversationId) return;
     try {
       await axios.delete(`/api/ai/conversations/${conversationId}`);
@@ -1549,6 +1675,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function clearAllConversations() {
+    if (!canAccessAiChat()) return;
     try {
       await axios.delete('/api/ai/conversations');
       selectConversationSeq += 1;
@@ -1575,6 +1702,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
   /* ── Native Tools & Execution History API ────────── */
   async function fetchAvailableTools() {
+    if (!canAccessAiChat()) return [];
     try {
       const { data } = await axios.get('/api/ai/tools');
       const list = Array.isArray(data?.tools) ? data.tools : (Array.isArray(data) ? data : []);
@@ -1587,6 +1715,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchToolHistory(params = {}) {
+    if (!canAccessAiChat()) return null;
     loadingToolHistory.value = true;
     try {
       const { data } = await axios.get('/api/ai/tool-calls', { params });
@@ -2218,6 +2347,11 @@ export const useAiChat = defineStore('aiChat', () => {
       unreadOnly: false,
       includeDismissed: false,
     };
+    try {
+      useAiBusinessKnowledge().resetCache();
+    } catch {
+      // ignore
+    }
   }
 
   async function loadAttachmentPreviewUrl(attachment) {
@@ -2436,6 +2570,9 @@ export const useAiChat = defineStore('aiChat', () => {
 
   /* ── Private LAN Voice-to-Text (Capabilities & Transcribe) ── */
   async function fetchVoiceCapabilities(force = false) {
+    if (!canAccessAiChat()) {
+      return voiceCapabilities.value;
+    }
     if (!force && voiceCapabilitiesLoaded.value) {
       return voiceCapabilities.value;
     }
@@ -2529,6 +2666,13 @@ export const useAiChat = defineStore('aiChat', () => {
     blob,
     { language = 'auto', durationMs = 0, extension = 'webm', signal = null } = {}
   ) {
+    if (!canAccessAiChat()) {
+      const forbiddenErr = new Error(tSafe('permission_denied', {}, 'Permission denied'));
+      forbiddenErr.status = 403;
+      forbiddenErr.code = 'forbidden';
+      forbiddenErr.requestId = '';
+      throw forbiddenErr;
+    }
     if (!blob || Number(blob.size || 0) <= 0) {
       const emptyErr = new Error(tSafe('ai_voice_err_empty_desc', {}, 'No audio was captured.'));
       emptyErr.status = 422;
@@ -2640,6 +2784,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function uploadAttachments(fileList) {
+    if (!canAccessAiChat()) return [];
     const incoming = Array.from(fileList || []).filter(Boolean);
     if (incoming.length === 0) return [];
 
@@ -2748,6 +2893,10 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function sendMessage({ text, excelData = null, excelMeta = null, attachmentUuids = null, attachments = null } = {}) {
+    if (!canAccessAiChat()) {
+      notifySegmentPermissionDenied();
+      return { ok: false, forbidden: true };
+    }
     const cleanText = String(text || '').trim();
     const turnAttachments = Array.isArray(attachments) ? [...attachments] : [...pendingAttachments.value];
     const turnAttachmentUuids = Array.isArray(attachmentUuids)
@@ -2993,6 +3142,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
   /* ── Message Actions: Feedback, Delete, Bulk Delete ─ */
   async function submitFeedback(message, value) {
+    if (!canAccessAiChat()) return;
     if (!message) return;
     const next = message.feedback === value ? null : value;
     const prev = message.feedback;
@@ -3017,6 +3167,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function deleteMessage(message) {
+    if (!canAccessAiChat()) return;
     if (!message) return;
     const targetList = incognito.value ? incognitoMessages : messages;
 
@@ -3082,6 +3233,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function bulkDeleteSelectedMessages() {
+    if (!canAccessAiChat()) return;
     if (selectedMessageIds.value.length === 0) return;
     const targetList = incognito.value ? incognitoMessages : messages;
     const keysToDelete = [...selectedMessageIds.value];
@@ -4674,6 +4826,9 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchMutationStatus() {
+    if (!canAccessAiChat()) {
+      return mutationStatus.value;
+    }
     try {
       const { data } = await axios.get('/api/ai/mutations/status');
       mutationStatus.value = {
@@ -5749,20 +5904,29 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchTriggers() {
+    if (!canViewAiTriggers()) {
+      return [];
+    }
     loadingTriggers.value = true;
     try {
       const { data } = await axios.get('/api/ai/triggers');
       const list = Array.isArray(data?.triggers) ? data.triggers : (Array.isArray(data) ? data : []);
       triggers.value = list;
       triggersLoadedOnce.value = true;
+      return list;
     } catch (err) {
       console.warn('[aiChat] fetchTriggers failed:', err);
+      return [];
     } finally {
       loadingTriggers.value = false;
     }
   }
 
   async function createTrigger(payload) {
+    if (!canCreateAiTriggers()) {
+      notifySegmentPermissionDenied();
+      return null;
+    }
     try {
       const { data } = await axios.post('/api/ai/triggers', payload);
       const created = data?.trigger || data;
@@ -5790,8 +5954,52 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  async function updateTrigger(triggerId, payload) {
+    if (!triggerId) return null;
+    if (!canEditAiTriggers()) {
+      notifySegmentPermissionDenied();
+      return null;
+    }
+    try {
+      const { data } = await axios.patch(`/api/ai/triggers/${triggerId}`, payload);
+      const updated = data?.trigger || null;
+      if (updated?.id) {
+        upsertLocalTrigger(updated);
+      } else {
+        await fetchTriggers();
+      }
+      showSummarySnackbar({
+        title: tSafe('ai_trigger_updated_title', {}, 'Trigger Updated'),
+        subtitle: updated?.title || payload?.title || '',
+        icon: 'mdi-pencil-outline',
+        color: '#42A5F5',
+        progressColor: '#42A5F5',
+        realtime: true,
+        details: [
+          payload?.scope ? { label: tSafe('ai_trigger_scope', {}, 'Scope'), value: payload.scope, icon: 'mdi-calendar-clock' } : null,
+          payload?.threshold !== undefined
+            ? { label: tSafe('ai_trigger_threshold', {}, 'Threshold'), value: `${payload.operator || '>='} ${payload.threshold}`, icon: 'mdi-gauge' }
+            : null,
+        ].filter(Boolean),
+      });
+      return updated || { id: triggerId, ...payload };
+    } catch (err) {
+      showSummarySnackbar({
+        title: tSafe('error', {}, 'Error'),
+        subtitle: err?.response?.data?.message || tSafe('an_error_occurred', {}, 'An error occurred'),
+        icon: 'mdi-alert-circle-outline',
+        color: 'error',
+      });
+      return null;
+    }
+  }
+
   async function toggleTrigger(trigger) {
     if (!trigger?.id) return;
+    if (!canEditAiTriggers()) {
+      notifySegmentPermissionDenied();
+      return;
+    }
     togglingTriggerId.value = trigger.id;
     try {
       const nextActive = !trigger.is_active;
@@ -5820,6 +6028,10 @@ export const useAiChat = defineStore('aiChat', () => {
 
   async function evaluateTrigger(trigger) {
     if (!trigger?.id) return;
+    if (!canEditAiTriggers()) {
+      notifySegmentPermissionDenied();
+      return;
+    }
     evaluatingTriggerId.value = trigger.id;
     try {
       const { data } = await axios.post(`/api/ai/triggers/${trigger.id}/evaluate`);
@@ -5865,7 +6077,11 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function deleteTrigger(trigger) {
-    if (!trigger?.id) return;
+    if (!trigger?.id) return false;
+    if (!canDeleteAiTriggers()) {
+      notifySegmentPermissionDenied();
+      return false;
+    }
     deletingTriggerId.value = trigger.id;
     try {
       await axios.delete(`/api/ai/triggers/${trigger.id}`);
@@ -5877,6 +6093,7 @@ export const useAiChat = defineStore('aiChat', () => {
         icon: 'mdi-delete-check',
         color: '#EF5350',
       });
+      return true;
     } catch (err) {
       showSummarySnackbar({
         title: tSafe('error', {}, 'Error'),
@@ -5884,20 +6101,23 @@ export const useAiChat = defineStore('aiChat', () => {
         icon: 'mdi-alert-circle-outline',
         color: 'error',
       });
+      return false;
     } finally {
       deletingTriggerId.value = null;
     }
   }
 
   async function fetchTriggerLogs(triggerId) {
-    if (!triggerId) return;
+    if (!triggerId || !canViewAiTriggers()) return [];
     loadingTriggerLogs.value = { ...loadingTriggerLogs.value, [triggerId]: true };
     try {
       const { data } = await axios.get(`/api/ai/triggers/${triggerId}/logs`);
       const logs = Array.isArray(data?.logs) ? data.logs : (Array.isArray(data) ? data : []);
       triggerLogs.value = { ...triggerLogs.value, [triggerId]: logs };
+      return logs;
     } catch (err) {
       console.warn('[aiChat] fetchTriggerLogs failed:', err);
+      return [];
     } finally {
       loadingTriggerLogs.value = { ...loadingTriggerLogs.value, [triggerId]: false };
     }
@@ -5923,6 +6143,9 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchProactiveAlerts(overrideFilters = null, { silent = false } = {}) {
+    if (!canViewAiProactive()) {
+      return null;
+    }
     const f = overrideFilters && typeof overrideFilters === 'object'
       ? { ...proactiveFilters.value, ...overrideFilters }
       : proactiveFilters.value;
@@ -5979,6 +6202,10 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function runProactiveMonitors() {
+    if (!canRunAiProactive()) {
+      notifySegmentPermissionDenied();
+      return null;
+    }
     if (proactiveRunning.value) return null;
     proactiveRunning.value = true;
     try {
@@ -6044,6 +6271,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function markProactiveAlertRead(alertOrId, read = true) {
+    if (!canViewAiProactive()) return null;
     const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
     if (!id) return null;
     const alertObj = typeof alertOrId === 'object'
@@ -6077,6 +6305,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function dismissProactiveAlert(alertOrId, snoozeHours = null) {
+    if (!canViewAiProactive()) return null;
     const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
     if (!id) return null;
     const alertObj = typeof alertOrId === 'object'
@@ -6113,6 +6342,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function prepareProactiveProposal(alertOrId) {
+    if (!canViewAiProactive()) return null;
     const id = typeof alertOrId === 'object' ? alertOrId?.id : alertOrId;
     if (!id) return null;
     proactivePreparingProposalId.value = id;
@@ -6152,6 +6382,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchProactiveReports({ silent = false } = {}) {
+    if (!canViewAiProactive()) return null;
     proactiveReportsLoading.value = true;
     try {
       const { data } = await axios.get('/api/ai/proactive/reports');
@@ -6180,6 +6411,10 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function generateProactiveDailyReport() {
+    if (!canRunAiProactive()) {
+      notifySegmentPermissionDenied();
+      return null;
+    }
     if (proactiveGeneratingReport.value) return null;
     proactiveGeneratingReport.value = true;
     try {
@@ -6210,6 +6445,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function exportProactiveReport(reportOrId, format = 'json') {
+    if (!canViewAiProactive()) return false;
     const id = typeof reportOrId === 'object' ? reportOrId?.id : reportOrId;
     if (!id) return false;
     const reportObj = typeof reportOrId === 'object'
@@ -6288,6 +6524,7 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function askAiAboutProactiveAlert(alert) {
+    if (!canAccessAiChat()) return;
     const prompt = buildProactiveAlertPrompt(alert);
     if (!prompt) return;
     setActiveTab('chat');
@@ -6313,6 +6550,9 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchPushPreferences({ silent = true } = {}) {
+    if (!canViewAiProactive()) {
+      return pushPreferences.value;
+    }
     pushPreferencesLoading.value = true;
     try {
       const { data } = await axios.get('/api/ai/proactive/preferences');
@@ -6336,6 +6576,10 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function savePushPreferences(payload = null) {
+    if (!canViewAiProactive()) {
+      notifySegmentPermissionDenied();
+      return { ok: false, forbidden: true };
+    }
     pushPreferencesSaving.value = true;
     try {
       const normalized = normalizePushPreferences(payload || pushPreferences.value);
@@ -6369,6 +6613,9 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function fetchProactiveObservability({ silent = true } = {}) {
+    if (!canViewAiProactive()) {
+      return null;
+    }
     proactiveObservabilityLoading.value = true;
     try {
       const { data } = await axios.get('/api/ai/proactive/observability');
@@ -6409,6 +6656,9 @@ export const useAiChat = defineStore('aiChat', () => {
   }
 
   async function openAlertByUuid(alertUuid) {
+    if (!canViewAiProactive()) {
+      return { ok: false, status: 403, accessDenied: true };
+    }
     const cleanUuid = String(alertUuid || '').trim();
     if (!cleanUuid) return { ok: false };
 
@@ -6513,6 +6763,7 @@ export const useAiChat = defineStore('aiChat', () => {
 
   async function handleAlertDeepLinkFromQuery() {
     if (typeof window === 'undefined') return false;
+    if (!canViewAiProactive()) return false;
     try {
       const url = new URL(window.location.href);
       const alertUuid = url.searchParams.get('ai_alert');
@@ -6531,6 +6782,29 @@ export const useAiChat = defineStore('aiChat', () => {
     }
   }
 
+  async function fetchProactiveStatus({ silent = true } = {}) {
+    if (!canViewAiProactive()) return proactiveStatus.value;
+    await fetchProactiveAlerts(null, { silent });
+    return proactiveStatus.value;
+  }
+
+  async function fetchSegmentCapabilities() {
+    try {
+      const { data } = await axios.get('/api/ai/segments/capabilities');
+      return data;
+    } catch {
+      return {
+        ok: false,
+        segments: {
+          chat: canAccessAiChat(),
+          triggers: canViewAiTriggers(),
+          proactive: canViewAiProactive(),
+          knowledge: canViewBusinessKnowledge(),
+        },
+      };
+    }
+  }
+
   function handleRealtimeEvent(wsData) {
     if (!wsData) return;
     const rawModel = String(wsData.model || wsData.model_class || wsData.type || '');
@@ -6538,6 +6812,7 @@ export const useAiChat = defineStore('aiChat', () => {
     const rd = (wsData.record_data && typeof wsData.record_data === 'object') ? wsData.record_data : {};
 
     if (model === 'AiTriggerAlert') {
+      if (!canViewAiTriggers()) return;
       const trigId = Number(rd.trigger_id || wsData.record_id || 0);
       if (trigId && triggersLoadedOnce.value) {
         fetchTriggers();
@@ -6560,6 +6835,7 @@ export const useAiChat = defineStore('aiChat', () => {
         ].filter(Boolean),
       });
     } else if (model === 'AiTrigger') {
+      if (!canViewAiTriggers()) return;
       if (wsData.action === 'deleted') {
         triggers.value = triggers.value.filter((t) => Number(t.id) !== Number(wsData.record_id));
       } else if (rd && rd.id) {
@@ -6568,6 +6844,7 @@ export const useAiChat = defineStore('aiChat', () => {
         fetchTriggers();
       }
     } else if (model === 'AiProactiveAlert') {
+      if (!canViewAiProactive()) return;
       fetchProactiveAlerts(null, { silent: true });
       if (isOpen.value && activeTab.value === 'proactive') {
         fetchProactiveObservability({ silent: true });
@@ -6633,8 +6910,10 @@ export const useAiChat = defineStore('aiChat', () => {
         }
       }
     } else if (model === 'AiProactiveAlertState') {
+      if (!canViewAiProactive()) return;
       fetchProactiveAlerts(null, { silent: true });
     } else if (model === 'AiProactiveReport') {
+      if (!canViewAiProactive()) return;
       fetchProactiveReports({ silent: true });
       if (!wsData._local && wsData.action === 'created') {
         showSummarySnackbar({
@@ -6774,11 +7053,40 @@ export const useAiChat = defineStore('aiChat', () => {
           });
         }
       }
+    } else if (model === 'AiBusinessRule' || model === 'AiBusinessKnowledgeNote') {
+      if (!canViewBusinessKnowledge()) return;
+      try {
+        useAiBusinessKnowledge().handleRealtimeEvent(wsData);
+      } catch (e) {
+        console.warn('[aiChat] Failed to route Business Knowledge realtime event:', e);
+      }
     } else if ((model === 'Role' || model === 'User') && !wsData._local) {
-      fetchModels(false);
-      fetchAvailableTools();
-      fetchMutationStatus();
-      fetchProactiveAlerts(null, { silent: true });
+      if (!hasAnyAllowedSegment()) {
+        closeWidget();
+      } else if (!canAccessSegment(activeTab.value)) {
+        setActiveTab(resolveFirstAllowedTab(), { triggerScroll: false });
+      }
+      if (canAccessAiChat()) {
+        fetchModels(false);
+        fetchAvailableTools();
+        fetchMutationStatus();
+      }
+      if (canViewAiTriggers() && triggersLoadedOnce.value) {
+        fetchTriggers();
+      }
+      if (canViewAiProactive()) {
+        fetchProactiveAlerts(null, { silent: true });
+      }
+      if (canViewBusinessKnowledge()) {
+        try {
+          const bkStore = useAiBusinessKnowledge();
+          if (bkStore.capabilitiesLoaded) {
+            bkStore.fetchCapabilities(true).catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 
@@ -6917,6 +7225,9 @@ export const useAiChat = defineStore('aiChat', () => {
     supportsThinking,
     filteredConversations,
     // Actions
+    canAccessSegment,
+    resolveFirstAllowedTab,
+    fetchSegmentCapabilities,
     saveWindowRect,
     saveFabPosition,
     toggleSidebar,
@@ -6990,6 +7301,7 @@ export const useAiChat = defineStore('aiChat', () => {
     rollbackDataEntryBatch,
     fetchTriggers,
     createTrigger,
+    updateTrigger,
     toggleTrigger,
     evaluateTrigger,
     deleteTrigger,
@@ -7000,12 +7312,14 @@ export const useAiChat = defineStore('aiChat', () => {
     resolveProactiveAlertSummary,
     buildProactiveAlertPrompt,
     fetchProactiveAlerts,
+    fetchProactiveStatus,
     runProactiveMonitors,
     markProactiveAlertRead,
     dismissProactiveAlert,
     prepareProactiveProposal,
     fetchProactiveReports,
     generateProactiveDailyReport,
+    generateDailyReport: generateProactiveDailyReport,
     exportProactiveReport,
     askAiAboutProactiveAlert,
     fetchPushPreferences,

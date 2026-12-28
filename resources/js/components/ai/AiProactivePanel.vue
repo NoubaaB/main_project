@@ -58,6 +58,7 @@
         <!-- Compact Header Actions -->
         <div class="ai-proactive-header-actions flex-shrink-0">
           <v-btn
+            v-if="auth.canRunAiProactive"
             size="small"
             variant="flat"
             color="#42A5F5"
@@ -75,6 +76,7 @@
           </v-btn>
 
           <v-btn
+            v-if="auth.canRunAiProactive"
             size="small"
             variant="tonal"
             color="#42A5F5"
@@ -813,6 +815,7 @@
               <!-- Primary Investigation / Action Group -->
               <div class="d-flex align-center flex-wrap ga-1">
                 <v-btn
+                  v-if="auth.canAccessAiChat"
                   size="x-small"
                   variant="tonal"
                   color="#42A5F5"
@@ -929,6 +932,7 @@
           </div>
 
           <v-btn
+            v-if="auth.canRunAiProactive"
             size="x-small"
             variant="flat"
             color="#42A5F5"
@@ -1155,7 +1159,7 @@
           <!-- iOS PWA / HTTPS / Blocked Permission Hints -->
           <v-alert
             v-if="webPush.needsIosHomeScreenPwa"
-            type="info"
+            color="#42A5F5"
             variant="tonal"
             rounded="xl"
             density="compact"
@@ -1733,6 +1737,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useDisplay, useTheme } from 'vuetify';
+import { useAuth } from '@/stores/Auth';
 import { useAiChat } from '@/stores/aiChat';
 import { useWebPush } from '@/stores/WebPush';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
@@ -1742,6 +1747,7 @@ const emit = defineEmits(['close', 'navigate', 'ask-ai']);
 const { t, te, locale } = useI18n();
 const theme = useTheme();
 const display = useDisplay();
+const auth = useAuth();
 const store = useAiChat();
 const webPush = useWebPush();
 
@@ -1781,6 +1787,7 @@ watch(
 );
 
 onMounted(() => {
+  if (!auth.canViewAiProactive) return;
   webPush.init();
   store.fetchPushPreferences({ silent: true });
   store.fetchProactiveObservability({ silent: true });
@@ -1928,6 +1935,7 @@ const reportPreviewDialog = reactive({
 });
 
 function refreshAll() {
+  if (!auth.canViewAiProactive) return;
   store.fetchProactiveAlerts();
   store.fetchProactiveReports();
   store.fetchProactiveObservability({ silent: true });
@@ -2350,6 +2358,7 @@ function formatReportDate(iso) {
 }
 
 function emitAskAi(alert) {
+  if (!auth.canAccessAiChat) return;
   const prompt = store.buildProactiveAlertPrompt(alert);
   emit('ask-ai', prompt || alert);
 }

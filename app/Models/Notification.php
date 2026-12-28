@@ -103,7 +103,7 @@ class Notification extends Model
             'CostConfiguration'  => 'settings.charges',
             'RapportANouveau'    => 'accounting.chef',
             'RecordIssue'        => '',
-            'AiTriggerAlert'     => 'ai_prompt.view',
+            'AiTriggerAlert'     => 'ai.triggers.view',
             'CustomChart'        => 'settings.charts',
             'SparePart'          => 'spare_parts.view',
             'SparePartCategory'  => 'spare_parts.view',

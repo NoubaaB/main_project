@@ -179,7 +179,7 @@ class DeliverAiAlertReverbJob implements ShouldQueue
                     'Proactive AI Agent',
                     $payload,
                     null,
-                    (string) $alert->required_permission,
+                    'ai.proactive.view',
                     ['App.Models.User.' . $user->id]
                 ));
 

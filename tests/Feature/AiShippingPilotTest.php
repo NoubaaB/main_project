@@ -1828,7 +1828,7 @@ it('6b. queues bulk_create_draft_shippings (> sync_bulk_threshold) on database/a
 // 7. Tool, Proactive, Out-of-Scope Isolation & 7-Year Hash-Chained Audit
 // ─────────────────────────────────────────────────────────────────────────────
 
-it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeShippingMutationTool & Proactive handoffs safely, blocks out-of-scope modules, and passes 7-year hash-chain verification', function () {
+it('7. keeps AiToolRegistry strictly 13 read-only tools, stages ProposeShippingMutationTool & Proactive handoffs safely, blocks out-of-scope modules, and passes 7-year hash-chain verification', function () {
     config()->set('ai_mutations.enabled', true);
     config()->set('ai_mutations.execution_allowed', true);
     config()->set('ai_proactive.enabled', true);
@@ -1836,6 +1836,7 @@ it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeShippingM
 
     $deps = spSeedDependencies();
     $user = spRoleUser('ShipScopeAndAuditOp', array_merge(spFullOperatorPermissions(), [
+        'ai.proactive.view',
         'supplier_invoices.view',
         'supplier_invoices.settlement',
         'client_invoices.view',
@@ -1846,11 +1847,26 @@ it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeShippingM
     ]));
     Sanctum::actingAs($user);
 
-    // 7a. AiToolRegistry stays exact 11 read-only tools
+    // 7a. AiToolRegistry stays exact 13 read-only tools
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $allReadOnly = $readOnlyRegistry->all();
-    expect($allReadOnly)->toHaveCount(11);
+    expect($allReadOnly)->toHaveCount(13)
+        ->and(array_keys($allReadOnly))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ]);
     foreach ($allReadOnly as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }

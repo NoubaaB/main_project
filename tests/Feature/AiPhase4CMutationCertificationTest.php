@@ -943,7 +943,22 @@ it('Suite 2d: rejects all 13 forbidden business modules, enforces spare_parts-on
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $allReadOnlyTools = $readOnlyRegistry->all();
-    expect(count($allReadOnlyTools))->toBe(11);
+    expect(count($allReadOnlyTools))->toBe(13)
+        ->and(array_keys($allReadOnlyTools))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ]);
     foreach ($allReadOnlyTools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }

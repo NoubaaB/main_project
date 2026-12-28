@@ -165,8 +165,9 @@ test('legacy /api/ai/actions/execute and action-json auto_execute are retired (4
         ->and($chatRes->json('action_payload.legacy_retired'))->toBeTrue()
         ->and(StaticCharge::where('id', $staticCharge->id)->exists())->toBeTrue();
 
-    // Super Admin also receives 410 legacy_crud_retired across forbidden, transactional, and unmapped tables
+    // Super Admin (explicitly opted into AI Chat) also receives 410 legacy_crud_retired across forbidden, transactional, and unmapped tables
     $admin = $this->createAdminUser();
+    $admin->role->update(['permissions' => ['ai.chat.view']]);
     Sanctum::actingAs($admin);
 
     foreach (['users', 'roles', 'ai_triggers', 'notifications', 'mail_settings', 'password_reset_logs', 'ai_tool_calls', 'websockets_statistics_entries'] as $forbiddenTable) {
@@ -461,7 +462,7 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
     [$cat, $supplier] = seedChargeDependencies();
 
     // User WITHOUT charges.view is blocked 403 from creating a trigger on charges
-    $noChargesUser = aiTrigRoleUser(['ai_prompt.view', 'shippings.view']);
+    $noChargesUser = aiTrigRoleUser(['ai_prompt.view', 'ai.triggers.view', 'ai.triggers.create', 'shippings.view']);
     Sanctum::actingAs($noChargesUser);
 
     $this->postJson('/api/ai/triggers', [
@@ -474,7 +475,7 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
     ])->assertStatus(403)->assertJsonPath('permission_denied', true);
 
     // Authorized owner creates trigger via natural_prompt (mocking LLM extraction)
-    $owner = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
+    $owner = aiTrigRoleUser(['ai_prompt.view', 'ai.triggers.view', 'ai.triggers.create', 'charges.view']);
     Sanctum::actingAs($owner);
 
     $lm = aiTrigMockLm([
@@ -586,8 +587,22 @@ test('natural prompt creates AI Trigger (with RBAC check) and evaluates real-tim
 
 test('POST /api/ai/chat trigger-json, ai:evaluate-triggers command, pause/resume, manual evaluate, logs, and deletion work cleanly', function () {
     [$cat, $supplier] = seedChargeDependencies();
-    $owner = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
-    $otherUser = aiTrigRoleUser(['ai_prompt.view', 'charges.view']);
+    $owner = aiTrigRoleUser([
+        'ai_prompt.view',
+        'ai.triggers.view',
+        'ai.triggers.create',
+        'ai.triggers.edit',
+        'ai.triggers.delete',
+        'charges.view',
+    ]);
+    $otherUser = aiTrigRoleUser([
+        'ai_prompt.view',
+        'ai.triggers.view',
+        'ai.triggers.create',
+        'ai.triggers.edit',
+        'ai.triggers.delete',
+        'charges.view',
+    ]);
 
     Charge::create([
         'date' => date('Y-m-d'),

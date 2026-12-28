@@ -6,6 +6,7 @@ use App\Events\ModelChanged;
 use App\Http\Controllers\Controller;
 use App\Models\AiTrigger;
 use App\Models\User;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use App\Services\Ai\AiTriggerEvaluatorService;
 use App\Services\Ai\DakhlaFiscalPromptBuilder;
 use App\Services\Ai\ErpSchemaInspector;
@@ -19,27 +20,34 @@ use Throwable;
 
 class AiTriggerController extends Controller
 {
+    private AiSegmentPermissionGuard $segmentGuard;
+
     public function __construct(
         private AiTriggerEvaluatorService $evaluator,
         private ErpSchemaInspector $schemaInspector,
         private DakhlaFiscalPromptBuilder $promptBuilder,
-        private UnslothClient $lm
+        private UnslothClient $lm,
+        ?AiSegmentPermissionGuard $segmentGuard = null
     ) {
+        $this->segmentGuard = $segmentGuard ?? app(AiSegmentPermissionGuard::class);
     }
 
     /**
-     * List all AI triggers/watchers belonging to the authenticated user.
+     * List all AI triggers/watchers belonging strictly to the authenticated user (zero Super Admin cross-user leak).
      */
     public function index(Request $request): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
+        if (!$this->segmentGuard->canViewTriggers($user)) {
+            return $this->forbiddenTriggerResponse(
+                AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
+                'You do not have explicit permission (ai.triggers.view) to view AI triggers.'
+            );
+        }
 
         $query = AiTrigger::query()
-            ->when(
-                !($request->boolean('all') && $user->isSuperAdmin()),
-                fn ($q) => $q->forUser($user)
-            )
+            ->forUser($user)
             ->orderByDesc('is_active')
             ->orderByDesc('id');
 
@@ -61,6 +69,12 @@ class AiTriggerController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        if (!$this->segmentGuard->canCreateTriggers($user)) {
+            return $this->forbiddenTriggerResponse(
+                AiSegmentPermissionGuard::PERM_TRIGGERS_CREATE,
+                'You do not have explicit permission (ai.triggers.create) to create AI triggers.'
+            );
+        }
 
         $validated = $request->validate([
             'title' => 'nullable|string|max:255',
@@ -127,6 +141,12 @@ class AiTriggerController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        if (!$this->segmentGuard->canEditTriggers($user)) {
+            return $this->forbiddenTriggerResponse(
+                AiSegmentPermissionGuard::PERM_TRIGGERS_EDIT,
+                'You do not have explicit permission (ai.triggers.edit) to update AI triggers.'
+            );
+        }
 
         $trigger = AiTrigger::forUser($user)->find($id);
         if (!$trigger) {
@@ -193,6 +213,12 @@ class AiTriggerController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        if (!$this->segmentGuard->canDeleteTriggers($user)) {
+            return $this->forbiddenTriggerResponse(
+                AiSegmentPermissionGuard::PERM_TRIGGERS_DELETE,
+                'You do not have explicit permission (ai.triggers.delete) to delete AI triggers.'
+            );
+        }
 
         $trigger = AiTrigger::forUser($user)->find($id);
         if (!$trigger) {
@@ -231,6 +257,12 @@ class AiTriggerController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        if (!$this->segmentGuard->canEditTriggers($user)) {
+            return $this->forbiddenTriggerResponse(
+                AiSegmentPermissionGuard::PERM_TRIGGERS_EDIT,
+                'You do not have explicit permission (ai.triggers.edit) to evaluate AI triggers.'
+            );
+        }
 
         $trigger = AiTrigger::forUser($user)->with('user.role')->find($id);
         if (!$trigger) {
@@ -265,6 +297,12 @@ class AiTriggerController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        if (!$this->segmentGuard->canViewTriggers($user)) {
+            return $this->forbiddenTriggerResponse(
+                AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
+                'You do not have explicit permission (ai.triggers.view) to view AI trigger logs.'
+            );
+        }
 
         $trigger = AiTrigger::forUser($user)->find($id);
         if (!$trigger) {
@@ -336,11 +374,22 @@ class AiTriggerController extends Controller
                 $user->name,
                 $payload,
                 $user->id,
-                'ai_prompt.view',
+                AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
                 ['App.Models.User.' . $user->id]
             ))->toOthers();
         } catch (Throwable $e) {
             Log::warning('[AiTriggerController] Broadcast failed: ' . $e->getMessage());
         }
+    }
+
+    private function forbiddenTriggerResponse(string $requiredPermission, string $message): JsonResponse
+    {
+        return response()->json([
+            'ok' => false,
+            'permission_denied' => true,
+            'code' => 'permission_denied',
+            'required_permission' => $requiredPermission,
+            'message' => $message,
+        ], 403);
     }
 }

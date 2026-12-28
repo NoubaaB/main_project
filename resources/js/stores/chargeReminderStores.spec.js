@@ -78,9 +78,11 @@ describe('Stage 8A Charge Reminder Frontend Security & State Flows', () => {
     authMock.user = {
       id: 10,
       name: 'Owner User',
-      role: { name: 'Operator', permissions: ['charges.view', 'ai_prompt.view'] },
+      is_active: true,
+      role: { name: 'Operator', permissions: ['charges.view', 'ai_prompt.view', 'ai.chat.view'] },
     };
     authMock.isSuperAdmin = false;
+    authMock.canAccessAiChat = true;
     authMock.hasPermission = vi.fn((perm) =>
       authMock.isSuperAdmin || authMock.user.role.permissions.includes(perm)
     );

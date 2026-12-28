@@ -1355,6 +1355,26 @@ const keysToCheck = [
   'ai_voice_err_too_long_desc',
   'ai_voice_err_generic_title',
   'ai_voice_err_generic_desc',
+
+  // AI Header Per-Segment Explicit Opt-In RBAC Permissions
+  'perm_group_ai_chat',
+  'perm_group_ai_triggers',
+  'perm_group_ai_proactive',
+  'perm_group_ai_mutations',
+  'perm_group_ai_business_knowledge',
+  'perm_ai_chat_view',
+  'perm_ai_triggers_view',
+  'perm_ai_triggers_create',
+  'perm_ai_triggers_edit',
+  'perm_ai_triggers_delete',
+  'perm_ai_proactive_view',
+  'perm_ai_proactive_run',
+  'ai_chat_explicit_opt_in_hint',
+  'ai_triggers_explicit_opt_in_hint',
+  'ai_proactive_explicit_opt_in_hint',
+  'ai_mutations_explicit_opt_in_hint',
+  'ai_bk_explicit_opt_in_hint',
+  'ai_segment_permission_denied',
 ];
 
 let hasErrors = false;

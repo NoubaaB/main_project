@@ -533,7 +533,7 @@ class AiProactiveReportService
                         'authorized_section_count' => $filtered['authorized_section_count'],
                     ],
                     null,
-                    'ai_prompt.view',
+                    'ai.proactive.view',
                     ['App.Models.User.' . $user->id]
                 ));
             } catch (Throwable $e) {

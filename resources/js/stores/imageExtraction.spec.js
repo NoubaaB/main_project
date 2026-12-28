@@ -93,10 +93,12 @@ describe('AI Image Analysis & Extraction-to-Save + Permission-Scoped WS/Notifica
     authMock.user = {
       id: 10,
       name: 'Operator A',
+      is_active: true,
       role: {
         name: 'Operator',
         permissions: [
           'ai_prompt.view',
+          'ai.chat.view',
           'charges.view',
           'charges.create',
           'shippings.view',
@@ -107,6 +109,7 @@ describe('AI Image Analysis & Extraction-to-Save + Permission-Scoped WS/Notifica
       },
     };
     authMock.isSuperAdmin = false;
+    authMock.canAccessAiChat = true;
     authMock.hasPermission = vi.fn((perm) =>
       authMock.isSuperAdmin || authMock.user.role.permissions.includes(perm)
     );

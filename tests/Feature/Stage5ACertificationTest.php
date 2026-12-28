@@ -65,6 +65,12 @@ beforeEach(function () {
     Cache::flush();
     Storage::fake('local');
     ModelChangeObserver::resetMutes();
+    // Prevent single-process PHPUnit heap accumulation across hundreds of preceding
+    // tests from prematurely tripping the 192 MB worker chunk continuation budget.
+    config()->set(
+        'ai_mutations.data_entry.chunk_memory_mb',
+        max(512, (int) ceil(memory_get_usage(true) / (1024 * 1024)) + 256)
+    );
 });
 
 afterEach(function () {
@@ -1860,7 +1866,32 @@ it('16. preserves audit hash-chain integrity across Stage 5A-C flows and protect
         ->and($chain['errors'])->toBeEmpty();
 
     // Registry & default config invariants
-    expect(app(AiToolRegistry::class)->all())->toHaveCount(10)
-        ->and(app(AiProposalToolRegistry::class)->all())->toHaveCount(5)
+    $readTools = app(AiToolRegistry::class)->all();
+    $proposalTools = app(AiProposalToolRegistry::class)->all();
+    expect($readTools)->toHaveCount(13)
+        ->and(array_keys($readTools))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ])
+        ->and($proposalTools)->toHaveCount(6)
+        ->and(array_keys($proposalTools))->toEqualCanonicalizing([
+            'propose_spare_part_mutation',
+            'propose_charge_mutation',
+            'propose_production_mutation',
+            'propose_shipping_mutation',
+            'propose_data_entry_batch',
+            'propose_trash_mutation',
+        ])
         ->and(config('ai_mutations.data_entry.max_bulk_items'))->toBe(0);
 });

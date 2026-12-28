@@ -452,12 +452,12 @@ function p2SeedErpDataset(User $actor): array
 // 1. LIVE DB ROLE MATRIX (Super Admin, Admin, Observateur, Controle de Stock, Ressource Humaine)
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('Super Admin and Admin roles get all 8 native tools and full SQL/thinking visibility across SSE and history APIs', function () {
-    $superAdmin = p2RoleUser('super admin', [], isSuperAdmin: true);
+test('Super Admin and Admin roles get exact native tools (11 vs 13 with explicit BK) and full SQL/thinking visibility across SSE and history APIs', function () {
+    $superAdmin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     $admin = p2RoleUser('admin', Role::allPermissionKeys(), isSuperAdmin: true);
     p2SeedErpDataset($superAdmin);
 
-    $expectedAll8 = [
+    $expectedSuperAdmin11 = [
         'query_erp_database',
         'warehouse_stock_overview',
         'article_wap_history',
@@ -468,21 +468,27 @@ test('Super Admin and Admin roles get all 8 native tools and full SQL/thinking v
         'inspect_attachment',
         'app_navigation',
         'render_ui_blueprint',
+        'list_soft_deleted_records',
     ];
 
-    // 1. Super Admin GET /api/ai/tools
+    $expectedAll13 = array_merge($expectedSuperAdmin11, [
+        'search_business_knowledge',
+        'calculate_business_rule',
+    ]);
+
+    // 1. Super Admin (explicit ai.chat.view, no explicit BK opt-in) GET /api/ai/tools -> 11 tools
     Sanctum::actingAs($superAdmin);
     $saToolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $saToolNames = collect($saToolsRes->json('tools'))->pluck('name')->all();
-    expect($saToolsRes->json('count'))->toBe(10)
-        ->and($saToolNames)->toEqualCanonicalizing($expectedAll8);
+    expect($saToolsRes->json('count'))->toBe(11)
+        ->and($saToolNames)->toEqualCanonicalizing($expectedSuperAdmin11);
 
-    // 2. Admin GET /api/ai/tools
+    // 2. Admin (Role::allPermissionKeys() incl. explicit BK opt-in) GET /api/ai/tools -> all 13 tools
     Sanctum::actingAs($admin);
     $adminToolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $adminToolNames = collect($adminToolsRes->json('tools'))->pluck('name')->all();
-    expect($adminToolsRes->json('count'))->toBe(10)
-        ->and($adminToolNames)->toEqualCanonicalizing($expectedAll8);
+    expect($adminToolsRes->json('count'))->toBe(13)
+        ->and($adminToolNames)->toEqualCanonicalizing($expectedAll13);
 
     // 3. Super Admin streaming chat receives full SQL & thinking events and full DB access (including spare_parts + users)
     $sseResponses = array_merge(p2UnslothDiscoveryResponses(), [
@@ -575,7 +581,7 @@ test('Observateur gets 7 tools (no spare_parts_inventory), cannot query spare_pa
     $toolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $names = collect($toolsRes->json('tools'))->pluck('name')->all();
 
-    expect($toolsRes->json('count'))->toBe(9)
+    expect($toolsRes->json('count'))->toBe(10)
         ->and($names)->not->toContain('spare_parts_inventory')
         ->and($names)->toEqualCanonicalizing([
             'query_erp_database',
@@ -587,6 +593,7 @@ test('Observateur gets 7 tools (no spare_parts_inventory), cannot query spare_pa
             'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
+            'list_soft_deleted_records',
         ]);
 
     // Cannot inspect or query spare_parts or users via query_erp_database
@@ -695,7 +702,7 @@ test('Controle de Stock receives 403 without ai_prompt.view and strict warehouse
     $toolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $toolNames = collect($toolsRes->json('tools'))->pluck('name')->all();
 
-    expect($toolsRes->json('count'))->toBe(8)
+    expect($toolsRes->json('count'))->toBe(9)
         ->and($toolNames)->toEqualCanonicalizing([
             'warehouse_stock_overview',
             'article_wap_history',
@@ -705,6 +712,7 @@ test('Controle de Stock receives 403 without ai_prompt.view and strict warehouse
             'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
+            'list_soft_deleted_records',
         ])
         ->and($toolNames)->not->toContain('invoice_settlement_summary')
         ->and($toolNames)->not->toContain('spare_parts_inventory');
@@ -792,13 +800,14 @@ test('Ressource Humaine receives 403 without ai_prompt.view and strict workforce
     $toolsRes = $this->getJson('/api/ai/tools')->assertOk();
     $toolNames = collect($toolsRes->json('tools'))->pluck('name')->all();
 
-    expect($toolsRes->json('count'))->toBe(5)
+    expect($toolsRes->json('count'))->toBe(6)
         ->and($toolNames)->toEqualCanonicalizing([
             'query_erp_database',
             'analyze_spreadsheet',
             'inspect_attachment',
             'app_navigation',
             'render_ui_blueprint',
+            'list_soft_deleted_records',
         ]);
 
     $registry = app(AiToolRegistry::class);
@@ -1025,7 +1034,7 @@ test('conversation history redacts prior assistant turns referencing revoked per
 // ─────────────────────────────────────────────────────────────────────────────
 
 test('parallel function calling + multi-round render_ui_blueprint works end-to-end across chatStream(), chat(), Turn 2, and tool-calls API', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     p2SeedErpDataset($admin);
 
     $uiBlueprintPayload = [
@@ -1215,7 +1224,7 @@ test('parallel function calling + multi-round render_ui_blueprint works end-to-e
 // ─────────────────────────────────────────────────────────────────────────────
 
 test('handles invalid tool JSON/args (validation_error) and duplicate-call blocking (duplicate_blocked) cleanly', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     p2SeedErpDataset($admin);
 
     p2BindMockLm([
@@ -1272,7 +1281,7 @@ test('handles invalid tool JSON/args (validation_error) and duplicate-call block
 });
 
 test('bounds agent loop to MAX_ROUNDS=6 and performs final synthesis without tools', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     p2SeedErpDataset($admin);
 
     $history = [];
@@ -1317,7 +1326,7 @@ test('bounds agent loop to MAX_ROUNDS=6 and performs final synthesis without too
 });
 
 test('tool timeout logs status=timeout and scrubs secrets, emails, phones, and raw DB dumps from audit logs', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
 
     $timeoutTool = new class implements AiToolInterface {
         public function name(): string
@@ -1427,7 +1436,7 @@ test('tool timeout logs status=timeout and scrubs secrets, emails, phones, and r
 });
 
 test('cancellation (shouldAbort), incomplete execution lookup (incomplete_only=1 & AiToolCall::incomplete()), and incognito runs work accurately', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     p2SeedErpDataset($admin);
 
     // 1. Cooperative cancellation via shouldAbort after Round 1 first tool call
@@ -1581,13 +1590,28 @@ test('AiToolRegistry rejects non-read-only tools, all 8 tools are read-only, and
 
     $appRegistry = app(AiToolRegistry::class);
     $allTools = $appRegistry->all();
-    expect($allTools)->toHaveCount(11);
+    expect($allTools)->toHaveCount(13)
+        ->and(array_keys($allTools))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ]);
     foreach ($allTools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }
 
     // Verify QueryErpDatabaseTool executes strictly SELECT queries and performs zero writes
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     p2SeedErpDataset($admin);
     $beforeCharges = Charge::count();
     $beforeWarehouses = Warehouse::count();
@@ -1619,7 +1643,7 @@ test('AiToolRegistry rejects non-read-only tools, all 8 tools are read-only, and
 // ─────────────────────────────────────────────────────────────────────────────
 
 test('crud_mutation prompt on native tool-capable model stays in native read-only agent with zero action_payload and zero DB writes', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     p2SeedErpDataset($admin);
     $beforeCharges = Charge::count();
     $beforeSuppliers = Supplier::count();
@@ -1952,7 +1976,7 @@ test('ClientWapAnalyticsTool denies shippings source and scopes all to client_wa
 
 test('SparePartsInventoryTool strips cross-module workforce/section/supplier details and omits unauthorized tables_referenced for spare_parts.view only', function () {
     $storekeeper = p2RoleUser('Storekeeper Only', ['ai_prompt.view', 'spare_parts.view']);
-    $superAdmin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $superAdmin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     $seeded = p2SeedErpDataset($superAdmin);
 
     /** @var SparePart $part */
@@ -2139,7 +2163,7 @@ test('non-ai.view_sql users receive zero SQL Connection details or columns acros
 });
 
 test('QueryErpDatabaseTool enforces complexity caps, soft-delete join filtering, ErpSchemaInspector::REDACTED_COLUMNS, and logs timeout as status=timeout', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     $seeded = p2SeedErpDataset($admin);
 
     /** @var \App\Services\Ai\Tools\QueryErpDatabaseTool $queryTool */
@@ -2313,7 +2337,7 @@ test('QueryErpDatabaseTool enforces complexity caps, soft-delete join filtering,
 });
 
 test('Unsloth HTTP 500 emits clean SSE error, multi-user role isolation has zero cache bleed, aborted empty stream skips stub persistence, and incomplete_only=1 isolates user runs', function () {
-    $admin = p2RoleUser('super admin', [], isSuperAdmin: true);
+    $admin = p2RoleUser('super admin', ['ai.chat.view'], isSuperAdmin: true);
     $stockUser = p2RoleUser('Controle de Stock', ['ai_prompt.view', 'warehouses.view', 'warehouse_transfers.view']);
     p2SeedErpDataset($admin);
 

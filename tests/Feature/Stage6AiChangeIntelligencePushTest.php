@@ -345,11 +345,11 @@ it('captures committed soft delete, hard delete, status cancel, and bulk delete,
 // ─────────────────────────────────────────────────────────────────────────────
 
 it('excludes actor, inactive users, users lacking permissions or warehouse scope, and rechecks authorization on alert open', function () {
-    $actor = s6FeatureUser('ActorUser', ['ai_prompt.view', 'warehouses.view', 'spare_parts.view']);
-    $authorizedUser = s6FeatureUser('StorekeeperAuthorized', ['ai_prompt.view', 'warehouses.view', 'spare_parts.view']);
-    $missingModuleUser = s6FeatureUser('MissingSparePartsPerm', ['ai_prompt.view', 'warehouses.view']); // lacks spare_parts.view
-    $missingAiUser = s6FeatureUser('MissingAiPromptPerm', ['warehouses.view', 'spare_parts.view']); // lacks ai_prompt.view
-    $inactiveUser = s6FeatureUser('InactiveStorekeeper', ['ai_prompt.view', 'warehouses.view', 'spare_parts.view'], isActive: false);
+    $actor = s6FeatureUser('ActorUser', ['ai_prompt.view', 'ai.proactive.view', 'warehouses.view', 'spare_parts.view']);
+    $authorizedUser = s6FeatureUser('StorekeeperAuthorized', ['ai_prompt.view', 'ai.proactive.view', 'warehouses.view', 'spare_parts.view']);
+    $missingModuleUser = s6FeatureUser('MissingSparePartsPerm', ['ai_prompt.view', 'ai.proactive.view', 'warehouses.view']); // lacks spare_parts.view
+    $missingAiUser = s6FeatureUser('MissingAiPromptPerm', ['warehouses.view', 'spare_parts.view']); // lacks ai.proactive.view
+    $inactiveUser = s6FeatureUser('InactiveStorekeeper', ['ai_prompt.view', 'ai.proactive.view', 'warehouses.view', 'spare_parts.view'], isActive: false);
 
     s6MakeSubscription($actor, 'actor');
     $authSub = s6MakeSubscription($authorizedUser, 'auth');
@@ -439,16 +439,16 @@ it('excludes actor, inactive users, users lacking permissions or warehouse scope
         ->and($deniedResp->getContent())->not->toContain('Negative warehouse balance');
 
     // 3. Permission revoked after alert creation -> 403 immediately
-    $authorizedUser->role->update(['permissions' => ['ai_prompt.view']]);
+    $authorizedUser->role->update(['permissions' => ['ai_prompt.view', 'ai.proactive.view']]);
     $authorizedUser->refresh();
     Sanctum::actingAs($authorizedUser);
     $this->getJson("/api/ai/proactive/alerts/{$alert->alert_uuid}")
         ->assertStatus(403)
         ->assertJsonPath('code', 'permission_denied');
 
-    // 4. Super Admin with only ai_prompt.view MUST be denied access to the spare-parts alert (zero bypass),
-    //    while missing alert UUID returns 404 (and Super Admin without ai_prompt.view gets 403 even on missing UUID)
-    $superAdmin = s6FeatureUser('SuperAdminReader', ['ai_prompt.view'], isSuperAdmin: true);
+    // 4. Super Admin with explicit ai.proactive.view (no module perm) MUST be denied access to the spare-parts alert (zero bypass),
+    //    while missing alert UUID returns 404 (and Super Admin without ai.proactive.view gets 403 even on missing UUID)
+    $superAdmin = s6FeatureUser('SuperAdminReader', ['ai_prompt.view', 'ai.proactive.view'], isSuperAdmin: true);
     Sanctum::actingAs($superAdmin);
     $superDeniedResp = $this->getJson("/api/ai/proactive/alerts/{$alert->alert_uuid}")
         ->assertStatus(403)
@@ -480,7 +480,7 @@ it('guarantees WebPush payloads are generic and lock-screen safe across locales 
     s6EnableStage6(aiEnabled: false, webPushEnabled: true);
     $pushRecorder = s6BindMockWebPush();
 
-    $recipientFr = s6FeatureUser('FrenchViewer', ['ai_prompt.view', 'charges.view'], locale: 'fr');
+    $recipientFr = s6FeatureUser('FrenchViewer', ['ai_prompt.view', 'ai.proactive.view', 'charges.view'], locale: 'fr');
     s6MakeSubscription($recipientFr, 'fr');
 
     $alert = AiProactiveAlert::create([
@@ -558,7 +558,7 @@ it('enforces independent channel delivery, preferences, quiet hours, read skip, 
     Carbon::setTestNow(Carbon::parse('2026-12-17 23:30:00', 'Africa/Casablanca'));
 
     // User 1: in_app disabled, push enabled -> reverb skipped_pref, web_push sent
-    $userNoInApp = s6FeatureUser('NoInApp', ['ai_prompt.view', 'charges.view']);
+    $userNoInApp = s6FeatureUser('NoInApp', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     AiUserAlertPreference::create([
         'user_id' => $userNoInApp->id,
         'in_app_enabled' => false,
@@ -568,7 +568,7 @@ it('enforces independent channel delivery, preferences, quiet hours, read skip, 
     $subNoInApp = s6MakeSubscription($userNoInApp, 'u1');
 
     // User 2: push disabled -> reverb sent, web_push skipped_pref
-    $userNoPush = s6FeatureUser('NoPush', ['ai_prompt.view', 'charges.view']);
+    $userNoPush = s6FeatureUser('NoPush', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     AiUserAlertPreference::create([
         'user_id' => $userNoPush->id,
         'in_app_enabled' => true,
@@ -578,7 +578,7 @@ it('enforces independent channel delivery, preferences, quiet hours, read skip, 
     s6MakeSubscription($userNoPush, 'u2');
 
     // User 3: min_push_severity=critical on a warning alert -> reverb sent, web_push skipped_pref
-    $userCriticalOnly = s6FeatureUser('CriticalOnly', ['ai_prompt.view', 'charges.view']);
+    $userCriticalOnly = s6FeatureUser('CriticalOnly', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     AiUserAlertPreference::create([
         'user_id' => $userCriticalOnly->id,
         'in_app_enabled' => true,
@@ -588,7 +588,7 @@ it('enforces independent channel delivery, preferences, quiet hours, read skip, 
     s6MakeSubscription($userCriticalOnly, 'u3');
 
     // User 4: muted module 'charges' -> both skipped_pref
-    $userMuted = s6FeatureUser('MutedCharges', ['ai_prompt.view', 'charges.view']);
+    $userMuted = s6FeatureUser('MutedCharges', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     AiUserAlertPreference::create([
         'user_id' => $userMuted->id,
         'in_app_enabled' => true,
@@ -599,7 +599,7 @@ it('enforces independent channel delivery, preferences, quiet hours, read skip, 
     s6MakeSubscription($userMuted, 'u4');
 
     // User 5: active quiet hours (22:00 -> 07:00) -> reverb sent, web_push skipped_quiet
-    $userQuiet = s6FeatureUser('QuietUser', ['ai_prompt.view', 'charges.view']);
+    $userQuiet = s6FeatureUser('QuietUser', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     AiUserAlertPreference::create([
         'user_id' => $userQuiet->id,
         'in_app_enabled' => true,
@@ -613,11 +613,11 @@ it('enforces independent channel delivery, preferences, quiet hours, read skip, 
     s6MakeSubscription($userQuiet, 'u5');
 
     // User 6: already read alert -> both skipped_read
-    $userRead = s6FeatureUser('AlreadyReadUser', ['ai_prompt.view', 'charges.view']);
+    $userRead = s6FeatureUser('AlreadyReadUser', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     s6MakeSubscription($userRead, 'u6');
 
     // User 7: expired 410 subscription -> dead PushSubscription purged, delivery marked expired
-    $userExpired = s6FeatureUser('ExpiredSubUser', ['ai_prompt.view', 'charges.view']);
+    $userExpired = s6FeatureUser('ExpiredSubUser', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     $deadSub = s6MakeSubscription($userExpired, 'dead410');
 
     $pushRecorder = s6BindMockWebPush(function (string $endpoint) use ($deadSub): array {
@@ -723,7 +723,7 @@ it('skips Stage 6 WebPush with skipped_dedup when a legacy domain service recent
     s6EnableStage6(aiEnabled: false, webPushEnabled: true);
     $pushRecorder = s6BindMockWebPush();
 
-    $recipient = s6FeatureUser('DedupRecipient', ['ai_prompt.view', 'charges.view']);
+    $recipient = s6FeatureUser('DedupRecipient', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     s6MakeSubscription($recipient, 'dedup');
 
     $alert = AiProactiveAlert::create([
@@ -780,13 +780,13 @@ it('skips Stage 6 WebPush with skipped_dedup when a legacy domain service recent
 it('enforces ownership on push devices API, validates preferences API, and scopes observability API by RBAC', function () {
     s6EnableStage6(aiEnabled: true, webPushEnabled: true);
 
-    $owner = s6FeatureUser('DeviceOwner', ['ai_prompt.view', 'charges.view']);
-    $other = s6FeatureUser('OtherUser', ['ai_prompt.view', 'production.view']);
+    $owner = s6FeatureUser('DeviceOwner', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
+    $other = s6FeatureUser('OtherUser', ['ai_prompt.view', 'ai.proactive.view', 'production.view']);
     $noAi = s6FeatureUser('NoAiUser', ['charges.view']);
-    $superAdminNoModule = s6FeatureUser('ObservabilitySuperAdminNoModule', ['ai_prompt.view'], isSuperAdmin: true);
+    $superAdminNoModule = s6FeatureUser('ObservabilitySuperAdminNoModule', ['ai_prompt.view', 'ai.proactive.view'], isSuperAdmin: true);
     $observabilityAdmin = s6FeatureUser(
         'ObservabilityAdmin',
-        ['ai_prompt.view', 'charges.view', 'production.view', 'settings.manage'],
+        ['ai_prompt.view', 'ai.proactive.view', 'charges.view', 'production.view', 'settings.manage'],
         isSuperAdmin: true
     );
 
@@ -1124,11 +1124,15 @@ it('denies Super Admin and Admin without required module permission or ai_prompt
 
     $superAdminNoPerms = s6FeatureUser('SuperAdminNoPerms', [], isSuperAdmin: true);
     $superAdminAiOnly = s6FeatureUser('SuperAdminAiOnly', ['ai_prompt.view'], isSuperAdmin: true);
+    $superAdminProactiveOnly = s6FeatureUser('SuperAdminProactiveOnly', ['ai_prompt.view', 'ai.proactive.view'], isSuperAdmin: true);
     $adminNoModule = s6FeatureUser('Admin', ['ai_prompt.view', 'users.manage'], isSuperAdmin: false);
+    $adminProactiveNoModule = s6FeatureUser('AdminProactiveOnly', ['ai_prompt.view', 'ai.proactive.view', 'users.manage'], isSuperAdmin: false);
 
     s6MakeSubscription($superAdminNoPerms, 'sa-noperms');
     s6MakeSubscription($superAdminAiOnly, 'sa-aionly');
+    s6MakeSubscription($superAdminProactiveOnly, 'sa-proactive-only');
     s6MakeSubscription($adminNoModule, 'admin-nomod');
+    s6MakeSubscription($adminProactiveNoModule, 'admin-proactive-nomod');
 
     s6EnableStage6(aiEnabled: true, webPushEnabled: true);
     Event::fake([ModelChanged::class]);
@@ -1246,16 +1250,18 @@ it('denies Super Admin and Admin without required module permission or ai_prompt
         ->and(AiAlertDelivery::whereIn('user_id', [
             $superAdminNoPerms->id,
             $superAdminAiOnly->id,
+            $superAdminProactiveOnly->id,
             $adminNoModule->id,
+            $adminProactiveNoModule->id,
         ])->count())->toBe(0);
 
-    // 1. SuperAdminNoPerms (is_super_admin: true, permissions: [])
+    // 1. SuperAdminNoPerms (is_super_admin: true, permissions: []) -> 403 at segment gate with zero data disclosure
     Sanctum::actingAs($superAdminNoPerms);
     $this->getJson('/api/ai/proactive/alerts')->assertStatus(403);
     foreach ([$spareAlert, $chargeAlert] as $targetAlert) {
         $resp = $this->getJson("/api/ai/proactive/alerts/{$targetAlert->alert_uuid}")
             ->assertStatus(403)
-            ->assertJson(['access_denied' => true, 'code' => 'permission_denied']);
+            ->assertJson(['permission_denied' => true, 'code' => 'permission_denied']);
         expect($resp->json('alert'))->toBeNull()
             ->and($resp->json('evaluation'))->toBeNull()
             ->and($resp->getContent())
@@ -1267,8 +1273,26 @@ it('denies Super Admin and Admin without required module permission or ai_prompt
     }
     $this->getJson('/api/ai/proactive/observability')->assertStatus(403);
 
-    // 2. SuperAdminAiOnly (is_super_admin: true, permissions: ['ai_prompt.view'])
+    // 2a. SuperAdminAiOnly WITHOUT explicit ai.proactive.view (permissions: ['ai_prompt.view']) -> strict 403 on all proactive endpoints
     Sanctum::actingAs($superAdminAiOnly);
+    $this->getJson('/api/ai/proactive/alerts')->assertStatus(403)->assertJsonPath('code', 'permission_denied');
+    $this->getJson('/api/ai/proactive/observability')->assertStatus(403)->assertJsonPath('code', 'permission_denied');
+    foreach ([$spareAlert, $chargeAlert] as $targetAlert) {
+        $resp = $this->getJson("/api/ai/proactive/alerts/{$targetAlert->alert_uuid}")
+            ->assertStatus(403)
+            ->assertJson(['permission_denied' => true, 'code' => 'permission_denied']);
+        expect($resp->json('alert'))->toBeNull()
+            ->and($resp->json('evaluation'))->toBeNull()
+            ->and($resp->getContent())
+            ->not->toContain('CONFIDENTIAL-SPARE-PART-402')
+            ->not->toContain('CONFIDENTIAL-CHARGE-9901')
+            ->not->toContain('78500.00');
+        $this->postJson("/api/ai/proactive/alerts/{$targetAlert->id}/read")->assertStatus(403);
+        $this->postJson("/api/ai/proactive/alerts/{$targetAlert->id}/dismiss")->assertStatus(403);
+    }
+
+    // 2b. SuperAdminProactiveOnly WITH explicit ai.proactive.view (still ZERO module permissions) -> 200 empty list & 403 on module alerts
+    Sanctum::actingAs($superAdminProactiveOnly);
     $this->getJson('/api/ai/proactive/alerts')
         ->assertStatus(200)
         ->assertJsonCount(0, 'alerts')
@@ -1296,8 +1320,13 @@ it('denies Super Admin and Admin without required module permission or ai_prompt
         ->and($superAiObs->json('last_change_evaluation'))->toBeNull()
         ->and($superAiObs->json('circuit_breaker.last_error'))->toBeNull();
 
-    // 3. AdminNoModule (name: 'Admin', is_super_admin: false, permissions: ['ai_prompt.view', 'users.manage'])
+    // 3a. AdminNoModule WITHOUT ai.proactive.view -> 403
     Sanctum::actingAs($adminNoModule);
+    $this->getJson('/api/ai/proactive/alerts')->assertStatus(403)->assertJsonPath('code', 'permission_denied');
+    $this->getJson('/api/ai/proactive/observability')->assertStatus(403)->assertJsonPath('code', 'permission_denied');
+
+    // 3b. AdminProactiveNoModule WITH explicit ai.proactive.view (still ZERO module perms) -> 200 empty list & 403 on module alerts
+    Sanctum::actingAs($adminProactiveNoModule);
     $this->getJson('/api/ai/proactive/alerts')
         ->assertStatus(200)
         ->assertJsonCount(0, 'alerts')
@@ -1334,15 +1363,15 @@ it('denies users with module permission when required record or warehouse scope 
     ]);
 
     // Case 1 user: warehouses.view only (missing spare_parts.view)
-    $userWarehouseOnly = s6FeatureUser('WarehouseOnlyUser', ['ai_prompt.view', 'warehouses.view']);
+    $userWarehouseOnly = s6FeatureUser('WarehouseOnlyUser', ['ai_prompt.view', 'ai.proactive.view', 'warehouses.view']);
     s6MakeSubscription($userWarehouseOnly, 'regb-wh-only');
 
     // Case 2 user: charges.view only (missing warehouses.view)
-    $userChargesOnly = s6FeatureUser('ChargesOnlyUser', ['ai_prompt.view', 'charges.view']);
+    $userChargesOnly = s6FeatureUser('ChargesOnlyUser', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     s6MakeSubscription($userChargesOnly, 'regb-chg-only');
 
     // Case 3 user: warehouse_transfers.view + warehouses.view (missing spare_parts.view)
-    $userTransferNoSpare = s6FeatureUser('TransferNoSpareUser', ['ai_prompt.view', 'warehouse_transfers.view', 'warehouses.view']);
+    $userTransferNoSpare = s6FeatureUser('TransferNoSpareUser', ['ai_prompt.view', 'ai.proactive.view', 'warehouse_transfers.view', 'warehouses.view']);
     s6MakeSubscription($userTransferNoSpare, 'regb-xfer-nospare');
 
     s6EnableStage6(aiEnabled: false, webPushEnabled: true);
@@ -1497,7 +1526,7 @@ it('immediately denies access and skips delivery retries when permissions or war
         'stock_type' => 'company',
     ]);
 
-    $adminUser = s6FeatureUser('Admin', ['ai_prompt.view', 'charges.view', 'warehouses.view'], isSuperAdmin: false);
+    $adminUser = s6FeatureUser('Admin', ['ai_prompt.view', 'ai.proactive.view', 'charges.view', 'warehouses.view'], isSuperAdmin: false);
     $adminSub = s6MakeSubscription($adminUser, 'regc-admin');
 
     s6EnableStage6(aiEnabled: false, webPushEnabled: true);
@@ -1571,7 +1600,7 @@ it('immediately denies access and skips delivery retries when permissions or war
         ->assertJsonPath('alert.target_route', '/charges/list_charge');
 
     // 2. Revoke charges.view AFTER dispatch on the DB role
-    $adminUser->role->update(['permissions' => ['ai_prompt.view', 'warehouses.view']]);
+    $adminUser->role->update(['permissions' => ['ai_prompt.view', 'ai.proactive.view', 'warehouses.view']]);
 
     $this->getJson('/api/ai/proactive/alerts')
         ->assertStatus(200)
@@ -1653,7 +1682,7 @@ it('immediately denies access and skips delivery retries when permissions or war
         ->and(AiAlertDelivery::where('ai_proactive_alert_id', $retryAlert->id)->where('status', AiAlertDelivery::STATUS_SENT)->count())->toBe(0);
 
     // 4. Also verify revoking warehouse scope (warehouses.view) while keeping charges.view denies access
-    $adminUser->role->update(['permissions' => ['ai_prompt.view', 'charges.view']]);
+    $adminUser->role->update(['permissions' => ['ai_prompt.view', 'ai.proactive.view', 'charges.view']]);
     $this->getJson("/api/ai/proactive/alerts/{$alert->alert_uuid}")
         ->assertStatus(403)
         ->assertJson(['access_denied' => true]);
@@ -1670,12 +1699,12 @@ it('allows explicitly authorized Super Admin and Admin normal alert access while
 
     $explicitSuperAdmin = s6FeatureUser(
         'SuperAdminExplicit',
-        ['ai_prompt.view', 'charges.view', 'warehouses.view'],
+        ['ai_prompt.view', 'ai.proactive.view', 'charges.view', 'warehouses.view'],
         isSuperAdmin: true
     );
     $explicitAdmin = s6FeatureUser(
         'Admin',
-        ['ai_prompt.view', 'charges.view', 'warehouses.view'],
+        ['ai_prompt.view', 'ai.proactive.view', 'charges.view', 'warehouses.view'],
         isSuperAdmin: false
     );
 

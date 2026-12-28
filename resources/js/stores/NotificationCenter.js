@@ -249,12 +249,36 @@ export const useNotificationCenter = defineStore('notificationCenter', () => {
       if (!hasExplicitRolePermission(auth, 'charges.view')) {
         return;
       }
-    } else if (eventData.model === 'AiTriggerAlert') {
-      const targetUserId = rd.target_user_id ?? rd.user_id;
-      if (targetUserId && auth.user?.id && Number(targetUserId) !== Number(auth.user.id) && !auth.isSuperAdmin) {
+    } else if (eventData.model === 'AiTriggerAlert' || eventData.model === 'AiTrigger') {
+      const hasTriggersPerm = typeof auth.canViewAiTriggers === 'boolean'
+        ? auth.canViewAiTriggers
+        : hasExplicitRolePermission(auth, 'ai.triggers.view');
+      if (!hasTriggersPerm) {
         return;
       }
-      if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
+      const targetUserId = rd.target_user_id ?? rd.user_id;
+      if (targetUserId && (!auth.user?.id || Number(targetUserId) !== Number(auth.user.id))) {
+        return;
+      }
+      if (eventData.permission_key && !hasExplicitRolePermission(auth, eventData.permission_key)) {
+        return;
+      }
+    } else if (
+      eventData.model === 'AiProactiveAlert' ||
+      eventData.model === 'AiProactiveAlertState' ||
+      eventData.model === 'AiProactiveReport'
+    ) {
+      const hasProactivePerm = typeof auth.canViewAiProactive === 'boolean'
+        ? auth.canViewAiProactive
+        : hasExplicitRolePermission(auth, 'ai.proactive.view');
+      if (!hasProactivePerm) {
+        return;
+      }
+      const targetUserId = rd.target_user_id ?? rd.user_id;
+      if (targetUserId && (!auth.user?.id || Number(targetUserId) !== Number(auth.user.id))) {
+        return;
+      }
+      if (eventData.permission_key && !hasExplicitRolePermission(auth, eventData.permission_key)) {
         return;
       }
     } else if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {

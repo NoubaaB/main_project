@@ -50,6 +50,8 @@ Broadcast::channel('accounting-fec', function ($user) {
         ->hasExplicitPermission($user, \App\Services\Accounting\AccountingFecPermissionGuard::PERM_VIEW);
 });
 
+Broadcast::channel('ai-business-knowledge', fn ($user) => app(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgePermissionGuard::class)->hasExplicitPermission($user, 'ai.business_knowledge.view'));
+
 Broadcast::channel('supplier-invoices', function ($user) {
     return (bool) ($user->is_active ?? true) && (
         $user->hasPermission('supplier_invoices.view')

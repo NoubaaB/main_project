@@ -4,6 +4,7 @@ namespace App\Services\Ai\ImageExtraction;
 
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use Illuminate\Auth\Access\AuthorizationException;
 use InvalidArgumentException;
 
@@ -167,7 +168,8 @@ class ImageExtractionPermissionGuard
     }
 
     /**
-     * Assert that the user is fresh, active, and explicitly holds `ai_prompt.view`.
+     * Assert that the user is fresh, active, and explicitly holds `ai.chat.view` or `ai_prompt.view`
+     * (zero Super Admin / wildcard bypass).
      *
      * @throws AuthorizationException
      */
@@ -182,8 +184,11 @@ class ImageExtractionPermissionGuard
             throw new AuthorizationException('You do not have permission to access the AI assistant.');
         }
 
-        if (!$this->roleHasPermissionKey($freshUser->role, self::PERM_AI_VIEW)) {
-            throw new AuthorizationException('You do not have permission (ai_prompt.view) to access the AI assistant.');
+        if (
+            !$this->roleHasPermissionKey($freshUser->role, AiSegmentPermissionGuard::PERM_CHAT_VIEW)
+            && !$this->roleHasPermissionKey($freshUser->role, self::PERM_AI_VIEW)
+        ) {
+            throw new AuthorizationException('You do not have explicit permission (ai.chat.view) to access the AI assistant.');
         }
 
         return $freshUser;

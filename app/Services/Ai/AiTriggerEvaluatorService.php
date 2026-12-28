@@ -7,6 +7,7 @@ use App\Models\AiTrigger;
 use App\Models\AiTriggerLog;
 use App\Models\Notification;
 use App\Models\User;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -57,10 +58,12 @@ class AiTriggerEvaluatorService
 
     public function __construct(
         private ?ErpSchemaInspector $schemaInspector = null,
-        private ?AppRouteCatalogService $routeCatalog = null
+        private ?AppRouteCatalogService $routeCatalog = null,
+        private ?AiSegmentPermissionGuard $segmentGuard = null
     ) {
         $this->schemaInspector ??= app(ErpSchemaInspector::class);
         $this->routeCatalog ??= app(AppRouteCatalogService::class);
+        $this->segmentGuard ??= app(AiSegmentPermissionGuard::class);
     }
 
     /**
@@ -71,13 +74,14 @@ class AiTriggerEvaluatorService
      */
     public function parseAndCreateTrigger(User $user, array $spec, bool $evaluateImmediately = false): array
     {
-        if (!$user->hasPermission('ai_prompt.view')) {
+        $freshUser = $this->segmentGuard->resolveFreshActiveUser($user);
+        if (!$freshUser || !$this->segmentGuard->canCreateTriggers($freshUser)) {
             return [
                 'ok' => false,
                 'status' => 403,
                 'permission_denied' => true,
-                'required_permission' => 'ai_prompt.view',
-                'message' => 'Permission denied: ai_prompt.view is required to create triggers.',
+                'required_permission' => AiSegmentPermissionGuard::PERM_TRIGGERS_CREATE,
+                'message' => 'Permission denied: explicit ai.triggers.create permission is required to create triggers.',
             ];
         }
 
@@ -91,7 +95,7 @@ class AiTriggerEvaluatorService
             ];
         }
 
-        if (!$this->schemaInspector->canUserViewTable($user, $table)) {
+        if (!$this->schemaInspector->canUserViewTable($freshUser, $table)) {
             $reqPerms = $this->schemaInspector->getRequiredPermissionsForTable($table);
             return [
                 'ok' => false,
@@ -244,9 +248,21 @@ class AiTriggerEvaluatorService
             ];
         }
 
-        // Re-verify owner still holds RBAC view permission for target table
-        $owner = $trigger->relationLoaded('user') ? $trigger->user : User::with('role')->find($trigger->user_id);
-        if (!$owner || !($owner->is_active ?? true) || !$this->schemaInspector->canUserViewTable($owner, $trigger->target_table)) {
+        // Re-verify owner still holds explicit triggers view permission + RBAC view permission for target table
+        $rawOwner = $trigger->relationLoaded('user') ? $trigger->user : User::withTrashed()->with('role')->find($trigger->user_id);
+        $owner = $this->segmentGuard->resolveFreshActiveUser($rawOwner);
+        if (!$owner || !$this->segmentGuard->canViewTriggers($owner)) {
+            return [
+                'ok' => false,
+                'trigger_id' => $trigger->id,
+                'matched' => false,
+                'notified' => false,
+                'permission_denied' => true,
+                'required_permission' => AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
+                'error' => 'Trigger owner lacks explicit ai.triggers.view permission.',
+            ];
+        }
+        if (!$this->schemaInspector->canUserViewTable($owner, $trigger->target_table)) {
             return [
                 'ok' => false,
                 'trigger_id' => $trigger->id,
@@ -307,7 +323,7 @@ class AiTriggerEvaluatorService
         $unitSuffix = $unit !== '' ? " {$unit}" : '';
         $message = "{$trigger->title}: {$formattedVal}{$unitSuffix} ({$trigger->operator} {$formattedThreshold}{$unitSuffix}) [{$trigger->scope}]";
         $routePath = $trigger->route_path ?: $this->resolveRoutePath(null, $trigger->target_table, $owner);
-        $permKey = $trigger->permission_key ?: 'ai_prompt.view';
+        $permKey = $trigger->permission_key ?: AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW;
 
         $notifData = [
             'trigger_id' => (int) $trigger->id,
@@ -360,7 +376,7 @@ class AiTriggerEvaluatorService
                 'AI Assistant',
                 $notifData,
                 null,
-                $permKey,
+                AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
                 ['App.Models.User.' . $trigger->user_id]
             ));
         } catch (Throwable $e) {
@@ -627,7 +643,7 @@ class AiTriggerEvaluatorService
     private function resolvePermissionKey(string $table): string
     {
         $perms = $this->schemaInspector->getRequiredPermissionsForTable($table);
-        return $perms[0] ?? 'ai_prompt.view';
+        return $perms[0] ?? AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW;
     }
 
     private function resolveModelName(string $table): string

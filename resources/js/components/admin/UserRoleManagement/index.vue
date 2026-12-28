@@ -995,6 +995,59 @@
             </div>
           </div>
         </div>
+
+        <div
+          v-for="aiGroup in superAdminExplicitAiGroups"
+          :key="'sa-ai-' + aiGroup.key"
+          class="perm-group-card mb-3 rounded-xl border"
+          style="border-left: 4px solid #42A5F5 !important;"
+        >
+          <div class="perm-group-header d-flex align-center justify-space-between pa-3" style="background: rgba(66, 165, 245, 0.08);">
+            <div class="d-flex align-center ga-2">
+              <v-checkbox
+                :model-value="isExplicitKeysFullySelected(aiGroup.keys)"
+                :indeterminate="isExplicitKeysPartiallySelected(aiGroup.keys)"
+                @update:model-value="toggleExplicitKeys(aiGroup.keys, $event)"
+                color="#42A5F5"
+                hide-details
+                density="compact"
+                class="flex-shrink-0"
+              ></v-checkbox>
+              <div class="perm-group-icon-pill" style="background: rgba(66, 165, 245, 0.16); color: #42A5F5;">
+                <v-icon size="18">{{ aiGroup.icon }}</v-icon>
+              </div>
+              <div>
+                <div class="text-subtitle-2 font-weight-bold">{{ $t('perm_group_' + aiGroup.key) }} — {{ $t('fec_explicit_opt_in_title') }}</div>
+                <div class="text-caption text-medium-emphasis">{{ $t(aiGroup.hintKey) }}</div>
+              </div>
+            </div>
+            <v-chip size="x-small" color="#42A5F5" variant="tonal" class="font-weight-bold">
+              {{ countSelectedExplicitKeys(aiGroup.keys) }} / {{ aiGroup.keys.length }}
+            </v-chip>
+          </div>
+          <div class="perm-group-body pa-3">
+            <div class="perm-tiles-grid">
+              <div
+                v-for="perm in aiGroup.keys"
+                :key="'sa-' + aiGroup.key + '-' + perm"
+                class="perm-tile rounded-lg border pa-2"
+                :class="{ 'perm-tile-selected': roleForm.permissions.includes(perm) }"
+              >
+                <v-checkbox
+                  v-model="roleForm.permissions"
+                  :value="perm"
+                  color="#42A5F5"
+                  hide-details
+                  density="compact"
+                >
+                  <template #label>
+                    <span class="perm-tile-label">{{ $t('perm_' + perm.replace(/\./g, '_')) }}</span>
+                  </template>
+                </v-checkbox>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Granular Permission Matrix -->
@@ -1128,7 +1181,7 @@
                       <v-chip
                         v-if="isExplicitOptInPermission(perm)"
                         size="x-small"
-                        color="#7B1FA2"
+                        :color="String(perm).startsWith('ai.') ? '#42A5F5' : '#7B1FA2'"
                         variant="tonal"
                         class="font-weight-bold"
                       >
@@ -1326,7 +1379,15 @@
 
 <script>
 import axios from 'axios';
-import { useAuth } from '@/stores/Auth';
+import {
+  useAuth,
+  ACCOUNTING_FEC_PERMISSIONS,
+  AI_CHAT_PERMISSIONS,
+  AI_TRIGGER_PERMISSIONS,
+  AI_PROACTIVE_PERMISSIONS,
+  AI_MUTATION_PERMISSIONS,
+  AI_BUSINESS_KNOWLEDGE_PERMISSIONS,
+} from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import mitt from '@/plugins/mitt';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
@@ -1543,18 +1604,72 @@ export default {
     },
 
     accountingFecPermissionKeys() {
-      return [
-        'accounting.fec.view',
-        'accounting.fec.validate',
-        'accounting.fec.backfill',
-        'accounting.fec.manage_mappings',
-        'accounting.fec.export',
-      ];
+      return [...ACCOUNTING_FEC_PERMISSIONS];
     },
 
     accountingFecExplicitSelectedCount() {
       const perms = Array.isArray(this.roleForm?.permissions) ? this.roleForm.permissions : [];
       return this.accountingFecPermissionKeys.filter((p) => perms.includes(p)).length;
+    },
+
+    aiChatPermissionKeys() {
+      return [...AI_CHAT_PERMISSIONS];
+    },
+
+    aiTriggerPermissionKeys() {
+      return [...AI_TRIGGER_PERMISSIONS];
+    },
+
+    aiProactivePermissionKeys() {
+      return [...AI_PROACTIVE_PERMISSIONS];
+    },
+
+    aiMutationPermissionKeys() {
+      return [...AI_MUTATION_PERMISSIONS];
+    },
+
+    aiBusinessKnowledgePermissionKeys() {
+      return [...AI_BUSINESS_KNOWLEDGE_PERMISSIONS];
+    },
+
+    aiBusinessKnowledgeExplicitSelectedCount() {
+      const perms = Array.isArray(this.roleForm?.permissions) ? this.roleForm.permissions : [];
+      return this.aiBusinessKnowledgePermissionKeys.filter((p) => perms.includes(p)).length;
+    },
+
+    superAdminExplicitAiGroups() {
+      return [
+        {
+          key: 'ai_chat',
+          icon: 'mdi-chat-processing-outline',
+          hintKey: 'ai_chat_explicit_opt_in_hint',
+          keys: this.aiChatPermissionKeys,
+        },
+        {
+          key: 'ai_triggers',
+          icon: 'mdi-radar',
+          hintKey: 'ai_triggers_explicit_opt_in_hint',
+          keys: this.aiTriggerPermissionKeys,
+        },
+        {
+          key: 'ai_proactive',
+          icon: 'mdi-shield-search',
+          hintKey: 'ai_proactive_explicit_opt_in_hint',
+          keys: this.aiProactivePermissionKeys,
+        },
+        {
+          key: 'ai_mutations',
+          icon: 'mdi-shield-alert-outline',
+          hintKey: 'ai_mutations_explicit_opt_in_hint',
+          keys: this.aiMutationPermissionKeys,
+        },
+        {
+          key: 'ai_business_knowledge',
+          icon: 'mdi-book-education-outline',
+          hintKey: 'ai_bk_explicit_opt_in_hint',
+          keys: this.aiBusinessKnowledgePermissionKeys,
+        },
+      ];
     },
 
     filteredPermissionGroups() {
@@ -2353,6 +2468,22 @@ export default {
         const incomingGroups = { ...(r.data.permission_groups || {}) };
         const existingAccounting = Array.isArray(incomingGroups.accounting) ? incomingGroups.accounting : ['accounting.chef'];
         incomingGroups.accounting = [...new Set([...existingAccounting, ...this.accountingFecPermissionKeys])];
+        const allIncomingFlat = Object.values(incomingGroups).flat();
+        if (!incomingGroups.ai_chat && !allIncomingFlat.includes('ai.chat.view')) {
+          incomingGroups.ai_chat = [...this.aiChatPermissionKeys];
+        }
+        if (!incomingGroups.ai_triggers) {
+          incomingGroups.ai_triggers = [...this.aiTriggerPermissionKeys];
+        }
+        if (!incomingGroups.ai_proactive) {
+          incomingGroups.ai_proactive = [...this.aiProactivePermissionKeys];
+        }
+        if (!incomingGroups.ai_mutations) {
+          incomingGroups.ai_mutations = [...this.aiMutationPermissionKeys];
+        }
+        if (!incomingGroups.ai_business_knowledge) {
+          incomingGroups.ai_business_knowledge = [...this.aiBusinessKnowledgePermissionKeys];
+        }
         this.permissionGroups = incomingGroups;
         if (r.data.all_ai_models && Array.isArray(r.data.all_ai_models)) {
           const cleanModels = filterNonEmbeddingAiModels(r.data.all_ai_models);
@@ -2528,7 +2659,43 @@ export default {
     // ============ PERMISSION HELPERS ============
     isExplicitOptInPermission(perm) {
       const key = String(perm || '');
-      return key.startsWith('accounting.fec.') || key.startsWith('ai.mutations.');
+      return (
+        key.startsWith('accounting.fec.') ||
+        key.startsWith('ai.chat.') ||
+        key.startsWith('ai.triggers.') ||
+        key.startsWith('ai.proactive.') ||
+        key.startsWith('ai.mutations.') ||
+        key.startsWith('ai.business_knowledge.')
+      );
+    },
+
+    countSelectedExplicitKeys(keys) {
+      const perms = Array.isArray(this.roleForm?.permissions) ? this.roleForm.permissions : [];
+      return (keys || []).filter((p) => perms.includes(p)).length;
+    },
+
+    isExplicitKeysFullySelected(keys) {
+      const list = Array.isArray(keys) ? keys : [];
+      const perms = Array.isArray(this.roleForm?.permissions) ? this.roleForm.permissions : [];
+      return list.length > 0 && list.every((p) => perms.includes(p));
+    },
+
+    isExplicitKeysPartiallySelected(keys) {
+      const list = Array.isArray(keys) ? keys : [];
+      const perms = Array.isArray(this.roleForm?.permissions) ? this.roleForm.permissions : [];
+      const some = list.some((p) => perms.includes(p));
+      return some && !this.isExplicitKeysFullySelected(list);
+    },
+
+    toggleExplicitKeys(keys, val) {
+      const list = Array.isArray(keys) ? keys : [];
+      if (val) {
+        list.forEach((p) => {
+          if (!this.roleForm.permissions.includes(p)) this.roleForm.permissions.push(p);
+        });
+      } else {
+        this.roleForm.permissions = this.roleForm.permissions.filter((p) => !list.includes(p));
+      }
     },
 
     getMasterKeyForGroup(group) {
@@ -2605,6 +2772,11 @@ export default {
         accounting: 'mdi-book-open-page-variant-outline',
         order_transfers: 'mdi-bank-transfer',
         ai_prompt: 'mdi-robot-outline',
+        ai_chat: 'mdi-chat-processing-outline',
+        ai_triggers: 'mdi-radar',
+        ai_proactive: 'mdi-shield-search',
+        ai_mutations: 'mdi-shield-alert-outline',
+        ai_business_knowledge: 'mdi-book-education-outline',
         settings: 'mdi-cog-outline',
       };
       return icons[group] || 'mdi-key';
@@ -2630,6 +2802,11 @@ export default {
         accounting: '#7B1FA2',
         order_transfers: '#00897B',
         ai_prompt: '#42A5F5',
+        ai_chat: '#42A5F5',
+        ai_triggers: '#42A5F5',
+        ai_proactive: '#42A5F5',
+        ai_mutations: '#42A5F5',
+        ai_business_knowledge: '#42A5F5',
         settings: '#546E7A',
       };
       return colors[group] || '#AD1457';

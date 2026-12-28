@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Notification;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use App\Services\Charges\ChargeReminderPermissionGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -10,10 +11,14 @@ use Illuminate\Support\Facades\Auth;
 class NotificationController extends Controller
 {
     private ChargeReminderPermissionGuard $chargeReminderGuard;
+    private AiSegmentPermissionGuard $segmentGuard;
 
-    public function __construct(?ChargeReminderPermissionGuard $chargeReminderGuard = null)
-    {
+    public function __construct(
+        ?ChargeReminderPermissionGuard $chargeReminderGuard = null,
+        ?AiSegmentPermissionGuard $segmentGuard = null
+    ) {
         $this->chargeReminderGuard = $chargeReminderGuard ?? app(ChargeReminderPermissionGuard::class);
+        $this->segmentGuard = $segmentGuard ?? app(AiSegmentPermissionGuard::class);
     }
 
     /**
@@ -30,10 +35,15 @@ class NotificationController extends Controller
 
         $hasChargePermission = $user !== null
             && $this->chargeReminderGuard->hasExplicitPermission($user, 'charges.view');
+        $hasTriggersPermission = $user !== null
+            && $this->segmentGuard->canViewTriggers($user);
 
-        if (!$hasChargePermission) {
-            $notifications->getCollection()->transform(function (Notification $notif) {
-                if ($notif->type === 'charge_reminder') {
+        if (!$hasChargePermission || !$hasTriggersPermission) {
+            $notifications->getCollection()->transform(function (Notification $notif) use ($hasChargePermission, $hasTriggersPermission) {
+                if (
+                    (!$hasChargePermission && $notif->type === 'charge_reminder')
+                    || (!$hasTriggersPermission && $notif->type === 'AiTriggerAlert')
+                ) {
                     $notif->data = [
                         'redacted' => true,
                         'permission_denied' => true,
@@ -72,6 +82,17 @@ class NotificationController extends Controller
                     'permission_denied' => true,
                     'required_permission' => 'charges.view',
                     'message' => 'You do not have explicit permission (charges.view) to view this charge reminder notification.',
+                ], 403);
+            }
+        }
+
+        if ($notification->type === 'AiTriggerAlert') {
+            if ($user === null || !$this->segmentGuard->canViewTriggers($user)) {
+                return response()->json([
+                    'ok' => false,
+                    'permission_denied' => true,
+                    'required_permission' => AiSegmentPermissionGuard::PERM_TRIGGERS_VIEW,
+                    'message' => 'You do not have explicit permission (ai.triggers.view) to view this trigger alert notification.',
                 ], 403);
             }
         }

@@ -1371,13 +1371,14 @@ it('6b. queues bulk_create_draft_charges (> sync_bulk_threshold) on database/ai-
 // 7. Tool, Proactive & Scope Isolation + 7-Year Hash-Chained Audit
 // ─────────────────────────────────────────────────────────────────────────────
 
-it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeChargeMutationTool & Proactive handoffs safely, blocks out-of-scope modules, and passes 7-year hash-chain verification', function () {
+it('7. keeps AiToolRegistry strictly 13 read-only tools, stages ProposeChargeMutationTool & Proactive handoffs safely, blocks out-of-scope modules, and passes 7-year hash-chain verification', function () {
     config()->set('ai_mutations.enabled', true);
     config()->set('ai_mutations.execution_allowed', true);
     config()->set('ai_proactive.enabled', true);
 
     $deps = cpSeedDependencies();
     $user = cpRoleUser('ScopeAndAuditOp', array_merge(cpFullOperatorPermissions(), [
+        'ai.proactive.view',
         'production.view',
         'production.create',
         'shippings.view',
@@ -1389,11 +1390,26 @@ it('7. keeps AiToolRegistry strictly 10 read-only tools, stages ProposeChargeMut
     Sanctum::actingAs($user);
     $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
 
-    // 7a. AiToolRegistry remains exact 11 read-only tools
+    // 7a. AiToolRegistry remains exact 13 read-only tools
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $allReadOnly = $readOnlyRegistry->all();
-    expect($allReadOnly)->toHaveCount(11);
+    expect($allReadOnly)->toHaveCount(13)
+        ->and(array_keys($allReadOnly))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ]);
     foreach ($allReadOnly as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
     }

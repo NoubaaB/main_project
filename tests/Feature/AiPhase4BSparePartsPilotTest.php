@@ -1500,7 +1500,10 @@ it('Scenario 15: dispatches ModelChanged, spare_parts.view-filtered peer Notific
     config()->set('ai_mutations.execution_allowed', true);
 
     $deps = p4bSeedDependencies();
-    $actor = p4bRoleUser('SideEffectActor', p4bFullOperatorPermissions());
+    $actor = p4bRoleUser('SideEffectActor', array_merge(p4bFullOperatorPermissions(), [
+        'ai.triggers.view',
+        'ai.triggers.create',
+    ]));
     $peerWithView = p4bRoleUser('PeerWithView', ['spare_parts.view']);
     $peerWithoutView = p4bRoleUser('PeerNoView', ['charges.view']);
 
@@ -1635,7 +1638,7 @@ it('Scenario 16: consolidates D13 bulk notifications & ModelChanged into ONE per
 // SCENARIO 17, 18, 19, 20: Prohibited ops (no hard delete, no raw SQL/generic eloquent, no out-of-scope modules, read-only registry)
 // ─────────────────────────────────────────────────────────────────────────────
 
-it('Scenario 17, 18, 19, 20: blocks hard delete, raw SQL / generic Eloquent, out-of-scope modules, and guarantees AiToolRegistry stays read-only with 10 tools', function () {
+it('Scenario 17, 18, 19, 20: blocks hard delete, raw SQL / generic Eloquent, out-of-scope modules, and guarantees AiToolRegistry stays read-only with 13 tools', function () {
     config()->set('ai_mutations.enabled', true);
     config()->set('ai_mutations.execution_allowed', true);
 
@@ -1715,7 +1718,7 @@ it('Scenario 17, 18, 19, 20: blocks hard delete, raw SQL / generic Eloquent, out
     /** @var AiToolRegistry $readRegistry */
     $readRegistry = app(AiToolRegistry::class);
     $tools = $readRegistry->all();
-    expect($tools)->toHaveCount(11)
+    expect($tools)->toHaveCount(13)
         ->and(array_keys($tools))->toEqualCanonicalizing([
             'query_erp_database',
             'warehouse_stock_overview',
@@ -1728,6 +1731,8 @@ it('Scenario 17, 18, 19, 20: blocks hard delete, raw SQL / generic Eloquent, out
             'app_navigation',
             'render_ui_blueprint',
             'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
         ]);
     foreach ($tools as $tool) {
         expect($tool->isReadOnly())->toBeTrue();
@@ -2457,7 +2462,10 @@ it('Area 3: emits zero domain ModelChanged/Notification/AiTriggerAlert/cache bum
     config()->set('ai_mutations.bulk_chunk_size', 2);
 
     $deps = p4bSeedDependencies();
-    $actor = p4bRoleUser('Area3Actor', p4bFullOperatorPermissions());
+    $actor = p4bRoleUser('Area3Actor', array_merge(p4bFullOperatorPermissions(), [
+        'ai.triggers.view',
+        'ai.triggers.create',
+    ]));
     $peer = p4bRoleUser('Area3Peer', ['spare_parts.view']);
 
     $part = SparePart::create([

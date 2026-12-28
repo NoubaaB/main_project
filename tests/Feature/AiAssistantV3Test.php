@@ -99,6 +99,17 @@ function createRoleUser(
 }
 
 /**
+ * Create a Super Admin explicitly opted into the AI Chat segment (zero implicit bypass).
+ */
+function aiV3ChatAdminUser(object $test): User
+{
+    $admin = $test->createAdminUser();
+    $admin->role->update(['permissions' => ['ai.chat.view']]);
+
+    return $admin->fresh('role');
+}
+
+/**
  * Parse raw `event: ... \n data: ... \n\n` frames from a StreamedResponse body.
  *
  * @return array<int, array{event: string, data: array<string, mixed>}>
@@ -433,7 +444,7 @@ test('GET /api/ai/models, POST /api/ai/models/load, and Role/User index live AI 
     ]);
     $this->app->instance(UnslothClient::class, $unsloth);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $modelsRes = $this->getJson('/api/ai/models?refresh=1')->assertOk();
@@ -516,7 +527,7 @@ test('POST /api/ai/chat/stream streams thinking_delta -> thinking_done -> answer
     ], $history);
     $this->app->instance(UnslothClient::class, $lm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $response = $this->post('/api/ai/chat/stream', [
@@ -665,7 +676,7 @@ test('incognito mode persists zero DB rows while feedback, reply linking, single
     ]);
     $this->app->instance(UnslothClient::class, $lm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     // Incognito JSON + Stream -> 0 rows saved
@@ -945,7 +956,7 @@ test('ErpSchemaInspector enforces table RBAC, blocks write SQL, auto-repairs SQL
     ]);
     $this->app->instance(UnslothClient::class, $lm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $chatRes = $this->postJson('/api/ai/chat', [
@@ -1175,7 +1186,7 @@ test('ErpSchemaInspector stays within strict context char budget and AiAssistant
         'total_price' => 24000,
     ]);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     $inspector = app(ErpSchemaInspector::class);
 
     $budget11k = $inspector->buildSchemaPrompt($admin, ['charges'], 11000, ['charges', 'supplier']);
@@ -1239,7 +1250,7 @@ test('ErpSchemaInspector stays within strict context char budget and AiAssistant
 
 test('AiUiBlueprintService maps positional array rows, resolves Weight_kg to kg (not ht), and strips malformed/single-line fences', function () {
     $blueprint = app(AiUiBlueprintService::class);
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
 
     // 1. Positional array rows + underscore unit boundary checks
     $validated = $blueprint->parseAndValidate([
@@ -1308,7 +1319,7 @@ test('POST /api/ai/chat/stream strips single-line and unclosed special fences cl
     ]);
     $this->app->instance(UnslothClient::class, $lm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $response = $this->post('/api/ai/chat/stream', [
@@ -1331,7 +1342,7 @@ test('POST /api/ai/chat/stream strips single-line and unclosed special fences cl
 
 test('AiUiBlueprintService extracts and strips bare unfenced ui-json, action-json, and trigger-json blocks cleanly', function () {
     $blueprint = app(AiUiBlueprintService::class);
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
 
     $bareText = implode("\n", [
         'Prepared the requested summary and watcher.',
@@ -1611,7 +1622,7 @@ test('POST /api/ai/models/unload calls Unsloth /api/inference/unload and enforce
     $this->app->instance(UnslothClient::class, $lm);
 
     // 1. Admin unloads via legacy alias -> resolves to Qwen4-35B-A3B-GGUF & calls Unsloth /api/inference/unload
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $res = $this->postJson('/api/ai/models/unload', [
@@ -1708,7 +1719,7 @@ test('Unsloth Studio OpenAI chat and SSE streaming pass Authorization Bearer sk-
     ], $history);
     $this->app->instance(UnslothClient::class, $lm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     // Sync chat using legacy alias -> resolves to Unsloth canonical model
@@ -1935,7 +1946,7 @@ test('Unsloth Studio GET /api/ai/models deduplicates bare-slug loaded runtime al
     ], $history);
     $this->app->instance(UnslothClient::class, $lm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $res = $this->getJson('/api/ai/models?refresh=1')->assertOk();
@@ -1986,7 +1997,7 @@ test('Default AI model is Qwen3.8-27B-GGUF and offline fallback reports capabili
     ]);
     $this->app->instance(UnslothClient::class, $offlineLm);
 
-    $admin = $this->createAdminUser();
+    $admin = aiV3ChatAdminUser($this);
     Sanctum::actingAs($admin);
 
     $res = $this->getJson('/api/ai/models?refresh=1')->assertOk();

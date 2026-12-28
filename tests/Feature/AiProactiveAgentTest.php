@@ -240,7 +240,7 @@ it('enforces fail-closed default flags across ai_proactive and preserves Stage 4
         ->and(config('ai_mutations.execution_allowed'))->toBeFalse();
 
     paSeedMonitorFixtures();
-    $admin = paCreateUser('ProactiveAdmin', ['ai_prompt.view'], isSuperAdmin: true);
+    $admin = paCreateUser('ProactiveAdmin', ['ai_prompt.view', 'ai.proactive.view', 'ai.proactive.run'], isSuperAdmin: true);
     Sanctum::actingAs($admin);
 
     // 1. Disabled by default -> 403 proactive_disabled and zero alerts/reports created
@@ -372,8 +372,8 @@ it('deduplicates within cooldown, isolates per-user alert states with AuditLog, 
         ->and($alert->isInCooldown())->toBeTrue();
 
     // User A marks read + snoozes + dismisses; User B retains independent unread/active view
-    $userA = paCreateUser('StorekeeperA', ['ai_prompt.view', 'spare_parts.view']);
-    $userB = paCreateUser('StorekeeperB', ['ai_prompt.view', 'spare_parts.view']);
+    $userA = paCreateUser('StorekeeperA', ['ai_prompt.view', 'ai.proactive.view', 'spare_parts.view']);
+    $userB = paCreateUser('StorekeeperB', ['ai_prompt.view', 'ai.proactive.view', 'spare_parts.view']);
 
     Sanctum::actingAs($userA);
 
@@ -442,9 +442,10 @@ it('enforces strict RBAC isolation across alerts, reports, exports, and private 
     config()->set('ai_proactive.daily_report_enabled', true);
 
     $noAiUser = paCreateUser('NoAiAccess', ['spare_parts.view', 'inventory.view']);
-    $sparePartsOnlyUser = paCreateUser('SparePartsOnly', ['ai_prompt.view', 'spare_parts.view']);
+    $sparePartsOnlyUser = paCreateUser('SparePartsOnly', ['ai_prompt.view', 'ai.proactive.view', 'spare_parts.view']);
     $fullViewer = paCreateUser('FullProactiveViewer', [
         'ai_prompt.view',
+        'ai.proactive.view',
         'spare_parts.view',
         'supplier_invoices.view',
         'client_invoices.view',
@@ -607,7 +608,7 @@ it('generates deterministic daily report when Unsloth is offline, never sends em
     $guzzle = new GuzzleClient(['handler' => HandlerStack::create($mockHandler)]);
     app()->instance(UnslothClient::class, new UnslothClient($guzzle, 'http://127.0.0.1:59999', 'http://127.0.0.1:59999/v1'));
 
-    $admin = paCreateUser('ReportAdmin', ['ai_prompt.view'], isSuperAdmin: true);
+    $admin = paCreateUser('ReportAdmin', Role::allPermissionKeys(), isSuperAdmin: true);
     Sanctum::actingAs($admin);
 
     /** @var AiProactiveReportService $reportService */
@@ -677,6 +678,7 @@ it('bridges proactive alerts into Stage 4A-4C safely without auto-confirming, au
 
     $proposeOnlyUser = paCreateUser('ProactiveProposeOnly', [
         'ai_prompt.view',
+        'ai.proactive.view',
         'ai.mutations.propose',
         'spare_parts.view',
         'spare_parts.stock_in',
@@ -686,6 +688,7 @@ it('bridges proactive alerts into Stage 4A-4C safely without auto-confirming, au
 
     $confirmCapableUser = paCreateUser('ProactiveStage4AConfirmer', [
         'ai_prompt.view',
+        'ai.proactive.view',
         'ai.mutations.propose',
         'ai.mutations.execute',
         'inventory.view',

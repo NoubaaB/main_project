@@ -29,6 +29,8 @@ class ModelChanged implements ShouldBroadcast
         'AiProactiveAlert',
         'AiProactiveAlertState',
         'AiProactiveReport',
+        'AiBusinessRule',
+        'AiBusinessKnowledgeNote',
         'ChargeReminder',
         'charge_reminder',
     ];
@@ -80,6 +82,7 @@ class ModelChanged implements ShouldBroadcast
             'AccountingEntry', 'AccountingAccount', 'AccountingAccountMapping', 'AccountingFecSetting', 'AccountingFecExport' => 'accounting-fec',
             'SparePart', 'SparePartMovement', 'SparePartCategory' => 'spare-parts',
             'Workforce', 'FortnightActivity', 'WorkforceFortnightPayment', 'WorkforceMovement', 'Team', 'Corporal', 'Section' => 'workforce',
+            'AiBusinessRule', 'AiBusinessKnowledgeNote' => 'ai-business-knowledge',
             default => null,
         };
 

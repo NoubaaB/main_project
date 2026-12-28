@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'super_admin' => \App\Http\Middleware\EnsureSuperAdmin::class,
             'check.permission' => \App\Http\Middleware\CheckPermission::class,
+            'check.ai.segment' => \App\Http\Middleware\CheckAiSegmentPermission::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

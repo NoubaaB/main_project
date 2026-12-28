@@ -23,6 +23,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Services\Ai\Voice\AiVoiceSttClient::class);
         $this->app->singleton(\App\Services\Ai\Multimodal\AiFileIngestService::class);
         $this->app->singleton(\App\Services\Ai\Export\AiTabularExportService::class);
+        $this->app->singleton(\App\Services\Ai\Agent\AiSegmentPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolExecutionLogger::class);
         $this->app->singleton(\App\Services\Ai\Agent\AiToolRegistry::class, function ($app) {
@@ -31,6 +32,8 @@ class AppServiceProvider extends ServiceProvider
             );
 
             $readOnlyToolClasses = [
+                \App\Services\Ai\Tools\SearchBusinessKnowledgeTool::class,
+                \App\Services\Ai\Tools\CalculateBusinessRuleTool::class,
                 \App\Services\Ai\Tools\QueryErpDatabaseTool::class,
                 \App\Services\Ai\Tools\WarehouseStockOverviewTool::class,
                 \App\Services\Ai\Tools\ArticleWapHistoryTool::class,
@@ -96,6 +99,17 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeUnslothEvaluator::class);
         $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeCaptureService::class);
         $this->app->singleton(\App\Services\Ai\Proactive\ChangeIntelligence\AiChangeEvaluationService::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgePermissionGuard::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeSourceRegistry::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\RuleAstValidator::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeAuditService::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeRuleService::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeNoteService::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeSearchService::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\SafeFormulaEvaluator::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeDomainAggregator::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeCalculatorService::class);
+        $this->app->singleton(\App\Services\Ai\BusinessKnowledge\BusinessKnowledgeHgtReconciliationService::class);
     }
 
     /**

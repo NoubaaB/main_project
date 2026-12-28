@@ -754,6 +754,7 @@ test('SparePartController accepts spare_parts warehouse and rejects company or t
 });
 
 test('legacy /api/ai/actions/execute is retired (410) with zero warehouse/spare_part/detail mutations, and AI prompts document all 3 stock types', function () {
+    $this->admin->role->update(['permissions' => ['ai.chat.view']]);
     $whCountBefore = Warehouse::count();
     $spareCountBefore = SparePart::count();
 

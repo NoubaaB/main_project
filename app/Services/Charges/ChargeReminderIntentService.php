@@ -8,6 +8,7 @@ use App\Models\AiMessage;
 use App\Models\Charge;
 use App\Models\ChargeReminder;
 use App\Models\User;
+use App\Services\Ai\Agent\AiSegmentPermissionGuard;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
@@ -41,10 +42,15 @@ class ChargeReminderIntentService
         'cancelar', 'لا', 'بلاش', 'لغي', 'إلغاء', 'الغاء',
     ];
 
+    private AiSegmentPermissionGuard $segmentGuard;
+
     public function __construct(
         private ChargeReminderPermissionGuard $permissionGuard,
-        private ChargeReminderEvaluatorService $evaluator
-    ) {}
+        private ChargeReminderEvaluatorService $evaluator,
+        ?AiSegmentPermissionGuard $segmentGuard = null
+    ) {
+        $this->segmentGuard = $segmentGuard ?? app(AiSegmentPermissionGuard::class);
+    }
 
     /**
      * Determine whether an incoming chat prompt belongs to the Stage 8A Charge Reminders workflow.
@@ -117,8 +123,8 @@ class ChargeReminderIntentService
         ?AiConversation $conversation = null,
         ?AiMessage $replyTo = null
     ): array {
-        // Strict zero-bypass permission check (requires both ai_prompt.view and charges.view explicitly)
-        $freshUser = $this->permissionGuard->assertPermission($user, ['ai_prompt.view', 'charges.view'], true);
+        // Strict zero-bypass permission check (requires explicit chat access + explicit charges.view)
+        $freshUser = $this->assertChatAndChargesPermission($user);
 
         $normalized = $this->normalizeText($prompt);
         $lang = $this->detectLanguage($normalized);
@@ -294,7 +300,7 @@ class ChargeReminderIntentService
      */
     public function confirmProposal(User $user, string $proposalUuid, string $createdVia = 'ai_chat'): array
     {
-        $freshUser = $this->permissionGuard->assertPermission($user, ['ai_prompt.view', 'charges.view'], true);
+        $freshUser = $this->assertChatAndChargesPermission($user);
         $cleanUuid = trim($proposalUuid);
         if ($cleanUuid === '') {
             throw new HttpException(404, 'Charge reminder proposal not found.');
@@ -398,7 +404,7 @@ class ChargeReminderIntentService
      */
     public function cancelProposal(User $user, string $proposalUuid): array
     {
-        $freshUser = $this->permissionGuard->assertPermission($user, ['ai_prompt.view', 'charges.view'], true);
+        $freshUser = $this->assertChatAndChargesPermission($user);
         $cleanUuid = trim($proposalUuid);
         if ($cleanUuid === '') {
             throw new HttpException(404, 'Charge reminder proposal not found.');
@@ -1648,5 +1654,23 @@ class ChargeReminderIntentService
             'ar' => 'العتبة خاصها تكون أكبر من 0.',
             default => 'Reminder threshold must be greater than 0.',
         };
+    }
+
+    /**
+     * Assert fresh active user holds explicit `charges.view` AND explicit AI chat access
+     * (`ai.chat.view` or `ai_prompt.view`), with zero Super Admin bypass.
+     *
+     * @throws AuthorizationException
+     */
+    private function assertChatAndChargesPermission(User $user): User
+    {
+        $freshUser = $this->permissionGuard->assertPermission($user, 'charges.view');
+        if (!$this->segmentGuard->canAccessChat($freshUser)) {
+            throw new AuthorizationException(
+                'You do not have explicit permission (ai.chat.view, charges.view) to perform this action.'
+            );
+        }
+
+        return $freshUser;
     }
 }

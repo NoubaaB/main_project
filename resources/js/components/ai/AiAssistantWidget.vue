@@ -96,12 +96,13 @@
         <!-- Reusable Header Control Templates (Zero Duplication Across 3 Responsive Tiers) -->
         <DefineWorkspaceSwitcher v-slot="{ compact }">
           <div
+            v-if="visibleWorkspaceTabs.length > 0"
             class="ai-header-segmented ai-header-no-drag"
             role="tablist"
             :aria-label="$t('ai_workspace_switcher')"
             @pointerdown.stop
           >
-            <v-tooltip location="bottom" :disabled="!compact">
+            <v-tooltip v-if="auth.canAccessAiChat" location="bottom" :disabled="!compact">
               <template #activator="{ props: chatTabTip }">
                 <button
                   v-bind="chatTabTip"
@@ -125,7 +126,7 @@
               <span>{{ $t('ai_chat_tab') }}</span>
             </v-tooltip>
 
-            <v-tooltip location="bottom" :disabled="!compact">
+            <v-tooltip v-if="auth.canViewAiTriggers" location="bottom" :disabled="!compact">
               <template #activator="{ props: trigTabTip }">
                 <button
                   v-bind="trigTabTip"
@@ -155,7 +156,7 @@
               <span>{{ $t('ai_triggers_tab') }}</span>
             </v-tooltip>
 
-            <v-tooltip location="bottom">
+            <v-tooltip v-if="auth.canViewAiProactive" location="bottom">
               <template #activator="{ props: alertTabTip }">
                 <button
                   v-bind="alertTabTip"
@@ -184,6 +185,30 @@
                 </button>
               </template>
               <span>{{ $t('ai_proactive_tab') }}</span>
+            </v-tooltip>
+
+            <v-tooltip v-if="auth.canViewBusinessKnowledge" location="bottom" :disabled="!compact">
+              <template #activator="{ props: knowledgeTabTip }">
+                <button
+                  v-bind="knowledgeTabTip"
+                  type="button"
+                  role="tab"
+                  :tabindex="store.activeTab === 'knowledge' ? 0 : -1"
+                  :aria-selected="store.activeTab === 'knowledge'"
+                  :aria-label="$t('ai_bk_tab_label')"
+                  class="ai-header-seg-btn"
+                  :class="{
+                    'ai-header-seg-btn--active': store.activeTab === 'knowledge',
+                    'ai-header-seg-btn--compact': compact,
+                  }"
+                  @click.stop="switchTab('knowledge')"
+                  @keydown="onWorkspaceTabKeydown($event, 'knowledge')"
+                >
+                  <v-icon size="15">mdi-book-education-outline</v-icon>
+                  <span v-if="!compact" class="ai-header-seg-label">{{ $t('ai_bk_tab_label') }}</span>
+                </button>
+              </template>
+              <span>{{ $t('ai_bk_tab_label') }}</span>
             </v-tooltip>
           </div>
         </DefineWorkspaceSwitcher>
@@ -506,7 +531,7 @@
           <div class="ai-header-window-controls ai-header-no-drag" @pointerdown.stop>
             <!-- Compact Overflow Menu (< 640px or Mobile) -->
             <v-menu
-              v-if="compact"
+              v-if="compact && (auth.canAccessAiChat || showResetLayoutBtn)"
               v-model="compactMoreMenuOpen"
               :close-on-content-click="false"
               :z-index="2550"
@@ -532,122 +557,124 @@
               </template>
 
               <v-list density="compact" rounded="xl" class="pa-2" min-width="252">
-                <!-- Inline Per-Model Thinking Mode Selector -->
-                <div class="d-flex align-center justify-space-between ga-2 px-3 pt-1 pb-1">
-                  <div class="min-w-0">
-                    <div class="d-flex align-center ga-1 text-caption font-weight-bold">
-                      <v-icon size="14" color="#42A5F5" class="flex-shrink-0">
-                        {{ thinkingModeIcon(currentThinkingOption) }}
-                      </v-icon>
-                      <span class="text-truncate">{{ $t('thinking_level') }}</span>
+                <template v-if="auth.canAccessAiChat">
+                  <!-- Inline Per-Model Thinking Mode Selector -->
+                  <div class="d-flex align-center justify-space-between ga-2 px-3 pt-1 pb-1">
+                    <div class="min-w-0">
+                      <div class="d-flex align-center ga-1 text-caption font-weight-bold">
+                        <v-icon size="14" color="#42A5F5" class="flex-shrink-0">
+                          {{ thinkingModeIcon(currentThinkingOption) }}
+                        </v-icon>
+                        <span class="text-truncate">{{ $t('thinking_level') }}</span>
+                      </div>
+                      <div
+                        v-if="activeModelDisplayName"
+                        class="text-caption text-medium-emphasis text-truncate"
+                        style="font-size: 11px !important; line-height: 1.2;"
+                      >
+                        {{ $t('ai_thinking_for_model', { model: activeModelDisplayName }) }}
+                      </div>
                     </div>
-                    <div
-                      v-if="activeModelDisplayName"
-                      class="text-caption text-medium-emphasis text-truncate"
-                      style="font-size: 11px !important; line-height: 1.2;"
-                    >
-                      {{ $t('ai_thinking_for_model', { model: activeModelDisplayName }) }}
-                    </div>
-                  </div>
-                  <v-chip
-                    v-if="supportsThinking"
-                    size="x-small"
-                    color="#42A5F5"
-                    variant="tonal"
-                    class="font-weight-bold flex-shrink-0"
-                  >
-                    {{ thinkingOptions.length }}
-                  </v-chip>
-                </div>
-
-                <div v-if="supportsThinking" class="ai-more-thinking-chips px-2 pb-2 pt-1">
-                  <v-chip
-                    v-for="opt in thinkingOptions"
-                    :key="opt.value"
-                    size="small"
-                    :color="store.thinkingMode === opt.value ? '#1976D2' : undefined"
-                    :variant="store.thinkingMode === opt.value ? 'flat' : 'tonal'"
-                    class="ai-more-thinking-chip font-weight-bold"
-                    :title="thinkingModeLabel(opt)"
-                    @click="store.setThinkingMode(opt.value)"
-                  >
-                    <v-icon start size="13">
-                      {{ thinkingModeIcon(opt) }}
-                    </v-icon>
-                    {{ thinkingShortLabel(opt) }}
-                  </v-chip>
-                </div>
-                <div
-                  v-else
-                  class="px-3 pb-2 pt-1 d-flex align-center ga-2 text-caption text-medium-emphasis"
-                >
-                  <v-icon size="15" class="flex-shrink-0">mdi-information-outline</v-icon>
-                  <span>{{ $t('ai_thinking_not_supported') }}</span>
-                </div>
-
-                <v-divider class="my-1" />
-
-                <!-- Incognito Mode -->
-                <v-list-item
-                  rounded="lg"
-                  :active="store.incognito"
-                  color="amber-darken-2"
-                  @click="store.toggleIncognito(); compactMoreMenuOpen = false"
-                >
-                  <template #prepend>
-                    <v-icon size="18" :color="store.incognito ? 'amber-darken-2' : undefined">
-                      {{ store.incognito ? 'mdi-incognito' : 'mdi-incognito-off' }}
-                    </v-icon>
-                  </template>
-                  <v-list-item-title class="text-caption font-weight-bold">
-                    {{ store.incognito ? $t('ai_exit_temporary_chat') : $t('ai_temporary_chat') }}
-                  </v-list-item-title>
-                  <template v-if="store.incognito" #append>
-                    <v-chip size="x-small" color="amber-darken-2" variant="tonal" class="font-weight-bold">
-                      {{ $t('ai_incognito_active') }}
-                    </v-chip>
-                  </template>
-                </v-list-item>
-
-                <!-- Refresh Models -->
-                <v-list-item
-                  v-if="store.canSelectModel"
-                  rounded="lg"
-                  :disabled="store.loadingModels"
-                  @click="store.fetchModels(true)"
-                >
-                  <template #prepend>
-                    <v-progress-circular
-                      v-if="store.loadingModels"
-                      indeterminate
-                      size="16"
-                      width="2"
+                    <v-chip
+                      v-if="supportsThinking"
+                      size="x-small"
                       color="#42A5F5"
-                    />
-                    <v-icon v-else size="18">mdi-refresh</v-icon>
-                  </template>
-                  <v-list-item-title class="text-caption font-weight-bold">
-                    {{ $t('ai_refresh_models') }}
-                  </v-list-item-title>
-                </v-list-item>
+                      variant="tonal"
+                      class="font-weight-bold flex-shrink-0"
+                    >
+                      {{ thinkingOptions.length }}
+                    </v-chip>
+                  </div>
 
-                <!-- Multi-Select Messages (Contextual) -->
-                <v-list-item
-                  v-if="canMultiSelectMessages"
-                  rounded="lg"
-                  :active="store.multiSelectMode"
-                  color="#42A5F5"
-                  @click="store.toggleMultiSelect(); compactMoreMenuOpen = false"
-                >
-                  <template #prepend>
-                    <v-icon size="18" :color="store.multiSelectMode ? '#42A5F5' : undefined">
-                      mdi-checkbox-multiple-marked-outline
-                    </v-icon>
-                  </template>
-                  <v-list-item-title class="text-caption font-weight-bold">
-                    {{ store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages') }}
-                  </v-list-item-title>
-                </v-list-item>
+                  <div v-if="supportsThinking" class="ai-more-thinking-chips px-2 pb-2 pt-1">
+                    <v-chip
+                      v-for="opt in thinkingOptions"
+                      :key="opt.value"
+                      size="small"
+                      :color="store.thinkingMode === opt.value ? '#1976D2' : undefined"
+                      :variant="store.thinkingMode === opt.value ? 'flat' : 'tonal'"
+                      class="ai-more-thinking-chip font-weight-bold"
+                      :title="thinkingModeLabel(opt)"
+                      @click="store.setThinkingMode(opt.value)"
+                    >
+                      <v-icon start size="13">
+                        {{ thinkingModeIcon(opt) }}
+                      </v-icon>
+                      {{ thinkingShortLabel(opt) }}
+                    </v-chip>
+                  </div>
+                  <div
+                    v-else
+                    class="px-3 pb-2 pt-1 d-flex align-center ga-2 text-caption text-medium-emphasis"
+                  >
+                    <v-icon size="15" class="flex-shrink-0">mdi-information-outline</v-icon>
+                    <span>{{ $t('ai_thinking_not_supported') }}</span>
+                  </div>
+
+                  <v-divider class="my-1" />
+
+                  <!-- Incognito Mode -->
+                  <v-list-item
+                    rounded="lg"
+                    :active="store.incognito"
+                    color="amber-darken-2"
+                    @click="store.toggleIncognito(); compactMoreMenuOpen = false"
+                  >
+                    <template #prepend>
+                      <v-icon size="18" :color="store.incognito ? 'amber-darken-2' : undefined">
+                        {{ store.incognito ? 'mdi-incognito' : 'mdi-incognito-off' }}
+                      </v-icon>
+                    </template>
+                    <v-list-item-title class="text-caption font-weight-bold">
+                      {{ store.incognito ? $t('ai_exit_temporary_chat') : $t('ai_temporary_chat') }}
+                    </v-list-item-title>
+                    <template v-if="store.incognito" #append>
+                      <v-chip size="x-small" color="amber-darken-2" variant="tonal" class="font-weight-bold">
+                        {{ $t('ai_incognito_active') }}
+                      </v-chip>
+                    </template>
+                  </v-list-item>
+
+                  <!-- Refresh Models -->
+                  <v-list-item
+                    v-if="store.canSelectModel"
+                    rounded="lg"
+                    :disabled="store.loadingModels"
+                    @click="store.fetchModels(true)"
+                  >
+                    <template #prepend>
+                      <v-progress-circular
+                        v-if="store.loadingModels"
+                        indeterminate
+                        size="16"
+                        width="2"
+                        color="#42A5F5"
+                      />
+                      <v-icon v-else size="18">mdi-refresh</v-icon>
+                    </template>
+                    <v-list-item-title class="text-caption font-weight-bold">
+                      {{ $t('ai_refresh_models') }}
+                    </v-list-item-title>
+                  </v-list-item>
+
+                  <!-- Multi-Select Messages (Contextual) -->
+                  <v-list-item
+                    v-if="canMultiSelectMessages"
+                    rounded="lg"
+                    :active="store.multiSelectMode"
+                    color="#42A5F5"
+                    @click="store.toggleMultiSelect(); compactMoreMenuOpen = false"
+                  >
+                    <template #prepend>
+                      <v-icon size="18" :color="store.multiSelectMode ? '#42A5F5' : undefined">
+                        mdi-checkbox-multiple-marked-outline
+                      </v-icon>
+                    </template>
+                    <v-list-item-title class="text-caption font-weight-bold">
+                      {{ store.multiSelectMode ? $t('ai_exit_selection') : $t('ai_select_messages') }}
+                    </v-list-item-title>
+                  </v-list-item>
+                </template>
 
                 <!-- Reset Window Layout (Desktop Narrow Floating) -->
                 <v-list-item
@@ -762,7 +789,7 @@
           <div class="ai-header-top-row">
             <!-- Left: Sidebar Toggle + Brand Badge + Title + Live Status -->
             <div class="ai-header-brand-zone">
-              <v-tooltip v-if="store.activeTab === 'chat' && !store.incognito" location="bottom">
+              <v-tooltip v-if="auth.canAccessAiChat && store.activeTab === 'chat' && !store.incognito" location="bottom">
                 <template #activator="{ props: sideTip }">
                   <v-btn
                     v-bind="sideTip"
@@ -827,10 +854,12 @@
               </div>
 
               <div class="ai-header-controls-zone">
-                <ReuseModelSelector />
-                <ReuseThinkingControl />
-                <ReuseIncognitoBtn />
-                <div class="ai-header-sep" aria-hidden="true" />
+                <template v-if="auth.canAccessAiChat">
+                  <ReuseModelSelector />
+                  <ReuseThinkingControl />
+                  <ReuseIncognitoBtn />
+                  <div class="ai-header-sep" aria-hidden="true" />
+                </template>
                 <ReuseWindowControls :compact="false" />
               </div>
             </template>
@@ -845,7 +874,7 @@
               <ReuseWorkspaceSwitcher :compact="isCompactHeader" />
             </div>
 
-            <div class="ai-header-controls-zone">
+            <div v-if="auth.canAccessAiChat" class="ai-header-controls-zone">
               <ReuseModelSelector />
               <template v-if="isMediumHeader">
                 <ReuseThinkingControl />
@@ -857,7 +886,7 @@
 
         <!-- Model Loading / Unloading Skeleton Strip -->
         <div
-          v-if="store.switchingModel || store.unloadingModel"
+          v-if="auth.canAccessAiChat && (store.switchingModel || store.unloadingModel)"
           class="ai-banner ai-banner--info"
         >
           <AiSkeletonLoaders
@@ -871,7 +900,7 @@
 
         <!-- Offline AI Engine Banner -->
         <div
-          v-if="!store.lmOnline"
+          v-if="auth.canAccessAiChat && !store.lmOnline"
           class="ai-banner ai-banner--warning"
           role="status"
         >
@@ -919,7 +948,7 @@
 
         <!-- Incognito Warning Banner -->
         <div
-          v-if="store.incognito && store.activeTab === 'chat'"
+          v-if="auth.canAccessAiChat && store.incognito && store.activeTab === 'chat'"
           class="ai-banner ai-banner--incognito"
         >
           <div class="d-flex align-center ga-2 font-weight-semibold min-w-0 flex-grow-1">
@@ -943,14 +972,14 @@
         <div class="ai-shell-body d-flex flex-grow-1 min-h-0 overflow-hidden position-relative">
           <!-- Narrow/Mobile Sidebar Scrim -->
           <div
-            v-if="store.sidebarOpen && isNarrowShell && store.activeTab === 'chat' && !store.incognito"
+            v-if="store.sidebarOpen && isNarrowShell && auth.canAccessAiChat && store.activeTab === 'chat' && !store.incognito"
             class="ai-sidebar-scrim"
             @click="store.sidebarOpen = false"
           />
           <!-- Collapsible Previous Conversations Sidebar -->
           <transition name="ai-sidebar-slide">
             <aside
-              v-if="store.sidebarOpen && store.activeTab === 'chat' && !store.incognito"
+              v-if="store.sidebarOpen && auth.canAccessAiChat && store.activeTab === 'chat' && !store.incognito"
               class="ai-history-sidebar d-flex flex-column h-100 min-h-0 border-e flex-shrink-0"
               :class="{ 'ai-history-sidebar--overlay': isNarrowShell }"
             >
@@ -1134,7 +1163,7 @@
           </transition>
 
           <!-- TRIGGERS & WATCHERS TAB PANEL -->
-          <div v-if="store.activeTab === 'triggers'" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
+          <div v-if="store.activeTab === 'triggers' && auth.canViewAiTriggers" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
             <AiTriggersPanel
               @ask-ai="handleTriggerPrompt"
               @navigate="handleTriggerNavigate"
@@ -1142,17 +1171,22 @@
           </div>
 
           <!-- PROACTIVE AGENT ALERT CENTER PANEL -->
-          <div v-else-if="showProactiveCenter" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
+          <div v-else-if="store.activeTab === 'proactive' && auth.canViewAiProactive" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
             <AiProactivePanel
-              @close="switchTab('chat')"
+              @close="handleProactiveClose"
               @ask-ai="handleProactiveAskAi"
               @navigate="handleTriggerNavigate"
             />
           </div>
 
+          <!-- BUSINESS KNOWLEDGE & RULES CENTER PANEL -->
+          <div v-else-if="store.activeTab === 'knowledge' && auth.canViewBusinessKnowledge" class="flex-grow-1 min-w-0 min-h-0 h-100 overflow-hidden">
+            <AiKnowledgeCenterPanel />
+          </div>
+
           <!-- CHAT WORKSPACE PANEL -->
           <div
-            v-else
+            v-else-if="store.activeTab === 'chat' && auth.canAccessAiChat"
             class="ai-chat-workspace flex-grow-1 d-flex flex-column min-w-0 min-h-0 h-100 overflow-hidden position-relative"
             @dragover.prevent="onDragOver"
             @dragleave.prevent="onDragLeave"
@@ -1329,7 +1363,7 @@
                     @cancel-charge-reminder="(p) => store.cancelChargeReminderProposal(p?.message, p?.proposal_uuid)"
                     @open-image-extraction="handleOpenImageExtraction"
                     @extract-from-attachments="handleExtractFromAttachments"
-                    @open-triggers="switchTab('triggers')"
+                    @open-triggers="auth.canViewAiTriggers && switchTab('triggers')"
                     @navigate="handleDynamicNavigate"
                     @prompt="sendQuickPrompt"
                     @preview-attachment="(att) => openAttachmentPreview(att, false)"
@@ -1916,7 +1950,7 @@
       </div>
       <template #actions>
         <v-btn
-          v-if="store.summarySnackbar.actionType === 'open_proactive_alert' && (!store.isOpen || store.activeTab !== 'proactive')"
+          v-if="auth.canViewAiProactive && store.summarySnackbar.actionType === 'open_proactive_alert' && (!store.isOpen || store.activeTab !== 'proactive')"
           variant="tonal"
           size="small"
           color="#42A5F5"
@@ -1941,6 +1975,7 @@ import mitt from '@/plugins/mitt';
 import { useAuth } from '@/stores/Auth';
 import { useMain } from '@/stores/Main';
 import { useAiChat } from '@/stores/aiChat';
+import { useAiBusinessKnowledge } from '@/stores/aiBusinessKnowledge';
 import { useWebPush } from '@/stores/WebPush';
 import { useAiExcelImporter, isSupportedSpreadsheetFile } from '@/composables/useAiExcelImporter';
 import {
@@ -1953,6 +1988,7 @@ import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
 import AiChatMessage from './AiChatMessage.vue';
 import AiTriggersPanel from './AiTriggersPanel.vue';
 import AiProactivePanel from './AiProactivePanel.vue';
+import AiKnowledgeCenterPanel from './knowledge/AiKnowledgeCenterPanel.vue';
 import AiExcelPreviewDialog from './AiExcelPreviewDialog.vue';
 import AiAttachmentPreviewDialog from './AiAttachmentPreviewDialog.vue';
 import AiMutationPreviewDialog from './AiMutationPreviewDialog.vue';
@@ -1966,6 +2002,7 @@ const { t, te, locale } = useI18n();
 const auth = useAuth();
 const main = useMain();
 const store = useAiChat();
+const bkStore = useAiBusinessKnowledge();
 const webPush = useWebPush();
 const excelImporter = useAiExcelImporter();
 
@@ -2405,33 +2442,49 @@ function resetWindowLayout() {
 let fabDragState = null;
 let fabDraggedDistance = 0;
 
+const visibleProactiveCriticalCount = computed(() => (
+  auth.canViewAiProactive ? store.proactiveCriticalUnreadCount : 0
+));
+
+const visibleProactiveUnreadCount = computed(() => (
+  auth.canViewAiProactive ? store.proactiveUnreadCount : 0
+));
+
+const visibleActiveTriggerCount = computed(() => (
+  auth.canViewAiTriggers ? store.activeTriggerCount : 0
+));
+
 const isFabWorking = computed(() => Boolean(
-  store.streaming
-  || store.voiceTranscribing
-  || store.switchingModel
-  || store.imageExtractionAnalyzing
-  || store.proactiveRunning
-  || store.proactiveGeneratingReport
-  || store.mutationExecuting
+  (auth.canAccessAiChat && (
+    store.streaming
+    || store.voiceTranscribing
+    || store.switchingModel
+    || store.imageExtractionAnalyzing
+    || store.mutationExecuting
+  ))
+  || (auth.canViewAiProactive && (
+    store.proactiveRunning
+    || store.proactiveGeneratingReport
+  ))
 ));
 
 const showFabBadge = computed(() => (
   isFabWorking.value
-  || store.proactiveCriticalUnreadCount > 0
-  || store.proactiveUnreadCount > 0
-  || store.activeTriggerCount > 0
+  || visibleProactiveCriticalCount.value > 0
+  || visibleProactiveUnreadCount.value > 0
+  || visibleActiveTriggerCount.value > 0
 ));
 
 const fabBadgeCount = computed(() => formatHeaderBadge(
-  store.proactiveCriticalUnreadCount
-  || store.proactiveUnreadCount
-  || store.activeTriggerCount
+  visibleProactiveCriticalCount.value
+  || visibleProactiveUnreadCount.value
+  || visibleActiveTriggerCount.value
 ));
 
 const fabBadgeColor = computed(() => {
   if (isFabWorking.value) return 'success';
-  if (store.proactiveCriticalUnreadCount > 0) return 'error';
-  if (store.proactiveUnreadCount > 0) return 'amber-darken-2';
+  if (visibleProactiveCriticalCount.value > 0) return 'error';
+  if (visibleProactiveUnreadCount.value > 0) return 'amber-darken-2';
   return '#1565C0';
 });
 
@@ -2531,7 +2584,7 @@ function onFabClick() {
     fabDraggedDistance = 0;
     return;
   }
-  store.openWidget('chat');
+  store.openWidget(store.resolveFirstAllowedTab());
 }
 
 /* ── Composer, Voice Dictation, Quick Prompts & Multimodal Attachments ── */
@@ -2756,40 +2809,45 @@ const canSend = computed(() =>
   && !voice.isActive.value
 );
 
-const quickPrompts = computed(() => [
-  {
-    key: 'dakhla',
-    icon: 'mdi-percent-circle-outline',
-    color: '#1565C0',
-    title: t('ai_dakhla_quick_prompt_tva_title'),
-    desc: t('ai_dakhla_quick_prompt_tva_desc'),
-    prompt: t('ai_dakhla_quick_prompt_tva'),
-  },
-  {
-    key: 'charges',
-    icon: 'mdi-chart-box-outline',
-    color: '#42A5F5',
-    title: t('financial_analytics'),
-    desc: t('financial_analytics_desc'),
-    prompt: t('quick_prompt_charges'),
-  },
-  {
-    key: 'stock',
-    icon: 'mdi-warehouse',
-    color: '#00897B',
-    title: t('warehouse_stock'),
-    desc: t('warehouse_stock_desc'),
-    prompt: t('quick_prompt_stock'),
-  },
-  {
-    key: 'trigger',
-    icon: 'mdi-radar',
-    color: '#F59E0B',
-    title: t('ai_triggers_tab'),
-    desc: t('ai_triggers_subtitle'),
-    prompt: t('ai_trigger_example_1'),
-  },
-]);
+const quickPrompts = computed(() => {
+  const items = [
+    {
+      key: 'dakhla',
+      icon: 'mdi-percent-circle-outline',
+      color: '#1565C0',
+      title: t('ai_dakhla_quick_prompt_tva_title'),
+      desc: t('ai_dakhla_quick_prompt_tva_desc'),
+      prompt: t('ai_dakhla_quick_prompt_tva'),
+    },
+    {
+      key: 'charges',
+      icon: 'mdi-chart-box-outline',
+      color: '#42A5F5',
+      title: t('financial_analytics'),
+      desc: t('financial_analytics_desc'),
+      prompt: t('quick_prompt_charges'),
+    },
+    {
+      key: 'stock',
+      icon: 'mdi-warehouse',
+      color: '#00897B',
+      title: t('warehouse_stock'),
+      desc: t('warehouse_stock_desc'),
+      prompt: t('quick_prompt_stock'),
+    },
+  ];
+  if (auth.canCreateAiTriggers) {
+    items.push({
+      key: 'trigger',
+      icon: 'mdi-radar',
+      color: '#F59E0B',
+      title: t('ai_triggers_tab'),
+      desc: t('ai_triggers_subtitle'),
+      prompt: t('ai_trigger_example_1'),
+    });
+  }
+  return items;
+});
 
 const groupedConversations = computed(() => {
   const list = store.filteredConversations || [];
@@ -3017,10 +3075,10 @@ const isThinkingEnabled = computed(() => {
   const m = normalizeThinkingKey(store.thinkingMode);
   return Boolean(m && m !== 'off' && m !== 'none');
 });
-const canMultiSelectMessages = computed(() => store.activeTab === 'chat' && store.currentMessages.length > 0);
+const canMultiSelectMessages = computed(() => auth.canAccessAiChat && store.activeTab === 'chat' && store.currentMessages.length > 0);
 const showResetLayoutBtn = computed(() => !store.isExpanded && !isMobile.value);
 const hasActiveOverflowState = computed(() => (
-  Boolean(store.incognito || store.multiSelectMode || isThinkingEnabled.value)
+  Boolean(auth.canAccessAiChat && (store.incognito || store.multiSelectMode || isThinkingEnabled.value))
 ));
 
 function formatHeaderBadge(count) {
@@ -3029,20 +3087,29 @@ function formatHeaderBadge(count) {
   return n > 99 ? '99+' : String(n);
 }
 
-const WORKSPACE_TABS = ['chat', 'triggers', 'proactive'];
+const visibleWorkspaceTabs = computed(() => {
+  const tabs = [];
+  if (auth.canAccessAiChat) tabs.push('chat');
+  if (auth.canViewAiTriggers) tabs.push('triggers');
+  if (auth.canViewAiProactive) tabs.push('proactive');
+  if (auth.canViewBusinessKnowledge) tabs.push('knowledge');
+  return tabs;
+});
 
 function onWorkspaceTabKeydown(e, currentTab) {
-  const idx = WORKSPACE_TABS.indexOf(currentTab);
+  const tabs = visibleWorkspaceTabs.value;
+  if (tabs.length === 0) return;
+  const idx = tabs.indexOf(currentTab);
   if (idx < 0) return;
   let nextIdx = idx;
-  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % WORKSPACE_TABS.length;
-  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + WORKSPACE_TABS.length) % WORKSPACE_TABS.length;
+  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
   else if (e.key === 'Home') nextIdx = 0;
-  else if (e.key === 'End') nextIdx = WORKSPACE_TABS.length - 1;
+  else if (e.key === 'End') nextIdx = tabs.length - 1;
   else return;
   e.preventDefault();
   const tablist = e.currentTarget?.closest?.('[role="tablist"]');
-  switchTab(WORKSPACE_TABS[nextIdx]);
+  switchTab(tabs[nextIdx]);
   nextTick(() => {
     tablist?.querySelectorAll?.('[role="tab"]')?.[nextIdx]?.focus?.();
   });
@@ -3073,18 +3140,47 @@ function formatShortDate(iso) {
   });
 }
 
-const showProactiveCenter = computed(() => store.activeTab === 'proactive');
+const showProactiveCenter = computed(() => store.activeTab === 'proactive' && auth.canViewAiProactive);
 
 function switchTab(tab) {
+  if (!store.canAccessSegment(tab)) return;
   if (store.activeTab === tab) return;
   store.setActiveTab(tab);
-  if (tab === 'triggers') {
+  if (tab === 'triggers' && auth.canViewAiTriggers) {
     store.fetchTriggers();
-  } else if (tab === 'proactive') {
+  } else if (tab === 'proactive' && auth.canViewAiProactive) {
     store.fetchProactiveAlerts();
     store.fetchProactiveReports({ silent: true });
+  } else if (tab === 'knowledge' && auth.is_auth && auth.canViewBusinessKnowledge) {
+    bkStore.fetchCapabilities(false).catch(() => {});
   }
 }
+
+function handleProactiveClose() {
+  const fallback = visibleWorkspaceTabs.value.find((tabId) => tabId !== 'proactive');
+  if (fallback) {
+    switchTab(fallback);
+  } else {
+    store.closeWidget();
+  }
+}
+
+watch(
+  () => auth.allowedAiSegments,
+  (allowed) => {
+    const list = Array.isArray(allowed) ? allowed : [];
+    if (list.length === 0) {
+      if (store.isOpen) {
+        store.closeWidget();
+      }
+      return;
+    }
+    if (!list.includes(store.activeTab)) {
+      store.setActiveTab(list[0], { triggerScroll: false });
+    }
+  },
+  { immediate: true }
+);
 
 function handleNewChat() {
   expandedMessageKey.value = null;
@@ -3233,11 +3329,13 @@ async function handleSend(overridePrompt = null, includeAllExcelRows = false) {
 }
 
 function sendQuickPrompt(promptText) {
-  store.activeTab = 'chat';
+  if (!auth.canAccessAiChat) return;
+  store.setActiveTab('chat');
   handleSend(promptText, false);
 }
 
 function handleExcelPreviewPrompt(payload) {
+  if (!auth.canAccessAiChat) return;
   const promptText = payload?.prompt || '';
   if (!promptText) return;
   const includeAll = payload?.action === 'import';
@@ -3245,11 +3343,13 @@ function handleExcelPreviewPrompt(payload) {
 }
 
 function handleTriggerPrompt(promptText) {
+  if (!auth.canAccessAiChat) return;
   store.setActiveTab('chat');
   handleSend(promptText, false);
 }
 
 function handleProactiveAskAi(payload) {
+  if (!auth.canAccessAiChat) return;
   if (typeof payload === 'string') {
     store.setActiveTab('chat');
     handleSend(payload, false);
@@ -3524,14 +3624,19 @@ watch(
     if (!open) {
       voice.cleanup({ resetResult: false });
       showVoiceReviewStrip.value = false;
-    } else if (
-      !prevOpen
-      && store.activeTab === 'chat'
-      && !store.loadingMessages
-      && store.currentMessages.length > 0
-      && !pendingSubmitScroll.value
-    ) {
-      requestConversationOpenScroll();
+    } else {
+      if (!prevOpen && auth.is_auth && auth.canViewBusinessKnowledge) {
+        bkStore.fetchCapabilities(false).catch(() => {});
+      }
+      if (
+        !prevOpen
+        && store.activeTab === 'chat'
+        && !store.loadingMessages
+        && store.currentMessages.length > 0
+        && !pendingSubmitScroll.value
+      ) {
+        requestConversationOpenScroll();
+      }
     }
   }
 );
@@ -3625,6 +3730,7 @@ function handleWindowResize() {
 
 function handleGlobalKeydown(e) {
   if (e.altKey && (e.key === 'a' || e.key === 'A')) {
+    if (!auth.canAccessAnyAiSegment) return;
     e.preventDefault();
     store.toggleWidget();
     return;
@@ -3632,6 +3738,7 @@ function handleGlobalKeydown(e) {
   if (
     e.altKey
     && (e.key === 'm' || e.key === 'M')
+    && auth.canAccessAiChat
     && store.isOpen
     && store.activeTab === 'chat'
     && !store.streaming
@@ -3668,7 +3775,7 @@ function handleNetworkOffline() {
 
 function handleNetworkOnline() {
   isBrowserOnline.value = true;
-  if (store.isOpen) {
+  if (store.isOpen && auth.canAccessAiChat) {
     store.fetchVoiceCapabilities(true);
   }
 }
@@ -3678,6 +3785,7 @@ function onModelChanged(data) {
 }
 
 function handleViewSnackbarAlert() {
+  if (!auth.canViewAiProactive) return;
   const alertUuid = store.summarySnackbar.alertUuid || store.lastSnackbarAlert?.alert_uuid || null;
   store.closeSummarySnackbar();
   store.dismissLastSnackbarAlert();
@@ -3691,7 +3799,7 @@ function handleViewSnackbarAlert() {
 watch(
   () => route.query?.ai_alert,
   (val) => {
-    if (val) {
+    if (val && auth.canViewAiProactive) {
       store.handleAlertDeepLinkFromQuery();
     }
   }
@@ -3704,18 +3812,28 @@ onMounted(() => {
   window.addEventListener('online', handleNetworkOnline);
   document.addEventListener('visibilitychange', handleDocumentVisibilityChange);
   mitt.on('model-changed', onModelChanged);
-  store.fetchTriggers();
-  store.fetchProactiveAlerts(null, { silent: true });
-  store.fetchPushPreferences({ silent: true });
+  if (auth.canViewAiTriggers) {
+    store.fetchTriggers();
+  }
+  if (auth.canViewAiProactive) {
+    store.fetchProactiveAlerts(null, { silent: true });
+    store.fetchPushPreferences({ silent: true });
+  }
+  if (auth.is_auth && auth.canViewBusinessKnowledge) {
+    bkStore.fetchCapabilities(false).catch(() => {});
+  }
   webPush.init();
   webPush.registerServiceWorkerMessageBridge((alertUuid) => {
+    if (!auth.canViewAiProactive) return;
     if (alertUuid) {
       store.openAlertByUuid(alertUuid);
     } else {
       store.openWidget('proactive');
     }
   });
-  store.handleAlertDeepLinkFromQuery();
+  if (auth.canViewAiProactive) {
+    store.handleAlertDeepLinkFromQuery();
+  }
 });
 
 onBeforeUnmount(() => {

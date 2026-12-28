@@ -1287,7 +1287,7 @@ test('8c. warehouse transfer records transfer_out on source lot and transfer_in 
 
 test('8d. AiMutationCatalogRegistry scope guardrail remains strictly unchanged (no Stage 7 widening)', function () {
     expect(AiMutationCatalogRegistry::allowedModules())
-        ->toBe(['spare_parts', 'charges', 'production', 'shippings', 'data_entry'])
+        ->toBe(['spare_parts', 'charges', 'production', 'shippings', 'data_entry', 'trash'])
         ->and(AiMutationCatalogRegistry::isAllowlistedModule('stock_lots'))->toBeFalse()
         ->and(AiMutationCatalogRegistry::isAllowlistedModule('stock_lot_movements'))->toBeFalse()
         ->and(AiMutationCatalogRegistry::isAllowlistedModule('warehouses'))->toBeFalse()

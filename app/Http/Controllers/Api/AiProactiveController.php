@@ -46,6 +46,7 @@ class AiProactiveController extends Controller
                 'success' => false,
                 'ok' => false,
                 'code' => 'permission_denied',
+                'required_permission' => 'ai.proactive.view',
                 'message' => 'You do not have permission to access the Proactive AI Center.',
             ], 403);
         }
@@ -599,12 +600,13 @@ class AiProactiveController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
-        if (!$this->permissionGuard->canUseProactiveCenter($user)) {
+        if (!$this->permissionGuard->canRunProactive($user)) {
             return response()->json([
                 'success' => false,
                 'ok' => false,
                 'code' => 'permission_denied',
-                'message' => 'You do not have permission to run proactive monitors.',
+                'required_permission' => 'ai.proactive.run',
+                'message' => 'You do not have explicit permission (ai.proactive.view and ai.proactive.run) to run proactive monitors.',
             ], 403);
         }
 
@@ -898,12 +900,13 @@ class AiProactiveController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
-        if (!$this->permissionGuard->canUseProactiveCenter($user)) {
+        if (!$this->permissionGuard->canRunProactive($user)) {
             return response()->json([
                 'success' => false,
                 'ok' => false,
                 'code' => 'permission_denied',
-                'message' => 'You do not have permission to generate proactive reports.',
+                'required_permission' => 'ai.proactive.run',
+                'message' => 'You do not have explicit permission (ai.proactive.view and ai.proactive.run) to generate proactive reports.',
             ], 403);
         }
 

@@ -268,12 +268,22 @@ function voiceTestUploadedAudio(string $filename, string $bytes, ?string $mimeTy
 function voiceTestAssertNoInternalLeaks(string $rawBody, string $token = VOICE_TEST_SECRET_TOKEN): void
 {
     $lower = strtolower($rawBody);
+    // Mask valid random UUID request_id before checking for the 4-digit port '8890'
+    // so a random UUID containing '8890' cannot cause a false-positive test flake.
+    $bodyWithoutUuid = preg_replace(
+        '/"request_id"\s*:\s*"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/i',
+        '"request_id":"<uuid>"',
+        $rawBody
+    ) ?? $rawBody;
+
     expect($rawBody)
         ->not->toContain('192.168.')
         ->not->toContain('192.168.1.160')
         ->not->toContain('127.0.0.1')
-        ->not->toContain('8890')
+        ->not->toContain(':8890')
         ->not->toContain($token)
+        ->and($bodyWithoutUuid)
+        ->not->toContain('8890')
         ->and($lower)
         ->not->toContain('unsloth')
         ->not->toContain('lmstudio')
@@ -297,11 +307,11 @@ afterEach(function () {
 // 1. STRICT INVARIANTS GUARD
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('1. strict invariants guard: 11 read-only tools, 6 proposal tools, 6 mutation modules, MAX_ROUNDS=6, and phpunit default ai_voice.enabled=false', function () {
-    // 1. AiToolRegistry::all() == 11 (all read-only)
+test('1. strict invariants guard: 13 read-only tools, 6 proposal tools, 6 mutation modules, MAX_ROUNDS=6, and phpunit default ai_voice.enabled=false', function () {
+    // 1. AiToolRegistry::all() == 13 (all read-only)
     $toolRegistry = app(AiToolRegistry::class);
     $allTools = $toolRegistry->all();
-    expect($allTools)->toHaveCount(11)
+    expect($allTools)->toHaveCount(13)
         ->and(array_keys($allTools))->toEqualCanonicalizing([
             'query_erp_database',
             'warehouse_stock_overview',
@@ -314,6 +324,8 @@ test('1. strict invariants guard: 11 read-only tools, 6 proposal tools, 6 mutati
             'app_navigation',
             'render_ui_blueprint',
             'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
         ]);
 
     foreach ($allTools as $tool) {
@@ -370,7 +382,7 @@ test('2a. GET /api/ai/voice/capabilities enforces authentication, ai_prompt.view
         ->assertStatus(403)
         ->assertJson([
             'ok' => false,
-            'code' => 'forbidden',
+            'code' => 'permission_denied',
         ]);
 
     // 403 inactive super admin
@@ -380,7 +392,7 @@ test('2a. GET /api/ai/voice/capabilities enforces authentication, ai_prompt.view
         ->assertStatus(403)
         ->assertJson([
             'ok' => false,
-            'code' => 'forbidden',
+            'code' => 'permission_denied',
         ]);
 });
 
@@ -589,7 +601,7 @@ test('3a. POST /api/ai/voice/transcribe and /api/ai/transcribe enforce auth, ai_
             ->assertStatus(403)
             ->assertJson([
                 'ok' => false,
-                'code' => 'forbidden',
+                'code' => 'permission_denied',
             ]);
     }
 });

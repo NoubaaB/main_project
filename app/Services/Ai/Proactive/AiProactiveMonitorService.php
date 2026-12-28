@@ -586,6 +586,10 @@ class AiProactiveMonitorService
      */
     public function broadcastAlertStateToUser(User $user, AiProactiveAlert $alert, string $action, array $statePayload = []): void
     {
+        if (!$this->permissionGuard->canUseProactiveCenter($user)) {
+            return;
+        }
+
         try {
             broadcast(new ModelChanged(
                 'AiProactiveAlertState',
@@ -598,7 +602,7 @@ class AiProactiveMonitorService
                     'user_id' => (int) $user->id,
                 ], $statePayload),
                 $user->id,
-                'ai_prompt.view',
+                'ai.proactive.view',
                 ['App.Models.User.' . $user->id]
             ))->toOthers();
         } catch (Throwable $e) {
@@ -1447,7 +1451,7 @@ class AiProactiveMonitorService
                         'Proactive AI Agent',
                         $recipientPayload,
                         null,
-                        (string) $alert->required_permission,
+                        'ai.proactive.view',
                         ['App.Models.User.' . $user->id]
                     ));
                 } catch (Throwable $e) {

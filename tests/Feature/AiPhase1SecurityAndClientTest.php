@@ -788,6 +788,7 @@ test('default AI model is Qwen3.8-27B-GGUF while Qwen4-35B-A3B-GGUF remains avai
         ->and(config('services.unsloth.known_models'))->toContain('lmstudio-community/Qwen3.8-27B-GGUF', 'lmstudio-community/Qwen4-35B-A3B-GGUF');
 
     $admin = $this->createAdminUser();
+    $admin->role->update(['permissions' => ['ai.chat.view']]);
     expect($admin->getDefaultAIModel())->toBe('lmstudio-community/Qwen3.8-27B-GGUF')
         ->and($admin->isModelAllowed('lmstudio-community/Qwen4-35B-A3B-GGUF'))->toBeTrue();
 

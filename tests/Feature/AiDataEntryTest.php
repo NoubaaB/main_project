@@ -40,6 +40,12 @@ beforeEach(function () {
     Cache::flush();
     Storage::fake('local');
     ModelChangeObserver::resetMutes();
+    // Prevent single-process PHPUnit heap accumulation across hundreds of preceding
+    // tests from prematurely tripping the 192 MB worker chunk continuation budget.
+    config()->set(
+        'ai_mutations.data_entry.chunk_memory_mb',
+        max(512, (int) ceil(memory_get_usage(true) / (1024 * 1024)) + 256)
+    );
 });
 
 afterEach(function () {
@@ -1075,12 +1081,27 @@ it('7b. records honest partial_completed on mid-batch failure, resumes to comple
 // 8. Prompt Builder & Registry Invariants
 // ─────────────────────────────────────────────────────────────────────────────
 
-it('8. verifies DakhlaFiscalPromptBuilder prompt updates, AiToolRegistry (11 read-only), AiProposalToolRegistry (6 proposal), and single GET audit route', function () {
+it('8. verifies DakhlaFiscalPromptBuilder prompt updates, AiToolRegistry (13 read-only), AiProposalToolRegistry (6 proposal), and single GET audit route', function () {
     /** @var AiToolRegistry $readOnlyRegistry */
     $readOnlyRegistry = app(AiToolRegistry::class);
     $readTools = $readOnlyRegistry->all();
 
-    expect($readTools)->toHaveCount(11);
+    expect($readTools)->toHaveCount(13)
+        ->and(array_keys($readTools))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ]);
     foreach ($readTools as $t) {
         expect($t->isReadOnly())->toBeTrue();
     }

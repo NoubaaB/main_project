@@ -335,7 +335,7 @@ test('POST /api/graphql masks exceptions as generic Internal server error when a
 });
 
 test('proactive status endpoints and statusSnapshot never expose environment key', function () {
-    $authorizedUser = ndRoleUser('Proactive Analyst', ['ai_prompt.view', 'charges.view']);
+    $authorizedUser = ndRoleUser('Proactive Analyst', ['ai_prompt.view', 'ai.proactive.view', 'charges.view']);
     Sanctum::actingAs($authorizedUser);
 
     // Direct service snapshot check (with user and null)
@@ -1183,7 +1183,22 @@ test('strict AI tool registry, proposal tool registry, mutation catalog, and orc
     $proposalTools = app(AiProposalToolRegistry::class)->all();
     $allowedModules = AiMutationCatalogRegistry::allowedModules();
 
-    expect($readTools)->toHaveCount(11)
+    expect($readTools)->toHaveCount(13)
+        ->and(array_keys($readTools))->toEqualCanonicalizing([
+            'query_erp_database',
+            'warehouse_stock_overview',
+            'article_wap_history',
+            'client_wap_analytics',
+            'invoice_settlement_summary',
+            'spare_parts_inventory',
+            'analyze_spreadsheet',
+            'inspect_attachment',
+            'app_navigation',
+            'render_ui_blueprint',
+            'list_soft_deleted_records',
+            'search_business_knowledge',
+            'calculate_business_rule',
+        ])
         ->and($proposalTools)->toHaveCount(6)
         ->and($allowedModules)->toHaveCount(6)
         ->and(AiAgentOrchestrator::MAX_ROUNDS)->toBe(6);

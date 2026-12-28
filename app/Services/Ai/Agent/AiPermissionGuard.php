@@ -4,6 +4,7 @@ namespace App\Services\Ai\Agent;
 
 use App\Models\AiMessage;
 use App\Models\AiToolCall;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\Ai\AppRouteCatalogService;
 use App\Services\Ai\ErpSchemaInspector;
@@ -17,21 +18,20 @@ class AiPermissionGuard
     public const REDACTED_HISTORY_NOTICE = '[Previous assistant turn omitted due to updated permission scope]';
 
     private AppRouteCatalogService $routeCatalog;
+    private AiSegmentPermissionGuard $segmentGuard;
 
     public function __construct(
         private ErpSchemaInspector $schemaInspector,
-        ?AppRouteCatalogService $routeCatalog = null
+        ?AppRouteCatalogService $routeCatalog = null,
+        ?AiSegmentPermissionGuard $segmentGuard = null
     ) {
         $this->routeCatalog = $routeCatalog ?? app(AppRouteCatalogService::class);
+        $this->segmentGuard = $segmentGuard ?? app(AiSegmentPermissionGuard::class);
     }
 
     public function canAccessAssistant(User $user): bool
     {
-        if (!$this->isActiveUser($user)) {
-            return false;
-        }
-
-        return $user->isSuperAdmin() || $user->hasPermission('ai_prompt.view');
+        return $this->segmentGuard->canAccessChat($user);
     }
 
     /**
@@ -62,6 +62,17 @@ class AiPermissionGuard
             ];
         }
 
+        $freshUser = $this->resolveFreshUser($user);
+
+        if (!$this->isActiveUser($freshUser)) {
+            return [
+                'allowed' => false,
+                'required_permissions' => $requiredPermissions,
+                'matched_permission' => null,
+                'reason' => 'User account is inactive.',
+            ];
+        }
+
         if (!$tool->isReadOnly()) {
             return [
                 'allowed' => false,
@@ -71,22 +82,56 @@ class AiPermissionGuard
             ];
         }
 
-        if (!$this->canAccessAssistant($user)) {
+        if (!$this->canAccessAssistant($freshUser)) {
             return [
                 'allowed' => false,
-                'required_permissions' => array_values(array_unique(array_merge(['ai_prompt.view'], $requiredPermissions))),
+                'required_permissions' => array_values(array_unique(array_merge([AiSegmentPermissionGuard::PERM_CHAT_VIEW], $requiredPermissions))),
                 'matched_permission' => null,
-                'reason' => 'Missing ai_prompt.view permission.',
+                'reason' => 'Missing explicit ai.chat.view permission.',
             ];
         }
 
         $matchedPermission = null;
         if (!empty($requiredPermissions)) {
-            if ($user->isSuperAdmin()) {
+            $hasExplicitOptIn = false;
+            foreach ($requiredPermissions as $perm) {
+                if (Role::isExplicitOptInPermission($perm)) {
+                    $hasExplicitOptIn = true;
+                    break;
+                }
+            }
+
+            if ($hasExplicitOptIn) {
+                $rolePerms = ($freshUser->role && !$freshUser->role->trashed() && is_array($freshUser->role->permissions))
+                    ? $freshUser->role->permissions
+                    : [];
+
+                foreach ($requiredPermissions as $perm) {
+                    if ($perm === AiSegmentPermissionGuard::PERM_CHAT_VIEW || $perm === AiSegmentPermissionGuard::PERM_CHAT_LEGACY) {
+                        if ($this->canAccessAssistant($freshUser)) {
+                            $matchedPermission = $perm;
+                            break;
+                        }
+                    } elseif (Role::isExplicitOptInPermission($perm)) {
+                        if (in_array($perm, $rolePerms, true)) {
+                            $matchedPermission = $perm;
+                            break;
+                        }
+                    } elseif ($freshUser->hasPermission($perm)) {
+                        $matchedPermission = $perm;
+                        break;
+                    }
+                }
+            } elseif ($freshUser->isSuperAdmin()) {
                 $matchedPermission = $requiredPermissions[0];
             } else {
                 foreach ($requiredPermissions as $perm) {
-                    if ($user->hasPermission($perm)) {
+                    if ($perm === AiSegmentPermissionGuard::PERM_CHAT_VIEW || $perm === AiSegmentPermissionGuard::PERM_CHAT_LEGACY) {
+                        if ($this->canAccessAssistant($freshUser)) {
+                            $matchedPermission = $perm;
+                            break;
+                        }
+                    } elseif ($freshUser->hasPermission($perm)) {
                         $matchedPermission = $perm;
                         break;
                     }
@@ -102,11 +147,11 @@ class AiPermissionGuard
                 ];
             }
         } else {
-            $matchedPermission = $user->isSuperAdmin() ? 'super_admin' : 'ai_prompt.view';
+            $matchedPermission = AiSegmentPermissionGuard::PERM_CHAT_VIEW;
         }
 
         if ($tool->name() === 'query_erp_database') {
-            $authorizedSchema = $this->schemaInspector->getAuthorizedSchema($user);
+            $authorizedSchema = $this->schemaInspector->getAuthorizedSchema($freshUser);
             if (empty($authorizedSchema)) {
                 return [
                     'allowed' => false,
@@ -439,23 +484,54 @@ class AiPermissionGuard
             return false;
         }
 
+        $freshUser = $this->resolveFreshUser($user);
+
         if ($toolName !== '' && $registry !== null) {
             $tool = $registry->get($toolName);
-            if ($tool !== null && !$this->canExecuteTool($user, $tool)['allowed']) {
+            if ($tool !== null && !$this->canExecuteTool($freshUser, $tool)['allowed']) {
                 return true;
             }
         }
 
-        if (!empty($requiredPerms) && !$user->isSuperAdmin()) {
-            $hasAny = false;
-            foreach ($requiredPerms as $perm) {
-                if (is_string($perm) && $perm !== '' && $user->hasPermission($perm)) {
-                    $hasAny = true;
+        $cleanRequiredPerms = array_values(array_filter(
+            $requiredPerms,
+            static fn (mixed $perm): bool => is_string($perm) && trim($perm) !== ''
+        ));
+
+        if (!empty($cleanRequiredPerms)) {
+            $hasExplicitOptIn = false;
+            foreach ($cleanRequiredPerms as $perm) {
+                if (Role::isExplicitOptInPermission($perm)) {
+                    $hasExplicitOptIn = true;
                     break;
                 }
             }
-            if (!$hasAny) {
-                return true;
+
+            if ($hasExplicitOptIn || !$freshUser->isSuperAdmin()) {
+                $rolePerms = ($freshUser->role && !$freshUser->role->trashed() && is_array($freshUser->role->permissions))
+                    ? $freshUser->role->permissions
+                    : [];
+
+                $hasAny = false;
+                foreach ($cleanRequiredPerms as $perm) {
+                    if ($perm === AiSegmentPermissionGuard::PERM_CHAT_VIEW || $perm === AiSegmentPermissionGuard::PERM_CHAT_LEGACY) {
+                        if ($this->canAccessAssistant($freshUser)) {
+                            $hasAny = true;
+                            break;
+                        }
+                    } elseif (Role::isExplicitOptInPermission($perm)) {
+                        if ($this->isActiveUser($freshUser) && in_array($perm, $rolePerms, true)) {
+                            $hasAny = true;
+                            break;
+                        }
+                    } elseif ($freshUser->hasPermission($perm)) {
+                        $hasAny = true;
+                        break;
+                    }
+                }
+                if (!$hasAny) {
+                    return true;
+                }
             }
         }
 
@@ -529,6 +605,26 @@ class AiPermissionGuard
         }
 
         return false;
+    }
+
+    private function resolveFreshUser(User $user): User
+    {
+        if ($user->getKey() === null) {
+            $user->loadMissing('role');
+            return $user;
+        }
+
+        if ($user->isDirty() || ($user->relationLoaded('role') && $user->role && $user->role->isDirty())) {
+            return $user;
+        }
+
+        $fresh = User::withTrashed()->with('role')->find($user->getKey());
+        if ($fresh !== null) {
+            return $fresh;
+        }
+
+        $user->loadMissing('role');
+        return $user;
     }
 
     private function resolveRegistry(): ?AiToolRegistry

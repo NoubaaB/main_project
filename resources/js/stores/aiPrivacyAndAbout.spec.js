@@ -31,7 +31,11 @@ const { authMock } = vi.hoisted(() => {
       user: {
         id: 1,
         name: 'Test Operator',
-        role: { name: 'Operator', permissions: ['ai_prompt.view'] },
+        is_active: true,
+        role: {
+          name: 'Operator',
+          permissions: ['ai_prompt.view', 'ai.chat.view', 'ai.triggers.view', 'ai.proactive.view'],
+        },
       },
       token: 'test-token',
       isSuperAdmin: false,
@@ -39,7 +43,17 @@ const { authMock } = vi.hoisted(() => {
       canViewAIThinking: false,
       canViewAISql: false,
       canExecuteAiMutations: false,
-      hasPermission: vi.fn((p) => p === 'ai_prompt.view'),
+      canAccessAiChat: true,
+      canViewAiTriggers: true,
+      canCreateAiTriggers: false,
+      canEditAiTriggers: false,
+      canDeleteAiTriggers: false,
+      canViewAiProactive: true,
+      canRunAiProactive: false,
+      canViewBusinessKnowledge: false,
+      canAccessAnyAiSegment: true,
+      allowedAiSegments: ['chat', 'triggers', 'proactive'],
+      hasPermission: vi.fn((p) => ['ai_prompt.view', 'ai.chat.view', 'ai.triggers.view', 'ai.proactive.view'].includes(p)),
     },
   };
 });

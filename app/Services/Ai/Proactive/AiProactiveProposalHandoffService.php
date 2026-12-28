@@ -469,7 +469,7 @@ class AiProactiveProposalHandoffService
         }
 
         foreach (['production.create', 'production.edit'] as $candidate) {
-            if ($this->permissionGuard->hasPermissionOrAny($user, $candidate)) {
+            if ($this->permissionGuard->hasExplicitPermissionOrAny($user, $candidate)) {
                 return [
                     'allowed' => true,
                     'reason' => null,
@@ -634,7 +634,7 @@ class AiProactiveProposalHandoffService
         }
 
         foreach (['shippings.create', 'shippings.edit'] as $candidate) {
-            if ($this->permissionGuard->hasPermissionOrAny($user, $candidate)) {
+            if ($this->permissionGuard->hasExplicitPermissionOrAny($user, $candidate)) {
                 return [
                     'allowed' => true,
                     'reason' => null,

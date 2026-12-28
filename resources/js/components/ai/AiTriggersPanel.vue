@@ -46,6 +46,7 @@
         </v-btn>
 
         <v-btn
+          v-if="auth.canCreateAiTriggers"
           size="small"
           variant="flat"
           color="#42A5F5"
@@ -170,7 +171,7 @@
             </v-btn>
           </div>
 
-          <div class="d-flex flex-wrap justify-center ga-2">
+          <div v-if="auth.canAccessAiChat && auth.canCreateAiTriggers" class="d-flex flex-wrap justify-center ga-2">
             <v-chip
               size="small"
               color="#42A5F5"
@@ -232,6 +233,7 @@
                 </v-chip>
 
                 <v-switch
+                  v-if="auth.canEditAiTriggers"
                   :model-value="Boolean(trigger.is_active)"
                   color="#42A5F5"
                   density="compact"
@@ -342,6 +344,7 @@
 
               <div class="ai-trigger-action-cluster">
                 <v-btn
+                  v-if="auth.canAccessAiChat"
                   size="x-small"
                   variant="tonal"
                   color="#42A5F5"
@@ -355,6 +358,7 @@
                 </v-btn>
 
                 <v-btn
+                  v-if="auth.canEditAiTriggers"
                   icon
                   size="x-small"
                   variant="tonal"
@@ -383,6 +387,7 @@
                 </v-btn>
 
                 <v-btn
+                  v-if="auth.canEditAiTriggers"
                   icon
                   size="x-small"
                   variant="tonal"
@@ -396,6 +401,7 @@
                 </v-btn>
 
                 <v-btn
+                  v-if="auth.canDeleteAiTriggers"
                   icon
                   size="x-small"
                   variant="tonal"
@@ -726,9 +732,9 @@
 
 <script setup>
 import { ref, computed, reactive } from 'vue';
-import axios from 'axios';
 import { useI18n } from 'vue-i18n';
 import { useDisplay, useTheme } from 'vuetify';
+import { useAuth } from '@/stores/Auth';
 import { useAiChat } from '@/stores/aiChat';
 import { useMain } from '@/stores/Main';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
@@ -738,6 +744,7 @@ const emit = defineEmits(['ask-ai', 'navigate']);
 const { t, locale } = useI18n();
 const theme = useTheme();
 const display = useDisplay();
+const auth = useAuth();
 const store = useAiChat();
 const main = useMain();
 
@@ -846,6 +853,7 @@ function resetFilters() {
 }
 
 function openCreateDialog() {
+  if (!auth.canCreateAiTriggers) return;
   formDialog.editingId = null;
   triggerForm.title = '';
   triggerForm.description = '';
@@ -860,7 +868,7 @@ function openCreateDialog() {
 }
 
 function openEditDialog(trigger) {
-  if (!trigger?.id) return;
+  if (!auth.canEditAiTriggers || !trigger?.id) return;
   formDialog.editingId = trigger.id;
   triggerForm.title = trigger.title || '';
   triggerForm.description = trigger.description || '';
@@ -881,6 +889,7 @@ function closeFormDialog() {
 
 async function submitTriggerForm() {
   if (!canSubmitTriggerForm.value) return;
+  if (formDialog.editingId ? !auth.canEditAiTriggers : !auth.canCreateAiTriggers) return;
   savingForm.value = true;
   try {
     if (formDialog.editingId) {
@@ -892,30 +901,10 @@ async function submitTriggerForm() {
         scope: triggerForm.scope,
         cooldown_minutes: Math.max(0, Number(triggerForm.cooldown_minutes || 0)),
       };
-      const { data } = await axios.patch(`/api/ai/triggers/${formDialog.editingId}`, payload);
-      const updated = data?.trigger;
-      if (updated?.id) {
-        const idx = store.triggers.findIndex((item) => Number(item.id) === Number(updated.id));
-        if (idx >= 0) {
-          store.triggers.splice(idx, 1, { ...store.triggers[idx], ...updated });
-        } else {
-          await store.fetchTriggers();
-        }
-      } else {
-        await store.fetchTriggers();
+      const updated = await store.updateTrigger(formDialog.editingId, payload);
+      if (updated) {
+        formDialog.show = false;
       }
-      store.showSummarySnackbar?.({
-        title: t('ai_trigger_updated_title'),
-        subtitle: payload.title,
-        icon: 'mdi-pencil-outline',
-        color: '#42A5F5',
-        realtime: true,
-        details: [
-          { label: t('ai_trigger_scope'), value: formatScope(payload.scope), icon: 'mdi-calendar-clock' },
-          { label: t('ai_trigger_threshold'), value: `${payload.operator} ${payload.threshold}`, icon: 'mdi-gauge' },
-        ],
-      });
-      formDialog.show = false;
     } else {
       const created = await store.createTrigger({
         title: triggerForm.title.trim(),
@@ -932,19 +921,13 @@ async function submitTriggerForm() {
         formDialog.show = false;
       }
     }
-  } catch (err) {
-    store.showSummarySnackbar?.({
-      title: t('error'),
-      subtitle: err?.response?.data?.message || t('an_error_occurred'),
-      icon: 'mdi-alert-circle-outline',
-      color: 'error',
-    });
   } finally {
     savingForm.value = false;
   }
 }
 
 function askAiAboutTrigger(trigger) {
+  if (!auth.canAccessAiChat) return;
   const prompt = t('ai_trigger_ask_ai_prompt', {
     title: trigger.title || '',
     formula: formatFormula(trigger),
@@ -1064,11 +1047,13 @@ function logsFor(triggerId) {
 }
 
 function confirmDelete(trigger) {
+  if (!auth.canDeleteAiTriggers) return;
   deleteDialog.trigger = trigger;
   deleteDialog.show = true;
 }
 
 async function executeDelete() {
+  if (!auth.canDeleteAiTriggers) return;
   const trig = deleteDialog.trigger;
   deleteDialog.show = false;
   if (trig) {

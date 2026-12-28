@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Route;
 | Every endpoint enforces strict zero-bypass fresh-DB RBAC via
 | ImageExtractionPermissionGuard (no is_super_admin shortcut).
 */
-Route::middleware(['auth:sanctum'])->prefix('ai/image-extract')->group(function () {
+Route::middleware(['auth:sanctum', 'check.ai.segment:chat'])->prefix('ai/image-extract')->group(function () {
     Route::get('/modules', [AiImageExtractionController::class, 'modules']);
     Route::post('/analyze', [AiImageExtractionController::class, 'analyze']);
     Route::get('/options/{module}', [AiImageExtractionController::class, 'options']);

@@ -633,6 +633,29 @@ export const useWebPush = defineStore('webPush', () => {
     if (eventData.model === 'RapportANouveau') {
       if (eventData.action === 'deleted') return;
       if (!isChefAccountingUser(auth, eventData)) return;
+    } else if (eventData.model === 'AiTriggerAlert' || eventData.model === 'AiTrigger') {
+      const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
+      const hasTriggersPerm = typeof auth.canViewAiTriggers === 'boolean'
+        ? auth.canViewAiTriggers
+        : (auth.user?.is_active !== false && perms.includes('ai.triggers.view'));
+      if (!hasTriggersPerm) return;
+      const rd = (eventData.record_data && typeof eventData.record_data === 'object') ? eventData.record_data : {};
+      const targetUserId = rd.target_user_id ?? rd.user_id;
+      if (targetUserId && (!auth.user?.id || Number(targetUserId) !== Number(auth.user.id))) return;
+      if (eventData.permission_key && !perms.includes(eventData.permission_key)) return;
+    } else if (
+      eventData.model === 'AiProactiveAlert' ||
+      eventData.model === 'AiProactiveAlertState' ||
+      eventData.model === 'AiProactiveReport'
+    ) {
+      const perms = Array.isArray(auth.user?.role?.permissions) ? auth.user.role.permissions : [];
+      const hasProactivePerm = typeof auth.canViewAiProactive === 'boolean'
+        ? auth.canViewAiProactive
+        : (auth.user?.is_active !== false && perms.includes('ai.proactive.view'));
+      if (!hasProactivePerm) return;
+      const rd = (eventData.record_data && typeof eventData.record_data === 'object') ? eventData.record_data : {};
+      const targetUserId = rd.target_user_id ?? rd.user_id;
+      if (targetUserId && (!auth.user?.id || Number(targetUserId) !== Number(auth.user.id))) return;
     } else if (eventData.permission_key && !auth.hasPermission(eventData.permission_key)) {
       return; // No permission for this module
     }

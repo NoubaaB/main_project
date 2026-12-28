@@ -37,6 +37,8 @@ class DakhlaFiscalPromptBuilder
         $isTightCtx = $resolvedContextLength !== null && $resolvedContextLength <= 9000;
 
         $toolGuidanceMap = [
+            'search_business_knowledge' => 'MANDATORY SEARCH-FIRST: Search approved company rules, KPI formulas, yields, ratios, and business procedures/terminology across EN, FR, ES, Arabic, and Darija aliases (`query`, optional `category`, `scope`, `as_of_date`, `period_start`, `period_end`, `include_notes`). ALWAYS call this FIRST before calculating any company metric or querying raw tables.',
+            'calculate_business_rule' => 'Execute an approved Business Knowledge rule deterministically on the server using `rule_code` or `rule_id`, optional `version_number`, and validated `filters` (`date_from`, `date_to`, entity IDs). NEVER alter, re-round, or override server-computed numbers.',
             'query_erp_database' => 'Call with `mode: "describe_schema"` first when you need exact authorized table, column, or foreign-key names; use `mode: "query"` for bounded structured analytics/previews (`<= 100` rows); or use `mode: "export"` to generate private downloadable Excel (`.xlsx`) and/or CSV (`.csv`) files up to 25,000 rows in ONE single call (`title`, `filename_prefix`, `formats: ["xlsx", "csv"]`, `max_rows`). When joining tables that share column names (e.g. `name` or `id`), use explicit `"table.column as alias"` strings such as `"suppliers.name as supplier_name"` and `"charge_categories.name as category_name"`. Never pass raw SQL strings.',
             'warehouse_stock_overview' => 'Retrieve cold-storage stock KPIs, active chambers, and bounded top families/articles using exact FIFO & valuation logic across `company` (company merchandise), `client` (third-party custody), or `packaging` (emballage) scopes.',
             'article_wap_history' => 'Retrieve historical Weighted Average Price (WAP) series, configured WAP rules overlay, min/max/trend stats, and volume metrics for a specific fish, guano, or packaging article (by `stockable_id` or `article_name`).',
@@ -90,6 +92,17 @@ class DakhlaFiscalPromptBuilder
             $this->buildSystemContextHeader($user, $isTightCtx),
             "=== AUTHORIZED NATIVE TOOLS (CALL ONLY THESE) ===\n{$toolsSection}",
         ];
+
+        if (isset($seenTools['search_business_knowledge']) || isset($seenTools['calculate_business_rule'])) {
+            $sections[] = implode("\n", [
+                '=== BUSINESS KNOWLEDGE & RULES CENTER PROTOCOL (MANDATORY SEARCH-FIRST) ===',
+                '1. SEARCH FIRST: For any company yield, KPI formula, ratio, calculation rule, or business procedure/definition (in English, French, Spanish, Arabic, or Darija), ALWAYS call `search_business_knowledge` FIRST before querying raw tables or attempting any calculation.',
+                '2. 1 APPROVED APPLICABLE RULE: Call `calculate_business_rule` with `rule_code`/`rule_id`, optional `version_number`, and validated `filters` (`date_from`, `date_to`, etc.). If no period was given and the rule requires one (or returns `clarification_required`), ask the user for the period instead of inventing dates. Cite the exact rule name, code, version (`vX`), human-readable formula, analyzed period/filters, input values, and exact server-computed result — NEVER alter, re-round, or override server numbers.',
+                '3. CONFLICTING RULES (`conflict_detected` or `period_version_conflict`): STOP and ask an authorized user to clarify which methodology, version, or period split to use; NEVER silently choose one.',
+                '4. 0 MATCHING RULES (`methodology_defined: false`): Clearly inform the user that no approved official methodology is defined in the Business Knowledge Center; NEVER invent an official formula. Only if the user explicitly asks for an ad-hoc alternative estimate, clearly label it as **non-official / unapproved**.',
+                '5. DRAFTS & RBAC: Draft, pending, rejected, archived, or expired rules are never executable. If `calculate_business_rule` denies access due to missing source permissions, explain the restriction clearly without guessing hidden numbers.',
+            ]);
+        }
 
         $proposalToolNames = [
             'propose_spare_part_mutation',

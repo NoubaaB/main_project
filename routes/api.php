@@ -13,6 +13,7 @@ use App\Http\Controllers\SejourRateController;
 use App\Http\Controllers\ShippingController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\Ai\AiAssistantController;
+use App\Http\Controllers\Ai\AiBusinessKnowledgeController;
 use App\Http\Controllers\Ai\AiExportController;
 use App\Http\Controllers\Ai\AiDataEntryController;
 use App\Http\Controllers\Ai\AiMutationFoundationController;
@@ -664,9 +665,47 @@ Route::middleware(["auth:sanctum"])->group(
         });
 
         // ═══════════════════════════════════════════
-        //  AI ASSISTANT & REAL-TIME TRIGGERS ROUTES
+        //  BUSINESS KNOWLEDGE & RULES CENTER ROUTES
         // ═══════════════════════════════════════════
-        Route::prefix('ai')->middleware('check.permission:ai_prompt.view')->group(function () {
+        Route::prefix('ai/business-knowledge')->group(function () {
+            Route::get('capabilities', [AiBusinessKnowledgeController::class, 'capabilities']);
+            Route::get('sources', [AiBusinessKnowledgeController::class, 'sources']);
+
+            Route::get('rules', [AiBusinessKnowledgeController::class, 'indexRules']);
+            Route::post('rules', [AiBusinessKnowledgeController::class, 'storeRule']);
+            Route::get('rules/{rule}', [AiBusinessKnowledgeController::class, 'showRule'])->whereNumber('rule');
+            Route::post('rules/{rule}/versions', [AiBusinessKnowledgeController::class, 'storeVersion'])->whereNumber('rule');
+            Route::post('rules/{rule}/rollback', [AiBusinessKnowledgeController::class, 'rollbackRule'])->whereNumber('rule');
+            Route::post('rules/{rule}/archive', [AiBusinessKnowledgeController::class, 'archiveRule'])->whereNumber('rule');
+
+            Route::put('versions/{version}', [AiBusinessKnowledgeController::class, 'updateVersion'])->whereNumber('version');
+            Route::post('versions/{version}/submit', [AiBusinessKnowledgeController::class, 'submitVersion'])->whereNumber('version');
+            Route::post('versions/{version}/approve', [AiBusinessKnowledgeController::class, 'approveVersion'])->whereNumber('version');
+            Route::post('versions/{version}/reject', [AiBusinessKnowledgeController::class, 'rejectVersion'])->whereNumber('version');
+            Route::post('versions/{version}/tests', [AiBusinessKnowledgeController::class, 'saveVersionTests'])->whereNumber('version');
+            Route::post('versions/{version}/run-tests', [AiBusinessKnowledgeController::class, 'runVersionTests'])->whereNumber('version');
+            Route::post('versions/{version}/preview-period', [AiBusinessKnowledgeController::class, 'previewPeriod'])->whereNumber('version');
+
+            Route::get('notes', [AiBusinessKnowledgeController::class, 'indexNotes']);
+            Route::post('notes', [AiBusinessKnowledgeController::class, 'storeNote']);
+            Route::put('notes/{note}', [AiBusinessKnowledgeController::class, 'updateNote'])->whereNumber('note');
+            Route::post('notes/{note}/submit', [AiBusinessKnowledgeController::class, 'submitNote'])->whereNumber('note');
+            Route::post('notes/{note}/approve', [AiBusinessKnowledgeController::class, 'approveNote'])->whereNumber('note');
+            Route::post('notes/{note}/reject', [AiBusinessKnowledgeController::class, 'rejectNote'])->whereNumber('note');
+            Route::post('notes/{note}/archive', [AiBusinessKnowledgeController::class, 'archiveNote'])->whereNumber('note');
+
+            Route::get('usage-logs', [AiBusinessKnowledgeController::class, 'usageLogs']);
+        });
+
+        // ═══════════════════════════════════════════
+        //  AI SEGMENT CAPABILITIES (FRESH DB, ZERO BYPASS)
+        // ═══════════════════════════════════════════
+        Route::get('ai/segments/capabilities', [AiAssistantController::class, 'segmentCapabilities']);
+
+        // ═══════════════════════════════════════════
+        //  AI CHAT SEGMENT ROUTES (EXPLICIT ZERO-BYPASS RBAC)
+        // ═══════════════════════════════════════════
+        Route::prefix('ai')->middleware(['check.ai.segment:chat'])->group(function () {
             // Models Discovery & On-Demand Loading
             Route::get('models', [AiAssistantController::class, 'models']);
             Route::post('models/load', [AiAssistantController::class, 'loadModel']);
@@ -721,29 +760,52 @@ Route::middleware(["auth:sanctum"])->group(
             Route::post('messages/bulk-delete', [AiAssistantController::class, 'bulkDeleteMessages']);
             Route::post('messages/{id}/feedback', [AiAssistantController::class, 'messageFeedback'])->whereNumber('id');
             Route::delete('messages/{id}', [AiAssistantController::class, 'deleteMessage'])->whereNumber('id');
+        });
 
-            // Real-Time Triggers & Watchers
-            Route::get('triggers', [AiTriggerController::class, 'index']);
-            Route::post('triggers', [AiTriggerController::class, 'store']);
-            Route::patch('triggers/{id}', [AiTriggerController::class, 'update'])->whereNumber('id');
-            Route::delete('triggers/{id}', [AiTriggerController::class, 'destroy'])->whereNumber('id');
-            Route::post('triggers/{id}/evaluate', [AiTriggerController::class, 'evaluate'])->whereNumber('id');
-            Route::get('triggers/{id}/logs', [AiTriggerController::class, 'logs'])->whereNumber('id');
+        // ═══════════════════════════════════════════
+        //  AI TRIGGERS SEGMENT ROUTES (EXPLICIT ZERO-BYPASS RBAC)
+        // ═══════════════════════════════════════════
+        Route::prefix('ai/triggers')->group(function () {
+            Route::get('/', [AiTriggerController::class, 'index'])
+                ->middleware(['check.ai.segment:triggers.view']);
+            Route::get('/{id}/logs', [AiTriggerController::class, 'logs'])
+                ->whereNumber('id')
+                ->middleware(['check.ai.segment:triggers.view']);
+            Route::post('/', [AiTriggerController::class, 'store'])
+                ->middleware(['check.ai.segment:triggers.create']);
+            Route::patch('/{id}', [AiTriggerController::class, 'update'])
+                ->whereNumber('id')
+                ->middleware(['check.ai.segment:triggers.edit']);
+            Route::post('/{id}/evaluate', [AiTriggerController::class, 'evaluate'])
+                ->whereNumber('id')
+                ->middleware(['check.ai.segment:triggers.edit']);
+            Route::delete('/{id}', [AiTriggerController::class, 'destroy'])
+                ->whereNumber('id')
+                ->middleware(['check.ai.segment:triggers.delete']);
+        });
 
-            // Proactive AI Agent (Read-Only Monitoring, Alerts, Reports & Proposal Handoff)
-            Route::get('proactive/alerts', [AiProactiveController::class, 'alerts']);
-            Route::get('proactive/alerts/{alertUuid}', [AiProactiveController::class, 'showAlert'])
-                ->where('alertUuid', '[A-Za-z0-9\-]+');
-            Route::post('proactive/run', [AiProactiveController::class, 'runMonitors']);
-            Route::post('proactive/alerts/{alert}/read', [AiProactiveController::class, 'markRead'])->whereNumber('alert');
-            Route::post('proactive/alerts/{alert}/dismiss', [AiProactiveController::class, 'dismiss'])->whereNumber('alert');
-            Route::post('proactive/alerts/{alert}/prepare-proposal', [AiProactiveController::class, 'prepareProposal'])->whereNumber('alert');
-            Route::get('proactive/preferences', [AiProactiveController::class, 'preferences']);
-            Route::put('proactive/preferences', [AiProactiveController::class, 'updatePreferences']);
-            Route::get('proactive/observability', [AiProactiveController::class, 'observability']);
-            Route::get('proactive/reports', [AiProactiveController::class, 'reports']);
-            Route::post('proactive/reports/daily', [AiProactiveController::class, 'generateDailyReport']);
-            Route::get('proactive/reports/{report}/export', [AiProactiveController::class, 'exportReport'])->whereNumber('report');
+        // ═══════════════════════════════════════════
+        //  AI PROACTIVE / ALERTS SEGMENT ROUTES (EXPLICIT ZERO-BYPASS RBAC)
+        // ═══════════════════════════════════════════
+        Route::prefix('ai/proactive')->group(function () {
+            Route::middleware(['check.ai.segment:proactive.view'])->group(function () {
+                Route::get('alerts', [AiProactiveController::class, 'alerts']);
+                Route::get('alerts/{alertUuid}', [AiProactiveController::class, 'showAlert'])
+                    ->where('alertUuid', '[A-Za-z0-9\-]+');
+                Route::post('alerts/{alert}/read', [AiProactiveController::class, 'markRead'])->whereNumber('alert');
+                Route::post('alerts/{alert}/dismiss', [AiProactiveController::class, 'dismiss'])->whereNumber('alert');
+                Route::post('alerts/{alert}/prepare-proposal', [AiProactiveController::class, 'prepareProposal'])->whereNumber('alert');
+                Route::get('preferences', [AiProactiveController::class, 'preferences']);
+                Route::put('preferences', [AiProactiveController::class, 'updatePreferences']);
+                Route::get('observability', [AiProactiveController::class, 'observability']);
+                Route::get('reports', [AiProactiveController::class, 'reports']);
+                Route::get('reports/{report}/export', [AiProactiveController::class, 'exportReport'])->whereNumber('report');
+            });
+
+            Route::middleware(['check.ai.segment:proactive.run'])->group(function () {
+                Route::post('run', [AiProactiveController::class, 'runMonitors']);
+                Route::post('reports/daily', [AiProactiveController::class, 'generateDailyReport']);
+            });
         });
     }
 );

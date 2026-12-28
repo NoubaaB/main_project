@@ -174,17 +174,17 @@ class AuditPermissionGuard
         'Role' => ['users.manage', 'users.roles'],
 
         // AI Assistant & Proactive Monitoring
-        'AiToolCall' => ['ai_prompt.view'],
-        'AiAttachment' => ['ai_prompt.view'],
-        'AiConversation' => ['ai_prompt.view'],
-        'AiMessage' => ['ai_prompt.view'],
-        'AiTrigger' => ['ai_prompt.view'],
-        'AiTriggerLog' => ['ai_prompt.view'],
-        'AiTriggerAlert' => ['ai_prompt.view'],
-        'AiProactiveRun' => ['ai_prompt.view'],
-        'AiProactiveReport' => ['ai_prompt.view'],
-        'AiChangeEvaluation' => ['ai_prompt.view'],
-        'AiProactiveAlert' => ['ai_prompt.view'],
+        'AiToolCall' => ['ai_prompt.view', 'ai.chat.view'],
+        'AiAttachment' => ['ai_prompt.view', 'ai.chat.view'],
+        'AiConversation' => ['ai_prompt.view', 'ai.chat.view'],
+        'AiMessage' => ['ai_prompt.view', 'ai.chat.view'],
+        'AiTrigger' => ['ai_prompt.view', 'ai.triggers.view'],
+        'AiTriggerLog' => ['ai_prompt.view', 'ai.triggers.view'],
+        'AiTriggerAlert' => ['ai_prompt.view', 'ai.triggers.view'],
+        'AiProactiveRun' => ['ai_prompt.view', 'ai.proactive.view'],
+        'AiProactiveReport' => ['ai_prompt.view', 'ai.proactive.view'],
+        'AiChangeEvaluation' => ['ai_prompt.view', 'ai.proactive.view'],
+        'AiProactiveAlert' => ['ai_prompt.view', 'ai.proactive.view'],
 
         // AI Mutations & Data Entry
         'AiMutationAuditLog' => ['ai.mutations.view_audit'],

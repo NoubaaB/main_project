@@ -555,8 +555,8 @@ it('analyzes >200-row spreadsheets across summary, filter, aggregate, and anomal
         'total_price' => 7000.0,
     ]);
 
-    // Super Admin with full access
-    $superAdmin = p3RoleUser('SuperAdmin', [], true);
+    // Super Admin with explicit Chat opt-in and full ERP access
+    $superAdmin = p3RoleUser('SuperAdmin', ['ai.chat.view'], true);
     Sanctum::actingAs($superAdmin);
 
     // 260 rows (+ 1 duplicate row appended = 261 rows; row 5 has -25 kg, row 10 has empty article)
@@ -711,7 +711,7 @@ it('supports inspect_attachment list/summary/excerpt/search modes and scanned PD
 });
 
 it('manages incognito expiration vs persisted conversation linking, blocks ai_attachments from ERP SQL/CRUD, and stays read-only', function () {
-    $superAdmin = p3RoleUser('Phase3ReadOnlyAdmin', [], true);
+    $superAdmin = p3RoleUser('Phase3ReadOnlyAdmin', ['ai.chat.view'], true);
     Sanctum::actingAs($superAdmin);
 
     // 1. Incognito upload gets 30-minute expires_at

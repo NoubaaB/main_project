@@ -17,11 +17,14 @@ const MODULE_PRIVATE_CHANNELS = [
 const WS_DEDUP_TTL_MS = 10000;
 const _recentWsEvents = new Map();
 const AI_SILENT_WS_MODELS = new Set([
+    'AiTrigger',
     'AiProactiveAlert',
     'AiProactiveAlertState',
     'AiProactiveReport',
     'AiMutationProposal',
     'AiDataEntryBatch',
+    'AiBusinessRule',
+    'AiBusinessKnowledgeNote',
 ]);
 
 const BOOTSTRAP_REFERENCE_MODELS = new Set([
@@ -169,6 +172,10 @@ const MODEL_HEX_COLOR_MAP = Object.freeze({
     SparePart: '#2563EB',
     SparePartCategory: '#2563EB',
     SparePartMovement: '#2563EB',
+    AiTrigger: '#42A5F5',
+    AiTriggerAlert: '#42A5F5',
+    AiBusinessRule: '#42A5F5',
+    AiBusinessKnowledgeNote: '#42A5F5',
 });
 
 function hasExplicitWsRolePermission(auth, permissionKey) {
@@ -411,6 +418,16 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             if (hasExplicitWsRolePermission(auth, 'accounting.fec.view')) {
                 targets.push('accounting-fec');
             }
+            if (hasExplicitWsRolePermission(auth, 'ai.business_knowledge.view')) {
+                targets.push('ai-business-knowledge');
+            } else if (this._privateChannels['ai-business-knowledge']) {
+                try {
+                    window.Echo.leave('ai-business-knowledge');
+                } catch (_) {
+                    // ignore
+                }
+                delete this._privateChannels['ai-business-knowledge'];
+            }
             if (isChefAccountingUser(auth) || auth.hasPermission?.('supplier_invoices.view') || auth.hasPermission?.('supplier_invoices.settlement')) {
                 targets.push('supplier-invoices');
             }
@@ -570,11 +587,40 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             const normalizedModel = rawModel.split(/[\\/]/).pop();
             const isChargeReminderModel = normalizedModel === 'ChargeReminder' || normalizedModel === 'charge_reminder';
             const isAccountingFecModel = ACCOUNTING_FEC_WS_MODELS.has(normalizedModel);
+            const isBusinessKnowledgeModel = normalizedModel === 'AiBusinessRule' || normalizedModel === 'AiBusinessKnowledgeNote';
+            const isAiTriggerModel = normalizedModel === 'AiTrigger' || normalizedModel === 'AiTriggerAlert';
+            const isAiProactiveModel = (
+                normalizedModel === 'AiProactiveAlert' ||
+                normalizedModel === 'AiProactiveAlertState' ||
+                normalizedModel === 'AiProactiveReport'
+            );
             const isAiSilentModel = AI_SILENT_WS_MODELS.has(normalizedModel);
             const hasAccountingFecPerm = !isAccountingFecModel
                 ? hasPerm
                 : (
                     hasExplicitWsRolePermission(auth, 'accounting.fec.view') &&
+                    (!data.permission_key || hasExplicitWsRolePermission(auth, data.permission_key))
+                );
+            const hasBusinessKnowledgePerm = !isBusinessKnowledgeModel
+                ? hasPerm
+                : (
+                    hasExplicitWsRolePermission(auth, 'ai.business_knowledge.view') &&
+                    (!data.permission_key || hasExplicitWsRolePermission(auth, data.permission_key))
+                );
+            const hasAiTriggerPerm = !isAiTriggerModel
+                ? hasPerm
+                : (
+                    (typeof auth.canViewAiTriggers === 'boolean'
+                        ? auth.canViewAiTriggers
+                        : hasExplicitWsRolePermission(auth, 'ai.triggers.view')) &&
+                    (!data.permission_key || hasExplicitWsRolePermission(auth, data.permission_key))
+                );
+            const hasAiProactivePerm = !isAiProactiveModel
+                ? hasPerm
+                : (
+                    (typeof auth.canViewAiProactive === 'boolean'
+                        ? auth.canViewAiProactive
+                        : hasExplicitWsRolePermission(auth, 'ai.proactive.view')) &&
                     (!data.permission_key || hasExplicitWsRolePermission(auth, data.permission_key))
                 );
             const hasChargeReminderPerm = !isChargeReminderModel
@@ -678,22 +724,22 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     }
                 } else if (data.model === 'AiTriggerAlert') {
                     const targetUserId = rd.target_user_id ?? rd.user_id;
-                    const isIntendedUser = !targetUserId || !auth.user?.id || Number(targetUserId) === Number(auth.user.id) || auth.isSuperAdmin;
-                    shouldAlertUser = Boolean(hasPerm && isIntendedUser);
+                    const isIntendedUser = !targetUserId || (Boolean(auth.user?.id) && Number(targetUserId) === Number(auth.user.id));
+                    shouldAlertUser = Boolean(hasAiTriggerPerm && isIntendedUser);
                     if (shouldAlertUser) {
                         const alertTitle = rd.title || t('notification_ai_trigger_alert');
                         const valSuffix = rd.current_value !== undefined && rd.threshold !== undefined
                             ? ` (${rd.current_value}${rd.unit ? ' ' + rd.unit : ''} / ${rd.threshold}${rd.unit ? ' ' + rd.unit : ''})`
                             : '';
                         const alertText = rd.message ? `${alertTitle}: ${rd.message}${valSuffix}` : `${alertTitle}${valSuffix}`;
-                        this.showSnackbar(alertText, 'info');
+                        this.showSnackbar(alertText, '#42A5F5');
                         try {
                             const toastStore = useNotification();
                             toastStore.push({
                                 title: alertTitle,
                                 message: rd.message || '',
                                 icon: 'mdi-robot-excited-outline',
-                                color: 'info',
+                                color: '#42A5F5',
                                 fields: [
                                     rd.current_value !== undefined
                                         ? { label: t('ai_trigger_current_value'), value: `${rd.current_value}${rd.unit ? ' ' + rd.unit : ''}`, icon: 'mdi-chart-line' }
@@ -797,7 +843,7 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
             }
 
             // Always update local Pinia stores (both single-record patches and bulk summary refetches)
-            if (!isAiSilentModel && (!isAccountingFecModel || hasAccountingFecPerm)) {
+            if (!isAiSilentModel && (!isAccountingFecModel || hasAccountingFecPerm) && (!isBusinessKnowledgeModel || hasBusinessKnowledgePerm)) {
                 this.updateLocalStore(data);
             }
 
@@ -856,7 +902,12 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
 
             // Emit event for DataTable-based pages (Charge, Production, Shipping, Warehouses, etc.) to patch surgically.
             // Attach _isOwnAction (without setting _local) so pages refresh data while suppressing duplicate actor snackbars.
-            if (!isAccountingFecModel || hasAccountingFecPerm) {
+            if (
+                (!isAccountingFecModel || hasAccountingFecPerm) &&
+                (!isBusinessKnowledgeModel || hasBusinessKnowledgePerm) &&
+                (!isAiTriggerModel || hasAiTriggerPerm) &&
+                (!isAiProactiveModel || hasAiProactivePerm)
+            ) {
                 const emittedData = isOwnAction && !isLocal
                     ? { ...data, _isOwnAction: true }
                     : data;

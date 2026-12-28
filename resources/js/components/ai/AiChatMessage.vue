@@ -1885,6 +1885,7 @@
                       </div>
                     </div>
                     <v-btn
+                      v-if="auth.canViewAiTriggers"
                       type="button"
                       size="x-small"
                       variant="tonal"
@@ -2071,6 +2072,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useTheme } from 'vuetify';
 import DOMPurify from 'dompurify';
+import { useAuth } from '@/stores/Auth';
 import { useAiChat } from '@/stores/aiChat';
 import { stripLeakedToolCallXml } from '@/utils/aiContentSanitizer';
 import AiSkeletonLoaders from './AiSkeletonLoaders.vue';
@@ -2109,6 +2111,7 @@ const emit = defineEmits([
 ]);
 
 const { t, locale } = useI18n();
+const auth = useAuth();
 const store = useAiChat();
 
 let theme = null;

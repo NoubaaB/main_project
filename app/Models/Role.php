@@ -38,10 +38,56 @@ class Role extends Model
     ];
 
     /**
+     * Business Knowledge & Rules Center permissions requiring explicit role opt-in
+     * (never granted implicitly via super-admin bypass or wildcard *.manage).
+     */
+    public const AI_BUSINESS_KNOWLEDGE_PERMISSIONS = [
+        'ai.business_knowledge.view',
+        'ai.business_knowledge.use',
+        'ai.business_knowledge.create',
+        'ai.business_knowledge.edit',
+        'ai.business_knowledge.test',
+        'ai.business_knowledge.approve',
+        'ai.business_knowledge.archive',
+    ];
+
+    /**
+     * AI Chat segment permissions requiring explicit role opt-in
+     * (never granted implicitly via super-admin bypass or wildcard *.manage).
+     */
+    public const AI_CHAT_PERMISSIONS = [
+        'ai.chat.view',
+    ];
+
+    /**
+     * AI Triggers & Watchers segment permissions requiring explicit role opt-in
+     * (never granted implicitly via super-admin bypass or wildcard *.manage).
+     */
+    public const AI_TRIGGER_PERMISSIONS = [
+        'ai.triggers.view',
+        'ai.triggers.create',
+        'ai.triggers.edit',
+        'ai.triggers.delete',
+    ];
+
+    /**
+     * AI Proactive Monitoring & Alerts segment permissions requiring explicit role opt-in
+     * (never granted implicitly via super-admin bypass or wildcard *.manage).
+     */
+    public const AI_PROACTIVE_PERMISSIONS = [
+        'ai.proactive.view',
+        'ai.proactive.run',
+    ];
+
+    /**
      * All explicit opt-in permissions across the application (never bypassed by is_super_admin).
      */
     public const EXPLICIT_OPT_IN_PERMISSIONS = [
+        ...self::AI_CHAT_PERMISSIONS,
+        ...self::AI_TRIGGER_PERMISSIONS,
+        ...self::AI_PROACTIVE_PERMISSIONS,
         ...self::AI_MUTATION_PERMISSIONS,
+        ...self::AI_BUSINESS_KNOWLEDGE_PERMISSIONS,
         ...self::ACCOUNTING_FEC_PERMISSIONS,
     ];
 
@@ -58,7 +104,11 @@ class Role extends Model
      */
     public static function isExplicitOptInPermission(string $key): bool
     {
-        return str_starts_with($key, 'ai.mutations.')
+        return str_starts_with($key, 'ai.chat.')
+            || str_starts_with($key, 'ai.triggers.')
+            || str_starts_with($key, 'ai.proactive.')
+            || str_starts_with($key, 'ai.mutations.')
+            || str_starts_with($key, 'ai.business_knowledge.')
             || str_starts_with($key, 'accounting.fec.')
             || in_array($key, self::EXPLICIT_OPT_IN_PERMISSIONS, true);
     }
@@ -107,7 +157,11 @@ class Role extends Model
             'ai.select_model',
             'ai.view_thinking',
             'ai.view_sql',
+            ...self::AI_CHAT_PERMISSIONS,
+            ...self::AI_TRIGGER_PERMISSIONS,
+            ...self::AI_PROACTIVE_PERMISSIONS,
             ...self::AI_MUTATION_PERMISSIONS,
+            ...self::AI_BUSINESS_KNOWLEDGE_PERMISSIONS,
 
             // User & Role Management
             'users.manage',
@@ -235,7 +289,11 @@ class Role extends Model
             'dashboard' => ['dashboard.view'],
             'user_statistics' => ['user_statistics.view'],
             'ai_prompt' => ['ai_prompt.view', 'ai.select_model', 'ai.view_thinking', 'ai.view_sql'],
+            'ai_chat' => self::AI_CHAT_PERMISSIONS,
+            'ai_triggers' => self::AI_TRIGGER_PERMISSIONS,
+            'ai_proactive' => self::AI_PROACTIVE_PERMISSIONS,
             'ai_mutations' => self::AI_MUTATION_PERMISSIONS,
+            'ai_business_knowledge' => self::AI_BUSINESS_KNOWLEDGE_PERMISSIONS,
             'user_management' => ['users.manage', 'users.roles'],
             'charges' => [
                 'charges.view',
