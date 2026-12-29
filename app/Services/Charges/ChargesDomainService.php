@@ -30,6 +30,7 @@ use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
+use App\Support\DetailStockRegimeValidator;
 use App\Support\FishProcessTypeFilterHelper;
 use App\Support\TransactionAfterCommit;
 use App\Traits\BroadcastsModelChanges;
@@ -341,7 +342,7 @@ class ChargesDomainService
      *
      * @throws ValidationException
      */
-    public function normalizeAndComputeCharge(array $input, bool $allowClientTvaOverride = true): array
+    public function normalizeAndComputeCharge(array $input, bool $allowClientTvaOverride = true, ?int $ignoreChargeId = null): array
     {
         $guardrails = $this->chargeGuardrails();
         $requiredCurrency = strtoupper((string) ($guardrails['currency'] ?? 'MAD'));
@@ -399,6 +400,22 @@ class ChargesDomainService
 
         $validated = $validator->validate();
         $this->validateHeaderForeignKeys($validated);
+
+        $grandfatheredPairs = $ignoreChargeId !== null
+            ? DetailStockRegimeValidator::buildGrandfatheredPairs(
+                DetailCharge::query()
+                    ->where('charge_id', $ignoreChargeId)
+                    ->whereNull('deleted_at')
+                    ->get(['detail_charge_category_id', 'warehouse_id']),
+                'detail_charge_category_id'
+            )
+            : [];
+        DetailStockRegimeValidator::validateDetails(
+            $validated['details'],
+            DetailChargeCategory::class,
+            'detail_charge_category_id',
+            $grandfatheredPairs
+        );
 
         $date = Carbon::parse((string) $validated['date'])->toDateString();
         $receptionTracking = $this->normalizeTrackingList($validated['reception_tracking_number'] ?? null);
@@ -751,7 +768,7 @@ class ChargesDomainService
             ]);
         }
 
-        $normalized = $this->normalizeAndComputeCharge($payload, $allowClientTvaOverride);
+        $normalized = $this->normalizeAndComputeCharge($payload, $allowClientTvaOverride, (int) $charge->id);
         $header = $normalized['header'];
         $totals = $normalized['totals'];
 

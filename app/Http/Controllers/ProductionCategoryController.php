@@ -34,6 +34,7 @@ class ProductionCategoryController extends Controller
             'enable_clients' => 'boolean',
             'enable_invoices' => 'boolean',
             'enable_quality_control' => 'boolean',
+            'enable_detail_package' => 'boolean',
         ]);
         $cat = $this->withoutObserverBroadcast(['ProductionCategory'], fn () => ProductionCategory::create($data));
         $this->broadcastChange('ProductionCategory', 'created', $cat->id, $cat->toArray());
@@ -60,10 +61,12 @@ class ProductionCategoryController extends Controller
             'enable_clients' => 'boolean',
             'enable_invoices' => 'boolean',
             'enable_quality_control' => 'boolean',
+            'enable_detail_package' => 'boolean',
             'enable_sell_tracking_number' => 'boolean',
         ]);
+        $oldData = $productionCategory->toArray();
         $this->withoutObserverBroadcast(['ProductionCategory'], fn () => $productionCategory->update($data));
-        $this->broadcastChange('ProductionCategory', 'updated', $productionCategory->id, $productionCategory->toArray());
+        $this->broadcastChange('ProductionCategory', 'updated', $productionCategory->id, $productionCategory->toArray(), $oldData);
         return response()->json(['production_category' => $productionCategory]);
     }
 

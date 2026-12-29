@@ -740,6 +740,7 @@
                           :stockable-type="resolveLineArticleType('charges', line)"
                           :stockable-id="line.stockable_id"
                           :warehouse-id="line.warehouse_id"
+                          :allowed-stock-regimes="getLineAllowedStockRegimes('charges', line)"
                           :requested-qty="resolveLineArticleType('charges', line) === 'PackageType' ? line.nbr_box : line.weight"
                           :local-deductions="computeLocalLotDeductions(idx)"
                           :refresh-trigger="warehouseStore.lotVersion"
@@ -849,8 +850,10 @@
                       <v-col cols="6" sm="6">
                         <v-autocomplete
                           v-model="line.warehouse_id"
-                          :items="warehouseItems"
+                          :items="getWarehouseItemsForLine('charges', line)"
                           :label="$t('warehouse')"
+                          :hint="getLineRegimeHintText('charges', line)"
+                          :persistent-hint="Boolean(getLineRegimeHintText('charges', line))"
                           variant="outlined"
                           density="compact"
                           rounded
@@ -1196,6 +1199,7 @@
                           :stockable-type="resolveLineArticleType('shippings', line)"
                           :stockable-id="line.stockable_id"
                           :warehouse-id="line.warehouse_id"
+                          :allowed-stock-regimes="getLineAllowedStockRegimes('shippings', line)"
                           :requested-qty="resolveLineArticleType('shippings', line) === 'PackageType' ? line.nbr_box : line.weight"
                           :local-deductions="computeLocalLotDeductions(idx)"
                           :refresh-trigger="warehouseStore.lotVersion"
@@ -1209,8 +1213,10 @@
                       <v-col cols="12" sm="6">
                         <v-autocomplete
                           v-model="line.warehouse_id"
-                          :items="warehouseItems"
+                          :items="getWarehouseItemsForLine('shippings', line)"
                           :label="$t('warehouse')"
+                          :hint="getLineRegimeHintText('shippings', line)"
+                          :persistent-hint="Boolean(getLineRegimeHintText('shippings', line))"
                           variant="outlined"
                           density="compact"
                           rounded
@@ -1617,6 +1623,7 @@
                           :stockable-type="resolveLineArticleType('production', line)"
                           :stockable-id="line.stockable_id"
                           :warehouse-id="line.warehouse_id"
+                          :allowed-stock-regimes="getLineAllowedStockRegimes('production', line)"
                           :requested-qty="resolveLineArticleType('production', line) === 'PackageType' ? line.nbr_box : line.weight"
                           :local-deductions="computeLocalLotDeductions(idx)"
                           :refresh-trigger="warehouseStore.lotVersion"
@@ -1630,8 +1637,10 @@
                       <v-col cols="12" sm="6">
                         <v-autocomplete
                           v-model="line.warehouse_id"
-                          :items="warehouseItems"
+                          :items="getWarehouseItemsForLine('production', line)"
                           :label="$t('warehouse')"
+                          :hint="getLineRegimeHintText('production', line)"
+                          :persistent-hint="Boolean(getLineRegimeHintText('production', line))"
                           variant="outlined"
                           density="compact"
                           rounded
@@ -2575,6 +2584,12 @@ import { useSection } from '@/stores/Section';
 import { useBankName } from '@/stores/BankName';
 import { useCompanySettings } from '@/stores/CompanySettings';
 import LotBonSelector from '@/components/warehouses/shared/LotBonSelector.vue';
+import {
+  filterWarehousesByAllowedStockRegimes,
+  isWarehouseAllowedByStockRegimes,
+  normalizeAllowedStockRegimes,
+  getStockRegimeMeta,
+} from '@/utils/warehouseSelectHelper';
 
 defineOptions({ name: 'AiImageExtractionFormDialog' });
 
@@ -3106,10 +3121,29 @@ const chargeCategoryItems = computed(() => mergeCatalog(props.options?.charge_ca
 const shippingCategoryItems = computed(() => mergeCatalog(props.options?.shipping_categories, shippingCatStore.list));
 const productionCategoryItems = computed(() => mergeCatalog(props.options?.production_categories, prodCatStore.list));
 
+function mergeDetailCategoriesWithStore(optList, storeList) {
+  const storeById = new Map();
+  (Array.isArray(storeList) ? storeList : []).forEach((item) => {
+    if (item && item.id != null) storeById.set(Number(item.id), item);
+  });
+  if (Array.isArray(optList) && optList.length > 0) {
+    return optList.map((item) => {
+      const storeRec = storeById.get(Number(item.id));
+      if (!storeRec) return item;
+      return {
+        ...storeRec,
+        ...item,
+        allowed_stock_regimes: item.allowed_stock_regimes !== undefined
+          ? item.allowed_stock_regimes
+          : storeRec.allowed_stock_regimes,
+      };
+    });
+  }
+  return Array.isArray(storeList) ? storeList : [];
+}
+
 const rawDetailChargeCats = computed(() =>
-  Array.isArray(props.options?.detail_charge_categories) && props.options.detail_charge_categories.length > 0
-    ? props.options.detail_charge_categories
-    : (detailChargeCatStore.list || [])
+  mergeDetailCategoriesWithStore(props.options?.detail_charge_categories, detailChargeCatStore.list)
 );
 const filteredDetailChargeCategoryItems = computed(() => {
   const catId = form.charge_category_id ? Number(form.charge_category_id) : null;
@@ -3120,9 +3154,7 @@ const filteredDetailChargeCategoryItems = computed(() => {
 });
 
 const rawDetailShippingCats = computed(() =>
-  Array.isArray(props.options?.detail_shipping_categories) && props.options.detail_shipping_categories.length > 0
-    ? props.options.detail_shipping_categories
-    : (detailShippingCatStore.list || [])
+  mergeDetailCategoriesWithStore(props.options?.detail_shipping_categories, detailShippingCatStore.list)
 );
 const filteredDetailShippingCategoryItems = computed(() => {
   const catId = form.shipping_category_id ? Number(form.shipping_category_id) : null;
@@ -3133,9 +3165,7 @@ const filteredDetailShippingCategoryItems = computed(() => {
 });
 
 const rawDetailProdCats = computed(() =>
-  Array.isArray(props.options?.detail_production_categories) && props.options.detail_production_categories.length > 0
-    ? props.options.detail_production_categories
-    : (detailProdCatStore.list || [])
+  mergeDetailCategoriesWithStore(props.options?.detail_production_categories, detailProdCatStore.list)
 );
 const filteredDetailProductionCategoryItems = computed(() => {
   const catId = form.production_category_id ? Number(form.production_category_id) : null;
@@ -3153,12 +3183,63 @@ const originItems = computed(() => mergeCatalog(props.options?.origins, auth.ori
 const truckItems = computed(() => mergeCatalog(props.options?.trucks, auth.truck?.list, (tr) => ({ title: tr.registration_plate || tr.name || `#${tr.id}`, value: tr.id })));
 const packageTypeItems = computed(() => mergeCatalog(props.options?.package_types, auth.package_type?.list));
 
-const warehouseItems = computed(() => {
-  const raw = Array.isArray(props.options?.warehouses) && props.options.warehouses.length > 0
-    ? props.options.warehouses
-    : (auth.warehouse?.list || []).filter((w) => String(w.stock_type || '').toLowerCase() !== 'spare_parts');
-  return raw.map((w) => ({ title: w.name || `#${w.id}`, value: w.id }));
+const rawMerchandiseWarehouses = computed(() => {
+  const storeList = (warehouseStore.list?.length ? warehouseStore.list : (auth.warehouse?.list || []))
+    .filter((w) => w && String(w.stock_type || '').toLowerCase() !== 'spare_parts');
+  const storeById = new Map();
+  storeList.forEach((w) => {
+    if (w && w.id != null) storeById.set(Number(w.id), w);
+  });
+
+  if (Array.isArray(props.options?.warehouses) && props.options.warehouses.length > 0) {
+    return props.options.warehouses
+      .filter((w) => w && String(w.stock_type || '').toLowerCase() !== 'spare_parts')
+      .map((w) => {
+        const storeRec = storeById.get(Number(w.id));
+        if (!storeRec) return w;
+        return {
+          ...storeRec,
+          ...w,
+          stock_type: w.stock_type !== undefined ? w.stock_type : storeRec.stock_type,
+          warehouse_type: w.warehouse_type !== undefined ? w.warehouse_type : storeRec.warehouse_type,
+          is_carton_source: w.is_carton_source !== undefined ? w.is_carton_source : storeRec.is_carton_source,
+        };
+      });
+  }
+  return storeList;
 });
+
+const warehouseItems = computed(() =>
+  rawMerchandiseWarehouses.value.map((w) => ({ title: w.name || `#${w.id}`, value: w.id, raw: w }))
+);
+
+function getLineAllowedStockRegimes(mod, line) {
+  const cat = findDetailCategoryObj(mod, line);
+  return normalizeAllowedStockRegimes(cat?.allowed_stock_regimes);
+}
+
+function getLineRegimeHintText(mod, line) {
+  const regimes = getLineAllowedStockRegimes(mod, line);
+  if (!regimes.length) return '';
+  const labels = regimes.map((r) => getStockRegimeMeta(r, t).title);
+  return `${t('warehouse_filtered_by_regime_hint')}: ${labels.join(', ')}`;
+}
+
+function getWarehouseItemsForLine(mod, line) {
+  const allowedRegimes = getLineAllowedStockRegimes(mod, line);
+  const filtered = filterWarehousesByAllowedStockRegimes(
+    rawMerchandiseWarehouses.value,
+    allowedRegimes,
+    { preserveWarehouseId: line?.warehouse_id ?? null }
+  );
+  return filtered.map((w) => ({
+    title: w._preservedOutsideRegime
+      ? `${w.name || '#' + w.id} (${t('historical_warehouse_outside_regime')})`
+      : (w.name || `#${w.id}`),
+    value: w.id,
+    raw: w,
+  }));
+}
 
 function getStockableItems(articleType) {
   if (articleType === 'GuanoType') {
@@ -3315,6 +3396,17 @@ function onDetailCategorySelected(mod, line) {
     line.stockable_id = null;
     line.selected_balance_id = null;
     line.entry_bon = null;
+  }
+  const allowedRegimes = normalizeAllowedStockRegimes(cat.allowed_stock_regimes);
+  if (line.warehouse_id != null && allowedRegimes.length > 0) {
+    const whObj = rawMerchandiseWarehouses.value.find((w) => Number(w.id) === Number(line.warehouse_id));
+    if (!isWarehouseAllowedByStockRegimes(whObj, allowedRegimes)) {
+      line.warehouse_id = null;
+      if (isLineStockOut(mod, line)) {
+        line.selected_balance_id = null;
+        line.entry_bon = null;
+      }
+    }
   }
 }
 

@@ -34,11 +34,21 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import ProductionCategoryManagement from '@/components/parameters/ProductionCategoryManagement/index.vue';
 import DetailProductionCategoryManagement from '@/components/parameters/DetailProductionCategoryManagement/index.vue';
 
+const productionMgmtTabMixin = createSegmentedTabMixin({
+  routeNames: 'production_management',
+  prop: 'activeTab',
+  defaultTab: 'categories',
+  toQuery: (val) => (val === 'details' ? 'details' : null),
+  fromQuery: (q) => (q === 'details' ? 'details' : 'categories'),
+});
+
 export default {
   name: 'ProductionManagement',
+  mixins: [productionMgmtTabMixin],
   components: { SegmentedPillToggle, ProductionCategoryManagement, DetailProductionCategoryManagement },
   data() {
     return {

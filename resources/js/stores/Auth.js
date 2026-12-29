@@ -222,6 +222,7 @@ export const useAuth = defineStore("Auth", {
       this.package_type.list = response.data.package_types;
       this.guano_type.list = response.data.guano_types;
       this.warehouse.list = response.data.warehouses;
+      this.warehouse.categories = response.data.warehouse_categories || [];
       this.charge_category.list = response.data.charge_categories;
       this.sell_category.list = response.data.shipping_categories;
       this.client.list = response.data.clients;

@@ -16,9 +16,19 @@ import {
   getWsReconnectSeq,
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
+
+const supplierSettlementTabMixin = createSegmentedTabMixin({
+  routeNames: 'supplier_settlement',
+  prop: 'activeTab',
+  defaultTab: 'balance',
+  toQuery: (val) => (val === 'analytics' ? 'analytics' : null),
+  fromQuery: (q) => (q === 'analytics' ? 'analytics' : 'balance'),
+});
 
 export default {
   name: 'SupplierSettlement',
+  mixins: [supplierSettlementTabMixin],
   data() {
     return {
       _isActive: true,
@@ -714,7 +724,7 @@ export default {
     '$route.query': {
       deep: true,
       handler(q) {
-        if (!this._isActive) return;
+        if (!this._isActive || this.$route?.name !== 'supplier_settlement') return;
         const changed = this.applyRouteQuery(q);
         if (changed) {
           this.loadYear();
@@ -814,7 +824,9 @@ export default {
       if (query.invoice_id !== undefined && query.invoice_id !== null && query.invoice_id !== '') {
         const invId = Number(query.invoice_id);
         if (invId > 0) {
-          this.activeTab = 'balance';
+          if (!query.tab) {
+            this.activeTab = 'balance';
+          }
           if (!this.selectedInvoices.includes(invId)) {
             this.selectedInvoices = [invId];
           }

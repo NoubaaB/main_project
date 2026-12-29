@@ -21,6 +21,9 @@ return new class extends Migration
             $table->decimal('manipulation_in_amount', 14, 2)->default(0)->comment('Manipulation fee for stock in (MAD)');
             $table->decimal('manipulation_out_amount', 14, 2)->default(0)->comment('Manipulation fee for stock out (MAD)');
             $table->decimal('sejour_amount', 14, 2)->default(0)->comment('Total séjour/storage fee (MAD)');
+            $table->decimal('total_ht', 15, 2)->nullable();
+            $table->decimal('tva_rate', 5, 2)->default(0.00);
+            $table->decimal('tva_amount', 15, 2)->default(0.00);
             $table->decimal('total_amount', 14, 2)->default(0)->comment('Total invoice amount (MAD)');
             $table->decimal('service_unit_price', 10, 4)->default(0)->comment('Snapshot: service fee per KG at generation time');
             $table->decimal('daily_rate_per_kg', 10, 4)->default(0)->comment('Snapshot: daily rate per KG at generation time');

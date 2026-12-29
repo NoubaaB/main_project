@@ -34,11 +34,21 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import ChargeCategoryManagement from '@/components/parameters/ChargeCategoryManagement/index.vue';
 import DetailChargeCategoryManagement from '@/components/parameters/DetailChargeCategoryManagement/index.vue';
 
+const chargeMgmtTabMixin = createSegmentedTabMixin({
+  routeNames: 'charge_management',
+  prop: 'activeTab',
+  defaultTab: 'categories',
+  toQuery: (val) => (val === 'details' ? 'details' : null),
+  fromQuery: (q) => (q === 'details' ? 'details' : 'categories'),
+});
+
 export default {
   name: 'ChargeManagement',
+  mixins: [chargeMgmtTabMixin],
   components: { SegmentedPillToggle, ChargeCategoryManagement, DetailChargeCategoryManagement },
   data() {
     return {

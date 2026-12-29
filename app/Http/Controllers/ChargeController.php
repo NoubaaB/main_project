@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Charge;
+use App\Models\DetailChargeCategory;
 use App\Models\FiscalYearClosing;
 use App\Models\Fishery;
 use App\Models\Origin;
@@ -17,6 +18,7 @@ use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
 use App\Support\DetailTotalsSummaryHelper;
+use App\Support\DetailStockRegimeValidator;
 use App\Support\FishProcessTypeFilterHelper;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -65,6 +67,12 @@ class ChargeController extends Controller
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.supplier_id' => 'nullable|exists:suppliers,id',
         ]);
+
+        DetailStockRegimeValidator::validateDetails(
+            $data['details'],
+            DetailChargeCategory::class,
+            'detail_charge_category_id'
+        );
 
         // Auto-calculate missing line item prices and defaults
         foreach ($data['details'] as &$detail) {
@@ -220,6 +228,17 @@ class ChargeController extends Controller
             'details.*.truck_id' => 'nullable|exists:trucks,id',
             'details.*.supplier_id' => 'nullable|exists:suppliers,id',
         ]);
+
+        $grandfatheredPairs = DetailStockRegimeValidator::buildGrandfatheredPairs(
+            $charge->detailCharges()->get(['detail_charge_category_id', 'warehouse_id']),
+            'detail_charge_category_id'
+        );
+        DetailStockRegimeValidator::validateDetails(
+            $data['details'],
+            DetailChargeCategory::class,
+            'detail_charge_category_id',
+            $grandfatheredPairs
+        );
 
         // Auto-calculate missing line item prices and defaults
         foreach ($data['details'] as &$detail) {

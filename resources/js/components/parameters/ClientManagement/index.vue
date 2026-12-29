@@ -16,161 +16,78 @@
     </div>
 
     <v-card-text class="pa-4">
-      <!-- Top Toolbar (Count, Active Filters, & Add) -->
-      <div class="param-top-toolbar mb-4">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-chip color="#00838F" variant="tonal" size="small" class="font-weight-bold">
-            <v-icon start size="14">mdi-account-group</v-icon>
-            {{ filteredItems.length }} {{ $t('records') || 'enregistrements' }}
-          </v-chip>
-          <v-chip v-if="plafondCount > 0" color="#00838F" variant="outlined" size="small" class="font-weight-bold">
+      <!-- Enterprise Data Table (No Pagination, Full ListCharge Parity) -->
+      <ErpDataTable
+        table-key="param_clients"
+        :headers="headers"
+        :items="items"
+        :loading="loading"
+        color="#00838F"
+        :title="$t('client_management')"
+        :subtitle="$t('manage_clients_and_plafonds_desc')"
+        icon="mdi-account-tie"
+        export-filename="clients"
+        :actions-width="156"
+        :get-column-value="getClientColumnValue"
+        :get-sort-value="getClientSortValue"
+        :get-export-value="getClientExportValue"
+        :search-fields="['name', 'ice', 'phone', 'email', 'city', 'address', 'country', 'website', 'bank_name', 'bank_agency', 'bank_account_holder', 'rib', 'iban', 'swift_code']"
+        :can-create="true"
+        :create-label="$t('add_client')"
+        empty-icon="mdi-account-tie"
+        @create="openDialog(null)"
+      >
+        <template #toolbar-left-extra>
+          <v-chip
+            v-if="plafondCount > 0"
+            color="#00838F"
+            variant="outlined"
+            size="small"
+            rounded="pill"
+            class="font-weight-bold fnm-currency-num"
+          >
             <v-icon start size="14">mdi-shield-check</v-icon>
             {{ plafondCount }} {{ $t('plafond_active') }}
           </v-chip>
-          <v-btn
-            v-if="hasActiveColumnFilters"
-            variant="tonal"
-            color="warning"
-            rounded="lg"
-            size="small"
-            prepend-icon="mdi-filter-off"
-            @click="clearAllColumnFilters"
-          >
-            {{ $t('clear_filters') }}
-          </v-btn>
-        </div>
-        <v-spacer></v-spacer>
-        <v-btn
-          color="#00838F"
-          prepend-icon="mdi-plus"
-          rounded="xl"
-          variant="flat"
-          height="38"
-          class="text-white font-weight-bold param-add-btn"
-          @click="openDialog(null)"
-        >
-          {{ $t('add_client') }}
-        </v-btn>
-      </div>
-
-      <!-- Data Table with Column Filters -->
-      <v-data-table
-        :headers="headers"
-        :items="filteredItems"
-        :loading="loading ? '#00838F' : false"
-        :multi-sort="true"
-        density="comfortable"
-        class="rounded-xl param-table"
-        hover
-      >
-        <template v-slot:loading>
-          <tr v-for="r in 6" :key="'clm-skel-' + r" class="app-skeleton-table-row">
-            <td
-              v-for="col in headers"
-              :key="'clm-c-' + col.key + '-' + r"
-              class="pa-3"
-              :class="col.align === 'center' ? 'text-center' : 'text-left'"
-            >
-              <div v-if="col.key === 'name'" class="d-flex align-center ga-2 py-1">
-                <v-skeleton-loader type="avatar" width="32" height="32" class="app-skel-cell flex-shrink-0" />
-                <div class="d-flex flex-column ga-1">
-                  <v-skeleton-loader type="text" :width="r % 2 === 0 ? 128 : 112" class="app-skel-cell" />
-                  <v-skeleton-loader type="text" width="84" class="app-skel-cell" />
-                </div>
-              </div>
-              <div v-else-if="col.key === 'phone'" class="d-flex flex-column ga-1">
-                <v-skeleton-loader type="text" width="104" class="app-skel-cell" />
-                <v-skeleton-loader type="text" width="136" class="app-skel-cell" />
-              </div>
-              <div v-else-if="col.key === 'city'" class="d-flex flex-column ga-1">
-                <v-skeleton-loader type="text" width="82" class="app-skel-cell" />
-                <v-skeleton-loader type="text" width="122" class="app-skel-cell" />
-              </div>
-              <div v-else-if="col.key === 'warehouses'" class="d-flex align-center ga-1">
-                <v-skeleton-loader type="chip" width="96" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="80" class="app-skel-cell" />
-              </div>
-              <div v-else-if="col.key === 'bank_rib'" class="d-flex flex-column ga-1 py-1">
-                <v-skeleton-loader type="text" width="110" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="115" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'payment_delay_days'"
-                type="chip"
-                width="86"
-                class="app-skel-cell mx-auto"
-              />
-              <div v-else-if="col.key === 'plafond'" class="d-flex flex-column align-center ga-1 py-1">
-                <v-skeleton-loader type="chip" width="104" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="82" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'active_status'"
-                type="chip"
-                width="76"
-                class="app-skel-cell mx-auto"
-              />
-              <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader v-for="a in 3" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else
-                type="text"
-                width="95"
-                class="app-skel-cell"
-              />
-            </td>
-          </tr>
         </template>
-        <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-          <tr>
-            <th v-for="col in columns" :key="col.key" class="param-th">
-              <div
-                class="param-th-label"
-                @click="col.sortable !== false ? toggleSort(col) : null"
-                :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-              >
-                {{ col.title }}
-                <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-              </div>
-            </th>
-          </tr>
-          <tr class="param-filter-row">
-            <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th">
-              <v-autocomplete
-                v-if="col.key !== 'actions'"
-                v-model="columnFilters[col.key]"
-                :items="getColumnOptions(col.key)"
-                density="compact"
-                variant="outlined"
-                color="#00838F"
-                class="param-filter-input"
-                hide-details
-                clearable
-                multiple
-                chips
-                closable-chips
-                :placeholder="$t('filter')"
-              >
-                <template #chip="{ item, props }">
-                  <v-chip v-bind="props" size="x-small" color="#00838F" variant="tonal" closable>
-                    {{ item.title }}
-                  </v-chip>
-                </template>
-              </v-autocomplete>
-            </th>
-          </tr>
+
+        <template #fullscreen-kpis>
+          <v-chip
+            v-if="plafondCount > 0"
+            color="#00838F"
+            variant="outlined"
+            size="small"
+            rounded="pill"
+            class="font-weight-bold fnm-currency-num"
+          >
+            <v-icon start size="14">mdi-shield-check</v-icon>
+            {{ plafondCount }} {{ $t('plafond_active') }}
+          </v-chip>
+        </template>
+
+        <template #toolbar-right-extra>
+          <v-btn
+            color="#00838F"
+            prepend-icon="mdi-plus"
+            rounded="pill"
+            variant="flat"
+            size="small"
+            class="text-white font-weight-bold erp-dt-btn param-add-btn"
+            @click="openDialog(null)"
+          >
+            {{ $t('add_client') }}
+          </v-btn>
         </template>
 
         <!-- Name column -->
-        <template v-slot:[`item.name`]="{ item }">
+        <template #[`item.name`]="{ item }">
           <div class="d-flex align-center ga-2 py-1">
-            <v-avatar size="32" color="rgba(0, 131, 143, 0.12)">
+            <v-avatar size="32" color="rgba(0, 131, 143, 0.12)" class="flex-shrink-0">
               <v-icon size="18" color="#00838F">mdi-account-tie</v-icon>
             </v-avatar>
-            <div>
-              <div class="font-weight-bold text-body-2">{{ item.name }}</div>
-              <div v-if="item.ice" class="text-caption text-medium-emphasis">
+            <div class="min-w-0 overflow-hidden">
+              <div class="font-weight-bold text-body-2 text-truncate" :title="item.name">{{ item.name }}</div>
+              <div v-if="item.ice" class="text-caption text-medium-emphasis text-truncate">
                 ICE: <strong>{{ item.ice }}</strong>
               </div>
             </div>
@@ -178,33 +95,33 @@
         </template>
 
         <!-- Contact (Phone / Email) -->
-        <template v-slot:[`item.phone`]="{ item }">
-          <div>
+        <template #[`item.phone`]="{ item }">
+          <div class="min-w-0 overflow-hidden">
             <div v-if="item.phone" class="d-flex align-center ga-1 text-caption">
-              <v-icon size="13" color="#00838F">mdi-phone</v-icon>
-              <span>{{ item.phone }}</span>
+              <v-icon size="13" color="#00838F" class="flex-shrink-0">mdi-phone</v-icon>
+              <span class="text-truncate">{{ item.phone }}</span>
             </div>
             <div v-if="item.email" class="d-flex align-center ga-1 text-caption text-medium-emphasis">
-              <v-icon size="13">mdi-email-outline</v-icon>
-              <span>{{ item.email }}</span>
+              <v-icon size="13" class="flex-shrink-0">mdi-email-outline</v-icon>
+              <span class="text-truncate" :title="item.email">{{ item.email }}</span>
             </div>
             <span v-if="!item.phone && !item.email" class="text-caption text-medium-emphasis">-</span>
           </div>
         </template>
 
         <!-- City / Address -->
-        <template v-slot:[`item.city`]="{ item }">
-          <div>
-            <span v-if="item.city" class="font-weight-medium">{{ item.city }}</span>
+        <template #[`item.city`]="{ item }">
+          <div class="min-w-0 overflow-hidden">
+            <div v-if="item.city" class="font-weight-medium text-truncate">{{ item.city }}</div>
             <span v-else class="text-medium-emphasis">-</span>
-            <div v-if="item.address" class="text-caption text-medium-emphasis text-truncate" style="max-width: 160px;">
+            <div v-if="item.address" class="text-caption text-medium-emphasis text-truncate" :title="item.address">
               {{ item.address }}
             </div>
           </div>
         </template>
 
         <!-- Linked Storage Chambers -->
-        <template v-slot:[`item.warehouses`]="{ item }">
+        <template #[`item.warehouses`]="{ item }">
           <div v-if="getPartnerWarehouses(item).length > 0" class="d-flex flex-wrap ga-1 py-1">
             <v-tooltip
               v-for="wh in getPartnerWarehouses(item)"
@@ -242,10 +159,10 @@
         </template>
 
         <!-- Bank / RIB Identity -->
-        <template v-slot:[`item.bank_rib`]="{ item }">
+        <template #[`item.bank_rib`]="{ item }">
           <div v-if="item.rib || item.bank_name || item.iban || item.bank_agency" class="d-flex flex-column ga-1 py-1">
             <div v-if="item.bank_name || item.bank_agency" class="d-flex align-center ga-1 text-caption">
-              <v-icon size="13" color="#00838F">mdi-bank-outline</v-icon>
+              <v-icon size="13" color="#00838F" class="flex-shrink-0">mdi-bank-outline</v-icon>
               <span class="font-weight-bold text-truncate" style="max-width: 160px;">{{ item.bank_name || '-' }}</span>
               <span v-if="item.bank_agency" class="text-medium-emphasis text-truncate" style="max-width: 100px;">({{ item.bank_agency }})</span>
             </div>
@@ -296,7 +213,7 @@
             variant="tonal"
             color="warning"
             class="font-weight-medium cursor-pointer"
-            @click="openDialog(item)"
+            @click.stop="openDialog(item)"
           >
             <v-icon start size="11">mdi-bank-off-outline</v-icon>
             {{ $t('rib_missing') }}
@@ -304,7 +221,7 @@
         </template>
 
         <!-- Payment Delay -->
-        <template v-slot:[`item.payment_delay_days`]="{ item }">
+        <template #[`item.payment_delay_days`]="{ item }">
           <v-chip
             v-if="item.payment_delay_days === 0 || item.payment_delay_days === '0'"
             size="x-small"
@@ -329,14 +246,14 @@
         </template>
 
         <!-- Plafond Configuration Status -->
-        <template v-slot:[`item.plafond`]="{ item }">
-          <div v-if="item.enable_plafond" class="d-flex flex-column ga-1 py-1">
-            <div class="d-flex align-center ga-1">
-              <v-chip size="x-small" color="#00838F" variant="flat" class="font-weight-bold text-white">
+        <template #[`item.plafond`]="{ item }">
+          <div v-if="item.enable_plafond" class="d-flex flex-column align-center ga-1 py-1">
+            <div class="d-flex align-center justify-center ga-1 flex-wrap">
+              <v-chip size="x-small" color="#00838F" variant="flat" class="font-weight-bold text-white fnm-currency-num">
                 <v-icon start size="11">mdi-cash-lock</v-icon>
                 {{ formatCurrency(item.plafond_amount) }}
               </v-chip>
-              <v-chip size="x-small" variant="tonal" :color="item.plafond_mode === 'yearly' ? 'purple' : 'teal'">
+              <v-chip size="x-small" variant="tonal" :color="item.plafond_mode === 'yearly' ? '#7C3AED' : '#00838F'">
                 {{ item.plafond_mode === 'yearly' ? $t('yearly') : $t('monthly') }}
               </v-chip>
             </div>
@@ -358,7 +275,7 @@
         </template>
 
         <!-- Active Status -->
-        <template v-slot:[`item.active_status`]="{ item }">
+        <template #[`item.active_status`]="{ item }">
           <v-chip
             size="x-small"
             :color="item.active_status !== false ? 'success' : 'grey'"
@@ -370,7 +287,7 @@
         </template>
 
         <!-- Actions -->
-        <template v-slot:[`item.actions`]="{ item }">
+        <template #[`item.actions`]="{ item }">
           <div class="param-actions-cell d-flex align-center justify-center ga-1">
             <v-tooltip :text="$t('edit')" location="top">
               <template #activator="{ props }">
@@ -394,7 +311,7 @@
             />
           </div>
         </template>
-      </v-data-table>
+      </ErpDataTable>
     </v-card-text>
 
     <!-- Edit/Add Dialog -->
@@ -1297,9 +1214,13 @@ import { useClient } from '@/stores/Client';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useBankName } from '@/stores/BankName';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
 
 export default {
   name: 'ClientManagement',
+  components: {
+    ErpDataTable,
+  },
   data() {
     return {
       _isActive: true,
@@ -1312,7 +1233,6 @@ export default {
       deleteDialog: false,
       deleteTarget: null,
       deleting: false,
-      columnFilters: {},
       paymentDelayPresets: [0, 15, 30, 45, 60, 90],
       chamberNameManuallyEdited: false,
       editableChambers: [],
@@ -1408,15 +1328,15 @@ export default {
     },
     headers() {
       return [
-        { title: this.$t('client'), key: 'name', align: 'start' },
-        { title: this.$t('contact'), key: 'phone', align: 'start' },
-        { title: this.$t('city'), key: 'city', align: 'start' },
-        { title: this.$t('linked_chambers'), key: 'warehouses', align: 'start', sortable: false },
-        { title: this.$t('bank_rib'), key: 'bank_rib', align: 'start', sortable: false },
-        { title: this.$t('payment_delay'), key: 'payment_delay_days', align: 'center' },
-        { title: this.$t('credit_plafond'), key: 'plafond', align: 'center', sortable: false },
-        { title: this.$t('status'), key: 'active_status', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('client'), key: 'name', align: 'start', width: 220, minWidth: 180, skeletonType: 'text', skeletonWidth: '75%' },
+        { title: this.$t('contact'), key: 'phone', align: 'start', width: 195, minWidth: 160, skeletonType: 'text', skeletonWidth: '72%' },
+        { title: this.$t('city'), key: 'city', align: 'start', width: 170, minWidth: 135, skeletonType: 'text', skeletonWidth: '65%' },
+        { title: this.$t('linked_chambers'), key: 'warehouses', align: 'start', width: 215, minWidth: 170, skeletonType: 'chips', skeletonCount: 2, skeletonWidth: 84 },
+        { title: this.$t('bank_rib'), key: 'bank_rib', align: 'start', width: 255, minWidth: 220, skeletonType: 'chip', skeletonWidth: 140 },
+        { title: this.$t('payment_delay'), key: 'payment_delay_days', align: 'center', width: 140, minWidth: 120, skeletonType: 'chip', skeletonWidth: 86 },
+        { title: this.$t('credit_plafond'), key: 'plafond', align: 'center', width: 210, minWidth: 185, skeletonType: 'chip', skeletonWidth: 108 },
+        { title: this.$t('status'), key: 'active_status', align: 'center', width: 115, minWidth: 100, skeletonType: 'chip', skeletonWidth: 76 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 156, minWidth: 156, fixed: true, fixedPosition: 'right', skeletonType: 'actions', skeletonCount: 3 },
       ];
     },
     plafondModeOptions() {
@@ -1427,46 +1347,6 @@ export default {
     },
     plafondCount() {
       return this.items.filter(c => c.enable_plafond).length;
-    },
-    hasActiveColumnFilters() {
-      return Object.values(this.columnFilters).some(v => Array.isArray(v) ? v.length > 0 : !!v);
-    },
-    filteredItems() {
-      if (!this.hasActiveColumnFilters) return this.items;
-      return this.items.filter(item => {
-        for (const [key, filterValues] of Object.entries(this.columnFilters)) {
-          if (!filterValues || (Array.isArray(filterValues) && filterValues.length === 0)) continue;
-          if (key === 'warehouses') {
-            const whs = this.getPartnerWarehouses(item);
-            if (Array.isArray(filterValues)) {
-              if (whs.length === 0) {
-                if (!filterValues.includes(this.$t('no_linked_chambers'))) return false;
-              } else if (!whs.some(w => filterValues.includes(w.name))) {
-                return false;
-              }
-            }
-            continue;
-          }
-          let val = '';
-          if (key === 'active_status') {
-            val = item.active_status !== false ? this.$t('active') : this.$t('inactive');
-          } else if (key === 'plafond') {
-            val = item.enable_plafond ? (item.plafond_mode === 'yearly' ? this.$t('yearly') : this.$t('monthly')) : this.$t('disabled');
-          } else if (key === 'bank_rib') {
-            val = this.getBankFilterValue(item);
-          } else if (key === 'payment_delay_days') {
-            val = this.getPaymentDelayFilterValue(item);
-          } else {
-            val = String(item[key] || '');
-          }
-          if (Array.isArray(filterValues)) {
-            if (!filterValues.includes(val)) return false;
-          } else if (typeof filterValues === 'string') {
-            if (!val.toLowerCase().includes(filterValues.toLowerCase())) return false;
-          }
-        }
-        return true;
-      });
     },
   },
   mounted() {
@@ -1668,36 +1548,64 @@ export default {
       if (val === null || val === undefined || isNaN(val)) return '-';
       return new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val) + ' ' + (this.main.currency || 'DH');
     },
-    getColumnOptions(key) {
-      const set = new Set();
-      this.items.forEach(item => {
-        if (key === 'warehouses') {
-          const whs = this.getPartnerWarehouses(item);
-          if (whs.length === 0) {
-            set.add(this.$t('no_linked_chambers'));
-          } else {
-            whs.forEach(w => { if (w?.name) set.add(String(w.name)); });
-          }
-          return;
+    getClientColumnValue(item, key) {
+      if (!item) return '';
+      if (key === 'name') return item.name || '';
+      if (key === 'phone') return [item.phone, item.email].filter(Boolean).join(' • ');
+      if (key === 'city') return item.city || '';
+      if (key === 'warehouses') {
+        const whs = this.getPartnerWarehouses(item);
+        if (whs.length === 0) {
+          return [this.$t('no_linked_chambers')];
         }
-        let v = '';
-        if (key === 'active_status') {
-          v = item.active_status !== false ? this.$t('active') : this.$t('inactive');
-        } else if (key === 'plafond') {
-          v = item.enable_plafond ? (item.plafond_mode === 'yearly' ? this.$t('yearly') : this.$t('monthly')) : this.$t('disabled');
-        } else if (key === 'bank_rib') {
-          v = this.getBankFilterValue(item);
-        } else if (key === 'payment_delay_days') {
-          v = this.getPaymentDelayFilterValue(item);
-        } else {
-          v = item[key];
-        }
-        if (v !== undefined && v !== null && v !== '') set.add(String(v));
-      });
-      return Array.from(set).sort();
+        return whs.map(w => String(w.name || '').trim()).filter(Boolean);
+      }
+      if (key === 'bank_rib') return this.getBankFilterValue(item);
+      if (key === 'payment_delay_days') return this.getPaymentDelayFilterValue(item);
+      if (key === 'plafond') {
+        if (!item.enable_plafond) return this.$t('disabled');
+        const modeLabel = item.plafond_mode === 'yearly' ? this.$t('yearly') : this.$t('monthly');
+        const ruleLabel = item.block_on_plafond ? this.$t('blocking') : this.$t('warning_only');
+        return `${modeLabel} • ${ruleLabel}`;
+      }
+      if (key === 'active_status') {
+        return item.active_status !== false ? this.$t('active') : this.$t('inactive');
+      }
+      return item[key] ?? '';
     },
-    clearAllColumnFilters() {
-      this.columnFilters = {};
+    getClientSortValue(item, key) {
+      if (!item) return null;
+      if (key === 'name') return String(item.name || '').toLowerCase();
+      if (key === 'phone') return String(item.phone || item.email || '').toLowerCase();
+      if (key === 'city') return String(item.city || '').toLowerCase();
+      if (key === 'warehouses') return this.getPartnerWarehouses(item).length;
+      if (key === 'bank_rib') return String(item.bank_name || item.rib || item.iban || '').toLowerCase();
+      if (key === 'payment_delay_days') {
+        if (item.payment_delay_days === null || item.payment_delay_days === undefined || item.payment_delay_days === '') {
+          return null;
+        }
+        const n = Number(item.payment_delay_days);
+        return Number.isFinite(n) ? n : null;
+      }
+      if (key === 'plafond') {
+        if (!item.enable_plafond) return null;
+        const n = Number(item.plafond_amount);
+        return Number.isFinite(n) ? n : 0;
+      }
+      if (key === 'active_status') return item.active_status !== false;
+      return undefined;
+    },
+    getClientExportValue(item, key) {
+      if (!item) return '';
+      if (key === 'name') return item.ice ? `${item.name} (ICE: ${item.ice})` : (item.name || '');
+      if (key === 'city') return [item.city, item.address].filter(Boolean).join(' — ');
+      if (key === 'plafond') {
+        if (!item.enable_plafond) return this.$t('disabled');
+        const modeLabel = item.plafond_mode === 'yearly' ? this.$t('yearly') : this.$t('monthly');
+        const ruleLabel = item.block_on_plafond ? this.$t('blocking') : this.$t('warning_only');
+        return `${this.formatCurrency(item.plafond_amount)} (${modeLabel} - ${ruleLabel})`;
+      }
+      return undefined;
     },
     triggerSummarySnackbar(title, detail = '', color = '#00838F') {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
@@ -2010,43 +1918,7 @@ export default {
 .cm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .cm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
 .text-client { color: #00838F !important; }
-.param-table { border: 1px solid rgba(var(--v-border-color), .12); }
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; cursor: pointer; }
-.param-filter-row th { padding: 4px 6px 8px !important; }
-.param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
 .rib-chip-text { letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
-}
 .font-monospace { font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important; }
 </style>
 

@@ -22,9 +22,12 @@ return new class extends Migration
             $table->foreignId('package_type_id')->nullable()->constrained('package_types')->nullOnDelete()->comment('FK to package_types');
             $table->decimal('nbr_box', 10, 2)->nullable()->comment('Number of boxes/packages');
             $table->foreignId('truck_id')->nullable()->constrained('trucks')->nullOnDelete()->comment('FK to trucks');
+            $table->unsignedBigInteger('selected_balance_id')->nullable()->comment('User-selected source lot (warehouse_balances.id) for exits or linked entry lot');
+            $table->string('entry_bon', 120)->nullable()->comment('Entry bon number associated with this detail line');
             $table->timestamps();
             $table->softDeletes();
 
+            $table->index('selected_balance_id', 'idx_dwt_selected_balance_id');
             $table->comment('Line items in a transfer. Polymorphic stockable. BelongsTo warehouse_transfers, warehouse_transfer_categories, source/dest warehouses, package_types, trucks.');
         });
     }

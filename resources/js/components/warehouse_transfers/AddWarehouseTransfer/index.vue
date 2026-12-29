@@ -238,10 +238,24 @@ import { useAuth } from '@/stores/Auth';
 import DetailTransfers from './DetailTransfers.vue';
 import ListWarehouseTransfer from './ListWarehouseTransfer.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import mitt from '@/plugins/mitt';
+
+const warehouseTransferTabMixin = createSegmentedTabMixin({
+  routeNames: 'list_warehouse_transfer',
+  prop: 'activeTab',
+  defaultTab: 0,
+  toQuery: (val) => (val === 1 ? 'add' : null),
+  fromQuery: (q) => (q === 'add' ? 1 : 0),
+  isAllowed: (val) => (val === 1 ? useAuth().hasPermission('warehouse_transfers.create') : true),
+  onTabSynced: (val, vm) => {
+    if (val === 0) vm.$nextTick(() => window.dispatchEvent(new Event('resize')));
+  },
+});
 
 export default {
   name: 'AddWarehouseTransfer',
+  mixins: [warehouseTransferTabMixin],
   components: { DetailTransfers, ListWarehouseTransfer, SegmentedPillToggle },
   data() {
     return {
@@ -281,16 +295,10 @@ export default {
   mounted() {
     this.transferStore._restoreDraft();
     if (!this.transferStore.transfer) this.transferStore.add_transfer();
-    if (this.$route.query.tab === 'add') this.activeTab = 1;
   },
   watch: {
     'transferStore.transfer': { handler() { this.transferStore._persistDraft(); }, deep: true },
-    '$route.query.tab'(t) {
-      this.activeTab = t === 'add' ? 1 : 0;
-    },
     activeTab(v) {
-      const q = v === 1 ? { tab: 'add' } : {};
-      if (JSON.stringify(this.$route.query) !== JSON.stringify(q)) this.$router.replace({ query: q }).catch(() => {});
       if (v === 0) this.$nextTick(() => window.dispatchEvent(new Event('resize')));
     },
   },

@@ -1479,11 +1479,13 @@
                       <v-autocomplete
                         v-else-if="dk === 'warehouse_id'"
                         :model-value="detailMasterValues.warehouse_id"
-                        :items="warehouseOptions"
+                        :items="detailMasterWarehouseOptions"
                         item-title="_displayName"
                         item-value="id"
                         :label="$t('warehouse')"
                         :placeholder="$t('bulk_enter_or_pick_value')"
+                        :hint="detailMasterRegimeHintText"
+                        :persistent-hint="Boolean(detailMasterRegimeHintText)"
                         variant="outlined"
                         density="compact"
                         rounded
@@ -1921,7 +1923,7 @@
                         <v-autocomplete
                           v-else-if="dk === 'warehouse_id'"
                           :model-value="getDetailDraftVal(row.id, 'warehouse_id')"
-                          :items="warehouseOptions"
+                          :items="getWarehouseOptionsForDetailRow(row.id)"
                           item-title="_displayName"
                           item-value="id"
                           variant="outlined"
@@ -2091,6 +2093,7 @@
                     hide-details="auto"
                     :color="effectiveColor"
                     prepend-inner-icon="mdi-layers-outline"
+                    @update:model-value="onAddLineCategoryChange"
                   ></v-autocomplete>
                 </v-col>
 
@@ -2271,10 +2274,12 @@
                 <v-col cols="12" sm="6" md="4">
                   <v-autocomplete
                     v-model="addLineForm.warehouse_id"
-                    :items="warehouseOptions"
+                    :items="addLineWarehouseOptions"
                     item-title="_displayName"
                     item-value="id"
                     :label="$t('warehouse')"
+                    :hint="addLineRegimeHintText"
+                    :persistent-hint="Boolean(addLineRegimeHintText)"
                     variant="outlined"
                     density="compact"
                     rounded
@@ -2571,7 +2576,13 @@ import { useShip } from '@/stores/Ship';
 import { useOrigin } from '@/stores/Origin';
 import { useTruck } from '@/stores/Truck';
 import { normalizeYmd } from '@/utils/wsTablePatch';
-import { filterWarehousesByScope } from '@/utils/warehouseSelectHelper';
+import {
+  filterWarehousesByScope,
+  filterWarehousesByAllowedStockRegimes,
+  isWarehouseAllowedByStockRegimes,
+  normalizeAllowedStockRegimes,
+  getStockRegimeMeta,
+} from '@/utils/warehouseSelectHelper';
 
 const MODULE_COLORS = {
   charge: '#42A5F5',
@@ -2913,11 +2924,104 @@ export default {
         _displayName: this.getLocalizedName(item),
       }));
     },
+    detailCategoryById() {
+      const m = new Map();
+      (this.detailCategoryOptions || []).forEach(c => {
+        if (c && c.id != null) m.set(Number(c.id), c);
+      });
+      return m;
+    },
+    rawMerchandiseWarehouses() {
+      return filterWarehousesByScope(useWarehouse()?.list || [], 'merchandise');
+    },
     warehouseOptions() {
-      return filterWarehousesByScope(useWarehouse()?.list || [], 'merchandise').map(w => ({
+      return this.rawMerchandiseWarehouses.map(w => ({
         ...w,
         id: Number(w.id),
         _displayName: w.name || `#${w.id}`,
+      }));
+    },
+    addLineDetailCategory() {
+      const id = this.addLineForm?.detail_category_id;
+      return id ? (this.detailCategoryById.get(Number(id)) || null) : null;
+    },
+    addLineRegimeHintText() {
+      const regimes = normalizeAllowedStockRegimes(this.addLineDetailCategory?.allowed_stock_regimes);
+      if (!regimes.length) return '';
+      const labels = regimes.map(r => getStockRegimeMeta(r, (k, p) => this.$t(k, p)).title);
+      return `${this.$t('warehouse_filtered_by_regime_hint')}: ${labels.join(', ')}`;
+    },
+    detailMasterRegimeHintText() {
+      const masterCatId = this.detailMasterValues?.detail_category_id ?? this.detailFilter?.detail_category_id ?? null;
+      let restrictedCats = [];
+      if (masterCatId) {
+        const cat = this.detailCategoryById.get(Number(masterCatId));
+        if (cat && normalizeAllowedStockRegimes(cat.allowed_stock_regimes).length > 0) {
+          restrictedCats = [cat];
+        }
+      } else {
+        const checkedRows = this.checkedEditableDetailRows || [];
+        const catIds = [...new Set(
+          checkedRows
+            .map(r => this.detailRowDrafts[r.id]?.detail_category_id ?? r.detailCategoryId)
+            .filter(Boolean)
+            .map(Number)
+        )];
+        restrictedCats = catIds
+          .map(id => this.detailCategoryById.get(id))
+          .filter(c => normalizeAllowedStockRegimes(c?.allowed_stock_regimes).length > 0);
+      }
+      if (!restrictedCats.length) return '';
+      const commonRegimes = ['company', 'third_party', 'packaging'].filter(r =>
+        restrictedCats.every(c => normalizeAllowedStockRegimes(c.allowed_stock_regimes).includes(r))
+      );
+      if (!commonRegimes.length) return this.$t('warehouse_filtered_by_regime_hint');
+      const labels = commonRegimes.map(r => getStockRegimeMeta(r, (k, p) => this.$t(k, p)).title);
+      return `${this.$t('warehouse_filtered_by_regime_hint')}: ${labels.join(', ')}`;
+    },
+    addLineWarehouseOptions() {
+      return this.getWarehouseOptionsForCategory(this.addLineForm?.detail_category_id, null);
+    },
+    detailMasterWarehouseOptions() {
+      const preserveId = this.detailMasterValues?.warehouse_id ?? null;
+      const masterCatId = this.detailMasterValues?.detail_category_id ?? this.detailFilter?.detail_category_id ?? null;
+      if (masterCatId) {
+        return this.getWarehouseOptionsForCategory(masterCatId, preserveId);
+      }
+      const checkedRows = this.checkedEditableDetailRows || [];
+      if (!checkedRows.length) {
+        return this.warehouseOptions;
+      }
+      const catIds = [...new Set(
+        checkedRows
+          .map(r => this.detailRowDrafts[r.id]?.detail_category_id ?? r.detailCategoryId)
+          .filter(Boolean)
+          .map(Number)
+      )];
+      if (catIds.length === 1) {
+        return this.getWarehouseOptionsForCategory(catIds[0], preserveId);
+      }
+      const restrictedCats = catIds
+        .map(id => this.detailCategoryById.get(id))
+        .filter(c => normalizeAllowedStockRegimes(c?.allowed_stock_regimes).length > 0);
+      if (!restrictedCats.length) {
+        return this.warehouseOptions;
+      }
+      const allowedList = this.rawMerchandiseWarehouses.filter(w =>
+        restrictedCats.every(c => isWarehouseAllowedByStockRegimes(w, c.allowed_stock_regimes))
+      );
+      if (preserveId != null && !allowedList.some(w => Number(w.id) === Number(preserveId))) {
+        const orig = this.rawMerchandiseWarehouses.find(w => Number(w.id) === Number(preserveId));
+        if (orig) {
+          allowedList.push({ ...orig, _preservedOutsideRegime: true });
+        }
+      }
+      return allowedList.map(w => ({
+        ...w,
+        id: Number(w.id),
+        _displayName: w._preservedOutsideRegime
+          ? `${w.name || '#' + w.id} (${this.$t('historical_warehouse_outside_regime')})`
+          : (w.name || `#${w.id}`),
       }));
     },
     packageTypeOptions() {
@@ -4574,6 +4678,38 @@ export default {
     },
 
     // Add New Detail Line Helpers
+    getWarehouseOptionsForCategory(catId, preserveWarehouseId = null) {
+      const cat = catId ? this.detailCategoryById.get(Number(catId)) : null;
+      const filtered = filterWarehousesByAllowedStockRegimes(
+        this.rawMerchandiseWarehouses,
+        cat?.allowed_stock_regimes,
+        { preserveWarehouseId }
+      );
+      return filtered.map(w => ({
+        ...w,
+        id: Number(w.id),
+        _displayName: w._preservedOutsideRegime
+          ? `${w.name || '#' + w.id} (${this.$t('historical_warehouse_outside_regime')})`
+          : (w.name || `#${w.id}`),
+      }));
+    },
+    getWarehouseOptionsForDetailRow(detailId) {
+      const id = Number(detailId);
+      const draft = this.detailRowDrafts[id];
+      const orig = this.detailRowOriginals[id];
+      const effectiveCatId = draft?.detail_category_id ?? orig?.detail_category_id ?? null;
+      const preserveWhId = draft?.warehouse_id ?? orig?.warehouse_id ?? null;
+      return this.getWarehouseOptionsForCategory(effectiveCatId, preserveWhId);
+    },
+    onAddLineCategoryChange(catId) {
+      const cat = catId ? this.detailCategoryById.get(Number(catId)) : null;
+      if (this.addLineForm.warehouse_id != null && cat) {
+        const wh = this.rawMerchandiseWarehouses.find(w => Number(w.id) === Number(this.addLineForm.warehouse_id));
+        if (!isWarehouseAllowedByStockRegimes(wh, cat.allowed_stock_regimes)) {
+          this.addLineForm.warehouse_id = null;
+        }
+      }
+    },
     onAddLineStockableTypeChange(val) {
       this.addLineForm.stockable_id = null;
       if (val && val !== 'text') {

@@ -3,8 +3,9 @@
  * shared across Charge, Production, Shipping, Inventory, Warehouse Transfer, and Spare Parts flows.
  *
  * Stock regimes:
- *  - 'company'     : company-owned cold storage chambers (merchandise)
- *  - 'third_party' : client / supplier partner chambers (merchandise)
+ *  - 'company'     : company-owned cold storage chambers (merchandise, excluding packaging)
+ *  - 'third_party' : client / supplier partner chambers (merchandise, excluding packaging)
+ *  - 'packaging'   : packaging / emballage chambers (merchandise with is_carton_source or PackageType)
  *  - 'spare_parts' : spare parts & MRO storekeeper warehouses (never mixed with merchandise)
  *
  * Groups chambers into:
@@ -17,11 +18,125 @@
 const SPARE_PARTS_ALIASES = new Set(['spare_parts', 'spare_part', 'spare', 'spare-parts', 'mro']);
 const THIRD_PARTY_ALIASES = new Set(['third_party', 'client', 'partner']);
 
+export const MERCHANDISE_STOCK_REGIMES = Object.freeze(['company', 'third_party', 'packaging']);
+
+const MERCHANDISE_REGIME_SET = new Set(MERCHANDISE_STOCK_REGIMES);
+
+export const STOCK_REGIME_META = Object.freeze({
+  company: Object.freeze({
+    value: 'company',
+    labelKey: 'company_stock',
+    icon: 'mdi-domain',
+    color: '#a21ee5',
+  }),
+  third_party: Object.freeze({
+    value: 'third_party',
+    labelKey: 'client_partner_stock',
+    icon: 'mdi-handshake-outline',
+    color: '#00838F',
+  }),
+  packaging: Object.freeze({
+    value: 'packaging',
+    labelKey: 'packaging_stock',
+    icon: 'mdi-package-variant-closed',
+    color: '#546E7A',
+  }),
+  spare_parts: Object.freeze({
+    value: 'spare_parts',
+    labelKey: 'spare_parts_stock',
+    icon: 'mdi-tools',
+    color: '#2563EB',
+  }),
+});
+
+export function getStockRegimeOptions(t = defaultT) {
+  const translate = typeof t === 'function' ? t : defaultT;
+  return MERCHANDISE_STOCK_REGIMES.map((regime) => {
+    const meta = STOCK_REGIME_META[regime];
+    return {
+      value: meta.value,
+      title: translate(meta.labelKey),
+      icon: meta.icon,
+      color: meta.color,
+    };
+  });
+}
+
+export function getStockRegimeMeta(regime, t = defaultT) {
+  const translate = typeof t === 'function' ? t : defaultT;
+  const key = String(regime || '').trim().toLowerCase();
+  const meta = Object.prototype.hasOwnProperty.call(STOCK_REGIME_META, key)
+    ? STOCK_REGIME_META[key]
+    : null;
+  if (meta) {
+    return {
+      value: meta.value,
+      title: translate(meta.labelKey),
+      icon: meta.icon,
+      color: meta.color,
+    };
+  }
+  return {
+    value: key,
+    title: key ? translate(key) : '',
+    icon: 'mdi-warehouse',
+    color: '#546E7A',
+  };
+}
+
 export function normalizeStockType(stockType) {
   const val = String(stockType || '').trim().toLowerCase();
   if (THIRD_PARTY_ALIASES.has(val)) return 'third_party';
   if (SPARE_PARTS_ALIASES.has(val)) return 'spare_parts';
   return 'company';
+}
+
+export function isPackagingWarehouse(warehouse) {
+  if (!warehouse || typeof warehouse !== 'object') return false;
+  return normalizeStockType(warehouse?.stock_type) !== 'spare_parts'
+    && (Boolean(warehouse?.is_carton_source)
+      || String(warehouse?.warehouse_type || '').trim().toLowerCase() === 'packagetype');
+}
+
+export function resolveWarehouseStockRegime(warehouse) {
+  if (warehouse && typeof warehouse === 'object') {
+    const hasRawFields = warehouse.stock_type !== undefined
+      || warehouse.warehouse_type !== undefined
+      || warehouse.is_carton_source !== undefined;
+    if (!hasRawFields) {
+      const precomputed = String(warehouse.stock_regime ?? warehouse.stockRegime ?? '').trim().toLowerCase();
+      if (precomputed && Object.prototype.hasOwnProperty.call(STOCK_REGIME_META, precomputed)) {
+        return precomputed;
+      }
+    }
+  }
+  if (normalizeStockType(warehouse?.stock_type) === 'spare_parts') {
+    return 'spare_parts';
+  }
+  if (isPackagingWarehouse(warehouse)) {
+    return 'packaging';
+  }
+  if (normalizeStockType(warehouse?.stock_type) === 'third_party') {
+    return 'third_party';
+  }
+  return 'company';
+}
+
+export function normalizeAllowedStockRegimes(allowedRegimes) {
+  if (!Array.isArray(allowedRegimes) || allowedRegimes.length === 0) {
+    return [];
+  }
+  const normalized = [];
+  const seen = new Set();
+  allowedRegimes.forEach((raw) => {
+    if (typeof raw !== 'string') return;
+    const val = raw.trim().toLowerCase();
+    if (MERCHANDISE_REGIME_SET.has(val) && !seen.has(val)) {
+      seen.add(val);
+      normalized.push(val);
+    }
+  });
+  return normalized;
 }
 
 export function isSparePartsWarehouse(warehouse) {
@@ -56,6 +171,69 @@ function toId(val) {
   if (val === null || val === undefined || val === '') return null;
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Determine whether a warehouse is permitted under a detail category's
+ * `allowed_stock_regimes` restriction.
+ *
+ * - Returns `true` when normalized `allowedStockRegimes` is empty (unrestricted).
+ * - Otherwise returns `true` iff `resolveWarehouseStockRegime(warehouse)` is included
+ *   in the normalized `allowedStockRegimes` set.
+ */
+export function isWarehouseAllowedByStockRegimes(warehouse, allowedStockRegimes) {
+  const normalizedAllowed = normalizeAllowedStockRegimes(allowedStockRegimes);
+  if (normalizedAllowed.length === 0) {
+    return true;
+  }
+  if (!warehouse || typeof warehouse !== 'object') {
+    return false;
+  }
+  const allowedSet = new Set(normalizedAllowed);
+  return allowedSet.has(resolveWarehouseStockRegime(warehouse));
+}
+
+/**
+ * Filter a warehouse list to only those matching `allowedStockRegimes`.
+ *
+ * - Non-mutating: never mutates `warehouses` or any warehouse item inside it.
+ * - If `warehouses` is not an array, returns `[]`.
+ * - If normalized `allowedStockRegimes` is empty, returns `warehouses` unchanged.
+ * - If `preserveWarehouseId` is provided and exists in `warehouses` but was excluded by the
+ *   regime filter, appends a shallow copy `{ ...orig, _preservedOutsideRegime: true }`
+ *   so Edit forms never blank out or mutate historical rows.
+ */
+export function filterWarehousesByAllowedStockRegimes(
+  warehouses,
+  allowedStockRegimes,
+  { preserveWarehouseId = null } = {}
+) {
+  if (!Array.isArray(warehouses)) {
+    return [];
+  }
+  const normalizedAllowed = normalizeAllowedStockRegimes(allowedStockRegimes);
+  if (normalizedAllowed.length === 0) {
+    return warehouses;
+  }
+
+  const allowedSet = new Set(normalizedAllowed);
+  const filtered = warehouses.filter((w) => {
+    if (!w || typeof w !== 'object') return false;
+    return allowedSet.has(resolveWarehouseStockRegime(w));
+  });
+
+  const preserveId = toId(preserveWarehouseId);
+  if (preserveId !== null) {
+    const alreadyPresent = filtered.some((w) => toId(w?.id) === preserveId);
+    if (!alreadyPresent) {
+      const orig = warehouses.find((w) => toId(w?.id) === preserveId);
+      if (orig) {
+        filtered.push({ ...orig, _preservedOutsideRegime: true });
+      }
+    }
+  }
+
+  return filtered;
 }
 
 function defaultT(key, params = {}) {
@@ -233,6 +411,7 @@ export function enrichWarehouse(warehouse, options = {}) {
     isThirdParty,
     isSpareParts,
     stockType: isSpareParts ? 'spare_parts' : (isThirdParty ? 'third_party' : 'company'),
+    stockRegime: resolveWarehouseStockRegime(warehouse),
     hasSejour: isSpareParts ? false : Boolean(warehouse.has_sejour),
     ownerType,
     ownerId,
@@ -243,6 +422,7 @@ export function enrichWarehouse(warehouse, options = {}) {
     supplierId: wSupplierId,
     searchText,
     warehouse,
+    _preservedOutsideRegime: Boolean(warehouse._preservedOutsideRegime),
   };
 
   if (typeof formatItem === 'function') {

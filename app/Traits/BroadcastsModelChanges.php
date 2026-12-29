@@ -333,6 +333,9 @@ trait BroadcastsModelChanges
                     $snapshot['weight'] = $data['total_fresh_weight'];
                 }
                 if (isset($data['total_price'])) $snapshot['price'] = $data['total_price'];
+                if (isset($data['total_packaging_consumed']) && (float) $data['total_packaging_consumed'] > 0) {
+                    $snapshot['total_packaging_consumed'] = $data['total_packaging_consumed'];
+                }
                 if (isset($data['production_category']['name_fr'])) $snapshot['category'] = $data['production_category']['name_fr'];
                 break;
 
@@ -557,7 +560,7 @@ trait BroadcastsModelChanges
         // Fields to ignore in audit diff
         $ignore = ['updated_at', 'created_at', 'deleted_at', '_is_bulk_part', '_ws_details_omitted',
                     'detail_charges', 'detail_shippings',
-                    'detail_productions', 'detail_inventories', 'detail_warehouse_transfers',
+                    'detail_productions', 'detail_production_packages', 'detail_inventories', 'detail_warehouse_transfers',
                     'charge_category', 'shipping_category', 'production_category', 'supplier',
                     'trucks', 'fishery', 'ship', 'origin', 'production', 'supplier_invoice',
                     'client', 'warehouse', 'stockable', 'package_type', 'category',
@@ -586,7 +589,7 @@ trait BroadcastsModelChanges
     {
         $ignore = ['_is_bulk_part', '_ws_details_omitted',
                     'detail_charges', 'detail_shippings', 'detail_productions',
-                    'detail_inventories', 'detail_warehouse_transfers',
+                    'detail_production_packages', 'detail_inventories', 'detail_warehouse_transfers',
                     'charge_category', 'shipping_category', 'production_category',
                     'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production',
                     'supplier_invoice', 'client', 'warehouse', 'stockable', 'package_type',

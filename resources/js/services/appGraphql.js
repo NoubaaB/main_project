@@ -56,7 +56,7 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         id
         date
         production_category_id
-        production_category { id name description }
+        production_category { id name description enable_detail_package }
         reception_tracking_number
         tracking_onp_numbers
         production_tracking_number
@@ -88,11 +88,24 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         guano_production_weight
         equilibrium
         equilibrium_status
+        total_packaging_consumed
+        detail_production_packages {
+          id
+          production_id
+          package_type_id
+          nbr_box
+          multiplier
+          consumed_quantity
+          warehouse_id
+          notes
+          package_type { id name name_fr name_en name_es size type_emballage }
+          warehouse { id name }
+        }
         detail_productions {
           id
           production_id
           detail_production_category_id
-          detail_production_category { id name }
+          detail_production_category { id name allowed_stock_regimes }
           article_description
           stockable_id
           stockable_type
@@ -189,7 +202,7 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
           id
           charge_id
           detail_charge_category_id
-          detail_charge_category { id name name_fr name_en name_es }
+          detail_charge_category { id name name_fr name_en name_es allowed_stock_regimes }
           article_description
           stockable_id
           stockable_type
@@ -267,7 +280,7 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
           id
           shipping_id
           detail_shipping_category_id
-          detail_shipping_category { id name name_fr name_en name_es }
+          detail_shipping_category { id name name_fr name_en name_es allowed_stock_regimes }
           article_description
           stockable_id
           stockable_type

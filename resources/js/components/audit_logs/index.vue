@@ -857,11 +857,55 @@ import {
 } from '@/stores/AuditLogs';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import AuditSkeleton from './AuditSkeleton.vue';
 import AuditDetailDialog from './AuditDetailDialog.vue';
 
+const AUDIT_VALID_SOURCES = ['general_audit', 'ai_mutations', 'accounting_journal', 'ai_tool_calls'];
+
+function resolveAuditDefaultSource(vm) {
+  const permitted = vm?.auditStore?.permittedSources || [];
+  if (permitted.some((s) => s.key === 'general_audit')) return 'general_audit';
+  return permitted[0]?.key || 'general_audit';
+}
+
+const auditTabMixin = createSegmentedTabMixin({
+  routeNames: 'audit_logs',
+  prop: null,
+  defaultTab: (vm) => resolveAuditDefaultSource(vm),
+  toQuery: (val, vm) => {
+    const def = resolveAuditDefaultSource(vm);
+    if (!val || val === 'general_audit' || val === def) return null;
+    return AUDIT_VALID_SOURCES.includes(val) ? val : null;
+  },
+  fromQuery: (q, vm) => {
+    const raw = String(q || '');
+    if (AUDIT_VALID_SOURCES.includes(raw)) return raw;
+    return resolveAuditDefaultSource(vm);
+  },
+  isAllowed: (val, vm) => {
+    if (!AUDIT_VALID_SOURCES.includes(val)) return false;
+    const permitted = vm?.auditStore?.permittedSources || [];
+    if (permitted.length > 0) {
+      return permitted.some((s) => s.key === val);
+    }
+    return true;
+  },
+  getTab: (vm) => vm.auditStore?.activeSource || resolveAuditDefaultSource(vm),
+  setTab: (vm, val) => {
+    const permitted = vm?.auditStore?.permittedSources || [];
+    const target = permitted.some((s) => s.key === val) ? val : resolveAuditDefaultSource(vm);
+    if (!target || target === vm.auditStore?.activeSource) return;
+    vm.auditStore.setActiveSource(target);
+    if (vm.auditStore.sourcesLoaded) {
+      vm.auditStore.fetchLogs({ force: true });
+    }
+  },
+});
+
 export default {
   name: 'AuditLogCenter',
+  mixins: [auditTabMixin],
   components: {
     DatePicker,
     SegmentedPillToggle,
@@ -1179,6 +1223,15 @@ export default {
   methods: {
     async loadInitialData(force = false) {
       await this.auditStore.fetchSources({ force });
+      const qTab = String(this.$route?.query?.tab || '');
+      if (
+        this.$route?.name === 'audit_logs' &&
+        qTab &&
+        this.auditStore.permittedSources.some((s) => s.key === qTab) &&
+        qTab !== this.auditStore.activeSource
+      ) {
+        this.auditStore.setActiveSource(qTab);
+      }
       if (this.auditStore.activeSource) {
         await this.auditStore.fetchLogs({ force });
       }
@@ -1200,8 +1253,7 @@ export default {
 
     onSourceChange(sourceKey) {
       if (!sourceKey || sourceKey === this.auditStore.activeSource) return;
-      this.auditStore.setActiveSource(sourceKey);
-      this.auditStore.fetchLogs({ force: true });
+      this.pushSegmentedTab(sourceKey);
     },
 
     applyPreset(preset) {

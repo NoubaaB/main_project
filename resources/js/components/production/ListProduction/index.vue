@@ -1823,6 +1823,89 @@
                   <tfoot><tr class="lp-detail-foot"><td colspan="5" class="text-right font-weight-bold">{{ $t('total') }}:</td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalW) }}</td><td></td><td class="font-weight-bold">{{ main.formatDisplayNumber(grp.totalP) }}</td><td class="font-weight-bold"><span v-if="grp.totalSecPack > 0" class="text-blue-grey">{{ main.formatDisplayNumber(grp.totalSecPack) }} {{ currentCurrency }}</span></td><td colspan="2"></td></tr></tfoot>
                   </table>
                 </div>
+
+                <!-- Feature A: Packaging Consumption Summary Block -->
+                <div v-if="item.detail_production_packages && item.detail_production_packages.length > 0" class="lp-detail-group lp-pkg-group mt-2">
+                  <div class="lp-detail-group-header lp-pkg-group-header d-flex align-center justify-space-between flex-wrap ga-2">
+                    <div class="d-flex align-center ga-1">
+                      <v-icon size="16" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon>
+                      <b>{{ $t('detail_package_section_title') }}</b>
+                      <v-chip size="x-small" color="#00897B" variant="tonal" class="ml-1 font-weight-bold">
+                        {{ item.detail_production_packages.length }}
+                      </v-chip>
+                    </div>
+                    <div class="d-flex align-center ga-2 flex-wrap">
+                      <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                        <v-icon start size="12">mdi-package-variant</v-icon>
+                        {{ $t('total_packaging_boxes') }}: {{ main.formatDisplayNumber(getItemTotalPackagingBoxes(item)) }}
+                      </v-chip>
+                      <v-chip size="x-small" color="#00897B" variant="flat" class="text-white font-weight-bold">
+                        <v-icon start size="12">mdi-calculator-variant-outline</v-icon>
+                        {{ $t('total_packaging_consumed') }}: {{ main.formatDisplayNumber(getItemTotalPackagingConsumed(item)) }} {{ $t('packaging_units_unit') }}
+                      </v-chip>
+                    </div>
+                  </div>
+                  <table class="lp-detail-table">
+                    <thead>
+                      <tr>
+                        <th>{{ $t('packaging_article') }}</th>
+                        <th>{{ $t('nbr_box') }}</th>
+                        <th>{{ $t('units_per_box') }}</th>
+                        <th>{{ $t('packaging_consumed') }}</th>
+                        <th>{{ $t('warehouse') }}</th>
+                        <th>{{ $t('notes') }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(pkg, pkgIdx) in item.detail_production_packages" :key="pkg.id ?? ('pkg-' + pkgIdx)">
+                        <td class="font-weight-bold">
+                          <div class="d-inline-flex align-center justify-center flex-wrap ga-1">
+                            <span>{{ resolvePackageRowName(pkg) }}</span>
+                            <v-chip
+                              v-if="resolvePackageRowMeta(pkg)?.type_emballage"
+                              size="x-small"
+                              color="#00897B"
+                              variant="tonal"
+                              class="font-weight-medium"
+                            >
+                              {{ resolvePackageRowMeta(pkg).type_emballage }}
+                            </v-chip>
+                            <span
+                              v-if="Number(resolvePackageRowMeta(pkg)?.size || 0) > 0"
+                              class="text-caption text-medium-emphasis"
+                            >
+                              ({{ resolvePackageRowMeta(pkg).size }} Kg)
+                            </span>
+                          </div>
+                        </td>
+                        <td>{{ main.formatDisplayNumber(pkg.nbr_box || 0) }}</td>
+                        <td>&times; {{ main.formatDisplayNumber(pkg.multiplier != null ? pkg.multiplier : 1) }}</td>
+                        <td class="font-weight-bold" style="color: #00897B">
+                          {{ main.formatDisplayNumber(getPkgConsumedQty(pkg)) }} {{ $t('packaging_units_unit') }}
+                        </td>
+                        <td>
+                          <span v-if="resolvePackageWarehouseName(pkg)">{{ resolvePackageWarehouseName(pkg) }}</span>
+                          <span v-else class="text-grey">-</span>
+                        </td>
+                        <td>
+                          <span v-if="pkg.notes">{{ pkg.notes }}</span>
+                          <span v-else class="text-grey">-</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                    <tfoot>
+                      <tr class="lp-detail-foot">
+                        <td class="text-right font-weight-bold">{{ $t('total') }}:</td>
+                        <td class="font-weight-bold">{{ main.formatDisplayNumber(getItemTotalPackagingBoxes(item)) }}</td>
+                        <td></td>
+                        <td class="font-weight-bold" style="color: #00897B">
+                          {{ main.formatDisplayNumber(getItemTotalPackagingConsumed(item)) }} {{ $t('packaging_units_unit') }}
+                        </td>
+                        <td colspan="2"></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
               </div>
             </td></tr>
             </template>
@@ -2018,10 +2101,24 @@ import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import PaymentOrderDialog from '@/components/SupplierInvoice/PaymentOrder/PaymentOrderDialog.vue';
 import BulkUpdateDialog from '@/components/common/BulkUpdateDialog.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { useAuth } from '@/stores/Auth';
+
+const productionTabMixin = createSegmentedTabMixin({
+  routeNames: 'production_list',
+  prop: 'activeTab',
+  defaultTab: 0,
+  toQuery: (val) => (val === 1 ? 'add' : null),
+  fromQuery: (q) => (q === 'add' ? 1 : 0),
+  isAllowed: (val) => (val === 1 ? useAuth().hasPermission('production.create') : true),
+  onTabSynced: (val, vm) => {
+    if (val === 0) vm.$nextTick(() => window.dispatchEvent(new Event('resize')));
+  },
+});
+
 export default {
   ...script,
-  mixins: [virtualTableMixin, tableConfigMixin],
+  mixins: [virtualTableMixin, tableConfigMixin, productionTabMixin],
   components:{...script.components,AddProduction,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog,BulkUpdateDialog},
   data(){
     return {
@@ -2072,6 +2169,51 @@ export default {
   },
   methods:{
     ...script.methods,
+    resolvePackageRowMeta(pkg) {
+      if (!pkg) return null;
+      if (pkg.package_type && typeof pkg.package_type === 'object') return pkg.package_type;
+      if (pkg.package_type_id != null) {
+        return (this.packageTypes || []).find(p => Number(p.id) === Number(pkg.package_type_id)) || null;
+      }
+      return null;
+    },
+    resolvePackageRowName(pkg) {
+      const pt = this.resolvePackageRowMeta(pkg);
+      if (pt) {
+        return pt[`name_${this.currentLang}`] || pt.name || pt.name_fr || pt.name_en || pt.name_es || `#${pt.id}`;
+      }
+      return pkg?.package_type_id ? `#${pkg.package_type_id}` : '-';
+    },
+    resolvePackageWarehouseName(pkg) {
+      if (!pkg) return '';
+      const wh = pkg.warehouse && typeof pkg.warehouse === 'object'
+        ? pkg.warehouse
+        : (pkg.warehouse_id != null
+          ? (this.allWarehouses || []).find(w => Number(w.id) === Number(pkg.warehouse_id)) || null
+          : null);
+      if (!wh) return '';
+      return wh[`name_${this.currentLang}`] || wh.name || '';
+    },
+    getPkgConsumedQty(pkg) {
+      if (!pkg) return 0;
+      if (pkg.consumed_quantity !== undefined && pkg.consumed_quantity !== null) {
+        return Number(pkg.consumed_quantity) || 0;
+      }
+      const boxes = Number(pkg.nbr_box || 0);
+      const mult = pkg.multiplier !== undefined && pkg.multiplier !== null ? Number(pkg.multiplier) : 1;
+      return Math.round(boxes * mult * 100) / 100;
+    },
+    getItemTotalPackagingBoxes(item) {
+      const rows = Array.isArray(item?.detail_production_packages) ? item.detail_production_packages : [];
+      return Math.round(rows.reduce((sum, pkg) => sum + (Number(pkg?.nbr_box) || 0), 0) * 100) / 100;
+    },
+    getItemTotalPackagingConsumed(item) {
+      const rows = Array.isArray(item?.detail_production_packages) ? item.detail_production_packages : [];
+      if (item?.total_packaging_consumed !== undefined && item?.total_packaging_consumed !== null && Number(item.total_packaging_consumed) > 0) {
+        return Number(item.total_packaging_consumed);
+      }
+      return Math.round(rows.reduce((sum, pkg) => sum + this.getPkgConsumedQty(pkg), 0) * 100) / 100;
+    },
     getPackagingIcon(key) {
       const icons = {
         caisses: 'mdi-package-variant-closed',
@@ -2242,11 +2384,10 @@ export default {
         localStorage.setItem('jupiter_sec_pack_display_mode', v);
       }
     },
-    '$route.query.tab'(t){this.activeTab=t==='add'?1:0},
-    activeTab(v){const q=v===1?{tab:'add'}:{};if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0){this.$nextTick(()=>window.dispatchEvent(new Event('resize')))}},
+    activeTab(v){if(v===0){this.$nextTick(()=>window.dispatchEvent(new Event('resize')))}},
     showInvoice(v){if(v&&this.uninvoicedSelectedProductions.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}
   },
-  mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig();if(this.$route.query.tab==='add')this.activeTab=1},
+  mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig()},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},
 };
 </script>
@@ -2348,6 +2489,10 @@ export default {
 :deep(.v-theme--dark) .lp-tfoot-detail-pill,.v-theme--dark .lp-tfoot-detail-pill{background:rgba(0,137,123,.24);border-color:rgba(38,166,154,.45);color:#80CBC4}
 .lp-detail-group{border:1px solid rgba(var(--v-border-color),.12);border-radius:10px;overflow-x:auto}
 .lp-detail-group-header{padding:8px 14px;background:rgba(0,137,123,.06);font-size:13px}
+.lp-pkg-group{border-color:rgba(0,137,123,.28)}
+.lp-pkg-group-header{background:rgba(0,137,123,.09)}
+:deep(.v-theme--dark) .lp-pkg-group,.v-theme--dark .lp-pkg-group{border-color:rgba(38,166,154,.36)}
+:deep(.v-theme--dark) .lp-pkg-group-header,.v-theme--dark .lp-pkg-group-header{background:rgba(0,137,123,.18)}
 .lp-detail-table{width:100%;border-collapse:collapse;font-size:12px}
 .lp-detail-table th{padding:6px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.3px;opacity:.6;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.1)}
 .lp-detail-table td{padding:6px 10px;text-align:center;border-bottom:1px solid rgba(var(--v-border-color),.05)}

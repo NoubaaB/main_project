@@ -16,112 +16,38 @@
     </div>
 
     <v-card-text class="pa-4">
-      <!-- Parameter Top Toolbar with Global Search & Stats -->
-      <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-chip size="small" variant="tonal" color="#546E7A" class="font-weight-bold fnm-currency-num px-3" rounded="lg">
-            <v-icon start size="14">mdi-package-variant-closed</v-icon>
-            {{ filteredItems.length }} {{ $t('records') }}
-          </v-chip>
-
-          <v-btn
-            v-if="hasActiveFilters"
-            variant="tonal"
-            color="warning"
-            rounded="lg"
-            size="small"
-            prepend-icon="mdi-filter-off"
-            @click="columnFilters = {}"
-          >
-            {{ $t('clear_filters') }}
-          </v-btn>
-        </div>
-
-        <v-btn
-          color="#546E7A"
-          variant="flat"
-          rounded="xl"
-          height="38"
-          class="param-add-btn text-white text-capitalize font-weight-bold px-4"
-          prepend-icon="mdi-plus"
-          @click="openDialog(null)"
-        >
-          {{ $t('add_package_type') }}
-        </v-btn>
-      </div>
-
-      <v-data-table
+      <ErpDataTable
+        table-key="param_package_types"
         :headers="headers"
-        :items="filteredItems"
-        :loading="loading ? '#546E7A' : false"
-        :multi-sort="true"
-        density="comfortable"
-        class="rounded-xl param-table"
-        hover
+        :items="items"
+        :loading="loading"
+        color="#546E7A"
+        :title="$t('package_management')"
+        :subtitle="$t('manage_package_types')"
+        icon="mdi-package-variant-closed"
+        export-filename="package_types"
+        :actions-width="156"
+        :get-column-value="getPackageColumnValue"
+        :get-sort-value="getPackageSortValue"
+        :search-fields="['name_fr', 'name_en', 'name_es', 'name_in_invoice', 'description', 'size', 'type_emballage']"
+        :can-create="true"
+        :create-label="$t('add_package_type')"
+        @create="openDialog(null)"
       >
-        <template v-slot:loading>
-          <tr v-for="r in 6" :key="'pm-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="col in headers" :key="'pm-c-' + col.key + '-' + r" class="pa-3 text-center">
-              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader v-for="a in 3" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-              </div>
-              <div v-else-if="col.key === 'components'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader type="chip" width="84" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="76" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'type_emballage'"
-                type="chip"
-                width="88"
-                class="app-skel-cell mx-auto"
-              />
-              <v-skeleton-loader
-                v-else
-                type="text"
-                :width="col.key === 'size' ? 48 : (col.key === 'name_in_invoice' ? (r % 2 === 0 ? 120 : 104) : (r % 2 === 0 ? 108 : 94))"
-                class="app-skel-cell mx-auto"
-              />
-            </td>
-          </tr>
+        <template #toolbar-right-extra>
+          <v-btn
+            color="#546E7A"
+            variant="flat"
+            rounded="pill"
+            size="small"
+            class="param-add-btn text-white text-capitalize font-weight-bold px-4"
+            prepend-icon="mdi-plus"
+            @click="openDialog(null)"
+          >
+            {{ $t('add_package_type') }}
+          </v-btn>
         </template>
-        <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-          <tr>
-            <th v-for="col in columns" :key="col.key" class="param-th" :style="col.width ? { width: col.width } : {}">
-              <div
-                class="param-th-label"
-                @click="col.sortable !== false ? toggleSort(col) : null"
-                :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-              >
-                {{ col.title }}
-                <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-              </div>
-            </th>
-          </tr>
-          <tr class="param-filter-row">
-            <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th" :style="col.width ? { width: col.width } : {}">
-              <v-autocomplete
-                v-if="col.key !== 'actions'"
-                v-model="columnFilters[col.key]"
-                :items="getColumnOptions(col.key)"
-                density="compact"
-                variant="outlined"
-                color="#546E7A"
-                class="param-filter-input"
-                style="color:#546E7A"
-                hide-details
-                clearable
-                multiple
-                chips
-                closable-chips
-                :placeholder="$t('filter')"
-              >
-                <template #chip="{ item, props }">
-                  <v-chip v-bind="props" size="x-small" color="#546E7A" variant="tonal" closable>{{ item.title }}</v-chip>
-                </template>
-              </v-autocomplete>
-            </th>
-          </tr>
-        </template>
+
         <template v-slot:[`item.components`]="{ item }">
           <div v-if="item.components && item.components.length" class="d-flex flex-wrap ga-1 justify-center">
             <v-chip
@@ -138,6 +64,7 @@
           </div>
           <span v-else class="text-grey text-caption">-</span>
         </template>
+
         <template v-slot:[`item.actions`]="{ item }">
           <div class="param-actions-cell">
             <v-tooltip :text="$t('secondary_packaging_config')" location="top">
@@ -189,7 +116,7 @@
             </v-tooltip>
           </div>
         </template>
-      </v-data-table>
+      </ErpDataTable>
     </v-card-text>
 
     <!-- Edit/Add Package Dialog -->
@@ -613,57 +540,39 @@
 
           <!-- TAB 2: RULES HISTORY DATATABLE -->
           <div v-else>
-            <div class="d-flex align-center justify-space-between mb-3">
-              <div class="text-subtitle-2 font-weight-bold d-flex align-center ga-2">
-                <v-icon size="18" color="#546E7A">mdi-history</v-icon>
-                <span>{{ $t('secondary_packaging_config') }} — {{ $t('rule_history') }}</span>
-              </div>
-              <v-btn
-                size="small"
-                color="#546E7A"
-                variant="flat"
-                rounded="lg"
-                prepend-icon="mdi-plus"
-                @click="resetSecondaryForm(); secondaryActiveTab = 'config'"
-              >
-                {{ $t('add_secondary_rule') }}
-              </v-btn>
-            </div>
-
-            <v-data-table
+            <ErpDataTable
+              table-key="param_package_secondary_history"
               :headers="secondaryHeaders"
               :items="secondaryRulesList"
-              :loading="loadingSecondaryRules ? '#546E7A' : false"
-              :multi-sort="true"
-              density="compact"
-              class="rounded-xl param-table"
-              hover
+              :loading="loadingSecondaryRules"
+              color="#546E7A"
+              :title="$t('secondary_packaging_config') + ' — ' + $t('rule_history')"
+              :subtitle="selectedPackage ? (selectedPackage['name_' + main.lang.short] || selectedPackage.name_fr || selectedPackage.name_en) : ''"
+              icon="mdi-history"
+              export-filename="package_secondary_rules"
+              :fullscreen-in-dialog="true"
+              max-height="360px"
+              :actions-width="100"
+              :get-column-value="getSecondaryColumnValue"
+              :get-sort-value="getSecondarySortValue"
+              :can-create="true"
+              :create-label="$t('add_secondary_rule')"
+              @create="openAddSecondaryRule"
             >
-              <template v-slot:loading>
-                <tr v-for="r in 5" :key="'pm-sec-skel-' + r" class="app-skeleton-table-row">
-                  <td v-for="col in secondaryHeaders" :key="'pm-sec-c-' + col.key + '-' + r" class="pa-3 text-center">
-                    <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                      <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                    </div>
-                    <div v-else-if="col.key === 'breakdown'" class="d-flex align-center justify-center ga-1">
-                      <v-skeleton-loader type="chip" width="94" class="app-skel-cell" />
-                      <v-skeleton-loader type="chip" width="82" class="app-skel-cell" />
-                    </div>
-                    <v-skeleton-loader
-                      v-else-if="col.key === 'date_end'"
-                      type="chip"
-                      width="90"
-                      class="app-skel-cell mx-auto"
-                    />
-                    <v-skeleton-loader
-                      v-else
-                      type="text"
-                      :width="col.key === 'unit_cost' ? 78 : 86"
-                      class="app-skel-cell mx-auto"
-                    />
-                  </td>
-                </tr>
+              <template #toolbar-right-extra>
+                <v-btn
+                  size="small"
+                  color="#546E7A"
+                  variant="flat"
+                  rounded="pill"
+                  class="text-white font-weight-bold px-3"
+                  prepend-icon="mdi-plus"
+                  @click="openAddSecondaryRule"
+                >
+                  {{ $t('add_secondary_rule') }}
+                </v-btn>
               </template>
+
               <template v-slot:[`item.date_start`]="{ item }">
                 <span>{{ main.formateDate(item.date_start) }}</span>
               </template>
@@ -673,7 +582,7 @@
                 </v-chip>
               </template>
               <template v-slot:[`item.breakdown`]="{ item }">
-                <div class="text-caption ga-1 d-flex flex-wrap">
+                <div class="text-caption ga-1 d-flex flex-wrap justify-center">
                   <template v-if="item.resolved_components && item.resolved_components.length">
                     <v-chip
                       v-for="(comp, cIdx) in item.resolved_components.filter(c => c.qte > 0)"
@@ -733,7 +642,7 @@
                   </v-tooltip>
                 </div>
               </template>
-            </v-data-table>
+            </ErpDataTable>
           </div>
         </v-card-text>
         <v-divider></v-divider>
@@ -802,6 +711,7 @@
 <script>
 import axios from 'axios';
 import mitt from '@/plugins/mitt';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
 import { usePackageType } from '@/stores/PackageType';
@@ -809,6 +719,7 @@ import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSinc
 
 export default {
   name: 'PackageManagement',
+  components: { ErpDataTable },
   data() {
     return {
       _isActive: true,
@@ -816,10 +727,8 @@ export default {
       _lastWsSeq: 0,
       _wsDirty: false,
       items: [], loading: false,
-      search: '',
       dialog: false, editing: null, saving: false,
       form: { name_fr: '', name_en: '', name_es: '', name_in_invoice: '', size: '', description: '', type_emballage: '', components: [] },
-      columnFilters: {},
       deleteDialog: false, deleteTarget: null,
       summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
       snackbarProgress: 100,
@@ -845,14 +754,14 @@ export default {
     main() { return useMain(); },
     headers() {
       return [
-        { title: this.$t('name_fr'), key: 'name_fr', align: 'center' },
-        { title: this.$t('name_en'), key: 'name_en', align: 'center' },
-        { title: this.$t('name_es'), key: 'name_es', align: 'center' },
-        { title: this.$t('name_in_invoice'), key: 'name_in_invoice', align: 'center' },
-        { title: this.$t('size'), key: 'size', align: 'center', width: '90px' },
-        { title: this.$t('packaging_type'), key: 'type_emballage', align: 'center' },
-        { title: this.$t('linked_packages'), key: 'components', align: 'center', sortable: false },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px' },
+        { title: this.$t('name_fr'), key: 'name_fr', align: 'center', width: 160, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_en'), key: 'name_en', align: 'center', width: 160, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_es'), key: 'name_es', align: 'center', width: 160, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_in_invoice'), key: 'name_in_invoice', align: 'center', width: 170, minWidth: 160, skeletonType: 'text' },
+        { title: this.$t('size'), key: 'size', align: 'center', width: 100, minWidth: 90, skeletonType: 'text', skeletonWidth: 48 },
+        { title: this.$t('packaging_type'), key: 'type_emballage', align: 'center', width: 150, minWidth: 140, skeletonType: 'chip', skeletonWidth: 88 },
+        { title: this.$t('linked_packages'), key: 'components', align: 'center', sortable: false, width: 250, minWidth: 230, skeletonType: 'chips', skeletonCount: 2, skeletonWidth: 84 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 156, minWidth: 156, skeletonType: 'actions', skeletonCount: 3 },
       ];
     },
     targetPackageOptions() {
@@ -866,11 +775,11 @@ export default {
     },
     secondaryHeaders() {
       return [
-        { title: this.$t('start_date'), key: 'date_start', align: 'center' },
-        { title: this.$t('end_date'), key: 'date_end', align: 'center' },
-        { title: this.$t('secondary_packaging'), key: 'breakdown', align: 'center' },
-        { title: this.$t('unit_cost_per_package'), key: 'unit_cost', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px' },
+        { title: this.$t('start_date'), key: 'date_start', align: 'center', width: 130, minWidth: 120, skeletonType: 'text', skeletonWidth: 86 },
+        { title: this.$t('end_date'), key: 'date_end', align: 'center', width: 140, minWidth: 125, skeletonType: 'chip', skeletonWidth: 90 },
+        { title: this.$t('secondary_packaging'), key: 'breakdown', align: 'center', sortable: false, width: 320, minWidth: 280, skeletonType: 'chips', skeletonCount: 2, skeletonWidth: 94 },
+        { title: this.$t('unit_cost_per_package'), key: 'unit_cost', align: 'center', width: 150, minWidth: 130, skeletonType: 'text', skeletonWidth: 78 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 100, minWidth: 100, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
     secondaryStartDateDisplay() {
@@ -897,25 +806,6 @@ export default {
       }, 0);
       return Math.round(total * 10000) / 10000;
     },
-    filteredItems() {
-      let list = this.items.filter(item => Object.entries(this.columnFilters).every(([key, sel]) => {
-        if (!sel || !sel.length) return true;
-        return sel.includes(String(item[key] ?? ''));
-      }));
-      if (this.search && this.search.trim()) {
-        const q = this.search.toLowerCase().trim();
-        list = list.filter(item => {
-          return (item.name_fr && item.name_fr.toLowerCase().includes(q)) ||
-                 (item.name_en && item.name_en.toLowerCase().includes(q)) ||
-                 (item.name_es && item.name_es.toLowerCase().includes(q)) ||
-                 (item.name_in_invoice && item.name_in_invoice.toLowerCase().includes(q)) ||
-                 (item.size && String(item.size).toLowerCase().includes(q)) ||
-                 (item.type_emballage && item.type_emballage.toLowerCase().includes(q));
-        });
-      }
-      return list;
-    },
-    hasActiveFilters() { return Object.values(this.columnFilters).some(f => f && f.length > 0); },
   },
   mounted() {
     this._isActive = true;
@@ -968,7 +858,7 @@ export default {
             this.triggerSummarySnackbar(
               `${this.$t('realtime_sync')}: ${this.$t('package_type')}`,
               this.$t('ai_snackbar_updated_by', { user: actor }),
-              'info'
+              '#546E7A'
             );
           }
           return;
@@ -990,7 +880,7 @@ export default {
           this.triggerSummarySnackbar(
             `${this.$t('package_type')}: ${actionText}`,
             recordData?.name_fr || recordData?.name_en || (recordId ? `#${recordId}` : ''),
-            action === 'deleted' ? 'error' : 'info'
+            action === 'deleted' ? 'error' : '#546E7A'
           );
         }
       }
@@ -1008,12 +898,81 @@ export default {
           this.triggerSummarySnackbar(
             `${this.$t('secondary_packaging_config')}: ${actionText}`,
             '',
-            action === 'deleted' ? 'error' : 'info'
+            action === 'deleted' ? 'error' : '#546E7A'
           );
         }
       }
     },
-    getColumnOptions(key) { const set = new Set(); this.items.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
+    getPackageColumnValue(item, key) {
+      if (key === 'components') {
+        return (item.components || []).map((comp) => {
+          const label = comp.target_package_type
+            ? (comp.target_package_type['name_' + this.main.lang.short] || comp.target_package_type.name_fr || comp.target_package_type.name_en)
+            : `#${comp.target_package_type_id}`;
+          return `${label} (${Number(comp.multiplier)}x)`;
+        });
+      }
+      const val = item[key];
+      return val === null || val === undefined ? '' : val;
+    },
+    getPackageSortValue(item, key) {
+      if (key === 'size') {
+        const s = item.size !== null && item.size !== undefined ? String(item.size).trim() : '';
+        if (s !== '' && /^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+        return s;
+      }
+      if (key === 'components') {
+        return (item.components || []).length;
+      }
+      return undefined;
+    },
+    getSecondaryColumnValue(item, key) {
+      if (key === 'date_start') {
+        return item.date_start ? this.main.formateDate(item.date_start) : '';
+      }
+      if (key === 'date_end') {
+        return item.date_end ? this.main.formateDate(item.date_end) : this.$t('open_ended');
+      }
+      if (key === 'breakdown') {
+        if (item.resolved_components && item.resolved_components.length) {
+          return item.resolved_components
+            .filter((c) => Number(c.qte) > 0)
+            .map((c) => `${c.name} (${c.unit || 'U'}): ${c.qte}x${c.price}`);
+        }
+        const tags = [];
+        if (Number(item.caisses_qte) > 0) tags.push(`Caisses (U): ${item.caisses_qte}x${item.caisses_price}`);
+        if (Number(item.cellophane_qte) > 0) tags.push(`Cello (Kg): ${item.cellophane_qte}x${item.cellophane_price}`);
+        if (Number(item.plastique_qte) > 0) tags.push(`Plast (Kg): ${item.plastique_qte}x${item.plastique_price}`);
+        if (Number(item.strapex_qte) > 0) tags.push(`Strap (m): ${item.strapex_qte}x${item.strapex_price}`);
+        if (Number(item.palletes_qte) > 0) tags.push(`Pallet (U): ${item.palletes_qte}x${item.palletes_price}`);
+        if (Number(item.scotch_qte) > 0) tags.push(`Scotch (Rouleau): ${item.scotch_qte}x${item.scotch_price}`);
+        return tags;
+      }
+      if (key === 'unit_cost') {
+        return `${this.main.formatDisplayNumber(item.unit_cost)} DH`;
+      }
+      const val = item[key];
+      return val === null || val === undefined ? '' : val;
+    },
+    getSecondarySortValue(item, key) {
+      if (key === 'date_start') {
+        return item.date_start ? new Date(item.date_start).getTime() : 0;
+      }
+      if (key === 'date_end') {
+        return item.date_end ? new Date(item.date_end).getTime() : Number.MAX_SAFE_INTEGER;
+      }
+      if (key === 'unit_cost') {
+        return Number(item.unit_cost || 0);
+      }
+      if (key === 'breakdown') {
+        return this.getSecondaryColumnValue(item, 'breakdown').length;
+      }
+      return undefined;
+    },
+    openAddSecondaryRule() {
+      this.resetSecondaryForm();
+      this.secondaryActiveTab = 'config';
+    },
     async fetchItems(force = false) {
       if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
@@ -1270,35 +1229,6 @@ export default {
 .pm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .pm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .pm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
-}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

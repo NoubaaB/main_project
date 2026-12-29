@@ -1895,16 +1895,35 @@ import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import PaymentOrderDialog from '@/components/SupplierInvoice/PaymentOrder/PaymentOrderDialog.vue';
 import BulkUpdateDialog from '@/components/common/BulkUpdateDialog.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { useAuth } from '@/stores/Auth';
+
+const chargeTabMixin = createSegmentedTabMixin({
+  routeNames: 'list_charge',
+  prop: 'activeTab',
+  defaultTab: 0,
+  toQuery: (val) => (val === 1 ? 'add' : (val === 2 ? 'reminders' : null)),
+  fromQuery: (q) => (q === 'add' ? 1 : (q === 'reminders' ? 2 : 0)),
+  isAllowed: (val) => {
+    const auth = useAuth();
+    if (val === 1) return auth.hasPermission('charges.create');
+    if (val === 2) return auth.hasPermission('charges.view');
+    return true;
+  },
+  onTabSynced: (val, vm) => {
+    if (val === 0) vm.$nextTick(() => window.dispatchEvent(new Event('resize')));
+  },
+});
+
 export default {
   ...script,
-  mixins: [virtualTableMixin, tableConfigMixin],
+  mixins: [virtualTableMixin, tableConfigMixin, chargeTabMixin],
   components:{...script.components,AddCharge,ChargeRemindersPanel,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog,BulkUpdateDialog},
   data(){return{...script.data.call(this),activeTab:0,qcDialogOpen:false,qcDialogCharge:null,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,chargeTabs:[{value:0,label:'list_charge',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('charges.create')?[{value:1,label:'add_charge',icon:'mdi-sticker-plus-outline'}]:[]),...(useAuth().hasPermission('charges.view')?[{value:2,label:'my_reminders',icon:'mdi-bell-ring-outline'}]:[])]}},
   computed:{...script.computed,auth(){return useAuth()}},
   methods:{...script.methods,openQcDialog(item){this.qcDialogCharge=item;this.qcDialogOpen=true},onQcSaved(){if(this.qcDialogCharge?.id)this._fetchAndPatchSingleCharge(this.qcDialogCharge.id,'updated',true)},onQcDeleted(){if(this.qcDialogCharge?.id)this._fetchAndPatchSingleCharge(this.qcDialogCharge.id,'updated',true)},openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true},resolveTabFromQuery(tab){const auth=useAuth();if(tab==='add'&&auth.hasPermission('charges.create'))return 1;if(tab==='reminders'&&auth.hasPermission('charges.view'))return 2;return 0}},
-  watch:{...script.watch,'$route.query.tab'(t){this.activeTab=this.resolveTabFromQuery(t)},activeTab(v){const q=v===1?{tab:'add'}:(v===2?{tab:'reminders'}:{});if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.uninvoicedSelectedCharges.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
-  mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig();this.activeTab=this.resolveTabFromQuery(this.$route.query.tab)},
+  watch:{...script.watch,activeTab(v){if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.uninvoicedSelectedCharges.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
+  mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig()},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},
 };
 </script>

@@ -16,159 +16,88 @@
     </div>
 
     <v-card-text class="pa-4">
-      <!-- Top Toolbar -->
-      <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-chip size="small" variant="tonal" color="#42A5F5" class="font-weight-bold fnm-currency-num px-3" rounded="lg">
-            <v-icon start size="14">mdi-shape-outline</v-icon>
-            {{ filteredItems.length }} {{ $t('records') }}
-          </v-chip>
-          <v-btn v-if="hasActiveColumnFilters" variant="tonal" color="warning" rounded="lg" size="small" prepend-icon="mdi-filter-off" @click="clearAllColumnFilters">
-            {{ $t('clear_filters') }}
-          </v-btn>
-        </div>
-        <v-btn color="#42A5F5" variant="flat" rounded="xl" height="38" prepend-icon="mdi-plus" class="param-add-btn text-white text-capitalize font-weight-bold px-4" @click="openDialog(null)">
-          {{ $t('add_charge_category') }}
-        </v-btn>
-      </div>
-
-      <!-- Data Table -->
-      <v-data-table
+      <ErpDataTable
+        table-key="param_charge_categories"
         :headers="headers"
-        :items="filteredItems"
-        :loading="loading ? '#42A5F5' : false"
-        :multi-sort="true"
-        density="comfortable"
-        class="rounded-xl param-table"
-        hover
+        :items="categories"
+        :loading="loading"
+        color="#42A5F5"
+        :title="$t('charge_category_management')"
+        :subtitle="$t('manage_charge_categories_desc')"
+        icon="mdi-shape-outline"
+        export-filename="charge_categories"
+        :actions-width="156"
+        :max-height="embedded ? 'calc(100vh - 340px)' : 'calc(100vh - 300px)'"
+        :get-column-value="getCellDisplayValue"
+        :get-sort-value="getCellSortValue"
+        :can-create="true"
+        :create-label="$t('add_charge_category')"
+        @create="openDialog(null)"
       >
-        <template v-slot:loading>
-          <tr v-for="r in 6" :key="'ccm-skel-' + r" class="app-skeleton-table-row">
-            <td
-              v-for="(col, cIdx) in headers"
-              :key="'ccm-c-' + col.key + '-' + r"
-              :class="col.align === 'right' || col.align === 'end' ? 'text-right' : (col.align === 'left' || col.align === 'start' ? 'text-left' : 'text-center')"
-              :style="col.width ? { width: col.width, minWidth: col.minWidth || col.width } : {}"
-            >
-              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader
-                  v-for="a in 3"
-                  :key="'ccm-act-' + r + '-' + a"
-                  type="avatar"
-                  width="26"
-                  height="26"
-                  class="app-skel-cell"
-                />
-              </div>
-              <v-skeleton-loader
-                v-else-if="isChipSkeletonCol(col.key)"
-                type="chip"
-                :width="getChipSkeletonWidth(col.key)"
-                height="22"
-                :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
-              />
-              <v-skeleton-loader
-                v-else-if="booleanKeys.includes(col.key)"
-                type="avatar"
-                width="20"
-                height="20"
-                class="app-skel-cell mx-auto"
-              />
-              <v-skeleton-loader
-                v-else
-                type="text"
-                :width="getTextSkeletonWidth(r, cIdx)"
-                :class="['app-skel-cell', col.align === 'right' || col.align === 'end' ? 'ml-auto' : (col.align === 'left' || col.align === 'start' ? '' : 'mx-auto')]"
-              />
-            </td>
-          </tr>
-        </template>
-        <!-- Custom headers with filter inputs -->
-        <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-          <tr>
-            <th v-for="col in columns" :key="col.key" class="param-th" :style="col.width ? { width: col.width } : {}">
-              <div class="param-th-label" @click="col.sortable !== false ? toggleSort(col) : null" :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }">
-                {{ col.title }}
-                <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-              </div>
-            </th>
-          </tr>
-          <tr class="param-filter-row">
-            <th v-for="col in columns" :key="col.key + '-filter'" class="param-filter-th" :style="col.width ? { width: col.width } : {}">
-              <v-autocomplete
-                v-if="col.key !== 'actions'"
-                v-model="columnFilters[col.key]"
-                :items="getColumnOptions(col.key)"
-                density="compact"
-                variant="outlined"
-                color="#42A5F5"
-                class="param-filter-input"
-                hide-details
-                clearable
-                multiple
-                chips
-                closable-chips
-                :placeholder="$t('filter')"
-              >
-                <template #chip="{ item, props }">
-                  <v-chip v-bind="props" size="x-small" color="#42A5F5" variant="tonal" closable>{{ item.title }}</v-chip>
-                </template>
-              </v-autocomplete>
-            </th>
-          </tr>
+        <template #toolbar-right-extra>
+          <v-btn
+            color="#42A5F5"
+            variant="flat"
+            rounded="pill"
+            size="small"
+            prepend-icon="mdi-plus"
+            class="erp-dt-btn text-white font-weight-bold px-4"
+            @click="openDialog(null)"
+          >
+            {{ $t('add_charge_category') }}
+          </v-btn>
         </template>
 
         <!-- Boolean switch columns -->
-        <template v-slot:[`item.enable_reception_tracking_number`]="{ item }">
+        <template #[`item.enable_reception_tracking_number`]="{ item }">
           <v-icon :color="item.enable_reception_tracking_number ? 'success' : 'grey'" size="20">
             {{ item.enable_reception_tracking_number ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-        <template v-slot:[`item.enable_tracking_onp_numbers`]="{ item }">
+        <template #[`item.enable_tracking_onp_numbers`]="{ item }">
           <v-icon :color="item.enable_tracking_onp_numbers ? 'success' : 'grey'" size="20">
             {{ item.enable_tracking_onp_numbers ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-
-        <template v-slot:[`item.enable_fishery_id`]="{ item }">
+        <template #[`item.enable_suppliers`]="{ item }">
+          <v-icon :color="item.enable_suppliers ? 'success' : 'grey'" size="20">
+            {{ item.enable_suppliers ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
+          </v-icon>
+        </template>
+        <template #[`item.enable_fishery_id`]="{ item }">
           <v-icon :color="item.enable_fishery_id ? 'success' : 'grey'" size="20">
             {{ item.enable_fishery_id ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-        <template v-slot:[`item.enable_ship_id`]="{ item }">
+        <template #[`item.enable_ship_id`]="{ item }">
           <v-icon :color="item.enable_ship_id ? 'success' : 'grey'" size="20">
             {{ item.enable_ship_id ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-        <template v-slot:[`item.enable_origin_id`]="{ item }">
+        <template #[`item.enable_origin_id`]="{ item }">
           <v-icon :color="item.enable_origin_id ? 'success' : 'grey'" size="20">
             {{ item.enable_origin_id ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-        <template v-slot:[`item.enable_truck_id`]="{ item }">
+        <template #[`item.enable_truck_id`]="{ item }">
           <v-icon :color="item.enable_truck_id ? 'success' : 'grey'" size="20">
             {{ item.enable_truck_id ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-        <template v-slot:[`item.enable_supplier_process_id`]="{ item }">
-          <v-icon :color="item.enable_supplier_process_id ? 'success' : 'grey'" size="20">
-            {{ item.enable_supplier_process_id ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
-          </v-icon>
-        </template>
-        <template v-slot:[`item.is_production`]="{ item }">
-          <v-chip :color="item.is_production ? 'teal' : 'grey'" size="small" variant="tonal">
+        <template #[`item.is_production`]="{ item }">
+          <v-chip :color="item.is_production ? '#00897B' : 'grey'" size="small" variant="tonal">
             {{ item.is_production ? $t('yes') : $t('no') }}
           </v-chip>
         </template>
-        <template v-slot:[`item.enable_invoices`]="{ item }">
+        <template #[`item.enable_invoices`]="{ item }">
           <v-icon :color="item.enable_invoices ? 'success' : 'grey'" size="20">
             {{ item.enable_invoices ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
-        <template v-slot:[`item.charges_count`]="{ item }">
+        <template #[`item.charges_count`]="{ item }">
           <v-chip color="#42A5F5" size="small" variant="tonal" class="fnm-currency-num font-weight-bold">{{ item.charges_count || 0 }}</v-chip>
         </template>
-        <template v-slot:[`item.actions`]="{ item }">
+        <template #[`item.actions`]="{ item }">
           <div class="param-actions-cell d-flex align-center justify-center ga-1">
             <v-tooltip :text="$t('edit')" location="top">
               <template #activator="{ props }">
@@ -192,7 +121,7 @@
             />
           </div>
         </template>
-      </v-data-table>
+      </ErpDataTable>
     </v-card-text>
 
     <!-- ============= CREATE/EDIT DIALOG ============= -->
@@ -314,12 +243,14 @@
 <script>
 import axios from 'axios';
 import mitt from '@/plugins/mitt';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
 import { useMain } from '@/stores/Main';
 import { useChargeCategory } from '@/stores/ChargeCategory';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'ChargeCategoryManagement',
+  components: { ErpDataTable },
   props: { embedded: { type: Boolean, default: false } },
   data() {
     return {
@@ -328,7 +259,6 @@ export default {
       _lastWsSeq: 0,
       categories: [],
       loading: false,
-      columnFilters: {},
       dialog: false,
       editing: null,
       form: this.emptyForm(),
@@ -351,7 +281,6 @@ export default {
       summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
       snackbarProgress: 100,
       snackbarTimer: null,
-      search: '',
     };
   },
   computed: {
@@ -359,33 +288,22 @@ export default {
     chargeCategoryStore() { return useChargeCategory(); },
     headers() {
       return [
-        { title: this.$t('name'), key: 'name', align: 'center' },
-        { title: this.$t('name_fr'), key: 'name_fr', align: 'center' },
-        { title: this.$t('name_en'), key: 'name_en', align: 'center' },
-        { title: this.$t('name_es'), key: 'name_es', align: 'center' },
-        { title: this.$t('tracking_numbers'), key: 'enable_reception_tracking_number', align: 'center' },
-        { title: this.$t('tracking_onp_numbers_short'), key: 'enable_tracking_onp_numbers', align: 'center' },
-        { title: this.$t('allow_suppliers'), key: 'enable_suppliers', align: 'center' },
-        { title: this.$t('fishery'), key: 'enable_fishery_id', align: 'center' },
-        { title: this.$t('ship'), key: 'enable_ship_id', align: 'center' },
-        { title: this.$t('origin'), key: 'enable_origin_id', align: 'center' },
-        { title: this.$t('truck'), key: 'enable_truck_id', align: 'center' },
-        { title: this.$t('is_production'), key: 'is_production', align: 'center' },
-        { title: this.$t('enable_invoices'), key: 'enable_invoices', align: 'center' },
-        { title: this.$t('charges_count'), key: 'charges_count', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('name'), key: 'name', align: 'start', width: '165px', minWidth: '130px', skeletonType: 'text' },
+        { title: this.$t('name_fr'), key: 'name_fr', align: 'start', width: '165px', minWidth: '130px', skeletonType: 'text' },
+        { title: this.$t('name_en'), key: 'name_en', align: 'start', width: '165px', minWidth: '130px', skeletonType: 'text' },
+        { title: this.$t('name_es'), key: 'name_es', align: 'start', width: '165px', minWidth: '130px', skeletonType: 'text' },
+        { title: this.$t('tracking_numbers'), key: 'enable_reception_tracking_number', align: 'center', width: '140px', minWidth: '115px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('tracking_onp_numbers_short'), key: 'enable_tracking_onp_numbers', align: 'center', width: '140px', minWidth: '115px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('allow_suppliers'), key: 'enable_suppliers', align: 'center', width: '135px', minWidth: '110px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('fishery'), key: 'enable_fishery_id', align: 'center', width: '120px', minWidth: '100px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('ship'), key: 'enable_ship_id', align: 'center', width: '120px', minWidth: '100px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('origin'), key: 'enable_origin_id', align: 'center', width: '120px', minWidth: '100px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('truck'), key: 'enable_truck_id', align: 'center', width: '120px', minWidth: '100px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('is_production'), key: 'is_production', align: 'center', width: '135px', minWidth: '110px', skeletonType: 'chip', skeletonWidth: 64 },
+        { title: this.$t('enable_invoices'), key: 'enable_invoices', align: 'center', width: '135px', minWidth: '110px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('charges_count'), key: 'charges_count', align: 'center', width: '130px', minWidth: '105px', skeletonType: 'chip', skeletonWidth: 56 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: '156px', minWidth: '156px', skeletonType: 'actions', skeletonCount: 3 },
       ];
-    },
-    filteredItems() {
-      return this.categories.filter(item => {
-        return Object.entries(this.columnFilters).every(([key, selected]) => {
-          if (!selected || !selected.length) return true;
-          return selected.includes(this.getCellDisplayValue(key, item));
-        });
-      });
-    },
-    hasActiveColumnFilters() {
-      return Object.values(this.columnFilters).some(f => f && f.length > 0);
     },
   },
   mounted() {
@@ -410,28 +328,16 @@ export default {
     emptyForm() {
       return { name: '', name_fr: '', name_en: '', name_es: '', description: '', enable_reception_tracking_number: false, enable_tracking_onp_numbers: false, enable_suppliers: false, enable_fishery_id: false, enable_ship_id: false, enable_origin_id: false, enable_truck_id: false, is_production: false, enable_invoices: false };
     },
-    isChipSkeletonCol(key) {
-      return key === 'is_production' || key === 'charges_count';
-    },
-    getChipSkeletonWidth(key) {
-      if (key === 'charges_count') return 76;
-      if (key === 'is_production') return 76;
-      return 84;
-    },
-    getTextSkeletonWidth(row, colIdx) {
-      const widths = ['60%', '75%', '85%', '55%'];
-      return widths[(row + colIdx) % widths.length];
-    },
-    getCellDisplayValue(key, item) {
+    getCellDisplayValue(item, key) {
       if (this.booleanKeys.includes(key)) return item[key] ? this.$t('yes') : this.$t('no');
+      if (key === 'charges_count') return String(item.charges_count ?? 0);
       return String(item[key] ?? '');
     },
-    getColumnOptions(key) {
-      const set = new Set();
-      this.categories.forEach(item => set.add(this.getCellDisplayValue(key, item)));
-      return [...set].sort();
+    getCellSortValue(item, key) {
+      if (this.booleanKeys.includes(key)) return item[key] ? 1 : 0;
+      if (key === 'charges_count') return Number(item.charges_count || 0);
+      return undefined;
     },
-    clearAllColumnFilters() { this.columnFilters = {}; },
     _onModelChanged(data) {
       if (!data) return;
       const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
@@ -455,7 +361,7 @@ export default {
         this.triggerSummarySnackbar(
           `${this.$t('charge_category')}: ${actionText}`,
           recordData?.name || recordData?.name_fr || (recordId ? `#${recordId}` : ''),
-          action === 'deleted' ? 'error' : 'info'
+          action === 'deleted' ? 'error' : '#42A5F5'
         );
       }
     },
@@ -547,7 +453,7 @@ export default {
         navigator.clipboard.writeText(String(text)).then(() => {
           this.triggerSummarySnackbar(this.$t('copy_reference'), this.$t('copy_success'), 'success');
         }).catch(() => {
-          this.triggerSummarySnackbar(this.$t('copy_reference'), String(text), 'info');
+          this.triggerSummarySnackbar(this.$t('copy_reference'), String(text), '#42A5F5');
         });
       }
     },
@@ -627,50 +533,4 @@ export default {
 .ccm-toggle-icon-wrap { width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; transition: background .2s ease; }
 .ccm-toggle-info { min-width: 0; }
 .ccm-toggle-label { font-size: 13px; font-weight: 600; }
-/* Column filter styles */
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; }
-.param-filter-row th { padding: 0 4px 6px !important; }
-.param-filter-th { vertical-align: top; }
-.param-filter-input { min-width: 80px; }
-.param-filter-input :deep(.v-field) { font-size: 11px !important; min-height: 30px !important; border-radius: 8px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 26px !important; font-size: 11px; }
-.param-filter-input :deep(.v-field__clearable) { font-size: 14px; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.param-table :deep(.app-skeleton-table-row .app-skel-cell) {
-  overflow: hidden;
-  background: transparent !important;
-}
-.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-  margin: 0 !important;
-}
-.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-  margin: 0 !important;
-}
-.param-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__text) {
-  height: 12px !important;
-  border-radius: 6px !important;
-  margin: 0 !important;
-}
 </style>

@@ -41,6 +41,11 @@ extend type Query {
     ): ProductionAnalytics
 }
 
+extend type PackageType {
+    size: Float
+    type_emballage: String
+}
+
 type Production {
     id: ID!
     date: String
@@ -72,12 +77,14 @@ type Production {
     total_weight: Float
     total_price: Float
     total_secondary_packaging_cost: Float
+    total_packaging_consumed: Float
     fresh_reception_weight: Float
     frozen_production_weight: Float
     guano_production_weight: Float
     equilibrium: Float
     equilibrium_status: String
     detail_productions: [DetailProduction]
+    detail_production_packages: [DetailProductionPackage]
     created_at: String
     updated_at: String
 }
@@ -89,6 +96,20 @@ type ProductionCategory {
     name_en: String
     name_es: String
     description: String
+    enable_detail_package: Boolean
+}
+
+type DetailProductionPackage {
+    id: ID!
+    production_id: Int
+    package_type_id: Int
+    package_type: PackageType
+    nbr_box: Float
+    multiplier: Float
+    consumed_quantity: Float
+    warehouse_id: Int
+    warehouse: Warehouse
+    notes: String
 }
 
 type DetailProduction {
@@ -123,6 +144,7 @@ type DetailProductionCategory {
     name_fr: String
     name_en: String
     name_es: String
+    allowed_stock_regimes: [String]
 }
 
 type ProductionYieldSeries {
@@ -181,6 +203,8 @@ GQL;
                     'detailProductions.warehouse',
                     'detailProductions.packageType',
                     'detailProductions.truck',
+                    'detailProductionPackages.packageType',
+                    'detailProductionPackages.warehouse',
                 ])->find($args['id'] ?? null);
 
                 return $prod ? $prod->toArray() : null;

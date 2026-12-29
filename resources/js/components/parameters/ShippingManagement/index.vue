@@ -34,11 +34,21 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import ShippingCategoryManagement from '@/components/parameters/ShippingCategoryManagement/index.vue';
 import DetailShippingCategoryManagement from '@/components/parameters/DetailShippingCategoryManagement/index.vue';
 
+const shippingMgmtTabMixin = createSegmentedTabMixin({
+  routeNames: 'shipping_management',
+  prop: 'activeTab',
+  defaultTab: 'categories',
+  toQuery: (val) => (val === 'details' ? 'details' : null),
+  fromQuery: (q) => (q === 'details' ? 'details' : 'categories'),
+});
+
 export default {
   name: 'ShippingManagement',
+  mixins: [shippingMgmtTabMixin],
   components: { SegmentedPillToggle, ShippingCategoryManagement, DetailShippingCategoryManagement },
   data() {
     return {

@@ -1232,6 +1232,17 @@ import { useWebWorkerFn } from '@vueuse/core';
 import { toRaw } from 'vue';
 import mitt from '@/plugins/mitt.js';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
+
+const ABSENCE_STATUS_TABS = ['absent', 'active', 'left_company'];
+
+const workforceAbsenceTabMixin = createSegmentedTabMixin({
+  routeNames: 'workforce_absence_movement',
+  prop: 'statusFilter',
+  defaultTab: 'all',
+  toQuery: (val) => (ABSENCE_STATUS_TABS.includes(val) ? val : null),
+  fromQuery: (q) => (ABSENCE_STATUS_TABS.includes(q) ? q : 'all'),
+});
 
 /**
  * High-performance worker function to filter, search, and extract options
@@ -1399,6 +1410,7 @@ function workerProcessAbsenceData(payload) {
 
 export default {
   name: 'WorkforceAbsenceManagement',
+  mixins: [workforceAbsenceTabMixin],
   components: { SegmentedPillToggle },
   setup() {
     const { workerFn, workerStatus, workerTerminate } = useWebWorkerFn(workerProcessAbsenceData);

@@ -1185,7 +1185,7 @@ export default {
           this._recomputeAnalyticsFromProductions();
           if (!isOwnActor && !isBulkPart) this._notifyWsSync(action, recordId);
         }
-      } else if (model === 'DetailProduction') {
+      } else if (model === 'DetailProduction' || model === 'DetailProductionPackage') {
         const prodId = Number(recordData?.production_id || d.production_id || 0);
         if (!prodId || !this.productions.some(p => Number(p.id) === prodId)) return;
         this._fetchAndPatchSingleProduction(prodId, 'updated', isOwnActor);
@@ -1354,12 +1354,24 @@ export default {
       const totPrice = Number(c.total_price ?? 0) > 0
         ? Number(c.total_price)
         : (c.detail_productions || []).reduce((s, dp) => s + Number(dp.total_price || (Number(dp.weight || dp.nbr_box || 0) * Number(dp.unit_price || 0)) || 0), 0);
+      const detailPackages = Array.isArray(c.detail_production_packages) ? c.detail_production_packages : [];
+      const rawTotalPkg = c.total_packaging_consumed != null ? Number(c.total_packaging_consumed) : null;
+      const totalPackagingConsumed = rawTotalPkg != null && Number.isFinite(rawTotalPkg)
+        ? rawTotalPkg
+        : Math.round(detailPackages.reduce((s, pkg) => {
+            const qty = pkg?.consumed_quantity != null
+              ? Number(pkg.consumed_quantity)
+              : (Number(pkg?.nbr_box || 0) * (Number(pkg?.multiplier ?? 1) || 1));
+            return s + (Number.isFinite(qty) ? qty : 0);
+          }, 0) * 100) / 100;
 
       return {
         ...c,
         id: Number(c.id),
         total_weight: totWeight,
         total_price: totPrice,
+        detail_production_packages: detailPackages,
+        total_packaging_consumed: totalPackagingConsumed,
         _suppliers: c.supplier?.name || c.client?.name || '-',
         _tracking: (c.production_tracking_number || []).join(', ') || '-',
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',

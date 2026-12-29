@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DetailProductionCategory;
+use App\Support\DetailStockRegimeValidator;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 
@@ -33,12 +34,15 @@ class DetailProductionCategoryController extends Controller
             'allow_nbr_box' => 'boolean',
             'allow_warehouse' => 'boolean',
             'warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'allowed_stock_regimes' => 'nullable|array',
+            'allowed_stock_regimes.*' => 'string|distinct|in:company,third_party,packaging',
             'allow_detail_truck_id' => 'boolean',
             'fish_type_filter' => 'nullable|string|in:all,fresh,frozen',
             'include_in_invoice' => 'boolean',
             'allow_secondary_packaging' => 'boolean',
             'production_category_id' => 'required|exists:production_categories,id',
         ]);
+        $data = $this->normalizeAllowedStockRegimes($data);
         $item = DetailProductionCategory::create($data);
         $this->broadcastChange('DetailProductionCategory', 'created', $item->id, $item->toArray());
         return response()->json(['detail_production_category' => $item], 201);
@@ -60,14 +64,18 @@ class DetailProductionCategoryController extends Controller
             'allow_nbr_box' => 'boolean',
             'allow_warehouse' => 'boolean',
             'warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'allowed_stock_regimes' => 'nullable|array',
+            'allowed_stock_regimes.*' => 'string|distinct|in:company,third_party,packaging',
             'allow_detail_truck_id' => 'boolean',
             'fish_type_filter' => 'nullable|string|in:all,fresh,frozen',
             'include_in_invoice' => 'boolean',
             'allow_secondary_packaging' => 'boolean',
             'production_category_id' => 'required|exists:production_categories,id',
         ]);
+        $data = $this->normalizeAllowedStockRegimes($data, $item);
+        $oldData = $item->toArray();
         $item->update($data);
-        $this->broadcastChange('DetailProductionCategory', 'updated', $item->id, $item->toArray());
+        $this->broadcastChange('DetailProductionCategory', 'updated', $item->id, $item->toArray(), $oldData);
         return response()->json(['detail_production_category' => $item]);
     }
 
@@ -77,5 +85,26 @@ class DetailProductionCategoryController extends Controller
         $item->delete();
         $this->broadcastChange('DetailProductionCategory', 'deleted', (int)$id);
         return response()->json(['message' => 'Deleted']);
+    }
+
+    private function normalizeAllowedStockRegimes(array $data, ?DetailProductionCategory $existing = null): array
+    {
+        $allowWarehouse = array_key_exists('allow_warehouse', $data)
+            ? (bool) $data['allow_warehouse']
+            : ($existing !== null ? (bool) $existing->allow_warehouse : false);
+
+        if (!$allowWarehouse) {
+            $data['allowed_stock_regimes'] = null;
+            return $data;
+        }
+
+        if (array_key_exists('allowed_stock_regimes', $data)) {
+            $data['allowed_stock_regimes'] = DetailStockRegimeValidator::normalizeAllowedRegimes(
+                is_array($data['allowed_stock_regimes']) ? $data['allowed_stock_regimes'] : null,
+                true
+            );
+        }
+
+        return $data;
     }
 }

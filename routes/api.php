@@ -228,7 +228,7 @@ Route::middleware(["auth:sanctum"])->group(
         Route::delete("warehouses/{warehouse}", [WarehouseController::class, "destroy"])->middleware('check.permission:warehouses.delete');
 
         // Warehouse Categories
-        Route::get("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "index"])->middleware('check.permission:warehouses.view|settings.warehouses|settings.manage');
+        Route::get("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "index"])->middleware('check.permission:warehouses.view|settings.warehouses|settings.manage|settings.charges|settings.production|settings.shippings|charges.view|production.view|shippings.view');
         Route::post("warehouse-categories", [App\Http\Controllers\WarehouseCategoryController::class, "store"])->middleware('check.permission:settings.warehouses|settings.manage');
         Route::put("warehouse-categories/{id}", [App\Http\Controllers\WarehouseCategoryController::class, "update"])->middleware('check.permission:settings.warehouses|settings.manage');
         Route::delete("warehouse-categories/{id}", [App\Http\Controllers\WarehouseCategoryController::class, "destroy"])->middleware('check.permission:settings.warehouses|settings.manage');

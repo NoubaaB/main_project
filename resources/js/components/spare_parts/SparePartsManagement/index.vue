@@ -2204,6 +2204,15 @@ import { useSection } from '@/stores/Section';
 import { filterWarehousesByScope, isSparePartsWarehouse } from '@/utils/warehouseSelectHelper';
 import { fmtDate as fmtYmd, getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
+
+const sparePartsTabMixin = createSegmentedTabMixin({
+  routeNames: 'spare_parts_management',
+  prop: 'activeTab',
+  defaultTab: 'catalog',
+  toQuery: (val) => (val === 'movements' || val === 'categories' ? val : null),
+  fromQuery: (q) => (q === 'movements' || q === 'categories' ? q : 'catalog'),
+});
 
 function parseLocalYmd(ymd) {
   if (!ymd || typeof ymd !== 'string') return null;
@@ -2214,6 +2223,7 @@ function parseLocalYmd(ymd) {
 
 export default {
   name: 'SparePartsManagement',
+  mixins: [sparePartsTabMixin],
   components: {
     DatePicker,
     SegmentedPillToggle,
@@ -2679,14 +2689,6 @@ export default {
     },
   },
   watch: {
-    '$route.query.tab': {
-      immediate: true,
-      handler(tab) {
-        if (tab === 'catalog' || tab === 'movements' || tab === 'categories') {
-          this.activeTab = tab;
-        }
-      },
-    },
     activeTab(tab) {
       if (tab === 'movements' && !this.spareStore.hasLoadedMovements) {
         this.ensureMovementsData();

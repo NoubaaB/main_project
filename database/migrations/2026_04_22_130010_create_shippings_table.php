@@ -12,6 +12,9 @@ return new class extends Migration {
             $table->id();
             $table->date('date')->comment('Date the sale was recorded');
             $table->decimal('total_price', 14, 2)->default(0)->comment('Sum of all line item prices in MAD');
+            $table->decimal('tva_rate', 5, 2)->default(0.00);
+            $table->decimal('tva_amount', 15, 2)->default(0.00);
+            $table->decimal('total_ttc', 15, 2)->nullable();
             $table->decimal('total_weight', 14, 2)->default(0)->comment('Sum of all line item weights in KG');
             $table->foreignId('shipping_category_id')->constrained('shipping_categories')->cascadeOnDelete()->comment('FK to shipping_categories');
             $table->json('shipping_tracking_number')->nullable()->comment('JSON array of shipping tracking numbers');

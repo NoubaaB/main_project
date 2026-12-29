@@ -1389,6 +1389,42 @@ const keysToCheck = [
   'tfoot_filtered_articles_summary',
   'tfoot_filtered_articles_ratio',
   'tfoot_filtered_details_tooltip',
+
+  // Feature A: Production Detail Package (Packaging Consumption)
+  'enable_detail_package',
+  'detail_package_section_title',
+  'detail_package_section_subtitle',
+  'add_packaging_article',
+  'packaging_article',
+  'select_packaging_article',
+  'units_per_box',
+  'packaging_consumed',
+  'total_packaging_consumed',
+  'total_packaging_boxes',
+  'packaging_warehouse_optional',
+  'packaging_components_breakdown',
+  'packaging_consumption_summary',
+  'no_packaging_articles_added',
+  'packaging_notes_placeholder',
+  'packaging_units_unit',
+
+  // Feature B: Allowed Stock Regimes in Detail Parameters & Forms
+  'allowed_stock_regimes',
+  'allowed_stock_regimes_hint',
+  'all_stock_regimes',
+  'historical_warehouse_outside_regime',
+  'warehouse_filtered_by_regime_hint',
+
+  // Feature C: Segmented-Pill Tab Navigation Titles
+  'nav_tab_init_stock',
+  'nav_tab_lot_ledger',
+  'nav_tab_mail_recovery',
+  'nav_tab_general_audit',
+  'nav_tab_ai_mutations',
+  'nav_tab_accounting_journal',
+  'nav_tab_ai_tool_calls',
+  'nav_tab_payment_orders',
+  'nav_tab_rapport_a_nouveau',
 ];
 
 let hasErrors = false;

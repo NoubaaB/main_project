@@ -524,7 +524,7 @@ class AuthController extends Controller implements HasMiddleware
             $ships = Ship::all();
             $fish_types = FishType::all();
             $fish_families = FishFamily::all();
-            $package_types = PackageType::all();
+            $package_types = PackageType::with(['components.targetPackageType', 'parentLinks.packageType'])->get();
             $guano_types = GuanoType::all();
             $warehouses = Warehouse::with(['category', 'client:id,name', 'supplier:id,name', 'sejourRates'])->get();
             $warehouse_categories = WarehouseCategory::all();

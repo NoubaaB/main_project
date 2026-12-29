@@ -37,10 +37,24 @@
 import ListOrderTransfer from './ListOrderTransfer.vue';
 import AddOrderTransfer from './AddOrderTransfer.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { useAuth } from '@/stores/Auth';
+
+const orderTransferTabMixin = createSegmentedTabMixin({
+  routeNames: 'order_transfers_page',
+  prop: 'activeTab',
+  defaultTab: 0,
+  toQuery: (val) => (val === 1 ? 'add' : null),
+  fromQuery: (q) => (q === 'add' ? 1 : 0),
+  isAllowed: (val, vm) => (val === 1 ? (useAuth().hasPermission('order_transfers.create') || Boolean(vm?.editData)) : true),
+  onTabSynced: (val, vm) => {
+    if (val === 0) vm.editData = null;
+  },
+});
 
 export default {
   name: 'OrderTransferPage',
+  mixins: [orderTransferTabMixin],
   components: { ListOrderTransfer, AddOrderTransfer, SegmentedPillToggle },
   data() {
     return {

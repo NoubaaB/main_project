@@ -59,6 +59,16 @@
               >
                 {{ resolutionLabel(item.raw.bon_resolution_status) }}
               </v-chip>
+              <v-chip
+                v-if="item.raw._preservedOutsideRegime"
+                size="x-small"
+                color="warning"
+                variant="tonal"
+                class="font-weight-medium"
+              >
+                <v-icon start size="11">mdi-history</v-icon>
+                {{ tLabel('historical_warehouse_outside_regime', 'Historical warehouse (outside current allowed stock regimes)') }}
+              </v-chip>
             </div>
           </template>
 
@@ -126,6 +136,16 @@
         </span>
         <span class="text-medium-emphasis">&bull;</span>
         <span class="text-medium-emphasis tabular-nums">{{ formatDate(selectedLot.entry_date) }}</span>
+        <v-chip
+          v-if="selectedLot._preservedOutsideRegime"
+          size="x-small"
+          color="warning"
+          variant="tonal"
+          class="font-weight-medium"
+        >
+          <v-icon start size="11">mdi-history</v-icon>
+          {{ tLabel('historical_warehouse_outside_regime', 'Historical warehouse (outside current allowed stock regimes)') }}
+        </v-chip>
       </div>
 
       <div class="d-flex align-center flex-wrap ga-2">
@@ -174,6 +194,11 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import axios from 'axios';
+import { useWarehouse } from '@/stores/Warehouse';
+import {
+  isWarehouseAllowedByStockRegimes,
+  normalizeAllowedStockRegimes,
+} from '@/utils/warehouseSelectHelper';
 import { useWarehouseFormatters } from '@/components/warehouses/composables/useWarehouseFormatters';
 
 defineOptions({ name: 'LotBonSelector' });
@@ -194,6 +219,10 @@ const props = defineProps({
   warehouseId: {
     type: [Number, String],
     default: null,
+  },
+  allowedStockRegimes: {
+    type: Array,
+    default: () => [],
   },
   asOfDate: {
     type: String,
@@ -236,11 +265,48 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'lot-selected', 'lots-loaded']);
 
 const { isDark, tLabel, formatNumber, formatDate } = useWarehouseFormatters();
+const warehouseStore = useWarehouse();
 
 const rawLots = ref([]);
 const loading = ref(false);
 const fetchError = ref('');
 let fetchSeq = 0;
+
+const normalizedAllowedStockRegimes = computed(() =>
+  normalizeAllowedStockRegimes(props.allowedStockRegimes)
+);
+
+const allowedRegimeKey = computed(() =>
+  [...normalizedAllowedStockRegimes.value].sort().join(',')
+);
+
+function resolveLotWarehouseCandidate(lot, whMap) {
+  const regime = String(lot?.stock_regime || '').trim().toLowerCase();
+  if (regime === 'packaging') {
+    return { stock_type: 'company', is_carton_source: true, warehouse_type: 'PackageType' };
+  }
+  if (regime === 'third_party' || regime === 'company' || regime === 'spare_parts') {
+    return { stock_type: regime, is_carton_source: false, warehouse_type: 'FishType' };
+  }
+  const whObj = whMap.get(Number(lot?.warehouse_id));
+  if (whObj) return whObj;
+  if (lot?.stock_type !== undefined || lot?.is_carton_source !== undefined || lot?.warehouse_type !== undefined) {
+    return {
+      stock_type: lot.stock_type,
+      is_carton_source: lot.is_carton_source,
+      warehouse_type: lot.warehouse_type,
+    };
+  }
+  return null;
+}
+
+const warehouseById = computed(() => {
+  const m = new Map();
+  (warehouseStore.list || []).forEach((w) => {
+    if (w && w.id != null) m.set(Number(w.id), w);
+  });
+  return m;
+});
 
 const resolvedLabel = computed(() => props.label || tLabel('lot_select_entry_bon', 'Select Entry Bon (Lot)'));
 const resolvedPlaceholder = computed(() =>
@@ -257,6 +323,11 @@ function resolutionLabel(status) {
 
 const selectableItems = computed(() => {
   const deductions = props.localDeductions || {};
+  const allowedRegimes = normalizedAllowedStockRegimes.value;
+  const hasRegimeFilter = allowedRegimes.length > 0;
+  const whMap = warehouseById.value;
+  const selectedId = props.modelValue != null && props.modelValue !== '' ? Number(props.modelValue) : null;
+
   return (rawLots.value || [])
     .map((lot) => {
       const id = Number(lot.id);
@@ -268,6 +339,15 @@ const selectableItems = computed(() => {
       const effectiveRemaining = Math.max(0, Math.round((baseRemain - draftDeducted) * 100) / 100);
       const bonDisplay = lot.entry_bon || lot.reception_tracking_number || `#${id}`;
       const unitLabel = isPkg ? tLabel('units', 'units') : (lot.unit || 'Kg');
+
+      let allowedByRegime = true;
+      if (hasRegimeFilter) {
+        const whCandidate = resolveLotWarehouseCandidate(lot, whMap);
+        if (whCandidate) {
+          allowedByRegime = isWarehouseAllowedByStockRegimes(whCandidate, allowedRegimes);
+        }
+      }
+
       return {
         ...lot,
         id,
@@ -276,10 +356,20 @@ const selectableItems = computed(() => {
         unitLabel,
         draftDeducted,
         effectiveRemaining,
+        _allowedByRegime: allowedByRegime,
+        _preservedOutsideRegime: Boolean(lot._preservedOutsideRegime) || (hasRegimeFilter && !allowedByRegime && selectedId === id),
         title: `${bonDisplay} — ${formatNumber(effectiveRemaining)} ${unitLabel} (${lot.warehouse_name || '#' + lot.warehouse_id})`,
       };
     })
-    .filter((item) => item.effectiveRemaining > 0 || Number(item.id) === Number(props.modelValue));
+    .filter((item) => {
+      if (selectedId !== null && item.id === selectedId) {
+        return true;
+      }
+      if (hasRegimeFilter && !item._allowedByRegime) {
+        return false;
+      }
+      return item.effectiveRemaining > 0;
+    });
 });
 
 const selectedLot = computed(() => {
@@ -340,13 +430,39 @@ async function fetchLots() {
     if (props.warehouseId) {
       params.warehouse_id = Number(props.warehouseId);
     }
+    if (normalizedAllowedStockRegimes.value.length > 0) {
+      params.stock_regimes = normalizedAllowedStockRegimes.value;
+    }
     if (props.asOfDate) {
       params.as_of_date = props.asOfDate;
     }
 
     const res = await axios.get('/api/stock-lots/selectable', { params });
     if (seq !== fetchSeq) return;
-    const list = Array.isArray(res.data?.lots) ? res.data.lots : [];
+    let list = Array.isArray(res.data?.lots) ? res.data.lots : [];
+
+    // Preserve currently selected historical lot when stock regime restriction excludes its warehouse
+    const currentSelectedId = props.modelValue != null && props.modelValue !== '' ? Number(props.modelValue) : null;
+    if (
+      currentSelectedId !== null
+      && normalizedAllowedStockRegimes.value.length > 0
+      && !list.some((lot) => Number(lot.id) === currentSelectedId)
+    ) {
+      try {
+        const fallbackParams = { ...params };
+        delete fallbackParams.stock_regimes;
+        const fallbackRes = await axios.get('/api/stock-lots/selectable', { params: fallbackParams });
+        if (seq !== fetchSeq) return;
+        const fallbackList = Array.isArray(fallbackRes.data?.lots) ? fallbackRes.data.lots : [];
+        const preserved = fallbackList.find((lot) => Number(lot.id) === currentSelectedId);
+        if (preserved) {
+          list = [...list, { ...preserved, _preservedOutsideRegime: true }];
+        }
+      } catch (_) {
+        // Non-fatal: keep regime-filtered list
+      }
+    }
+
     rawLots.value = list;
     emit('lots-loaded', selectableItems.value);
 
@@ -377,11 +493,26 @@ function onSelectionChange(val) {
 }
 
 watch(
-  () => [props.stockableType, props.stockableId, props.warehouseId, props.asOfDate, props.refreshTrigger],
+  () => [props.stockableType, props.stockableId, props.warehouseId, props.asOfDate, props.refreshTrigger, allowedRegimeKey.value],
   () => {
     fetchLots();
   },
   { immediate: true }
+);
+
+watch(
+  () => props.modelValue,
+  (newVal) => {
+    const targetId = newVal != null && newVal !== '' ? Number(newVal) : null;
+    if (
+      targetId !== null
+      && props.stockableId
+      && normalizedAllowedStockRegimes.value.length > 0
+      && !rawLots.value.some((lot) => Number(lot.id) === targetId)
+    ) {
+      fetchLots();
+    }
+  }
 );
 
 watch(

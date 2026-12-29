@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DetailShippingCategory;
+use App\Support\DetailStockRegimeValidator;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 
@@ -33,11 +34,14 @@ class DetailShippingCategoryController extends Controller
             'allow_nbr_box' => 'boolean',
             'allow_warehouse' => 'boolean',
             'warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'allowed_stock_regimes' => 'nullable|array',
+            'allowed_stock_regimes.*' => 'string|distinct|in:company,third_party,packaging',
             'allow_detail_truck_id' => 'boolean',
             'fish_type_filter' => 'nullable|string|in:all,fresh,frozen',
             'include_in_invoice' => 'boolean',
             'shipping_category_id' => 'required|exists:shipping_categories,id',
         ]);
+        $data = $this->normalizeAllowedStockRegimes($data);
         $item = DetailShippingCategory::create($data);
         $this->broadcastChange('DetailShippingCategory', 'created', $item->id, $item->toArray());
         return response()->json(['detail_shipping_category' => $item], 201);
@@ -59,13 +63,17 @@ class DetailShippingCategoryController extends Controller
             'allow_nbr_box' => 'boolean',
             'allow_warehouse' => 'boolean',
             'warehouse_operation' => 'nullable|string|in:stock_in,stock_out',
+            'allowed_stock_regimes' => 'nullable|array',
+            'allowed_stock_regimes.*' => 'string|distinct|in:company,third_party,packaging',
             'allow_detail_truck_id' => 'boolean',
             'fish_type_filter' => 'nullable|string|in:all,fresh,frozen',
             'include_in_invoice' => 'boolean',
             'shipping_category_id' => 'required|exists:shipping_categories,id',
         ]);
+        $data = $this->normalizeAllowedStockRegimes($data, $item);
+        $oldData = $item->toArray();
         $item->update($data);
-        $this->broadcastChange('DetailShippingCategory', 'updated', $item->id, $item->toArray());
+        $this->broadcastChange('DetailShippingCategory', 'updated', $item->id, $item->toArray(), $oldData);
         return response()->json(['detail_shipping_category' => $item]);
     }
 
@@ -75,6 +83,27 @@ class DetailShippingCategoryController extends Controller
         $item->delete();
         $this->broadcastChange('DetailShippingCategory', 'deleted', (int)$id);
         return response()->json(['message' => 'Deleted']);
+    }
+
+    private function normalizeAllowedStockRegimes(array $data, ?DetailShippingCategory $existing = null): array
+    {
+        $allowWarehouse = array_key_exists('allow_warehouse', $data)
+            ? (bool) $data['allow_warehouse']
+            : ($existing !== null ? (bool) $existing->allow_warehouse : false);
+
+        if (!$allowWarehouse) {
+            $data['allowed_stock_regimes'] = null;
+            return $data;
+        }
+
+        if (array_key_exists('allowed_stock_regimes', $data)) {
+            $data['allowed_stock_regimes'] = DetailStockRegimeValidator::normalizeAllowedRegimes(
+                is_array($data['allowed_stock_regimes']) ? $data['allowed_stock_regimes'] : null,
+                true
+            );
+        }
+
+        return $data;
     }
 }
 

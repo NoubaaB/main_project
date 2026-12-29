@@ -15,6 +15,7 @@ class Production extends Model
         'total_price',
         'total_weight',
         'total_secondary_packaging_cost',
+        'total_packaging_consumed',
         'fresh_reception_weight',
         'frozen_production_weight',
         'guano_production_weight',
@@ -41,6 +42,7 @@ class Production extends Model
         'total_price' => 'decimal:2',
         'total_weight' => 'decimal:2',
         'total_secondary_packaging_cost' => 'decimal:2',
+        'total_packaging_consumed' => 'float',
         'fresh_reception_weight' => 'decimal:2',
         'frozen_production_weight' => 'decimal:2',
         'guano_production_weight' => 'decimal:2',
@@ -59,6 +61,11 @@ class Production extends Model
     public function detailProductions()
     {
         return $this->hasMany(DetailProduction::class);
+    }
+
+    public function detailProductionPackages()
+    {
+        return $this->hasMany(DetailProductionPackage::class);
     }
 
     public function supplier()

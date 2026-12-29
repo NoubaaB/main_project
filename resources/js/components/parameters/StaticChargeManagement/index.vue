@@ -33,150 +33,38 @@
       <v-window v-model="activeTab">
         <!-- ============= STATIC CHARGES TAB ============= -->
         <v-window-item value="charges">
-          <!-- Top Toolbar (Count, Active Filters, & Add) -->
-          <div class="param-top-toolbar mb-4">
-            <div class="d-flex align-center ga-2 flex-wrap">
-              <v-chip color="#42A5F5" variant="tonal" size="small" class="font-weight-bold fnm-currency-num">
-                <v-icon start size="14">mdi-cash-lock-open</v-icon>
-                {{ filteredCharges.length }} {{ $t('records') }}
-              </v-chip>
-              <v-btn
-                v-if="hasActiveColumnFilters"
-                variant="tonal"
-                color="warning"
-                rounded="lg"
-                size="small"
-                prepend-icon="mdi-filter-off"
-                @click="clearAllColumnFilters"
-              >
-                {{ $t('clear_filters') }}
-              </v-btn>
-            </div>
-            <v-spacer></v-spacer>
-            <v-btn
-              color="#42A5F5"
-              prepend-icon="mdi-plus"
-              rounded="xl"
-              variant="flat"
-              height="38"
-              class="text-white font-weight-bold param-add-btn"
-              @click="openAddDialog"
-            >
-              {{ $t('add_static_charge') }}
-            </v-btn>
-          </div>
-
-          <!-- Empty State -->
-          <div v-if="!store.list.length && !store.loading" class="text-center pa-8 text-grey">
-            <v-icon size="56" color="grey-lighten-2">mdi-cash-lock-open</v-icon>
-            <div class="mt-3 text-body-1">{{ $t('no_static_charges_found') }}</div>
-            <v-btn
-              class="mt-4 param-add-btn"
-              variant="flat"
-              color="#42A5F5"
-              rounded="xl"
-              height="38"
-              prepend-icon="mdi-plus"
-              @click="openAddDialog"
-            >
-              {{ $t('add_static_charge') }}
-            </v-btn>
-          </div>
-
-          <!-- Data Table with Multi-Sort & Column Filters -->
-          <v-data-table
-            v-else
+          <ErpDataTable
+            table-key="param_static_charges"
             :headers="headers"
-            :items="filteredCharges"
-            :loading="store.loading ? '#42A5F5' : false"
-            :multi-sort="true"
-            density="comfortable"
-            class="rounded-xl param-table"
-            hover
+            :items="sortedCharges"
+            :loading="store.loading"
+            color="#42A5F5"
+            :title="$t('static_charge_management')"
+            :subtitle="$t('static_charges')"
+            icon="mdi-cash-lock-open"
+            export-filename="static_charges"
+            :actions-width="120"
+            :get-column-value="getChargeColumnValue"
+            :get-sort-value="getChargeSortValue"
+            :search-fields="['name_en', 'name_fr', 'name_es', 'description']"
+            empty-icon="mdi-cash-lock-open"
+            :empty-title="$t('no_static_charges_found')"
+            :can-create="true"
+            :create-label="$t('add_static_charge')"
+            @create="openAddDialog"
           >
-            <template v-slot:loading>
-              <tr v-for="r in 6" :key="'stc-skel-' + r" class="app-skeleton-table-row">
-                <td
-                  v-for="col in headers"
-                  :key="'stc-c-' + col.key + '-' + r"
-                  class="pa-3"
-                  :class="col.align === 'center' ? 'text-center' : 'text-left'"
-                >
-                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'is_active'"
-                    type="avatar"
-                    width="24"
-                    height="24"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'date_range_type'"
-                    type="chip"
-                    width="98"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'date_start' || col.key === 'date_end'"
-                    type="chip"
-                    width="96"
-                    class="app-skel-cell"
-                  />
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'amount'"
-                    type="text"
-                    width="88"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else
-                    type="text"
-                    :width="r % 2 === 0 ? 154 : 132"
-                    class="app-skel-cell"
-                  />
-                </td>
-              </tr>
-            </template>
-            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-              <tr>
-                <th v-for="col in columns" :key="col.key" class="param-th" :style="col.width ? { width: col.width } : {}">
-                  <div
-                    class="param-th-label"
-                    @click="col.sortable !== false ? toggleSort(col) : null"
-                    :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-                  >
-                    {{ col.title }}
-                    <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-                  </div>
-                </th>
-              </tr>
-              <tr class="param-filter-row">
-                <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th" :style="col.width ? { width: col.width } : {}">
-                  <v-autocomplete
-                    v-if="col.key !== 'actions'"
-                    v-model="columnFilters[col.key]"
-                    :items="getColumnOptions(col.key)"
-                    density="compact"
-                    variant="outlined"
-                    color="#42A5F5"
-                    class="param-filter-input"
-                    hide-details
-                    clearable
-                    multiple
-                    chips
-                    closable-chips
-                    :placeholder="$t('filter')"
-                  >
-                    <template #chip="{ item, props }">
-                      <v-chip v-bind="props" size="x-small" color="#42A5F5" variant="tonal" closable>
-                        {{ item.title }}
-                      </v-chip>
-                    </template>
-                  </v-autocomplete>
-                </th>
-              </tr>
+            <template #toolbar-right-extra>
+              <v-btn
+                color="#42A5F5"
+                prepend-icon="mdi-plus"
+                rounded="pill"
+                variant="flat"
+                size="small"
+                class="text-white font-weight-bold param-add-btn px-4"
+                @click="openAddDialog"
+              >
+                {{ $t('add_static_charge') }}
+              </v-btn>
             </template>
 
             <template v-slot:[`item.name`]="{ item }">
@@ -220,7 +108,7 @@
                 <v-icon start size="14">mdi-infinity</v-icon>
                 {{ $t('ongoing') }}
               </v-chip>
-              <v-chip v-else-if="item.date_range_type === 'all_time'" size="small" color="info" variant="tonal" label>
+              <v-chip v-else-if="item.date_range_type === 'all_time'" size="small" color="#42A5F5" variant="tonal" label>
                 <v-icon start size="14">mdi-infinity</v-icon>
                 {{ $t('all_time') }}
               </v-chip>
@@ -253,7 +141,7 @@
                 </v-tooltip>
               </div>
             </template>
-          </v-data-table>
+          </ErpDataTable>
         </v-window-item>
 
         <!-- ============= HOW IT WORKS TAB ============= -->
@@ -674,22 +562,31 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import mitt from '@/plugins/mitt';
 import { useStaticCharge } from '@/stores/StaticCharge';
 import { useMain } from '@/stores/Main';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
+const staticChargeTabMixin = createSegmentedTabMixin({
+  routeNames: 'static_charge_management',
+  prop: 'activeTab',
+  defaultTab: 'charges',
+  toQuery: (val) => (val === 'info' ? 'info' : null),
+  fromQuery: (q) => (q === 'info' ? 'info' : 'charges'),
+});
+
 export default {
   name: 'StaticChargeManagement',
-  components: { SegmentedPillToggle },
+  mixins: [staticChargeTabMixin],
+  components: { SegmentedPillToggle, ErpDataTable },
   data() {
     return {
       _isActive: true,
       _hasLoaded: false,
       _lastWsSeq: 0,
-      search: '',
       activeTab: 'charges',
-      columnFilters: {},
       dialogLangTab: 'en',
       dialog: {
         show: false,
@@ -768,49 +665,17 @@ export default {
     },
     headers() {
       return [
-        { title: this.$t('static_charge_name'), key: 'name', align: 'start' },
-        { title: this.$t('static_charge_amount'), key: 'amount', align: 'center' },
-        { title: this.$t('date_range_type'), key: 'date_range_type', align: 'center' },
-        { title: this.$t('date_start'), key: 'date_start', align: 'start' },
-        { title: this.$t('date_end'), key: 'date_end', align: 'start' },
-        { title: this.$t('status'), key: 'is_active', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('static_charge_name'), key: 'name', align: 'start', minWidth: 210, skeletonType: 'text', skeletonWidth: 145 },
+        { title: this.$t('static_charge_amount'), key: 'amount', align: 'center', width: 155, minWidth: 135, skeletonType: 'text', skeletonWidth: 88 },
+        { title: this.$t('date_range_type'), key: 'date_range_type', align: 'center', width: 155, minWidth: 140, skeletonType: 'chip', skeletonWidth: 98 },
+        { title: this.$t('date_start'), key: 'date_start', align: 'start', width: 145, minWidth: 130, skeletonType: 'chip', skeletonWidth: 96 },
+        { title: this.$t('date_end'), key: 'date_end', align: 'start', width: 150, minWidth: 135, skeletonType: 'chip', skeletonWidth: 96 },
+        { title: this.$t('status'), key: 'is_active', align: 'center', width: 110, minWidth: 95, skeletonType: 'avatar' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 2 },
       ];
-    },
-    hasActiveColumnFilters() {
-      return Object.values(this.columnFilters).some(v => Array.isArray(v) ? v.length > 0 : !!v);
     },
     sortedCharges() {
       return [...this.store.list].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    },
-    filteredCharges() {
-      if (!this.hasActiveColumnFilters) return this.sortedCharges;
-      return this.sortedCharges.filter(item => {
-        for (const [key, filterValues] of Object.entries(this.columnFilters)) {
-          if (!filterValues || (Array.isArray(filterValues) && filterValues.length === 0)) continue;
-          let val = '';
-          if (key === 'name') val = this.getLocalizedName(item);
-          else if (key === 'amount') val = `${this.formatNumber(item.amount)} ${this.main.currency}`;
-          else if (key === 'date_range_type') val = this.$t(item.date_range_type);
-          else if (key === 'date_start') val = item.date_start ? this.formatDate(item.date_start) : '—';
-          else if (key === 'date_end') {
-            val = item.date_end
-              ? this.formatDate(item.date_end)
-              : (item.date_range_type === 'ongoing' ? this.$t('ongoing') : (item.date_range_type === 'all_time' ? this.$t('all_time') : '—'));
-          } else if (key === 'is_active') {
-            val = item.is_active ? this.$t('active') : this.$t('inactive');
-          } else {
-            val = String(item[key] || '');
-          }
-
-          if (Array.isArray(filterValues)) {
-            if (!filterValues.includes(val)) return false;
-          } else if (typeof filterValues === 'string') {
-            if (!val.toLowerCase().includes(filterValues.toLowerCase())) return false;
-          }
-        }
-        return true;
-      });
     },
     dateRangeTypeOptions() {
       return [
@@ -878,32 +743,36 @@ export default {
       const day = String(dt.getDate()).padStart(2, '0');
       return `${y}-${m}-${day}`;
     },
-    getColumnOptions(key) {
-      const set = new Set();
-      this.sortedCharges.forEach(item => {
-        let v = '';
-        if (key === 'name') v = this.getLocalizedName(item);
-        else if (key === 'amount') v = `${this.formatNumber(item.amount)} ${this.main.currency}`;
-        else if (key === 'date_range_type') v = this.$t(item.date_range_type);
-        else if (key === 'date_start') v = item.date_start ? this.formatDate(item.date_start) : '—';
-        else if (key === 'date_end') {
-          v = item.date_end
-            ? this.formatDate(item.date_end)
-            : (item.date_range_type === 'ongoing' ? this.$t('ongoing') : (item.date_range_type === 'all_time' ? this.$t('all_time') : '—'));
-        } else if (key === 'is_active') {
-          v = item.is_active ? this.$t('active') : this.$t('inactive');
-        } else {
-          v = item[key];
-        }
-        if (v !== undefined && v !== null && v !== '') set.add(String(v));
-      });
-      return Array.from(set).sort();
+    getChargeColumnValue(item, key) {
+      if (key === 'name') return this.getLocalizedName(item);
+      if (key === 'amount') return `${this.formatNumber(item.amount)} ${this.main.currency}`;
+      if (key === 'date_range_type') return item.date_range_type ? this.$t(item.date_range_type) : '';
+      if (key === 'date_start') return item.date_start ? this.formatDate(item.date_start) : '';
+      if (key === 'date_end') {
+        if (item.date_end) return this.formatDate(item.date_end);
+        if (item.date_range_type === 'ongoing') return this.$t('ongoing');
+        if (item.date_range_type === 'all_time') return this.$t('all_time');
+        return '';
+      }
+      if (key === 'is_active') return item.is_active ? this.$t('active') : this.$t('inactive');
+      const val = item[key];
+      return val === null || val === undefined ? '' : val;
     },
-    clearAllColumnFilters() {
-      this.columnFilters = {};
+    getChargeSortValue(item, key) {
+      if (key === 'name') return this.getLocalizedName(item);
+      if (key === 'amount') return Number(item.amount || 0);
+      if (key === 'date_range_type') return item.date_range_type ? this.$t(item.date_range_type) : '';
+      if (key === 'date_start') return item.date_start ? new Date(item.date_start).getTime() : 0;
+      if (key === 'date_end') {
+        if (item.date_end) return new Date(item.date_end).getTime();
+        if (item.date_range_type === 'ongoing' || item.date_range_type === 'all_time') return Number.MAX_SAFE_INTEGER;
+        return 0;
+      }
+      if (key === 'is_active') return Boolean(item.is_active);
+      return undefined;
     },
     dateRangeChipColor(type) {
-      if (type === 'all_time') return 'info';
+      if (type === 'all_time') return '#42A5F5';
       if (type === 'ongoing') return 'success';
       return 'warning';
     },
@@ -1071,13 +940,6 @@ export default {
 .fm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .fm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
 .fm-toolbar-card { background: rgba(var(--v-theme-surface), 0.7); backdrop-filter: blur(8px); }
-.param-table { border: 1px solid rgba(0,188,212,.15); }
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; cursor: pointer; }
-.param-filter-row th { padding: 4px 6px 8px !important; }
-.param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
 .sc-info-item {
   display: flex;
   align-items: flex-start;
@@ -1149,34 +1011,5 @@ export default {
 .sc-preview-card {
   background: linear-gradient(135deg, rgba(0, 188, 212, 0.04) 0%, rgba(0, 131, 143, 0.04) 100%);
   border-color: rgba(0, 188, 212, 0.2) !important;
-}
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
 }
 </style>

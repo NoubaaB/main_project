@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Models\Charge;
 use App\Models\Client;
 use App\Models\ClientFiscalYearClosing;
+use App\Models\DetailChargeCategory;
 use App\Models\DetailProductionCategory;
+use App\Models\DetailShippingCategory;
 use App\Models\FiscalYearClosing;
 use App\Models\FishType;
 use App\Models\Fishery;
@@ -21,6 +23,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Observers\ModelChangeObserver;
 use App\Rules\WarehouseStockScopeRule;
+use App\Support\DetailStockRegimeValidator;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
@@ -45,6 +48,7 @@ class BulkRecordUpdateService
             'detail_table' => 'detail_charges',
             'detail_category_fk' => 'detail_charge_category_id',
             'detail_category_table' => 'detail_charge_categories',
+            'detail_category_model' => DetailChargeCategory::class,
             'source_type' => 'DetailCharge',
             'allowed_parent_fields' => [
                 'date',
@@ -86,6 +90,7 @@ class BulkRecordUpdateService
             'detail_table' => 'detail_productions',
             'detail_category_fk' => 'detail_production_category_id',
             'detail_category_table' => 'detail_production_categories',
+            'detail_category_model' => DetailProductionCategory::class,
             'source_type' => 'DetailProduction',
             'allowed_parent_fields' => [
                 'date',
@@ -128,6 +133,7 @@ class BulkRecordUpdateService
             'detail_table' => 'detail_shippings',
             'detail_category_fk' => 'detail_shipping_category_id',
             'detail_category_table' => 'detail_shipping_categories',
+            'detail_category_model' => DetailShippingCategory::class,
             'source_type' => 'DetailShipping',
             'allowed_parent_fields' => [
                 'date',
@@ -473,6 +479,38 @@ class BulkRecordUpdateService
         $willModifyDetails = ($mode === 'add_line') || ($mode === 'update_matching' && $matchedDetails->isNotEmpty());
         if (!$hasParentChanges && !$willModifyDetails) {
             return;
+        }
+
+        // Validate allowed_stock_regimes on matched detail updates before mutating state
+        if ($mode === 'update_matching' && $matchedDetails->isNotEmpty()) {
+            $catFk = $cfg['detail_category_fk'];
+            $catModel = $cfg['detail_category_model'];
+            $baseDetailUpdates = $detailOps['updates'] ?? [];
+            $perDetailUpdates = $detailOps['detail_updates'] ?? [];
+
+            foreach ($matchedDetails as $detail) {
+                $rowUpdates = array_merge($baseDetailUpdates, $perDetailUpdates[(int) $detail->id] ?? []);
+                if (empty($rowUpdates)) {
+                    continue;
+                }
+                $origCatId = $detail->{$catFk} !== null ? (int) $detail->{$catFk} : null;
+                $origWhId = $detail->warehouse_id !== null ? (int) $detail->warehouse_id : null;
+                $effectiveCatId = array_key_exists($catFk, $rowUpdates)
+                    ? ($rowUpdates[$catFk] !== null ? (int) $rowUpdates[$catFk] : null)
+                    : $origCatId;
+                $effectiveWhId = array_key_exists('warehouse_id', $rowUpdates)
+                    ? ($rowUpdates['warehouse_id'] !== null && $rowUpdates['warehouse_id'] !== '' ? (int) $rowUpdates['warehouse_id'] : null)
+                    : $origWhId;
+
+                $grandfathered = ($origCatId && $origWhId) ? ["{$origCatId}:{$origWhId}" => true] : [];
+                DetailStockRegimeValidator::validateSingle(
+                    $effectiveCatId,
+                    $effectiveWhId,
+                    $catModel,
+                    $grandfathered,
+                    'detail_operations.updates.warehouse_id'
+                );
+            }
         }
 
         $state['old_data_by_id'][$record->id] = $record->toArray();
@@ -869,6 +907,14 @@ class BulkRecordUpdateService
         $addRules = $detailRules;
         $addRules[$catFk] = "required|integer|exists:{$catTable},id";
         $validatedNew = $this->validateDetailPayload($rawNew, $cfg, $addRules, 'detail_operations.new_detail', true);
+
+        DetailStockRegimeValidator::validateSingle(
+            isset($validatedNew[$catFk]) ? (int) $validatedNew[$catFk] : null,
+            isset($validatedNew['warehouse_id']) && $validatedNew['warehouse_id'] !== '' ? (int) $validatedNew['warehouse_id'] : null,
+            $cfg['detail_category_model'],
+            [],
+            'detail_operations.new_detail.warehouse_id'
+        );
 
         return [
             'mode' => 'add_line',

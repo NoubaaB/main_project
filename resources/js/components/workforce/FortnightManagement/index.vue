@@ -3070,9 +3070,19 @@ import {
   getWsReconnectSeq,
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
+
+const fortnightViewTabMixin = createSegmentedTabMixin({
+  routeNames: 'fortnight_management',
+  prop: 'viewMode',
+  defaultTab: 'all',
+  toQuery: (val) => (val === 'calendar' || val === 'breakdown' ? val : null),
+  fromQuery: (q) => (q === 'calendar' || q === 'breakdown' ? q : 'all'),
+});
 
 export default {
   name: 'FortnightManagement',
+  mixins: [fortnightViewTabMixin],
   components: { SegmentedPillToggle, VSkeletonLoader },
   directives: { print },
   data() {

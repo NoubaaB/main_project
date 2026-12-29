@@ -67,6 +67,8 @@ class StockLotController extends Controller
             'stockable_id' => ['nullable', 'integer', 'required_without:fish_type_id'],
             'fish_type_id' => ['nullable', 'integer', 'required_without:stockable_id'],
             'warehouse_id' => ['nullable', 'integer'],
+            'warehouse_ids' => ['nullable'],
+            'stock_regimes' => ['nullable'],
             'as_of_date' => ['nullable', 'date'],
             'date' => ['nullable', 'date'],
             'search' => ['nullable', 'string', 'max:120'],

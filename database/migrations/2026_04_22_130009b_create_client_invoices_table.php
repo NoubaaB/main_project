@@ -17,6 +17,10 @@ return new class extends Migration
             $table->foreignId('client_id')->nullable()->constrained('clients')->nullOnDelete()->comment('FK to clients - the single client for this invoice');
             $table->json('client_ids')->nullable()->comment('Legacy JSON array of client IDs (deprecated, use client_id FK)');
             $table->decimal('total_price', 15, 2)->default(0.00)->comment('Sum of all shipping prices in MAD');
+            $table->decimal('tax_percentage', 5, 2)->default(0.00);
+            $table->decimal('tva_amount', 15, 2)->default(0.00);
+            $table->decimal('subtotal_ht', 15, 2)->nullable();
+            $table->decimal('total_ttc', 15, 2)->nullable();
             $table->decimal('total_weight', 15, 2)->default(0.00)->comment('Sum of all shipping weights in KG');
             $table->integer('print_counter')->default(0)->comment('Number of times this invoice has been printed');
             $table->timestamps();

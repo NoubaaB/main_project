@@ -13,6 +13,9 @@ return new class extends Migration
             $table->id();
             $table->date('date')->comment('Date the purchase was recorded');
             $table->decimal('total_price', 14, 2)->default(0)->comment('Sum of all line item prices in MAD');
+            $table->decimal('tva_rate', 5, 2)->default(0.00);
+            $table->decimal('tva_amount', 15, 2)->default(0.00);
+            $table->decimal('total_ttc', 15, 2)->nullable();
             $table->decimal('total_weight', 14, 2)->default(0)->comment('Sum of all line item weights in KG');
             $table->decimal('total_weight_invoice', 14, 2)->default(0)->comment('Sum of detail invoiced weights in KG');
             $table->foreignId('charge_category_id')->constrained('charge_categories')->cascadeOnDelete()->comment('FK to charge_categories - determines the type of purchase');

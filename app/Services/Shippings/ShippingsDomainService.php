@@ -29,6 +29,7 @@ use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\WarehouseCacheService;
 use App\Services\WebPushService;
+use App\Support\DetailStockRegimeValidator;
 use App\Support\FishProcessTypeFilterHelper;
 use App\Support\TransactionAfterCommit;
 use App\Traits\BroadcastsModelChanges;
@@ -397,6 +398,22 @@ class ShippingsDomainService
 
         $validated = $validator->validate();
         $this->validateHeaderForeignKeys($validated);
+
+        $grandfatheredPairs = $ignoreShippingId !== null
+            ? DetailStockRegimeValidator::buildGrandfatheredPairs(
+                DetailShipping::query()
+                    ->where('shipping_id', $ignoreShippingId)
+                    ->whereNull('deleted_at')
+                    ->get(['detail_shipping_category_id', 'warehouse_id']),
+                'detail_shipping_category_id'
+            )
+            : [];
+        DetailStockRegimeValidator::validateDetails(
+            $validated['details'],
+            DetailShippingCategory::class,
+            'detail_shipping_category_id',
+            $grandfatheredPairs
+        );
 
         $date = Carbon::parse((string) $validated['date'])->toDateString();
         $shippingTracking = $this->normalizeTrackingList($validated['shipping_tracking_number'] ?? null);

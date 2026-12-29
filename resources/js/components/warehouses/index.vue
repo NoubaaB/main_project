@@ -291,6 +291,7 @@ import mitt from '@/plugins/mitt';
 import { useWarehouse } from '@/stores/Warehouse';
 import { useClient } from '@/stores/Client';
 import { normalizeStockType } from '@/utils/warehouseSelectHelper';
+import { useSegmentedTabRoute } from '@/composables/useSegmentedTabRoute';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import { useWarehouseFormatters } from './composables/useWarehouseFormatters';
 import WarehouseActionFilterBar from './hub/WarehouseActionFilterBar.vue';
@@ -357,10 +358,24 @@ const scope = computed(() => {
 
 const activeState = computed(() => scopeCache[scope.value]);
 
+const VALID_MODES = ['dashboard', 'lots', 'statistics'];
+
+const { setSegmentedTab: setWarehouseModeTab } = useSegmentedTabRoute({
+  routeNames: ['warehouses_company', 'warehouses_client', 'warehouses_packaging'],
+  defaultTab: 'dashboard',
+  toQuery: (val) => (val === 'lots' || val === 'statistics' ? val : null),
+  fromQuery: (q) => (q === 'lots' || q === 'statistics' ? q : 'dashboard'),
+  getTab: () => activeState.value.mode,
+  setTab: (val) => {
+    activeState.value.mode = VALID_MODES.includes(val) ? val : 'dashboard';
+  },
+});
+
 const currentMode = computed({
   get: () => activeState.value.mode,
   set: (val) => {
-    activeState.value.mode = ['dashboard', 'lots', 'statistics'].includes(val) ? val : 'dashboard';
+    const next = VALID_MODES.includes(val) ? val : 'dashboard';
+    setWarehouseModeTab(next);
   },
 });
 

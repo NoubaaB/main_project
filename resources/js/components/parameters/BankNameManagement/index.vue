@@ -16,116 +16,35 @@
     </div>
 
     <v-card-text class="pa-4">
-      <!-- Top Toolbar (Count, Active Filters, & Add) -->
-      <div class="param-top-toolbar mb-4">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-chip color="#E65100" variant="tonal" size="small" class="font-weight-bold">
-            <v-icon start size="14">mdi-bank</v-icon>
-            {{ filteredItems.length }} {{ $t('records') || 'enregistrements' }}
-          </v-chip>
-          <v-btn
-            v-if="hasActiveColumnFilters"
-            variant="tonal"
-            color="warning"
-            rounded="lg"
-            size="small"
-            prepend-icon="mdi-filter-off"
-            @click="clearAllColumnFilters"
-          >
-            {{ $t('clear_filters') }}
-          </v-btn>
-        </div>
-        <v-spacer></v-spacer>
-        <v-btn
-          color="#E65100"
-          prepend-icon="mdi-plus"
-          rounded="xl"
-          variant="flat"
-          height="38"
-          class="text-white font-weight-bold param-add-btn"
-          @click="openDialog(null)"
-        >
-          {{ $t('add_bank_name') }}
-        </v-btn>
-      </div>
-
-      <v-data-table
+      <ErpDataTable
+        table-key="param_bank_names"
         :headers="headers"
-        :items="filteredItems"
-        :loading="loading ? '#E65100' : false"
-        :multi-sort="true"
-        density="comfortable"
-        class="rounded-xl param-table"
-        hover
+        :items="items"
+        :loading="loading"
+        color="#E65100"
+        :title="$t('bank_name_management')"
+        :subtitle="$t('manage_bank_names_desc')"
+        icon="mdi-bank"
+        export-filename="bank_names"
+        :actions-width="120"
+        :get-column-value="getBankColumnValue"
+        :get-sort-value="getBankSortValue"
+        :can-create="true"
+        :create-label="$t('add_bank_name')"
+        @create="openDialog(null)"
       >
-        <template v-slot:loading>
-          <tr v-for="r in 6" :key="'bnm-skel-' + r" class="app-skeleton-table-row">
-            <td
-              v-for="col in headers"
-              :key="'bnm-c-' + col.key + '-' + r"
-              class="pa-3"
-              :class="col.align === 'center' ? 'text-center' : 'text-left'"
-            >
-              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-              </div>
-              <div v-else-if="col.key === 'name'" class="d-flex align-center ga-2">
-                <v-skeleton-loader type="avatar" width="24" height="24" class="app-skel-cell flex-shrink-0" />
-                <v-skeleton-loader type="text" :width="r % 2 === 0 ? 156 : 132" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'created_at'"
-                type="chip"
-                width="102"
-                class="app-skel-cell mx-auto"
-              />
-              <v-skeleton-loader
-                v-else
-                type="text"
-                width="95"
-                class="app-skel-cell mx-auto"
-              />
-            </td>
-          </tr>
-        </template>
-        <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-          <tr>
-            <th v-for="col in columns" :key="col.key" class="param-th">
-              <div
-                class="param-th-label"
-                @click="col.sortable !== false ? toggleSort(col) : null"
-                :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-              >
-                {{ col.title }}
-                <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-              </div>
-            </th>
-          </tr>
-          <tr class="param-filter-row">
-            <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th">
-              <v-autocomplete
-                v-if="col.key !== 'actions'"
-                v-model="columnFilters[col.key]"
-                :items="getColumnOptions(col.key)"
-                density="compact"
-                variant="outlined"
-                color="#E65100"
-                class="param-filter-input"
-                hide-details
-                clearable
-                multiple
-                chips
-                closable-chips
-                :placeholder="$t('filter')"
-              >
-                <template #chip="{ item, props }">
-                  <v-chip v-bind="props" size="x-small" color="#E65100" variant="tonal" closable>
-                    {{ item.title }}
-                  </v-chip>
-                </template>
-              </v-autocomplete>
-            </th>
-          </tr>
+        <template #toolbar-right-extra>
+          <v-btn
+            color="#E65100"
+            prepend-icon="mdi-plus"
+            rounded="pill"
+            variant="flat"
+            size="small"
+            class="text-white font-weight-bold param-add-btn px-4"
+            @click="openDialog(null)"
+          >
+            {{ $t('add_bank_name') }}
+          </v-btn>
         </template>
 
         <template v-slot:[`item.name`]="{ item }">
@@ -164,7 +83,7 @@
             </v-tooltip>
           </div>
         </template>
-      </v-data-table>
+      </ErpDataTable>
     </v-card-text>
 
     <!-- Edit/Add Dialog -->
@@ -276,12 +195,14 @@
 <script>
 import axios from 'axios';
 import mitt from '@/plugins/mitt';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
 import { useMain } from '@/stores/Main';
 import { useBankName } from '@/stores/BankName';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'BankNameManagement',
+  components: { ErpDataTable },
   data() {
     return {
       _isActive: true,
@@ -289,7 +210,6 @@ export default {
       _lastWsSeq: 0,
       items: [],
       loading: false,
-      search: '',
       dialog: false,
       editing: null,
       saving: false,
@@ -297,7 +217,6 @@ export default {
       deleteDialog: false,
       deleteTarget: null,
       deleting: false,
-      columnFilters: {},
       summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -308,28 +227,10 @@ export default {
     bankNameStore() { return useBankName(); },
     headers() {
       return [
-        { title: this.$t('name'), key: 'name', align: 'start' },
-        { title: this.$t('created'), key: 'created_at', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('name'), key: 'name', align: 'start', minWidth: 240, skeletonType: 'text', skeletonWidth: 150 },
+        { title: this.$t('created'), key: 'created_at', align: 'center', width: 170, minWidth: 150, skeletonType: 'chip', skeletonWidth: 102 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 2 },
       ];
-    },
-    hasActiveColumnFilters() {
-      return Object.values(this.columnFilters).some(v => Array.isArray(v) ? v.length > 0 : !!v);
-    },
-    filteredItems() {
-      if (!this.hasActiveColumnFilters) return this.items;
-      return this.items.filter(item => {
-        for (const [key, filterValues] of Object.entries(this.columnFilters)) {
-          if (!filterValues || (Array.isArray(filterValues) && filterValues.length === 0)) continue;
-          const val = key === 'created_at' ? this.formatDate(item[key]) : String(item[key] || '');
-          if (Array.isArray(filterValues)) {
-            if (!filterValues.includes(val)) return false;
-          } else if (typeof filterValues === 'string') {
-            if (!val.toLowerCase().includes(filterValues.toLowerCase())) return false;
-          }
-        }
-        return true;
-      });
     },
   },
   mounted() {
@@ -374,7 +275,7 @@ export default {
         this.triggerSummarySnackbar(
           title,
           recordData?.name || (recordId ? `#${recordId}` : ''),
-          action === 'deleted' ? 'error' : 'info'
+          action === 'deleted' ? 'error' : '#E65100'
         );
       }
     },
@@ -387,16 +288,16 @@ export default {
         return d;
       }
     },
-    getColumnOptions(key) {
-      const set = new Set();
-      this.items.forEach(item => {
-        const v = key === 'created_at' ? this.formatDate(item[key]) : item[key];
-        if (v !== undefined && v !== null && v !== '') set.add(String(v));
-      });
-      return Array.from(set).sort();
+    getBankColumnValue(item, key) {
+      if (key === 'created_at') return this.formatDate(item.created_at);
+      if (key === 'usage_count') return Number(item.usage_count || 0);
+      const val = item[key];
+      return val === null || val === undefined ? '' : val;
     },
-    clearAllColumnFilters() {
-      this.columnFilters = {};
+    getBankSortValue(item, key) {
+      if (key === 'created_at') return item.created_at ? new Date(item.created_at).getTime() : 0;
+      if (key === 'usage_count') return Number(item.usage_count || 0);
+      return undefined;
     },
     triggerSummarySnackbar(title, detail = '', color = 'success') {
       if (this.snackbarTimer) clearInterval(this.snackbarTimer);
@@ -502,42 +403,6 @@ export default {
 .bnm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .bnm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .bnm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
-.param-table { border: 1px solid rgba(var(--v-border-color), .12); }
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; cursor: pointer; }
-.param-filter-row th { padding: 4px 6px 8px !important; }
-.param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
-}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

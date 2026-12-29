@@ -1402,6 +1402,16 @@ import {
   getWsReconnectSeq,
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
+
+const userRoleTabMixin = createSegmentedTabMixin({
+  routeNames: 'admin_users',
+  prop: 'activeTab',
+  defaultTab: 0,
+  toQuery: (val) => (val === 1 ? 'roles' : (val === 2 ? 'mail' : null)),
+  fromQuery: (q) => (q === 'roles' ? 1 : (q === 'mail' ? 2 : 0)),
+  isAllowed: (val) => (val === 2 ? useAuth().isSuperAdmin : true),
+});
 
 const DEFAULT_AI_MODEL_ID = '';
 const EMBEDDING_AI_MODEL_RE = /(?:embedding|embeddings|embed|nomic|\bbge|\be5|rerank|minilm)/i;
@@ -1476,6 +1486,7 @@ function filterNonEmbeddingAiModels(list) {
 
 export default {
   name: 'UserRoleManagement',
+  mixins: [userRoleTabMixin],
   components: { SegmentedPillToggle, TableColumnFilter, TableEmptyState, MailRecoveryPanel, ManualResetLinkDialog },
   data() {
     return {

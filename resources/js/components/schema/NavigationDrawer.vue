@@ -1343,6 +1343,11 @@ export default {
   watch: {
     '$route.fullPath'() {
       this.hideRailTooltip(true);
+      this.$nextTick(() => {
+        if (!this._isDestroyed) {
+          this.findAndOpenActiveGroup();
+        }
+      });
     },
     '$route.name': {
       immediate: true,
@@ -2010,18 +2015,42 @@ export default {
     },
 
     isRouteActive(routeName) {
-      if (this.$route.name === routeName) {
-        if (routeName === 'list_charge' && this.$route.query.tab === 'add') return false;
-        if (routeName === 'list_shipping' && this.$route.query.tab === 'add') return false;
-        if (routeName === 'list_supplier_invoice' && this.$route.query.tab === 'payment_orders') return false;
+      const currentName = this.$route?.name;
+      const currentTab = this.$route?.query?.tab;
+      if (currentName === routeName) {
+        if (routeName === 'list_charge' && currentTab === 'add') return false;
+        if (routeName === 'list_shipping' && currentTab === 'add') return false;
+        if (routeName === 'list_supplier_invoice' && currentTab === 'payment_orders') return false;
+        if (routeName === 'supplier_payment_orders' && currentTab && currentTab !== 'payment_orders') return false;
         return true;
       }
-      if (routeName === 'add_charge' && (this.$route.name === 'list_charge' && this.$route.query.tab === 'add')) return true;
-      if (routeName === 'add_shipping' && (this.$route.name === 'list_shipping' && this.$route.query.tab === 'add')) return true;
-      if (routeName === 'supplier_payment_orders' && ((this.$route.name === 'list_supplier_invoice' && this.$route.query.tab === 'payment_orders') || this.$route.name === 'view_supplier_payment_order')) return true;
-      if (routeName === 'list_charge' && (this.$route.name === 'view_charge' || this.$route.name === 'edit_charge')) return true;
-      if (routeName === 'list_shipping' && (this.$route.name === 'view_shipping' || this.$route.name === 'edit_shipping')) return true;
-      if (routeName === 'list_supplier_invoice' && this.$route.name === 'view_supplier_invoice') return true;
+      if (routeName === 'add_charge' && currentName === 'list_charge' && currentTab === 'add') return true;
+      if (routeName === 'add_shipping' && currentName === 'list_shipping' && currentTab === 'add') return true;
+      if (
+        routeName === 'supplier_payment_orders' &&
+        ((currentName === 'list_supplier_invoice' && currentTab === 'payment_orders') ||
+          currentName === 'view_supplier_payment_order')
+      ) {
+        return true;
+      }
+      if (
+        routeName === 'list_supplier_invoice' &&
+        (currentName === 'view_supplier_invoice' ||
+          (currentName === 'supplier_payment_orders' && currentTab && currentTab !== 'payment_orders'))
+      ) {
+        return true;
+      }
+      if (routeName === 'list_charge' && (currentName === 'view_charge' || currentName === 'edit_charge')) return true;
+      if (
+        routeName === 'production_list' &&
+        (currentName === 'view_production' || currentName === 'edit_production' || currentName === 'add_production')
+      ) {
+        return true;
+      }
+      if (routeName === 'list_shipping' && (currentName === 'view_shipping' || currentName === 'edit_shipping')) return true;
+      if (routeName === 'list_inventory' && currentName === 'edit_inventory') return true;
+      if (routeName === 'list_warehouse_transfer' && currentName === 'edit_warehouse_transfer') return true;
+      if (routeName === 'list_client_invoice' && currentName === 'view_client_invoice') return true;
       return false;
     },
 
@@ -2038,9 +2067,16 @@ export default {
       if ((name === 'list_supplier_invoice' && tab === 'payment_orders') || name === 'view_supplier_payment_order') {
         return 'supplier_payment_orders';
       }
+      if (name === 'supplier_payment_orders' && tab && tab !== 'payment_orders') {
+        return 'list_supplier_invoice';
+      }
       if (name === 'view_charge' || name === 'edit_charge') return 'list_charge';
+      if (name === 'view_production' || name === 'edit_production' || name === 'add_production') return 'production_list';
       if (name === 'view_shipping' || name === 'edit_shipping') return 'list_shipping';
+      if (name === 'edit_inventory') return 'list_inventory';
+      if (name === 'edit_warehouse_transfer') return 'list_warehouse_transfer';
       if (name === 'view_supplier_invoice') return 'list_supplier_invoice';
+      if (name === 'view_client_invoice') return 'list_client_invoice';
       return name;
     },
 

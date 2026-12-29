@@ -362,7 +362,7 @@ class ImageExtractionSchemaRegistry
                 'id', 'charge_category_id', 'name_fr', 'name_en', 'name_es',
                 'article_type', 'fish_type_filter', 'allow_weight', 'allow_unit_price',
                 'allow_price', 'allow_package_type', 'allow_nbr_box',
-                'allow_warehouse', 'warehouse_operation', 'allow_detail_truck_id', 'include_in_invoice',
+                'allow_warehouse', 'warehouse_operation', 'allowed_stock_regimes', 'allow_detail_truck_id', 'include_in_invoice',
             ])
             ->map(fn (DetailChargeCategory $d): array => [
                 'id' => (int) $d->id,
@@ -380,6 +380,7 @@ class ImageExtractionSchemaRegistry
                 'allow_nbr_box' => (bool) $d->allow_nbr_box,
                 'allow_warehouse' => (bool) $d->allow_warehouse,
                 'warehouse_operation' => $d->warehouse_operation,
+                'allowed_stock_regimes' => $d->allowed_stock_regimes,
                 'allow_detail_truck_id' => (bool) $d->allow_detail_truck_id,
                 'include_in_invoice' => (bool) $d->include_in_invoice,
             ])
@@ -427,7 +428,7 @@ class ImageExtractionSchemaRegistry
                 'id', 'shipping_category_id', 'name_fr', 'name_en', 'name_es',
                 'article_type', 'fish_type_filter', 'allow_weight', 'allow_unit_price',
                 'allow_price', 'allow_package_type', 'allow_nbr_box',
-                'allow_warehouse', 'warehouse_operation', 'allow_detail_truck_id', 'include_in_invoice',
+                'allow_warehouse', 'warehouse_operation', 'allowed_stock_regimes', 'allow_detail_truck_id', 'include_in_invoice',
             ])
             ->map(fn (DetailShippingCategory $d): array => [
                 'id' => (int) $d->id,
@@ -445,6 +446,7 @@ class ImageExtractionSchemaRegistry
                 'allow_nbr_box' => (bool) $d->allow_nbr_box,
                 'allow_warehouse' => (bool) $d->allow_warehouse,
                 'warehouse_operation' => $d->warehouse_operation,
+                'allowed_stock_regimes' => $d->allowed_stock_regimes,
                 'allow_detail_truck_id' => (bool) $d->allow_detail_truck_id,
                 'include_in_invoice' => (bool) $d->include_in_invoice,
             ])
@@ -495,7 +497,7 @@ class ImageExtractionSchemaRegistry
                 'id', 'production_category_id', 'name_fr', 'name_en', 'name_es',
                 'article_type', 'fish_type_filter', 'allow_weight', 'allow_unit_price',
                 'allow_price', 'allow_package_type', 'allow_nbr_box',
-                'allow_warehouse', 'warehouse_operation', 'allow_detail_truck_id',
+                'allow_warehouse', 'warehouse_operation', 'allowed_stock_regimes', 'allow_detail_truck_id',
                 'include_in_invoice', 'allow_secondary_packaging',
             ])
             ->map(fn (DetailProductionCategory $d): array => [
@@ -514,6 +516,7 @@ class ImageExtractionSchemaRegistry
                 'allow_nbr_box' => (bool) $d->allow_nbr_box,
                 'allow_warehouse' => (bool) $d->allow_warehouse,
                 'warehouse_operation' => $d->warehouse_operation,
+                'allowed_stock_regimes' => $d->allowed_stock_regimes,
                 'allow_detail_truck_id' => (bool) $d->allow_detail_truck_id,
                 'include_in_invoice' => (bool) $d->include_in_invoice,
                 'allow_secondary_packaging' => (bool) $d->allow_secondary_packaging,
@@ -625,12 +628,13 @@ class ImageExtractionSchemaRegistry
         return Warehouse::query()
             ->merchandise()
             ->orderBy('name')
-            ->get(['id', 'name', 'stock_type', 'warehouse_type', 'client_id', 'supplier_id'])
+            ->get(['id', 'name', 'stock_type', 'warehouse_type', 'is_carton_source', 'client_id', 'supplier_id'])
             ->map(fn (Warehouse $w): array => [
                 'id' => (int) $w->id,
                 'name' => (string) $w->name,
                 'stock_type' => $w->stock_type ?: Warehouse::STOCK_TYPE_COMPANY,
                 'warehouse_type' => $w->warehouse_type,
+                'is_carton_source' => (bool) $w->is_carton_source,
                 'client_id' => $w->client_id !== null ? (int) $w->client_id : null,
                 'supplier_id' => $w->supplier_id !== null ? (int) $w->supplier_id : null,
             ])

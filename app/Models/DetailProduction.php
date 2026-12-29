@@ -35,7 +35,7 @@ class DetailProduction extends Model
 
     public function detailProductionCategory()
     {
-        return $this->belongsTo(DetailProductionCategory::class);
+        return $this->belongsTo(DetailProductionCategory::class)->withTrashed();
     }
 
     public function stockable()

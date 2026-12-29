@@ -139,6 +139,7 @@
                   :stockable-type="group.category.article_type"
                   :stockable-id="entryForms[group.category.id].stockable_id"
                   :warehouse-id="entryForms[group.category.id].warehouse_id"
+                  :allowed-stock-regimes="group.category.allowed_stock_regimes || []"
                   :requested-qty="getRequestedQty(group.category)"
                   :local-deductions="localDeductions"
                   :refresh-trigger="warehouseStore.lotVersion"
@@ -262,15 +263,15 @@
 
               <!-- Warehouse / Chamber (if allowed) -->
               <v-col cols="12" v-if="group.category.allow_warehouse">
-                <div class="chamber-selector-box pa-2 px-3 rounded-lg" :class="{ 'chamber-selector-box--linked': whSelectData.linkedChambers.length > 0 }">
+                <div class="chamber-selector-box pa-2 px-3 rounded-lg" :class="{ 'chamber-selector-box--linked': getWhSelectData(group.category.id).linkedChambers.length > 0 }">
                   <!-- Quick-pick row for linked client / supplier chambers -->
-                  <div v-if="whSelectData.linkedChambers.length > 0" class="d-flex align-center flex-wrap ga-1 mb-2">
+                  <div v-if="getWhSelectData(group.category.id).linkedChambers.length > 0" class="d-flex align-center flex-wrap ga-1 mb-2">
                     <span class="text-caption font-weight-bold text-prod d-flex align-center ga-1 mr-1">
                       <v-icon size="15" color="#00897B">mdi-star-circle</v-icon>
-                      {{ $t('chambers_linked_to_partner', { name: whSelectData.activePartnerLabel }) }}:
+                      {{ $t('chambers_linked_to_partner', { name: getWhSelectData(group.category.id).activePartnerLabel }) }}:
                     </span>
                     <v-chip
-                      v-for="lc in whSelectData.linkedChambers"
+                      v-for="lc in getWhSelectData(group.category.id).linkedChambers"
                       :key="'qp-' + group.category.id + '-' + lc.value"
                       size="small"
                       rounded="lg"
@@ -283,17 +284,17 @@
                         {{ Number(entryForms[group.category.id].warehouse_id) === Number(lc.value) ? 'mdi-check-circle' : 'mdi-warehouse' }}
                       </v-icon>
                       {{ lc.name }}
-                      <span v-if="whSelectData.activeSupplier && whSelectData.activeClient && lc.ownerName" class="ml-1 text-caption opacity-75">
+                      <span v-if="getWhSelectData(group.category.id).activeSupplier && getWhSelectData(group.category.id).activeClient && lc.ownerName" class="ml-1 text-caption opacity-75">
                         ({{ lc.ownerName }})
                       </span>
                     </v-chip>
                   </div>
 
-                  <!-- Quick scope filter pills + auto-hint -->
+                  <!-- Quick scope filter pills + category-filter / auto-hint -->
                   <div class="d-flex align-center justify-space-between flex-wrap ga-1 mb-2">
                     <div class="d-flex align-center flex-wrap ga-1">
                       <v-chip
-                        v-for="pill in whScopePills"
+                        v-for="pill in getWhScopePills(group.category.id)"
                         :key="'scope-' + group.category.id + '-' + pill.value"
                         size="x-small"
                         rounded="pill"
@@ -307,13 +308,32 @@
                         <span class="ml-1 opacity-75">({{ pill.count }})</span>
                       </v-chip>
                     </div>
-                    <span
-                      v-if="isWhAutoSelected(group.category.id)"
-                      class="text-caption text-medium-emphasis d-flex align-center ga-1"
-                    >
-                      <v-icon size="13" color="#00897B">mdi-auto-fix</v-icon>
-                      {{ $t('auto_selected_linked_chamber') }}
-                    </span>
+                    <div class="d-flex align-center flex-wrap ga-1">
+                      <template v-if="isCategoryWhRestricted(group.category)">
+                        <span class="text-caption text-medium-emphasis d-inline-flex align-center ga-1 mr-1">
+                          <v-icon size="12" color="#00897B">mdi-filter-variant</v-icon>
+                          <span>{{ $t('warehouse_filtered_by_regime_hint') }}:</span>
+                        </span>
+                        <v-chip
+                          v-for="rm in getAllowedRegimeChips(group.category)"
+                          :key="'regime-hint-' + group.category.id + '-' + rm.value"
+                          size="x-small"
+                          :color="rm.color"
+                          variant="tonal"
+                          class="font-weight-medium"
+                        >
+                          <v-icon size="11" class="mr-1">{{ rm.icon }}</v-icon>
+                          {{ rm.title }}
+                        </v-chip>
+                      </template>
+                      <span
+                        v-if="isWhAutoSelected(group.category.id)"
+                        class="text-caption text-medium-emphasis d-flex align-center ga-1"
+                      >
+                        <v-icon size="13" color="#00897B">mdi-auto-fix</v-icon>
+                        {{ $t('auto_selected_linked_chamber') }}
+                      </span>
+                    </div>
                   </div>
 
                   <v-autocomplete
@@ -372,6 +392,16 @@
                           <div class="d-flex align-center ga-1 flex-wrap">
                             <span class="text-body-2 font-weight-medium">{{ item.raw.name }}</span>
                             <v-icon v-if="item.raw.hasSejour" size="13" color="warning" :title="$t('sejour_active')">mdi-clock-outline</v-icon>
+                            <v-chip
+                              v-if="item.raw._preservedOutsideRegime"
+                              size="x-small"
+                              color="warning"
+                              variant="tonal"
+                              class="font-weight-medium"
+                            >
+                              <v-icon size="11" class="mr-1">mdi-history</v-icon>
+                              {{ $t('historical_warehouse_outside_regime') }}
+                            </v-chip>
                           </div>
                         </template>
                         <template #append>
@@ -387,6 +417,14 @@
                       </v-list-item>
                     </template>
                   </v-autocomplete>
+
+                  <div
+                    v-if="isSelectedWarehouseOutsideRegime(group.category.id)"
+                    class="mt-2 d-flex align-center ga-1 text-caption font-weight-medium text-warning"
+                  >
+                    <v-icon size="14" color="warning">mdi-history</v-icon>
+                    <span>{{ $t('historical_warehouse_outside_regime') }}</span>
+                  </div>
 
                   <div
                     v-if="getSelectedOtherPartnerWarning(group.category.id)"
@@ -519,7 +557,7 @@
               </template>
 
               <template #item.nbr_box="{ item }">
-                <v-chip v-if="item.nbr_box != null" size="small" color="teal" variant="tonal" class="font-weight-bold">
+                <v-chip v-if="item.nbr_box != null" size="small" color="#00897B" variant="tonal" class="font-weight-bold">
                   {{ item.nbr_box }} {{ $t('boxes') }}
                 </v-chip>
                 <span v-else class="text-grey">—</span>
@@ -651,12 +689,21 @@ import LotBonSelector from '@/components/warehouses/shared/LotBonSelector.vue';
 import {
   buildGroupedWarehouseOptions,
   filterWarehousesByScope,
+  filterWarehousesByAllowedStockRegimes,
+  isWarehouseAllowedByStockRegimes,
+  normalizeAllowedStockRegimes,
+  getStockRegimeMeta,
   getScopedWarehouseItems,
   getWarehouseMeta,
   getScopeFilterPills,
   getGroupBadgeStyle,
   resolveAutoWarehouseUpdate,
 } from '@/utils/warehouseSelectHelper';
+import {
+  isPackageDetailProductionCategory,
+  getVisibleDetailProductionSectionCategories,
+  getAddableDetailProductionCategories,
+} from '@/utils/detailProductionSectionHelper';
 
 const MODULE_HEX = '#00897B';
 
@@ -696,11 +743,7 @@ export default {
       }
     } catch (e) { /* corrupted */ }
     this._syncActiveSections();
-    const validIds = this.detailCats.map(c => c.id);
-    this.activeSections = (this.activeSections || []).filter(id => validIds.includes(id));
-    if (this.activeSections.length === 0 && this.detailCats.length > 0) {
-      this.addSection(this.detailCats[0]);
-    }
+    this._pruneAndAutoActivateSections();
     this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
   },
   watch: {
@@ -729,20 +772,15 @@ export default {
     },
     'prodStore.production.production_category_id': {
       handler() {
-        const validIds = this.detailCats.map(c => c.id);
-        this.activeSections = (this.activeSections || []).filter(id => validIds.includes(id));
-        if (this.activeSections.length === 0 && this.detailCats.length > 0) {
-          this.addSection(this.detailCats[0]);
-        }
+        this._syncActiveSections();
+        this._pruneAndAutoActivateSections();
       },
     },
-    detailCats: {
-      handler(newCats) {
-        const validIds = (newCats || []).map(c => c.id);
-        this.activeSections = (this.activeSections || []).filter(id => validIds.includes(id));
-        if (this.activeSections.length === 0 && validIds.length > 0) {
-          this.addSection(newCats[0]);
-        }
+    allDetailCats: {
+      handler() {
+        this._syncActiveSections();
+        this._pruneAndAutoActivateSections();
+        this.syncAllDefaultWarehouses({ forcePartnerChanged: false });
       },
       immediate: true,
       deep: true,
@@ -754,26 +792,32 @@ export default {
     auth() { return useAuth(); },
     warehouseStore() { return useWarehouse(); },
     lang() { return this.main.lang?.code || 'en'; },
-    detailCats() {
+    allDetailCats() {
       return useDetailProductionCategory().list.filter(d => d.production_category_id === this.prodStore.production?.production_category_id);
     },
+    detailCats() {
+      return getVisibleDetailProductionSectionCategories(
+        this.allDetailCats,
+        this.prodStore.production?.details || []
+      );
+    },
     availableCats() {
-      return this.detailCats.filter(c => !this.activeSections.includes(c.id));
+      return getAddableDetailProductionCategories(this.allDetailCats, this.activeSections);
     },
     groupedDetails() {
       return this.activeSections.map(catId => {
-        const category = this.detailCats.find(c => c.id === catId);
+        const category = this.allDetailCats.find(c => Number(c.id) === Number(catId));
         if (!category) return null;
         return {
           category,
-          items: (this.prodStore.production?.details || []).filter(d => d.detail_production_category_id === catId),
+          items: (this.prodStore.production?.details || []).filter(d => Number(d.detail_production_category_id) === Number(catId)),
         };
       }).filter(Boolean);
     },
     merchandiseWarehouses() {
       return filterWarehousesByScope(this.auth.warehouse.list || [], 'merchandise');
     },
-    whSelectData() {
+    allWhSelectData() {
       return buildGroupedWarehouseOptions(this.merchandiseWarehouses, {
         scope: 'merchandise',
         clientId: this.prodStore.production?.client_id ?? null,
@@ -783,17 +827,38 @@ export default {
         t: (k, p) => this.$t(k, p),
       });
     },
-    whScopePills() {
-      return getScopeFilterPills(this.whSelectData.counts, {
-        hasPartnerContext: this.whSelectData.hasPartnerContext,
-        t: (k, p) => this.$t(k, p),
+    whSelectDataByCat() {
+      const map = {};
+      (this.allDetailCats || []).forEach(cat => {
+        const allowedRegimes = cat?.allowed_stock_regimes;
+        const preserveWarehouseId = this.manualWhSelected[cat.id]
+          ? (this.entryForms[cat.id]?.warehouse_id ?? null)
+          : null;
+        const filtered = filterWarehousesByAllowedStockRegimes(
+          this.merchandiseWarehouses,
+          allowedRegimes,
+          { preserveWarehouseId }
+        );
+        map[cat.id] = buildGroupedWarehouseOptions(filtered, {
+          scope: 'merchandise',
+          clientId: this.prodStore.production?.client_id ?? null,
+          supplierId: this.prodStore.production?.supplier_id ?? null,
+          clients: this.auth.client.list || [],
+          suppliers: this.auth.supplier.list || [],
+          t: (k, p) => this.$t(k, p),
+          formatItem: (enriched, raw) => ({
+            ...enriched,
+            _preservedOutsideRegime: Boolean(raw?._preservedOutsideRegime),
+          }),
+        });
       });
+      return map;
     },
     warehouseFilterKeys() {
       return ['title', 'raw.searchText'];
     },
     warehouseOptions() {
-      return this.whSelectData.items;
+      return this.allWhSelectData.items;
     },
     truckOptions() {
       return this.auth.truck.list.map(t => ({ title: t.registration_plate, value: t.id }));
@@ -830,9 +895,40 @@ export default {
       if (!this.whScope[catId]) this.whScope[catId] = 'all';
       this.syncDefaultWarehouseForCategory(catId, { forcePartnerChanged: false });
     },
+    getWhSelectData(catId) {
+      return this.whSelectDataByCat[catId] || this.allWhSelectData;
+    },
+    getWhScopePills(catId) {
+      const data = this.getWhSelectData(catId);
+      const pills = getScopeFilterPills(data.counts, {
+        hasPartnerContext: data.hasPartnerContext,
+        t: (k, p) => this.$t(k, p),
+      });
+      const cat = this.allDetailCats.find(c => Number(c.id) === Number(catId));
+      if (!this.isCategoryWhRestricted(cat)) {
+        return pills;
+      }
+      return pills.filter(pill => pill.value === 'all' || (pill.count || 0) > 0);
+    },
+    isCategoryWhRestricted(category) {
+      return normalizeAllowedStockRegimes(category?.allowed_stock_regimes).length > 0;
+    },
+    getAllowedRegimeChips(category) {
+      return normalizeAllowedStockRegimes(category?.allowed_stock_regimes)
+        .map(r => getStockRegimeMeta(r, (k, p) => this.$t(k, p)));
+    },
+    isSelectedWarehouseOutsideRegime(catId) {
+      const cat = this.allDetailCats.find(c => Number(c.id) === Number(catId));
+      const whId = this.entryForms[catId]?.warehouse_id;
+      if (!cat || !whId || !this.isCategoryWhRestricted(cat)) return false;
+      const rawWh = this.merchandiseWarehouses.find(w => Number(w.id) === Number(whId));
+      if (!rawWh) return false;
+      return !isWarehouseAllowedByStockRegimes(rawWh, cat.allowed_stock_regimes);
+    },
     getWhScope(catId) {
       const s = this.whScope[catId] || 'all';
-      if (s === 'linked' && !this.whSelectData.hasPartnerContext && this.whSelectData.linkedChambers.length === 0) {
+      const pills = this.getWhScopePills(catId);
+      if (!pills.some(p => p.value === s)) {
         return 'all';
       }
       return s;
@@ -841,10 +937,10 @@ export default {
       this.whScope[catId] = scope;
     },
     getScopedWarehouses(catId) {
-      return getScopedWarehouseItems(this.whSelectData, this.getWhScope(catId), (k, p) => this.$t(k, p));
+      return getScopedWarehouseItems(this.getWhSelectData(catId), this.getWhScope(catId), (k, p) => this.$t(k, p));
     },
     getWhMeta(warehouseId) {
-      return getWarehouseMeta(warehouseId, this.whSelectData.byId);
+      return getWarehouseMeta(warehouseId, this.allWhSelectData.byId);
     },
     getWhBadge(item) {
       return getGroupBadgeStyle(item, MODULE_HEX);
@@ -881,7 +977,7 @@ export default {
       );
     },
     getSelectedOtherPartnerWarning(catId) {
-      if (!this.whSelectData.hasPartnerContext) return '';
+      if (!this.getWhSelectData(catId).hasPartnerContext) return '';
       const f = this.entryForms[catId];
       if (!f?.warehouse_id) return '';
       const meta = this.getWhMeta(f.warehouse_id);
@@ -928,15 +1024,33 @@ export default {
       this.autoSelectedWh[category.id] = null;
     },
     syncDefaultWarehouseForCategory(catId, { forcePartnerChanged = false } = {}) {
-      const cat = this.detailCats.find(c => c.id === catId);
+      const cat = this.allDetailCats.find(c => Number(c.id) === Number(catId));
       const f = this.entryForms[catId];
       if (!cat || !cat.allow_warehouse || !f) return;
+      const currentScope = this.whScope[catId] || 'all';
+      if (currentScope !== 'all' && !this.getWhScopePills(catId).some(p => p.value === currentScope)) {
+        this.whScope[catId] = 'all';
+      }
       if (forcePartnerChanged) {
         this.userClearedWh[catId] = false;
       }
+      const catData = this.getWhSelectData(catId);
+      if (
+        !this.manualWhSelected[catId]
+        && f.warehouse_id != null
+        && this.autoSelectedWh[catId] != null
+        && Number(f.warehouse_id) === Number(this.autoSelectedWh[catId])
+        && !catData.byId.has(Number(f.warehouse_id))
+      ) {
+        const nextId = catData.linkedChambers?.[0]?.value ?? null;
+        f.warehouse_id = nextId;
+        this.autoSelectedWh[catId] = nextId;
+        this._clearMismatchedLot(cat);
+        return;
+      }
       const res = resolveAutoWarehouseUpdate({
         currentWarehouseId: f.warehouse_id,
-        linkedChambers: this.whSelectData.linkedChambers,
+        linkedChambers: catData.linkedChambers,
         autoSelectedId: this.autoSelectedWh[catId] ?? null,
         manualSelected: Boolean(this.manualWhSelected[catId]),
         userCleared: Boolean(this.userClearedWh[catId]),
@@ -945,6 +1059,7 @@ export default {
       if (res.shouldUpdate) {
         f.warehouse_id = res.nextWarehouseId;
         this.autoSelectedWh[catId] = res.nextAutoSelectedId;
+        this._clearMismatchedLot(cat);
       }
     },
     syncAllDefaultWarehouses({ forcePartnerChanged = false } = {}) {
@@ -1062,6 +1177,7 @@ export default {
       this.manualWhSelected[cat.id] = true;
       this.userClearedWh[cat.id] = item.warehouse_id == null;
       this.autoSelectedWh[cat.id] = null;
+      this.whScope[cat.id] = 'all';
       this.entryForms[cat.id] = {
         article_description: item.article_description || '',
         stockable_id: item.stockable_id,
@@ -1116,6 +1232,9 @@ export default {
           f.warehouse_id = Number(lot.warehouse_id);
           this.manualWhSelected[category.id] = true;
           this.userClearedWh[category.id] = false;
+          if (lot._preservedOutsideRegime) {
+            this.whScope[category.id] = 'all';
+          }
         }
       } else {
         f.entry_bon = null;
@@ -1285,7 +1404,7 @@ export default {
     },
     deleteSelected(catId) {
       const uids = this.selectedItems[catId] || [];
-      const cat = this.detailCats.find(c => c.id === catId);
+      const cat = this.allDetailCats.find(c => Number(c.id) === Number(catId));
       uids.forEach(uid => {
         const item = this.prodStore.production.details.find(d => d._uid === uid);
         this.removeDetailItem(item || { _uid: uid }, cat);
@@ -1297,6 +1416,33 @@ export default {
         sessionStorage.setItem('detail_productions_draft', JSON.stringify({ entryForms: this.entryForms, activeSections: this.activeSections }));
       } catch (e) { /* quota */ }
     },
+    _pruneAndAutoActivateSections() {
+      const existingCatIds = new Set(
+        (this.prodStore.production?.details || [])
+          .map(d => d?.detail_production_category_id)
+          .filter(id => id != null && id !== '')
+          .map(id => Number(id))
+          .filter(id => Number.isFinite(id))
+      );
+      const validIds = new Set(this.detailCats.map(c => Number(c.id)));
+      this.activeSections = (this.activeSections || []).filter(id => {
+        const numId = Number(id);
+        return validIds.has(numId)
+          || (existingCatIds.has(numId) && this.allDetailCats.some(c => Number(c.id) === numId));
+      });
+      this.activeSections.forEach(catId => {
+        if (!this.entryForms[catId]) {
+          const cat = this.allDetailCats.find(c => Number(c.id) === Number(catId));
+          if (cat) this.initForm(catId, cat);
+        }
+      });
+      if (this.activeSections.length === 0) {
+        const defaultCat = this.detailCats.find(c => !isPackageDetailProductionCategory(c));
+        if (defaultCat) {
+          this.addSection(defaultCat);
+        }
+      }
+    },
     _syncActiveSections() {
       const details = this.prodStore.production?.details || [];
       if (!details.length) return;
@@ -1304,9 +1450,9 @@ export default {
       catIds.forEach(catId => {
         if (!this.activeSections.includes(catId)) {
           this.activeSections.push(catId);
-          const cat = this.detailCats.find(c => c.id === catId);
-          if (cat && !this.entryForms[catId]) this.initForm(catId, cat);
         }
+        const cat = this.allDetailCats.find(c => Number(c.id) === Number(catId));
+        if (cat && !this.entryForms[catId]) this.initForm(catId, cat);
       });
     },
   },

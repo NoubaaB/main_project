@@ -16,70 +16,42 @@
     </div>
 
     <v-card-text class="pa-4">
-      <!-- Top Toolbar (Filter Reset, Count & Add) -->
-      <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-chip color="#388E3C" variant="tonal" size="small" class="font-weight-bold px-3" rounded="lg">
-            <v-icon start size="14">mdi-leaf</v-icon>
-            {{ filteredItems.length }} {{ $t('records') || 'enregistrements' }}
-          </v-chip>
+      <ErpDataTable
+        table-key="param_guano_types"
+        :items="items"
+        :headers="headers"
+        :loading="loading"
+        color="#388E3C"
+        :title="$t('guano_management')"
+        :subtitle="$t('manage_guano_types')"
+        icon="mdi-leaf"
+        export-filename="guano_types"
+        :actions-width="120"
+        :get-column-value="getColumnValue"
+        :get-sort-value="getSortValue"
+        :can-create="true"
+        :create-label="$t('add_guano_type')"
+        @create="openDialog(null)"
+      >
+        <template #toolbar-right-extra>
           <v-btn
-            v-if="hasActiveFilters"
-            variant="tonal"
-            color="warning"
-            rounded="lg"
+            color="#388E3C"
+            variant="flat"
+            rounded="pill"
             size="small"
-            prepend-icon="mdi-filter-off"
-            @click="columnFilters = {}"
+            class="erp-dt-btn text-white text-capitalize font-weight-bold px-4"
+            prepend-icon="mdi-plus"
+            @click="openDialog(null)"
           >
-            {{ $t('clear_filters') }}
+            {{ $t('add_guano_type') }}
           </v-btn>
-        </div>
-        <v-btn
-          color="#388E3C"
-          variant="flat"
-          rounded="xl"
-          height="38"
-          class="param-add-btn text-white text-capitalize font-weight-bold px-4"
-          prepend-icon="mdi-plus"
-          @click="openDialog(null)"
-        >
-          {{ $t('add_guano_type') }}
-        </v-btn>
-      </div>
+        </template>
 
-      <v-data-table :headers="headers" :items="filteredItems" :loading="loading ? '#388E3C' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
-        <template v-slot:loading>
-          <tr v-for="r in 6" :key="'gm-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="col in headers" :key="'gm-c-' + col.key + '-' + r" class="pa-3 text-center">
-              <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'image'"
-                type="avatar"
-                width="32"
-                height="32"
-                class="app-skel-cell app-skel-square-avatar mx-auto"
-              />
-              <v-skeleton-loader
-                v-else
-                type="text"
-                :width="col.key === 'name_in_invoice' ? (r % 2 === 0 ? 124 : 108) : (r % 3 === 0 ? 116 : 98)"
-                class="app-skel-cell mx-auto"
-              />
-            </td>
-          </tr>
-        </template>
-        <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-          <tr><th v-for="col in columns" :key="col.key" class="param-th"><div class="param-th-label" @click="col.sortable !== false ? toggleSort(col) : null" :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }">{{ col.title }}<v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon></div></th></tr>
-          <tr class="param-filter-row"><th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th"><v-autocomplete v-if="col.key !== 'actions'" v-model="columnFilters[col.key]" :items="getColumnOptions(col.key)" density="compact" variant="outlined" color="#388E3C" class="param-filter-input" style="color:#388E3C" hide-details clearable multiple chips closable-chips :placeholder="$t('filter')"><template #chip="{ item, props }"><v-chip v-bind="props" size="x-small" color="#388E3C" variant="tonal" closable>{{ item.title }}</v-chip></template></v-autocomplete></th></tr>
-        </template>
-        <template v-slot:[`item.image`]="{ item }">
+        <template #[`item.image`]="{ item }">
           <v-avatar v-if="item.image" size="32" rounded="lg"><v-img :src="item.image" cover></v-img></v-avatar>
           <span v-else class="text-grey">-</span>
         </template>
-        <template v-slot:[`item.actions`]="{ item }">
+        <template #[`item.actions`]="{ item }">
           <div class="param-actions-cell">
             <v-tooltip :text="$t('edit')" location="top">
               <template #activator="{ props }">
@@ -97,7 +69,7 @@
             </v-tooltip>
           </div>
         </template>
-      </v-data-table>
+      </ErpDataTable>
     </v-card-text>
 
     <!-- Edit/Add Dialog -->
@@ -194,20 +166,20 @@ import axios from 'axios';
 import mitt from '@/plugins/mitt';
 import { useMain } from '@/stores/Main';
 import { useGuanoType } from '@/stores/GuanoType';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'GuanoManagement',
+  components: { ErpDataTable },
   data() {
     return {
       _isActive: true,
       _hasLoaded: false,
       _lastWsSeq: 0,
-      search: '',
       items: [], loading: false,
       dialog: false, editing: null, saving: false,
       form: { name_fr: '', name_en: '', name_es: '', name_in_invoice: '', scientific_name: '', image: '', description: '' },
-      columnFilters: {},
       deleteDialog: false, deleteTarget: null,
       summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
       snackbarProgress: 100,
@@ -218,21 +190,14 @@ export default {
     main() { return useMain(); },
     headers() {
       return [
-        { title: this.$t('name_fr'), key: 'name_fr', align: 'center' },
-        { title: this.$t('name_en'), key: 'name_en', align: 'center' },
-        { title: this.$t('name_es'), key: 'name_es', align: 'center' },
-        { title: this.$t('name_in_invoice'), key: 'name_in_invoice', align: 'center' },
-        { title: this.$t('image'), key: 'image', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('name_fr'), key: 'name_fr', align: 'start', width: 190, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_en'), key: 'name_en', align: 'start', width: 190, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_es'), key: 'name_es', align: 'start', width: 190, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_in_invoice'), key: 'name_in_invoice', align: 'start', width: 200, minWidth: 155, skeletonType: 'text' },
+        { title: this.$t('image'), key: 'image', align: 'center', width: 95, minWidth: 85, sortable: false, filterable: false, skeletonType: 'avatar' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
-    filteredItems() {
-      return this.items.filter(item => Object.entries(this.columnFilters).every(([key, sel]) => {
-        if (!sel || !sel.length) return true;
-        return sel.includes(String(item[key] ?? ''));
-      }));
-    },
-    hasActiveFilters() { return Object.values(this.columnFilters).some(f => f && f.length > 0); },
   },
   mounted() {
     this._isActive = true;
@@ -277,7 +242,7 @@ export default {
         this.triggerSummarySnackbar(
           `${this.$t('guano_type')}: ${actionText}`,
           recordData?.name_fr || recordData?.name_en || (recordId ? `#${recordId}` : ''),
-          action === 'deleted' ? 'error' : 'info'
+          action === 'deleted' ? 'error' : '#388E3C'
         );
       }
     },
@@ -296,7 +261,14 @@ export default {
         }
       }, interval);
     },
-    getColumnOptions(key) { const set = new Set(); this.items.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
+    getColumnValue(item, key) {
+      if (key === 'image') return item.image || '—';
+      return item[key] ?? '';
+    },
+    getSortValue(item, key) {
+      if (key === 'image') return item.image ? 1 : 0;
+      return undefined;
+    },
     async fetchItems(force = false) {
       if (!force && this._hasLoaded && !hasMissedWsSince(this._lastWsSeq)) return;
       this.loading = true;
@@ -374,39 +346,4 @@ export default {
 .gm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .gm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .gm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; cursor: pointer; }
-.param-filter-row th { padding: 0 4px 6px !important; }
-.param-filter-th { vertical-align: top; }
-.param-filter-input { min-width: 80px; }
-.param-filter-input :deep(.v-field) { font-size: 11px !important; min-height: 30px !important; border-radius: 8px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 26px !important; font-size: 11px; }
-.param-filter-input :deep(.v-field__clearable) { font-size: 14px; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
-}
-.app-skel-square-avatar :deep(.v-skeleton-loader__avatar) {
-  border-radius: 8px !important;
-}
 </style>

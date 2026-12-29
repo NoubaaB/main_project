@@ -6,6 +6,7 @@ import { useAuth } from '@/stores/Auth';
 import mitt from '@/plugins/mitt.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import {
   normalizeYmd,
@@ -17,9 +18,24 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
+const clientInvoiceTabMixin = createSegmentedTabMixin({
+  routeNames: 'list_client_invoice',
+  prop: null,
+  defaultTab: 'invoices',
+  toQuery: (val) => (val === 'rapport_a_nouveau' ? 'rapport_a_nouveau' : null),
+  fromQuery: (q) => (q === 'rapport_a_nouveau' ? 'rapport_a_nouveau' : 'invoices'),
+  getTab: (vm) => vm.activeTab,
+  setTab: (vm, val) => {
+    vm.activeTab = val;
+    if (val === 'rapport_a_nouveau') {
+      vm.hasMountedRapportANouveau = true;
+    }
+  },
+});
+
 export default {
   name: 'ListClientInvoice',
-  mixins: [tableConfigMixin, virtualTableMixin],
+  mixins: [tableConfigMixin, virtualTableMixin, clientInvoiceTabMixin],
   data() {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
@@ -268,25 +284,15 @@ export default {
       };
     },
   },
-  watch: {
-    '$route.query': {
-      deep: true,
-      handler() {
-        this.syncRouteState();
-      },
-    },
-  },
   mounted() {
     this._isActive = true;
     this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-    this.syncRouteState();
     this.fetchInvoices(true);
     mitt.on('model-changed', this.onMC);
   },
   activated() {
     this._isActive = true;
-    this.syncRouteState();
     if (this._skipInitialActivated) {
       this._skipInitialActivated = false;
       return;
@@ -303,27 +309,12 @@ export default {
     if (this.snackbarTimer) clearInterval(this.snackbarTimer);
   },
   methods: {
-    syncRouteState() {
-      if (this.$route.query.tab === 'rapport_a_nouveau') {
-        this.activeTab = 'rapport_a_nouveau';
-        this.hasMountedRapportANouveau = true;
-      } else {
-        this.activeTab = 'invoices';
-      }
-    },
     onMainTabChange(val) {
-      this.activeTab = val;
-      if (val === 'rapport_a_nouveau') {
+      const target = val === 'rapport_a_nouveau' ? 'rapport_a_nouveau' : 'invoices';
+      if (target === 'rapport_a_nouveau') {
         this.hasMountedRapportANouveau = true;
       }
-      const nextQuery = { ...this.$route.query };
-      if (val === 'rapport_a_nouveau') {
-        nextQuery.tab = 'rapport_a_nouveau';
-      } else {
-        delete nextQuery.tab;
-        delete nextQuery.year;
-      }
-      this.$router.replace({ name: 'list_client_invoice', query: nextQuery }).catch(() => {});
+      this.pushSegmentedTab(target);
     },
     onSnackbarModelUpdate(val) {
       if (!val && this.snackbarTimer) {

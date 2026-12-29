@@ -22,7 +22,7 @@
           v-model="activeTab"
           :items="[
             { value: 'families', label: $t('fish_families'), icon: 'mdi-family-tree', badge: families.length },
-            { value: 'types', label: $t('fish_types'), icon: 'mdi-fish', badge: filteredTypes.length },
+            { value: 'types', label: $t('fish_types'), icon: 'mdi-fish', badge: fishTypes.length },
             { value: 'process_types', label: $t('process_types'), icon: 'mdi-cog-outline', badge: processTypes.length }
           ]"
           color="#1565C0"
@@ -34,58 +34,41 @@
       <v-window v-model="activeTab">
         <!-- ============= FISH FAMILIES TAB ============= -->
         <v-window-item value="families">
-          <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-            <div class="d-flex align-center ga-2 flex-wrap">
-              <v-chip size="small" variant="tonal" color="#1565C0" class="font-weight-bold fnm-currency-num px-3" rounded="lg">
-                <v-icon start size="14">mdi-family-tree</v-icon>
-                {{ filteredFamilies.length }} {{ $t('records') }}
-              </v-chip>
-              <v-btn v-if="hasActiveFamilyFilters" variant="tonal" color="warning" rounded="lg" size="small" prepend-icon="mdi-filter-off" @click="familyColumnFilters = {}">{{ $t('clear_filters') }}</v-btn>
-            </div>
-            <v-btn color="#1565C0" variant="flat" rounded="xl" height="38" prepend-icon="mdi-plus" class="param-add-btn text-white text-capitalize font-weight-bold px-4" @click="openFamilyDialog(null)">{{ $t('add_fish_family') }}</v-btn>
-          </div>
+          <ErpDataTable
+            table-key="param_fish_families"
+            :items="families"
+            :headers="familyHeaders"
+            :loading="loadingFamilies"
+            color="#1565C0"
+            :title="$t('fish_families')"
+            :subtitle="$t('fish_management')"
+            icon="mdi-family-tree"
+            export-filename="fish_families"
+            :actions-width="120"
+            :get-column-value="getFamilyColumnValue"
+            :get-sort-value="getFamilySortValue"
+            :can-create="true"
+            :create-label="$t('add_fish_family')"
+            @create="openFamilyDialog(null)"
+          >
+            <template #toolbar-right-extra>
+              <v-btn
+                color="#1565C0"
+                variant="flat"
+                rounded="pill"
+                size="small"
+                prepend-icon="mdi-plus"
+                class="erp-dt-btn text-white text-capitalize font-weight-bold px-4"
+                @click="openFamilyDialog(null)"
+              >
+                {{ $t('add_fish_family') }}
+              </v-btn>
+            </template>
 
-          <v-data-table :headers="familyHeaders" :items="filteredFamilies" :loading="loadingFamilies ? '#1565C0' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
-            <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-fam-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="col in familyHeaders" :key="'fish-fam-c-' + col.key + '-' + r" class="pa-3 text-center">
-                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'fish_types_count'"
-                    type="chip"
-                    width="76"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else
-                    type="text"
-                    :width="col.key === 'name_fr' ? (r % 2 === 0 ? 120 : 104) : (r % 3 === 0 ? 115 : 98)"
-                    class="app-skel-cell mx-auto"
-                  />
-                </td>
-              </tr>
+            <template #[`item.fish_types_count`]="{ item }">
+              <v-chip color="#1565C0" size="small" variant="tonal" class="fnm-currency-num font-weight-bold">{{ item.fish_types_count || 0 }}</v-chip>
             </template>
-            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-              <tr>
-                <th v-for="col in columns" :key="col.key" class="param-th" :style="col.width ? { width: col.width } : {}">
-                  <div class="param-th-label" @click="col.sortable !== false ? toggleSort(col) : null" :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }">
-                    {{ col.title }}
-                    <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-                  </div>
-                </th>
-              </tr>
-              <tr class="param-filter-row">
-                <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th" :style="col.width ? { width: col.width } : {}">
-                  <v-autocomplete v-if="col.key !== 'actions'" v-model="familyColumnFilters[col.key]" :items="getFamilyColumnOptions(col.key)" density="compact" variant="outlined" color="#1565C0" class="param-filter-input" style="color:#1565C0" hide-details clearable multiple chips closable-chips :placeholder="$t('filter')">
-                    <template #chip="{ item, props }"><v-chip v-bind="props" size="x-small" color="#1565C0" variant="tonal" closable>{{ item.title }}</v-chip></template>
-                  </v-autocomplete>
-                </th>
-              </tr>
-            </template>
-            <template v-slot:[`item.fish_types_count`]="{ item }"><v-chip color="#1565C0" size="small" variant="tonal" class="fnm-currency-num font-weight-bold">{{ item.fish_types_count || 0 }}</v-chip></template>
-            <template v-slot:[`item.actions`]="{ item }">
+            <template #[`item.actions`]="{ item }">
               <div class="param-actions-cell">
                 <v-tooltip :text="$t('edit')" location="top">
                   <template #activator="{ props }">
@@ -103,102 +86,66 @@
                 </v-tooltip>
               </div>
             </template>
-          </v-data-table>
+          </ErpDataTable>
         </v-window-item>
 
         <!-- ============= FISH TYPES TAB ============= -->
         <v-window-item value="types">
-          <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-            <div class="d-flex align-center ga-2 flex-wrap">
-              <v-chip size="small" variant="tonal" color="#1565C0" class="font-weight-bold fnm-currency-num px-3" rounded="lg">
-                <v-icon start size="14">mdi-fish</v-icon>
-                {{ filteredTypes.length }} {{ $t('records') }}
-              </v-chip>
-              <v-btn v-if="hasActiveTypeFilters" variant="tonal" color="warning" rounded="lg" size="small" prepend-icon="mdi-filter-off" @click="typeColumnFilters = {}">{{ $t('clear_filters') }}</v-btn>
-            </div>
-            <v-btn color="#1565C0" variant="flat" rounded="xl" height="38" prepend-icon="mdi-plus" class="param-add-btn text-white text-capitalize font-weight-bold px-4" @click="openTypeDialog(null)">{{ $t('add_fish_type') }}</v-btn>
-          </div>
+          <ErpDataTable
+            table-key="param_fish_types"
+            :items="fishTypes"
+            :headers="typeHeaders"
+            :loading="loadingTypes"
+            color="#1565C0"
+            :title="$t('fish_types')"
+            :subtitle="$t('fish_management')"
+            icon="mdi-fish"
+            export-filename="fish_types"
+            :actions-width="156"
+            :get-column-value="getTypeColumnValue"
+            :get-sort-value="getTypeSortValue"
+            :can-create="true"
+            :create-label="$t('add_fish_type')"
+            @create="openTypeDialog(null)"
+          >
+            <template #toolbar-right-extra>
+              <v-btn
+                color="#1565C0"
+                variant="flat"
+                rounded="pill"
+                size="small"
+                prepend-icon="mdi-plus"
+                class="erp-dt-btn text-white text-capitalize font-weight-bold px-4"
+                @click="openTypeDialog(null)"
+              >
+                {{ $t('add_fish_type') }}
+              </v-btn>
+            </template>
 
-          <v-data-table :headers="typeHeaders" :items="filteredTypes" :loading="loadingTypes ? '#1565C0' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
-            <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-type-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="col in typeHeaders" :key="'fish-type-c-' + col.key + '-' + r" class="pa-3 text-center">
-                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                    <v-skeleton-loader v-for="a in 3" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'image'"
-                    type="avatar"
-                    width="32"
-                    height="32"
-                    class="app-skel-cell app-skel-square-avatar mx-auto"
-                  />
-                  <div v-else-if="col.key === 'productivity_color'" class="d-flex align-center justify-center ga-2">
-                    <v-skeleton-loader type="avatar" width="18" height="18" class="app-skel-cell" />
-                    <v-skeleton-loader type="text" width="56" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'type'"
-                    type="chip"
-                    width="78"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'fish_family' || col.key === 'fish_process_type'"
-                    type="chip"
-                    :width="r % 2 === 0 ? 102 : 90"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else
-                    type="text"
-                    :width="col.key === 'name_in_invoice' ? (r % 2 === 0 ? 126 : 108) : (r % 2 === 0 ? 112 : 96)"
-                    class="app-skel-cell mx-auto"
-                  />
-                </td>
-              </tr>
-            </template>
-            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-              <tr>
-                <th v-for="col in columns" :key="col.key" class="param-th" :style="col.width ? { width: col.width } : {}">
-                  <div class="param-th-label" @click="col.sortable !== false ? toggleSort(col) : null" :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }">
-                    {{ col.title }}
-                    <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-                  </div>
-                </th>
-              </tr>
-              <tr class="param-filter-row">
-                <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th" :style="col.width ? { width: col.width } : {}">
-                  <v-autocomplete v-if="col.key !== 'actions'" v-model="typeColumnFilters[col.key]" :items="getTypeColumnOptions(col.key)" density="compact" variant="outlined" color="#1565C0" class="param-filter-input" style="color:#1565C0" hide-details clearable multiple chips closable-chips :placeholder="$t('filter')">
-                    <template #chip="{ item, props }"><v-chip v-bind="props" size="x-small" color="#1565C0" variant="tonal" closable>{{ item.title }}</v-chip></template>
-                  </v-autocomplete>
-                </th>
-              </tr>
-            </template>
-            <template v-slot:[`item.type`]="{ item }">
-              <v-chip v-if="item.type" size="small" variant="tonal" :color="item.type === 'fresh' ? 'teal' : 'blue'">{{ $t(item.type) }}</v-chip>
+            <template #[`item.type`]="{ item }">
+              <v-chip v-if="item.type" size="small" variant="tonal" :color="item.type === 'fresh' ? '#00897B' : '#1565C0'">{{ $t(item.type) }}</v-chip>
               <span v-else class="text-grey">-</span>
             </template>
-            <template v-slot:[`item.fish_family`]="{ item }">
-              <v-chip v-if="item.fish_family" color="teal" size="small" variant="tonal">{{ item.fish_family['name_' + main.lang.short] || item.fish_family.name_en }}</v-chip>
+            <template #[`item.fish_family`]="{ item }">
+              <v-chip v-if="item.fish_family" color="#00897B" size="small" variant="tonal">{{ item.fish_family['name_' + main.lang.short] || item.fish_family.name_en }}</v-chip>
               <span v-else class="text-grey">-</span>
             </template>
-            <template v-slot:[`item.fish_process_type`]="{ item }">
-              <v-chip v-if="item.fish_process_type" size="small" variant="tonal" :color="item.productivity_color || 'info'">{{ item.fish_process_type.name }}</v-chip>
+            <template #[`item.fish_process_type`]="{ item }">
+              <v-chip v-if="item.fish_process_type" size="small" variant="tonal" :color="item.productivity_color || '#1565C0'">{{ item.fish_process_type.name }}</v-chip>
               <span v-else class="text-grey">-</span>
             </template>
-            <template v-slot:[`item.productivity_color`]="{ item }">
+            <template #[`item.productivity_color`]="{ item }">
               <div v-if="item.productivity_color" class="d-flex align-center justify-center">
                 <div class="fm-color-dot" :style="{ background: item.productivity_color }"></div>
                 <span class="text-caption ml-1 fnm-currency-num">{{ item.productivity_color }}</span>
               </div>
               <span v-else class="text-grey">-</span>
             </template>
-            <template v-slot:[`item.image`]="{ item }">
+            <template #[`item.image`]="{ item }">
               <v-avatar v-if="item.image" size="32" rounded="lg"><v-img :src="item.image" :alt="item.name_en" cover></v-img></v-avatar>
               <span v-else class="text-grey">-</span>
             </template>
-            <template v-slot:[`item.actions`]="{ item }">
+            <template #[`item.actions`]="{ item }">
               <div class="param-actions-cell">
                 <v-tooltip :text="$t('wap_config')" location="top">
                   <template #activator="{ props }">
@@ -223,63 +170,46 @@
                 </v-tooltip>
               </div>
             </template>
-          </v-data-table>
+          </ErpDataTable>
         </v-window-item>
 
         <!-- ============= PROCESS TYPES TAB ============= -->
         <v-window-item value="process_types">
-          <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-            <div class="d-flex align-center ga-2 flex-wrap">
-              <v-chip size="small" variant="tonal" color="#1565C0" class="font-weight-bold fnm-currency-num px-3" rounded="lg">
-                <v-icon start size="14">mdi-cog-outline</v-icon>
-                {{ filteredProcessTypes.length }} {{ $t('records') }}
-              </v-chip>
-              <v-btn v-if="hasActiveProcessFilters" variant="tonal" color="warning" rounded="lg" size="small" prepend-icon="mdi-filter-off" @click="processColumnFilters = {}">{{ $t('clear_filters') }}</v-btn>
-            </div>
-            <v-btn color="#1565C0" variant="flat" rounded="xl" height="38" prepend-icon="mdi-plus" class="param-add-btn text-white text-capitalize font-weight-bold px-4" @click="openProcessDialog(null)">{{ $t('add_process_type') }}</v-btn>
-          </div>
+          <ErpDataTable
+            table-key="param_fish_process_types"
+            :items="processTypesList"
+            :headers="processHeaders"
+            :loading="loadingProcessTypes"
+            color="#1565C0"
+            :title="$t('process_types')"
+            :subtitle="$t('fish_management')"
+            icon="mdi-cog-outline"
+            export-filename="fish_process_types"
+            :actions-width="120"
+            :get-column-value="getProcessColumnValue"
+            :get-sort-value="getProcessSortValue"
+            :can-create="true"
+            :create-label="$t('add_process_type')"
+            @create="openProcessDialog(null)"
+          >
+            <template #toolbar-right-extra>
+              <v-btn
+                color="#1565C0"
+                variant="flat"
+                rounded="pill"
+                size="small"
+                prepend-icon="mdi-plus"
+                class="erp-dt-btn text-white text-capitalize font-weight-bold px-4"
+                @click="openProcessDialog(null)"
+              >
+                {{ $t('add_process_type') }}
+              </v-btn>
+            </template>
 
-          <v-data-table :headers="processHeaders" :items="filteredProcessTypes" :loading="loadingProcessTypes ? '#1565C0' : false" :multi-sort="true" density="comfortable" class="rounded-xl param-table" hover>
-            <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-proc-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="col in processHeaders" :key="'fish-proc-c-' + col.key + '-' + r" class="pa-3 text-center">
-                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'fish_types_count'"
-                    type="chip"
-                    width="76"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else
-                    type="text"
-                    :width="col.key === 'description' ? (r % 2 === 0 ? 160 : 136) : (r % 2 === 0 ? 118 : 102)"
-                    class="app-skel-cell mx-auto"
-                  />
-                </td>
-              </tr>
+            <template #[`item.fish_types_count`]="{ item }">
+              <v-chip color="#1565C0" size="small" variant="tonal" class="fnm-currency-num font-weight-bold">{{ item.fish_types_count || 0 }}</v-chip>
             </template>
-            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-              <tr>
-                <th v-for="col in columns" :key="col.key" class="param-th" :style="col.width ? { width: col.width } : {}">
-                  <div class="param-th-label" @click="col.sortable !== false ? toggleSort(col) : null" :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }">
-                    {{ col.title }}
-                    <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-                  </div>
-                </th>
-              </tr>
-              <tr class="param-filter-row">
-                <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th" :style="col.width ? { width: col.width } : {}">
-                  <v-autocomplete v-if="col.key !== 'actions'" v-model="processColumnFilters[col.key]" :items="getProcessColumnOptions(col.key)" density="compact" variant="outlined" color="#1565C0" class="param-filter-input" style="color:#1565C0" hide-details clearable multiple chips closable-chips :placeholder="$t('filter')">
-                    <template #chip="{ item, props }"><v-chip v-bind="props" size="x-small" color="#1565C0" variant="tonal" closable>{{ item.title }}</v-chip></template>
-                  </v-autocomplete>
-                </th>
-              </tr>
-            </template>
-            <template v-slot:[`item.fish_types_count`]="{ item }"><v-chip color="#1565C0" size="small" variant="tonal" class="fnm-currency-num font-weight-bold">{{ item.fish_types_count || 0 }}</v-chip></template>
-            <template v-slot:[`item.actions`]="{ item }">
+            <template #[`item.actions`]="{ item }">
               <div class="param-actions-cell">
                 <v-tooltip :text="$t('edit')" location="top">
                   <template #activator="{ props }">
@@ -297,7 +227,7 @@
                 </v-tooltip>
               </div>
             </template>
-          </v-data-table>
+          </ErpDataTable>
         </v-window-item>
       </v-window>
     </v-card-text>
@@ -406,7 +336,7 @@
                 hide-details="auto"
               >
                 <template #chip="{ item, index }">
-                  <v-chip :key="index" :color="item.raw.value === 'fresh' ? 'teal' : 'blue'" variant="tonal">{{ item.title }}</v-chip>
+                  <v-chip :key="index" :color="item.raw.value === 'fresh' ? '#00897B' : '#1565C0'" variant="tonal">{{ item.title }}</v-chip>
                 </template>
               </v-autocomplete>
             </v-col>
@@ -452,7 +382,7 @@
                 :loading="creatingProcessType"
               >
                 <template #chip="{ item, index }">
-                  <v-chip :key="index" class="text-white" :color="typeForm.productivity_color || 'info accent-4'" variant="tonal">{{ item.title }}</v-chip>
+                  <v-chip :key="index" :color="typeForm.productivity_color || '#1565C0'" variant="tonal">{{ item.title }}</v-chip>
                 </template>
                 <template #no-data>
                   <v-list-item>
@@ -725,58 +655,40 @@
             </v-row>
           </v-card>
 
-          <!-- Existing Rules Table Header with Chart Button -->
-          <div class="d-flex align-center justify-space-between mb-3">
-            <div class="text-subtitle-2 font-weight-bold">{{ $t('wap_by_date_range') }}</div>
-            <v-btn
-              color="#a21ee5"
-              variant="tonal"
-              rounded="lg"
-              size="small"
-              prepend-icon="mdi-chart-timeline-variant"
-              @click="wapChartModalDialog = true"
-              class="text-capitalize font-weight-bold"
-            >
-              {{ $t('wap_chart_statistics') }}
-            </v-btn>
-          </div>
-          <v-data-table
-            :headers="wapHeaders"
+          <!-- Existing Rules Table -->
+          <div class="text-subtitle-2 font-weight-bold mb-2">{{ $t('wap_by_date_range') }}</div>
+          <ErpDataTable
+            table-key="param_fish_wap"
             :items="wapsList"
-            :loading="loadingWaps ? '#a21ee5' : false"
-            :multi-sort="true"
-            density="compact"
-            class="rounded-xl param-table"
-            hover
+            :headers="wapHeaders"
+            :loading="loadingWaps"
+            color="#a21ee5"
+            :title="$t('wap_by_date_range')"
+            :subtitle="selectedFishTypeForWap ? (selectedFishTypeForWap['name_' + main.lang.short] || selectedFishTypeForWap.name_en) : ''"
+            icon="mdi-calculator"
+            export-filename="fish_wap_rules"
+            :fullscreen-in-dialog="true"
+            max-height="360px"
+            :actions-width="100"
+            :get-column-value="getWapColumnValue"
+            :get-sort-value="getWapSortValue"
+            :can-create="false"
           >
-            <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fish-wap-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="col in wapHeaders" :key="'fish-wap-c-' + col.key + '-' + r" class="pa-3 text-center">
-                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'warehouse'"
-                    type="chip"
-                    width="115"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'rule_status' || col.key === 'date_end'"
-                    type="chip"
-                    width="90"
-                    class="app-skel-cell mx-auto"
-                  />
-                  <v-skeleton-loader
-                    v-else
-                    type="text"
-                    :width="col.key === 'wap' ? 88 : 84"
-                    class="app-skel-cell mx-auto"
-                  />
-                </td>
-              </tr>
+            <template #toolbar-right-extra>
+              <v-btn
+                color="#a21ee5"
+                variant="tonal"
+                rounded="pill"
+                size="small"
+                prepend-icon="mdi-chart-timeline-variant"
+                @click="wapChartModalDialog = true"
+                class="erp-dt-btn text-capitalize font-weight-bold"
+              >
+                {{ $t('wap_chart_statistics') }}
+              </v-btn>
             </template>
-            <template v-slot:[`item.warehouse`]="{ item }">
+
+            <template #[`item.warehouse`]="{ item }">
               <v-chip
                 v-if="!item.warehouse_id"
                 size="small"
@@ -798,7 +710,7 @@
                 {{ item.warehouse ? item.warehouse.name : ('#' + item.warehouse_id) }}
               </v-chip>
             </template>
-            <template v-slot:[`item.rule_status`]="{ item }">
+            <template #[`item.rule_status`]="{ item }">
               <v-chip
                 size="x-small"
                 :color="!item.date_end ? 'success' : '#a21ee5'"
@@ -809,19 +721,19 @@
                 {{ !item.date_end ? $t('ongoing') : $t('wap_dated_badge') }}
               </v-chip>
             </template>
-            <template v-slot:[`item.date_start`]="{ item }">
+            <template #[`item.date_start`]="{ item }">
               <span>{{ main.formateDate(item.date_start) }}</span>
             </template>
-            <template v-slot:[`item.date_end`]="{ item }">
+            <template #[`item.date_end`]="{ item }">
               <v-chip size="x-small" :color="item.date_end ? '#a21ee5' : 'success'" variant="tonal" class="font-weight-bold">
                 <v-icon v-if="!item.date_end" start size="12">mdi-infinity</v-icon>
                 {{ item.date_end ? main.formateDate(item.date_end) : $t('ongoing') }}
               </v-chip>
             </template>
-            <template v-slot:[`item.wap`]="{ item }">
+            <template #[`item.wap`]="{ item }">
               <b class="fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(item.wap) }} MAD/Kg</b>
             </template>
-            <template v-slot:[`item.actions`]="{ item }">
+            <template #[`item.actions`]="{ item }">
               <div class="param-actions-cell">
                 <v-tooltip :text="$t('edit')" location="top">
                   <template #activator="{ props }">
@@ -839,7 +751,7 @@
                 </v-tooltip>
               </div>
             </template>
-          </v-data-table>
+          </ErpDataTable>
         </v-card-text>
         <v-card-actions class="param-dialog-actions">
           <v-spacer></v-spacer>
@@ -950,10 +862,21 @@ import { useFishType } from '@/stores/FishType';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import { filterWarehousesByScope, normalizeStockType } from '@/utils/warehouseSelectHelper';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
+
+const fishMgmtTabMixin = createSegmentedTabMixin({
+  routeNames: 'fish_management',
+  prop: 'activeTab',
+  defaultTab: 'families',
+  toQuery: (val) => (val === 'types' || val === 'process_types' ? val : null),
+  fromQuery: (q) => (q === 'types' || q === 'process_types' ? q : 'families'),
+});
 
 export default {
   name: 'FishManagement',
-  components: { apexchart: VueApexCharts, SegmentedPillToggle },
+  mixins: [fishMgmtTabMixin],
+  components: { apexchart: VueApexCharts, SegmentedPillToggle, ErpDataTable },
   data() {
     return {
       activeTab: 'families',
@@ -962,7 +885,6 @@ export default {
       familyDialog: false,
       editingFamily: null,
       familyForm: { name_fr: '', name_en: '', name_es: '' },
-      familyColumnFilters: {},
       fishTypes: [],
       loadingTypes: false,
       typeDialog: false,
@@ -973,13 +895,11 @@ export default {
         fish_family_id: null, fish_process_type_id: null,
         productivity_color: '#1E88E5',
       },
-      typeColumnFilters: {},
       processTypesList: [],
       loadingProcessTypes: false,
       processDialog: false,
       editingProcess: null,
       processForm: { name: '', description: '' },
-      processColumnFilters: {},
       processTypeSearch: '',
       creatingProcessType: false,
       processTypeCreatedMsg: '',
@@ -1044,41 +964,41 @@ export default {
     },
     familyHeaders() {
       return [
-        { title: this.$t('name_fr'), key: 'name_fr', align: 'center' },
-        { title: this.$t('name_en'), key: 'name_en', align: 'center' },
-        { title: this.$t('name_es'), key: 'name_es', align: 'center' },
-        { title: this.$t('fish_types_count'), key: 'fish_types_count', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('name_fr'), key: 'name_fr', align: 'start', width: 200, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_en'), key: 'name_en', align: 'start', width: 200, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_es'), key: 'name_es', align: 'start', width: 200, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('fish_types_count'), key: 'fish_types_count', align: 'center', width: 150, minWidth: 120, skeletonType: 'chip', skeletonWidth: 70 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
     typeHeaders() {
       return [
-        { title: this.$t('name_fr'), key: 'name_fr', align: 'center' },
-        { title: this.$t('name_in_invoice'), key: 'name_in_invoice', align: 'center' },
-        { title: this.$t('fish_category_type'), key: 'type', align: 'center' },
-        { title: this.$t('fish_families'), key: 'fish_family', align: 'center' },
-        { title: this.$t('image'), key: 'image', align: 'center' },
-        { title: this.$t('productivity_type'), key: 'fish_process_type', align: 'center' },
-        { title: this.$t('productivity_color'), key: 'productivity_color', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('name_fr'), key: 'name_fr', align: 'start', width: 190, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('name_in_invoice'), key: 'name_in_invoice', align: 'start', width: 190, minWidth: 150, skeletonType: 'text' },
+        { title: this.$t('fish_category_type'), key: 'type', align: 'center', width: 135, minWidth: 110, skeletonType: 'chip', skeletonWidth: 78 },
+        { title: this.$t('fish_families'), key: 'fish_family', align: 'center', width: 165, minWidth: 135, skeletonType: 'chip', skeletonWidth: 96 },
+        { title: this.$t('image'), key: 'image', align: 'center', width: 95, minWidth: 85, sortable: false, filterable: false, skeletonType: 'avatar' },
+        { title: this.$t('productivity_type'), key: 'fish_process_type', align: 'center', width: 170, minWidth: 140, skeletonType: 'chip', skeletonWidth: 96 },
+        { title: this.$t('productivity_color'), key: 'productivity_color', align: 'center', width: 145, minWidth: 120, skeletonType: 'text', skeletonWidth: 82 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 156, minWidth: 156, skeletonType: 'actions', skeletonCount: 3 },
       ];
     },
     processHeaders() {
       return [
-        { title: this.$t('name'), key: 'name', align: 'center' },
-        { title: this.$t('description'), key: 'description', align: 'center' },
-        { title: this.$t('fish_types_count'), key: 'fish_types_count', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('name'), key: 'name', align: 'start', width: 220, minWidth: 160, skeletonType: 'text' },
+        { title: this.$t('description'), key: 'description', align: 'start', width: 320, minWidth: 180, skeletonType: 'text' },
+        { title: this.$t('fish_types_count'), key: 'fish_types_count', align: 'center', width: 150, minWidth: 120, skeletonType: 'chip', skeletonWidth: 70 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
     wapHeaders() {
       return [
-        { title: this.$t('wap_scope'), key: 'warehouse', align: 'center' },
-        { title: this.$t('wap_rule_status'), key: 'rule_status', align: 'center', sortable: false },
-        { title: this.$t('date_start'), key: 'date_start', align: 'center' },
-        { title: this.$t('date_end'), key: 'date_end', align: 'center' },
-        { title: this.$t('wap'), key: 'wap', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('wap_scope'), key: 'warehouse', align: 'center', width: 210, minWidth: 165, skeletonType: 'chip', skeletonWidth: 120 },
+        { title: this.$t('wap_rule_status'), key: 'rule_status', align: 'center', width: 130, minWidth: 110, skeletonType: 'chip', skeletonWidth: 86 },
+        { title: this.$t('date_start'), key: 'date_start', align: 'center', width: 130, minWidth: 110, skeletonType: 'text', skeletonWidth: 88 },
+        { title: this.$t('date_end'), key: 'date_end', align: 'center', width: 135, minWidth: 110, skeletonType: 'chip', skeletonWidth: 88 },
+        { title: this.$t('wap'), key: 'wap', align: 'end', width: 150, minWidth: 125, skeletonType: 'text', skeletonWidth: 92 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 100, minWidth: 100, skeletonType: 'actions', skeletonCount: 2 },
       ];
     },
     wapStartDateDisplay() {
@@ -1164,27 +1084,6 @@ export default {
         legend: { position: 'top', fontSize: '12px' },
       };
     },
-    filteredFamilies() {
-      return this.families.filter(item => Object.entries(this.familyColumnFilters).every(([key, sel]) => {
-        if (!sel || !sel.length) return true;
-        return sel.includes(String(item[key] ?? ''));
-      }));
-    },
-    filteredTypes() {
-      return this.fishTypes.filter(item => Object.entries(this.typeColumnFilters).every(([key, sel]) => {
-        if (!sel || !sel.length) return true;
-        return sel.includes(this.getTypeCellValue(key, item));
-      }));
-    },
-    filteredProcessTypes() {
-      return this.processTypesList.filter(item => Object.entries(this.processColumnFilters).every(([key, sel]) => {
-        if (!sel || !sel.length) return true;
-        return sel.includes(String(item[key] ?? ''));
-      }));
-    },
-    hasActiveFamilyFilters() { return Object.values(this.familyColumnFilters).some(f => f && f.length > 0); },
-    hasActiveTypeFilters() { return Object.values(this.typeColumnFilters).some(f => f && f.length > 0); },
-    hasActiveProcessFilters() { return Object.values(this.processColumnFilters).some(f => f && f.length > 0); },
   },
   mounted() {
     this._isActive = true;
@@ -1218,15 +1117,64 @@ export default {
     familyTitle(item) {
       return item['name_' + this.main.lang.short] || item.name_en;
     },
-    getTypeCellValue(key, item) {
-      if (key === 'type') return item.type ? this.$t(item.type) : '-';
-      if (key === 'fish_family') return item.fish_family ? (item.fish_family['name_' + this.main.lang.short] || item.fish_family.name_en) : '-';
-      if (key === 'fish_process_type') return item.fish_process_type ? item.fish_process_type.name : '-';
-      return String(item[key] ?? '');
+    getFamilyColumnValue(item, key) {
+      if (key === 'fish_types_count') return String(item.fish_types_count ?? 0);
+      return item[key] ?? '';
     },
-    getFamilyColumnOptions(key) { const set = new Set(); this.families.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
-    getTypeColumnOptions(key) { const set = new Set(); this.fishTypes.forEach(i => set.add(this.getTypeCellValue(key, i))); return [...set].sort(); },
-    getProcessColumnOptions(key) { const set = new Set(); this.processTypesList.forEach(i => set.add(String(i[key] ?? ''))); return [...set].sort(); },
+    getFamilySortValue(item, key) {
+      if (key === 'fish_types_count') return Number(item.fish_types_count ?? 0);
+      return undefined;
+    },
+    getTypeColumnValue(item, key) {
+      if (key === 'type') return item.type ? this.$t(item.type) : '—';
+      if (key === 'fish_family') return item.fish_family ? (item.fish_family['name_' + this.main.lang.short] || item.fish_family.name_en || '—') : '—';
+      if (key === 'fish_process_type') return item.fish_process_type ? item.fish_process_type.name : '—';
+      if (key === 'productivity_color') return item.productivity_color || '—';
+      if (key === 'image') return item.image || '—';
+      return item[key] ?? '';
+    },
+    getTypeSortValue(item, key) {
+      if (key === 'type') return item.type ? this.$t(item.type) : null;
+      if (key === 'fish_family') return item.fish_family ? (item.fish_family['name_' + this.main.lang.short] || item.fish_family.name_en || null) : null;
+      if (key === 'fish_process_type') return item.fish_process_type?.name || null;
+      return undefined;
+    },
+    getProcessColumnValue(item, key) {
+      if (key === 'fish_types_count') return String(item.fish_types_count ?? 0);
+      return item[key] ?? '';
+    },
+    getProcessSortValue(item, key) {
+      if (key === 'fish_types_count') return Number(item.fish_types_count ?? 0);
+      return undefined;
+    },
+    getWapColumnValue(item, key) {
+      if (key === 'warehouse') {
+        return !item.warehouse_id
+          ? this.$t('all_company_chambers_global')
+          : (item.warehouse ? item.warehouse.name : `#${item.warehouse_id}`);
+      }
+      if (key === 'rule_status') return !item.date_end ? this.$t('ongoing') : this.$t('wap_dated_badge');
+      if (key === 'date_start') return item.date_start ? this.main.formateDate(item.date_start) : '—';
+      if (key === 'date_end') return item.date_end ? this.main.formateDate(item.date_end) : this.$t('ongoing');
+      if (key === 'wap') return `${this.main.formatDisplayNumber(item.wap ?? 0)} MAD/Kg`;
+      return item[key] ?? '';
+    },
+    getWapSortValue(item, key) {
+      if (key === 'warehouse') {
+        return !item.warehouse_id
+          ? this.$t('all_company_chambers_global')
+          : (item.warehouse ? item.warehouse.name : `#${item.warehouse_id}`);
+      }
+      if (key === 'rule_status') return !item.date_end ? 1 : 0;
+      if (key === 'date_start') {
+        return item.date_start ? new Date(String(item.date_start).substring(0, 10) + 'T00:00:00').getTime() : null;
+      }
+      if (key === 'date_end') {
+        return item.date_end ? new Date(String(item.date_end).substring(0, 10) + 'T00:00:00').getTime() : Number.MAX_SAFE_INTEGER;
+      }
+      if (key === 'wap') return Number(item.wap ?? 0);
+      return undefined;
+    },
     _onModelChanged(data) {
       if (!data) return;
       const { model, action, recordId, recordData, isBulk, isBulkSummary, requiresRefresh, isLocal } = extractWsPayload(data);
@@ -1690,48 +1638,6 @@ export default {
 .fm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
 .fm-color-dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(0,0,0,.12); display: inline-block; flex-shrink: 0; }
 .fm-color-btn { text-transform: none; font-weight: 500; letter-spacing: 0; min-height: 40px; }
-/* Column filter styles */
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; }
-.param-filter-row th { padding: 0 4px 6px !important; }
-.param-filter-th { vertical-align: top; }
-.param-filter-input { min-width: 80px; }
-.param-filter-input :deep(.v-field) { font-size: 11px !important; min-height: 30px !important; border-radius: 8px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 26px !important; font-size: 11px; }
-.param-filter-input :deep(.v-field__clearable) { font-size: 14px; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
-}
-.app-skel-square-avatar :deep(.v-skeleton-loader__avatar) {
-  border-radius: 8px !important;
-}
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;

@@ -372,11 +372,11 @@
             <v-list density="compact" class="pa-2">
               <v-list-item
                 v-for="sib in currentContext.siblings"
-                :key="'sib-' + sib.name"
+                :key="'sib-' + sib.name + '-' + (sib.query?.tab || '')"
                 rounded="lg"
                 :prepend-icon="sib.icon"
                 :title="sib.title"
-                @click="$router.push({ name: sib.name })"
+                @click="navigateToSibling(sib)"
                 class="sibling-item"
               >
                 <template v-slot:append>
@@ -1674,6 +1674,7 @@ export default {
       this.$i18n.locale = langItem.code;
       annyang.setLanguage(langItem.annyang);
       this.main.lang = langItem;
+      this.navHistory?.refreshMetadata?.();
     },
     getNotifActionText(action) {
       const map = {
@@ -1861,10 +1862,15 @@ export default {
       await this.auth.logout();
       this.$router.push({ name: 'login' }).catch(() => {});
     },
+    navigateToSibling(sib) {
+      if (!sib || !sib.name) return;
+      const target = sib.query ? { name: sib.name, query: sib.query } : { name: sib.name };
+      this.$router.push(target).catch(() => {});
+    },
     isCurrentPage(item) {
       if (!item) return false;
-      const curPath = this.$route.fullPath || this.$route.path;
-      return item.fullPath === curPath || item.name === this.$route.name;
+      const curPath = this.$route?.fullPath || this.$route?.path;
+      return Boolean(curPath && item.fullPath === curPath);
     },
     getIssueModuleColor(type) {
       switch (type) {

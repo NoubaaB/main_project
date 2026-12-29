@@ -6,6 +6,7 @@ use App\Models\Shipping;
 use App\Models\Client;
 use App\Models\ClientFiscalYearClosing;
 use App\Models\DetailShipping;
+use App\Models\DetailShippingCategory;
 use App\Models\Origin;
 use App\Models\StockLotMovement;
 use App\Models\Warehouse;
@@ -16,6 +17,7 @@ use App\Services\MoroccanTaxService;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
 use App\Support\DetailTotalsSummaryHelper;
+use App\Support\DetailStockRegimeValidator;
 use App\Support\FishProcessTypeFilterHelper;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -57,6 +59,12 @@ class ShippingController extends Controller
             'details.*.selected_balance_id' => 'nullable|integer',
             'details.*.entry_bon' => 'nullable|string|max:120',
         ]);
+
+        DetailStockRegimeValidator::validateDetails(
+            $data['details'],
+            DetailShippingCategory::class,
+            'detail_shipping_category_id'
+        );
 
         $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
         $totalWeight = collect($data['details'])->sum('weight') ?? 0;
@@ -173,6 +181,17 @@ class ShippingController extends Controller
             'details.*.selected_balance_id' => 'nullable|integer',
             'details.*.entry_bon' => 'nullable|string|max:120',
         ]);
+
+        $grandfatheredPairs = DetailStockRegimeValidator::buildGrandfatheredPairs(
+            $shipping->detailShippings()->get(['detail_shipping_category_id', 'warehouse_id']),
+            'detail_shipping_category_id'
+        );
+        DetailStockRegimeValidator::validateDetails(
+            $data['details'],
+            DetailShippingCategory::class,
+            'detail_shipping_category_id',
+            $grandfatheredPairs
+        );
 
         // Capture old state for audit trail
         $oldData = $shipping->toArray();

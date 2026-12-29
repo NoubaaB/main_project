@@ -121,7 +121,7 @@
             </v-expand-transition>
 
             <!-- (3) Summary -->
-            <v-row v-if="prodStore.production && prodStore.production.details.length > 0">
+            <v-row v-if="prodStore.production && (prodStore.production.details.length > 0 || (selectedCategory?.enable_detail_package && (prodStore.production.package_details?.length || 0) > 0))">
               <v-col class="d-flex align-center">
                 <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#00897B"></v-divider></div>
                 <div class="px-2 d-block text-center">
@@ -131,20 +131,37 @@
                 <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#00897B"></v-divider></div>
               </v-col>
             </v-row>
-            <div v-if="prodStore.production && prodStore.production.details.length > 0" class="prod-summary-bar">
+            <div v-if="prodStore.production && (prodStore.production.details.length > 0 || (selectedCategory?.enable_detail_package && (prodStore.production.package_details?.length || 0) > 0))" class="prod-summary-bar">
               <div v-for="(cat, idx) in categorySummary" :key="cat.id" class="summary-category">
                 <v-chip size="small" :color="categoryColors[idx % categoryColors.length]" variant="tonal" class="mb-1 font-weight-bold">{{ cat.name }}</v-chip>
                 <div class="d-flex align-center ga-3">
-                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('weight') }}:</span><span class="summary-value" :style="{ color: `rgb(var(--v-theme-${categoryColors[idx % categoryColors.length]}))` }">{{ main.formatDisplayNumber(cat.totalWeight) }} Kg</span></div>
-                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-cash</v-icon><span class="summary-label">{{ $t('total_price') }}:</span><span class="summary-value" :style="{ color: `rgb(var(--v-theme-${categoryColors[idx % categoryColors.length]}))` }">{{ main.formatDisplayNumber(cat.totalPrice) }} {{ main.currency }}</span></div>
+                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('weight') }}:</span><span class="summary-value" :style="{ color: categoryColors[idx % categoryColors.length] }">{{ main.formatDisplayNumber(cat.totalWeight) }} Kg</span></div>
+                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-cash</v-icon><span class="summary-label">{{ $t('total_price') }}:</span><span class="summary-value" :style="{ color: categoryColors[idx % categoryColors.length] }">{{ main.formatDisplayNumber(cat.totalPrice) }} {{ main.currency }}</span></div>
                 </div>
               </div>
-              <v-divider class="my-2"></v-divider>
+              <v-divider v-if="categorySummary.length > 0" class="my-2"></v-divider>
               <div class="summary-global">
-                <v-chip size="small" color="#00897B" variant="elevated" class="mb-1 font-weight-bold">{{ $t('global_total') }}</v-chip>
-                <div class="d-flex align-center ga-4">
-                  <div class="summary-item"><v-icon size="18" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('total_weight') }}:</span><span class="summary-value text-info">{{ main.formatDisplayNumber(prodStore.production.total_weight) }} Kg</span></div>
+                <v-chip size="small" color="#00897B" variant="elevated" class="mb-1 font-weight-bold text-white">{{ $t('global_total') }}</v-chip>
+                <div class="d-flex align-center flex-wrap ga-4">
+                  <div class="summary-item"><v-icon size="18" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('total_weight') }}:</span><span class="summary-value text-prod">{{ main.formatDisplayNumber(prodStore.production.total_weight) }} Kg</span></div>
                   <div class="summary-item"><v-icon size="18" color="success" class="mr-1">mdi-cash</v-icon><span class="summary-label">{{ $t('total_price') }}:</span><span class="summary-value text-success">{{ main.formatDisplayNumber(prodStore.production.total_price) }} {{ main.currency }}</span></div>
+                </div>
+                <div
+                  v-if="selectedCategory?.enable_detail_package"
+                  class="d-flex align-center justify-space-between flex-wrap ga-2 mt-2 pt-2 border-t"
+                >
+                  <div class="summary-item">
+                    <v-icon size="16" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon>
+                    <span class="summary-label">{{ $t('total_packaging_consumed') }}:</span>
+                  </div>
+                  <div class="d-flex align-center ga-2">
+                    <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold fnm-currency-num">
+                      {{ main.formatDisplayNumber(totalPackagingBoxes) }} {{ $t('boxes') }}
+                    </v-chip>
+                    <v-chip size="x-small" color="#00897B" variant="flat" class="font-weight-bold text-white fnm-currency-num">
+                      {{ main.formatDisplayNumber(totalPackagingConsumed) }} {{ $t('packaging_units_unit') }}
+                    </v-chip>
+                  </div>
                 </div>
               </div>
             </div>
@@ -162,6 +179,10 @@
       <!-- RIGHT PANEL -->
       <v-col cols="12" md="7">
         <DetailProductions v-if="prodStore.production?.production_category_id" />
+        <DetailProductionPackages
+          v-if="prodStore.production?.production_category_id && selectedCategory?.enable_detail_package"
+          class="mt-4"
+        />
       </v-col>
     </v-row>
 
@@ -179,9 +200,10 @@
         <div v-if="summarySnackbar.trackingNumbers"><v-icon size="14" color="#00897B" class="mr-1">mdi-barcode</v-icon><span class="text-medium-emphasis">{{ $t('production_tracking_number') }}:</span> <strong>{{ summarySnackbar.trackingNumbers }}</strong></div>
         <div v-if="summarySnackbar.supplier"><v-icon size="14" color="#00897B" class="mr-1">mdi-account</v-icon><span class="text-medium-emphasis">{{ $t('supplier') }}:</span> <strong>{{ summarySnackbar.supplier }}</strong></div>
         <v-divider class="my-1"></v-divider>
-        <div class="d-flex ga-4">
+        <div class="d-flex ga-4 flex-wrap">
           <div><v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon><span class="text-medium-emphasis">{{ $t('total_weight') }}:</span> <strong class="text-prod">{{ summarySnackbar.totalWeight }} Kg</strong></div>
           <div><v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon><span class="text-medium-emphasis">{{ $t('total_price') }}:</span> <strong class="text-success">{{ summarySnackbar.totalPrice }} {{ main.currency }}</strong></div>
+          <div v-if="summarySnackbar.totalPackagingConsumedNum > 0"><v-icon size="14" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon><span class="text-medium-emphasis">{{ $t('total_packaging_consumed') }}:</span> <strong class="text-prod">{{ summarySnackbar.totalPackagingConsumed }} {{ $t('packaging_units_unit') }}</strong></div>
         </div>
       </div>
       <template #actions>
@@ -223,11 +245,12 @@ import { useNotification } from '@/stores/Notification';
 import { v4 as uuidv4 } from 'uuid';
 import Production from '../AddProduction/Production.vue';
 import DetailProductions from '../AddProduction/DetailProductions.vue';
+import DetailProductionPackages from '../AddProduction/DetailProductionPackages.vue';
 
 export default {
   name: 'EditProduction',
-  components: { Production, DetailProductions },
-  data() { return { loading: true, submitting: false, showAdditional: true, descriptionDialog: false, categoryColors: ['info', 'teal', 'purple', 'orange', 'pink', 'cyan', 'amber', 'indigo'], summarySnackbar: { show: false }, snackbarProgress: 100, snackbarTimer: null }; },
+  components: { Production, DetailProductions, DetailProductionPackages },
+  data() { return { loading: true, submitting: false, showAdditional: true, descriptionDialog: false, categoryColors: ['#00897B', '#26A69A', '#00ACC1', '#43A047', '#7CB342', '#3949AB', '#FB8C00', '#8E24AA'], summarySnackbar: { show: false, totalPackagingConsumed: '', totalPackagingConsumedNum: 0 }, snackbarProgress: 100, snackbarTimer: null }; },
   computed: {
     prodStore() { return useProduction(); },
     main() { return useMain(); },
@@ -268,6 +291,21 @@ export default {
         map[catId].totalPrice += parseFloat(d.total_price) || 0;
       });
       return Object.values(map);
+    },
+    totalPackagingBoxes() {
+      const pkgs = this.prodStore.production?.package_details || [];
+      return Math.round(pkgs.reduce((s, r) => s + (Number(r.nbr_box) || 0), 0) * 100) / 100;
+    },
+    totalPackagingConsumed() {
+      const pkgs = this.prodStore.production?.package_details || [];
+      if (pkgs.length > 0) {
+        return Math.round(pkgs.reduce((s, r) => {
+          const mult = Number(r.multiplier ?? 1);
+          const validMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
+          return s + (Number(r.nbr_box) || 0) * validMult;
+        }, 0) * 100) / 100;
+      }
+      return Number(this.prodStore.production?.total_packaging_consumed || 0);
     },
   },
   mounted() { this.fetchAndLoad(); },
@@ -311,6 +349,31 @@ export default {
             selected_balance_id: d.selected_balance_id ?? null,
             entry_bon: d.entry_bon ?? null,
           })),
+          package_details: (prod.detail_production_packages || []).map(pkg => {
+            const nbrBox = Number(pkg.nbr_box || 0);
+            const multiplier = Number(pkg.multiplier ?? 1) || 1;
+            const consumed = pkg.consumed_quantity != null
+              ? Number(pkg.consumed_quantity)
+              : Math.round(nbrBox * multiplier * 100) / 100;
+            return {
+              _uid: uuidv4(),
+              id: pkg.id,
+              package_type_id: Number(pkg.package_type_id),
+              nbr_box: nbrBox,
+              multiplier,
+              consumed_quantity: consumed,
+              warehouse_id: pkg.warehouse_id ? Number(pkg.warehouse_id) : null,
+              notes: pkg.notes || null,
+            };
+          }),
+          total_packaging_consumed: prod.total_packaging_consumed != null
+            ? Number(prod.total_packaging_consumed)
+            : Math.round((prod.detail_production_packages || []).reduce((s, pkg) => {
+                const c = pkg.consumed_quantity != null
+                  ? Number(pkg.consumed_quantity)
+                  : (Number(pkg.nbr_box || 0) * (Number(pkg.multiplier ?? 1) || 1));
+                return s + (Number.isFinite(c) ? c : 0);
+              }, 0) * 100) / 100,
           total_price: prod.total_price,
           total_weight: prod.total_weight,
         };
@@ -322,6 +385,7 @@ export default {
       const p = this.prodStore.production;
       const cat = useProductionCategory().list.find(c => c.id === p?.production_category_id);
       const supplierName = p?.supplier_id ? (this.auth.supplier.list.find(s => s.id === p.supplier_id)?.name || '') : '';
+      const pkgConsumed = this.selectedCategory?.enable_detail_package ? this.totalPackagingConsumed : 0;
       return {
         category: cat ? (cat[`name_${this.lang}`] || cat.name || `#${cat.id}`) : '',
         date: p?.date || '',
@@ -329,6 +393,8 @@ export default {
         supplier: supplierName,
         totalWeight: this.main.formatDisplayNumber(p?.total_weight || 0),
         totalPrice: this.main.formatDisplayNumber(p?.total_price || 0),
+        totalPackagingConsumed: this.main.formatDisplayNumber(pkgConsumed),
+        totalPackagingConsumedNum: pkgConsumed,
       };
     },
     showSnackbarFromSnapshot(snap) {
@@ -346,6 +412,15 @@ export default {
         const snapshot = this.buildSnapshot();
         const p = JSON.parse(JSON.stringify(this.prodStore.production));
         p.details = p.details.map(d => { const { _uid, ...rest } = d; return rest; });
+        p.package_details = this.selectedCategory?.enable_detail_package
+          ? (p.package_details || []).map(pkg => ({
+              package_type_id: Number(pkg.package_type_id),
+              nbr_box: Number(pkg.nbr_box),
+              multiplier: Number(pkg.multiplier ?? 1) || 1,
+              warehouse_id: pkg.warehouse_id ? Number(pkg.warehouse_id) : null,
+              notes: pkg.notes || null,
+            }))
+          : [];
         const id = p.id; delete p.id;
         const res = await axios.put(`/api/productions/${id}`, p);
         const updatedProd = res.data?.production || res.data?.data || null;
@@ -363,16 +438,24 @@ export default {
         sessionStorage.removeItem('detail_productions_draft');
         this.showSnackbarFromSnapshot(snapshot);
         try {
+          const notifyFields = [
+            { label: this.$t('production_category'), value: snapshot.category, icon: 'mdi-tag' },
+            { label: this.$t('date'), value: snapshot.date, icon: 'mdi-calendar' },
+            { label: this.$t('total_weight'), value: snapshot.totalWeight + ' Kg', icon: 'mdi-weight-kilogram' },
+            { label: this.$t('total_price'), value: snapshot.totalPrice + ' ' + this.main.currency, icon: 'mdi-cash' },
+          ];
+          if (snapshot.totalPackagingConsumedNum > 0) {
+            notifyFields.push({
+              label: this.$t('total_packaging_consumed'),
+              value: `${snapshot.totalPackagingConsumed} ${this.$t('packaging_units_unit')}`,
+              icon: 'mdi-package-variant-closed',
+            });
+          }
           useNotification().notifyUpdate({
             type: 'production',
             icon: 'mdi-factory',
-            color: 'teal-darken-1',
-            fields: [
-              { label: this.$t('production_category'), value: snapshot.category, icon: 'mdi-tag' },
-              { label: this.$t('date'), value: snapshot.date, icon: 'mdi-calendar' },
-              { label: this.$t('total_weight'), value: snapshot.totalWeight + ' Kg', icon: 'mdi-weight-kilogram' },
-              { label: this.$t('total_price'), value: snapshot.totalPrice + ' ' + this.main.currency, icon: 'mdi-cash' },
-            ],
+            color: '#00897B',
+            fields: notifyFields,
           });
         } catch (e) { /* ignore */ }
         this.main.add_snackbar({ show: true, message: this.$t('production_updated_successfully'), color: 'success' });

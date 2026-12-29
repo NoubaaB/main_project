@@ -34,129 +34,37 @@
       <v-window v-model="activeTab">
         <!-- ============= SALARY THRESHOLDS TAB ============= -->
         <v-window-item value="settings">
-          <div class="param-top-toolbar d-flex align-center justify-space-between mb-4 flex-wrap ga-3">
-            <div class="d-flex align-center ga-2 flex-wrap">
-              <v-chip size="small" variant="tonal" color="#1565C0" class="font-weight-bold fnm-currency-num px-3" rounded="lg">
-                <v-icon start size="14">mdi-calendar-clock</v-icon>
-                {{ filteredSettings.length }} {{ $t('settings') }}
-              </v-chip>
-              <v-btn
-                v-if="hasActiveColumnFilters"
-                variant="tonal"
-                color="warning"
-                size="small"
-                rounded="lg"
-                prepend-icon="mdi-filter-off"
-                @click="clearAllColumnFilters"
-              >
-                {{ $t('clear_filters') }}
-              </v-btn>
-            </div>
-            <v-btn
-              color="#1565C0"
-              variant="flat"
-              rounded="xl"
-              height="38"
-              class="param-add-btn text-white text-capitalize font-weight-bold px-4"
-              prepend-icon="mdi-plus"
-              @click="openAddDialog"
-            >
-              {{ $t('add_setting') }}
-            </v-btn>
-          </div>
-
-          <!-- Empty State -->
-          <div v-if="!settingStore.list.length && !settingStore.loading" class="text-center pa-8 text-grey">
-            <v-icon size="56" color="grey-lighten-2">mdi-calendar-blank-outline</v-icon>
-            <div class="mt-3 text-body-1">{{ $t('no_settings_found') }}</div>
-            <v-btn
-              class="mt-4 param-add-btn"
-              variant="flat"
-              color="#1565C0"
-              rounded="xl"
-              height="38"
-              prepend-icon="mdi-plus"
-              @click="openAddDialog"
-            >
-              {{ $t('add_setting') }}
-            </v-btn>
-          </div>
-
-          <!-- Data Table with Multi-Sort & Column Filters -->
-          <v-data-table
-            v-else
+          <ErpDataTable
+            table-key="param_fortnight_settings"
             :headers="headers"
-            :items="filteredSettings"
-            :loading="settingStore.loading ? '#1565C0' : false"
-            :multi-sort="true"
-            density="comfortable"
-            class="rounded-xl param-table"
-            hover
+            :items="sortedSettings"
+            :loading="settingStore.loading"
+            color="#42A5F5"
+            :title="$t('fortnight_settings')"
+            :subtitle="$t('salary_thresholds')"
+            icon="mdi-calendar-clock"
+            export-filename="fortnight_settings"
+            :actions-width="120"
+            :get-column-value="getSettingColumnValue"
+            :get-sort-value="getSettingSortValue"
+            empty-icon="mdi-calendar-blank-outline"
+            :empty-title="$t('no_settings_found')"
+            :can-create="true"
+            :create-label="$t('add_setting')"
+            @create="openAddDialog"
           >
-            <template v-slot:loading>
-              <tr v-for="r in 6" :key="'fs-skel-' + r" class="app-skeleton-table-row">
-                <td
-                  v-for="col in headers"
-                  :key="'fs-c-' + col.key + '-' + r"
-                  class="pa-3"
-                  :class="col.align === 'center' ? 'text-center' : 'text-left'"
-                >
-                  <div v-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                    <v-skeleton-loader v-for="a in 2" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                  </div>
-                  <v-skeleton-loader
-                    v-else-if="col.key === 'date_start' || col.key === 'date_end'"
-                    type="chip"
-                    width="98"
-                    class="app-skel-cell"
-                  />
-                  <v-skeleton-loader
-                    v-else
-                    type="text"
-                    :width="col.key === 'month_max_salary' ? 92 : 84"
-                    class="app-skel-cell mx-auto"
-                  />
-                </td>
-              </tr>
-            </template>
-            <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-              <tr>
-                <th v-for="col in columns" :key="col.key" class="param-th">
-                  <div
-                    class="param-th-label"
-                    @click="col.sortable !== false ? toggleSort(col) : null"
-                    :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-                  >
-                    {{ col.title }}
-                    <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-                  </div>
-                </th>
-              </tr>
-              <tr class="param-filter-row">
-                <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th">
-                  <v-autocomplete
-                    v-if="col.key !== 'actions'"
-                    v-model="columnFilters[col.key]"
-                    :items="getColumnOptions(col.key)"
-                    density="compact"
-                    variant="outlined"
-                    color="#1565C0"
-                    class="param-filter-input"
-                    hide-details
-                    clearable
-                    multiple
-                    chips
-                    closable-chips
-                    :placeholder="$t('filter')"
-                  >
-                    <template #chip="{ item, props }">
-                      <v-chip v-bind="props" size="x-small" color="#1565C0" variant="tonal" closable>
-                        {{ item.title }}
-                      </v-chip>
-                    </template>
-                  </v-autocomplete>
-                </th>
-              </tr>
+            <template #toolbar-right-extra>
+              <v-btn
+                color="#42A5F5"
+                variant="flat"
+                rounded="pill"
+                size="small"
+                class="param-add-btn text-white text-capitalize font-weight-bold px-4"
+                prepend-icon="mdi-plus"
+                @click="openAddDialog"
+              >
+                {{ $t('add_setting') }}
+              </v-btn>
             </template>
 
             <template v-slot:[`item.date_start`]="{ item }">
@@ -215,7 +123,7 @@
                 </v-btn>
               </div>
             </template>
-          </v-data-table>
+          </ErpDataTable>
         </v-window-item>
 
         <!-- ============= ABSENCE PARAMETERS TAB ============= -->
@@ -254,7 +162,7 @@
                 </div>
               </div>
               <div class="text-caption text-medium-emphasis" style="max-width: 480px;">
-                <v-icon size="14" color="info" class="mr-1">mdi-information</v-icon>
+                <v-icon size="14" color="#42A5F5" class="mr-1">mdi-information</v-icon>
                 {{ $t('absence_rule_explanation', { days: absenceThreshold }) }}
               </div>
             </div>
@@ -559,23 +467,32 @@
 
 <script>
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import mitt from '@/plugins/mitt';
 import { useFortnightSetting } from '@/stores/FortnightSetting';
 import { useWorkforceMovement } from '@/stores/WorkforceMovement';
 import { useMain } from '@/stores/Main';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
+const fortnightSettingsTabMixin = createSegmentedTabMixin({
+  routeNames: 'fortnight_settings',
+  prop: 'activeTab',
+  defaultTab: 'settings',
+  toQuery: (val) => (val === 'absence' || val === 'info' ? val : null),
+  fromQuery: (q) => (q === 'absence' || q === 'info' ? q : 'settings'),
+});
+
 export default {
   name: 'FortnightSettings',
-  components: { SegmentedPillToggle },
+  mixins: [fortnightSettingsTabMixin],
+  components: { SegmentedPillToggle, ErpDataTable },
   data() {
     return {
       _isActive: true,
       _hasLoaded: false,
       _lastWsSeq: 0,
       activeTab: 'settings',
-      search: '',
-      columnFilters: {},
       absenceThreshold: 7,
       savingAbsenceSetting: false,
       dialog: {
@@ -604,45 +521,17 @@ export default {
     main() { return useMain(); },
     headers() {
       return [
-        { title: this.$t('date_start'), key: 'date_start', align: 'start' },
-        { title: this.$t('date_end'), key: 'date_end', align: 'start' },
-        { title: this.$t('q1_max_salary'), key: 'q1_max_salary', align: 'center' },
-        { title: this.$t('q2_max_salary'), key: 'q2_max_salary', align: 'center' },
-        { title: this.$t('month_max_salary'), key: 'month_max_salary', align: 'center' },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px', minWidth: '144px' },
+        { title: this.$t('date_start'), key: 'date_start', align: 'start', width: 155, minWidth: 140, skeletonType: 'chip', skeletonWidth: 98 },
+        { title: this.$t('date_end'), key: 'date_end', align: 'start', width: 165, minWidth: 145, skeletonType: 'chip', skeletonWidth: 98 },
+        { title: this.$t('q1_max_salary'), key: 'q1_max_salary', align: 'center', minWidth: 150, skeletonType: 'text', skeletonWidth: 84 },
+        { title: this.$t('q2_max_salary'), key: 'q2_max_salary', align: 'center', minWidth: 150, skeletonType: 'text', skeletonWidth: 84 },
+        { title: this.$t('month_max_salary'), key: 'month_max_salary', align: 'center', minWidth: 165, skeletonType: 'text', skeletonWidth: 92 },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 2 },
       ];
-    },
-    hasActiveColumnFilters() {
-      return Object.values(this.columnFilters).some(v => Array.isArray(v) ? v.length > 0 : !!v);
     },
     sortedSettings() {
       return [...this.settingStore.list].sort((a, b) => {
         return new Date(b.date_start) - new Date(a.date_start);
-      });
-    },
-    filteredSettings() {
-      if (!this.hasActiveColumnFilters) return this.sortedSettings;
-      return this.sortedSettings.filter(item => {
-        for (const [key, filterValues] of Object.entries(this.columnFilters)) {
-          if (!filterValues || (Array.isArray(filterValues) && filterValues.length === 0)) continue;
-          let val = '';
-          if (key === 'date_start') val = this.formatDate(item.date_start);
-          else if (key === 'date_end') val = item.date_end ? this.formatDate(item.date_end) : this.$t('open_ended');
-          else if (key === 'q1_max_salary') val = `${this.formatNumber(item.q1_max_salary)} DH`;
-          else if (key === 'q2_max_salary') val = `${this.formatNumber(item.q2_max_salary)} DH`;
-          else if (key === 'month_max_salary') {
-            val = `${this.formatNumber(parseFloat(item.q1_max_salary || 0) + parseFloat(item.q2_max_salary || 0))} DH`;
-          } else {
-            val = String(item[key] || '');
-          }
-
-          if (Array.isArray(filterValues)) {
-            if (!filterValues.includes(val)) return false;
-          } else if (typeof filterValues === 'string') {
-            if (!val.toLowerCase().includes(filterValues.toLowerCase())) return false;
-          }
-        }
-        return true;
       });
     },
     dialogMonthTotal() {
@@ -658,26 +547,26 @@ export default {
       if (!d) return '-';
       return this.main.formateDate(d);
     },
-    getColumnOptions(key) {
-      const set = new Set();
-      this.sortedSettings.forEach(item => {
-        let v = '';
-        if (key === 'date_start') v = this.formatDate(item.date_start);
-        else if (key === 'date_end') v = item.date_end ? this.formatDate(item.date_end) : this.$t('open_ended');
-        else if (key === 'q1_max_salary') v = `${this.formatNumber(item.q1_max_salary)} DH`;
-        else if (key === 'q2_max_salary') v = `${this.formatNumber(item.q2_max_salary)} DH`;
-        else if (key === 'month_max_salary') {
-          v = `${this.formatNumber(parseFloat(item.q1_max_salary || 0) + parseFloat(item.q2_max_salary || 0))} DH`;
-        } else {
-          v = item[key];
-        }
-        if (v !== undefined && v !== null && v !== '') set.add(String(v));
-      });
-      return Array.from(set).sort();
+    getSettingColumnValue(item, key) {
+      if (key === 'date_start') return this.formatDate(item.date_start);
+      if (key === 'date_end') return item.date_end ? this.formatDate(item.date_end) : this.$t('open_ended');
+      if (key === 'q1_max_salary') return `${this.formatNumber(item.q1_max_salary)} DH`;
+      if (key === 'q2_max_salary') return `${this.formatNumber(item.q2_max_salary)} DH`;
+      if (key === 'month_max_salary') {
+        return `${this.formatNumber(parseFloat(item.q1_max_salary || 0) + parseFloat(item.q2_max_salary || 0))} DH`;
+      }
+      const val = item[key];
+      return val === null || val === undefined ? '' : val;
     },
-    clearAllColumnFilters() {
-      this.columnFilters = {};
-      this.search = '';
+    getSettingSortValue(item, key) {
+      if (key === 'date_start') return item.date_start ? new Date(item.date_start).getTime() : 0;
+      if (key === 'date_end') return item.date_end ? new Date(item.date_end).getTime() : Number.MAX_SAFE_INTEGER;
+      if (key === 'q1_max_salary') return Number(item.q1_max_salary || 0);
+      if (key === 'q2_max_salary') return Number(item.q2_max_salary || 0);
+      if (key === 'month_max_salary') {
+        return parseFloat(item.q1_max_salary || 0) + parseFloat(item.q2_max_salary || 0);
+      }
+      return undefined;
     },
     isCurrentlyActive(s) {
       const today = new Date();
@@ -816,7 +705,7 @@ export default {
         const msg = action === 'deleted'
           ? this.$t('setting_deleted')
           : this.$t('settings_updated');
-        this.showSummarySnackbar(msg, action === 'deleted' ? 'error' : 'info', action === 'deleted' ? 'mdi-delete-sweep' : 'mdi-sync');
+        this.showSummarySnackbar(msg, action === 'deleted' ? 'error' : '#42A5F5', action === 'deleted' ? 'mdi-delete-sweep' : 'mdi-sync');
       }
     },
   },
@@ -848,13 +737,6 @@ export default {
 .fm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .fm-hero-title { font-size: 19px; font-weight: 800; letter-spacing: .3px; }
 .fm-toolbar-card { background: rgba(var(--v-theme-surface), 0.7); backdrop-filter: blur(8px); }
-.param-table { border: 1px solid rgba(66,165,245,.15); }
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; cursor: pointer; }
-.param-filter-row th { padding: 4px 6px 8px !important; }
-.param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
 .fns-month-total {
   display: flex;
   align-items: center;
@@ -865,35 +747,6 @@ export default {
 .fns-info-item {
   display: flex;
   align-items: flex-start;
-}
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
 }
 .fnm-currency-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;

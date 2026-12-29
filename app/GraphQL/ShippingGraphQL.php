@@ -107,6 +107,7 @@ type DetailShippingCategory {
     name_fr: String
     name_en: String
     name_es: String
+    allowed_stock_regimes: [String]
 }
 GQL;
     }

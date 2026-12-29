@@ -16,138 +16,36 @@
     </div>
 
     <v-card-text class="pa-4">
-      <!-- Top Toolbar (Count, Active Filters, & Add) -->
-      <div class="param-top-toolbar mb-4">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-chip color="#3F51B5" variant="tonal" size="small" class="font-weight-bold">
-            <v-icon start size="14">mdi-calculator-variant-outline</v-icon>
-            {{ filteredItems.length }} {{ $t('configurations') }}
-          </v-chip>
-          <v-btn
-            v-if="hasActiveFilters"
-            variant="tonal"
-            color="warning"
-            rounded="lg"
-            size="small"
-            prepend-icon="mdi-filter-off"
-            @click="columnFilters = {}"
-          >
-            {{ $t('clear_filters') }}
-          </v-btn>
-        </div>
-        <v-spacer></v-spacer>
-        <v-btn
-          color="#3F51B5"
-          prepend-icon="mdi-plus"
-          rounded="xl"
-          variant="flat"
-          height="38"
-          class="text-white font-weight-bold param-add-btn"
-          @click="openDialog(null)"
-        >
-          {{ $t('add_cost_configuration') }}
-        </v-btn>
-      </div>
-
-      <!-- Data Table -->
-      <v-data-table
+      <ErpDataTable
+        table-key="param_cost_configurations"
         :headers="headers"
-        :items="filteredItems"
-        :loading="loading ? '#3F51B5' : false"
-        :multi-sort="true"
-        density="comfortable"
-        class="rounded-xl param-table"
-        hover
+        :items="items"
+        :loading="loading"
+        color="#3F51B5"
+        :title="$t('cost_configuration_management')"
+        :subtitle="$t('manage_cost_configurations_desc')"
+        icon="mdi-calculator-variant-outline"
+        export-filename="cost_configurations"
+        :actions-width="120"
+        :get-column-value="getConfigColumnValue"
+        :get-sort-value="getConfigSortValue"
+        :search-fields="['name_fr', 'name_en', 'name_es', 'description', 'unit', 'formula']"
+        :can-create="true"
+        :create-label="$t('add_cost_configuration')"
+        @create="openDialog(null)"
       >
-        <template v-slot:loading>
-          <tr v-for="r in 6" :key="'ccfg-skel-' + r" class="app-skeleton-table-row">
-            <td
-              v-for="col in headers"
-              :key="'ccfg-c-' + col.key + '-' + r"
-              class="pa-3"
-              :class="col.align === 'center' ? 'text-center' : 'text-left'"
-            >
-              <div v-if="col.key === 'name_fr'" class="d-flex flex-column ga-1 py-1">
-                <v-skeleton-loader type="text" :width="r % 2 === 0 ? 142 : 124" class="app-skel-cell" />
-                <v-skeleton-loader type="text" width="104" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'unit'"
-                type="chip"
-                width="76"
-                class="app-skel-cell mx-auto"
-              />
-              <div v-else-if="col.key === 'variables'" class="d-flex align-center ga-1 my-1">
-                <v-skeleton-loader type="chip" width="110" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="96" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else-if="col.key === 'formula'"
-                type="text"
-                :width="r % 2 === 0 ? 124 : 106"
-                class="app-skel-cell mx-auto"
-              />
-              <v-skeleton-loader
-                v-else-if="col.key === 'enabled'"
-                type="chip"
-                width="76"
-                class="app-skel-cell mx-auto"
-              />
-              <v-skeleton-loader
-                v-else-if="col.key === 'show_in_chart'"
-                type="avatar"
-                width="24"
-                height="24"
-                class="app-skel-cell mx-auto"
-              />
-              <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <v-skeleton-loader v-for="a in 3" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader
-                v-else
-                type="text"
-                width="95"
-                class="app-skel-cell"
-              />
-            </td>
-          </tr>
-        </template>
-        <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-          <tr>
-            <th v-for="col in columns" :key="col.key" class="param-th">
-              <div
-                class="param-th-label"
-                @click="col.sortable !== false ? toggleSort(col) : null"
-                :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-              >
-                {{ col.title }}
-                <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-              </div>
-            </th>
-          </tr>
-          <tr class="param-filter-row">
-            <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th">
-              <v-autocomplete
-                v-if="col.key !== 'actions' && col.key !== 'variables'"
-                v-model="columnFilters[col.key]"
-                :items="getColumnOptions(col.key)"
-                density="compact"
-                variant="outlined"
-                color="#3F51B5"
-                class="param-filter-input"
-                hide-details
-                clearable
-                multiple
-                chips
-                closable-chips
-                :placeholder="$t('filter')"
-              >
-                <template #chip="{ item, props }">
-                  <v-chip v-bind="props" size="x-small" color="#3F51B5" variant="tonal" closable>{{ item.title }}</v-chip>
-                </template>
-              </v-autocomplete>
-            </th>
-          </tr>
+        <template #toolbar-right-extra>
+          <v-btn
+            color="#3F51B5"
+            prepend-icon="mdi-plus"
+            rounded="pill"
+            variant="flat"
+            size="small"
+            class="text-white font-weight-bold param-add-btn px-4"
+            @click="openDialog(null)"
+          >
+            {{ $t('add_cost_configuration') }}
+          </v-btn>
         </template>
 
         <!-- Name Column -->
@@ -183,7 +81,7 @@
               <span v-if="v.category_name" class="mx-1 text-grey-darken-1">({{ v.category_name }})</span>
               <v-badge
                 :content="v.value_type === 'price' ? $t('price') : $t('weight')"
-                :color="v.value_type === 'price' ? 'success' : 'info'"
+                :color="v.value_type === 'price' ? 'success' : '#3F51B5'"
                 inline
                 class="ms-1"
               ></v-badge>
@@ -211,7 +109,7 @@
 
         <!-- Jupiter Chart Column -->
         <template v-slot:[`item.show_in_chart`]="{ item }">
-          <div v-if="item.show_in_chart" class="d-flex align-center ga-1">
+          <div v-if="item.show_in_chart" class="d-flex align-center justify-center ga-1">
             <span
               style="width: 12px; height: 12px; border-radius: 50%; display: inline-block;"
               :style="{ background: item.chart_color || '#FF5722' }"
@@ -225,38 +123,41 @@
         <template v-slot:[`item.actions`]="{ item }">
           <div class="param-actions-cell">
             <v-btn
-              size="x-small"
+              icon
+              size="28"
               variant="tonal"
               color="#3F51B5"
               class="param-action-btn"
               @click="openEvaluateDialog(item)"
             >
-              <v-icon size="16">mdi-calculator</v-icon>
+              <v-icon size="15">mdi-calculator</v-icon>
               <v-tooltip activator="parent" location="top">{{ $t('test_calculator') }}</v-tooltip>
             </v-btn>
             <v-btn
-              size="x-small"
+              icon
+              size="28"
               variant="tonal"
               color="#3F51B5"
               class="param-action-btn"
               @click="openDialog(item)"
             >
-              <v-icon size="16">mdi-pencil</v-icon>
+              <v-icon size="15">mdi-pencil</v-icon>
               <v-tooltip activator="parent" location="top">{{ $t('edit') }}</v-tooltip>
             </v-btn>
             <v-btn
-              size="x-small"
+              icon
+              size="28"
               variant="tonal"
               color="error"
               class="param-action-btn param-action-delete"
               @click="confirmDelete(item)"
             >
-              <v-icon size="16">mdi-delete</v-icon>
+              <v-icon size="15">mdi-delete</v-icon>
               <v-tooltip activator="parent" location="top">{{ $t('delete') }}</v-tooltip>
             </v-btn>
           </div>
         </template>
-      </v-data-table>
+      </ErpDataTable>
     </v-card-text>
 
     <!-- Create / Edit Dialog -->
@@ -492,7 +393,7 @@
                     <v-radio
                       :label="$t('weight')"
                       value="weight"
-                      color="info"
+                      color="#3F51B5"
                       :disabled="v.data_source === 'fortnight_activities'"
                     ></v-radio>
                   </v-radio-group>
@@ -774,20 +675,20 @@
 <script>
 import axios from 'axios';
 import mitt from '@/plugins/mitt';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
 import { useMain } from '@/stores/Main';
 import { useCostConfiguration } from '@/stores/CostConfiguration';
 import { extractWsPayload, patchUnscopedList, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 
 export default {
   name: 'CostConfigurationManagement',
+  components: { ErpDataTable },
   data() {
     return {
       _isActive: true,
       _hasLoaded: false,
       _lastWsSeq: 0,
-      search: '',
       loading: false,
-      columnFilters: {},
 
       dialog: false,
       editing: null,
@@ -847,36 +748,18 @@ export default {
 
     headers() {
       return [
-        { title: this.$t('name'), key: 'name_fr', align: 'start' },
-        { title: this.$t('measure_unit'), key: 'unit', align: 'center' },
-        { title: this.$t('formula_variables'), key: 'variables', align: 'start', sortable: false },
-        { title: this.$t('formula'), key: 'formula', align: 'center' },
-        { title: this.$t('status'), key: 'enabled', align: 'center' },
-        { title: this.$t('chart'), key: 'show_in_chart', align: 'center', sortable: false },
-        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, width: '144px' },
+        { title: this.$t('name'), key: 'name_fr', align: 'start', width: 220, minWidth: 200, skeletonType: 'text', skeletonWidth: 142 },
+        { title: this.$t('measure_unit'), key: 'unit', align: 'center', width: 120, minWidth: 100, skeletonType: 'chip', skeletonWidth: 76 },
+        { title: this.$t('formula_variables'), key: 'variables', align: 'start', sortable: false, width: 300, minWidth: 280, skeletonType: 'chips', skeletonCount: 2, skeletonWidth: 104 },
+        { title: this.$t('formula'), key: 'formula', align: 'center', width: 190, minWidth: 180, skeletonType: 'text', skeletonWidth: 120 },
+        { title: this.$t('status'), key: 'enabled', align: 'center', width: 120, minWidth: 105, skeletonType: 'chip', skeletonWidth: 76 },
+        { title: this.$t('chart'), key: 'show_in_chart', align: 'center', width: 110, minWidth: 95, skeletonType: 'avatar' },
+        { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: 120, minWidth: 120, skeletonType: 'actions', skeletonCount: 3 },
       ];
     },
 
     items() {
       return this.costStore.list || [];
-    },
-
-    filteredItems() {
-      let result = this.items;
-      Object.keys(this.columnFilters).forEach(key => {
-        const filterVals = this.columnFilters[key];
-        if (filterVals && filterVals.length > 0) {
-          result = result.filter(item => {
-            const val = String(item[key] || '').toLowerCase();
-            return filterVals.some(fv => val.includes(String(fv).toLowerCase()));
-          });
-        }
-      });
-      return result;
-    },
-
-    hasActiveFilters() {
-      return Object.values(this.columnFilters).some(v => Array.isArray(v) && v.length > 0);
     },
 
     dataSourceOptions() {
@@ -954,12 +837,42 @@ export default {
       this.loading = false;
     },
 
-    getColumnOptions(key) {
-      const set = new Set();
-      this.items.forEach(item => {
-        if (item[key]) set.add(item[key]);
-      });
-      return Array.from(set).map(v => ({ title: String(v), value: v }));
+    getConfigColumnValue(item, key) {
+      if (key === 'name_fr') {
+        return item['name_' + this.currentLang] || item.name_fr || item.name_en || '';
+      }
+      if (key === 'variables') {
+        return (item.variables || []).map((v) => {
+          const ds = this.getDataSourceLabel(v.data_source);
+          const cat = v.category_name ? ` (${v.category_name})` : '';
+          const type = v.value_type === 'price' ? this.$t('price') : this.$t('weight');
+          return `${v.var_name}: ${ds}${cat} [${type}]`;
+        });
+      }
+      if (key === 'enabled') {
+        return item.enabled ? this.$t('yes') : this.$t('no');
+      }
+      if (key === 'show_in_chart') {
+        return item.show_in_chart ? this.$t('yes') : this.$t('no');
+      }
+      const val = item[key];
+      return val === null || val === undefined ? '' : val;
+    },
+
+    getConfigSortValue(item, key) {
+      if (key === 'name_fr') {
+        return item['name_' + this.currentLang] || item.name_fr || item.name_en || '';
+      }
+      if (key === 'enabled') {
+        return Boolean(item.enabled);
+      }
+      if (key === 'show_in_chart') {
+        return Boolean(item.show_in_chart);
+      }
+      if (key === 'variables') {
+        return (item.variables || []).length;
+      }
+      return undefined;
     },
 
     getDataSourceLabel(ds) {
@@ -1303,74 +1216,8 @@ export default {
   font-weight: 800;
   letter-spacing: .3px;
 }
-.param-th {
-  padding: 10px 8px 4px !important;
-}
-.param-th-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .4px;
-  opacity: .7;
-  white-space: nowrap;
-}
-.param-filter-row th {
-  padding: 0 4px 6px !important;
-}
-.param-filter-th {
-  vertical-align: top;
-}
-.param-filter-input {
-  min-width: 80px;
-}
-.param-filter-input :deep(.v-field) {
-  font-size: 11px !important;
-  min-height: 30px !important;
-  border-radius: 8px !important;
-}
-.param-filter-input :deep(.v-field__input) {
-  padding: 2px 6px !important;
-  min-height: 26px !important;
-  font-size: 11px;
-}
-.param-filter-input :deep(.v-field__clearable) {
-  font-size: 14px;
-}
-.param-filter-input :deep(.v-chip) {
-  height: 18px !important;
-  font-size: 10px !important;
-}
 .cursor-pointer {
   cursor: pointer;
-}
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.app-skel-cell :deep(.v-skeleton-loader__avatar) {
-  width: 100% !important;
-  height: 100% !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__chip) {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 22px !important;
-  border-radius: 999px !important;
-}
-.app-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 13px !important;
-  border-radius: 6px !important;
 }
 .font-monospace,
 .fnm-currency-num {

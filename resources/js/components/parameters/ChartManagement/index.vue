@@ -198,8 +198,8 @@
         </v-col>
       </v-row>
 
-      <!-- Empty State -->
-      <div v-else-if="!store.loading && !filteredCharts.length" class="empty-charts-card rounded-xl pa-12 text-center my-4">
+      <!-- Empty State (Gallery Mode Only; Table Mode uses ErpDataTable's TableEmptyState) -->
+      <div v-else-if="listDisplayMode === 'gallery' && !store.loading && !filteredCharts.length" class="empty-charts-card rounded-xl pa-12 text-center my-4">
         <div class="empty-icon-wrap mx-auto mb-3">
           <v-icon size="40" color="#0d9488">mdi-chart-line-stacked</v-icon>
         </div>
@@ -400,126 +400,71 @@
         </v-col>
       </v-row>
 
-      <!-- TABLE MODE (Compact Data Table) -->
-      <v-card v-else class="chart-table-card rounded-xl" elevation="0">
-        <v-data-table
+      <!-- TABLE MODE (Enterprise Data Table, No Pagination) -->
+      <div v-else>
+        <ErpDataTable
+          table-key="param_custom_charts"
           :headers="headers"
           :items="filteredCharts"
+          :total-records-count="charts.length"
           :loading="store.loading"
-          :multi-sort="true"
-          density="comfortable"
-          hover
-          class="bg-transparent rounded-xl param-table"
+          color="#00BCD4"
+          :title="$t('chart_management')"
+          :subtitle="$t('chart_management_desc')"
+          icon="mdi-chart-areaspline"
+          export-filename="custom_charts"
+          :actions-width="160"
+          :external-filter-count="selectedTypeFilter !== 'all' ? 1 : 0"
+          :get-column-value="getChartColumnValue"
+          :get-sort-value="getChartSortValue"
+          :get-search-text="getChartSearchText"
+          :can-create="true"
+          :create-label="$t('create_new_chart') || 'Créer un graphique'"
+          empty-icon="mdi-chart-line-stacked"
+          @clear-filters="selectedTypeFilter = 'all'"
+          @create="startCreate"
         >
-          <template v-slot:loading>
-            <tr v-for="r in 6" :key="'cm-tbl-skel-' + r" class="app-skeleton-table-row">
-              <td
-                v-for="col in headers"
-                :key="'cm-c-' + col.key + '-' + r"
-                class="pa-3"
-                :class="col.align === 'center' ? 'text-center' : 'text-left'"
-              >
-                <div v-if="col.key === 'title'" class="d-flex align-center ga-2 py-1">
-                  <v-skeleton-loader type="avatar" width="28" height="28" class="app-skel-cell flex-shrink-0" />
-                  <div class="d-flex flex-column ga-1">
-                    <v-skeleton-loader type="text" :width="r % 2 === 0 ? 142 : 124" class="app-skel-cell" />
-                    <v-skeleton-loader type="text" width="88" class="app-skel-cell" />
-                  </div>
-                </div>
-                <v-skeleton-loader
-                  v-else-if="col.key === 'chart_type'"
-                  type="chip"
-                  width="82"
-                  class="app-skel-cell"
-                />
-                <v-skeleton-loader
-                  v-else-if="col.key === 'date_range_type'"
-                  type="chip"
-                  width="102"
-                  class="app-skel-cell"
-                />
-                <v-skeleton-loader
-                  v-else-if="col.key === 'series_count'"
-                  type="chip"
-                  width="80"
-                  class="app-skel-cell"
-                />
-                <v-skeleton-loader
-                  v-else-if="col.key === 'is_active'"
-                  type="chip"
-                  width="44"
-                  class="app-skel-cell"
-                />
-                <div v-else-if="col.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                  <v-skeleton-loader v-for="a in 4" :key="a" type="avatar" width="26" height="26" class="app-skel-cell" />
-                </div>
-                <v-skeleton-loader
-                  v-else
-                  type="text"
-                  width="95"
-                  class="app-skel-cell"
-                />
-              </td>
-            </tr>
-          </template>
-          <template v-slot:headers="{ columns, isSorted, getSortIcon, toggleSort }">
-            <tr>
-              <th v-for="col in columns" :key="col.key" class="param-th">
-                <div
-                  class="param-th-label"
-                  @click="col.sortable !== false ? toggleSort(col) : null"
-                  :style="{ cursor: col.sortable !== false ? 'pointer' : 'default' }"
-                >
-                  {{ col.title }}
-                  <v-icon v-if="isSorted(col)" size="14" class="ms-1">{{ getSortIcon(col) }}</v-icon>
-                </div>
-              </th>
-            </tr>
-            <tr class="param-filter-row">
-              <th v-for="col in columns" :key="col.key + '-f'" class="param-filter-th">
-                <v-autocomplete
-                  v-if="col.key !== 'actions'"
-                  v-model="columnFilters[col.key]"
-                  :items="getColumnOptions(col.key)"
-                  density="compact"
-                  variant="outlined"
-                  rounded
-                  color="#00BCD4"
-                  class="param-filter-input"
-                  hide-details
-                  clearable
-                  multiple
-                  chips
-                  closable-chips
-                  :placeholder="$t('filter')"
-                >
-                  <template #chip="{ item, props }">
-                    <v-chip v-bind="props" size="x-small" color="#00BCD4" variant="tonal" closable>
-                      {{ item.title }}
-                    </v-chip>
-                  </template>
-                </v-autocomplete>
-              </th>
-            </tr>
+          <template #fullscreen-kpis>
+            <v-chip
+              size="small"
+              color="success"
+              variant="tonal"
+              rounded="pill"
+              class="font-weight-bold fnm-currency-num"
+            >
+              <v-icon start size="14">mdi-check-circle-outline</v-icon>
+              {{ activeChartsCount }} {{ $t('active') || 'actifs' }}
+            </v-chip>
           </template>
 
           <template #item.title="{ item }">
             <div class="d-flex align-center ga-2 py-1">
-              <v-avatar size="28" :color="getTypeBg(item.display_type === 'statistic' ? 'statistic' : item.chart_type)">
+              <v-avatar
+                size="28"
+                class="flex-shrink-0"
+                :color="getTypeBg(item.display_type === 'statistic' ? 'statistic' : item.chart_type)"
+              >
                 <v-icon size="16" :color="getTypeColor(item.display_type === 'statistic' ? 'statistic' : item.chart_type)">
                   {{ getTypeIcon(item.display_type === 'statistic' ? 'statistic' : item.chart_type) }}
                 </v-icon>
               </v-avatar>
-              <div>
-                <div class="font-weight-bold text-subtitle-2">{{ item.title }}</div>
-                <div class="text-caption text-medium-emphasis">{{ item.display_type === 'statistic' ? ($t('visual_type_stat') || 'Indicateur KPI') : getTypeName(item.chart_type) }}</div>
+              <div class="min-w-0 overflow-hidden">
+                <div class="font-weight-bold text-subtitle-2 text-truncate" :title="item.title">{{ item.title }}</div>
+                <div class="text-caption text-medium-emphasis text-truncate">
+                  {{ item.display_type === 'statistic' ? ($t('visual_type_stat') || 'Indicateur KPI') : getTypeName(item.chart_type) }}
+                </div>
               </div>
             </div>
           </template>
 
           <template #item.chart_type="{ item }">
-            <v-chip size="small" variant="tonal" :color="getTypeColor(item.chart_type)" class="font-weight-medium">
-              {{ item.chart_type }}
+            <v-chip
+              size="small"
+              variant="tonal"
+              :color="getTypeColor(item.display_type === 'statistic' ? 'statistic' : item.chart_type)"
+              class="font-weight-medium"
+            >
+              {{ item.display_type === 'statistic' ? ($t('visual_type_stat') || 'KPI') : item.chart_type }}
             </v-chip>
           </template>
 
@@ -530,67 +475,74 @@
           </template>
 
           <template #item.series_count="{ item }">
-            <v-chip size="small" color="#0d9488" variant="tonal" class="font-weight-bold">
+            <v-chip size="small" color="#00BCD4" variant="tonal" class="font-weight-bold fnm-currency-num">
               {{ (item.series || []).length }} {{ $t('series') || 'séries' }}
             </v-chip>
           </template>
 
           <template #item.is_active="{ item }">
-            <v-switch
-              :model-value="item.is_active"
-              color="#0d9488"
-              density="compact"
-              hide-details
-              @click.stop="toggleChartActive(item)"
-            ></v-switch>
+            <div class="d-inline-flex align-center justify-center">
+              <v-switch
+                :model-value="item.is_active"
+                color="#00BCD4"
+                density="compact"
+                hide-details
+                class="ma-0 pa-0"
+                @click.stop="toggleChartActive(item)"
+              ></v-switch>
+            </div>
           </template>
 
           <template #item.actions="{ item }">
-            <div class="param-actions-cell">
+            <div class="param-actions-cell d-flex align-center justify-center ga-1">
               <v-btn
-                size="x-small"
+                icon
+                size="28"
                 variant="tonal"
                 color="#00BCD4"
                 class="param-action-btn"
                 @click="openQuickPreview(item)"
               >
-                <v-icon size="16">mdi-eye-outline</v-icon>
+                <v-icon size="15">mdi-eye-outline</v-icon>
                 <v-tooltip activator="parent" location="top">{{ $t('quick_preview') || 'Aperçu' }}</v-tooltip>
               </v-btn>
               <v-btn
-                size="x-small"
+                icon
+                size="28"
                 variant="tonal"
                 color="#0284c7"
                 class="param-action-btn"
                 @click="duplicateChart(item)"
               >
-                <v-icon size="16">mdi-content-copy</v-icon>
+                <v-icon size="15">mdi-content-copy</v-icon>
                 <v-tooltip activator="parent" location="top">{{ $t('duplicate') || 'Dupliquer' }}</v-tooltip>
               </v-btn>
               <v-btn
-                size="x-small"
+                icon
+                size="28"
                 variant="tonal"
                 color="#00BCD4"
                 class="param-action-btn"
                 @click="editItem(item)"
               >
-                <v-icon size="16">mdi-pencil-outline</v-icon>
+                <v-icon size="15">mdi-pencil-outline</v-icon>
                 <v-tooltip activator="parent" location="top">{{ $t('edit') || 'Modifier' }}</v-tooltip>
               </v-btn>
               <v-btn
-                size="x-small"
+                icon
+                size="28"
                 variant="tonal"
                 color="error"
                 class="param-action-btn param-action-delete"
                 @click="confirmDelete(item)"
               >
-                <v-icon size="16">mdi-delete-outline</v-icon>
+                <v-icon size="15">mdi-delete-outline</v-icon>
                 <v-tooltip activator="parent" location="top">{{ $t('delete') || 'Supprimer' }}</v-tooltip>
               </v-btn>
             </div>
           </template>
-        </v-data-table>
-      </v-card>
+        </ErpDataTable>
+      </div>
     </div>
 
     <!-- VIEW 2: CHART STUDIO (Create & Edit) -->
@@ -814,14 +766,14 @@
     >
       <v-progress-linear
         :model-value="snackbarProgress"
-        :color="snackbar.color === 'error' ? 'error' : (snackbar.color === 'info' ? '#0284c7' : '#00BCD4')"
+        :color="snackbar.color === 'error' ? 'error' : (snackbar.color === '#0284c7' ? '#0284c7' : '#00BCD4')"
         height="3"
         class="mb-2"
         rounded
       ></v-progress-linear>
       <div class="d-flex align-center mb-1">
         <v-icon :color="snackbar.color || 'success'" class="mr-2">
-          {{ snackbar.color === 'error' ? 'mdi-alert-circle' : (snackbar.color === 'info' ? 'mdi-sync' : 'mdi-check-circle') }}
+          {{ snackbar.color === 'error' ? 'mdi-alert-circle' : (snackbar.color === '#0284c7' ? 'mdi-sync' : 'mdi-check-circle') }}
         </v-icon>
         <span class="font-weight-bold text-subtitle-2">{{ snackbar.text }}</span>
       </div>
@@ -863,13 +815,25 @@ import {
   computeChartStatSummary,
 } from '@/utils/chartMetadata';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import ErpDataTable from '@/components/common/ErpDataTable.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import ChartForm from './ChartForm.vue';
 import ChartPreview from './ChartPreview.vue';
 
+const chartMgmtTabMixin = createSegmentedTabMixin({
+  routeNames: 'chart_management',
+  prop: 'activeViewTab',
+  defaultTab: 'list',
+  toQuery: (val) => (val === 'studio' || val === 'templates' ? val : null),
+  fromQuery: (q) => (q === 'studio' || q === 'templates' ? q : 'list'),
+});
+
 export default {
   name: 'ChartManagement',
+  mixins: [chartMgmtTabMixin],
   components: {
     SegmentedPillToggle,
+    ErpDataTable,
     ChartForm,
     ChartPreview,
   },
@@ -882,7 +846,6 @@ export default {
       listDisplayMode: 'gallery', // 'gallery' | 'table'
       searchQuery: '',
       selectedTypeFilter: 'all',
-      columnFilters: {},
       editingChart: null,
       deleteDialog: false,
       deleting: false,
@@ -913,10 +876,6 @@ export default {
   computed: {
     store() { return useCustomChart(); },
     charts() { return this.store.sortedCharts || []; },
-
-    hasActiveColumnFilters() {
-      return Object.values(this.columnFilters).some(v => Array.isArray(v) ? v.length > 0 : !!v);
-    },
 
     activeChartsCount() {
       return this.charts.filter(c => c.is_active).length;
@@ -1014,39 +973,17 @@ export default {
         });
       }
 
-      if (this.hasActiveColumnFilters) {
-        list = list.filter(c => {
-          for (const [key, filterValues] of Object.entries(this.columnFilters)) {
-            if (!filterValues || (Array.isArray(filterValues) && filterValues.length === 0)) continue;
-            let val = '';
-            if (key === 'title') val = c.title || '';
-            else if (key === 'chart_type') val = c.chart_type || '';
-            else if (key === 'date_range_type') val = this.getDateRangeLabel(c.date_range_type);
-            else if (key === 'series_count') val = `${(c.series || []).length} ${this.$t('series') || 'séries'}`;
-            else if (key === 'is_active') val = c.is_active ? (this.$t('active') || 'Actif') : (this.$t('inactive') || 'Inactif');
-            else val = String(c[key] || '');
-
-            if (Array.isArray(filterValues)) {
-              if (!filterValues.includes(val)) return false;
-            } else if (typeof filterValues === 'string') {
-              if (!val.toLowerCase().includes(filterValues.toLowerCase())) return false;
-            }
-          }
-          return true;
-        });
-      }
-
       return list;
     },
 
     headers() {
       return [
-        { title: this.$t('chart_title') || 'Titre', key: 'title', sortable: true },
-        { title: this.$t('chart_type') || 'Type', key: 'chart_type', sortable: true },
-        { title: this.$t('date_range_type') || 'Période', key: 'date_range_type' },
-        { title: this.$t('series') || 'Séries', key: 'series_count' },
-        { title: this.$t('status') || 'Statut', key: 'is_active' },
-        { title: this.$t('actions') || 'Actions', key: 'actions', sortable: false, align: 'center', width: '150px' },
+        { title: this.$t('chart_title') || 'Titre', key: 'title', align: 'start', width: 260, minWidth: 200, sortable: true, skeletonType: 'text', skeletonWidth: '72%' },
+        { title: this.$t('chart_type') || 'Type', key: 'chart_type', align: 'center', width: 135, minWidth: 115, sortable: true, skeletonType: 'chip', skeletonWidth: 84 },
+        { title: this.$t('date_range_type') || 'Période', key: 'date_range_type', align: 'center', width: 165, minWidth: 140, sortable: true, skeletonType: 'chip', skeletonWidth: 108 },
+        { title: this.$t('series') || 'Séries', key: 'series_count', align: 'center', width: 130, minWidth: 110, sortable: true, skeletonType: 'chip', skeletonWidth: 82 },
+        { title: this.$t('status') || 'Statut', key: 'is_active', align: 'center', width: 115, minWidth: 96, sortable: true, skeletonType: 'switch', skeletonWidth: 42 },
+        { title: this.$t('actions') || 'Actions', key: 'actions', align: 'center', sortable: false, filterable: false, width: 160, minWidth: 160, fixed: true, fixedPosition: 'right', skeletonType: 'actions', skeletonCount: 4 },
       ];
     },
 
@@ -1187,7 +1124,7 @@ export default {
   },
   watch: {
     '$route.query.edit'(val) {
-      if (val && this._isActive) {
+      if (val && this._isActive && this.$route?.name === 'chart_management') {
         this.handleRouteEdit(val);
       }
     },
@@ -1281,6 +1218,9 @@ export default {
       }
       const nextQuery = { ...this.$route.query };
       delete nextQuery.edit;
+      if (this.activeViewTab === 'studio' || this.activeViewTab === 'templates') {
+        nextQuery.tab = this.activeViewTab;
+      }
       await this.$router.replace({ name: 'chart_management', query: nextQuery }).catch(() => {});
     },
 
@@ -1329,7 +1269,7 @@ export default {
         if (!isLocal && !isOwnAction && this._isActive && recordData?.reordered) {
           this.showSummarySnackbar({
             text: this.$t('order_saved_success') || this.$t('chart_updated_success') || 'Ordre mis à jour',
-            color: 'info',
+            color: '#0284c7',
             actor: userName,
           });
         }
@@ -1344,7 +1284,7 @@ export default {
         };
         this.showSummarySnackbar({
           text: actionMsgMap[action] || (this.$t('chart_updated_success') || 'Données synchronisées'),
-          color: action === 'deleted' ? 'error' : 'info',
+          color: action === 'deleted' ? 'error' : '#0284c7',
           chart: recordData,
           actor: userName,
         });
@@ -1356,23 +1296,56 @@ export default {
       this.activeViewTab = 'studio';
     },
 
-    getColumnOptions(key) {
-      const set = new Set();
-      this.charts.forEach(c => {
-        let v = '';
-        if (key === 'title') v = c.title || '';
-        else if (key === 'chart_type') v = c.chart_type || '';
-        else if (key === 'date_range_type') v = this.getDateRangeLabel(c.date_range_type);
-        else if (key === 'series_count') v = `${(c.series || []).length} ${this.$t('series') || 'séries'}`;
-        else if (key === 'is_active') v = c.is_active ? (this.$t('active') || 'Actif') : (this.$t('inactive') || 'Inactif');
-        else v = c[key];
-        if (v !== undefined && v !== null && v !== '') set.add(String(v));
-      });
-      return Array.from(set).sort();
+    getChartColumnValue(item, key) {
+      if (!item) return '';
+      if (key === 'title') return item.title || '';
+      if (key === 'chart_type') {
+        return item.display_type === 'statistic'
+          ? (this.$t('visual_type_stat') || 'KPI')
+          : (item.chart_type || '');
+      }
+      if (key === 'date_range_type') return this.getDateRangeLabel(item.date_range_type);
+      if (key === 'series_count') {
+        return `${(item.series || []).length} ${this.$t('series') || 'séries'}`;
+      }
+      if (key === 'is_active') {
+        return item.is_active
+          ? (this.$t('active') || 'Actif')
+          : (this.$t('inactive') || 'Inactif');
+      }
+      return item[key] ?? '';
     },
 
-    clearAllColumnFilters() {
-      this.columnFilters = {};
+    getChartSortValue(item, key) {
+      if (!item) return null;
+      if (key === 'title') return String(item.title || '').toLowerCase();
+      if (key === 'chart_type') {
+        return String(item.display_type === 'statistic' ? 'statistic' : (item.chart_type || '')).toLowerCase();
+      }
+      if (key === 'date_range_type') {
+        return String(this.getDateRangeLabel(item.date_range_type) || '').toLowerCase();
+      }
+      if (key === 'series_count') return Array.isArray(item.series) ? item.series.length : 0;
+      if (key === 'is_active') return Boolean(item.is_active);
+      return undefined;
+    },
+
+    getChartSearchText(item) {
+      if (!item) return '';
+      const seriesText = (item.series || [])
+        .map(s => `${s?.name || ''} ${s?.data_source || ''}`)
+        .join(' ');
+      return [
+        item.title || '',
+        item.chart_type || '',
+        item.display_type === 'statistic'
+          ? (this.$t('visual_type_stat') || '')
+          : this.getTypeName(item.chart_type),
+        this.getDateRangeLabel(item.date_range_type),
+        seriesText,
+      ]
+        .filter(Boolean)
+        .join(' ');
     },
 
     editItem(item) {
@@ -1735,12 +1708,6 @@ export default {
   display: inline-block;
 }
 
-/* Chart Table Card */
-.chart-table-card {
-  background: rgba(var(--v-theme-surface), 1);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-}
-
 /* Templates Section */
 .templates-banner {
   background: linear-gradient(135deg, rgba(13, 148, 136, 0.08) 0%, rgba(2, 132, 199, 0.08) 100%);
@@ -1783,24 +1750,6 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.param-table { border: 1px solid rgba(0,188,212,.15); }
-.param-th { padding: 10px 8px 4px !important; }
-.param-th-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; opacity: .7; text-align: center; white-space: nowrap; cursor: pointer; }
-.param-filter-row th { padding: 4px 6px 8px !important; }
-.param-filter-input :deep(.v-field) { border-radius: 8px !important; font-size: 11px !important; }
-.param-filter-input :deep(.v-field__input) { padding: 2px 6px !important; min-height: 28px !important; }
-.param-filter-input :deep(.v-chip) { height: 18px !important; font-size: 10px !important; }
-.param-table :deep(.v-data-table-rows-loading),
-.param-table :deep(.v-data-table-rows-loading > td) {
-  display: contents !important;
-}
-.param-table :deep(.app-skeleton-table-row > td) {
-  height: var(--v-table-row-height, 44px);
-  vertical-align: middle;
-}
-.param-table :deep(.app-skeleton-table-row:not(:last-child) > td) {
-  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 .app-skel-cell :deep(.v-skeleton-loader__avatar) {
   width: 100% !important;

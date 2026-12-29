@@ -41,6 +41,7 @@ const BOOTSTRAP_REFERENCE_MODELS = new Set([
     'DetailShippingCategory',
     'DetailInventoryCategory',
     'WarehouseTransferCategory',
+    'WarehouseCategory',
     'Fishery',
     'Origin',
     'Ship',
@@ -1308,6 +1309,30 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
 
             if (isBulk || isBulkSummary || (requiresRefresh && !recordId)) {
                 this.refreshStoreForBulk(model, data);
+                return;
+            }
+
+            // WarehouseCategory lives on useWarehouse().categories (not .list)
+            if (model === 'WarehouseCategory') {
+                try {
+                    const whStore = useWarehouse();
+                    if (!Array.isArray(whStore.categories)) {
+                        whStore.categories = [];
+                    }
+                    if (!recordData && action !== 'deleted') {
+                        if (typeof whStore.fetchCategories === 'function') {
+                            whStore.fetchCategories(true).catch(() => {});
+                        }
+                        return;
+                    }
+                    patchUnscopedList(whStore.categories, {
+                        action,
+                        record_id: recordId,
+                        record_data: recordData,
+                    });
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update WarehouseCategory:', e);
+                }
                 return;
             }
 

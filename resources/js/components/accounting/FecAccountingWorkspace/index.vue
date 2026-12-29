@@ -257,6 +257,7 @@ import { useAccountingFec, ACCOUNTING_FEC_MODELS, ACCOUNTING_FEC_SOURCE_MODELS }
 import mitt from '@/plugins/mitt.js';
 import { extractWsPayload, getWsReconnectSeq, hasMissedWsSince } from '@/utils/wsTablePatch.js';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import FecExportTab from './FecExportTab.vue';
 import AccountingEntriesTab from './AccountingEntriesTab.vue';
 import ChartAndMappingsTab from './ChartAndMappingsTab.vue';
@@ -264,8 +265,22 @@ import BackfillAndOpeningTab from './BackfillAndOpeningTab.vue';
 
 const VALID_TABS = ['export', 'entries', 'accounts', 'backfill'];
 
+const fecTabMixin = createSegmentedTabMixin({
+  routeNames: 'accounting_fec',
+  prop: null,
+  defaultTab: 'export',
+  toQuery: (val) => (val && val !== 'export' && VALID_TABS.includes(val) ? val : null),
+  fromQuery: (q) => (VALID_TABS.includes(String(q || '')) ? String(q) : 'export'),
+  getTab: (vm) => vm.activeTab,
+  setTab: (vm, val) => {
+    vm.activeTab = val;
+    vm.mountedTabs[val] = true;
+  },
+});
+
 export default {
   name: 'FecAccountingWorkspace',
+  mixins: [fecTabMixin],
   components: {
     SegmentedPillToggle,
     FecExportTab,
@@ -377,14 +392,8 @@ export default {
     },
   },
   watch: {
-    '$route.query.tab'(val) {
-      const next = String(val || '');
-      if (VALID_TABS.includes(next) && next !== this.activeTab) {
-        this.activeTab = next;
-        this.mountedTabs[next] = true;
-      }
-    },
     '$route.query.year'(val) {
+      if (!this._isActive || this.$route?.name !== 'accounting_fec') return;
       const y = Number(val);
       if (Number.isInteger(y) && y >= 2000 && y <= 2100 && y !== Number(this.selectedYear)) {
         this.selectedYear = y;
@@ -405,14 +414,9 @@ export default {
   activated() {
     this._isActive = true;
     const qYear = Number(this.$route?.query?.year);
-    if (Number.isInteger(qYear) && qYear >= 2000 && qYear <= 2100 && qYear !== Number(this.selectedYear)) {
+    if (this.$route?.name === 'accounting_fec' && Number.isInteger(qYear) && qYear >= 2000 && qYear <= 2100 && qYear !== Number(this.selectedYear)) {
       this.selectedYear = qYear;
       this.fecStore.setSelectedYear(qYear);
-    }
-    const qTab = String(this.$route?.query?.tab || '');
-    if (VALID_TABS.includes(qTab) && qTab !== this.activeTab) {
-      this.activeTab = qTab;
-      this.mountedTabs[qTab] = true;
     }
     if (!this._hasLoaded || hasMissedWsSince(this._lastWsSeq)) {
       this.refreshActiveTab(true);
@@ -464,10 +468,7 @@ export default {
 
     onTabChange(tab) {
       if (!VALID_TABS.includes(tab)) return;
-      this.activeTab = tab;
-      this.mountedTabs[tab] = true;
-      const nextQuery = { ...this.$route.query, tab };
-      this.$router.replace({ query: nextQuery }).catch(() => {});
+      this.pushSegmentedTab(tab);
     },
 
     changeYear(delta) {

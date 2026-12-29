@@ -15,6 +15,7 @@ use App\Models\WarehouseBalance;
 use App\Models\WarehouseBalanceOperation;
 use App\Services\WarehouseCacheService;
 use App\Services\WarehouseValuationService;
+use App\Support\DetailStockRegimeValidator;
 use App\Support\TransactionAfterCommit;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -1418,6 +1419,66 @@ class StockLotLedgerService
             $allowedWhIds = [$warehouseId];
         }
 
+        // Optional warehouse_ids filter (array or comma-separated ints)
+        $rawWarehouseIds = $filters['warehouse_ids'] ?? null;
+        $explicitWhIds = [];
+        if (is_string($rawWarehouseIds) && trim($rawWarehouseIds) !== '') {
+            $explicitWhIds = array_values(array_unique(array_filter(
+                array_map('intval', explode(',', $rawWarehouseIds)),
+                static fn (int $id): bool => $id > 0
+            )));
+        } elseif (is_array($rawWarehouseIds)) {
+            $explicitWhIds = array_values(array_unique(array_filter(
+                array_map('intval', $rawWarehouseIds),
+                static fn (int $id): bool => $id > 0
+            )));
+        } elseif (is_numeric($rawWarehouseIds) && (int) $rawWarehouseIds > 0) {
+            $explicitWhIds = [(int) $rawWarehouseIds];
+        }
+
+        if (!empty($explicitWhIds)) {
+            $whLookup = array_flip($explicitWhIds);
+            $allowedWhIds = array_values(array_filter(
+                $allowedWhIds,
+                static fn (int $whId): bool => isset($whLookup[$whId])
+            ));
+        }
+
+        // Optional stock_regimes filter (array or comma-separated regime strings)
+        $rawStockRegimes = $filters['stock_regimes'] ?? null;
+        $rawRegimeTokens = [];
+        if (is_string($rawStockRegimes) && trim($rawStockRegimes) !== '') {
+            $rawRegimeTokens = array_values(array_filter(
+                array_map(static fn (string $v): string => trim($v), explode(',', $rawStockRegimes)),
+                static fn (string $v): bool => $v !== ''
+            ));
+        } elseif (is_array($rawStockRegimes)) {
+            $rawRegimeTokens = array_values(array_filter(
+                array_map(static fn ($v): string => is_scalar($v) ? trim((string) $v) : '', $rawStockRegimes),
+                static fn (string $v): bool => $v !== ''
+            ));
+        }
+
+        if (!empty($rawRegimeTokens)) {
+            $normalizedRegimes = DetailStockRegimeValidator::normalizeAllowedRegimes($rawRegimeTokens, true) ?? [];
+            if (empty($normalizedRegimes)) {
+                $allowedWhIds = [];
+            } else {
+                $regimeLookup = array_flip($normalizedRegimes);
+                $allowedWhIds = array_values(array_filter(
+                    $allowedWhIds,
+                    static function (int $whId) use ($merchandiseMeta, $regimeLookup): bool {
+                        $whMeta = $merchandiseMeta[$whId] ?? null;
+                        if (!is_array($whMeta)) {
+                            return false;
+                        }
+                        $whRegime = DetailStockRegimeValidator::resolveWarehouseRegime($whMeta);
+                        return isset($regimeLookup[$whRegime]);
+                    }
+                ));
+            }
+        }
+
         if (empty($allowedWhIds)) {
             return [
                 'stockable_type' => $cleanType,
@@ -1524,6 +1585,9 @@ class StockLotLedgerService
             $entryBon = WarehouseBalance::normalizeBon($b->entry_bon ?: $b->reception_tracking_number);
             $lotNumber = $entryBon ?? '-';
             $whMeta = $merchandiseMeta[(int) $b->warehouse_id] ?? ['name' => "Warehouse #{$b->warehouse_id}"];
+            $whRegime = is_array($whMeta) && array_key_exists('stock_type', $whMeta)
+                ? DetailStockRegimeValidator::resolveWarehouseRegime($whMeta)
+                : DetailStockRegimeValidator::REGIME_COMPANY;
 
             if ($searchNeedle !== null) {
                 $haystack = mb_strtolower(implode(' ', array_filter([
@@ -1541,6 +1605,7 @@ class StockLotLedgerService
                 'warehouse_balance_id' => (int) $b->id,
                 'warehouse_id' => (int) $b->warehouse_id,
                 'warehouse_name' => $whMeta['name'] ?? "Warehouse #{$b->warehouse_id}",
+                'stock_regime' => $whRegime,
                 'stockable_type' => $cleanType,
                 'stockable_id' => $rawId,
                 'article_name' => $stockable['name'],

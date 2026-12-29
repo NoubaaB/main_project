@@ -362,6 +362,102 @@
         </v-data-table>
       </div>
 
+      <!-- Packaging Consumption Section -->
+      <div v-if="production.detail_production_packages?.length > 0" class="mt-5">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+          <div class="text-subtitle-1 font-weight-bold d-flex align-center">
+            <v-icon size="20" color="#00897B" class="mr-2">mdi-package-variant-closed</v-icon>
+            {{ $t('detail_package_section_title') }}
+            <v-chip size="x-small" color="#00897B" variant="tonal" class="ml-2 font-weight-bold">
+              {{ production.detail_production_packages.length }}
+            </v-chip>
+          </div>
+          <div class="d-flex align-center flex-wrap ga-2">
+            <v-chip size="small" color="#00897B" variant="tonal" class="font-weight-bold">
+              <v-icon start size="14">mdi-cube-outline</v-icon>
+              {{ $t('total_packaging_boxes') }}: {{ main.formatDisplayNumber(viewTotalPackagingBoxes) }}
+            </v-chip>
+            <v-chip size="small" color="#00897B" variant="flat" class="font-weight-bold text-white">
+              <v-icon start size="14">mdi-package-variant</v-icon>
+              {{ $t('total_packaging_consumed') }}: {{ main.formatDisplayNumber(viewTotalPackagingConsumed) }} {{ $t('packaging_units_unit') }}
+            </v-chip>
+          </div>
+        </div>
+
+        <div class="vp-glass-panel overflow-hidden">
+          <v-data-table
+            :headers="packageDetailHeaders"
+            :items="production.detail_production_packages"
+            density="comfortable"
+            hide-default-footer
+            :items-per-page="-1"
+            hover
+          >
+            <template v-slot:[`item.package_type`]="{ item }">
+              <div class="d-flex align-center flex-wrap ga-1">
+                <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold">
+                  {{ getPkgDisplayName(item.package_type, item.package_type_id) }}
+                </v-chip>
+                <v-chip
+                  v-if="item.package_type?.type_emballage"
+                  size="x-small"
+                  color="#546E7A"
+                  variant="tonal"
+                >
+                  {{ item.package_type.type_emballage }}
+                </v-chip>
+              </div>
+            </template>
+            <template v-slot:[`item.nbr_box`]="{ item }">
+              <v-chip size="x-small" color="#00897B" variant="outlined" class="font-weight-bold">
+                {{ main.formatDisplayNumber(item.nbr_box || 0) }} {{ $t('boxes') }}
+              </v-chip>
+            </template>
+            <template v-slot:[`item.multiplier`]="{ item }">
+              <span class="font-weight-medium">&times; {{ main.formatDisplayNumber(item.multiplier ?? 1) }}</span>
+            </template>
+            <template v-slot:[`item.consumed_quantity`]="{ item }">
+              <v-chip size="x-small" color="#00897B" variant="flat" class="font-weight-bold text-white">
+                {{ main.formatDisplayNumber(getPkgRowConsumed(item)) }} {{ $t('packaging_units_unit') }}
+              </v-chip>
+            </template>
+            <template v-slot:[`item.warehouse`]="{ item }">
+              <v-chip v-if="item.warehouse" size="x-small" color="#a21ee5" variant="tonal">
+                <v-icon start size="12">mdi-warehouse</v-icon>
+                {{ item.warehouse.name }}
+              </v-chip>
+              <span v-else-if="item.warehouse_id">#{{ item.warehouse_id }}</span>
+              <span v-else class="text-medium-emphasis">-</span>
+            </template>
+            <template v-slot:[`item.notes`]="{ item }">
+              <span v-if="item.notes" class="text-caption text-medium-emphasis">{{ item.notes }}</span>
+              <span v-else class="text-medium-emphasis">-</span>
+            </template>
+          </v-data-table>
+
+          <div
+            class="pa-3 px-4 d-flex align-center justify-space-between flex-wrap ga-2 border-t"
+            style="background: rgba(0, 137, 123, 0.06);"
+          >
+            <span class="text-caption font-weight-bold text-uppercase" style="color: #00897B;">
+              {{ $t('packaging_consumption_summary') }}
+            </span>
+            <div class="d-flex align-center flex-wrap ga-4 text-body-2">
+              <div>
+                <span class="text-medium-emphasis">{{ $t('total_packaging_boxes') }}: </span>
+                <strong style="color: #00897B;">{{ main.formatDisplayNumber(viewTotalPackagingBoxes) }}</strong>
+              </div>
+              <div>
+                <span class="text-medium-emphasis">{{ $t('total_packaging_consumed') }}: </span>
+                <strong style="color: #00897B;">
+                  {{ main.formatDisplayNumber(viewTotalPackagingConsumed) }} {{ $t('packaging_units_unit') }}
+                </strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Analytics & Statistics (Preserved Intelligence) -->
       <div class="mt-5">
         <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center">
@@ -763,6 +859,27 @@ export default {
       }
       return h;
     },
+    packageDetailHeaders() {
+      return [
+        { title: this.$t('packaging_article'), key: 'package_type', align: 'start', sortable: false },
+        { title: this.$t('nbr_boxes'), key: 'nbr_box', align: 'center' },
+        { title: this.$t('units_per_box'), key: 'multiplier', align: 'center' },
+        { title: this.$t('packaging_consumed'), key: 'consumed_quantity', align: 'center' },
+        { title: this.$t('packaging_warehouse_optional'), key: 'warehouse', align: 'center', sortable: false },
+        { title: this.$t('notes'), key: 'notes', align: 'start', sortable: false },
+      ];
+    },
+    viewTotalPackagingBoxes() {
+      const list = this.production?.detail_production_packages || [];
+      return Math.round(list.reduce((s, r) => s + (Number(r.nbr_box) || 0), 0) * 100) / 100;
+    },
+    viewTotalPackagingConsumed() {
+      if (this.production?.total_packaging_consumed != null) {
+        return Number(this.production.total_packaging_consumed);
+      }
+      const list = this.production?.detail_production_packages || [];
+      return Math.round(list.reduce((s, r) => s + this.getPkgRowConsumed(r), 0) * 100) / 100;
+    },
     secondaryPackagingStats() {
       const comps = {
         caisses: { key: 'caisses', label: this.$t('caisses'), unit: 'U', qte: 0, total_cost: 0 },
@@ -984,12 +1101,31 @@ export default {
     openEditQc() {
       this.qcDialogOpen = true;
     },
+    getPkgDisplayName(pkg, fallbackId) {
+      if (pkg) {
+        return pkg[`name_${this.lang}`] || pkg.name_fr || pkg.name_en || pkg.name_es || pkg.name || `#${pkg.id || fallbackId}`;
+      }
+      const found = (this.auth.package_type?.list || []).find(p => Number(p.id) === Number(fallbackId));
+      if (found) {
+        return found[`name_${this.lang}`] || found.name_fr || found.name_en || found.name_es || found.name || `#${found.id}`;
+      }
+      return fallbackId ? `#${fallbackId}` : '-';
+    },
+    getPkgRowConsumed(row) {
+      if (!row) return 0;
+      if (row.consumed_quantity != null && Number.isFinite(Number(row.consumed_quantity))) {
+        return Number(row.consumed_quantity);
+      }
+      const boxes = Number(row.nbr_box) || 0;
+      const mult = Number(row.multiplier ?? 1);
+      return Math.round(boxes * (Number.isFinite(mult) && mult > 0 ? mult : 1) * 100) / 100;
+    },
     async onMC(d) {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
       const currentId = Number(this.$route.params.id);
 
-      if (model === 'QualityControl') {
+      if (model === 'QualityControl' || model === 'DetailProductionPackage') {
         const prodId = Number(recordData?.production_id || d.production_id || 0);
         if (prodId === currentId) {
           await this.fetchProduction(true);

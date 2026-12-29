@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Production;
+use App\Models\ProductionCategory;
 use App\Models\DetailProduction;
+use App\Models\DetailProductionCategory;
+use App\Models\DetailProductionPackage;
 use App\Models\Charge;
 use App\Models\Client;
 use App\Models\ClientFiscalYearClosing;
@@ -21,6 +24,7 @@ use App\Rules\WarehouseStockScopeRule;
 use App\Services\PlafondService;
 use App\Services\Stock\StockLotLedgerService;
 use App\Support\DetailTotalsSummaryHelper;
+use App\Support\DetailStockRegimeValidator;
 use App\Support\FishProcessTypeFilterHelper;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
@@ -235,6 +239,8 @@ class ProductionController extends Controller
             'detailProductions.warehouse',
             'detailProductions.packageType',
             'detailProductions.truck',
+            'detailProductionPackages.packageType',
+            'detailProductionPackages.warehouse',
         ]);
 
         $fishProcessTypeIds = FishProcessTypeFilterHelper::parseProcessTypeIds($request);
@@ -298,7 +304,29 @@ class ProductionController extends Controller
             'details.*.selected_balance_id' => 'nullable|integer',
             'details.*.entry_bon' => 'nullable|string|max:120',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
+            'package_details' => 'nullable|array',
+            'package_details.*.package_type_id' => 'required|integer|exists:package_types,id',
+            'package_details.*.nbr_box' => 'required|numeric|gt:0',
+            'package_details.*.multiplier' => 'nullable|numeric|gt:0',
+            'package_details.*.warehouse_id' => [
+                'nullable',
+                'integer',
+                'exists:warehouses,id',
+                new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE),
+                DetailStockRegimeValidator::packagingWarehouseRule(),
+            ],
+            'package_details.*.notes' => 'nullable|string|max:500',
         ]);
+
+        DetailStockRegimeValidator::validateDetails(
+            $data['details'],
+            DetailProductionCategory::class,
+            'detail_production_category_id'
+        );
+
+        $productionCategory = ProductionCategory::find($data['production_category_id']);
+        $enableDetailPackage = (bool) ($productionCategory?->enable_detail_package ?? false);
+        $incomingPackages = $enableDetailPackage ? ($data['package_details'] ?? []) : [];
 
         $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
         $totalWeight = collect($data['details'])->sum('weight') ?? 0;
@@ -316,13 +344,14 @@ class ProductionController extends Controller
             }
         }
 
-        $production = $this->withoutObserverBroadcast(['Production', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $totalPrice, $totalWeight) {
-            return DB::transaction(function () use ($data, $totalPrice, $totalWeight) {
+        $production = $this->withoutObserverBroadcast(['Production', 'DetailProductionPackage', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $totalPrice, $totalWeight, $enableDetailPackage, $incomingPackages) {
+            return DB::transaction(function () use ($data, $totalPrice, $totalWeight, $enableDetailPackage, $incomingPackages) {
                 $production = Production::create([
                     'date' => $data['date'],
                     'total_price' => $totalPrice,
                     'total_weight' => $totalWeight,
                     'total_secondary_packaging_cost' => 0,
+                    'total_packaging_consumed' => 0,
                     'production_category_id' => $data['production_category_id'],
                     'reception_tracking_number' => $data['reception_tracking_number'] ?? null,
                     'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
@@ -345,20 +374,51 @@ class ProductionController extends Controller
                     $createdDetails[] = $production->detailProductions()->create($detail);
                 }
 
+                $createdPackages = [];
+                $totalPackagingConsumed = 0.0;
+                if ($enableDetailPackage && !empty($incomingPackages)) {
+                    foreach ($incomingPackages as $pkg) {
+                        $nbrBox = round((float) $pkg['nbr_box'], 2);
+                        $multiplier = isset($pkg['multiplier']) && $pkg['multiplier'] !== null && $pkg['multiplier'] !== ''
+                            ? round((float) $pkg['multiplier'], 4)
+                            : 1.0;
+                        $consumedQty = round($nbrBox * $multiplier, 2);
+
+                        $createdPackages[] = $production->detailProductionPackages()->create([
+                            'package_type_id' => (int) $pkg['package_type_id'],
+                            'nbr_box' => $nbrBox,
+                            'multiplier' => $multiplier,
+                            'consumed_quantity' => $consumedQty,
+                            'warehouse_id' => !empty($pkg['warehouse_id']) ? (int) $pkg['warehouse_id'] : null,
+                            'notes' => isset($pkg['notes']) && trim((string) $pkg['notes']) !== '' ? trim((string) $pkg['notes']) : null,
+                        ]);
+                        $totalPackagingConsumed = round($totalPackagingConsumed + $consumedQty, 2);
+                    }
+                }
+
+                $skipImplicitPackagingDeduction = $enableDetailPackage && !empty($createdPackages);
+
                 // Process stock_out (input consumption) first so stock_in outputs receive full input_lot_links
                 $consumedInputLots = [];
                 foreach ($createdDetails as $dp) {
                     if ($dp->warehouse_operation === 'stock_out') {
-                        $this->processWarehouseOperation($dp, $production, $consumedInputLots);
+                        $this->processWarehouseOperation($dp, $production, $consumedInputLots, $skipImplicitPackagingDeduction);
                     }
                 }
                 foreach ($createdDetails as $dp) {
                     if ($dp->warehouse_operation !== 'stock_out') {
-                        $this->processWarehouseOperation($dp, $production, $consumedInputLots);
+                        $this->processWarehouseOperation($dp, $production, $consumedInputLots, $skipImplicitPackagingDeduction);
                     }
                 }
 
-                $production->update(['total_secondary_packaging_cost' => round($totalSecondaryPackagingCost, 2)]);
+                foreach ($createdPackages as $pkg) {
+                    $this->processPackageWarehouseOperation($pkg, $production);
+                }
+
+                $production->update([
+                    'total_secondary_packaging_cost' => round($totalSecondaryPackagingCost, 2),
+                    'total_packaging_consumed' => round($totalPackagingConsumed, 2),
+                ]);
                 $this->computeEquilibrium($production);
 
                 return $production;
@@ -381,6 +441,8 @@ class ProductionController extends Controller
             'detailProductions.selectedBalance',
             'detailProductions.truck',
             'detailProductions.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
+            'detailProductionPackages.packageType',
+            'detailProductionPackages.warehouse',
             'supplier',
             'client',
             'productionCategory',
@@ -421,15 +483,43 @@ class ProductionController extends Controller
             'details.*.selected_balance_id' => 'nullable|integer',
             'details.*.entry_bon' => 'nullable|string|max:120',
             'details.*.truck_id' => 'nullable|exists:trucks,id',
+            'package_details' => 'nullable|array',
+            'package_details.*.package_type_id' => 'required|integer|exists:package_types,id',
+            'package_details.*.nbr_box' => 'required|numeric|gt:0',
+            'package_details.*.multiplier' => 'nullable|numeric|gt:0',
+            'package_details.*.warehouse_id' => [
+                'nullable',
+                'integer',
+                'exists:warehouses,id',
+                new WarehouseStockScopeRule(WarehouseStockScopeRule::SCOPE_MERCHANDISE),
+                DetailStockRegimeValidator::packagingWarehouseRule(),
+            ],
+            'package_details.*.notes' => 'nullable|string|max:500',
         ]);
+
+        $grandfatheredPairs = DetailStockRegimeValidator::buildGrandfatheredPairs(
+            $production->detailProductions()->get(['detail_production_category_id', 'warehouse_id']),
+            'detail_production_category_id'
+        );
+        DetailStockRegimeValidator::validateDetails(
+            $data['details'],
+            DetailProductionCategory::class,
+            'detail_production_category_id',
+            $grandfatheredPairs
+        );
+
+        $productionCategory = ProductionCategory::find($data['production_category_id']);
+        $enableDetailPackage = (bool) ($productionCategory?->enable_detail_package ?? false);
+        $incomingPackages = $enableDetailPackage ? ($data['package_details'] ?? []) : [];
 
         // Capture old state for audit trail
         $oldData = $production->toArray();
 
-        $production = $this->withoutObserverBroadcast(['Production', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $production) {
-            return DB::transaction(function () use ($data, $production) {
-                $this->reverseWarehouseOperations($production);
+        $production = $this->withoutObserverBroadcast(['Production', 'DetailProductionPackage', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($data, $production, $enableDetailPackage, $incomingPackages) {
+            return DB::transaction(function () use ($data, $production, $enableDetailPackage, $incomingPackages) {
+                $this->reverseWarehouseOperations($production, true);
                 $production->detailProductions()->delete();
+                $production->detailProductionPackages()->delete();
 
                 $totalPrice = collect($data['details'])->sum('total_price') ?? 0;
                 $totalWeight = collect($data['details'])->sum('weight') ?? 0;
@@ -439,6 +529,7 @@ class ProductionController extends Controller
                     'total_price' => $totalPrice,
                     'total_weight' => $totalWeight,
                     'total_secondary_packaging_cost' => 0,
+                    'total_packaging_consumed' => 0,
                     'production_category_id' => $data['production_category_id'],
                     'reception_tracking_number' => $data['reception_tracking_number'] ?? null,
                     'tracking_onp_numbers' => $data['tracking_onp_numbers'] ?? null,
@@ -461,20 +552,51 @@ class ProductionController extends Controller
                     $createdDetails[] = $production->detailProductions()->create($detail);
                 }
 
+                $createdPackages = [];
+                $totalPackagingConsumed = 0.0;
+                if ($enableDetailPackage && !empty($incomingPackages)) {
+                    foreach ($incomingPackages as $pkg) {
+                        $nbrBox = round((float) $pkg['nbr_box'], 2);
+                        $multiplier = isset($pkg['multiplier']) && $pkg['multiplier'] !== null && $pkg['multiplier'] !== ''
+                            ? round((float) $pkg['multiplier'], 4)
+                            : 1.0;
+                        $consumedQty = round($nbrBox * $multiplier, 2);
+
+                        $createdPackages[] = $production->detailProductionPackages()->create([
+                            'package_type_id' => (int) $pkg['package_type_id'],
+                            'nbr_box' => $nbrBox,
+                            'multiplier' => $multiplier,
+                            'consumed_quantity' => $consumedQty,
+                            'warehouse_id' => !empty($pkg['warehouse_id']) ? (int) $pkg['warehouse_id'] : null,
+                            'notes' => isset($pkg['notes']) && trim((string) $pkg['notes']) !== '' ? trim((string) $pkg['notes']) : null,
+                        ]);
+                        $totalPackagingConsumed = round($totalPackagingConsumed + $consumedQty, 2);
+                    }
+                }
+
+                $skipImplicitPackagingDeduction = $enableDetailPackage && !empty($createdPackages);
+
                 // Process stock_out (input consumption) first so stock_in outputs receive full input_lot_links
                 $consumedInputLots = [];
                 foreach ($createdDetails as $dp) {
                     if ($dp->warehouse_operation === 'stock_out') {
-                        $this->processWarehouseOperation($dp, $production, $consumedInputLots);
+                        $this->processWarehouseOperation($dp, $production, $consumedInputLots, $skipImplicitPackagingDeduction);
                     }
                 }
                 foreach ($createdDetails as $dp) {
                     if ($dp->warehouse_operation !== 'stock_out') {
-                        $this->processWarehouseOperation($dp, $production, $consumedInputLots);
+                        $this->processWarehouseOperation($dp, $production, $consumedInputLots, $skipImplicitPackagingDeduction);
                     }
                 }
 
-                $production->update(['total_secondary_packaging_cost' => round($totalSecondaryPackagingCost, 2)]);
+                foreach ($createdPackages as $pkg) {
+                    $this->processPackageWarehouseOperation($pkg, $production);
+                }
+
+                $production->update([
+                    'total_secondary_packaging_cost' => round($totalSecondaryPackagingCost, 2),
+                    'total_packaging_consumed' => round($totalPackagingConsumed, 2),
+                ]);
                 $this->computeEquilibrium($production);
 
                 return $production;
@@ -494,7 +616,7 @@ class ProductionController extends Controller
     public function bulkUpdate(Request $request)
     {
         return app(\App\Services\BulkRecordUpdateService::class)->handle('Production', $request, [
-            'reverseWarehouse' => fn (Production $production) => $this->reverseWarehouseOperations($production),
+            'reverseWarehouse' => fn (Production $production) => $this->reverseWarehouseOperations($production, false),
             'processWarehouse' => fn (DetailProduction $dp, Production $production) => $this->processWarehouseOperation($dp, $production),
             'broadcastRelations' => fn () => $this->productionBroadcastRelations(),
             'computeEquilibrium' => fn (Production $production) => $this->computeEquilibrium($production),
@@ -507,11 +629,12 @@ class ProductionController extends Controller
         if (empty($ids))
             return response()->json(['message' => 'No IDs provided'], 400);
 
-        $this->withoutObserverBroadcast(['Production', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($ids) {
+        $this->withoutObserverBroadcast(['Production', 'DetailProductionPackage', 'WarehouseBalance', 'WarehouseBalanceOperation'], function () use ($ids) {
             DB::transaction(function () use ($ids) {
                 $productions = Production::whereIn('id', $ids)->get();
                 foreach ($productions as $production) {
-                    $this->reverseWarehouseOperations($production);
+                    $this->reverseWarehouseOperations($production, true);
+                    $production->detailProductionPackages()->delete();
                     $production->delete();
                 }
             });
@@ -544,6 +667,8 @@ class ProductionController extends Controller
             'detailProductions.warehouse',
             'detailProductions.packageType',
             'detailProductions.truck',
+            'detailProductionPackages.packageType',
+            'detailProductionPackages.warehouse',
         ];
     }
 
@@ -644,7 +769,12 @@ class ProductionController extends Controller
         return array_values(array_unique([$type, $short, 'App\\Models\\' . $short]));
     }
 
-    private function processWarehouseOperation(DetailProduction $dp, Production $production, array &$consumedInputLots = []): void
+    private function processWarehouseOperation(
+        DetailProduction $dp,
+        Production $production,
+        array &$consumedInputLots = [],
+        ?bool $skipImplicitPackagingDeduction = null
+    ): void
     {
         $dp->loadMissing(['detailProductionCategory', 'warehouse']);
         if ($dp->warehouse_id) {
@@ -790,8 +920,15 @@ class ProductionController extends Controller
         }
 
         // 2. Secondary Packaging Stock-out from Warehouse when category & warehouse toggles are enabled
+        // Skip implicit carton auto-deduction when explicit DetailProductionPackage rows handle packaging consumption.
+        if ($skipImplicitPackagingDeduction === null) {
+            $production->loadMissing('productionCategory');
+            $skipImplicitPackagingDeduction = (bool) ($production->productionCategory?->enable_detail_package ?? false)
+                && $production->detailProductionPackages()->whereNull('deleted_at')->exists();
+        }
+
         $category = $dp->detailProductionCategory;
-        if (!$category || $category->allow_secondary_packaging || $category->allow_package_type || $category->allow_nbr_box) {
+        if (!$skipImplicitPackagingDeduction && (!$category || $category->allow_secondary_packaging || $category->allow_package_type || $category->allow_nbr_box)) {
             $targetWarehouseId = null;
             if ($dp->warehouse_id && $dp->warehouse && !$dp->warehouse->isSparePartsStock()) {
                 $targetWarehouseId = $dp->warehouse_id;
@@ -954,7 +1091,83 @@ class ProductionController extends Controller
         }
     }
 
-    private function reverseWarehouseOperations(Production $production): void
+    private function processPackageWarehouseOperation(DetailProductionPackage $pkg, Production $production): void
+    {
+        if (!$pkg->warehouse_id || (float) $pkg->consumed_quantity <= 0) {
+            return;
+        }
+
+        $warehouse = Warehouse::whereNull('deleted_at')->find($pkg->warehouse_id);
+        if (!$warehouse || !$warehouse->isMerchandiseStock()) {
+            return;
+        }
+
+        $production->loadMissing(['client']);
+        $productionTracking = $production->production_tracking_number[0] ?? null;
+        $clientName = $production->client?->name ?? '';
+        $ledger = app(StockLotLedgerService::class);
+        $actor = auth()->user();
+
+        $pTypeId = (int) $pkg->package_type_id;
+        $remainingToDeduct = round((float) $pkg->consumed_quantity, 2);
+
+        $packageBalances = WarehouseBalance::where(function ($q) use ($pTypeId) {
+                $q->where(function ($q2) use ($pTypeId) {
+                    $q2->whereIn('stockable_type', ['PackageType', 'App\\Models\\PackageType'])
+                       ->where('stockable_id', $pTypeId);
+                })->orWhere('package_type_id', $pTypeId);
+            })
+            ->where('warehouse_id', $pkg->warehouse_id)
+            ->where('warehouse_operation', 'stock_in')
+            ->where('is_finished', false)
+            ->orderBy('date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        foreach ($packageBalances as $packageBalance) {
+            if ($remainingToDeduct <= 0.001) {
+                break;
+            }
+            $alreadyOut = (float) $packageBalance->operations()->whereNull('deleted_at')->sum('package_count');
+            $avail = max(0.0, round((float) ($packageBalance->package_count ?? 0) - $alreadyOut, 2));
+            if ($avail <= 0.001) {
+                continue;
+            }
+
+            $deductCount = round(min($remainingToDeduct, $avail), 2);
+            if (WarehouseBalance::normalizeStockableType((string) $packageBalance->stockable_type) === 'PackageType') {
+                $ledger->recordExit([
+                    'warehouse_balance_id' => $packageBalance->id,
+                    'weight' => 0,
+                    'package_count' => $deductCount,
+                    'unit_price' => $packageBalance->unit_price ?? 0,
+                    'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
+                    'movement_type' => StockLotMovement::TYPE_PRODUCTION_CONSUMPTION,
+                    'movement_date' => $production->date,
+                    'reference_code' => $productionTracking ?? "PROD-{$production->id}",
+                    'source_type' => 'DetailProductionPackage',
+                    'source_id' => $pkg->id,
+                    'client_name' => $clientName ?: null,
+                ], $actor);
+            } else {
+                WarehouseBalanceOperation::create([
+                    'warehouse_balance_id' => $packageBalance->id,
+                    'date' => $production->date,
+                    'weight' => 0,
+                    'unit_price' => $packageBalance->unit_price ?? 0,
+                    'total_price' => round(($packageBalance->unit_price ?? 0) * $deductCount, 2),
+                    'package_count' => $deductCount,
+                    'source_type' => 'DetailProductionPackage',
+                    'source_id' => $pkg->id,
+                    'client_name' => $clientName ?: null,
+                ]);
+                $packageBalance->recalculateRemaining();
+            }
+            $remainingToDeduct = round($remainingToDeduct - $deductCount, 2);
+        }
+    }
+
+    private function reverseWarehouseOperations(Production $production, bool $includePackages = true): void
     {
         $ledger = app(StockLotLedgerService::class);
         $actor = auth()->user();
@@ -981,6 +1194,31 @@ class ProductionController extends Controller
                     $op->delete();
                     if ($balance) {
                         $balance->recalculateRemaining();
+                    }
+                }
+            }
+        }
+
+        if ($includePackages) {
+            $pkgRows = $production->detailProductionPackages()->whereNull('deleted_at')->get();
+            foreach ($pkgRows as $pkg) {
+                $reversals = $ledger->reverseBySource(
+                    'DetailProductionPackage',
+                    (int) $pkg->id,
+                    "Production #{$production->id} reversed",
+                    $actor
+                );
+
+                if (empty($reversals)) {
+                    $ops = WarehouseBalanceOperation::where('source_type', 'DetailProductionPackage')
+                        ->where('source_id', $pkg->id)
+                        ->get();
+                    foreach ($ops as $op) {
+                        $balance = $op->warehouseBalance;
+                        $op->delete();
+                        if ($balance) {
+                            $balance->recalculateRemaining();
+                        }
                     }
                 }
             }

@@ -1874,10 +1874,24 @@ import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import BulkUpdateDialog from '@/components/common/BulkUpdateDialog.vue';
+import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { useAuth } from '@/stores/Auth';
+
+const shippingTabMixin = createSegmentedTabMixin({
+  routeNames: 'list_shipping',
+  prop: 'activeTab',
+  defaultTab: 0,
+  toQuery: (val) => (val === 1 ? 'add' : null),
+  fromQuery: (q) => (q === 'add' ? 1 : 0),
+  isAllowed: (val) => (val === 1 ? useAuth().hasPermission('shippings.create') : true),
+  onTabSynced: (val, vm) => {
+    if (val === 0) vm.$nextTick(() => window.dispatchEvent(new Event('resize')));
+  },
+});
+
 export default {
   ...script,
-  mixins: [virtualTableMixin, tableConfigMixin],
+  mixins: [virtualTableMixin, tableConfigMixin, shippingTabMixin],
   components:{...script.components,AddShipping,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,BulkUpdateDialog},
   data(){return{...script.data.call(this),activeTab:0,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,sellTabs:[{value:0,label:'list_shipping',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('shippings.create')?[{value:1,label:'add_shipping',icon:'mdi-sticker-plus-outline'}]:[])]}},
   computed:{...script.computed,auth(){return useAuth()}},
@@ -2010,8 +2024,8 @@ export default {
       return sections;
     }
   },
-  watch:{...script.watch,'$route.query.tab'(t){this.activeTab=t==='add'?1:0},activeTab(v){const q=v===1?{tab:'add'}:{};if(JSON.stringify(this.$route.query)!==JSON.stringify(q))this.$router.replace({query:q}).catch(()=>{});if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.selectedShippings.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
-  mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig();if(this.$route.query.tab==='add')this.activeTab=1},
+  watch:{...script.watch,activeTab(v){if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.selectedShippings.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
+  mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig()},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},
 };
 </script>

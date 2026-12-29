@@ -20,7 +20,7 @@
             rounded
             size="small"
             prepend-icon="mdi-restore-alert"
-            @click="activeTab = 3"
+            @click="navigateTab(3)"
           >
             {{ $t('init_warehouse_stock') || 'Init Stock to 0' }}
           </v-btn>
@@ -42,10 +42,10 @@
     <!-- Tab Slider (Matching Activity Breakdown Entity Toggle) -->
     <div class="d-flex align-center justify-space-between mx-4 mt-3">
       <SegmentedPillToggle
-        v-model="activeTab"
+        :model-value="activeTab"
         :items="visibleTabs.map(t => ({ value: t.value, label: $t(t.label), icon: t.icon }))"
         color="#6D4C41"
-        @change="navigateTab"
+        @update:model-value="navigateTab"
       />
     </div>
 
@@ -255,12 +255,16 @@ import InitWarehouseStock from './InitWarehouseStock.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
 import mitt from '@/plugins/mitt';
 import { hasMissedWsSince } from '@/utils/wsTablePatch.js';
+import { matchesRouteName } from '@/composables/useSegmentedTabRoute';
+
+const INVENTORY_ROUTE_NAMES = ['list_inventory', 'add_inventory', 'edit_inventory'];
 
 export default {
   name: 'AddInventory',
   components: { DetailInventories, ListInventory, SegmentedPillToggle, InitWarehouseStock },
   data() {
     return {
+      _invRouteActive: true,
       activeTab: 0,
       editingId: null,
       tabs: [
@@ -326,23 +330,28 @@ export default {
     },
   },
   mounted() {
+    this._invRouteActive = true;
     this.warehouseStore.initSync?.();
     this.inventoryStore._restoreDraft();
     if (!this.inventoryStore.inventory) this.inventoryStore.add_inventory();
     this.syncTabFromRoute();
   },
   activated() {
+    this._invRouteActive = true;
     this.syncTabFromRoute();
+  },
+  deactivated() {
+    this._invRouteActive = false;
+  },
+  beforeUnmount() {
+    this._invRouteActive = false;
+    if (this.snackbarTimer) clearInterval(this.snackbarTimer);
   },
   watch: {
     'inventoryStore.inventory': { handler() { this.inventoryStore._persistDraft(); }, deep: true },
-    '$route.name': {
-      handler() { this.syncTabFromRoute(); },
-      immediate: false,
-    },
-    '$route.params.id': {
-      handler() { if (this.$route.name === 'edit_inventory') this.syncTabFromRoute(); },
-      immediate: false,
+    '$route.fullPath'() {
+      if (!this._invRouteActive || !matchesRouteName(this.$route?.name, INVENTORY_ROUTE_NAMES)) return;
+      this.syncTabFromRoute();
     },
   },
   methods: {
@@ -423,28 +432,52 @@ export default {
     },
     navigateTab(tabValue) {
       if (tabValue === 0) {
-        this.$router.push({ name: 'list_inventory' }).catch(() => {});
+        const nextQuery = this.$route?.name === 'list_inventory' ? { ...this.$route.query } : {};
+        delete nextQuery.tab;
+        if (this.$route?.name === 'list_inventory' && !this.$route?.query?.tab) {
+          this.activeTab = 0;
+          return;
+        }
+        this.$router.push({ name: 'list_inventory', query: nextQuery }).catch(() => {});
       } else if (tabValue === 1) {
+        if (!this.auth.hasPermission('inventory.create')) return;
         this.editingId = null;
         this.inventoryStore.add_inventory();
+        if (this.$route?.name === 'add_inventory') {
+          this.activeTab = 1;
+          return;
+        }
         this.$router.push({ name: 'add_inventory' }).catch(() => {});
       } else if (tabValue === 3) {
+        if (!this.auth.hasPermission('inventory.create')) return;
+        const baseQuery = this.$route?.name === 'list_inventory' ? { ...this.$route.query } : {};
+        if (this.$route?.name === 'list_inventory' && this.$route?.query?.tab === 'init_stock') {
+          this.activeTab = 3;
+          return;
+        }
         this.activeTab = 3;
+        this.$router.push({ name: 'list_inventory', query: { ...baseQuery, tab: 'init_stock' } }).catch(() => {});
       }
       // tab 2 (edit) is only navigated via onEditInventory
     },
     syncTabFromRoute() {
-      const name = this.$route.name;
+      const name = this.$route?.name;
+      if (!matchesRouteName(name, INVENTORY_ROUTE_NAMES)) return;
       if (name === 'list_inventory') {
-        this.activeTab = 0;
-        this.editingId = null;
-        this.$nextTick(() => {
-          const listRef = this.$refs.listInventoryRef;
-          if (listRef && (!listRef._hasLoaded || hasMissedWsSince(listRef._lastWsSeq))) {
-            listRef.fetchInventories?.(true);
-          }
-          window.dispatchEvent(new Event('resize'));
-        });
+        if (this.$route?.query?.tab === 'init_stock' && this.auth.hasPermission('inventory.create')) {
+          this.activeTab = 3;
+          this.editingId = null;
+        } else {
+          this.activeTab = 0;
+          this.editingId = null;
+          this.$nextTick(() => {
+            const listRef = this.$refs.listInventoryRef;
+            if (listRef && (!listRef._hasLoaded || hasMissedWsSince(listRef._lastWsSeq))) {
+              listRef.fetchInventories?.(true);
+            }
+            window.dispatchEvent(new Event('resize'));
+          });
+        }
       } else if (name === 'add_inventory') {
         this.activeTab = 1;
         this.editingId = null;

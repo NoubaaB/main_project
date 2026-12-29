@@ -6,6 +6,7 @@ import { useAuth } from '@/stores/Auth';
 import mitt from '@/plugins/mitt.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
+import { createSegmentedTabMixin, matchesRouteName } from '@/composables/useSegmentedTabRoute';
 import { getDatePresetRange, detectMatchingPreset, getDatePresetOptions } from '@/utils/datePresets.js';
 import {
   normalizeYmd,
@@ -17,9 +18,37 @@ import {
   hasMissedWsSince,
 } from '@/utils/wsTablePatch.js';
 
+const SUPPLIER_INVOICE_ROUTES = ['list_supplier_invoice', 'supplier_payment_orders'];
+
+const supplierInvoiceTabMixin = createSegmentedTabMixin({
+  routeNames: SUPPLIER_INVOICE_ROUTES,
+  prop: null,
+  defaultTab: 'invoices',
+  toQuery: (val) => (val === 'payment_orders' || val === 'rapport_a_nouveau' ? val : null),
+  fromQuery: (q, vm) => {
+    if (q === 'payment_orders' || vm?.$route?.name === 'supplier_payment_orders') return 'payment_orders';
+    if (q === 'rapport_a_nouveau') return 'rapport_a_nouveau';
+    return 'invoices';
+  },
+  targetRouteName: (val, vm, currentRoute) => (
+    currentRoute?.name === 'supplier_payment_orders' && val !== 'payment_orders'
+      ? 'list_supplier_invoice'
+      : currentRoute?.name
+  ),
+  getTab: (vm) => vm.activeTab,
+  setTab: (vm, val) => {
+    vm.activeTab = val;
+    if (val === 'payment_orders') {
+      vm.hasMountedPaymentOrders = true;
+    } else if (val === 'rapport_a_nouveau') {
+      vm.hasMountedRapportANouveau = true;
+    }
+  },
+});
+
 export default {
   name: 'ListSupplierInvoice',
-  mixins: [tableConfigMixin, virtualTableMixin],
+  mixins: [tableConfigMixin, virtualTableMixin, supplierInvoiceTabMixin],
   data() {
     const n = new Date();
     const sm = new Date(n.getFullYear(), n.getMonth(), 1);
@@ -301,24 +330,24 @@ export default {
     },
   },
   watch: {
-    '$route.query': {
-      deep: true,
-      handler() {
-        this.syncRouteState();
-      },
+    '$route.query.createPaymentOrderFor'(raw) {
+      if (!this._isActive || !matchesRouteName(this.$route?.name, SUPPLIER_INVOICE_ROUTES)) return;
+      if (raw) {
+        this.handleCreatePaymentOrderQuery(raw);
+      }
     },
   },
   mounted() {
     this._isActive = true;
     this._skipInitialActivated = true;
     this.columnOrder = this.allHeaders.filter(h => !h.fixed).map(h => h.key);
-    this.syncRouteState();
+    this.syncCreatePaymentOrderFromRoute();
     this.fetchInvoices(true);
     mitt.on('model-changed', this.onMC);
   },
   activated() {
     this._isActive = true;
-    this.syncRouteState();
+    this.syncCreatePaymentOrderFromRoute();
     if (this._skipInitialActivated) {
       this._skipInitialActivated = false;
       return;
@@ -357,39 +386,24 @@ export default {
         }
       }, 90);
     },
-    syncRouteState() {
-      if (this.$route.query.tab === 'payment_orders' || this.$route.name === 'supplier_payment_orders') {
-        this.activeTab = 'payment_orders';
-        this.hasMountedPaymentOrders = true;
-      } else if (this.$route.query.tab === 'rapport_a_nouveau') {
-        this.activeTab = 'rapport_a_nouveau';
-        this.hasMountedRapportANouveau = true;
-      } else {
-        this.activeTab = 'invoices';
-      }
-      if (this.$route.query.createPaymentOrderFor) {
-        const raw = this.$route.query.createPaymentOrderFor;
-        this.handleCreatePaymentOrderQuery(raw);
+    syncCreatePaymentOrderFromRoute() {
+      if (!matchesRouteName(this.$route?.name, SUPPLIER_INVOICE_ROUTES)) return;
+      if (this.$route?.query?.createPaymentOrderFor) {
+        this.handleCreatePaymentOrderQuery(this.$route.query.createPaymentOrderFor);
       }
     },
     onMainTabChange(val) {
-      this.activeTab = val;
-      if (val === 'payment_orders') {
+      const target = (val === 'payment_orders' || val === 'rapport_a_nouveau') ? val : 'invoices';
+      if (target === 'payment_orders') {
         this.hasMountedPaymentOrders = true;
-      } else if (val === 'rapport_a_nouveau') {
+      } else if (target === 'rapport_a_nouveau') {
         this.hasMountedRapportANouveau = true;
       }
-      const nextQuery = { ...this.$route.query };
-      if (val === 'payment_orders' || val === 'rapport_a_nouveau') {
-        nextQuery.tab = val;
-      } else {
-        delete nextQuery.tab;
-        delete nextQuery.year;
-      }
-      this.$router.replace({ name: 'list_supplier_invoice', query: nextQuery }).catch(() => {});
+      this.pushSegmentedTab(target);
     },
     async handleCreatePaymentOrderQuery(rawIds) {
       if (!this.canCreatePaymentOrder) return;
+      if (!matchesRouteName(this.$route?.name, SUPPLIER_INVOICE_ROUTES)) return;
       const ids = Array.isArray(rawIds)
         ? rawIds.map(v => Number(v)).filter(Boolean)
         : String(rawIds).replace(/[\[\]\s]/g, '').split(',').map(v => Number(v)).filter(Boolean);
@@ -404,9 +418,11 @@ export default {
         const fallback = this.mappedInvoices.filter(i => ids.includes(i.id));
         if (fallback.length) this.openPaymentOrderForInvoices(fallback);
       }
-      const nextQuery = { ...this.$route.query };
-      delete nextQuery.createPaymentOrderFor;
-      this.$router.replace({ query: nextQuery }).catch(() => {});
+      if (matchesRouteName(this.$route?.name, SUPPLIER_INVOICE_ROUTES) && this.$route?.query?.createPaymentOrderFor !== undefined) {
+        const nextQuery = { ...this.$route.query };
+        delete nextQuery.createPaymentOrderFor;
+        this.$router.replace({ name: this.$route.name, query: nextQuery }).catch(() => {});
+      }
     },
     _applySettlementPatches(entries) {
       if (!Array.isArray(entries) || !entries.length) return [];

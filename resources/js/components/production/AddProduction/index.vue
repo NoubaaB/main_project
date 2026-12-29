@@ -226,6 +226,26 @@
                 </div>
               </div>
 
+              <!-- Packaging Consumption KPI Strip (when enabled on production category) -->
+              <div
+                v-if="selectedCategory?.enable_detail_package"
+                class="d-flex align-center justify-space-between flex-wrap ga-2 pa-2 px-3 rounded-lg mb-3"
+                style="background: rgba(0, 137, 123, .08); border: 1px solid rgba(0, 137, 123, .24);"
+              >
+                <div class="d-flex align-center ga-2">
+                  <v-icon size="16" color="#00897B">mdi-package-variant-closed</v-icon>
+                  <span class="text-caption font-weight-bold text-prod">{{ $t('total_packaging_consumed') }}</span>
+                </div>
+                <div class="d-flex align-center ga-2">
+                  <v-chip size="x-small" color="#00897B" variant="tonal" class="font-weight-bold fnm-currency-num">
+                    {{ main.formatDisplayNumber(totalPackagingBoxes) }} {{ $t('boxes') }}
+                  </v-chip>
+                  <v-chip size="x-small" color="#00897B" variant="flat" class="font-weight-bold text-white fnm-currency-num">
+                    {{ main.formatDisplayNumber(totalPackagingConsumed) }} {{ $t('packaging_units_unit') }}
+                  </v-chip>
+                </div>
+              </div>
+
               <!-- Category Breakdown (if multiple) -->
               <div v-if="categorySummary.length > 0" class="category-summary-list pt-2 border-t">
                 <div
@@ -255,8 +275,8 @@
                 <v-icon size="14">mdi-alert-circle-outline</v-icon>
                 <span>{{ $t('date_required') || 'Date is required' }}</span>
               </div>
-              <div v-else-if="!prodStore.production?.details?.length" class="text-info d-flex align-center ga-1">
-                <v-icon size="14">mdi-information-outline</v-icon>
+              <div v-else-if="!prodStore.production?.details?.length" class="text-prod d-flex align-center ga-1">
+                <v-icon size="14" color="#00897B">mdi-information-outline</v-icon>
                 <span>{{ $t('add_at_least_one_article') || 'Add at least one article on the right panel' }}</span>
               </div>
               <div v-else class="text-success d-flex align-center ga-1">
@@ -303,7 +323,13 @@
 
       <!-- RIGHT PANEL: Detail Productions Entry & Table -->
       <v-col cols="12" md="7">
-        <DetailProductions v-if="prodStore.production?.production_category_id" />
+        <template v-if="prodStore.production?.production_category_id">
+          <DetailProductions />
+          <DetailProductionPackages
+            v-if="selectedCategory?.enable_detail_package"
+            class="mt-4"
+          />
+        </template>
         <div v-else class="d-flex flex-column align-center justify-center rounded-xl pa-8" style="min-height: 440px; background: rgba(var(--v-theme-on-surface), .02); border: 2px dashed rgba(0,137,123,.2);">
           <div class="empty-hero-icon mb-3" style="background: rgba(0, 137, 123, .1); width: 80px; height: 80px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
             <v-icon size="42" color="#00897B">mdi-clipboard-arrow-left-outline</v-icon>
@@ -323,7 +349,7 @@
           <v-icon color="#00897B" class="mr-2">mdi-notebook-edit-outline</v-icon>
           <span class="font-weight-bold">{{ $t('description') }}</span>
           <v-spacer></v-spacer>
-          <v-chip size="small" :color="descriptionLength > 1000 ? 'error' : 'teal'" variant="tonal">
+          <v-chip size="small" :color="descriptionLength > 1000 ? 'error' : '#00897B'" variant="tonal">
             {{ descriptionLength }} / 1000
           </v-chip>
         </v-card-title>
@@ -393,7 +419,7 @@
           <strong>{{ summarySnackbar.supplier }}</strong>
         </div>
         <v-divider class="my-1"></v-divider>
-        <div class="d-flex ga-4">
+        <div class="d-flex ga-4 flex-wrap">
           <div>
             <v-icon size="14" color="#00897B" class="mr-1">mdi-weight-kilogram</v-icon>
             <span class="text-medium-emphasis">{{ $t('total_weight') }}:</span>
@@ -403,6 +429,11 @@
             <v-icon size="14" color="success" class="mr-1">mdi-cash</v-icon>
             <span class="text-medium-emphasis">{{ $t('total_price') }}:</span>
             <strong class="text-success">{{ summarySnackbar.totalPrice }} {{ main.currency }}</strong>
+          </div>
+          <div v-if="summarySnackbar.totalPackagingConsumedNum > 0">
+            <v-icon size="14" color="#00897B" class="mr-1">mdi-package-variant-closed</v-icon>
+            <span class="text-medium-emphasis">{{ $t('total_packaging_consumed') }}:</span>
+            <strong class="text-prod">{{ summarySnackbar.totalPackagingConsumed }} {{ $t('packaging_units_unit') }}</strong>
           </div>
         </div>
       </div>
@@ -423,10 +454,11 @@ import { useDetailProductionCategory } from '@/stores/DetailProductionCategory';
 import { useAuth } from '@/stores/Auth';
 import Production from './Production.vue';
 import DetailProductions from './DetailProductions.vue';
+import DetailProductionPackages from './DetailProductionPackages.vue';
 
 export default {
   name: 'AddProduction',
-  components: { Production, DetailProductions },
+  components: { Production, DetailProductions, DetailProductionPackages },
   data() {
     return {
       submitting: false,
@@ -443,6 +475,8 @@ export default {
         supplier: '',
         totalWeight: '',
         totalPrice: '',
+        totalPackagingConsumed: '',
+        totalPackagingConsumedNum: 0,
       },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -538,11 +572,32 @@ export default {
       });
       return Object.values(map);
     },
+    totalPackagingBoxes() {
+      const pkgs = this.prodStore.production?.package_details || [];
+      return Math.round(pkgs.reduce((s, r) => s + (Number(r.nbr_box) || 0), 0) * 100) / 100;
+    },
+    totalPackagingConsumed() {
+      const pkgs = this.prodStore.production?.package_details || [];
+      if (pkgs.length > 0) {
+        return Math.round(pkgs.reduce((s, r) => {
+          const mult = Number(r.multiplier ?? 1);
+          const validMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
+          return s + (Number(r.nbr_box) || 0) * validMult;
+        }, 0) * 100) / 100;
+      }
+      return Number(this.prodStore.production?.total_packaging_consumed || 0);
+    },
   },
   mounted() {
     const qChargeId = parseInt(this.$route.query.charge_id) || null;
     this.prodStore._restoreDraft();
     if (!this.prodStore.production) this.prodStore.add_production(null);
+    if (!Array.isArray(this.prodStore.production.package_details)) {
+      this.prodStore.production.package_details = [];
+    }
+    if (this.prodStore.production.total_packaging_consumed == null) {
+      this.prodStore.production.total_packaging_consumed = 0;
+    }
     if (!this.prodStore.production?.date) this.setToday();
     if (qChargeId) {
       this.prodStore.production.charge_id = qChargeId;
@@ -593,6 +648,8 @@ export default {
     onCategoryChange() {
       if (this.prodStore.production) {
         this.prodStore.production.details = [];
+        this.prodStore.production.package_details = [];
+        this.prodStore.production.total_packaging_consumed = 0;
         this.prodStore.production.total_price = 0;
         this.prodStore.production.total_weight = 0;
       }
@@ -611,6 +668,15 @@ export default {
         const snapshot = this.buildSnapshot();
         const p = JSON.parse(JSON.stringify(this.prodStore.production));
         p.details = p.details.map(d => { const { _uid, ...rest } = d; return rest; });
+        p.package_details = this.selectedCategory?.enable_detail_package
+          ? (p.package_details || []).map(pkg => ({
+              package_type_id: Number(pkg.package_type_id),
+              nbr_box: Number(pkg.nbr_box),
+              multiplier: Number(pkg.multiplier ?? 1) || 1,
+              warehouse_id: pkg.warehouse_id ? Number(pkg.warehouse_id) : null,
+              notes: pkg.notes || null,
+            }))
+          : [];
         delete p.id;
         const res = await axios.post('/api/productions', p);
         const createdProd = res.data?.production || res.data?.data || null;
@@ -641,6 +707,7 @@ export default {
       const p = this.prodStore.production;
       const cat = useProductionCategory().list.find(c => c.id === p?.production_category_id);
       const supplierName = p?.supplier_id ? (this.auth.supplier.list.find(s => s.id === p.supplier_id)?.name || '') : '';
+      const pkgConsumed = this.selectedCategory?.enable_detail_package ? this.totalPackagingConsumed : 0;
       return {
         category: cat ? (cat[`name_${this.lang}`] || cat.name || `#${cat.id}`) : '',
         date: p?.date || '',
@@ -648,6 +715,8 @@ export default {
         supplier: supplierName,
         totalWeight: this.main.formatDisplayNumber(p?.total_weight || 0),
         totalPrice: this.main.formatDisplayNumber(p?.total_price || 0),
+        totalPackagingConsumed: this.main.formatDisplayNumber(pkgConsumed),
+        totalPackagingConsumedNum: pkgConsumed,
       };
     },
     showSummarySnackbar(type) {
