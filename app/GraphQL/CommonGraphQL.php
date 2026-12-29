@@ -112,6 +112,19 @@ type Truck {
 
 type QualityControlSummary {
     id: ID
+    reference_code: String
+    source_type: String
+    production_id: Int
+    charge_id: Int
+    shipping_id: Int
+    inspection_date: String
+    overall_grade: String
+    decision: String
+    approval_status: String
+    conformity_status: String
+    conformity_score: Float
+    critical_failed: Boolean
+    reinspection_required: Boolean
     status: String
     overall_score: Float
 }

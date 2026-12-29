@@ -136,6 +136,16 @@
 
 ---
 
+### 🧪 Quality Control / Quality Management Module
+| Element | Value |
+|---|---|
+| **Hero Header** | `background: linear-gradient(135deg, #164E63 0%, #0E7490 45%, #06B6D4 100%)` |
+| **Button Color** | `#0E7490` |
+| **Vuetify color prop** | `quality_control` or `#0E7490` |
+| **Applies to** | QualityControlWorkspace, QualityControlDialog, QcCertificatePrint, QcRecordSummaryPanel, QualityManagement |
+
+---
+
 ## Implementation Rules
 
 > **EVERY UI element** inside a module page MUST use the module's **Button Color**. Never use generic Vuetify named colors (`info`, `teal`, `purple`, `blue`, `green`) — always use the exact hex value from this file.
@@ -175,6 +185,7 @@ Inventory:  header=#4E342E→#6D4C41→#8D6E63     btn=#6D4C41
 Transfer:   header=#F57F17→#F9A825→#FDD835      btn=#F9A825
 Guano:      header=#2E7D32→#388E3C→#66BB6A     btn=#388E3C
 Package:    header=#37474F→#546E7A→#78909C      btn=#546E7A
-SpareParts: header=#1E40AF→#2563EB→#60A5FA      btn=#2563EB
+SpareParts:     header=#1E40AF→#2563EB→#60A5FA      btn=#2563EB
+QualityControl: header=#164E63→#0E7490→#06B6D4      btn=#0E7490
 ```
 

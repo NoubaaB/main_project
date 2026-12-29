@@ -16,6 +16,7 @@ class ShippingCategory extends Model
         'enable_fishery_id', 'enable_ship_id',
         'enable_origin_id', 'enable_truck_id',
         'enable_clients', 'enable_direction', 'enable_invoices',
+        'enable_quality_control',
     ];
 
     protected $casts = [
@@ -28,6 +29,7 @@ class ShippingCategory extends Model
         'enable_clients' => 'boolean',
         'enable_direction' => 'boolean',
         'enable_invoices' => 'boolean',
+        'enable_quality_control' => 'boolean',
     ];
 
     public function shippings()

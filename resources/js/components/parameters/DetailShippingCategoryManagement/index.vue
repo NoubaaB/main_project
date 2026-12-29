@@ -526,6 +526,7 @@ export default {
 </script>
 <style scoped>
 .dscm-card { border-radius: 20px !important; overflow: visible; font-family: 'Inter', sans-serif; }
+.dscm-embedded { z-index: auto !important; overflow: visible !important; }
 .dscm-hero { background: linear-gradient(135deg, #372e7d 0%, #4643a0 40%, #6c66bb 100%); border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; height: 100px; }
 .dscm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .dscm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }

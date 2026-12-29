@@ -1525,10 +1525,53 @@
                 <!-- qc status -->
                 <template v-else-if="h.key==='_qc_status'">
                   <template v-if="catHasQualityControl(item)">
-                    <v-chip v-if="item._qc_status==='passed'" size="x-small" color="success" variant="tonal" prepend-icon="mdi-check-circle" @click="openQcDialog(item)" style="cursor:pointer">{{ $t('qc_passed') }}</v-chip>
-                    <v-chip v-else-if="item._qc_status==='failed'" size="x-small" color="error" variant="tonal" prepend-icon="mdi-close-circle" @click="openQcDialog(item)" style="cursor:pointer">{{ $t('qc_failed') }}</v-chip>
-                    <v-chip v-else-if="item._qc_status==='pending'" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-outline" @click="openQcDialog(item)" style="cursor:pointer">{{ $t('qc_pending') }}</v-chip>
-                    <v-btn v-else icon size="x-small" variant="tonal" color="#00838F" @click="openQcDialog(item)"><v-icon size="14">mdi-clipboard-plus-outline</v-icon></v-btn>
+                    <v-tooltip v-if="item._qc_summary && item._qc_summary.count > 0" location="top">
+                      <template #activator="{ props: qcTip }">
+                        <v-chip
+                          v-bind="qcTip"
+                          size="x-small"
+                          :color="item._qc_summary.badgeColor || '#0E7490'"
+                          variant="tonal"
+                          :prepend-icon="item._qc_summary.badgeIcon || 'mdi-clipboard-check-outline'"
+                          class="font-weight-bold"
+                          :class="{ 'cursor-pointer': canViewQc }"
+                          @click.stop="canViewQc && openQcDialog(item)"
+                        >
+                          <span>{{ item._qc_summary.labelKey ? $t(item._qc_summary.labelKey) : item._qc_status }}</span>
+                          <span v-if="item._qc_summary.conformity_score != null" class="ml-1 opacity-80">
+                            · {{ Math.round(Number(item._qc_summary.conformity_score)) }}%
+                          </span>
+                          <span v-if="item._qc_summary.count > 1" class="ml-1 font-weight-black">
+                            ({{ item._qc_summary.count }})
+                          </span>
+                        </v-chip>
+                      </template>
+                      <div class="text-caption">
+                        <div class="font-weight-bold">
+                          {{ item._qc_summary.latest?.reference_code || $t('quality_control') }}
+                          <span v-if="item._qc_summary.count > 1"> · {{ item._qc_summary.count }}</span>
+                        </div>
+                        <div v-if="item._qc_summary.overall_grade">{{ $t('qc_overall_grade') }}: {{ $t('qc_grade_' + item._qc_summary.overall_grade) }}</div>
+                        <div v-if="item._qc_summary.decision">{{ $t('qc_decision') }}: {{ $t('qc_decision_' + item._qc_summary.decision) }}</div>
+                        <div v-if="item._qc_summary.approval_status">{{ $t('qc_approval_status') }}: {{ $t('qc_approval_' + item._qc_summary.approval_status) }}</div>
+                      </div>
+                    </v-tooltip>
+                    <v-tooltip v-else-if="canCreateQc" location="top">
+                      <template #activator="{ props: qcAddTip }">
+                        <v-btn
+                          v-bind="qcAddTip"
+                          icon
+                          size="x-small"
+                          variant="tonal"
+                          color="#0E7490"
+                          @click.stop="openQcDialog(item)"
+                        >
+                          <v-icon size="14">mdi-clipboard-plus-outline</v-icon>
+                        </v-btn>
+                      </template>
+                      <span>{{ $t('qc_new_inspection') }}</span>
+                    </v-tooltip>
+                    <span v-else class="text-grey">-</span>
                   </template>
                   <span v-else class="text-grey">-</span>
                 </template>
@@ -1787,7 +1830,7 @@
 <!-- Bulk Update Dialog -->
 <BulkUpdateDialog v-model="showBulkEdit" module="charge" :selected-records="selectedChargeRecords" module-color="#42A5F5" @updated="onBulkUpdated" />
 <!-- Quality Control Dialog -->
-<QualityControlDialog v-model="qcDialogOpen" :charge="qcDialogCharge" @saved="onQcSaved" @deleted="onQcDeleted" />
+<QualityControlDialog v-model="qcDialogOpen" source-type="charge" :source-record="qcTargetCharge" @saved="onQcSaved" @deleted="onQcDeleted" />
 <!-- Audit Log Dialog -->
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Charge" :auditable-id="auditLogRecordId" module-color="#42A5F5" />
 <!-- Record Issue Dialog -->
@@ -1887,7 +1930,7 @@ import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import AddCharge from '../AddCharge/index.vue';
 import ChargeRemindersPanel from '../ChargeRemindersPanel.vue';
-import QualityControlDialog from '../QualityControl/QualityControlDialog.vue';
+import QualityControlDialog from '@/components/quality_control/QualityControlDialog.vue';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
 import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
@@ -1919,9 +1962,45 @@ export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin, chargeTabMixin],
   components:{...script.components,AddCharge,ChargeRemindersPanel,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,PaymentOrderDialog,BulkUpdateDialog},
-  data(){return{...script.data.call(this),activeTab:0,qcDialogOpen:false,qcDialogCharge:null,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,chargeTabs:[{value:0,label:'list_charge',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('charges.create')?[{value:1,label:'add_charge',icon:'mdi-sticker-plus-outline'}]:[]),...(useAuth().hasPermission('charges.view')?[{value:2,label:'my_reminders',icon:'mdi-bell-ring-outline'}]:[])]}},
-  computed:{...script.computed,auth(){return useAuth()}},
-  methods:{...script.methods,openQcDialog(item){this.qcDialogCharge=item;this.qcDialogOpen=true},onQcSaved(){if(this.qcDialogCharge?.id)this._fetchAndPatchSingleCharge(this.qcDialogCharge.id,'updated',true)},onQcDeleted(){if(this.qcDialogCharge?.id)this._fetchAndPatchSingleCharge(this.qcDialogCharge.id,'updated',true)},openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true},resolveTabFromQuery(tab){const auth=useAuth();if(tab==='add'&&auth.hasPermission('charges.create'))return 1;if(tab==='reminders'&&auth.hasPermission('charges.view'))return 2;return 0}},
+  data(){return{...script.data.call(this),activeTab:0,qcDialogOpen:false,qcTargetCharge:null,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,chargeTabs:[{value:0,label:'list_charge',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('charges.create')?[{value:1,label:'add_charge',icon:'mdi-sticker-plus-outline'}]:[]),...(useAuth().hasPermission('charges.view')?[{value:2,label:'my_reminders',icon:'mdi-bell-ring-outline'}]:[])]}},
+  computed:{
+    ...script.computed,
+    auth(){return useAuth()},
+    defaultColWidths() {
+      return {
+        ...tableConfigMixin.computed.defaultColWidths.call(this),
+        _qc_status: 130,
+      };
+    },
+  },
+  methods:{
+    ...script.methods,
+    openQcDialog(item){
+      if (!item || !this.catHasQualityControl(item)) return;
+      if (!this.auth.hasPermission('quality_control.view') && !this.auth.hasPermission('quality_control.create')) return;
+      this.qcTargetCharge = item;
+      this.qcDialogOpen = true;
+    },
+    onQcSaved(qc){
+      const targetId = Number(qc?.charge_id || this.qcTargetCharge?.id || 0);
+      if (!targetId) return;
+      if (qc && typeof qc === 'object') {
+        const res = this._applyQcUpdateToList(targetId, 'updated', qc);
+        if (res?.patched) this._syncWorkerAfterPatch();
+      }
+      this._fetchAndPatchSingleCharge(targetId, 'updated', true);
+    },
+    onQcDeleted(qcId){
+      const targetId = Number(this.qcTargetCharge?.id || 0);
+      if (!targetId && !qcId) return;
+      const res = this._applyQcUpdateToList(targetId, 'deleted', null, qcId);
+      if (res?.patched) this._syncWorkerAfterPatch();
+      if (targetId) this._fetchAndPatchSingleCharge(targetId, 'updated', true);
+    },
+    openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},
+    openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true},
+    resolveTabFromQuery(tab){const auth=useAuth();if(tab==='add'&&auth.hasPermission('charges.create'))return 1;if(tab==='reminders'&&auth.hasPermission('charges.view'))return 2;return 0}
+  },
   watch:{...script.watch,activeTab(v){if(v===0)this.$nextTick(()=>window.dispatchEvent(new Event('resize')))},showInvoice(v){if(v&&this.uninvoicedSelectedCharges.length){this.fetchNextTracking(this.invForm.type_invoice||'local')}}},
   mounted(){script.mounted.call(this);if(this.loadTableConfig)this.loadTableConfig()},
   beforeUnmount(){if(script.beforeUnmount)script.beforeUnmount.call(this)},

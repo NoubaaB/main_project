@@ -69,15 +69,15 @@
           </v-btn>
 
           <v-btn
-            v-if="production?.quality_controls?.length"
-            v-print="vpPrintCfg"
+            v-if="canViewQc && qualityControls.length"
             icon
             variant="tonal"
             color="white"
             size="small"
+            @click="printAllQc"
           >
             <v-icon size="18">mdi-printer</v-icon>
-            <v-tooltip activator="parent" location="bottom">{{ $t('qc_print_all') }}</v-tooltip>
+            <v-tooltip activator="parent" location="bottom">{{ $t('qc_print_all_certificates') }}</v-tooltip>
           </v-btn>
 
           <v-btn v-if="production" icon variant="tonal" color="white" size="small" @click="issueDialog = true">
@@ -597,47 +597,23 @@
       </div>
 
       <!-- Quality Control -->
-      <div v-if="production.production_category && production.production_category.enable_quality_control" class="mt-5">
-        <div class="text-subtitle-1 font-weight-bold mb-3 d-flex align-center flex-wrap ga-2">
-          <v-icon size="20" color="#00838F" class="mr-1">mdi-clipboard-check-outline</v-icon>{{ $t('quality_control') }}
-          <v-chip v-if="production.quality_controls && production.quality_controls.length" size="small" color="#00838F" variant="tonal" class="ml-1">{{ production.quality_controls.length }}</v-chip>
-          <v-spacer></v-spacer>
-          <v-btn v-if="production.quality_controls && production.quality_controls.length" v-print="vpPrintCfg" size="small" variant="tonal" color="#00838F" rounded prepend-icon="mdi-printer">{{ $t('qc_print_all') }}</v-btn>
-          <v-btn size="small" variant="tonal" color="#00838F" rounded prepend-icon="mdi-plus" @click="qcDialogOpen = true">{{ $t('add_quality_control') }}</v-btn>
-        </div>
-
-        <div v-if="production.quality_controls && production.quality_controls.length">
-          <div v-for="qc in production.quality_controls" :key="qc.id" class="qc-summary-card mb-3" style="cursor:pointer" @click="openEditQc(qc.id)">
-            <div class="d-flex align-center mb-2 flex-wrap ga-2">
-              <v-icon size="20" color="#00838F">mdi-fish</v-icon>
-              <span class="text-subtitle-2 font-weight-bold">{{ qc.species || '-' }}</span>
-              <v-spacer></v-spacer>
-              <v-chip v-if="qc.overall_grade" :color="gradeColors[qc.overall_grade]" variant="flat" size="small"><v-icon size="14" class="mr-1">{{ gradeIcons[qc.overall_grade] }}</v-icon>{{ $t('qc_grade_'+qc.overall_grade) }}</v-chip>
-              <v-chip v-if="qc.decision" :color="decisionColors[qc.decision]" variant="tonal" size="small">{{ $t('qc_decision_'+qc.decision) }}</v-chip>
-            </div>
-            <v-row dense>
-              <v-col cols="6" sm="3"><div class="info-card"><div class="info-label">{{ $t('qc_inspector') }}</div><div class="info-value">{{ qc.inspector_name||'-' }}</div></div></v-col>
-              <v-col cols="6" sm="3"><div class="info-card"><div class="info-label">{{ $t('qc_inspection_date') }}</div><div class="info-value">{{ qc.inspection_date ? main.formateDate(qc.inspection_date) : '-' }}</div></div></v-col>
-              <v-col v-for="c in criteriaKeys" :key="c" cols="3">
-                <div class="info-card" style="padding:6px">
-                  <div class="info-label" style="font-size:9px">{{ $t('qc_'+c) }}</div>
-                  <v-chip v-if="qc[c]" :color="gradeColors[qc[c]]" variant="tonal" size="x-small" class="mt-1">{{ $t('qc_grade_'+qc[c]) }}</v-chip>
-                  <span v-else class="text-medium-emphasis text-caption">—</span>
-                </div>
-              </v-col>
-            </v-row>
-            <div class="mt-2 d-flex align-center ga-2 flex-wrap">
-              <v-chip :color="approvalColors[qc.approval_status]" variant="tonal" size="x-small">{{ $t('qc_approval_'+qc.approval_status) }}</v-chip>
-              <v-btn v-if="qc.approval_status!=='approved'" size="x-small" variant="tonal" color="success" rounded prepend-icon="mdi-check" @click.stop="approveQc(qc.id,'approved')">{{ $t('qc_approve') }}</v-btn>
-              <v-btn v-if="qc.approval_status!=='rejected'" size="x-small" variant="tonal" color="error" rounded prepend-icon="mdi-close" @click.stop="approveQc(qc.id,'rejected')">{{ $t('qc_reject') }}</v-btn>
-            </div>
-          </div>
-        </div>
-
-        <div v-else class="text-center pa-6" style="border:1px dashed rgba(0,131,143,.25);border-radius:14px;background:rgba(0,131,143,.03)">
-          <v-icon size="40" color="grey-lighten-1">mdi-clipboard-text-off-outline</v-icon>
-          <div class="text-body-2 text-medium-emphasis mt-2">{{ $t('qc_no_record') }}</div>
-        </div>
+      <div v-if="showQualityControlSection" class="mt-5">
+        <QcRecordSummaryPanel
+          source-type="production"
+          :source-record="production"
+          :quality-controls="qualityControls"
+          :loading="qcLoading"
+          :can-create="canCreateQc"
+          :can-approve="canApproveQc"
+          :can-edit="canEditQc"
+          @create="openCreateQc"
+          @edit="openEditQc"
+          @approve="qc => approveQc(qc, 'approved')"
+          @reject="qc => approveQc(qc, 'rejected')"
+          @reinspection="qc => approveQc(qc, 'needs_reinspection')"
+          @print="printSingleQc"
+          @print-all="printAllQc"
+        />
       </div>
     </v-card-text>
 
@@ -689,70 +665,50 @@
     </v-snackbar>
   </v-card>
 
-  <QualityControlDialog v-model="qcDialogOpen" :production="production" @saved="fetchProduction(true)" @deleted="fetchProduction(true)" />
+  <QualityControlDialog
+    v-if="canViewQc || canCreateQc"
+    v-model="qcDialogOpen"
+    source-type="production"
+    :source-record="production"
+    :initial-qc-id="qcEditId"
+    @update:model-value="v => { if (!v) qcEditId = null; }"
+    @saved="onQcMutated"
+    @deleted="onQcMutated"
+  />
 
-  <!-- Hidden print area - prints ALL QC records -->
-  <div style="display:none"><div id="vp-qc-print" v-if="production && production.quality_controls && production.quality_controls.length">
-    <div v-for="(qc, idx) in production.quality_controls" :key="qc.id" :style="idx > 0 ? 'page-break-before:always' : ''" style="padding:24px 32px;max-width:900px;margin:0 auto;font-family:'Segoe UI',Arial,sans-serif;font-size:13px;color:#1a1a1a">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-        <div><img :src="logoUrl" alt="Logo" style="height:52px" /></div>
-        <div style="text-align:center;flex:1"><h1 style="font-size:20px;font-weight:800;color:#00695C;margin:0">{{ $t('qc_report_title') }}</h1><p style="font-size:12px;color:#607D8B;margin:2px 0 0">{{ vpProductionLabel }} — {{ qc.species || '' }}</p></div>
-        <div style="text-align:right;font-size:11px;color:#546E7A"><div><b>{{ $t('date') }}:</b> {{ new Date().toLocaleDateString() }}</div><div><b>QC #{{ qc.id }}</b></div></div>
-      </div>
-      <div style="height:3px;background:linear-gradient(90deg,#006064,#26C6DA,#006064);border-radius:2px;margin:12px 0 20px"></div>
-      <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
-        <tbody>
-          <tr><td class="pi-l">{{ $t('qc_lot_id') }}</td><td class="pi-v">{{ qc.lot_id||'-' }}</td><td class="pi-l">{{ $t('qc_species') }}</td><td class="pi-v">{{ qc.species||'-' }}</td></tr>
-          <tr><td class="pi-l">{{ $t('qc_quantity_kg') }}</td><td class="pi-v">{{ qc.quantity_kg ? qc.quantity_kg+' Kg' : '-' }}</td><td class="pi-l">{{ $t('qc_temperature') }}</td><td class="pi-v">{{ qc.temperature!=null ? qc.temperature+'°C' : '-' }}</td></tr>
-          <tr><td class="pi-l">{{ $t('qc_inspector') }}</td><td class="pi-v">{{ qc.inspector_name||'-' }}</td><td class="pi-l">{{ $t('qc_inspection_date') }}</td><td class="pi-v">{{ qc.inspection_date ? main.formateDate(qc.inspection_date) : '-' }}</td></tr>
-        </tbody>
-      </table>
-      <table style="width:100%;border-collapse:collapse">
-        <thead><tr><th class="pg-h" style="text-align:left">{{ $t('qc_criteria') }}</th><th v-for="g in vpGrades" :key="g" class="pg-h">{{ $t('qc_grade_'+g) }}</th></tr></thead>
-        <tbody><tr v-for="c in vpCriteria" :key="c.key">
-          <td class="pg-c">{{ $t('qc_'+c.key) }}</td>
-          <td v-for="g in vpGrades" :key="g" class="pg-v" :style="qc[c.key]===g ? {background: gradeColors[g]+'22', fontWeight:700} : {}">{{ qc[c.key]===g ? '\u25cf '+c.descriptions[g] : c.descriptions[g] }}</td>
-        </tr></tbody>
-      </table>
-      <div style="display:flex;justify-content:center;gap:32px;margin:20px 0;padding:14px;background:#F5F5F5;border-radius:8px;border:1px solid #E0E0E0">
-        <div style="text-align:center"><div style="font-size:11px;text-transform:uppercase;color:#78909C;font-weight:600">{{ $t('qc_overall_grade') }}</div><div style="font-size:22px;font-weight:800" :style="{color:qc.overall_grade?gradeColors[qc.overall_grade]:'#999'}">{{ qc.overall_grade ? $t('qc_grade_'+qc.overall_grade) : '-' }}</div></div>
-        <div style="text-align:center"><div style="font-size:11px;text-transform:uppercase;color:#78909C;font-weight:600">{{ $t('qc_decision') }}</div><div style="font-size:22px;font-weight:800" :style="{color:qc.decision?decisionColors[qc.decision]:'#999'}">{{ qc.decision ? $t('qc_decision_'+qc.decision) : '-' }}</div></div>
-        <div style="text-align:center"><div style="font-size:11px;text-transform:uppercase;color:#78909C;font-weight:600">{{ $t('qc_approval_status') }}</div><div style="font-size:22px;font-weight:800" :style="{color:approvalColors[qc.approval_status]||'#999'}">{{ qc.approval_status ? $t('qc_approval_'+qc.approval_status) : '-' }}</div></div>
-      </div>
-      <div v-if="qc.approver" style="margin-bottom:8px"><b>{{ $t('qc_approved_by') }}:</b> {{ qc.approver.name }}</div>
-      <div v-if="qc.notes" style="margin-bottom:8px"><b>{{ $t('qc_notes') }}:</b> {{ qc.notes }}</div>
-      <div v-if="qc.corrective_action" style="margin-bottom:8px"><b>{{ $t('qc_corrective_action') }}:</b> {{ qc.corrective_action }}</div>
-      <div style="display:flex;justify-content:space-between;margin-top:48px;gap:60px">
-        <div style="flex:1;text-align:center"><div style="border-bottom:1px solid #333;height:40px;margin-bottom:6px"></div><div style="font-size:11px;font-weight:600;color:#546E7A;text-transform:uppercase">{{ $t('qc_inspector') }}</div></div>
-        <div style="flex:1;text-align:center"><div style="border-bottom:1px solid #333;height:40px;margin-bottom:6px"></div><div style="font-size:11px;font-weight:600;color:#546E7A;text-transform:uppercase">{{ $t('qc_supervisor_signature') }}</div></div>
-      </div>
-    </div>
-  </div></div>
+  <QcCertificatePrint
+    v-if="canViewQc"
+    ref="certPrint"
+    source-type="production"
+    :source-record="production"
+    :quality-controls="qualityControls"
+  />
 </template>
 
 <script>
 import axios from 'axios';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
-import { useCompanySettings } from '@/stores/CompanySettings';
+import { useProductionCategory } from '@/stores/ProductionCategory';
 import { useFishProcessType } from '@/stores/FishProcessType';
 import mitt from '@/plugins/mitt.js';
 import { fetchSingleRecordCoalesced, extractWsPayload } from '@/utils/wsTablePatch.js';
-import QualityControlDialog from '../QualityControl/QualityControlDialog.vue';
+import QualityControlDialog from '@/components/quality_control/QualityControlDialog.vue';
+import QcRecordSummaryPanel from '@/components/quality_control/QcRecordSummaryPanel.vue';
+import QcCertificatePrint from '@/components/quality_control/QcCertificatePrint.vue';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
 import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
-import { CRITERIA, GRADES, GRADE_COLORS, GRADE_ICONS, DECISION_COLORS, APPROVAL_COLORS } from '../QualityControl/qcCriteria';
-import print from 'vue3-print-nb';
 
 export default {
   name: 'ViewProduction',
-  components: { QualityControlDialog, AuditLogDialog, RecordIssueDialog },
-  directives: { print },
+  components: { QualityControlDialog, QcRecordSummaryPanel, QcCertificatePrint, AuditLogDialog, RecordIssueDialog },
   data() {
     return {
       production: null,
       loading: true,
       qcDialogOpen: false,
+      qcEditId: null,
+      qcLoading: false,
       auditDialog: false,
       issueDialog: false,
       deleteDialog: false,
@@ -767,7 +723,6 @@ export default {
         weight: '',
         totalPrice: '',
       },
-      vpPrintCfg: { id: 'vp-qc-print', popTitle: 'Quality Control Report' },
     };
   },
   computed: {
@@ -776,13 +731,26 @@ export default {
     lang() { return this.main.lang?.code || 'en'; },
     canEdit() { return this.auth.hasPermission('production.edit'); },
     canDelete() { return this.auth.hasPermission('production.delete'); },
-    gradeColors() { return GRADE_COLORS; },
-    gradeIcons() { return GRADE_ICONS; },
-    decisionColors() { return DECISION_COLORS; },
-    approvalColors() { return APPROVAL_COLORS; },
-    criteriaKeys() { return ['skin_grade','eye_grade','gills_grade','abdomen_grade','backbone_grade','organs_grade','texture_grade','odor_grade']; },
-    vpCriteria() { return CRITERIA; },
-    vpGrades() { return GRADES; },
+    canViewQc() { return this.auth.hasPermission('quality_control.view'); },
+    canCreateQc() { return this.auth.hasPermission('quality_control.create'); },
+    canEditQc() { return this.auth.hasPermission('quality_control.edit'); },
+    canApproveQc() { return this.auth.hasPermission('quality_control.edit') || this.auth.hasPermission('quality_control.manage'); },
+    qualityControls() {
+      if (Array.isArray(this.production?.quality_controls)) return this.production.quality_controls.filter(Boolean);
+      if (this.production?.quality_control && typeof this.production.quality_control === 'object') return [this.production.quality_control];
+      return [];
+    },
+    categoryEnableQualityControl() {
+      const catId = this.production?.production_category_id || this.production?.production_category?.id;
+      const storeCat = (useProductionCategory().list || []).find(c => Number(c.id) === Number(catId));
+      if (storeCat && storeCat.enable_quality_control !== undefined) {
+        return Boolean(storeCat.enable_quality_control);
+      }
+      return Boolean(this.production?.production_category?.enable_quality_control);
+    },
+    showQualityControlSection() {
+      return Boolean(this.canViewQc && (this.categoryEnableQualityControl || this.qualityControls.length > 0));
+    },
     productionCategoryName() {
       const cat = this.production?.production_category;
       return cat ? (cat[`name_${this.lang}`] || cat.name || '') : '';
@@ -821,17 +789,6 @@ export default {
         else if (d.warehouse_operation === 'stock_out') stockOut += w;
       });
       return { warehouses: Array.from(wSet), stockIn, stockOut };
-    },
-    logoUrl() {
-      const cs = useCompanySettings();
-      if (cs.settings.logo_invoice_url) return cs.settings.logo_invoice_url;
-      return new URL('/storage/images/logo_login.png', window.location.origin).href;
-    },
-    vpProductionLabel() {
-      if (!this.production) return '';
-      const cat = this.production.production_category?.name || '';
-      const date = this.production.date ? new Date(this.production.date).toLocaleDateString() : '';
-      return `${cat} — ${date}`;
     },
     detailHeaders() {
       const details = this.production?.detail_productions || [];
@@ -1089,17 +1046,57 @@ export default {
         this.deleting = false;
       }
     },
-    async approveQc(qcId, status) {
-      try {
-        await axios.post(`/api/quality-control/${qcId}/approve`, { approval_status: status });
-        this.main.add_snackbar({ show: true, message: this.$t('qc_approval_updated'), color: 'success' });
-        this.fetchProduction(true);
-      } catch (e) {
-        this.main.add_snackbar({ show: true, message: this.$t('qc_approval_error'), color: 'error' });
-      }
-    },
-    openEditQc() {
+    openCreateQc() {
+      if (!this.canCreateQc) return;
+      this.qcEditId = null;
       this.qcDialogOpen = true;
+    },
+    openEditQc(qcId) {
+      if (!this.canViewQc && !this.canEditQc) return;
+      this.qcEditId = qcId ?? null;
+      this.qcDialogOpen = true;
+    },
+    async onQcMutated() {
+      await this.fetchProduction(true);
+    },
+    printSingleQc(qc) {
+      if (!qc) return;
+      this.$refs.certPrint?.print(qc);
+    },
+    printAllQc() {
+      if (!this.qualityControls.length) return;
+      this.$refs.certPrint?.printAll();
+    },
+    async approveQc(qcOrId, status) {
+      if (!this.canApproveQc) return;
+      const qcId = typeof qcOrId === 'object' ? qcOrId?.id : qcOrId;
+      if (!qcId) return;
+      this.qcLoading = true;
+      try {
+        const res = await axios.post(`/api/quality-control/${qcId}/approve`, { approval_status: status });
+        const updatedQc = res?.data?.quality_control || null;
+        const refLabel = updatedQc?.reference_code || (typeof qcOrId === 'object' ? qcOrId?.reference_code : '') || `QC #${qcId}`;
+        this.showSummarySnackbar({
+          title: this.$t('qc_approval_updated'),
+          subtitle: `${refLabel} · ${this.$t('qc_approval_' + status)}`,
+        });
+        mitt.emit('model-changed', {
+          model: 'QualityControl',
+          action: 'updated',
+          record_id: Number(qcId),
+          production_id: Number(this.production?.id || 0),
+          record_data: updatedQc || undefined,
+          _local: true,
+        });
+        await this.fetchProduction(true);
+      } catch (e) {
+        this.showSummarySnackbar({
+          isError: true,
+          title: e?.response?.data?.message || this.$t('qc_approval_error'),
+        });
+      } finally {
+        this.qcLoading = false;
+      }
     },
     getPkgDisplayName(pkg, fallbackId) {
       if (pkg) {
@@ -1127,8 +1124,16 @@ export default {
 
       if (model === 'QualityControl' || model === 'DetailProductionPackage') {
         const prodId = Number(recordData?.production_id || d.production_id || 0);
-        if (prodId === currentId) {
+        const matchesExistingQc = model === 'QualityControl' && Number(recordId) > 0 && this.qualityControls.some(q => Number(q.id) === Number(recordId));
+        if (prodId === currentId || matchesExistingQc) {
           await this.fetchProduction(true);
+          if (model === 'QualityControl' && !isLocal) {
+            const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+            this.showSummarySnackbar({
+              title: `${this.$t('realtime_sync')}: ${this.$t('quality_control')}`,
+              subtitle: `${this.$t(actionKey)} ${recordData?.reference_code || ('#' + (recordId || currentId))}`,
+            });
+          }
         }
         return;
       }
@@ -1301,23 +1306,4 @@ export default {
   border-radius: 50%;
   flex-shrink: 0;
 }
-.qc-summary-card {
-  padding: 14px;
-  border-radius: 14px;
-  border: 1px solid rgba(0, 131, 143, 0.22);
-  background: rgba(var(--v-theme-surface), 0.78);
-  transition: border-color 0.18s ease;
-}
-.qc-summary-card:hover {
-  border-color: rgba(0, 131, 143, 0.5);
-}
-</style>
-
-<style>
-.pi-l { font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#546E7A;background:#F5F5F5;padding:8px 12px;border:1px solid #E0E0E0;width:18% }
-.pi-v { font-size:13px;color:#212121;padding:8px 12px;border:1px solid #E0E0E0;width:32% }
-.pg-h { background:#00695C;color:#fff;font-size:11px;font-weight:700;text-transform:uppercase;padding:10px 8px;border:1px solid #004D40;text-align:center }
-.pg-c { padding:8px 12px;border:1px solid #E0E0E0;font-weight:600;font-size:13px }
-.pg-v { padding:8px 8px;border:1px solid #E0E0E0;font-size:11px;text-align:center;color:#546E7A }
-@media print { #vp-qc-print { display: block !important; } }
 </style>

@@ -75,4 +75,14 @@ class Shipping extends Model
     {
         return $this->belongsTo(ClientInvoice::class, 'invoice_id');
     }
+
+    public function qualityControls()
+    {
+        return $this->hasMany(QualityControl::class, 'shipping_id');
+    }
+
+    public function qualityControl()
+    {
+        return $this->hasOne(QualityControl::class, 'shipping_id')->latestOfMany();
+    }
 }

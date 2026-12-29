@@ -257,6 +257,7 @@ trait BroadcastsModelChanges
                 $eligible = match ($model) {
                     'SupplierPayment' => $user->hasPermission('supplier_invoices.settlement') || $user->hasPermission('supplier_invoices.view'),
                     'ClientPayment'   => $user->hasPermission('client_invoices.settlement') || $user->hasPermission('client_invoices.view'),
+                    'QualityControl'  => $user->hasPermission('quality_control.view') || $user->hasPermission('production.view'),
                     default           => $user->hasPermission($permissionKey),
                 };
                 if (!$eligible) {
@@ -453,6 +454,37 @@ trait BroadcastsModelChanges
                 if (isset($data['total_weight'])) $snapshot['weight'] = $data['total_weight'];
                 break;
 
+            case 'QualityControl':
+                if (!empty($data['reference_code'])) {
+                    $snapshot['tracking'] = $data['reference_code'];
+                    $snapshot['reference_code'] = $data['reference_code'];
+                } elseif (!empty($data['lot_id'])) {
+                    $snapshot['tracking'] = $data['lot_id'];
+                }
+                if (!empty($data['inspection_date'])) $snapshot['date'] = $data['inspection_date'];
+                if (!empty($data['source_type'])) $snapshot['source_type'] = $data['source_type'];
+                if (!empty($data['species'])) $snapshot['species'] = $data['species'];
+                if (isset($data['quantity_kg'])) $snapshot['weight'] = $data['quantity_kg'];
+                if (!empty($data['overall_grade'])) $snapshot['overall_grade'] = $data['overall_grade'];
+                if (!empty($data['decision'])) $snapshot['decision'] = $data['decision'];
+                if (!empty($data['conformity_status'])) $snapshot['conformity_status'] = $data['conformity_status'];
+                if (isset($data['conformity_score'])) $snapshot['conformity_score'] = $data['conformity_score'];
+                if (!empty($data['approval_status'])) $snapshot['approval_status'] = $data['approval_status'];
+                break;
+
+            case 'QualityParameter':
+            case 'QualityTemplate':
+                $qName = $data['name_fr'] ?? $data['name_en'] ?? $data['name_es'] ?? $data['code'] ?? null;
+                if ($qName) $snapshot['name'] = $qName;
+                if (!empty($data['code'])) $snapshot['tracking'] = $data['code'];
+                if (!empty($data['category'])) $snapshot['category'] = $data['category'];
+                break;
+
+            case 'QualitySetting':
+                $snapshot['name'] = $data['regulatory_standard_label'] ?? 'Quality Settings';
+                if (!empty($data['evaluation_mode'])) $snapshot['evaluation_mode'] = $data['evaluation_mode'];
+                break;
+
             case 'SparePart':
                 if (isset($data['reference'])) {
                     $snapshot['tracking'] = $data['reference'];
@@ -564,8 +596,9 @@ trait BroadcastsModelChanges
                     'charge_category', 'shipping_category', 'production_category', 'supplier',
                     'trucks', 'fishery', 'ship', 'origin', 'production', 'supplier_invoice',
                     'client', 'warehouse', 'stockable', 'package_type', 'category',
-                    'invoice_items', 'invoices', 'creator', 'payment_orders',
-                    'spare_part', 'spare_parts', 'movements', 'section', 'workforce'];
+                    'invoice_items', 'invoices', 'creator', 'approver', 'payment_orders',
+                    'spare_part', 'spare_parts', 'movements', 'section', 'workforce',
+                    'items', 'template', 'charge', 'shipping'];
 
         $changedOld = [];
         $changedNew = [];
@@ -593,8 +626,9 @@ trait BroadcastsModelChanges
                     'charge_category', 'shipping_category', 'production_category',
                     'supplier', 'trucks', 'fishery', 'ship', 'origin', 'production',
                     'supplier_invoice', 'client', 'warehouse', 'stockable', 'package_type',
-                    'category', 'deleted_at', 'invoice_items', 'invoices', 'creator', 'payment_orders',
-                    'spare_part', 'spare_parts', 'movements', 'section', 'workforce'];
+                    'category', 'deleted_at', 'invoice_items', 'invoices', 'creator', 'approver', 'payment_orders',
+                    'spare_part', 'spare_parts', 'movements', 'section', 'workforce',
+                    'items', 'template', 'charge', 'shipping'];
 
         return array_diff_key($data, array_flip($ignore));
     }

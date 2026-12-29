@@ -68,6 +68,9 @@ class AuditPermissionGuard
         'DetailProduction' => ['production.view'],
         'QualityControl' => ['quality_control.view', 'production.view'],
         'QualityControlItem' => ['quality_control.view', 'production.view'],
+        'QualityParameter' => ['settings.quality', 'settings.manage', 'quality_control.view'],
+        'QualityTemplate' => ['settings.quality', 'settings.manage', 'quality_control.view'],
+        'QualitySetting' => ['settings.quality', 'settings.manage', 'quality_control.view'],
 
         // Shippings
         'Shipping' => ['shippings.view'],

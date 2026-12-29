@@ -124,7 +124,10 @@ function createMockWindowAndDocument() {
  * Instantiates ErpDataTable's real Options API reactivity (props + data + computed + methods + watchers + lifecycle)
  * cleanly in Node Vitest without requiring jsdom or @vue/test-utils.
  */
-function createErpTableVm(propsInput = {}, { inDialog = false, containerHeight = 420 } = {}) {
+function createErpTableVm(
+  propsInput = {},
+  { inDialog = false, containerHeight = 420, route = null } = {}
+) {
   const emitted = {};
   const propDefs = ErpDataTable.props || {};
   const resolvedProps = {};
@@ -151,9 +154,14 @@ function createErpTableVm(propsInput = {}, { inDialog = false, containerHeight =
     if (!emitted[event]) emitted[event] = [];
     emitted[event].push(args);
   };
+  vm.$watch = (source, cb, opts) => watch(source, cb, { flush: 'sync', ...(opts || {}) });
+  if (route) {
+    vm.$route = route;
+  }
   vm.$refs = {
     tableWrap: {
       clientHeight: containerHeight,
+      scrollWidth: 1200,
       scrollTop: 0,
       isConnected: true,
     },
@@ -200,6 +208,12 @@ function createErpTableVm(propsInput = {}, { inDialog = false, containerHeight =
   return {
     vm,
     emitted,
+    deactivate() {
+      ErpDataTable.deactivated.call(vm);
+    },
+    activate() {
+      ErpDataTable.activated.call(vm);
+    },
     unmount() {
       ErpDataTable.beforeUnmount.call(vm);
       stopHandles.forEach((s) => s());
@@ -277,10 +291,18 @@ describe('ErpDataTable SFC Compilation, Contract & App SCSS Integration', () => 
     expect(sfcSource).toContain('<TableColumnManager');
     expect(sfcSource).toContain('<TableEmptyState');
     expect(sfcSource).toContain('class="erp-dt-table-wrap"');
+    expect(sfcSource).toContain('<Teleport');
+    expect(sfcSource).toContain(':to="fullscreenTeleportTarget || \'body\'"');
+    expect(sfcSource).toContain(':disabled="!isExpandedView || effectiveFullscreenInDialog || !fullscreenTeleportTarget"');
+    expect(sfcSource).toMatch(/class="erp-dt-container"[\s\S]{0,120}:style="rootCssVars"/);
+    expect(sfcSource).toMatch(/\.erp-dt-root,\s*\.erp-dt-container\s*\{[^}]*font-family:\s*'Inter',\s*sans-serif;/);
     expect(sfcSource).toContain('erp-dt-fullscreen-mode');
+    expect(sfcSource).toMatch(/\.erp-dt-fullscreen-mode\s*\{[^}]*z-index:\s*999\s*!important/);
     expect(sfcSource).toContain('erp-th-dragover');
     expect(sfcSource).toContain('virtual-spacer-row');
     expect(sfcSource).toContain('z-index: 2500 !important');
+    expect(sfcSource).toContain('this.$route?.fullPath');
+    expect(sfcSource).toMatch(/deactivated\(\)\s*\{[\s\S]*?this\.exitExpandedView\(\)/);
 
     // Required slots
     for (const slotName of [
@@ -1109,5 +1131,266 @@ describe('ErpDataTable — Virtual Windowing & Dialog-Safe Fullscreen Escape Cap
       expect.any(Function),
       true
     );
+  });
+});
+
+describe('ErpDataTable — Fullscreen Teleport Target, Route/Deactivated Cleanup & Embedded Parameter Wrappers', () => {
+  const headers = [
+    { key: 'name', title: 'Name' },
+    { key: 'val', title: 'Value' },
+  ];
+
+  it('resolveFullscreenTeleportTarget returns .v-main when present and not in dialog, and returns null safely otherwise', () => {
+    const fakeMainEl = { tagName: 'MAIN', className: 'v-main' };
+
+    // 1. JSDOM/Node mock safety: document.querySelector is absent -> returns null without throwing
+    expect(globalThis.document.querySelector).toBeUndefined();
+    const instNoQs = createErpTableVm({
+      tableKey: 'test_tp_no_qs',
+      headers,
+      items: [],
+    });
+    expect(instNoQs.vm.resolveFullscreenTeleportTarget()).toBeNull();
+    instNoQs.unmount();
+
+    // 2. When document.querySelector('.v-main') returns .v-main and NOT in dialog -> returns .v-main
+    globalThis.document.querySelector = vi.fn((sel) => (sel === '.v-main' ? fakeMainEl : null));
+    const instPage = createErpTableVm({
+      tableKey: 'test_tp_page',
+      headers,
+      items: [],
+    });
+    expect(instPage.vm.resolveFullscreenTeleportTarget()).toBe(fakeMainEl);
+    expect(globalThis.document.querySelector).toHaveBeenCalledWith('.v-main');
+    instPage.unmount();
+
+    // 3. When fullscreenInDialog prop is true -> returns null (never teleports dialog table)
+    const instDialogProp = createErpTableVm({
+      tableKey: 'test_tp_dialog_prop',
+      headers,
+      items: [],
+      fullscreenInDialog: true,
+    });
+    expect(instDialogProp.vm.effectiveFullscreenInDialog).toBe(true);
+    expect(instDialogProp.vm.resolveFullscreenTeleportTarget()).toBeNull();
+    instDialogProp.unmount();
+
+    // 4. When auto-detected inside .v-overlay__content -> returns null
+    const instDialogAuto = createErpTableVm(
+      {
+        tableKey: 'test_tp_dialog_auto',
+        headers,
+        items: [],
+      },
+      { inDialog: true }
+    );
+    expect(instDialogAuto.vm.effectiveFullscreenInDialog).toBe(true);
+    expect(instDialogAuto.vm.resolveFullscreenTeleportTarget()).toBeNull();
+    instDialogAuto.unmount();
+
+    // 5. When .v-main is absent -> returns null
+    globalThis.document.querySelector = vi.fn(() => null);
+    const instMissingMain = createErpTableVm({
+      tableKey: 'test_tp_no_main',
+      headers,
+      items: [],
+    });
+    expect(instMissingMain.vm.resolveFullscreenTeleportTarget()).toBeNull();
+    instMissingMain.unmount();
+  });
+
+  it('toggleExpandedView populates fullscreenTeleportTarget and re-measures ResizeObserver on nextTick; exitExpandedView clears target and restores overflow', async () => {
+    const fakeMainEl = { tagName: 'MAIN', className: 'v-main' };
+    globalThis.document.querySelector = vi.fn((sel) => (sel === '.v-main' ? fakeMainEl : null));
+
+    const observeSpy = vi.fn();
+    const disconnectSpy = vi.fn();
+    globalThis.window.ResizeObserver = class MockResizeObserver {
+      constructor() {}
+      observe(el) {
+        observeSpy(el);
+      }
+      disconnect() {
+        disconnectSpy();
+      }
+    };
+
+    const { vm, unmount } = createErpTableVm(
+      {
+        tableKey: 'test_tp_toggle',
+        headers,
+        items: [{ id: 1, name: 'Row 1', val: 10 }],
+      },
+      { containerHeight: 400 }
+    );
+
+    await nextTick();
+    expect(vm.isExpandedView).toBe(false);
+    expect(vm.fullscreenTeleportTarget).toBeNull();
+    expect(observeSpy).toHaveBeenCalledTimes(1);
+
+    // Simulate viewport growth in fullscreen mode
+    vm.$refs.tableWrap.clientHeight = 780;
+    vm.toggleExpandedView();
+    expect(vm.isExpandedView).toBe(true);
+    expect(vm.fullscreenTeleportTarget).toBe(fakeMainEl);
+    expect(globalThis.document.body.style.overflow).toBe('hidden');
+    expect(globalThis.document.body.classList.contains('table-expanded-active')).toBe(true);
+    expect(globalThis.document.documentElement.classList.contains('table-expanded-active')).toBe(true);
+
+    await nextTick();
+    expect(vm.tableContainerHeight).toBe(780);
+    expect(observeSpy).toHaveBeenCalledTimes(2);
+    expect(globalThis.window.dispatchEvent).toHaveBeenCalled();
+
+    // Exit expanded view restores target, overflow, classes, and re-measures
+    vm.$refs.tableWrap.clientHeight = 400;
+    vm.exitExpandedView();
+    expect(vm.isExpandedView).toBe(false);
+    expect(vm.fullscreenTeleportTarget).toBeNull();
+    expect(globalThis.document.body.style.overflow).toBe('');
+    expect(globalThis.document.body.classList.contains('table-expanded-active')).toBe(false);
+    expect(globalThis.document.documentElement.classList.contains('table-expanded-active')).toBe(false);
+
+    await nextTick();
+    expect(vm.tableContainerHeight).toBe(400);
+    expect(observeSpy).toHaveBeenCalledTimes(3);
+
+    unmount();
+    expect(disconnectSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('exits expanded view automatically on $route.fullPath change (including ?tab= switches) and on keep-alive deactivated()', async () => {
+    const fakeMainEl = { tagName: 'MAIN', className: 'v-main' };
+    globalThis.document.querySelector = vi.fn((sel) => (sel === '.v-main' ? fakeMainEl : null));
+
+    const observeSpy = vi.fn();
+    const disconnectSpy = vi.fn();
+    globalThis.window.ResizeObserver = class MockResizeObserver {
+      constructor() {}
+      observe(el) {
+        observeSpy(el);
+      }
+      disconnect() {
+        disconnectSpy();
+      }
+    };
+
+    const route = reactive({ fullPath: '/parameters/production' });
+    const { vm, deactivate, activate, unmount } = createErpTableVm(
+      {
+        tableKey: 'test_tp_route_cleanup',
+        headers,
+        items: [{ id: 1, name: 'Cat A', val: 1 }],
+      },
+      { route }
+    );
+
+    await nextTick();
+    vm.toggleExpandedView();
+    expect(vm.isExpandedView).toBe(true);
+    expect(vm.fullscreenTeleportTarget).toBe(fakeMainEl);
+    expect(globalThis.document.body.style.overflow).toBe('hidden');
+
+    // Same-route ?tab= query change must exit expanded view cleanly
+    route.fullPath = '/parameters/production?tab=details';
+    expect(vm.isExpandedView).toBe(false);
+    expect(vm.fullscreenTeleportTarget).toBeNull();
+    expect(globalThis.document.body.style.overflow).toBe('');
+
+    // Re-enter expanded view, then simulate <keep-alive> deactivated()
+    vm.toggleExpandedView();
+    expect(vm.isExpandedView).toBe(true);
+    expect(vm.fullscreenTeleportTarget).toBe(fakeMainEl);
+
+    const observeCountBeforeDeactivate = observeSpy.mock.calls.length;
+    deactivate();
+    expect(vm.isExpandedView).toBe(false);
+    expect(vm.fullscreenTeleportTarget).toBeNull();
+    expect(globalThis.document.body.style.overflow).toBe('');
+
+    // Next tick after deactivate must NOT re-attach ResizeObserver
+    await nextTick();
+    expect(observeSpy.mock.calls.length).toBe(observeCountBeforeDeactivate);
+
+    // Re-activate, expand, unmount -> watcher is unsubscribed cleanly
+    activate();
+    vm.toggleExpandedView();
+    expect(vm.isExpandedView).toBe(true);
+    unmount();
+    expect(vm.isExpandedView).toBe(false);
+    expect(vm.fullscreenTeleportTarget).toBeNull();
+    expect(vm._unwatchRoute).toBeNull();
+
+    // Route change after unmount should not throw or re-trigger anything
+    route.fullPath = '/parameters/charge';
+    expect(vm.isExpandedView).toBe(false);
+    expect(disconnectSpy).toHaveBeenCalled();
+  });
+
+  it('compiles all 6 embedded Parameter components cleanly with zero info-color violations and stacking-context cleanup', () => {
+    const embeddedComponents = [
+      {
+        relPath: 'resources/js/components/parameters/ProductionCategoryManagement/index.vue',
+        embeddedClass: '.ccm-embedded',
+      },
+      {
+        relPath: 'resources/js/components/parameters/DetailProductionCategoryManagement/index.vue',
+        embeddedClass: '.dpcm-embedded',
+      },
+      {
+        relPath: 'resources/js/components/parameters/ChargeCategoryManagement/index.vue',
+        embeddedClass: '.ccm-embedded',
+      },
+      {
+        relPath: 'resources/js/components/parameters/DetailChargeCategoryManagement/index.vue',
+        embeddedClass: '.dccm-embedded',
+      },
+      {
+        relPath: 'resources/js/components/parameters/ShippingCategoryManagement/index.vue',
+        embeddedClass: '.scm-embedded',
+      },
+      {
+        relPath: 'resources/js/components/parameters/DetailShippingCategoryManagement/index.vue',
+        embeddedClass: '.dscm-embedded',
+      },
+    ];
+
+    for (const { relPath, embeddedClass } of embeddedComponents) {
+      const fullPath = path.join(ROOT_DIR, relPath);
+      const source = fs.readFileSync(fullPath, 'utf8');
+
+      // Zero forbidden info color usages
+      expect(source).not.toMatch(/color\s*=\s*['"]info['"]/);
+      expect(source).not.toMatch(/color\s*:\s*['"]info['"]/);
+      expect(source).not.toContain('text-info');
+
+      // Belt-and-suspenders stacking context cleanup on embedded wrapper class
+      const escapedClass = embeddedClass.replace('.', '\\.');
+      expect(source).toMatch(
+        new RegExp(`${escapedClass}\\s*\\{[^}]*z-index:\\s*auto\\s*!important;[^}]*overflow:\\s*visible\\s*!important;`)
+      );
+
+      // Clean @vue/compiler-sfc compilation
+      const { descriptor, errors } = parse(source, { filename: relPath });
+      expect(errors).toEqual([]);
+      const compiledScript = compileScript(descriptor, { id: `spec-${path.basename(path.dirname(relPath))}` });
+      const compiledTpl = compileTemplate({
+        source: descriptor.template.content,
+        filename: relPath,
+        id: `spec-${path.basename(path.dirname(relPath))}`,
+        compilerOptions: { bindingMetadata: compiledScript.bindings },
+      });
+      expect(compiledTpl.errors).toEqual([]);
+      for (const styleBlock of descriptor.styles) {
+        const compiledStyle = compileStyle({
+          source: styleBlock.content,
+          filename: relPath,
+          id: `data-v-${path.basename(path.dirname(relPath))}`,
+          scoped: styleBlock.scoped,
+        });
+        expect(compiledStyle.errors).toEqual([]);
+      }
+    }
   });
 });

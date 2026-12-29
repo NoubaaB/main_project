@@ -85,6 +85,18 @@
             </v-tooltip>
           </span>
 
+          <v-btn
+            v-if="canViewQc && qualityControls.length"
+            icon
+            variant="tonal"
+            color="white"
+            size="small"
+            @click="printAllQc"
+          >
+            <v-icon size="18">mdi-printer</v-icon>
+            <v-tooltip activator="parent" location="bottom">{{ $t('qc_print_all_certificates') }}</v-tooltip>
+          </v-btn>
+
           <v-btn v-if="shipping" icon variant="tonal" color="white" size="small" @click="issueDialog = true">
             <v-icon size="18">mdi-flag-outline</v-icon>
             <v-tooltip activator="parent" location="bottom">{{ $t('record_issues') }}</v-tooltip>
@@ -101,6 +113,23 @@
     <!-- Dialogs -->
     <AuditLogDialog v-model="auditDialog" auditable-type="Shipping" :auditable-id="Number($route.params.id)" module-color="#4643a0" />
     <RecordIssueDialog v-model="issueDialog" record-type="Shipping" :record-id="Number($route.params.id)" module-color="#4643a0" />
+    <QualityControlDialog
+      v-if="canViewQc || canCreateQc"
+      v-model="qcDialogOpen"
+      source-type="shipping"
+      :source-record="shipping"
+      :initial-qc-id="qcEditId"
+      @update:model-value="v => { if (!v) qcEditId = null; }"
+      @saved="onQcMutated"
+      @deleted="onQcMutated"
+    />
+    <QcCertificatePrint
+      v-if="canViewQc"
+      ref="certPrint"
+      source-type="shipping"
+      :source-record="shipping"
+      :quality-controls="qualityControls"
+    />
 
     <!-- Delete Confirmation Dialog -->
     <v-dialog v-model="deleteDialog" max-width="440">
@@ -375,6 +404,26 @@
           </template>
         </v-data-table>
       </div>
+
+      <!-- Quality Control Section -->
+      <div v-if="showQualityControlSection" class="mt-5">
+        <QcRecordSummaryPanel
+          source-type="shipping"
+          :source-record="shipping"
+          :quality-controls="qualityControls"
+          :loading="qcLoading"
+          :can-create="canCreateQc"
+          :can-approve="canApproveQc"
+          :can-edit="canEditQc"
+          @create="openCreateQc"
+          @edit="openEditQc"
+          @approve="qc => approveQc(qc, 'approved')"
+          @reject="qc => approveQc(qc, 'rejected')"
+          @reinspection="qc => approveQc(qc, 'needs_reinspection')"
+          @print="printSingleQc"
+          @print-all="printAllQc"
+        />
+      </div>
     </v-card-text>
 
     <!-- Not Found State -->
@@ -430,18 +479,25 @@
 import axios from 'axios';
 import { useMain } from '@/stores/Main';
 import { useAuth } from '@/stores/Auth';
+import { useShippingCategory } from '@/stores/ShippingCategory';
 import mitt from '@/plugins/mitt.js';
 import { fetchSingleRecordCoalesced, extractWsPayload } from '@/utils/wsTablePatch.js';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
 import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
+import QualityControlDialog from '@/components/quality_control/QualityControlDialog.vue';
+import QcRecordSummaryPanel from '@/components/quality_control/QcRecordSummaryPanel.vue';
+import QcCertificatePrint from '@/components/quality_control/QcCertificatePrint.vue';
 
 export default {
   name: 'ViewShipping',
-  components: { AuditLogDialog, RecordIssueDialog },
+  components: { AuditLogDialog, RecordIssueDialog, QualityControlDialog, QcRecordSummaryPanel, QcCertificatePrint },
   data() {
     return {
       shipping: null,
       loading: true,
+      qcDialogOpen: false,
+      qcEditId: null,
+      qcLoading: false,
       auditDialog: false,
       issueDialog: false,
       deleteDialog: false,
@@ -464,6 +520,26 @@ export default {
     lang() { return this.main.lang?.code || 'en'; },
     canEdit() { return this.auth.hasPermission('shippings.edit'); },
     canDelete() { return this.auth.hasPermission('shippings.delete'); },
+    canViewQc() { return this.auth.hasPermission('quality_control.view'); },
+    canCreateQc() { return this.auth.hasPermission('quality_control.create'); },
+    canEditQc() { return this.auth.hasPermission('quality_control.edit'); },
+    canApproveQc() { return this.auth.hasPermission('quality_control.edit') || this.auth.hasPermission('quality_control.manage'); },
+    qualityControls() {
+      if (Array.isArray(this.shipping?.quality_controls)) return this.shipping.quality_controls.filter(Boolean);
+      if (this.shipping?.quality_control && typeof this.shipping.quality_control === 'object') return [this.shipping.quality_control];
+      return [];
+    },
+    categoryEnableQualityControl() {
+      const catId = this.shipping?.shipping_category_id || this.shipping?.shipping_category?.id;
+      const storeCat = (useShippingCategory().list || []).find(c => Number(c.id) === Number(catId));
+      if (storeCat && storeCat.enable_quality_control !== undefined) {
+        return Boolean(storeCat.enable_quality_control);
+      }
+      return Boolean(this.shipping?.shipping_category?.enable_quality_control);
+    },
+    showQualityControlSection() {
+      return Boolean(this.canViewQc && (this.categoryEnableQualityControl || this.qualityControls.length > 0));
+    },
     isInvoiced() {
       return Boolean(this.shipping?.invoice_id || this.shipping?.client_invoice?.id);
     },
@@ -607,10 +683,79 @@ export default {
         this.deleting = false;
       }
     },
+    openCreateQc() {
+      if (!this.canCreateQc) return;
+      this.qcEditId = null;
+      this.qcDialogOpen = true;
+    },
+    openEditQc(qcId) {
+      if (!this.canViewQc && !this.canEditQc) return;
+      this.qcEditId = qcId ?? null;
+      this.qcDialogOpen = true;
+    },
+    async onQcMutated() {
+      await this.fetchShipping(true);
+    },
+    printSingleQc(qc) {
+      if (!qc) return;
+      this.$refs.certPrint?.print(qc);
+    },
+    printAllQc() {
+      if (!this.qualityControls.length) return;
+      this.$refs.certPrint?.printAll();
+    },
+    async approveQc(qcOrId, status) {
+      if (!this.canApproveQc) return;
+      const qcId = typeof qcOrId === 'object' ? qcOrId?.id : qcOrId;
+      if (!qcId) return;
+      this.qcLoading = true;
+      try {
+        const res = await axios.post(`/api/quality-control/${qcId}/approve`, { approval_status: status });
+        const updatedQc = res?.data?.quality_control || null;
+        const refLabel = updatedQc?.reference_code || (typeof qcOrId === 'object' ? qcOrId?.reference_code : '') || `QC #${qcId}`;
+        this.showSummarySnackbar({
+          title: this.$t('qc_approval_updated'),
+          subtitle: `${refLabel} · ${this.$t('qc_approval_' + status)}`,
+        });
+        mitt.emit('model-changed', {
+          model: 'QualityControl',
+          action: 'updated',
+          record_id: Number(qcId),
+          shipping_id: Number(this.shipping?.id || 0),
+          record_data: updatedQc || undefined,
+          _local: true,
+        });
+        await this.fetchShipping(true);
+      } catch (e) {
+        this.showSummarySnackbar({
+          isError: true,
+          title: e?.response?.data?.message || this.$t('qc_approval_error'),
+        });
+      } finally {
+        this.qcLoading = false;
+      }
+    },
     async onMC(d) {
       if (!d) return;
       const { model, action, recordId, recordData, isLocal } = extractWsPayload(d);
       const currentId = Number(this.$route.params.id);
+
+      if (model === 'QualityControl') {
+        const shippingId = Number(recordData?.shipping_id || d.shipping_id || 0);
+        const matchesExistingQc = Number(recordId) > 0 && this.qualityControls.some(q => Number(q.id) === Number(recordId));
+        if (shippingId === currentId || matchesExistingQc) {
+          await this.fetchShipping(true);
+          if (!isLocal) {
+            const actionKey = action === 'created' ? 'record_created' : action === 'deleted' ? 'record_deleted' : 'record_updated';
+            this.showSummarySnackbar({
+              title: `${this.$t('realtime_sync')}: ${this.$t('quality_control')}`,
+              subtitle: `${this.$t(actionKey)} ${recordData?.reference_code || ('#' + (recordId || currentId))}`,
+            });
+          }
+        }
+        return;
+      }
+
       if (model !== 'Shipping' || Number(recordId) !== currentId) return;
 
       if (action === 'updated') {

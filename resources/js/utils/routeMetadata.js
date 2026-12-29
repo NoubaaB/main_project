@@ -132,6 +132,16 @@ export const MODULE_DEFINITIONS = [
     ]
   },
   {
+    key: 'quality_control',
+    sectionKey: 'quality_control',
+    fallbackSection: 'Quality Control',
+    color: '#0E7490',
+    icon: 'mdi-clipboard-check-outline',
+    routes: [
+      { name: 'quality_control', titleKey: 'quality_control_hub', fallbackTitle: 'Quality Control Hub', icon: 'mdi-clipboard-check-outline' },
+    ]
+  },
+  {
     key: 'workforce',
     sectionKey: 'workforce',
     fallbackSection: 'Workforce',
@@ -176,6 +186,7 @@ export const MODULE_DEFINITIONS = [
       { name: 'charge_management', titleKey: 'charge_management', fallbackTitle: 'Charges Setting', icon: 'mdi-shape-outline' },
       { name: 'shipping_management', titleKey: 'shipping_management', fallbackTitle: 'Shipping Setting', icon: 'mdi-tag-multiple-outline' },
       { name: 'production_management', titleKey: 'production_management', fallbackTitle: 'Production Setting', icon: 'mdi-cog-outline' },
+      { name: 'quality_management', titleKey: 'quality_management', fallbackTitle: 'Quality Management', icon: 'mdi-clipboard-check-multiple-outline', color: '#0E7490' },
       { name: 'detail_inventory_category_management', titleKey: 'detail_inventory_category_management', fallbackTitle: 'Inventory Categories', icon: 'mdi-clipboard-text-clock-outline' },
       { name: 'warehouse_transfer_category_management', titleKey: 'warehouse_transfer_category_management', fallbackTitle: 'Transfer Categories', icon: 'mdi-swap-horizontal' },
       { name: 'guano_management', titleKey: 'guano_management', fallbackTitle: 'Guano Setting', icon: 'mdi-leaf' },
@@ -498,6 +509,42 @@ export const TAB_METADATA = {
       titleKey: 'quick_templates',
       fallbackTitle: 'Starter Templates',
       icon: 'mdi-creation',
+    },
+  },
+  // 26. Quality Control Hub
+  quality_control: {
+    all: {
+      titleKey: 'qc_tab_all',
+      fallbackTitle: 'All Inspections',
+      icon: 'mdi-clipboard-list-outline',
+    },
+    pending: {
+      titleKey: 'qc_tab_pending',
+      fallbackTitle: 'Pending Approvals',
+      icon: 'mdi-clock-alert-outline',
+    },
+    analytics: {
+      titleKey: 'qc_tab_analytics',
+      fallbackTitle: 'Quality Analytics',
+      icon: 'mdi-chart-arc',
+    },
+  },
+  // 27. Param: Quality Management
+  quality_management: {
+    parameters: {
+      titleKey: 'qm_tab_parameters',
+      fallbackTitle: 'Parameters Catalog',
+      icon: 'mdi-tune-variant',
+    },
+    templates: {
+      titleKey: 'qm_tab_templates',
+      fallbackTitle: 'Inspection Templates',
+      icon: 'mdi-clipboard-text-multiple-outline',
+    },
+    policy: {
+      titleKey: 'qm_tab_policy',
+      fallbackTitle: 'QC Policy & Certificate',
+      icon: 'mdi-shield-check-outline',
     },
   },
 };

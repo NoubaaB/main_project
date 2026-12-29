@@ -59,6 +59,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(\App\Services\Charges\ChargesDomainService::class);
         $this->app->singleton(\App\Services\Production\ProductionDomainService::class);
         $this->app->singleton(\App\Services\Shippings\ShippingsDomainService::class);
+        $this->app->singleton(\App\Services\QualityControl\QualityEvaluationService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationPermissionGuard::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationAuditService::class);
         $this->app->singleton(\App\Services\Ai\Mutations\AiMutationExecutionService::class);
@@ -165,6 +166,9 @@ class AppServiceProvider extends ServiceProvider
             \App\Models\WarehouseTransfer::class,
             \App\Models\WarehouseTransferCategory::class,
             \App\Models\QualityControl::class,
+            \App\Models\QualityParameter::class,
+            \App\Models\QualityTemplate::class,
+            \App\Models\QualitySetting::class,
             \App\Models\SparePartCategory::class,
             \App\Models\SparePart::class,
             \App\Models\SparePartMovement::class,

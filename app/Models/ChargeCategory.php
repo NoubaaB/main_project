@@ -15,6 +15,7 @@ class ChargeCategory extends Model
         'enable_reception_tracking_number', 'enable_tracking_onp_numbers',
         'enable_fishery_id', 'enable_ship_id', 'enable_origin_id',
         'enable_truck_id', 'enable_suppliers', 'is_production', 'enable_invoices',
+        'enable_quality_control',
     ];
 
     protected $casts = [
@@ -27,6 +28,7 @@ class ChargeCategory extends Model
         'enable_suppliers' => 'boolean',
         'is_production' => 'boolean',
         'enable_invoices' => 'boolean',
+        'enable_quality_control' => 'boolean',
     ];
 
     public function charges()

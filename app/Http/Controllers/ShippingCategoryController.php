@@ -31,6 +31,7 @@ class ShippingCategoryController extends Controller
             'enable_clients' => 'boolean',
             'enable_direction' => 'boolean',
             'enable_invoices' => 'boolean',
+            'enable_quality_control' => 'boolean',
         ]);
         $cat = $this->withoutObserverBroadcast(['ShippingCategory'], fn () => ShippingCategory::create($data));
         $this->broadcastChange('ShippingCategory', 'created', $cat->id, $cat->toArray());
@@ -54,6 +55,7 @@ class ShippingCategoryController extends Controller
             'enable_clients' => 'boolean',
             'enable_direction' => 'boolean',
             'enable_invoices' => 'boolean',
+            'enable_quality_control' => 'boolean',
         ]);
         $this->withoutObserverBroadcast(['ShippingCategory'], fn () => $shippingCategory->update($data));
         $this->broadcastChange('ShippingCategory', 'updated', $shippingCategory->id, $shippingCategory->toArray());

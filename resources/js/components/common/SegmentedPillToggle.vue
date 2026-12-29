@@ -205,6 +205,7 @@ export default {
         '#f57c00': '#C2410C',
         '#388e3c': '#14532D', // Guano -> Deep forest green
         '#546e7a': '#1E293B', // Package -> Deep slate
+        '#0e7490': '#164E63', // Quality Control -> Deep petrol cyan
       };
       return map[clean] || '#1565C0';
     },

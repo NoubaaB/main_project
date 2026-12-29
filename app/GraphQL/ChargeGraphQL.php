@@ -60,6 +60,7 @@ type Charge {
     trucks: [Truck]
     detail_charges: [DetailCharge]
     quality_control: QualityControlSummary
+    quality_controls: [QualityControlSummary]
     observation: String
     description: String
     tva_rate: Float
@@ -77,6 +78,7 @@ type ChargeCategory {
     name_en: String
     name_es: String
     is_production: Boolean
+    enable_quality_control: Boolean
     description: String
 }
 
@@ -162,6 +164,9 @@ GQL;
                 ];
                 if (method_exists(Charge::class, 'qualityControl')) {
                     $relations[] = 'qualityControl';
+                }
+                if (method_exists(Charge::class, 'qualityControls')) {
+                    $relations[] = 'qualityControls';
                 }
 
                 $charge = Charge::with($relations)->find($args['id'] ?? null);

@@ -85,6 +85,16 @@ class Charge extends Model
         return $this->hasOne(Production::class);
     }
 
+    public function qualityControls()
+    {
+        return $this->hasMany(QualityControl::class, 'charge_id');
+    }
+
+    public function qualityControl()
+    {
+        return $this->hasOne(QualityControl::class, 'charge_id')->latestOfMany();
+    }
+
     public function supplierInvoice()
     {
         return $this->belongsTo(SupplierInvoice::class, 'invoice_id');

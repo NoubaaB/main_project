@@ -694,6 +694,8 @@ function computeNavStyleCacheWorker(descriptors, isDark) {
     '#00838f': '#22D3EE',
     '#006064': '#22D3EE',
     '#00acc1': '#22D3EE',
+    '#0e7490': '#22D3EE',
+    '#164e63': '#22D3EE',
     '#f9a825': '#FDE047',
     '#f57f17': '#FDE047',
     '#388e3c': '#4ADE80',
@@ -729,6 +731,8 @@ function computeNavStyleCacheWorker(descriptors, isDark) {
     '#00838f': '#0E7490',
     '#006064': '#0E7490',
     '#00acc1': '#0E7490',
+    '#0e7490': '#164E63',
+    '#164e63': '#164E63',
     '#f9a825': '#B45309',
     '#f57f17': '#B45309',
     '#388e3c': '#15803D',
@@ -1171,6 +1175,14 @@ export default {
               url: 'spare_parts_management',
               perm: 'spare_parts.view'
             },
+            {
+              id: 'quality_control',
+              icon: 'mdi-clipboard-check-outline',
+              title: t('quality_control'),
+              color: '#0E7490',
+              url: 'quality_control',
+              perm: 'quality_control.view'
+            },
           ]
         },
         {
@@ -1252,6 +1264,7 @@ export default {
                 ['mdi-shape-outline', t('charge_management'), 'charge_management', 'settings.charges', '#42A5F5'],
                 ['mdi-tag-multiple-outline', t('shipping_management'), 'shipping_management', 'settings.shippings', '#4643a0'],
                 ['mdi-factory', t('production_management'), 'production_management', 'settings.production', '#00897B'],
+                ['mdi-clipboard-check-multiple-outline', t('quality_management'), 'quality_management', 'settings.quality', '#0E7490'],
                 ['mdi-clipboard-text-clock-outline', t('detail_inventory_category_management'), 'detail_inventory_category_management', 'settings.inventory_categories', '#6D4C41'],
                 ['mdi-swap-horizontal', t('warehouse_transfer_category_management'), 'warehouse_transfer_category_management', 'settings.transfer_categories', '#F9A825'],
                 ['mdi-leaf', t('guano_management'), 'guano_management', 'settings.guano', '#388E3C'],
@@ -1659,6 +1672,8 @@ export default {
         user: this.lang === 'es' ? 'Usuario' : this.lang === 'fr' ? 'Utilisateur' : 'User',
         accounting_fec: this.lang === 'es' ? 'FEC y Contabilidad' : this.lang === 'fr' ? 'FEC & Comptabilité' : 'FEC & Accounting',
         audit_log_center: this.lang === 'es' ? 'Centro de Auditoría' : this.lang === 'fr' ? 'Centre d\'Audit' : 'Audit Log Center',
+        quality_control: this.lang === 'es' ? 'Control de Calidad' : this.lang === 'fr' ? 'Contrôle Qualité' : 'Quality Control',
+        quality_management: this.lang === 'es' ? 'Gestión de Calidad' : this.lang === 'fr' ? 'Gestion de la Qualité' : 'Quality Management',
       };
 
       if (this.$te && this.$te(key)) {

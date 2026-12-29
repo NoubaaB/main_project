@@ -11,6 +11,7 @@ class AppResolver
             ProductionGraphQL::getResolvers(),
             ChargeGraphQL::getResolvers(),
             ShippingGraphQL::getResolvers(),
+            QualityControlGraphQL::getResolvers(),
             InvoiceGraphQL::getResolvers(),
             SettlementGraphQL::getResolvers(),
             OrderTransferGraphQL::getResolvers(),

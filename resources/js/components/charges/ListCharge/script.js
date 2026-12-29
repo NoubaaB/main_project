@@ -31,6 +31,7 @@ import {
   hasMissedWsSince,
   extractWsPayload,
 } from '@/utils/wsTablePatch.js';
+import { summarizeRecordQc, QC_ACCENT } from '@/utils/qcEvaluation';
 export default {
   name: 'ListCharge',
   components: {
@@ -111,6 +112,12 @@ export default {
     main() { return useMain() },
     canCreateCharge() {
       return useAuth().hasPermission('charges.create');
+    },
+    canViewQc() {
+      return useAuth().hasPermission('quality_control.view');
+    },
+    canCreateQc() {
+      return useAuth().hasPermission('quality_control.create');
     },
     canCreatePaymentOrder() {
       const auth = useAuth();
@@ -285,7 +292,7 @@ export default {
         { title: this.$t('total_weight_invoice'), key: '_total_weight_invoice', align: 'center' },
         { title: this.$t('total_price'), key: 'total_price', align: 'center' },
         { title: this.$t('invoice_state'), key: '_invoice_state', align: 'center' },
-        { title: this.$t('quality_control'), key: '_qc_status', align: 'center' },
+        { title: this.$t('quality_control'), key: '_qc_status', align: 'center', width: 130 },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, fixed: true, width: 172 },
       ]
     },
@@ -858,10 +865,106 @@ export default {
       if (prev._cachedGroupDetails) delete prev._cachedGroupDetails;
       if (prev._cachedGroupDetailsVersion !== undefined) delete prev._cachedGroupDetailsVersion;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
-      if (mapped.quality_control === undefined && prev._qc !== undefined) {
+      if (!mapped._qc_loaded && prev._qc_loaded) {
+        mapped.quality_controls = prev.quality_controls;
         mapped.quality_control = prev.quality_control;
         mapped._qc = prev._qc;
+        mapped._qc_summary = prev._qc_summary;
         mapped._qc_status = prev._qc_status;
+        mapped._qc_loaded = prev._qc_loaded;
+      }
+    },
+    _normalizeQcList(record) {
+      if (Array.isArray(record?.quality_controls)) {
+        return record.quality_controls.filter(Boolean);
+      }
+      if (record?.quality_control && typeof record.quality_control === 'object') {
+        return [record.quality_control];
+      }
+      return [];
+    },
+    _buildQcRowFields(record) {
+      const qcLoaded = Boolean(
+        record && (
+          Array.isArray(record.quality_controls) ||
+          Object.prototype.hasOwnProperty.call(record, 'quality_controls') ||
+          (record.quality_control && typeof record.quality_control === 'object')
+        )
+      );
+      const qcList = this._normalizeQcList(record);
+      const summary = summarizeRecordQc(qcList);
+      const hasQc = Boolean(summary && summary.count > 0);
+      const statusLabel = hasQc
+        ? (summary.labelKey ? this.$t(summary.labelKey) : (summary.conformity_status || summary.overall_grade || null))
+        : null;
+      return {
+        quality_controls: qcList,
+        quality_control: summary?.latest || record?.quality_control || null,
+        _qc: summary?.latest || record?.quality_control || null,
+        _qc_summary: summary || {
+          count: 0,
+          latest: null,
+          conformity_status: null,
+          conformity_score: null,
+          overall_grade: null,
+          decision: null,
+          approval_status: null,
+          badgeColor: QC_ACCENT,
+          badgeIcon: 'mdi-clipboard-plus-outline',
+          labelKey: null,
+        },
+        _qc_status: statusLabel,
+        _qc_loaded: qcLoaded,
+      };
+    },
+    _applyQcUpdateToList(targetId, action, qcPayload, qcIdFallback = 0) {
+      const parentId = Number(targetId || 0);
+      const qcId = Number(qcPayload?.id || qcIdFallback || 0);
+      let idx = -1;
+      if (parentId > 0) {
+        idx = this.charges.findIndex(c => Number(c.id) === parentId);
+      } else if (action === 'deleted' && qcId > 0) {
+        idx = this.charges.findIndex(c =>
+          (Array.isArray(c.quality_controls) && c.quality_controls.some(q => Number(q.id) === qcId)) ||
+          Number(c.quality_control?.id || c._qc?.id || 0) === qcId
+        );
+      }
+      if (idx === -1) return null;
+
+      const existing = this.charges[idx];
+      const prevList = this._normalizeQcList(existing);
+      let nextList;
+      if (action === 'deleted') {
+        nextList = qcId > 0 ? prevList.filter(q => Number(q.id) !== qcId) : [];
+      } else if (qcPayload && typeof qcPayload === 'object') {
+        const recQcId = Number(qcPayload.id || qcId || 0);
+        const existingQcIdx = recQcId > 0 ? prevList.findIndex(q => Number(q.id) === recQcId) : -1;
+        if (existingQcIdx >= 0) {
+          nextList = [...prevList];
+          nextList.splice(existingQcIdx, 1, { ...prevList[existingQcIdx], ...qcPayload });
+        } else {
+          nextList = [qcPayload, ...prevList];
+        }
+      } else {
+        return { needsRefetchId: Number(existing.id), parentId: Number(existing.id) };
+      }
+
+      const qcFields = this._buildQcRowFields({ ...existing, quality_controls: nextList });
+      const updatedRow = {
+        ...existing,
+        ...qcFields,
+      };
+      this.charges.splice(idx, 1, updatedRow);
+      if (this.qcTargetCharge && Number(this.qcTargetCharge.id) === Number(existing.id)) {
+        this.qcTargetCharge = updatedRow;
+      }
+      return { patched: true, parentId: Number(existing.id) };
+    },
+    _refreshQcLabelsForLang() {
+      for (const row of (this.charges || [])) {
+        if (row?._qc_summary?.count > 0 && row._qc_summary.labelKey) {
+          row._qc_status = this.$t(row._qc_summary.labelKey);
+        }
       }
     },
     async _fetchAndPatchSingleCharge(id, action, isLocal = false, suppressNotify = false) {
@@ -968,19 +1071,14 @@ export default {
         }
       } else if (model === 'QualityControl') {
         const chargeId = Number(recordData?.charge_id || d.charge_id || 0);
-        if (!chargeId) return;
-        const idx = this.charges.findIndex(c => Number(c.id) === chargeId);
-        if (idx === -1) return;
-        const existing = this.charges[idx];
-        const nextQc = action === 'deleted' ? null : (recordData || existing._qc);
-        this.charges.splice(idx, 1, {
-          ...existing,
-          quality_control: nextQc,
-          _qc: nextQc,
-          _qc_status: nextQc ? nextQc.status : null,
-        });
+        const res = this._applyQcUpdateToList(chargeId, action, recordData, recordId);
+        if (!res) return;
+        if (res.needsRefetchId) {
+          this._fetchAndPatchSingleCharge(res.needsRefetchId, 'updated', isOwnActor);
+          return;
+        }
         this._syncWorkerAfterPatch();
-        if (!isOwnActor) this._notifyWsSync(action, chargeId, 'QC');
+        if (!isOwnActor) this._notifyWsSync(action, res.parentId, 'QC');
       } else if (model === 'FishProcessType' || model === 'FishType' || model === 'FishFamily') {
         this._syncCatalogRefsOnRows(model, recordData);
         this._invalidateDetailFilterCache(true);
@@ -1031,8 +1129,7 @@ export default {
         _trucks: (c.trucks || []).map(t => t.registration_plate || t.name || t[`name_${lang}`] || t.matricule || '').filter(Boolean).join(', ') || '-',
         _invoice_state: c.supplier_invoice ? (c.supplier_invoice.tracking_numbers || []).join(', ') : null,
         _is_invoiced: invoiceIds.length > 0,
-        _qc_status: c.quality_control ? c.quality_control.status : null,
-        _qc: c.quality_control || null,
+        ...this._buildQcRowFields(c),
       };
     },
     onDateRangeChange(val) {
@@ -1134,6 +1231,12 @@ export default {
     cellText(key, item) {
       if (key === 'charge_category_id') return this.catName(item.charge_category_id);
       if (key === 'date') return this.main.formateDate(item.date);
+      if (key === '_qc_status') {
+        if (item?._qc_summary?.count > 0) {
+          return item._qc_summary.labelKey ? this.$t(item._qc_summary.labelKey) : (item._qc_status || '-');
+        }
+        return item?._qc_status || '-';
+      }
       const v = item[key]; return v == null ? '-' : String(v);
     },
     filterOpts(key) {
@@ -1381,7 +1484,13 @@ export default {
       };
     },
     catHasProduction(charge) { const cat = this.cats.find(c => c.id === charge.charge_category_id); return cat && cat.is_production },
-    catHasQualityControl(charge) { const cat = this.cats.find(c => c.id === charge.charge_category_id); return cat && cat.enable_quality_control },
+    catHasQualityControl(charge) {
+      const storeCat = this.cats.find(c => Number(c.id) === Number(charge?.charge_category_id));
+      if (storeCat && storeCat.enable_quality_control !== undefined) {
+        return Boolean(storeCat.enable_quality_control);
+      }
+      return Boolean(charge?.charge_category?.enable_quality_control);
+    },
     clearAdvFilters() {
       this.advFilter = {
         articleTypes: [],
@@ -1753,19 +1862,23 @@ export default {
         }
       }
 
-      workflowItems.push({
-        title: this.$t('qc_inspection'),
-        icon: 'mdi-clipboard-check-outline',
-        color: '#00838F',
-        shortcut: 'Alt + Q',
-        action: () => this.openQcDialog(item)
-      });
+      if (this.catHasQualityControl(item) && this.auth.hasPermission('quality_control.view')) {
+        workflowItems.push({
+          title: this.$t('qc_inspection'),
+          icon: 'mdi-clipboard-check-outline',
+          color: QC_ACCENT,
+          shortcut: 'Alt + Q',
+          action: () => this.openQcDialog(item)
+        });
+      }
 
-      sections.push({
-        key: 'workflows',
-        subheader: this.$t('workflows_quality'),
-        items: workflowItems
-      });
+      if (workflowItems.length > 0) {
+        sections.push({
+          key: 'workflows',
+          subheader: this.$t('workflows_quality'),
+          items: workflowItems
+        });
+      }
 
       // 3. Tracking & Audit
       const trackingItems = [
@@ -1862,6 +1975,7 @@ export default {
       }
     },
     currentLang() {
+      this._refreshQcLabelsForLang();
       this._invalidateDetailFilterCache(false);
       if (this._hasLoaded || (this.charges && this.charges.length)) {
         this._syncWorkerAfterPatch(50);

@@ -26,6 +26,7 @@ import { useRole } from "./Role";
 import { useCompanySettings } from "./CompanySettings";
 import { useCustomChart } from "./CustomChart";
 import { useStaticCharge } from "./StaticCharge";
+import { useQualityControl } from "./QualityControl";
 import { clearAppCachesOnAuthBoundary } from "@/services/pwaCacheCleanup";
 
 export const ACCOUNTING_FEC_PERMISSIONS = [
@@ -133,6 +134,7 @@ export const useAuth = defineStore("Auth", {
       company_settings: useCompanySettings(),
       custom_chart: useCustomChart(),
       static_charge: useStaticCharge(),
+      quality_control: useQualityControl(),
     };
   },
   actions: {
@@ -250,6 +252,12 @@ export const useAuth = defineStore("Auth", {
       this.custom_chart.list = response.data.custom_charts || [];
       // Static charges
       this.static_charge.list = response.data.static_charges || [];
+      // Quality Control parameters, templates & policy settings
+      this.quality_control.hydrateBootstrap({
+        quality_parameters: response.data.quality_parameters,
+        quality_templates: response.data.quality_templates,
+        quality_settings: response.data.quality_settings,
+      });
     },
     /**
      * Debounced + coalesced refresh of all bootstrap reference Pinia stores (and current user permissions)

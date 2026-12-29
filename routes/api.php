@@ -120,12 +120,35 @@ Route::middleware(["auth:sanctum"])->group(
         Route::post("charge-reminders/{reminder}/cancel", [ChargeReminderController::class, "cancel"])->whereNumber('reminder');
         Route::delete("charge-reminders/{reminder}", [ChargeReminderController::class, "cancel"])->whereNumber('reminder');
 
-        // Quality Control
+        // Quality Control (Legacy routes — KEEP exact middlewares unchanged!)
         Route::get("quality-control/{production}", [App\Http\Controllers\QualityControlController::class, "show"])->middleware('check.permission:quality_control.view|production.view');
         Route::post("quality-control", [App\Http\Controllers\QualityControlController::class, "store"])->middleware('check.permission:quality_control.create');
         Route::put("quality-control/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "update"])->middleware('check.permission:quality_control.edit');
         Route::delete("quality-control/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "destroy"])->middleware('check.permission:quality_control.delete');
         Route::post("quality-control/{qualityControl}/approve", [App\Http\Controllers\QualityControlController::class, "approve"])->middleware('check.permission:quality_control.edit|quality_control.manage');
+
+        // Quality Control Hub & Multi-Source Endpoints
+        Route::get("quality-controls/by-source/{sourceType}/{sourceId}", [App\Http\Controllers\QualityControlController::class, "bySource"])->whereNumber('sourceId');
+        Route::get("quality-controls/source-options/{sourceType}", [App\Http\Controllers\QualityControlController::class, "sourceOptions"])->middleware('check.permission:quality_control.create|quality_control.edit');
+        Route::get("quality-controls", [App\Http\Controllers\QualityControlController::class, "index"])->middleware('check.permission:quality_control.view|production.view');
+        Route::get("quality-controls/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "showRecord"])->whereNumber('qualityControl')->middleware('check.permission:quality_control.view|production.view');
+
+        // Quality Management in Parameters (Parameters, Templates, Policy Settings)
+        Route::get("quality-parameters", [App\Http\Controllers\QualityParameterController::class, "index"])->middleware('check.permission:quality_control.view|production.view|charges.view|shippings.view|settings.quality|settings.manage');
+        Route::post("quality-parameters/reorder", [App\Http\Controllers\QualityParameterController::class, "reorder"])->middleware('check.permission:settings.quality|settings.manage');
+        Route::post("quality-parameters", [App\Http\Controllers\QualityParameterController::class, "store"])->middleware('check.permission:settings.quality|settings.manage');
+        Route::put("quality-parameters/{qualityParameter}", [App\Http\Controllers\QualityParameterController::class, "update"])->whereNumber('qualityParameter')->middleware('check.permission:settings.quality|settings.manage');
+        Route::match(['patch', 'post'], "quality-parameters/{qualityParameter}/toggle-active", [App\Http\Controllers\QualityParameterController::class, "toggleActive"])->whereNumber('qualityParameter')->middleware('check.permission:settings.quality|settings.manage');
+        Route::delete("quality-parameters/{qualityParameter}", [App\Http\Controllers\QualityParameterController::class, "destroy"])->whereNumber('qualityParameter')->middleware('check.permission:settings.quality|settings.manage');
+
+        Route::get("quality-templates", [App\Http\Controllers\QualityTemplateController::class, "index"])->middleware('check.permission:quality_control.view|production.view|charges.view|shippings.view|settings.quality|settings.manage');
+        Route::post("quality-templates", [App\Http\Controllers\QualityTemplateController::class, "store"])->middleware('check.permission:settings.quality|settings.manage');
+        Route::put("quality-templates/{qualityTemplate}", [App\Http\Controllers\QualityTemplateController::class, "update"])->whereNumber('qualityTemplate')->middleware('check.permission:settings.quality|settings.manage');
+        Route::delete("quality-templates/{qualityTemplate}", [App\Http\Controllers\QualityTemplateController::class, "destroy"])->whereNumber('qualityTemplate')->middleware('check.permission:settings.quality|settings.manage');
+
+        Route::get("quality-settings", [App\Http\Controllers\QualitySettingController::class, "index"])->middleware('check.permission:quality_control.view|production.view|charges.view|shippings.view|settings.quality|settings.manage');
+        Route::put("quality-settings", [App\Http\Controllers\QualitySettingController::class, "update"])->middleware('check.permission:settings.quality|settings.manage');
+        Route::post("quality-settings/reset", [App\Http\Controllers\QualitySettingController::class, "reset"])->middleware('check.permission:settings.quality|settings.manage');
 
         // Charge Categories
         Route::get("charge-categories", [App\Http\Controllers\ChargeCategoryController::class, "index"])->middleware('check.permission:charges.view|settings.charges|settings.manage|dashboard.view');

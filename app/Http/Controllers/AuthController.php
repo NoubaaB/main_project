@@ -543,6 +543,15 @@ class AuthController extends Controller implements HasMiddleware
             $trucks = Truck::all();
             $fish_process_types = FishProcessType::all();
             $roles = \App\Models\Role::withCount('users')->get();
+            $quality_parameters = \Illuminate\Support\Facades\Schema::hasTable('quality_parameters')
+                ? \App\Models\QualityParameter::query()->ordered()->get()
+                : collect();
+            $quality_templates = \Illuminate\Support\Facades\Schema::hasTable('quality_templates')
+                ? \App\Models\QualityTemplate::query()->ordered()->get()
+                : collect();
+            $quality_settings = \Illuminate\Support\Facades\Schema::hasTable('quality_settings')
+                ? \App\Models\QualitySetting::current()
+                : null;
 
             return [
                 "suppliers" => $suppliers,
@@ -568,6 +577,9 @@ class AuthController extends Controller implements HasMiddleware
                 "detail_inventory_categories" => $detail_inventory_categories,
                 "warehouse_transfer_categories" => $warehouse_transfer_categories,
                 "roles" => $roles,
+                "quality_parameters" => $quality_parameters,
+                "quality_templates" => $quality_templates,
+                "quality_settings" => $quality_settings,
                 "custom_charts" => CustomChart::with('series')->where('is_active', true)->orderBy('display_order')->get(),
                 "static_charges" => StaticCharge::orderBy('created_at', 'desc')->get(),
             ];

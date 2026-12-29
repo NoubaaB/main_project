@@ -2801,7 +2801,7 @@ export default {
         user_management: '#AD1457',
         charges: '#42A5F5',
         production: '#00897B',
-        quality_control: '#26A69A',
+        quality_control: '#0E7490',
         shippings: '#4643A0',
         warehouses: '#A21EE5',
         warehouse_transfers: '#F9A825',

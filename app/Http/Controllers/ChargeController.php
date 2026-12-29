@@ -180,7 +180,11 @@ class ChargeController extends Controller
             'fishery',
             'ship',
             'origin',
-            'production',
+            'production.qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date',
+            'qualityControls.items.parameter',
+            'qualityControls.creator:id,name',
+            'qualityControls.approver:id,name',
+            'qualityControls.template:id,code,name_fr,name_en,name_es',
             'supplierInvoice',
         ]);
         return response()->json(['charge' => $charge]);
@@ -388,6 +392,9 @@ class ChargeController extends Controller
         if (method_exists($charge, 'qualityControl')) {
             $relations[] = 'qualityControl';
         }
+        if (method_exists($charge, 'qualityControls')) {
+            $relations[] = 'qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date';
+        }
         return $relations;
     }
 
@@ -400,7 +407,9 @@ class ChargeController extends Controller
             'fishery',
             'ship',
             'origin',
-            'production',
+            'production.qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date',
+            'qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date',
+            'qualityControl',
             'supplierInvoice',
             'detailCharges.detailChargeCategory',
             'detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),

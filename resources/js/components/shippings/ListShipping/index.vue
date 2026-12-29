@@ -1587,6 +1587,58 @@
                   </v-tooltip>
                   <v-chip v-else size="x-small" color="grey" variant="tonal" prepend-icon="mdi-close-circle-outline">{{ $t('not_invoiced') }}</v-chip>
                 </template>
+                <template v-else-if="h.key==='_qc_status'">
+                  <template v-if="catHasQualityControl(item)">
+                    <v-tooltip v-if="item._qc_summary && item._qc_summary.count > 0" location="top">
+                      <template #activator="{ props: qcTip }">
+                        <v-chip
+                          v-bind="qcTip"
+                          size="x-small"
+                          :color="item._qc_summary.badgeColor || '#0E7490'"
+                          variant="tonal"
+                          :prepend-icon="item._qc_summary.badgeIcon || 'mdi-clipboard-check-outline'"
+                          class="font-weight-bold"
+                          :class="{ 'cursor-pointer': canViewQc }"
+                          @click.stop="canViewQc && openQcDialog(item)"
+                        >
+                          <span>{{ item._qc_summary.labelKey ? $t(item._qc_summary.labelKey) : item._qc_status }}</span>
+                          <span v-if="item._qc_summary.conformity_score != null" class="ml-1 opacity-80">
+                            · {{ Math.round(Number(item._qc_summary.conformity_score)) }}%
+                          </span>
+                          <span v-if="item._qc_summary.count > 1" class="ml-1 font-weight-black">
+                            ({{ item._qc_summary.count }})
+                          </span>
+                        </v-chip>
+                      </template>
+                      <div class="text-caption">
+                        <div class="font-weight-bold">
+                          {{ item._qc_summary.latest?.reference_code || $t('quality_control') }}
+                          <span v-if="item._qc_summary.count > 1"> · {{ item._qc_summary.count }}</span>
+                        </div>
+                        <div v-if="item._qc_summary.overall_grade">{{ $t('qc_overall_grade') }}: {{ $t('qc_grade_' + item._qc_summary.overall_grade) }}</div>
+                        <div v-if="item._qc_summary.decision">{{ $t('qc_decision') }}: {{ $t('qc_decision_' + item._qc_summary.decision) }}</div>
+                        <div v-if="item._qc_summary.approval_status">{{ $t('qc_approval_status') }}: {{ $t('qc_approval_' + item._qc_summary.approval_status) }}</div>
+                      </div>
+                    </v-tooltip>
+                    <v-tooltip v-else-if="canCreateQc" location="top">
+                      <template #activator="{ props: qcAddTip }">
+                        <v-btn
+                          v-bind="qcAddTip"
+                          icon
+                          size="x-small"
+                          variant="tonal"
+                          color="#0E7490"
+                          @click.stop="openQcDialog(item)"
+                        >
+                          <v-icon size="14">mdi-clipboard-plus-outline</v-icon>
+                        </v-btn>
+                      </template>
+                      <span>{{ $t('qc_new_inspection') }}</span>
+                    </v-tooltip>
+                    <span v-else class="text-grey">-</span>
+                  </template>
+                  <span v-else class="text-grey">-</span>
+                </template>
                 <template v-else-if="h.key==='actions'">
                   <div class="ls-actions-wrapper">
                     <v-btn
@@ -1787,6 +1839,7 @@
   <v-dialog v-model="deleteDialog" max-width="450"><v-card class="rounded-xl"><v-card-title class="pa-5 pb-2 d-flex align-center"><v-icon color="error" class="mr-2">mdi-alert-circle-outline</v-icon>{{ $t('confirm_delete') }}</v-card-title><v-card-text class="pa-5 pt-2">{{ deleteBulk?$t('confirm_bulk_delete_message',{count:selected.length}):$t('confirm_delete_sell_message') }}</v-card-text><v-card-actions class="pa-5 pt-0"><v-spacer></v-spacer><v-btn color="red-lighten-1" @click="deleteDialog=false" variant="text" rounded>{{ $t('cancel') }}</v-btn><v-btn color="error" variant="flat" rounded @click="execDelete" :loading="deleting">{{ $t('delete') }}</v-btn></v-card-actions></v-card></v-dialog>
 </v-card>
 <BulkUpdateDialog v-model="showBulkEdit" module="shipping" :selected-records="selectedShippingRecords" module-color="#4643a0" @updated="onBulkUpdated" />
+<QualityControlDialog v-model="qcDialogOpen" source-type="shipping" :source-record="qcTargetShipping" @saved="onQcSaved" @deleted="onQcDeleted" />
 <AuditLogDialog v-model="auditLogDialogOpen" auditable-type="Shipping" :auditable-id="auditLogRecordId" module-color="#4643a0" />
 <RecordIssueDialog v-model="issueDialogOpen" record-type="Shipping" :record-id="issueDialogRecordId" module-color="#4643a0" @issue-changed="_fetchIssueCounts('Shipping')" />
 
@@ -1868,6 +1921,7 @@ import script from './script.js';
 import virtualTableMixin from '@/utils/virtualTableMixin.js';
 import tableConfigMixin from '@/utils/tableConfigMixin.js';
 import AddShipping from '../AddShipping/index.vue';
+import QualityControlDialog from '@/components/quality_control/QualityControlDialog.vue';
 import AuditLogDialog from '@/components/shared/AuditLogDialog.vue';
 import RecordIssueDialog from '@/components/shared/RecordIssueDialog.vue';
 import SegmentedPillToggle from '@/components/common/SegmentedPillToggle.vue';
@@ -1876,6 +1930,7 @@ import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import BulkUpdateDialog from '@/components/common/BulkUpdateDialog.vue';
 import { createSegmentedTabMixin } from '@/composables/useSegmentedTabRoute';
 import { useAuth } from '@/stores/Auth';
+import { QC_ACCENT } from '@/utils/qcEvaluation';
 
 const shippingTabMixin = createSegmentedTabMixin({
   routeNames: 'list_shipping',
@@ -1892,11 +1947,42 @@ const shippingTabMixin = createSegmentedTabMixin({
 export default {
   ...script,
   mixins: [virtualTableMixin, tableConfigMixin, shippingTabMixin],
-  components:{...script.components,AddShipping,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,BulkUpdateDialog},
-  data(){return{...script.data.call(this),activeTab:0,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,sellTabs:[{value:0,label:'list_shipping',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('shippings.create')?[{value:1,label:'add_shipping',icon:'mdi-sticker-plus-outline'}]:[])]}},
-  computed:{...script.computed,auth(){return useAuth()}},
+  components:{...script.components,AddShipping,QualityControlDialog,AuditLogDialog,RecordIssueDialog,SegmentedPillToggle,TableColumnFilter,TableColumnManager,BulkUpdateDialog},
+  data(){return{...script.data.call(this),activeTab:0,qcDialogOpen:false,qcTargetShipping:null,auditLogDialogOpen:false,auditLogRecordId:0,issueDialogOpen:false,issueDialogRecordId:0,sellTabs:[{value:0,label:'list_shipping',icon:'mdi-view-list-outline'},...(useAuth().hasPermission('shippings.create')?[{value:1,label:'add_shipping',icon:'mdi-sticker-plus-outline'}]:[])]}},
+  computed:{
+    ...script.computed,
+    auth(){return useAuth()},
+    defaultColWidths() {
+      return {
+        ...tableConfigMixin.computed.defaultColWidths.call(this),
+        _qc_status: 130,
+      };
+    },
+  },
   methods:{
     ...script.methods,
+    openQcDialog(item) {
+      if (!item || !this.catHasQualityControl(item)) return;
+      if (!this.auth.hasPermission('quality_control.view') && !this.auth.hasPermission('quality_control.create')) return;
+      this.qcTargetShipping = item;
+      this.qcDialogOpen = true;
+    },
+    onQcSaved(qc) {
+      const targetId = Number(qc?.shipping_id || this.qcTargetShipping?.id || 0);
+      if (!targetId) return;
+      if (qc && typeof qc === 'object') {
+        const res = this._applyQcUpdateToList(targetId, 'updated', qc);
+        if (res?.patched) this._syncWorkerAfterPatch();
+      }
+      this._fetchAndPatchSingleShipping(targetId, 'updated', true);
+    },
+    onQcDeleted(qcId) {
+      const targetId = Number(this.qcTargetShipping?.id || 0);
+      if (!targetId && !qcId) return;
+      const res = this._applyQcUpdateToList(targetId, 'deleted', null, qcId);
+      if (res?.patched) this._syncWorkerAfterPatch();
+      if (targetId) this._fetchAndPatchSingleShipping(targetId, 'updated', true);
+    },
     openAuditLog(id){this.auditLogRecordId=id;this.auditLogDialogOpen=true},
     openIssueDialog(id){this.issueDialogRecordId=id;this.issueDialogOpen=true},
     copyToClipboard(text) {
@@ -1961,11 +2047,11 @@ export default {
 
       // 2. Workflows & Quality
       const workflowItems = [];
-      if (typeof this.openQcDialog === 'function') {
+      if (this.catHasQualityControl(item) && this.auth.hasPermission('quality_control.view')) {
         workflowItems.push({
           title: this.$t('qc_inspection'),
           icon: 'mdi-clipboard-check-outline',
-          color: '#00838F',
+          color: QC_ACCENT,
           shortcut: 'Alt + Q',
           action: () => this.openQcDialog(item)
         });

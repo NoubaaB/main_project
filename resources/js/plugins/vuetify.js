@@ -57,6 +57,7 @@ export const lightTheme = {
         guano: '#388E3C',
         package: '#546E7A',
         spare_parts: '#2563EB',
+        quality_control: '#0E7490',
     },
     variables: {
         'border-color': '#0F172A',
@@ -97,6 +98,7 @@ export const darkTheme = {
         guano: '#388E3C',
         package: '#546E7A',
         spare_parts: '#2563EB',
+        quality_control: '#0E7490',
     },
     variables: {
         'border-color': '#FFFFFF',

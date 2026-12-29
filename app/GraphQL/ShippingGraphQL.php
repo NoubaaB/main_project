@@ -62,6 +62,7 @@ type Shipping {
     tracking_onp_numbers: [String]
     trucks: [Truck]
     detail_shippings: [DetailShipping]
+    quality_controls: [QualityControlSummary]
     observation: String
     description: String
     created_at: String
@@ -74,6 +75,7 @@ type ShippingCategory {
     name_fr: String
     name_en: String
     name_es: String
+    enable_quality_control: Boolean
     description: String
 }
 
@@ -150,6 +152,7 @@ GQL;
                     'detailShippings.warehouse',
                     'detailShippings.packageType',
                     'detailShippings.truck',
+                    'qualityControls',
                 ])->find($args['id'] ?? null);
 
                 return $shipping ? $shipping->toArray() : null;

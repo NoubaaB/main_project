@@ -146,6 +146,10 @@ class ShippingController extends Controller
             'fishery',
             'ship',
             'origin',
+            'qualityControls.items.parameter',
+            'qualityControls.creator:id,name',
+            'qualityControls.approver:id,name',
+            'qualityControls.template:id,code,name_fr,name_en,name_es',
         ]);
         return response()->json(['shipping' => $shipping]);
     }
@@ -295,6 +299,7 @@ class ShippingController extends Controller
             'ship',
             'origin',
             'clientInvoice',
+            'qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date',
             'detailShippings.detailShippingCategory',
             'detailShippings.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailShippings.warehouse',
@@ -313,6 +318,7 @@ class ShippingController extends Controller
             'ship',
             'origin',
             'clientInvoice',
+            'qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date',
             'detailShippings.detailShippingCategory',
             'detailShippings.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailShippings.warehouse',

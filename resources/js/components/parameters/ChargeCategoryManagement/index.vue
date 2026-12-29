@@ -94,6 +94,11 @@
             {{ item.enable_invoices ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
           </v-icon>
         </template>
+        <template #[`item.enable_quality_control`]="{ item }">
+          <v-icon :color="item.enable_quality_control ? 'success' : 'grey'" size="20">
+            {{ item.enable_quality_control ? 'mdi-check-circle' : 'mdi-close-circle-outline' }}
+          </v-icon>
+        </template>
         <template #[`item.charges_count`]="{ item }">
           <v-chip color="#42A5F5" size="small" variant="tonal" class="fnm-currency-num font-weight-bold">{{ item.charges_count || 0 }}</v-chip>
         </template>
@@ -276,8 +281,9 @@ export default {
         { key: 'enable_truck_id', label: 'enable_truck', icon: 'mdi-truck', activeColor: '#607D8B' },
         { key: 'is_production', label: 'is_production', icon: 'mdi-factory', activeColor: '#009688' },
         { key: 'enable_invoices', label: 'enable_invoices', icon: 'mdi-file-document-outline', activeColor: '#FF5722' },
+        { key: 'enable_quality_control', label: 'qc_enable_quality_control', icon: 'mdi-clipboard-check-outline', activeColor: '#0E7490' },
       ],
-      booleanKeys: ['enable_reception_tracking_number', 'enable_tracking_onp_numbers', 'enable_suppliers', 'enable_fishery_id', 'enable_ship_id', 'enable_origin_id', 'enable_truck_id', 'is_production', 'enable_invoices'],
+      booleanKeys: ['enable_reception_tracking_number', 'enable_tracking_onp_numbers', 'enable_suppliers', 'enable_fishery_id', 'enable_ship_id', 'enable_origin_id', 'enable_truck_id', 'is_production', 'enable_invoices', 'enable_quality_control'],
       summarySnackbar: { show: false, title: '', detail: '', color: 'success' },
       snackbarProgress: 100,
       snackbarTimer: null,
@@ -301,6 +307,7 @@ export default {
         { title: this.$t('truck'), key: 'enable_truck_id', align: 'center', width: '120px', minWidth: '100px', skeletonType: 'chip', skeletonWidth: 48 },
         { title: this.$t('is_production'), key: 'is_production', align: 'center', width: '135px', minWidth: '110px', skeletonType: 'chip', skeletonWidth: 64 },
         { title: this.$t('enable_invoices'), key: 'enable_invoices', align: 'center', width: '135px', minWidth: '110px', skeletonType: 'chip', skeletonWidth: 48 },
+        { title: this.$t('qc_enable_quality_control'), key: 'enable_quality_control', align: 'center', width: '145px', minWidth: '115px', skeletonType: 'chip', skeletonWidth: 48 },
         { title: this.$t('charges_count'), key: 'charges_count', align: 'center', width: '130px', minWidth: '105px', skeletonType: 'chip', skeletonWidth: 56 },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: '156px', minWidth: '156px', skeletonType: 'actions', skeletonCount: 3 },
       ];
@@ -326,7 +333,7 @@ export default {
   },
   methods: {
     emptyForm() {
-      return { name: '', name_fr: '', name_en: '', name_es: '', description: '', enable_reception_tracking_number: false, enable_tracking_onp_numbers: false, enable_suppliers: false, enable_fishery_id: false, enable_ship_id: false, enable_origin_id: false, enable_truck_id: false, is_production: false, enable_invoices: false };
+      return { name: '', name_fr: '', name_en: '', name_es: '', description: '', enable_reception_tracking_number: false, enable_tracking_onp_numbers: false, enable_suppliers: false, enable_fishery_id: false, enable_ship_id: false, enable_origin_id: false, enable_truck_id: false, is_production: false, enable_invoices: false, enable_quality_control: false };
     },
     getCellDisplayValue(item, key) {
       if (this.booleanKeys.includes(key)) return item[key] ? this.$t('yes') : this.$t('no');
@@ -395,7 +402,7 @@ export default {
     openDialog(item) {
       this.editing = item;
       if (item) {
-        this.form = { name: item.name || '', name_fr: item.name_fr || '', name_en: item.name_en || '', name_es: item.name_es || '', description: item.description || '', enable_reception_tracking_number: !!item.enable_reception_tracking_number, enable_tracking_onp_numbers: !!item.enable_tracking_onp_numbers, enable_suppliers: !!item.enable_suppliers, enable_fishery_id: !!item.enable_fishery_id, enable_ship_id: !!item.enable_ship_id, enable_origin_id: !!item.enable_origin_id, enable_truck_id: !!item.enable_truck_id, is_production: !!item.is_production, enable_invoices: !!item.enable_invoices };
+        this.form = { name: item.name || '', name_fr: item.name_fr || '', name_en: item.name_en || '', name_es: item.name_es || '', description: item.description || '', enable_reception_tracking_number: !!item.enable_reception_tracking_number, enable_tracking_onp_numbers: !!item.enable_tracking_onp_numbers, enable_suppliers: !!item.enable_suppliers, enable_fishery_id: !!item.enable_fishery_id, enable_ship_id: !!item.enable_ship_id, enable_origin_id: !!item.enable_origin_id, enable_truck_id: !!item.enable_truck_id, is_production: !!item.is_production, enable_invoices: !!item.enable_invoices, enable_quality_control: !!item.enable_quality_control };
       } else { this.form = this.emptyForm(); }
       this.dialog = true;
     },
@@ -522,6 +529,7 @@ export default {
 
 <style scoped>
 .ccm-card { border-radius: 20px !important; overflow: visible; position: relative; font-family: 'Inter', sans-serif; }
+.ccm-embedded { z-index: auto !important; overflow: visible !important; }
 .ccm-hero { background: linear-gradient(135deg, #0D47A1 0%, #1565C0 40%, #42A5F5 100%); border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; height: 100px; }
 .ccm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .ccm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }

@@ -1,14 +1,19 @@
 <template>
   <div class="erp-dt-root" :style="rootCssVars">
     <!-- Table Container (Normal Mode & Fullscreen Expanded Workspace Mode) -->
-    <div
-      class="erp-dt-container"
-      :class="{
-        'erp-dt-fullscreen-mode': isExpandedView,
-        'erp-dt-fullscreen-in-dialog': isExpandedView && effectiveFullscreenInDialog,
-        ['density-' + tableDensity]: true,
-      }"
+    <Teleport
+      :to="fullscreenTeleportTarget || 'body'"
+      :disabled="!isExpandedView || effectiveFullscreenInDialog || !fullscreenTeleportTarget"
     >
+      <div
+        class="erp-dt-container"
+        :style="rootCssVars"
+        :class="{
+          'erp-dt-fullscreen-mode': isExpandedView,
+          'erp-dt-fullscreen-in-dialog': isExpandedView && effectiveFullscreenInDialog,
+          ['density-' + tableDensity]: true,
+        }"
+      >
       <!-- Unified Command Toolbar -->
       <div v-if="showToolbar" class="erp-dt-toolbar mb-3 pa-3 rounded-xl">
         <!-- Expanded View Context Header Strip -->
@@ -871,11 +876,13 @@
           ></v-btn>
         </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script>
+import { markRaw } from 'vue';
 import TableColumnFilter from '@/components/common/TableColumnFilter.vue';
 import TableColumnManager from '@/components/common/TableColumnManager.vue';
 import TableEmptyState from '@/components/common/TableEmptyState.vue';
@@ -1025,6 +1032,7 @@ export default {
       expanded: {},
       isExpandedView: false,
       detectedInDialog: false,
+      fullscreenTeleportTarget: null,
       isColResizing: false,
       activeResizeCol: null,
       resizeStartX: 0,
@@ -1044,6 +1052,8 @@ export default {
       _resizeObserver: null,
       _keydownAttached: false,
       _configHydrated: false,
+      _unwatchRoute: null,
+      _isActiveInstance: false,
     };
   },
   computed: {
@@ -1754,27 +1764,36 @@ export default {
     },
   },
   mounted() {
+    this._isActiveInstance = true;
     this.detectDialogContext();
     this.loadTableConfig();
     this.attachGlobalKeydown();
+    this.setupRouteWatcher();
     this.$nextTick(() => {
       this.setupVirtualResizeObserver();
     });
   },
   activated() {
+    this._isActiveInstance = true;
     this.detectDialogContext();
     this.attachGlobalKeydown();
+    if (!this._unwatchRoute) {
+      this.setupRouteWatcher();
+    }
     this.$nextTick(() => {
       this.setupVirtualResizeObserver();
     });
   },
   deactivated() {
+    this._isActiveInstance = false;
     this.detachGlobalKeydown();
     this.teardownVirtualResizeObserver();
     this.cleanupResizeListeners();
     this.exitExpandedView();
   },
   beforeUnmount() {
+    this._isActiveInstance = false;
+    this.teardownRouteWatcher();
     this.detachGlobalKeydown();
     this.teardownVirtualResizeObserver();
     this.cleanupResizeListeners();
@@ -1783,6 +1802,25 @@ export default {
   methods: {
     detectDialogContext() {
       this.detectedInDialog = Boolean(this.$el?.closest?.('.v-overlay__content'));
+    },
+    setupRouteWatcher() {
+      this.teardownRouteWatcher();
+      if (this.$route && typeof this.$watch === 'function') {
+        this._unwatchRoute = this.$watch(
+          () => this.$route?.fullPath,
+          (nextPath, prevPath) => {
+            if (nextPath !== prevPath && this.isExpandedView) {
+              this.exitExpandedView();
+            }
+          }
+        );
+      }
+    },
+    teardownRouteWatcher() {
+      if (typeof this._unwatchRoute === 'function') {
+        this._unwatchRoute();
+        this._unwatchRoute = null;
+      }
     },
     attachGlobalKeydown() {
       if (this._keydownAttached || typeof window === 'undefined') return;
@@ -2483,6 +2521,36 @@ export default {
       window.addEventListener('mouseup', onMouseUp);
     },
     // Dialog-Safe Fullscreen Workspace Mode
+    resolveFullscreenTeleportTarget() {
+      if (
+        this.effectiveFullscreenInDialog ||
+        typeof document === 'undefined' ||
+        typeof document.querySelector !== 'function'
+      ) {
+        return null;
+      }
+      const target = document.querySelector('.v-main');
+      return target ? markRaw(target) : null;
+    },
+    syncTableWrapMetrics() {
+      const wrap = this.$refs.tableWrap;
+      if (wrap) {
+        if (wrap.clientHeight > 0) {
+          this.tableContainerHeight = wrap.clientHeight;
+        }
+        // Trigger layout measurement of scroll width & keep virtual scrollTop synced after Teleport move
+        void wrap.scrollWidth;
+        if (typeof wrap.scrollTop === 'number') {
+          this.tableScrollTop = wrap.scrollTop;
+        }
+        if (this._isActiveInstance && wrap.isConnected !== false) {
+          this.setupVirtualResizeObserver();
+        }
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('resize'));
+      }
+    },
     handleTableGlobalKeydown(e) {
       if (e && e.key === 'Escape' && this.isExpandedView) {
         e.preventDefault();
@@ -2498,6 +2566,7 @@ export default {
         this.exitExpandedView();
       } else {
         this.detectDialogContext();
+        this.fullscreenTeleportTarget = this.resolveFullscreenTeleportTarget();
         this.isExpandedView = true;
         if (typeof document !== 'undefined') {
           document.body.classList.add('table-expanded-active');
@@ -2505,31 +2574,24 @@ export default {
           document.body.style.overflow = 'hidden';
         }
         this.$nextTick(() => {
-          if (this.$refs.tableWrap && this.$refs.tableWrap.clientHeight > 0) {
-            this.tableContainerHeight = this.$refs.tableWrap.clientHeight;
-          }
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new Event('resize'));
-          }
+          this.syncTableWrapMetrics();
         });
       }
     },
     exitExpandedView() {
       if (this.isExpandedView) {
         this.isExpandedView = false;
+        this.fullscreenTeleportTarget = null;
         if (typeof document !== 'undefined') {
           document.body.classList.remove('table-expanded-active');
           document.documentElement.classList.remove('table-expanded-active');
           document.body.style.overflow = '';
         }
         this.$nextTick(() => {
-          if (this.$refs.tableWrap && this.$refs.tableWrap.clientHeight > 0) {
-            this.tableContainerHeight = this.$refs.tableWrap.clientHeight;
-          }
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new Event('resize'));
-          }
+          this.syncTableWrapMetrics();
         });
+      } else if (this.fullscreenTeleportTarget !== null) {
+        this.fullscreenTeleportTarget = null;
       }
     },
     // Density Switcher
@@ -2810,7 +2872,8 @@ export default {
 </script>
 
 <style scoped>
-.erp-dt-root {
+.erp-dt-root,
+.erp-dt-container {
   font-family: 'Inter', sans-serif;
 }
 
@@ -3072,7 +3135,7 @@ tbody .erp-dt-col-pin {
   bottom: 0 !important;
   width: auto !important;
   height: auto !important;
-  z-index: 1000 !important;
+  z-index: 999 !important;
   background: rgb(var(--v-theme-surface)) !important;
   display: flex !important;
   flex-direction: column !important;

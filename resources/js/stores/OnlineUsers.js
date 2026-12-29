@@ -47,6 +47,9 @@ const BOOTSTRAP_REFERENCE_MODELS = new Set([
     'Ship',
     'Truck',
     'Formula',
+    'QualityParameter',
+    'QualityTemplate',
+    'QualitySetting',
 ]);
 
 function pruneDedupCache(now = Date.now()) {
@@ -173,6 +176,10 @@ const MODEL_HEX_COLOR_MAP = Object.freeze({
     SparePart: '#2563EB',
     SparePartCategory: '#2563EB',
     SparePartMovement: '#2563EB',
+    QualityControl: '#0E7490',
+    QualityParameter: '#0E7490',
+    QualityTemplate: '#0E7490',
+    QualitySetting: '#0E7490',
     AiTrigger: '#42A5F5',
     AiTriggerAlert: '#42A5F5',
     AiBusinessRule: '#42A5F5',
@@ -241,6 +248,10 @@ function formatBulkSummarySnackbar(data) {
         ClientInvoice: 'client_invoices',
         SupplierPayment: 'supplier_payments',
         ClientPayment: 'client_payments',
+        QualityControl: 'quality_control',
+        QualityParameter: 'qm_tab_parameters',
+        QualityTemplate: 'qm_tab_templates',
+        QualitySetting: 'qm_tab_policy',
     };
     const rawModel = String(data.model || 'record');
     const mappedKey = moduleKeyMap[rawModel];
@@ -327,6 +338,7 @@ import { useSupplierPayment } from '@/stores/SupplierPayment';
 import { useClientPayment } from '@/stores/ClientPayment';
 import { useDueInvoices } from '@/stores/DueInvoices';
 import { useSparePart } from '@/stores/SparePart';
+import { useQualityControl } from '@/stores/QualityControl';
 import { useAccountingFec, ACCOUNTING_FEC_SOURCE_MODELS } from '@/stores/AccountingFec';
 
 export const useOnlineUsers = defineStore('OnlineUsers', {
@@ -1188,6 +1200,12 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     const st = useStaticCharge();
                     if (typeof st.fetch === 'function') st.fetch();
                 },
+                QualityControl: () => {
+                    const qcStore = useQualityControl();
+                    if (qcStore.inspections.length > 0 && typeof qcStore.fetchInspections === 'function') {
+                        qcStore.fetchInspections(qcStore.lastInspectionsParams || {}).catch(() => {});
+                    }
+                },
             };
 
             const fn = handlers[model];
@@ -1217,6 +1235,21 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     }
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update CompanySettings:', e);
+                }
+                return;
+            }
+
+            // QualitySetting is a singleton policy store; handle before bulk guard
+            if (model === 'QualitySetting') {
+                try {
+                    const qcStore = useQualityControl();
+                    if (recordData && typeof recordData === 'object' && !isBulkSummary) {
+                        qcStore.patchSettingFromWs(recordData);
+                    } else {
+                        qcStore.fetchSettings(true).catch(() => {});
+                    }
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update QualitySetting:', e);
                 }
                 return;
             }
@@ -1395,6 +1428,34 @@ export const useOnlineUsers = defineStore('OnlineUsers', {
                     scStore.handleWsUpdate({ action, id: recordId, data: recordData });
                 } catch (e) {
                     console.warn('[WebSocket] Failed to update StaticCharge:', e);
+                }
+                return;
+            }
+
+            // Quality Control catalog & inspections real-time sync
+            if (model === 'QualityParameter') {
+                try {
+                    useQualityControl().patchParameterFromWs(action, recordId, recordData);
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update QualityParameter:', e);
+                }
+                return;
+            }
+
+            if (model === 'QualityTemplate') {
+                try {
+                    useQualityControl().patchTemplateFromWs(action, recordId, recordData);
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update QualityTemplate:', e);
+                }
+                return;
+            }
+
+            if (model === 'QualityControl') {
+                try {
+                    useQualityControl().patchInspectionFromWs(action, recordId, recordData);
+                } catch (e) {
+                    console.warn('[WebSocket] Failed to update QualityControl:', e);
                 }
                 return;
             }

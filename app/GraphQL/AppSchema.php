@@ -17,6 +17,7 @@ class AppSchema
             ProductionGraphQL::getSDL(),
             ChargeGraphQL::getSDL(),
             ShippingGraphQL::getSDL(),
+            QualityControlGraphQL::getSDL(),
             InvoiceGraphQL::getSDL(),
             SettlementGraphQL::getSDL(),
             OrderTransferGraphQL::getSDL(),

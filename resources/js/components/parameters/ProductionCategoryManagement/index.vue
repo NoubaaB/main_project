@@ -558,6 +558,7 @@ export default {
 
 <style scoped>
 .ccm-card { border-radius: 20px !important; overflow: visible; position: relative; font-family: 'Inter', sans-serif; }
+.ccm-embedded { z-index: auto !important; overflow: visible !important; }
 .ccm-hero { border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; height: 100px; }
 .ccm-hero-inner { position: relative; z-index: 1; padding: 22px 26px; color: #fff; }
 .ccm-hero-icon { width: 52px; height: 52px; border-radius: 14px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }

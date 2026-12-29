@@ -56,7 +56,7 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         id
         date
         production_category_id
-        production_category { id name description enable_detail_package }
+        production_category { id name description enable_detail_package enable_quality_control }
         reception_tracking_number
         tracking_onp_numbers
         production_tracking_number
@@ -77,6 +77,7 @@ export async function gqlGetProductions({ date_start = null, date_end = null, pe
         charge { id date reception_tracking_number }
         supplier_invoice { id date tracking_numbers }
         client_invoice { id date tracking_numbers }
+        quality_controls { id reference_code overall_grade decision approval_status conformity_status conformity_score inspection_date }
         observation
         description
         allow_invoice
@@ -179,7 +180,7 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         total_ttc
         allow_invoice
         charge_category_id
-        charge_category { id name name_fr name_en name_es is_production description }
+        charge_category { id name name_fr name_en name_es is_production description enable_quality_control }
         supplier_id
         supplier { id name phone email balance ice address city bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
         fishery_id
@@ -196,6 +197,7 @@ export async function gqlGetCharges({ date_start = null, date_end = null, per_pa
         tracking_onp_numbers
         trucks { id registration_plate name name_fr name_en name_es }
         quality_control { id status overall_score }
+        quality_controls { id reference_code overall_grade decision approval_status conformity_status conformity_score inspection_date }
         observation
         description
         detail_charges {
@@ -254,7 +256,7 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
         total_weight
         total_price
         shipping_category_id
-        shipping_category { id name name_fr name_en name_es description }
+        shipping_category { id name name_fr name_en name_es description enable_quality_control }
         client_id
         client { id name phone email balance ice address city bank_name bank_agency bank_account_holder rib iban swift_code payment_delay_days }
         fishery_id
@@ -274,6 +276,7 @@ export async function gqlGetShippings({ date_start = null, date_end = null, per_
         shipping_tracking_number
         tracking_onp_numbers
         trucks { id registration_plate name name_fr name_en name_es }
+        quality_controls { id reference_code overall_grade decision approval_status conformity_status conformity_score inspection_date }
         observation
         description
         detail_shippings {

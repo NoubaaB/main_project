@@ -234,6 +234,7 @@ class ProductionController extends Controller
             'charge',
             'supplierInvoice',
             'clientInvoice',
+            'qualityControls:id,production_id,charge_id,shipping_id,reference_code,overall_grade,decision,approval_status,conformity_status,conformity_score,inspection_date',
             'detailProductions.detailProductionCategory',
             'detailProductions.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'detailProductions.warehouse',
@@ -449,6 +450,8 @@ class ProductionController extends Controller
             'charge.detailCharges.stockable' => FishProcessTypeFilterHelper::stockableMorphWith(),
             'qualityControls.creator',
             'qualityControls.approver',
+            'qualityControls.template:id,code,name_fr,name_en,name_es',
+            'qualityControls.items.parameter',
         ]);
         return response()->json(['production' => $production]);
     }

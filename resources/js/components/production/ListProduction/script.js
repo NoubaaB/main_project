@@ -32,6 +32,7 @@ import {
   extractWsPayload,
   normalizeYmd,
 } from '@/utils/wsTablePatch.js';
+import { summarizeRecordQc, QC_ACCENT } from '@/utils/qcEvaluation';
 export default {
   name: 'ListProduction',
   components: { TableEmptyState },
@@ -131,6 +132,12 @@ export default {
     main() { return useMain() },
     canCreateProduction() {
       return useAuth().hasPermission('production.create');
+    },
+    canViewQc() {
+      return useAuth().hasPermission('quality_control.view');
+    },
+    canCreateQc() {
+      return useAuth().hasPermission('quality_control.create');
     },
     canCreatePaymentOrder() {
       const auth = useAuth();
@@ -301,6 +308,7 @@ export default {
         { title: this.$t('total_weight'), key: 'total_weight', align: 'center' },
         { title: this.$t('total_price'), key: 'total_price', align: 'center' },
         { title: this.$t('invoice_state'), key: '_invoice_state', align: 'center' },
+        { title: this.$t('quality_control'), key: '_qc_status', align: 'center', width: 130 },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, fixed: true, width: 184 },
       ]
     },
@@ -818,6 +826,7 @@ export default {
       }
     },
     currentLang() {
+      this._refreshQcLabelsForLang();
       this._invalidateDetailFilterCache(false);
       if (this._hasLoaded || (this.productions && this.productions.length)) {
         this._syncWorkerAfterPatch(50);
@@ -1046,9 +1055,114 @@ export default {
       if (prev._cachedGroupDetails) delete prev._cachedGroupDetails;
       if (prev._cachedGroupDetailsVersion !== undefined) delete prev._cachedGroupDetailsVersion;
       if (prev._open_issues !== undefined) mapped._open_issues = prev._open_issues;
-      if (mapped.quality_control === undefined && prev.quality_control !== undefined) {
+      if (!mapped._qc_loaded && prev._qc_loaded) {
+        mapped.quality_controls = prev.quality_controls;
         mapped.quality_control = prev.quality_control;
+        mapped._qc = prev._qc;
+        mapped._qc_summary = prev._qc_summary;
+        mapped._qc_status = prev._qc_status;
+        mapped._qc_loaded = prev._qc_loaded;
       }
+    },
+    _normalizeQcList(record) {
+      if (Array.isArray(record?.quality_controls)) {
+        return record.quality_controls.filter(Boolean);
+      }
+      if (record?.quality_control && typeof record.quality_control === 'object') {
+        return [record.quality_control];
+      }
+      return [];
+    },
+    _buildQcRowFields(record) {
+      const qcLoaded = Boolean(
+        record && (
+          Array.isArray(record.quality_controls) ||
+          Object.prototype.hasOwnProperty.call(record, 'quality_controls') ||
+          (record.quality_control && typeof record.quality_control === 'object')
+        )
+      );
+      const qcList = this._normalizeQcList(record);
+      const summary = summarizeRecordQc(qcList);
+      const hasQc = Boolean(summary && summary.count > 0);
+      const statusLabel = hasQc
+        ? (summary.labelKey ? this.$t(summary.labelKey) : (summary.conformity_status || summary.overall_grade || null))
+        : null;
+      return {
+        quality_controls: qcList,
+        quality_control: summary?.latest || record?.quality_control || null,
+        _qc: summary?.latest || record?.quality_control || null,
+        _qc_summary: summary || {
+          count: 0,
+          latest: null,
+          conformity_status: null,
+          conformity_score: null,
+          overall_grade: null,
+          decision: null,
+          approval_status: null,
+          badgeColor: QC_ACCENT,
+          badgeIcon: 'mdi-clipboard-plus-outline',
+          labelKey: null,
+        },
+        _qc_status: statusLabel,
+        _qc_loaded: qcLoaded,
+      };
+    },
+    _applyQcUpdateToList(targetId, action, qcPayload, qcIdFallback = 0) {
+      const parentId = Number(targetId || 0);
+      const qcId = Number(qcPayload?.id || qcIdFallback || 0);
+      let idx = -1;
+      if (parentId > 0) {
+        idx = this.productions.findIndex(p => Number(p.id) === parentId);
+      } else if (action === 'deleted' && qcId > 0) {
+        idx = this.productions.findIndex(p =>
+          (Array.isArray(p.quality_controls) && p.quality_controls.some(q => Number(q.id) === qcId)) ||
+          Number(p.quality_control?.id || p._qc?.id || 0) === qcId
+        );
+      }
+      if (idx === -1) return null;
+
+      const existing = this.productions[idx];
+      const prevList = this._normalizeQcList(existing);
+      let nextList;
+      if (action === 'deleted') {
+        nextList = qcId > 0 ? prevList.filter(q => Number(q.id) !== qcId) : [];
+      } else if (qcPayload && typeof qcPayload === 'object') {
+        const recQcId = Number(qcPayload.id || qcId || 0);
+        const existingQcIdx = recQcId > 0 ? prevList.findIndex(q => Number(q.id) === recQcId) : -1;
+        if (existingQcIdx >= 0) {
+          nextList = [...prevList];
+          nextList.splice(existingQcIdx, 1, { ...prevList[existingQcIdx], ...qcPayload });
+        } else {
+          nextList = [qcPayload, ...prevList];
+        }
+      } else {
+        return { needsRefetchId: Number(existing.id), parentId: Number(existing.id) };
+      }
+
+      const qcFields = this._buildQcRowFields({ ...existing, quality_controls: nextList });
+      const updatedRow = {
+        ...existing,
+        ...qcFields,
+      };
+      this.productions.splice(idx, 1, updatedRow);
+      if (this.qcTargetProduction && Number(this.qcTargetProduction.id) === Number(existing.id)) {
+        this.qcTargetProduction = updatedRow;
+      }
+      return { patched: true, parentId: Number(existing.id) };
+    },
+    _refreshQcLabelsForLang() {
+      for (const row of (this.productions || [])) {
+        if (row?._qc_summary?.count > 0 && row._qc_summary.labelKey) {
+          row._qc_status = this.$t(row._qc_summary.labelKey);
+        }
+      }
+    },
+    catHasQualityControl(prod) {
+      const storeCat = this.cats.find(c => Number(c.id) === Number(prod?.production_category_id));
+      if (storeCat && storeCat.enable_quality_control !== undefined) {
+        return Boolean(storeCat.enable_quality_control);
+      }
+      return Boolean(prod?.production_category?.enable_quality_control);
     },
     _bucketKeyForDate(ymd) {
       if (!ymd) return '';
@@ -1229,17 +1343,14 @@ export default {
         }
       } else if (model === 'QualityControl') {
         const prodId = Number(recordData?.production_id || d.production_id || 0);
-        if (!prodId) return;
-        const idx = this.productions.findIndex(p => Number(p.id) === prodId);
-        if (idx === -1) return;
-        const existing = this.productions[idx];
-        const nextQc = action === 'deleted' ? null : (recordData || existing.quality_control);
-        this.productions.splice(idx, 1, {
-          ...existing,
-          quality_control: nextQc,
-        });
+        const res = this._applyQcUpdateToList(prodId, action, recordData, recordId);
+        if (!res) return;
+        if (res.needsRefetchId) {
+          this._fetchAndPatchSingleProduction(res.needsRefetchId, 'updated', isOwnActor);
+          return;
+        }
         this._syncWorkerAfterPatch();
-        if (!isOwnActor) this._notifyWsSync(action, prodId, 'QC');
+        if (!isOwnActor) this._notifyWsSync(action, res.parentId, 'QC');
       } else if (model === 'PackageSecondaryConfig') {
         if (!isOwnActor && this._isActive && typeof this.triggerSummarySnackbar === 'function') {
           this.triggerSummarySnackbar(
@@ -1376,6 +1487,7 @@ export default {
         _tracking: (c.production_tracking_number || []).join(', ') || '-',
         _charge: c.charge ? `#${c.charge.id} - ${c.charge.date ? c.charge.date.slice(0, 10) : ''}` : ' -',
         ...this._computeProductionInvoiceFields(c),
+        ...this._buildQcRowFields(c),
       };
     },
     onDateRangeChange(val) {
@@ -1524,6 +1636,12 @@ export default {
       if (key === 'production_category_id') return this.catName(item.production_category_id);
       if (key === 'date') return this.main.formateDate(item.date);
       if (key === 'production_type') return item.production_type ? this.$t(item.production_type) : '-';
+      if (key === '_qc_status') {
+        if (item?._qc_summary?.count > 0) {
+          return item._qc_summary.labelKey ? this.$t(item._qc_summary.labelKey) : (item._qc_status || '-');
+        }
+        return item?._qc_status || '-';
+      }
       const v = item[key]; return v == null ? '-' : String(v);
     },
     productionTypeColor(type) {

@@ -85,6 +85,7 @@ type Production {
     equilibrium_status: String
     detail_productions: [DetailProduction]
     detail_production_packages: [DetailProductionPackage]
+    quality_controls: [QualityControlSummary]
     created_at: String
     updated_at: String
 }
@@ -97,6 +98,7 @@ type ProductionCategory {
     name_es: String
     description: String
     enable_detail_package: Boolean
+    enable_quality_control: Boolean
 }
 
 type DetailProductionPackage {
@@ -205,6 +207,7 @@ GQL;
                     'detailProductions.truck',
                     'detailProductionPackages.packageType',
                     'detailProductionPackages.warehouse',
+                    'qualityControls',
                 ])->find($args['id'] ?? null);
 
                 return $prod ? $prod->toArray() : null;

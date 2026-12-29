@@ -513,6 +513,19 @@ const routes = [
                         redirect: "/spare-parts"
                     },
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    //  QUALITY CONTROL
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
+                    {
+                        path: "/quality-control",
+                        name: "quality_control",
+                        keeplive: true,
+                        meta: { requiresAuth: true, keeplive: true },
+                        component: () => import("@/components/quality_control/QualityControlWorkspace/index.vue"),
+                        beforeEnter: (to, from, next) => {
+                            useAuth().hasPermission('quality_control.view') ? next() : next({ name: 'index' });
+                        }
+                    },
+                    // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     //  PARAMETERS
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     {
@@ -549,6 +562,16 @@ const routes = [
                                 name: "production_management",
                                 keeplive: true,
                                 component: () => import("@/components/parameters/ProductionManagement/index.vue")
+                            },
+                            {
+                                path: "quality-management",
+                                name: "quality_management",
+                                keeplive: true,
+                                meta: { requiresAuth: true, keeplive: true },
+                                component: () => import("@/components/parameters/QualityManagement/index.vue"),
+                                beforeEnter: (to, from, next) => {
+                                    useAuth().hasPermission('settings.quality') ? next() : next({ name: 'index' });
+                                }
                             },
                             {
                                 path: "detail-inventory-category-management",
