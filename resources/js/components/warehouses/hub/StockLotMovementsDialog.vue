@@ -94,18 +94,56 @@
         <!-- Theme-Adaptive Loading Skeleton -->
         <template v-if="loading">
           <div class="slm-kpi-grid mb-4">
-            <div v-for="i in 4" :key="'slm-sk-k-' + i" class="rounded-xl border pa-4 bg-surface">
-              <v-skeleton-loader type="text" width="55%" class="mb-2" />
-              <v-skeleton-loader type="heading" width="75%" />
+            <div v-for="i in 4" :key="'slm-sk-k-' + i" class="slm-kpi-card rounded-xl border pa-4">
+              <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                <v-skeleton-loader type="text" width="52%" height="11" class="app-skel-cell" />
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 16px; height: 16px;"></div>
+              </div>
+              <v-skeleton-loader type="heading" width="76%" height="24" class="app-skel-cell mb-2" />
+              <div
+                v-if="i === 3"
+                class="skel-bone skel-pill"
+                style="width: 100%; height: 5px;"
+              ></div>
+              <v-skeleton-loader v-else type="text" width="58%" height="12" class="app-skel-cell" />
             </div>
           </div>
-          <div class="d-flex flex-column ga-3">
-            <div v-for="r in 3" :key="'slm-sk-r-' + r" class="rounded-xl border pa-4 bg-surface">
-              <div class="d-flex align-center justify-space-between ga-2 mb-2">
-                <v-skeleton-loader type="chip" width="120" />
-                <v-skeleton-loader type="chip" width="90" />
+
+          <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
+            <div class="skel-bone skel-pill" style="width: 248px; height: 32px;"></div>
+            <div class="d-flex align-center flex-wrap ga-2 ml-auto">
+              <div class="skel-bone skel-pill" style="width: 240px; height: 36px;"></div>
+              <div class="skel-bone skel-pill" style="width: 112px; height: 32px;"></div>
+            </div>
+          </div>
+
+          <div class="slm-timeline-feed">
+            <div v-for="r in 3" :key="'slm-sk-r-' + r" class="slm-step">
+              <div class="slm-node-col">
+                <div class="skel-bone skel-circle slm-node-circle"></div>
+                <div v-if="r < 3" class="slm-node-line" />
               </div>
-              <v-skeleton-loader type="text" width="85%" />
+              <div
+                :class="[
+                  'slm-mv-card rounded-xl border pa-4 flex-grow-1',
+                  r < 3 ? 'mb-3' : 'mb-0',
+                ]"
+              >
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                  <div class="d-flex align-center flex-wrap ga-2">
+                    <v-skeleton-loader type="chip" width="96" height="24" class="app-skel-cell slm-skel-chip" />
+                    <v-skeleton-loader type="chip" width="120" height="24" class="app-skel-cell slm-skel-chip" />
+                    <v-skeleton-loader type="chip" width="84" height="20" class="app-skel-cell slm-skel-chip" />
+                  </div>
+                  <v-skeleton-loader type="chip" width="86" height="22" class="app-skel-cell slm-skel-chip" />
+                </div>
+                <div class="slm-mv-metrics">
+                  <div v-for="m in 4" :key="'slm-sk-m-' + r + '-' + m" class="slm-mv-metric">
+                    <v-skeleton-loader type="text" width="56" height="10" class="app-skel-cell mb-1" />
+                    <v-skeleton-loader type="text" width="88" height="14" class="app-skel-cell" />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </template>
@@ -976,6 +1014,17 @@ watch(
 .slm-reverse-box {
   background: rgba(var(--v-theme-error), 0.05);
   border: 1px solid rgba(var(--v-theme-error), 0.22);
+}
+
+.slm-skel-chip :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  border-radius: 9999px !important;
+  margin: 0 !important;
 }
 
 .font-mono {

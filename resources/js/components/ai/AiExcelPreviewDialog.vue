@@ -116,25 +116,107 @@
       <v-card-text class="ai-dialog-body ai-scroll-pane pa-3 pa-sm-4 ai-excel-body">
         <!-- Skeleton Loader State (Zero CLS) -->
         <div v-if="loading" class="d-flex flex-column ga-4">
-          <div class="d-flex flex-wrap ga-2">
-            <v-skeleton-loader v-for="k in 5" :key="'xl-kpi-' + k" type="chip" width="132" class="app-skel-cell" />
+          <!-- Quick Actions Strip Skeleton -->
+          <div class="ai-quick-actions-strip pa-3 rounded-xl d-flex align-center justify-space-between flex-wrap ga-2">
+            <div class="d-flex align-center ga-2">
+              <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+              <div class="skel-bone" style="width: 148px; height: 13px;"></div>
+            </div>
+            <div class="d-flex align-center flex-wrap ga-2">
+              <div class="skel-bone skel-pill" style="width: 112px; height: 28px;"></div>
+              <div class="skel-bone skel-pill" style="width: 120px; height: 28px;"></div>
+              <div class="skel-bone skel-pill" style="width: 118px; height: 28px;"></div>
+            </div>
           </div>
+
+          <!-- KPI Pills Strip Skeleton -->
+          <div class="ai-excel-kpi-strip">
+            <div
+              v-for="k in 6"
+              :key="'xl-kpi-' + k"
+              class="ai-excel-kpi-pill"
+            >
+              <div class="skel-bone skel-circle" style="width: 14px; height: 14px;"></div>
+              <div class="skel-bone" :style="{ width: (68 + (k * 11) % 34) + 'px', height: '12px' }"></div>
+              <div class="skel-bone" style="width: 28px; height: 13px;"></div>
+            </div>
+          </div>
+
+          <!-- Column Stats & Mini Chart Skeleton -->
           <v-row dense>
             <v-col cols="12" md="6">
-              <v-card class="ai-excel-surface rounded-xl pa-3 app-skel-card" elevation="0">
-                <v-skeleton-loader type="heading" width="48%" class="app-skel-cell mb-3" />
-                <v-skeleton-loader v-for="r in 5" :key="'xl-stat-' + r" type="list-item-two-line" class="app-skel-cell mb-1" />
+              <v-card class="ai-excel-surface rounded-xl h-100 d-flex flex-column app-skel-card" elevation="0">
+                <div class="d-flex align-center justify-space-between px-3 py-3 border-b">
+                  <div class="skel-bone" style="width: 48%; height: 16px;"></div>
+                  <div class="skel-bone" style="width: 64px; height: 12px;"></div>
+                </div>
+                <div class="pa-3 d-flex flex-column ga-2">
+                  <div
+                    v-for="r in 4"
+                    :key="'xl-stat-' + r"
+                    class="ai-col-stat-item rounded-xl pa-3 d-flex flex-column ga-2"
+                  >
+                    <div class="d-flex align-center justify-space-between ga-2">
+                      <div class="d-flex align-center ga-2 flex-grow-1">
+                        <div class="skel-bone" style="width: 16px; height: 16px; border-radius: 4px;"></div>
+                        <div class="skel-bone" :style="{ width: (92 + (r * 19) % 54) + 'px', height: '13px' }"></div>
+                      </div>
+                      <div class="d-flex align-center ga-1">
+                        <div class="skel-bone skel-pill" style="width: 54px; height: 18px;"></div>
+                        <div class="skel-bone skel-pill" style="width: 40px; height: 18px;"></div>
+                      </div>
+                    </div>
+                    <div class="skel-bone skel-pill" style="width: 100%; height: 4px;"></div>
+                    <div class="d-flex align-center ga-3">
+                      <div class="skel-bone" style="width: 72px; height: 11px;"></div>
+                      <div class="skel-bone" style="width: 66px; height: 11px;"></div>
+                      <div class="skel-bone" style="width: 82px; height: 11px;"></div>
+                    </div>
+                  </div>
+                </div>
               </v-card>
             </v-col>
             <v-col cols="12" md="6">
-              <v-card class="ai-excel-surface rounded-xl pa-3 app-skel-card" elevation="0">
-                <v-skeleton-loader type="heading" width="44%" class="app-skel-cell mb-3" />
-                <v-skeleton-loader type="image" height="260" class="rounded-xl app-skel-transparent" />
+              <v-card class="ai-excel-surface rounded-xl h-100 pa-3 d-flex flex-column app-skel-card" elevation="0">
+                <div class="d-flex align-center justify-space-between ga-2 mb-3">
+                  <div class="skel-bone rounded-pill flex-grow-1" style="height: 36px; max-width: 240px;"></div>
+                  <div class="skel-bone skel-pill flex-shrink-0" style="width: 96px; height: 28px;"></div>
+                </div>
+                <div class="skel-bone rounded-xl w-100" style="height: 260px;"></div>
               </v-card>
             </v-col>
           </v-row>
-          <v-card class="ai-excel-surface rounded-xl pa-3 app-skel-card" elevation="0">
-            <v-skeleton-loader v-for="t in 5" :key="'xl-row-' + t" type="table-row" class="app-skel-cell" />
+
+          <!-- Paginated Sheet Data Table Skeleton -->
+          <v-card class="ai-excel-surface rounded-xl overflow-hidden app-skel-card" elevation="0">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 pa-3 border-b">
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                <div class="skel-bone" style="width: 120px; height: 15px;"></div>
+                <div class="skel-bone skel-pill" style="width: 56px; height: 20px;"></div>
+              </div>
+              <div class="skel-bone rounded-pill" style="width: 220px; height: 34px;"></div>
+            </div>
+            <v-table density="compact" class="bg-transparent">
+              <thead>
+                <tr>
+                  <th v-for="c in 6" :key="'xl-th-' + c">
+                    <div class="skel-bone" :style="{ width: (54 + (c * 13) % 36) + 'px', height: '12px' }"></div>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="t in 5" :key="'xl-row-' + t" class="app-skeleton-table-row">
+                  <td v-for="c in 6" :key="'xl-cell-' + t + '-' + c">
+                    <div
+                      class="skel-bone"
+                      :class="c >= 5 ? 'ml-auto' : ''"
+                      :style="{ width: (52 + ((t * 11 + c * 17) % 38)) + '%', height: '12px' }"
+                    ></div>
+                  </td>
+                </tr>
+              </tbody>
+            </v-table>
           </v-card>
         </div>
 

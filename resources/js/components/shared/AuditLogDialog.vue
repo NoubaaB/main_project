@@ -136,15 +136,15 @@
           <div v-for="sk in 4" :key="'audit-skel-' + sk" class="d-flex ga-3">
             <div class="d-flex flex-column align-center">
               <div class="skel-bone skel-circle" style="width: 24px; height: 24px; min-width: 24px;"></div>
-              <div class="skel-bone mt-1" style="width: 2px; height: 48px; border-radius: 2px;"></div>
+              <div v-if="sk < 4" class="skel-bone mt-1" style="width: 2px; height: 48px; border-radius: 2px;"></div>
             </div>
-            <div class="flex-grow-1 pa-3 rounded-xl border bg-surface">
+            <div class="flex-grow-1 pa-3 rounded-lg border bg-surface">
               <div class="d-flex align-center justify-space-between mb-2">
                 <div class="skel-bone" style="width: 130px; height: 16px; border-radius: 4px;"></div>
                 <div class="skel-bone" style="width: 75px; height: 14px; border-radius: 4px;"></div>
               </div>
               <div class="skel-bone mb-2" style="width: 80%; height: 14px; border-radius: 4px;"></div>
-              <div class="skel-bone" style="width: 90px; height: 20px; border-radius: 999px;"></div>
+              <div class="skel-bone skel-pill" style="width: 90px; height: 20px;"></div>
             </div>
           </div>
         </div>

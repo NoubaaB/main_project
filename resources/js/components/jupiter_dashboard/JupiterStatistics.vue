@@ -20,38 +20,97 @@
         </v-chip>
       </div>
 
-      <!-- Scrollable Statistics Body matching production/list -->
-      <div v-if="loading" class="d-flex flex-column ga-3 py-2">
-        <div v-for="s in 4" :key="'jup-stat-skel-' + s" class="pa-2.5 rounded-xl border bg-surface">
-          <div class="d-flex align-center justify-space-between mb-1.5">
-            <div class="skel-bone" style="width: 95px; height: 18px; border-radius: 999px;"></div>
-            <div class="skel-bone" style="width: 40px; height: 18px; border-radius: 999px;"></div>
+      <!-- Scrollable Statistics Body matching production/list (Zero-CLS full section parity) -->
+      <div v-if="loading" class="stats-scroll-container" role="status" aria-busy="true">
+        <!-- 1. Category Statistics Section Skeleton (header + 2 category cards x 4 metric rows) -->
+        <div class="stat-section-block mb-3">
+          <div class="d-flex align-center ga-1 mb-2">
+            <div class="skel-bone" style="width: 14px; height: 14px; border-radius: 4px;"></div>
+            <div class="skel-bone" style="width: 128px; height: 12px;"></div>
           </div>
-          <div class="skel-bone mb-2" style="width: 100%; height: 5px; border-radius: 999px;"></div>
-          <div class="d-flex flex-column ga-1.5">
-            <div class="d-flex align-center ga-1.5">
-              <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
-              <div class="skel-bone" style="width: 50px; height: 11px;"></div>
-              <div class="skel-bone ml-auto" style="width: 65px; height: 11px;"></div>
+
+          <div v-for="s in 2" :key="'jup-stat-skel-' + s" class="lp-stat-item pa-3 rounded-xl border mb-2">
+            <div class="d-flex align-center justify-space-between mb-2">
+              <div class="skel-bone skel-pill" style="width: 112px; height: 20px;"></div>
+              <div class="skel-bone skel-pill" style="width: 44px; height: 20px;"></div>
             </div>
-            <div class="d-flex align-center ga-1.5">
-              <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
-              <div class="skel-bone" style="width: 60px; height: 11px;"></div>
-              <div class="skel-bone ml-auto" style="width: 75px; height: 11px;"></div>
+            <div class="skel-bone skel-pill mb-2" style="width: 100%; height: 5px;"></div>
+            <div class="d-flex flex-column ga-1">
+              <div v-for="m in 4" :key="'jup-stat-m-' + s + '-' + m" class="d-flex align-center justify-space-between">
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
+                  <div class="skel-bone" :style="{ width: (52 + m * 10) + 'px', height: '11px' }"></div>
+                </div>
+                <div class="skel-bone" :style="{ width: (64 + (m % 2) * 18) + 'px', height: '11px' }"></div>
+              </div>
             </div>
           </div>
         </div>
-        <v-divider class="my-2 border-dashed" />
-        <div class="d-flex flex-column ga-2">
-          <div class="d-flex align-center ga-2">
-            <div class="skel-bone skel-circle" style="width: 14px; height: 14px; flex-shrink: 0;"></div>
-            <div class="skel-bone" style="width: 70px; height: 12px;"></div>
-            <div class="skel-bone ml-auto" style="width: 80px; height: 12px;"></div>
+
+        <v-divider class="my-3 border-dashed" />
+
+        <!-- 2. Invoicing Status Section Skeleton -->
+        <div class="stat-section-block mb-3">
+          <div class="d-flex align-center ga-1 mb-2">
+            <div class="skel-bone" style="width: 14px; height: 14px; border-radius: 4px;"></div>
+            <div class="skel-bone" style="width: 106px; height: 12px;"></div>
           </div>
-          <div class="d-flex align-center ga-2">
-            <div class="skel-bone skel-circle" style="width: 14px; height: 14px; flex-shrink: 0;"></div>
-            <div class="skel-bone" style="width: 65px; height: 12px;"></div>
-            <div class="skel-bone ml-auto" style="width: 85px; height: 12px;"></div>
+          <div class="d-flex flex-column ga-2 pa-3 rounded-xl border bg-slate-50">
+            <div class="d-flex align-center justify-space-between">
+              <div class="skel-bone" style="width: 74px; height: 11px;"></div>
+              <div class="skel-bone skel-pill" style="width: 34px; height: 18px;"></div>
+            </div>
+            <div class="d-flex align-center justify-space-between">
+              <div class="skel-bone" style="width: 86px; height: 11px;"></div>
+              <div class="skel-bone skel-pill" style="width: 34px; height: 18px;"></div>
+            </div>
+            <div class="d-flex align-center justify-space-between pt-2 border-t">
+              <div class="skel-bone" style="width: 84px; height: 11px;"></div>
+              <div class="skel-bone" style="width: 72px; height: 11px;"></div>
+            </div>
+            <div class="d-flex align-center justify-space-between">
+              <div class="skel-bone" style="width: 80px; height: 11px;"></div>
+              <div class="skel-bone" style="width: 82px; height: 11px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <v-divider class="my-3 border-dashed" />
+
+        <!-- 3. Mass Equilibrium & Operational Balance Section Skeleton -->
+        <div class="stat-section-block mb-3">
+          <div class="d-flex align-center ga-1 mb-2">
+            <div class="skel-bone" style="width: 14px; height: 14px; border-radius: 4px;"></div>
+            <div class="skel-bone" style="width: 136px; height: 12px;"></div>
+          </div>
+          <div class="d-flex flex-column ga-2 pa-3 rounded-xl border bg-slate-50">
+            <div v-for="eq in 3" :key="'jup-eq-skel-' + eq" class="d-flex align-center justify-space-between">
+              <div class="skel-bone" :style="{ width: (84 + eq * 10) + 'px', height: '11px' }"></div>
+              <div class="skel-bone" style="width: 76px; height: 11px;"></div>
+            </div>
+            <div class="d-flex align-center justify-space-between pt-2 border-t">
+              <div class="skel-bone" style="width: 76px; height: 11px;"></div>
+              <div class="skel-bone skel-pill" style="width: 112px; height: 20px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <v-divider class="my-3 border-dashed" />
+
+        <!-- 4. Secondary Packaging Section Skeleton -->
+        <div class="stat-section-block">
+          <div class="d-flex align-center justify-space-between mb-2">
+            <div class="d-flex align-center ga-1">
+              <div class="skel-bone" style="width: 14px; height: 14px; border-radius: 4px;"></div>
+              <div class="skel-bone" style="width: 122px; height: 12px;"></div>
+            </div>
+            <div class="skel-bone skel-pill" style="width: 68px; height: 18px;"></div>
+          </div>
+          <div class="d-flex flex-column ga-2 pa-3 rounded-xl border bg-slate-50">
+            <div v-for="pk in 2" :key="'jup-pk-skel-' + pk" class="d-flex align-center justify-space-between">
+              <div class="skel-bone" :style="{ width: (78 + pk * 14) + 'px', height: '11px' }"></div>
+              <div class="skel-bone" style="width: 68px; height: 11px;"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -271,7 +330,7 @@
           <div class="stat-block-title d-flex align-center justify-space-between mb-2">
             <div class="d-flex align-center ga-1">
               <v-icon size="14" color="#546E7A">mdi-layers-outline</v-icon>
-              <span class="text-caption font-weight-bold" style="color: #37474F;">{{ $t('secondary_packaging_config') }}</span>
+              <span class="text-caption font-weight-bold text-slate-700">{{ $t('secondary_packaging_config') }}</span>
             </div>
             <v-chip size="x-small" color="#546E7A" variant="elevated" class="font-weight-bold text-white">
               {{ main.formatDisplayNumber(packagingStats.total_cost) }} {{ main.currency }}
@@ -465,5 +524,30 @@ export default {
 .fnm-num {
   font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
   font-variant-numeric: tabular-nums !important;
+}
+
+.bg-slate-50 {
+  background: rgba(248, 250, 252, 0.85);
+}
+
+:deep(.v-theme--dark) .bg-slate-50,
+.v-theme--dark .bg-slate-50 {
+  background: rgba(30, 41, 59, 0.58) !important;
+  border-color: rgba(51, 65, 85, 0.8) !important;
+}
+
+:deep(.v-theme--dark) .text-slate-800,
+.v-theme--dark .text-slate-800 {
+  color: #F1F5F9 !important;
+}
+
+:deep(.v-theme--dark) .text-slate-700,
+.v-theme--dark .text-slate-700 {
+  color: #CBD5E1 !important;
+}
+
+:deep(.v-theme--dark) .text-emerald-800,
+.v-theme--dark .text-emerald-800 {
+  color: #6EE7B7 !important;
 }
 </style>

@@ -83,11 +83,94 @@
           </div>
         </v-alert>
 
-        <!-- Loading Skeleton (when no preliminary row is loaded) -->
-        <div v-else-if="loading && !log" class="d-flex flex-column ga-3 py-2">
-          <v-skeleton-loader type="heading" class="app-skel-cell" />
-          <v-skeleton-loader type="paragraph" class="app-skel-cell" />
-          <v-skeleton-loader type="paragraph" class="app-skel-cell" />
+        <!-- Loading Skeleton (mirrors 3 metadata tiles + record metadata card + diff card) -->
+        <div v-else-if="loading && !log" role="status" aria-busy="true">
+          <!-- 1. Primary Header Metadata Grid (3 cols md="4") -->
+          <v-row dense class="mb-4">
+            <v-col cols="12" sm="6" md="4">
+              <div class="audit-meta-tile pa-3 rounded-xl border h-100">
+                <v-skeleton-loader type="text" width="64" height="11" class="app-skel-cell mb-2" />
+                <div class="d-flex align-center ga-2 mb-2">
+                  <v-skeleton-loader type="avatar" width="16" height="16" class="app-skel-cell rounded-circle flex-shrink-0" />
+                  <v-skeleton-loader type="text" width="112" height="14" class="app-skel-cell" />
+                  <v-skeleton-loader type="chip" width="40" height="18" class="app-skel-cell rounded-pill" />
+                </div>
+                <v-skeleton-loader type="text" width="96" height="11" class="app-skel-cell" />
+              </div>
+            </v-col>
+
+            <v-col cols="12" sm="6" md="4">
+              <div class="audit-meta-tile pa-3 rounded-xl border h-100">
+                <v-skeleton-loader type="text" width="76" height="11" class="app-skel-cell mb-2" />
+                <div class="d-flex align-center ga-2 mb-2">
+                  <v-skeleton-loader type="avatar" width="16" height="16" class="app-skel-cell rounded-circle flex-shrink-0" />
+                  <v-skeleton-loader type="text" width="136" height="14" class="app-skel-cell" />
+                </div>
+                <v-skeleton-loader type="text" width="108" height="11" class="app-skel-cell" />
+              </div>
+            </v-col>
+
+            <v-col cols="12" sm="12" md="4">
+              <div class="audit-meta-tile pa-3 rounded-xl border h-100">
+                <v-skeleton-loader type="text" width="88" height="11" class="app-skel-cell mb-2" />
+                <div class="d-flex align-center ga-2 flex-wrap">
+                  <v-skeleton-loader type="chip" width="84" height="24" class="app-skel-cell rounded-pill" />
+                  <v-skeleton-loader type="chip" width="78" height="20" class="app-skel-cell rounded-pill" />
+                </div>
+              </div>
+            </v-col>
+          </v-row>
+
+          <!-- 2. Record Metadata Card Skeleton -->
+          <v-card variant="outlined" class="rounded-xl mb-4" elevation="0">
+            <v-card-text class="pa-4">
+              <div class="d-flex align-center ga-2 mb-3">
+                <v-skeleton-loader type="avatar" width="18" height="18" class="app-skel-cell rounded flex-shrink-0" />
+                <v-skeleton-loader type="heading" width="168" height="16" class="app-skel-cell rounded-lg" />
+              </div>
+              <v-row dense>
+                <v-col v-for="f in 3" :key="'audit-det-f-' + f" cols="12" sm="4">
+                  <v-skeleton-loader type="text" width="72" height="11" class="app-skel-cell mb-1" />
+                  <v-skeleton-loader type="text" :width="f === 3 ? '86%' : '62%'" height="14" class="app-skel-cell" />
+                </v-col>
+              </v-row>
+              <div class="mt-3 pt-3 border-t">
+                <v-skeleton-loader type="text" width="96" height="11" class="app-skel-cell mb-2" />
+                <div class="d-flex flex-wrap ga-1">
+                  <v-skeleton-loader v-for="ck in 4" :key="'audit-det-ck-' + ck" type="chip" :width="58 + ck * 12" height="20" class="app-skel-cell rounded-pill" />
+                </div>
+              </div>
+            </v-card-text>
+          </v-card>
+
+          <!-- 3. Old vs New Diff Card Skeleton -->
+          <v-card variant="outlined" class="rounded-xl mb-2" elevation="0">
+            <v-card-text class="pa-4">
+              <div class="d-flex align-center ga-2 mb-3">
+                <v-skeleton-loader type="avatar" width="18" height="18" class="app-skel-cell rounded flex-shrink-0" />
+                <v-skeleton-loader type="heading" width="144" height="16" class="app-skel-cell rounded-lg" />
+              </div>
+              <div class="d-flex flex-column ga-2">
+                <div v-for="d in 2" :key="'audit-det-diff-' + d" class="audit-diff-row pa-3 rounded-lg border">
+                  <v-skeleton-loader type="text" width="110" height="12" class="app-skel-cell mb-2" />
+                  <v-row dense>
+                    <v-col cols="12" md="6">
+                      <div class="audit-diff-box audit-diff-old pa-2 rounded">
+                        <v-skeleton-loader type="text" width="64" height="10" class="app-skel-cell mb-2" />
+                        <v-skeleton-loader type="text" width="76%" height="14" class="app-skel-cell" />
+                      </div>
+                    </v-col>
+                    <v-col cols="12" md="6">
+                      <div class="audit-diff-box audit-diff-new pa-2 rounded">
+                        <v-skeleton-loader type="text" width="64" height="10" class="app-skel-cell mb-2" />
+                        <v-skeleton-loader type="text" width="82%" height="14" class="app-skel-cell" />
+                      </div>
+                    </v-col>
+                  </v-row>
+                </div>
+              </div>
+            </v-card-text>
+          </v-card>
         </div>
 
         <!-- Detail Body -->

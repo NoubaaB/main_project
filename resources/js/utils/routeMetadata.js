@@ -138,7 +138,7 @@ export const MODULE_DEFINITIONS = [
     color: '#0E7490',
     icon: 'mdi-clipboard-check-outline',
     routes: [
-      { name: 'quality_control', titleKey: 'quality_control_hub', fallbackTitle: 'Quality Control Hub', icon: 'mdi-clipboard-check-outline' },
+      { name: 'quality_control', titleKey: 'quality_control_list', fallbackTitle: 'Quality Control List', icon: 'mdi-clipboard-check-outline' },
     ]
   },
   {

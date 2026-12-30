@@ -51,19 +51,18 @@
       <v-card-text class="pa-4 pa-sm-5">
         <!-- Executive KPI Strip -->
         <div v-if="spareStore.loadingSummary && !spareStore.hasLoadedSummary" class="sp-kpi-grid mb-5">
-          <v-card
+          <div
             v-for="n in 5"
             :key="'kpi-skel-' + n"
-            class="rounded-xl border pa-3 bg-surface app-skel-card"
-            elevation="0"
+            class="sp-kpi-card rounded-xl border pa-3 bg-surface"
           >
-            <div class="d-flex align-center justify-space-between mb-2">
-              <v-skeleton-loader type="text" width="60%" class="app-skel-cell" />
-              <v-skeleton-loader type="avatar" width="34" height="34" class="app-skel-cell" />
+            <div class="d-flex align-center justify-space-between ga-2 mb-1">
+              <div class="skel-bone" style="width: 60%; height: 13px;"></div>
+              <div class="skel-bone flex-shrink-0" style="width: 34px; height: 34px; border-radius: 10px;"></div>
             </div>
-            <v-skeleton-loader type="heading" width="70%" class="mb-1 app-skel-cell" />
-            <v-skeleton-loader type="text" width="45%" class="app-skel-cell" />
-          </v-card>
+            <div class="skel-bone my-1" style="width: 66%; height: 26px; border-radius: 6px;"></div>
+            <div class="skel-bone mt-1" style="width: 52%; height: 12px;"></div>
+          </div>
         </div>
 
         <div v-else class="sp-kpi-grid mb-5">
@@ -1801,19 +1800,22 @@
                     <div
                       v-for="l in 3"
                       :key="'loc-skel-' + l"
-                      class="sp-location-card rounded-xl border pa-3 mb-3 app-skel-card"
+                      class="sp-location-card rounded-xl border pa-3 mb-3"
                     >
                       <div class="d-flex align-center justify-space-between ga-2 mb-2">
-                        <v-skeleton-loader type="text" width="52%" class="app-skel-cell" />
-                        <v-skeleton-loader type="chip" width="90" class="app-skel-cell" />
+                        <div class="d-flex align-center ga-2 flex-grow-1 min-w-0">
+                          <div class="skel-bone flex-shrink-0" style="width: 18px; height: 18px; border-radius: 5px;"></div>
+                          <div class="skel-bone" style="width: 54%; height: 14px;"></div>
+                        </div>
+                        <div class="skel-bone skel-pill flex-shrink-0" style="width: 86px; height: 20px;"></div>
                       </div>
-                      <div class="d-flex ga-2 mb-2">
-                        <v-skeleton-loader type="chip" width="68" class="app-skel-cell" />
-                        <v-skeleton-loader type="chip" width="84" class="app-skel-cell" />
+                      <div class="d-flex flex-wrap align-center ga-2 mb-2">
+                        <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+                        <div class="skel-bone skel-pill" style="width: 84px; height: 20px;"></div>
                       </div>
-                      <div class="d-flex ga-1">
-                        <v-skeleton-loader type="chip" width="64" class="app-skel-cell" />
-                        <v-skeleton-loader type="chip" width="72" class="app-skel-cell" />
+                      <div class="d-flex flex-wrap ga-1">
+                        <div class="skel-bone skel-pill" style="width: 60px; height: 20px;"></div>
+                        <div class="skel-bone skel-pill" style="width: 72px; height: 20px;"></div>
                       </div>
                     </div>
                   </template>

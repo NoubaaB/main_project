@@ -132,8 +132,41 @@
           >
             <template v-slot:loading>
               <tr v-for="r in 6" :key="'scm-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 6" :key="'scm-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+                <!-- Select checkbox -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                </td>
+                <!-- Section name + avatar + count -->
+                <td>
+                  <div class="d-flex align-center ga-2 py-1">
+                    <div class="skel-bone skel-circle" style="width: 32px; height: 32px; flex-shrink: 0;"></div>
+                    <div class="d-flex flex-column ga-1">
+                      <div class="skel-bone" style="width: 128px; height: 14px;"></div>
+                      <div class="skel-bone" style="width: 68px; height: 10px;"></div>
+                    </div>
+                  </div>
+                </td>
+                <!-- Daily price chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 84px; height: 24px;"></div>
+                </td>
+                <!-- Is price modifiable chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 78px; height: 20px;"></div>
+                </td>
+                <!-- Associated corporals chips -->
+                <td class="text-center">
+                  <div class="d-flex align-center justify-center ga-1">
+                    <div class="skel-bone skel-pill" style="width: 76px; height: 20px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+                  </div>
+                </td>
+                <!-- Actions circles -->
+                <td class="text-center">
+                  <div class="d-flex align-center justify-center ga-1">
+                    <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                  </div>
                 </td>
               </tr>
             </template>

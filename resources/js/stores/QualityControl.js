@@ -6,6 +6,8 @@ import {
 } from '@/utils/qcEvaluation';
 import { patchUnscopedList } from '@/utils/wsTablePatch';
 
+let _wsInspectionsRefreshTimer = null;
+
 function sortByDisplayOrder(list) {
   if (!Array.isArray(list)) return [];
   return [...list].sort((a, b) => {
@@ -43,7 +45,8 @@ export const useQualityControl = defineStore('QualityControl', {
     parametersLoaded: false,
     templatesLoaded: false,
     settingsLoaded: false,
-    lastInspectionsParams: null,
+    inspectionsLoaded: false,
+    lastInspectionsParams: {},
   }),
 
   getters: {
@@ -154,13 +157,14 @@ export const useQualityControl = defineStore('QualityControl', {
       this.loadingInspections = true;
       this.lastInspectionsParams = { ...(params || {}) };
       try {
-        const res = await axios.get('/api/quality-controls', { params });
+        const res = await axios.get('/api/quality-controls', { params: this.lastInspectionsParams });
         const list =
           res.data?.quality_controls ??
           res.data?.inspections ??
           (Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : []);
         this.inspections = list;
         this.kpis = res.data?.kpis ?? res.data?.summary ?? null;
+        this.inspectionsLoaded = true;
         return {
           quality_controls: this.inspections,
           kpis: this.kpis,
@@ -168,6 +172,43 @@ export const useQualityControl = defineStore('QualityControl', {
       } finally {
         this.loadingInspections = false;
       }
+    },
+
+    async fetchByIds(ids) {
+      const rawList = Array.isArray(ids)
+        ? ids
+        : typeof ids === 'string'
+          ? ids.split(',')
+          : ids != null
+            ? [ids]
+            : [];
+      const orderedIds = [];
+      const seen = new Set();
+      for (const raw of rawList) {
+        const num = Number(raw);
+        if (Number.isFinite(num) && num > 0 && !seen.has(num)) {
+          seen.add(num);
+          orderedIds.push(num);
+        }
+      }
+      if (orderedIds.length === 0) return [];
+
+      const res = await axios.get('/api/quality-controls', {
+        params: { ids: orderedIds },
+      });
+      const list =
+        res.data?.quality_controls ??
+        res.data?.inspections ??
+        (Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : []);
+
+      const byId = new Map(list.map((qc) => [Number(qc?.id), qc]));
+      const ordered = [];
+      for (const id of orderedIds) {
+        if (byId.has(id)) {
+          ordered.push(byId.get(id));
+        }
+      }
+      return ordered;
     },
 
     async fetchBySource(sourceType, sourceId) {
@@ -376,6 +417,88 @@ export const useQualityControl = defineStore('QualityControl', {
       return saved;
     },
 
+    async bulkApproveInspections(ids, payload = {}) {
+      const cleanIds = Array.isArray(ids)
+        ? [...new Set(ids.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0))]
+        : [];
+      if (cleanIds.length === 0) {
+        return { updated_count: 0, updated_ids: [], quality_controls: [] };
+      }
+
+      const res = await axios.post('/api/quality-controls/bulk-approve', {
+        ids: cleanIds,
+        ...(payload && typeof payload === 'object' ? payload : {}),
+      });
+
+      const updatedList = Array.isArray(res.data?.quality_controls)
+        ? res.data.quality_controls
+        : Array.isArray(res.data?.data)
+          ? res.data.data
+          : [];
+
+      if (updatedList.length > 0) {
+        for (const qc of updatedList) {
+          if (qc && qc.id != null) {
+            patchUnscopedList(this.inspections, {
+              action: 'updated',
+              record_id: Number(qc.id),
+              record_data: qc,
+            });
+          }
+        }
+      } else if (payload && typeof payload === 'object' && payload.approval_status) {
+        const updatedSet = new Set(
+          Array.isArray(res.data?.updated_ids) && res.data.updated_ids.length > 0
+            ? res.data.updated_ids.map((n) => Number(n))
+            : cleanIds
+        );
+        for (let i = 0; i < this.inspections.length; i += 1) {
+          const existing = this.inspections[i];
+          if (existing && updatedSet.has(Number(existing.id))) {
+            this.inspections.splice(i, 1, {
+              ...existing,
+              approval_status: payload.approval_status,
+              reinspection_required: payload.approval_status === 'needs_reinspection',
+            });
+          }
+        }
+      }
+
+      return res.data;
+    },
+
+    async bulkDeleteInspections(ids) {
+      const cleanIds = Array.isArray(ids)
+        ? [...new Set(ids.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0))]
+        : [];
+      if (cleanIds.length === 0) {
+        return { deleted_count: 0, deleted_ids: [] };
+      }
+
+      const res = await axios.post('/api/quality-controls/bulk-delete', {
+        ids: cleanIds,
+      });
+
+      const deletedIds =
+        Array.isArray(res.data?.deleted_ids) && res.data.deleted_ids.length > 0
+          ? res.data.deleted_ids.map((n) => Number(n))
+          : cleanIds;
+      const deletedSet = new Set(deletedIds);
+      this.inspections = this.inspections.filter((qc) => !deletedSet.has(Number(qc?.id)));
+
+      return res.data;
+    },
+
+    scheduleCoalescedInspectionsRefresh() {
+      if (_wsInspectionsRefreshTimer) {
+        clearTimeout(_wsInspectionsRefreshTimer);
+      }
+      _wsInspectionsRefreshTimer = setTimeout(() => {
+        _wsInspectionsRefreshTimer = null;
+        this.fetchInspections(this.lastInspectionsParams || {}).catch(() => {});
+      }, 120);
+    },
+
     patchParameterFromWs(action, id, data) {
       const act = String(action || '').toLowerCase();
       if (act === 'deleted') {
@@ -439,6 +562,38 @@ export const useQualityControl = defineStore('QualityControl', {
 
     patchInspectionFromWs(action, id, data) {
       const act = String(action || '').toLowerCase();
+      const deletedIds = Array.isArray(data?.deleted_ids)
+        ? data.deleted_ids.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+      const updatedIds = Array.isArray(data?.updated_ids)
+        ? data.updated_ids.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+        : [];
+      const hasBulkCounts =
+        Number(data?.deleted_count || 0) > 0 ||
+        Number(data?.updated_count || 0) > 0 ||
+        Boolean(data?.is_bulk_summary);
+      const isBulkPayload =
+        deletedIds.length > 0 ||
+        updatedIds.length > 0 ||
+        hasBulkCounts ||
+        act.startsWith('bulk') ||
+        act === 'refresh';
+
+      if (isBulkPayload) {
+        if (deletedIds.length > 0) {
+          const delSet = new Set(deletedIds);
+          this.inspections = this.inspections.filter((qc) => !delSet.has(Number(qc?.id)));
+        }
+        if (
+          this.inspectionsLoaded ||
+          this.inspections.length > 0 ||
+          Object.keys(this.lastInspectionsParams || {}).length > 0
+        ) {
+          this.scheduleCoalescedInspectionsRefresh();
+        }
+        return;
+      }
+
       const targetId = Number(id || data?.id || 0);
       if (act === 'deleted') {
         if (targetId) {
@@ -452,8 +607,12 @@ export const useQualityControl = defineStore('QualityControl', {
           record_id: targetId,
           record_data: { ...data, id: targetId },
         });
-      } else if (this.inspections.length > 0 && this.lastInspectionsParams) {
-        this.fetchInspections(this.lastInspectionsParams).catch(() => {});
+      } else if (
+        this.inspectionsLoaded ||
+        this.inspections.length > 0 ||
+        Object.keys(this.lastInspectionsParams || {}).length > 0
+      ) {
+        this.scheduleCoalescedInspectionsRefresh();
       }
     },
   },

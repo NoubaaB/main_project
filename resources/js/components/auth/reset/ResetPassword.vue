@@ -16,70 +16,53 @@
           aria-live="polite"
         >
           <div class="d-flex flex-column align-center mb-5">
-            <v-skeleton-loader
-              type="avatar"
-              width="56"
-              height="56"
-              class="app-skel-cell mb-3 rounded-xl"
-            />
-            <v-skeleton-loader
-              type="heading"
-              width="66%"
-              class="app-skel-cell mb-2"
-            />
-            <v-skeleton-loader
-              type="text"
-              width="82%"
-              class="app-skel-cell mb-3"
-            />
-            <v-skeleton-loader
-              type="chip"
-              width="210"
-              height="28"
-              class="app-skel-cell"
-            />
+            <div class="skel-bone rounded-xl mb-3" style="width: 56px; height: 56px;"></div>
+            <div class="skel-bone mb-2" style="width: 66%; height: 22px;"></div>
+            <div class="skel-bone mb-3" style="width: 82%; height: 12px;"></div>
+            <div class="skel-bone skel-pill" style="width: 210px; height: 28px;"></div>
           </div>
 
-          <div class="mb-4">
-            <v-skeleton-loader type="text" width="38%" class="app-skel-cell mb-2" />
-            <v-skeleton-loader
-              type="heading"
-              height="48"
-              class="app-skel-transparent rounded-xl"
-            />
+          <div class="mb-3">
+            <div class="skel-bone d-block ml-1 mb-2" style="width: 38%; height: 12px;"></div>
+            <div class="skel-bone rounded-xl d-block w-100" style="height: 48px;"></div>
           </div>
 
-          <div class="mb-4">
-            <div class="d-flex ga-2 mb-2">
-              <v-skeleton-loader
+          <div class="reset-strength-box pa-3 rounded-xl mb-4">
+            <div class="d-flex align-center justify-space-between mb-2">
+              <div class="skel-bone" style="width: 36%; height: 11px;"></div>
+              <div class="skel-bone" style="width: 18%; height: 11px;"></div>
+            </div>
+            <div class="d-flex ga-2 mb-3">
+              <div
                 v-for="n in 4"
                 :key="'seg-' + n"
-                type="text"
-                height="8"
-                class="flex-grow-1 app-skel-cell"
-              />
+                class="skel-bone skel-pill flex-grow-1"
+                style="height: 8px;"
+              ></div>
             </div>
-            <v-row dense class="mt-1">
-              <v-col v-for="r in 4" :key="'rule-' + r" cols="6">
-                <v-skeleton-loader type="text" width="85%" class="app-skel-cell" />
-              </v-col>
-            </v-row>
+            <div class="reset-rules-grid">
+              <div
+                v-for="r in 4"
+                :key="'rule-' + r"
+                class="d-flex align-center ga-2"
+              >
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
+                <div class="skel-bone flex-grow-1" style="height: 11px; max-width: 82%;"></div>
+              </div>
+            </div>
           </div>
 
-          <div class="mb-5">
-            <v-skeleton-loader type="text" width="44%" class="app-skel-cell mb-2" />
-            <v-skeleton-loader
-              type="heading"
-              height="48"
-              class="app-skel-transparent rounded-xl"
-            />
+          <div class="mb-2">
+            <div class="skel-bone d-block ml-1 mb-2" style="width: 44%; height: 12px;"></div>
+            <div class="skel-bone rounded-xl d-block w-100" style="height: 48px;"></div>
           </div>
 
-          <v-skeleton-loader
-            type="button"
-            height="48"
-            class="w-100 app-skel-transparent rounded-xl mb-4"
-          />
+          <div class="d-flex align-center ga-2 ml-1 mt-2 mb-4">
+            <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
+            <div class="skel-bone" style="width: 46%; height: 11px;"></div>
+          </div>
+
+          <div class="skel-bone rounded-xl d-block w-100 mb-4" style="height: 48px;"></div>
 
           <div class="d-flex align-center justify-center ga-2 text-caption text-medium-emphasis">
             <v-progress-circular

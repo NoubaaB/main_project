@@ -190,8 +190,8 @@
                   :key="'c-leg-' + chart.id + '-' + l"
                   type="chip"
                   width="74"
-                  height="22"
-                  class="app-skel-cell"
+                  height="20"
+                  class="app-skel-cell rounded-pill"
                 />
               </div>
             </div>
@@ -206,7 +206,7 @@
                 type="chip"
                 width="84"
                 height="20"
-                class="app-skel-cell"
+                class="app-skel-cell rounded-pill"
               />
             </div>
 
@@ -222,6 +222,7 @@
                 :key="'k-tick-' + chart.id + '-' + t"
                 type="text"
                 width="44"
+                height="12"
                 class="app-skel-cell"
               />
             </div>
@@ -326,8 +327,8 @@
             class="mb-4"
           />
 
-          <div v-if="!fullscreenReady || !chartData" class="py-2">
-            <v-skeleton-loader type="image" height="520" class="rounded-xl app-skel-transparent" />
+          <div v-if="!fullscreenReady || !chartData">
+            <v-skeleton-loader type="image" height="520" class="rounded-xl app-skel-transparent w-100" />
           </div>
           <ChartPreview
             v-else
@@ -780,6 +781,8 @@ export default {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
 }
 
 .chart-skel-donut-hole {

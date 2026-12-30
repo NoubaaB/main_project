@@ -18,35 +18,205 @@
       </div>
     </div>
 
-    <!-- Loading Skeleton -->
-    <v-card-text v-if="loading" class="pa-6">
-      <v-row>
+    <!-- Loading Skeleton (matches exact pa-0 / ma-0 2-panel geometry) -->
+    <v-card-text v-if="loading" class="pa-0">
+      <v-row class="ma-0">
         <!-- LEFT: Transfer Info Form Skeleton -->
         <v-col cols="12" md="5" class="pa-4">
-          <div class="d-flex flex-column ga-3">
-            <div class="skel-bone" style="width: 50%; height: 20px;"></div>
-            <div v-for="f in 4" :key="'wt-edit-fskel-' + f" class="d-flex flex-column ga-1">
-              <div class="skel-bone" style="width: 35%; height: 11px;"></div>
-              <div class="skel-bone rounded-lg" style="width: 100%; height: 40px;"></div>
+          <v-card class="wt-form-card" elevation="0">
+            <!-- Edit Transfer Hero Skeleton (.wt-add-hero) -->
+            <div class="wt-add-hero-skel">
+              <div class="d-flex align-center ga-3">
+                <div class="skel-bone" style="width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;"></div>
+                <div class="d-flex flex-column ga-1 flex-grow-1">
+                  <div class="skel-bone" style="width: 148px; height: 16px;"></div>
+                  <div class="skel-bone" style="width: 190px; height: 11px;"></div>
+                </div>
+              </div>
             </div>
-            <div class="skel-bone rounded-lg mt-2" style="width: 120px; height: 38px;"></div>
-          </div>
+
+            <!-- (1) Necessary Information Divider Skeleton -->
+            <v-row class="mt-2">
+              <v-col class="d-flex align-center">
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#F9A825"></v-divider></div>
+                <div class="px-2 d-flex flex-column align-center ga-1">
+                  <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  <div class="skel-bone" style="width: 128px; height: 12px;"></div>
+                </div>
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#F9A825"></v-divider></div>
+              </v-col>
+            </v-row>
+
+            <!-- Description Icon Button Skeleton -->
+            <v-row class="mt-1">
+              <v-col class="d-flex justify-end">
+                <div class="skel-bone skel-circle" style="width: 44px; height: 44px;"></div>
+              </v-col>
+            </v-row>
+
+            <!-- Calendar (~280px) Skeleton -->
+            <v-row>
+              <v-col>
+                <div class="wt-cal-skel">
+                  <div class="d-flex align-center justify-space-between mb-3">
+                    <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                    <div class="skel-bone" style="width: 118px; height: 14px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  </div>
+                  <div class="wt-cal-skel-grid mb-2">
+                    <div v-for="d in 7" :key="'wt-wd-' + d" class="skel-bone" style="width: 22px; height: 10px;"></div>
+                  </div>
+                  <div class="wt-cal-skel-grid wt-cal-skel-days">
+                    <div v-for="day in 35" :key="'wt-day-' + day" class="skel-bone skel-circle" style="width: 26px; height: 26px;"></div>
+                  </div>
+                </div>
+              </v-col>
+            </v-row>
+
+            <!-- Tracking Number + Trucks Pair Skeleton -->
+            <v-row>
+              <v-col cols="12" md="6">
+                <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+              </v-col>
+              <v-col cols="12" md="6">
+                <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+              </v-col>
+            </v-row>
+
+            <!-- (2) Summary Divider + Bar Skeleton -->
+            <v-row class="mt-3">
+              <v-col class="d-flex align-center">
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#F9A825"></v-divider></div>
+                <div class="px-2 d-flex flex-column align-center ga-1">
+                  <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  <div class="skel-bone" style="width: 72px; height: 12px;"></div>
+                </div>
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#F9A825"></v-divider></div>
+              </v-col>
+            </v-row>
+            <div class="wt-summary-bar mt-2">
+              <div class="d-flex align-center flex-wrap ga-4">
+                <div class="skel-bone" style="width: 132px; height: 16px;"></div>
+                <div class="skel-bone" style="width: 92px; height: 16px;"></div>
+              </div>
+            </div>
+
+            <!-- Save / Back 6/6 Buttons Skeleton -->
+            <v-row class="mt-3">
+              <v-col cols="6"><div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div></v-col>
+              <v-col cols="6"><div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div></v-col>
+            </v-row>
+          </v-card>
         </v-col>
-        <!-- RIGHT: Items Table Skeleton -->
+
+        <v-divider vertical></v-divider>
+
+        <!-- RIGHT: Detail Transfers Panel Skeleton -->
         <v-col cols="12" md="7" class="pa-4">
-          <div class="border rounded-lg overflow-hidden">
-            <div class="d-flex align-center justify-space-between pa-3 bg-surface-variant border-b">
-              <div class="skel-bone" style="width: 30%; height: 14px;"></div>
-              <div class="skel-bone" style="width: 25%; height: 14px;"></div>
-              <div class="skel-bone" style="width: 20%; height: 14px;"></div>
-              <div class="skel-bone" style="width: 15%; height: 14px;"></div>
-            </div>
-            <div v-for="r in 5" :key="'wt-edit-tbl-skel-' + r" class="d-flex align-center justify-space-between pa-3 border-b">
-              <div class="skel-bone" style="width: 35%; height: 13px;"></div>
-              <div class="skel-bone" style="width: 22%; height: 13px;"></div>
-              <div class="skel-bone" style="width: 18%; height: 13px;"></div>
-              <div class="skel-bone" style="width: 12%; height: 13px;"></div>
-            </div>
+          <v-card class="rounded-lg elevation-0" border>
+            <!-- Category Title Row -->
+            <v-card-title class="pa-4 pb-2">
+              <v-row class="align-center mt-0">
+                <v-col cols="6">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+                <v-col class="d-flex justify-end">
+                  <div class="skel-bone skel-circle" style="width: 36px; height: 36px;"></div>
+                </v-col>
+              </v-row>
+            </v-card-title>
+
+            <v-card-text class="pa-4 pt-2">
+              <!-- Add Details Divider -->
+              <v-row>
+                <v-col class="d-flex align-center">
+                  <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#F9A825"></v-divider></div>
+                  <div class="px-2 d-flex flex-column align-center ga-1">
+                    <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                    <div class="skel-bone" style="width: 92px; height: 12px;"></div>
+                  </div>
+                  <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#F9A825"></v-divider></div>
+                </v-col>
+              </v-row>
+
+              <!-- Entry Form Skeleton -->
+              <v-row class="pt-2" dense>
+                <v-col cols="12" md="6">
+                  <div class="wt-skel-chamber-box pa-2 px-3 rounded-lg">
+                    <div class="d-flex align-center flex-wrap ga-1 mb-2">
+                      <div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div>
+                      <div class="skel-bone skel-pill" style="width: 66px; height: 20px;"></div>
+                      <div class="skel-bone skel-pill" style="width: 54px; height: 20px;"></div>
+                    </div>
+                    <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                  </div>
+                </v-col>
+                <v-col cols="12" md="6" class="d-flex align-end">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+                <v-col cols="12" md="6">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+                <v-col cols="12" md="6">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+                <v-col cols="12" md="6">
+                  <div class="wt-skel-chamber-box pa-2 px-3 rounded-lg">
+                    <div class="d-flex align-center flex-wrap ga-1 mb-2">
+                      <div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div>
+                      <div class="skel-bone skel-pill" style="width: 66px; height: 20px;"></div>
+                    </div>
+                    <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                  </div>
+                </v-col>
+                <v-col cols="6" md="3" class="d-flex align-end">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+                <v-col cols="6" md="3" class="d-flex align-end">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+              </v-row>
+
+              <!-- Add Article Block Button Skeleton -->
+              <v-row class="mt-2">
+                <v-col>
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div>
+                </v-col>
+              </v-row>
+
+              <!-- Transfer Articles Table Skeleton -->
+              <div class="border rounded-lg overflow-hidden mt-3">
+                <div class="wt-skel-tbl-head d-flex align-center justify-space-between ga-3 pa-3 border-b">
+                  <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px; flex-shrink: 0;"></div>
+                  <div class="skel-bone" style="width: 24%; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 12%; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 16%; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 16%; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 52px; height: 11px;"></div>
+                </div>
+                <div
+                  v-for="r in 4"
+                  :key="'wt-edit-tbl-skel-' + r"
+                  class="d-flex align-center justify-space-between ga-3 pa-3"
+                  :class="{ 'border-b': r < 4 }"
+                >
+                  <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px; flex-shrink: 0;"></div>
+                  <div class="skel-bone skel-pill" style="width: 24%; height: 22px;"></div>
+                  <div class="skel-bone" style="width: 12%; height: 13px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 16%; height: 20px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 16%; height: 20px;"></div>
+                  <div class="d-flex align-center ga-1" style="width: 52px; justify-content: flex-end;">
+                    <div class="skel-bone skel-circle" style="width: 22px; height: 22px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 22px; height: 22px;"></div>
+                  </div>
+                </div>
+              </div>
+            </v-card-text>
+          </v-card>
+
+          <!-- Add Transfer Detail Section Button Skeleton -->
+          <div class="mt-3">
+            <div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div>
           </div>
         </v-col>
       </v-row>
@@ -454,4 +624,37 @@ export default {
 .summary-label { font-size: 13px; font-weight: 600; color: rgba(var(--v-theme-on-surface), .6); }
 .summary-value { font-size: 15px; font-weight: 800; }
 .text-transfer { color: #F9A825 !important; }
+.wt-add-hero-skel {
+  border-radius: 14px;
+  padding: 16px 20px;
+  border: 1px solid rgba(249, 168, 37, 0.24);
+  background: rgba(249, 168, 37, 0.06);
+}
+.wt-cal-skel {
+  min-height: 280px;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-on-surface), 0.015);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.wt-cal-skel-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  justify-items: center;
+  align-items: center;
+}
+.wt-cal-skel-days {
+  row-gap: 9px;
+}
+.wt-skel-chamber-box {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-on-surface), 0.02);
+}
+.wt-skel-tbl-head {
+  background: rgba(var(--v-theme-on-surface), 0.03);
+}
 </style>

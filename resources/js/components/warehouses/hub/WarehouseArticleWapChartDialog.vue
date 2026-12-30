@@ -212,15 +212,37 @@
           <!-- Loading Skeleton State -->
           <template v-if="loading && !hasLoadedOnce">
             <v-row dense>
-              <v-col v-for="n in 4" :key="'wap-kpi-skel-' + n" cols="12" sm="6" lg="3">
-                <div class="wh-wap-kpi-card rounded-xl border pa-4 bg-surface h-100">
-                  <div class="skel-bone skel-m-label mb-3"></div>
+              <v-col
+                v-for="(accent, idx) in ['#a21ee5', '#9742f5', '#00897B', '#059669']"
+                :key="'wap-kpi-skel-' + idx"
+                cols="12"
+                sm="6"
+                lg="3"
+              >
+                <div
+                  class="wh-wap-kpi-card rounded-xl border pa-4 bg-surface h-100"
+                  :style="{ borderTop: `3px solid ${accent} !important` }"
+                >
+                  <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                    <div class="skel-bone skel-m-label"></div>
+                    <div class="skel-bone flex-shrink-0" style="width: 32px; height: 32px; border-radius: 10px;"></div>
+                  </div>
                   <div class="skel-bone skel-m-val mb-2"></div>
                   <div class="skel-bone skel-m-sub"></div>
                 </div>
               </v-col>
             </v-row>
-            <v-skeleton-loader type="image" height="310" class="rounded-xl" />
+            <v-card class="rounded-xl border bg-surface pa-4" elevation="0">
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <div class="d-flex align-center ga-2">
+                  <div class="skel-bone skel-circle" style="width: 20px; height: 20px;"></div>
+                  <div class="skel-bone" style="width: 190px; height: 16px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 56px; height: 20px;"></div>
+                </div>
+                <div class="skel-bone skel-pill" style="width: 168px; height: 26px;"></div>
+              </div>
+              <v-skeleton-loader type="image" height="310" class="rounded-xl app-skel-transparent wh-wap-skel-img" />
+            </v-card>
           </template>
 
           <!-- Loaded Content -->
@@ -389,7 +411,7 @@
                   :series="chartSeries"
                 />
                 <template #fallback>
-                  <v-skeleton-loader type="image" height="310" class="rounded-xl" />
+                  <v-skeleton-loader type="image" height="310" class="rounded-xl app-skel-transparent wh-wap-skel-img" />
                 </template>
               </Suspense>
             </v-card>
@@ -1419,6 +1441,19 @@ onBeforeUnmount(() => {
   100% {
     transform: translateX(100%);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel-bone::after {
+    animation: none !important;
+  }
+}
+
+.wh-wap-skel-img :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
+  margin: 0 !important;
 }
 
 .skel-m-label {

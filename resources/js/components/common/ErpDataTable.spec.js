@@ -309,6 +309,7 @@ describe('ErpDataTable SFC Compilation, Contract & App SCSS Integration', () => 
       ':name="`item.${h.key}`"',
       'name="toolbar-left-extra"',
       'name="toolbar-right-extra"',
+      'name="toolbar-below"',
       'name="bulk-actions"',
       'name="fullscreen-kpis"',
       'name="expanded-row"',
@@ -319,6 +320,27 @@ describe('ErpDataTable SFC Compilation, Contract & App SCSS Integration', () => 
     ]) {
       expect(sfcSource).toContain(slotName);
     }
+
+    // #toolbar-below lives inside .erp-dt-toolbar (so it stays in fullscreen container) with required slot props
+    const toolbarMatch = sfcSource.match(
+      /<div[^>]*class="erp-dt-toolbar[^"]*"[^>]*>[\s\S]*?<slot[\s\S]*?name="toolbar-below"[\s\S]*?<\/slot>[\s\S]*?<\/div>\s*\n\s*<!-- Active Multi-Sorts Strip -->/
+    );
+    expect(toolbarMatch).toBeTruthy();
+    const toolbarBelowMatch = sfcSource.match(/<slot\s+name="toolbar-below"[\s\S]*?<\/slot>/);
+    expect(toolbarBelowMatch).toBeTruthy();
+    for (const propBinding of [
+      ':selected="selected"',
+      ':selected-items="selectedItems"',
+      ':clear-selection="clearSelection"',
+      ':filtered-items="sortedItems"',
+      ':is-fullscreen="isExpandedView"',
+    ]) {
+      expect(toolbarBelowMatch[0]).toContain(propBinding);
+    }
+
+    // row-contextmenu emit declaration & <tr class="erp-dt-row"> binding
+    expect(ErpDataTable.emits).toContain('row-contextmenu');
+    expect(sfcSource).toContain('@contextmenu="$emit(\'row-contextmenu\', { item, event: $event })"');
 
     // Exposed methods
     for (const methodName of [

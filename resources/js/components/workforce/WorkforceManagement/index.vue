@@ -133,8 +133,62 @@
           >
             <template v-slot:loading>
               <tr v-for="r in 6" :key="'wfm-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 7" :key="'wfm-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+                <!-- Select checkbox -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                </td>
+                <!-- Full name + avatar + matricule -->
+                <td>
+                  <div class="d-flex align-center ga-2 py-1">
+                    <div class="skel-bone skel-circle" style="width: 32px; height: 32px; flex-shrink: 0;"></div>
+                    <div class="d-flex flex-column ga-1">
+                      <div class="skel-bone" style="width: 126px; height: 14px;"></div>
+                      <div class="skel-bone" style="width: 92px; height: 10px;"></div>
+                    </div>
+                  </div>
+                </td>
+                <!-- Matricule chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 56px; height: 20px;"></div>
+                </td>
+                <!-- Nationality -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 72px; height: 12px;"></div>
+                </td>
+                <!-- Sex chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 60px; height: 20px;"></div>
+                </td>
+                <!-- CNI -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 76px; height: 12px;"></div>
+                </td>
+                <!-- CNSS ID -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 80px; height: 12px;"></div>
+                </td>
+                <!-- Is Migrant chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 68px; height: 20px;"></div>
+                </td>
+                <!-- Salary statement chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 78px; height: 20px;"></div>
+                </td>
+                <!-- Fixed daily pay chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 78px; height: 20px;"></div>
+                </td>
+                <!-- Daily price chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 80px; height: 24px;"></div>
+                </td>
+                <!-- Actions circles -->
+                <td class="text-center">
+                  <div class="d-flex align-center justify-center ga-1">
+                    <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                  </div>
                 </td>
               </tr>
             </template>

@@ -5,11 +5,113 @@
       <v-col class="po-content-col d-flex justify-center">
         <div id="payment-order-print-area" class="po-print-width">
           <div v-if="loading" class="pa-8 bg-surface rounded-xl border d-flex flex-column ga-5" style="width: var(--invoice-width, 21cm);">
-            <div class="d-flex justify-space-between align-center pb-4 border-b">
-              <v-skeleton-loader type="avatar, list-item-two-line" class="app-skel-transparent" width="260" />
-              <v-skeleton-loader type="chip" class="app-skel-transparent" width="140" />
+            <!-- Top Accent Bar -->
+            <div class="skel-bone" style="width: 100%; height: 6px; border-radius: 999px;"></div>
+
+            <!-- 1. Company Header + Order Badge & QR -->
+            <div class="d-flex align-start justify-space-between flex-wrap ga-4 pb-4 border-b">
+              <div class="d-flex align-center ga-3">
+                <div class="skel-bone rounded-lg" style="width: 56px; height: 56px; flex-shrink: 0;"></div>
+                <div class="d-flex flex-column ga-2">
+                  <div class="skel-bone" style="width: 190px; height: 18px;"></div>
+                  <div class="skel-bone" style="width: 230px; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 260px; height: 10px;"></div>
+                </div>
+              </div>
+              <div class="d-flex align-center ga-3">
+                <div class="d-flex flex-column align-end ga-2">
+                  <div class="skel-bone skel-pill" style="width: 124px; height: 26px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 86px; height: 20px;"></div>
+                </div>
+                <div class="skel-bone rounded-lg" style="width: 56px; height: 56px; flex-shrink: 0;"></div>
+              </div>
             </div>
-            <v-skeleton-loader type="table-heading, table-tbody, paragraph" class="app-skel-transparent" />
+
+            <!-- 2. Document Title Banner -->
+            <div class="rounded-lg border pa-3 d-flex flex-column align-center ga-2">
+              <div class="skel-bone" style="width: 240px; height: 18px;"></div>
+              <div class="skel-bone" style="width: 170px; height: 11px;"></div>
+            </div>
+
+            <!-- 3. Metadata Strip -->
+            <div class="d-flex justify-space-between flex-wrap ga-3 py-2 border-y">
+              <div v-for="m in 6" :key="'po-view-meta-skel-' + m" class="d-flex flex-column ga-1">
+                <div class="skel-bone" style="width: 54px; height: 10px;"></div>
+                <div class="skel-bone" style="width: 76px; height: 13px;"></div>
+              </div>
+            </div>
+
+            <!-- 4. Bank Details Grid (Payer Debit & Beneficiary Credit) -->
+            <v-row dense>
+              <v-col v-for="p in 2" :key="'po-view-party-skel-' + p" cols="12" sm="6">
+                <div class="rounded-lg border pa-3 d-flex flex-column ga-2 h-100">
+                  <div class="d-flex align-center justify-space-between">
+                    <div class="skel-bone skel-pill" style="width: 82px; height: 18px;"></div>
+                    <div class="skel-bone" style="width: 96px; height: 11px;"></div>
+                  </div>
+                  <div class="skel-bone" style="width: 68%; height: 15px;"></div>
+                  <div class="d-flex justify-space-between">
+                    <div class="skel-bone" style="width: 34%; height: 11px;"></div>
+                    <div class="skel-bone" style="width: 48%; height: 11px;"></div>
+                  </div>
+                  <div class="d-flex justify-space-between">
+                    <div class="skel-bone" style="width: 30%; height: 11px;"></div>
+                    <div class="skel-bone" style="width: 42%; height: 11px;"></div>
+                  </div>
+                  <div class="skel-bone rounded-lg" style="width: 100%; height: 28px;"></div>
+                  <div class="d-flex justify-space-between ga-2">
+                    <div class="skel-bone" style="width: 54%; height: 11px;"></div>
+                    <div class="skel-bone" style="width: 36%; height: 11px;"></div>
+                  </div>
+                </div>
+              </v-col>
+            </v-row>
+
+            <!-- 5. Invoices Breakdown Table -->
+            <div class="border rounded-lg overflow-hidden">
+              <div class="d-flex align-center justify-space-between pa-3 bg-surface-variant border-b">
+                <div class="skel-bone" style="width: 6%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 24%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 14%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 14%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 16%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 16%; height: 13px;"></div>
+              </div>
+              <div v-for="r in 5" :key="'po-view-tbl-skel-' + r" class="d-flex align-center justify-space-between pa-3 border-b">
+                <div class="skel-bone" style="width: 5%; height: 12px;"></div>
+                <div class="skel-bone" style="width: 25%; height: 12px;"></div>
+                <div class="skel-bone" style="width: 13%; height: 12px;"></div>
+                <div class="skel-bone" style="width: 13%; height: 12px;"></div>
+                <div class="skel-bone" style="width: 15%; height: 12px;"></div>
+                <div class="skel-bone" style="width: 15%; height: 12px;"></div>
+              </div>
+            </div>
+
+            <!-- 6. Amount in Words + Total Box -->
+            <div class="d-flex flex-wrap justify-space-between ga-4">
+              <div class="rounded-lg border pa-3 flex-grow-1 d-flex flex-column ga-2" style="min-width: 240px;">
+                <div class="skel-bone" style="width: 120px; height: 10px;"></div>
+                <div class="skel-bone" style="width: 88%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 62%; height: 13px;"></div>
+              </div>
+              <div class="rounded-lg border pa-3 d-flex flex-column align-end justify-center ga-2" style="min-width: 210px;">
+                <div class="skel-bone" style="width: 112px; height: 10px;"></div>
+                <div class="skel-bone" style="width: 156px; height: 24px;"></div>
+              </div>
+            </div>
+
+            <!-- 7. Dual Signature Block -->
+            <v-row dense class="pt-2">
+              <v-col v-for="s in 2" :key="'po-view-sign-skel-' + s" cols="12" sm="6">
+                <div class="rounded-lg border pa-4 d-flex flex-column align-center ga-2">
+                  <div class="skel-bone" style="width: 160px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 108px; height: 10px;"></div>
+                  <div style="height: 44px;"></div>
+                  <div class="skel-bone" style="width: 75%; height: 2px;"></div>
+                  <div class="skel-bone" style="width: 116px; height: 10px;"></div>
+                </div>
+              </v-col>
+            </v-row>
           </div>
 
           <div v-else-if="!orders.length" class="pa-10 bg-surface rounded-xl border text-center" style="width: var(--invoice-width, 21cm);">

@@ -64,8 +64,61 @@
 
         <v-card-text class="pa-4 po-dialog-body">
           <!-- Loading State -->
-          <div v-if="initializing" class="pa-6">
-            <v-skeleton-loader type="article, table" class="app-skel-transparent" />
+          <div v-if="initializing">
+            <!-- Order / Batch Settings Section Card Skeleton -->
+            <v-card variant="outlined" class="po-section-card rounded-xl pa-3 mb-4">
+              <div class="d-flex align-center ga-2 mb-3">
+                <div class="skel-bone" style="width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0;"></div>
+                <div class="skel-bone" style="width: 148px; height: 12px;"></div>
+              </div>
+              <v-row dense>
+                <v-col v-for="i in 4" :key="'po-dlg-inp-skel-' + i" cols="12" sm="6" md="3">
+                  <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+                </v-col>
+              </v-row>
+            </v-card>
+
+            <!-- Linked Invoices Table Card Skeleton -->
+            <v-card variant="outlined" class="po-section-card rounded-xl pa-3">
+              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <div class="d-flex align-center ga-2">
+                  <div class="skel-bone" style="width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0;"></div>
+                  <div class="skel-bone" style="width: 175px; height: 12px;"></div>
+                </div>
+                <div class="skel-bone" style="width: 240px; height: 38px; border-radius: 20px;"></div>
+              </div>
+
+              <v-table density="compact" class="po-mini-table rounded-lg border">
+                <thead>
+                  <tr>
+                    <th class="text-left">{{ $t('invoice_n°') }}</th>
+                    <th class="text-center">{{ $t('date') }}</th>
+                    <th class="text-center">{{ $t('due_date') }}</th>
+                    <th class="text-right">{{ $t('total_ttc') }}</th>
+                    <th class="text-right" style="width: 170px;">{{ $t('allocated_amount') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in 5" :key="'po-dlg-tbl-skel-' + r" class="app-skeleton-table-row">
+                    <td class="text-left">
+                      <div class="skel-bone" style="width: 112px; height: 13px;"></div>
+                    </td>
+                    <td class="text-center">
+                      <div class="skel-bone mx-auto" style="width: 76px; height: 12px;"></div>
+                    </td>
+                    <td class="text-center">
+                      <div class="skel-bone mx-auto" style="width: 76px; height: 12px;"></div>
+                    </td>
+                    <td class="text-right">
+                      <div class="skel-bone ml-auto" style="width: 88px; height: 13px;"></div>
+                    </td>
+                    <td class="text-right">
+                      <div class="skel-bone ml-auto" style="width: 136px; height: 32px; border-radius: 16px;"></div>
+                    </td>
+                  </tr>
+                </tbody>
+              </v-table>
+            </v-card>
           </div>
 
           <!-- ═══════════════════════════════════════════════════════════ -->

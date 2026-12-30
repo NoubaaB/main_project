@@ -1,68 +1,104 @@
 <template>
-  <div
-    class="audit-skel-root"
+  <v-card
+    class="audit-skel-root rounded-xl border"
+    elevation="0"
     role="status"
     aria-busy="true"
     :aria-label="$t('audit_loading')"
   >
-    <!-- Source Tabs Skeleton -->
-    <v-card class="rounded-xl border mb-4 pa-3 app-skel-card" elevation="0">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-skeleton-loader
-            v-for="t in 4"
-            :key="'audit-tab-skel-' + t"
-            type="chip"
-            width="136"
-            height="32"
-            class="app-skel-cell"
-          />
-        </div>
-        <v-skeleton-loader type="chip" width="110" height="24" class="app-skel-cell" />
-      </div>
-    </v-card>
+    <!-- Desktop / Tablet 7-Column Table Skeleton (mirrors audit_logs/index.vue) -->
+    <div class="d-none d-md-block">
+      <v-table density="comfortable" class="audit-skel-table">
+        <thead>
+          <tr>
+            <th class="text-left">#</th>
+            <th class="text-left">{{ $t('audit_col_timestamp') }}</th>
+            <th class="text-left">{{ $t('audit_col_actor') }}</th>
+            <th class="text-left">{{ $t('audit_col_status_action') }}</th>
+            <th class="text-left">{{ $t('audit_col_target') }}</th>
+            <th class="text-left">{{ $t('audit_col_summary') }}</th>
+            <th class="text-right">{{ $t('actions') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="r in rowCount"
+            :key="'audit-row-skel-' + r"
+            class="app-skeleton-table-row"
+          >
+            <td>
+              <v-skeleton-loader type="text" width="36" height="12" class="app-skel-cell" />
+            </td>
+            <td>
+              <v-skeleton-loader type="text" width="122" height="12" class="app-skel-cell" />
+            </td>
+            <td>
+              <v-skeleton-loader type="text" :width="r % 2 === 0 ? 104 : 124" height="13" class="app-skel-cell" />
+            </td>
+            <td>
+              <v-skeleton-loader type="chip" width="82" height="20" class="app-skel-cell rounded-pill" />
+            </td>
+            <td>
+              <v-skeleton-loader type="text" :width="r % 3 === 0 ? 112 : 138" height="13" class="app-skel-cell" />
+            </td>
+            <td>
+              <v-skeleton-loader type="text" :width="r % 2 === 0 ? 168 : 210" height="12" class="app-skel-cell" />
+            </td>
+            <td class="text-right">
+              <v-skeleton-loader type="button" width="88" height="24" class="app-skel-cell rounded-pill ml-auto" />
+            </td>
+          </tr>
+        </tbody>
+      </v-table>
+    </div>
 
-    <!-- Desktop Table Skeleton -->
-    <v-card class="rounded-xl border pa-4 d-none d-md-block app-skel-card" elevation="0">
-      <div class="d-flex align-center justify-space-between mb-3">
-        <v-skeleton-loader type="text" width="210" class="app-skel-cell" />
-        <v-skeleton-loader type="chip" width="90" height="24" class="app-skel-cell" />
-      </div>
-      <v-divider class="mb-3" />
-      <v-skeleton-loader type="table-heading" class="app-skel-cell mb-2" />
-      <v-skeleton-loader
-        v-for="r in rowCount"
-        :key="'audit-row-skel-' + r"
-        type="table-row"
-        class="app-skel-cell mb-1"
-      />
-      <v-divider class="my-3" />
-      <div class="d-flex align-center justify-space-between">
-        <v-skeleton-loader type="text" width="160" class="app-skel-cell" />
-        <v-skeleton-loader type="chip" width="220" height="32" class="app-skel-cell" />
-      </div>
-    </v-card>
-
-    <!-- Mobile Card List Skeleton -->
-    <div class="d-md-none d-flex flex-column ga-3">
+    <!-- Mobile Card List Skeleton (< md, mirrors audit_logs/index.vue) -->
+    <div class="d-md-none pa-3 d-flex flex-column ga-3">
       <v-card
         v-for="m in 4"
         :key="'audit-mobile-skel-' + m"
-        class="rounded-xl border pa-4 app-skel-card"
+        variant="outlined"
+        class="rounded-xl pa-3 audit-skel-mobile-card"
         elevation="0"
       >
-        <div class="d-flex align-center justify-space-between ga-2 mb-3">
-          <v-skeleton-loader type="chip" width="96" height="24" class="app-skel-cell" />
-          <v-skeleton-loader type="text" width="110" class="app-skel-cell" />
+        <div class="d-flex align-center justify-space-between ga-2 mb-2">
+          <div class="d-flex align-center ga-2">
+            <v-skeleton-loader type="text" width="36" height="12" class="app-skel-cell" />
+            <v-skeleton-loader type="chip" width="78" height="20" class="app-skel-cell rounded-pill" />
+          </div>
+          <v-skeleton-loader type="text" width="104" height="12" class="app-skel-cell" />
         </div>
-        <v-skeleton-loader type="text" width="75%" class="app-skel-cell mb-2" />
-        <v-skeleton-loader type="text" width="55%" class="app-skel-cell mb-3" />
-        <div class="d-flex justify-end">
-          <v-skeleton-loader type="button" width="108" height="30" class="app-skel-cell" />
+
+        <v-skeleton-loader type="text" width="68%" height="14" class="app-skel-cell mb-2" />
+
+        <div class="d-flex align-center ga-1 mb-2">
+          <v-skeleton-loader type="avatar" width="14" height="14" class="app-skel-cell rounded-circle flex-shrink-0" />
+          <v-skeleton-loader type="text" width="118" height="12" class="app-skel-cell" />
+        </div>
+
+        <div class="d-flex align-center justify-space-between ga-2 pt-2 border-t">
+          <v-skeleton-loader type="text" width="54%" height="12" class="app-skel-cell" />
+          <v-skeleton-loader type="button" width="92" height="24" class="app-skel-cell rounded-pill flex-shrink-0" />
         </div>
       </v-card>
     </div>
-  </div>
+
+    <!-- Server Pagination Footer Skeleton -->
+    <v-divider />
+    <div class="pa-4 d-flex align-center justify-space-between flex-wrap ga-3">
+      <v-skeleton-loader type="text" width="176" height="13" class="app-skel-cell" />
+      <div class="d-flex align-center ga-1">
+        <v-skeleton-loader
+          v-for="p in 5"
+          :key="'audit-page-skel-' + p"
+          type="avatar"
+          width="28"
+          height="28"
+          class="app-skel-cell rounded-circle"
+        />
+      </div>
+    </div>
+  </v-card>
 </template>
 
 <script>
@@ -78,13 +114,21 @@ export default {
 </script>
 
 <style scoped>
-.v-theme--light .app-skel-card {
+.v-theme--light .audit-skel-root {
   background: #ffffff;
   border-color: rgba(15, 23, 42, 0.08) !important;
 }
 
-.v-theme--dark .app-skel-card {
+.v-theme--dark .audit-skel-root {
   background: #131b2e;
   border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+.audit-skel-table {
+  background: transparent !important;
+}
+
+.audit-skel-mobile-card {
+  border-color: rgba(var(--v-theme-on-surface), 0.1) !important;
 }
 </style>

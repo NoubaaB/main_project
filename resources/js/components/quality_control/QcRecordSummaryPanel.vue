@@ -76,17 +76,52 @@
 
     <!-- Theme-Adaptive Skeleton State -->
     <v-row v-if="loading" dense>
-      <v-col v-for="n in 2" :key="n" cols="12" lg="6">
-        <div class="qcr-card pa-4">
-          <div class="d-flex align-center justify-space-between mb-3">
-            <v-skeleton-loader type="chip, text" width="220" class="bg-transparent" />
-            <v-skeleton-loader type="chip" width="90" class="bg-transparent" />
+      <v-col v-for="n in 2" :key="'qcr-skel-' + n" cols="12" lg="6">
+        <div class="qcr-card">
+          <!-- Top Identity & Verdict Strip -->
+          <div class="d-flex align-start justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex flex-column ga-1" style="min-width: 0; flex: 1 1 200px;">
+              <div class="d-flex align-center flex-wrap ga-2">
+                <div class="skel-bone skel-pill" style="width: 82px; height: 20px;"></div>
+                <div class="skel-bone" style="width: 120px; height: 16px;"></div>
+                <div class="skel-bone skel-pill" style="width: 64px; height: 20px;"></div>
+              </div>
+              <div class="d-flex align-center flex-wrap ga-3 mt-1">
+                <div class="skel-bone" style="width: 68px; height: 12px;"></div>
+                <div class="skel-bone" style="width: 58px; height: 12px;"></div>
+                <div class="skel-bone" style="width: 54px; height: 12px;"></div>
+              </div>
+            </div>
+
+            <div class="d-flex align-center flex-wrap ga-1 justify-end flex-shrink-0">
+              <div class="skel-bone skel-pill" style="width: 86px; height: 22px;"></div>
+              <div class="skel-bone skel-pill" style="width: 64px; height: 22px;"></div>
+            </div>
           </div>
-          <v-skeleton-loader type="text@2" class="bg-transparent mb-2" />
-          <div class="d-flex ga-2">
-            <v-skeleton-loader type="chip" width="110" class="bg-transparent" />
-            <v-skeleton-loader type="chip" width="110" class="bg-transparent" />
-            <v-skeleton-loader type="chip" width="110" class="bg-transparent" />
+
+          <!-- Inspector & Date Info Strip -->
+          <div class="qcr-info-strip d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex align-center flex-wrap ga-4">
+              <div class="skel-bone" style="width: 112px; height: 12px;"></div>
+              <div class="skel-bone" style="width: 96px; height: 12px;"></div>
+            </div>
+            <div class="skel-bone skel-pill" style="width: 72px; height: 20px;"></div>
+          </div>
+
+          <!-- Parameter Pills Row -->
+          <div class="d-flex flex-wrap ga-2 mb-3">
+            <div class="skel-bone skel-pill" style="width: 96px; height: 22px;"></div>
+            <div class="skel-bone skel-pill" style="width: 108px; height: 22px;"></div>
+            <div class="skel-bone skel-pill" style="width: 88px; height: 22px;"></div>
+          </div>
+
+          <!-- Card Action Footer -->
+          <div class="qcr-footer d-flex align-center justify-space-between flex-wrap ga-2 pt-2 mt-1">
+            <div class="skel-bone" style="width: 126px; height: 12px;"></div>
+            <div class="d-flex align-center ga-1">
+              <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+              <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+            </div>
           </div>
         </div>
       </v-col>

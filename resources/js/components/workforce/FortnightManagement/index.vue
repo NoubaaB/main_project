@@ -20,7 +20,7 @@
               <v-icon size="16" color="white">mdi-account-group</v-icon>
               <v-skeleton-loader
                 v-if="isBreakdownLoading"
-                class="app-skel-transparent fnm-hero-skel"
+                class="app-skel-cell app-skel-transparent fnm-hero-skel"
                 type="text"
                 width="70"
                 height="16"
@@ -31,7 +31,7 @@
               <v-icon size="16" color="white">mdi-cash-multiple</v-icon>
               <v-skeleton-loader
                 v-if="isSummaryLoading"
-                class="app-skel-transparent fnm-hero-skel"
+                class="app-skel-cell app-skel-transparent fnm-hero-skel"
                 type="text"
                 width="85"
                 height="16"
@@ -377,14 +377,14 @@
             <!-- 1st Fortnight -->
             <div class="fnm-kpi-card mb-3 pa-3 rounded-xl border">
               <template v-if="isSummaryLoading">
-                <div class="d-flex align-center justify-space-between mb-2">
+                <div class="d-flex align-center justify-space-between mb-1">
                   <div class="d-flex align-center ga-1">
                     <v-icon size="16" color="#42A5F5">mdi-numeric-1-circle</v-icon>
                     <span class="text-caption font-weight-bold">{{ $t('first_fortnight') }}</span>
                   </div>
-                  <v-skeleton-loader class="app-skel-transparent" type="chip" width="60" height="20"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="66" height="20"></v-skeleton-loader>
                 </div>
-                <v-skeleton-loader class="app-skel-transparent" type="text" width="130" height="28"></v-skeleton-loader>
+                <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="heading" width="130" height="28"></v-skeleton-loader>
               </template>
               <template v-else>
                 <div class="d-flex align-center justify-space-between mb-1">
@@ -406,14 +406,14 @@
             <!-- 2nd Fortnight -->
             <div class="fnm-kpi-card mb-3 pa-3 rounded-xl border">
               <template v-if="isSummaryLoading">
-                <div class="d-flex align-center justify-space-between mb-2">
+                <div class="d-flex align-center justify-space-between mb-1">
                   <div class="d-flex align-center ga-1">
                     <v-icon size="16" color="#42A5F5">mdi-numeric-2-circle</v-icon>
                     <span class="text-caption font-weight-bold">{{ $t('second_fortnight') }}</span>
                   </div>
-                  <v-skeleton-loader class="app-skel-transparent" type="chip" width="60" height="20"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="chip" width="66" height="20"></v-skeleton-loader>
                 </div>
-                <v-skeleton-loader class="app-skel-transparent" type="text" width="130" height="28"></v-skeleton-loader>
+                <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="heading" width="130" height="28"></v-skeleton-loader>
               </template>
               <template v-else>
                 <div class="d-flex align-center justify-space-between mb-1">
@@ -435,13 +435,13 @@
             <!-- Month Total -->
             <div class="fnm-kpi-card-total pa-3 rounded-xl border">
               <template v-if="isSummaryLoading">
-                <div class="d-flex align-center justify-space-between mb-2">
+                <div class="d-flex align-center justify-space-between mb-1">
                   <div class="d-flex align-center ga-1">
                     <v-icon size="16" class="fnm-exec-kpi-icon">mdi-sigma</v-icon>
                     <span class="text-caption font-weight-bold text-medium-emphasis">{{ $t('total_month_amount') }} {{ monthNames[currentMonth] }}</span>
                   </div>
                 </div>
-                <v-skeleton-loader class="app-skel-transparent" type="text" width="150" height="32"></v-skeleton-loader>
+                <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="heading" width="150" height="32"></v-skeleton-loader>
               </template>
               <template v-else>
                 <div class="d-flex align-center justify-space-between mb-1">
@@ -1043,12 +1043,15 @@
                     <template v-if="isBreakdownLoading">
                       <tr v-for="r in 6" :key="'wf-skel-tr-' + r" class="app-skeleton-table-row">
                         <td v-for="(col, cIdx) in visibleWorkforceColumns" :key="'wf-skel-td-' + col.key + '-' + r" class="pa-2">
-                          <div v-if="col.type === 'chip'" class="d-flex align-center ga-2">
+                          <div v-if="col.type === 'chip'" class="d-flex align-center ga-2 py-1">
                             <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="avatar" width="28" height="28" style="min-width:28px;flex-shrink:0;"></v-skeleton-loader>
-                            <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="text" width="110" height="16"></v-skeleton-loader>
+                            <div class="d-flex flex-column ga-1 text-left">
+                              <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="text" width="110" height="14"></v-skeleton-loader>
+                              <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="text" width="64" height="11"></v-skeleton-loader>
+                            </div>
                           </div>
                           <div v-else-if="col.type === 'boolean' || col.type.startsWith('checkbox')" class="d-flex align-center justify-center">
-                            <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="avatar" width="18" height="18"></v-skeleton-loader>
+                            <v-skeleton-loader class="app-skel-cell app-skel-transparent erp-skel-checkbox" type="chip" width="18" height="18"></v-skeleton-loader>
                           </div>
                           <v-skeleton-loader v-else class="app-skel-cell app-skel-transparent mx-auto" type="text" :width="(50 + (cIdx * 13) % 40) + '%'" height="14"></v-skeleton-loader>
                         </td>
@@ -1480,8 +1483,8 @@
                         </v-avatar>
                       </div>
                       <template v-if="isBreakdownLoading">
-                        <v-skeleton-loader class="app-skel-transparent mb-2" type="heading" width="145" height="28"></v-skeleton-loader>
-                        <v-skeleton-loader class="app-skel-transparent" type="text" width="105" height="14"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-cell app-skel-transparent mb-2" type="heading" width="145" height="28"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="text" width="105" height="14"></v-skeleton-loader>
                       </template>
                       <template v-else>
                         <div class="text-h5 font-weight-bold text-workforce fnm-currency-num">
@@ -1504,8 +1507,8 @@
                         </v-avatar>
                       </div>
                       <template v-if="isBreakdownLoading">
-                        <v-skeleton-loader class="app-skel-transparent mb-2" type="heading" width="145" height="28"></v-skeleton-loader>
-                        <v-skeleton-loader class="app-skel-transparent" type="text" width="105" height="14"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-cell app-skel-transparent mb-2" type="heading" width="145" height="28"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-cell app-skel-transparent" type="text" width="105" height="14"></v-skeleton-loader>
                       </template>
                       <template v-else>
                         <div class="text-h5 font-weight-bold text-workforce fnm-currency-num">
@@ -1528,8 +1531,8 @@
                         </v-avatar>
                       </div>
                       <template v-if="isBreakdownLoading">
-                        <v-skeleton-loader class="app-skel-transparent fnm-hero-skel mb-2" type="heading" width="165" height="28"></v-skeleton-loader>
-                        <v-skeleton-loader class="app-skel-transparent fnm-hero-skel" type="text" width="210" height="14"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-hero-skel mb-2" type="heading" width="165" height="28"></v-skeleton-loader>
+                        <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-hero-skel" type="text" width="210" height="14"></v-skeleton-loader>
                       </template>
                       <template v-else>
                         <div class="text-h5 font-weight-black text-white fnm-currency-num">
@@ -1898,26 +1901,26 @@
               <div class="fnm-dd-row-header flex-wrap">
                 <div class="fnm-dd-worker-info">
                   <v-skeleton-loader
-                    class="app-skel-transparent fnm-dd-skel-avatar"
+                    class="app-skel-cell app-skel-transparent fnm-dd-skel-avatar"
                     type="avatar"
                     width="40"
                     height="40"
                   ></v-skeleton-loader>
                   <div class="fnm-dd-worker-meta flex-grow-1">
                     <div class="d-flex align-center ga-2 mb-1">
-                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-line" type="text" width="136" height="16"></v-skeleton-loader>
-                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="52" height="18"></v-skeleton-loader>
+                      <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-line" type="text" width="136" height="16"></v-skeleton-loader>
+                      <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-chip" type="chip" width="52" height="18"></v-skeleton-loader>
                     </div>
                     <div class="fnm-dd-chips-line">
-                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="76" height="18"></v-skeleton-loader>
-                      <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="64" height="18"></v-skeleton-loader>
+                      <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-chip" type="chip" width="76" height="18"></v-skeleton-loader>
+                      <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-chip" type="chip" width="64" height="18"></v-skeleton-loader>
                     </div>
                   </div>
                 </div>
                 <div class="fnm-dd-row-actions">
-                  <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-chip" type="chip" width="84" height="28"></v-skeleton-loader>
-                  <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-btn" type="avatar" width="32" height="32"></v-skeleton-loader>
-                  <v-skeleton-loader class="app-skel-transparent fnm-dd-skel-btn" type="avatar" width="32" height="32"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-chip" type="chip" width="84" height="28"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-btn" type="avatar" width="32" height="32"></v-skeleton-loader>
+                  <v-skeleton-loader class="app-skel-cell app-skel-transparent fnm-dd-skel-btn" type="avatar" width="32" height="32"></v-skeleton-loader>
                 </div>
               </div>
             </div>
@@ -6505,11 +6508,19 @@ export default {
   margin: 0 !important;
 }
 .app-skeleton-table-row :deep(.v-skeleton-loader__chip) {
-  height: 22px !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
   border-radius: 999px !important;
 }
+.app-skeleton-table-row .erp-skel-checkbox :deep(.v-skeleton-loader__chip) {
+  width: 18px !important;
+  height: 18px !important;
+  border-radius: 4px !important;
+}
 .app-skeleton-table-row :deep(.v-skeleton-loader__text) {
-  height: 14px !important;
+  height: 100% !important;
+  min-height: 0 !important;
   border-radius: 6px !important;
 }
 
@@ -8967,20 +8978,26 @@ export default {
   width: 40px !important;
   height: 40px !important;
   min-width: 40px !important;
+  max-width: 40px !important;
   min-height: 40px !important;
+  max-height: 40px !important;
 }
 .fnm-dd-skel-btn .v-skeleton-loader__avatar {
   width: 32px !important;
   height: 32px !important;
   min-width: 32px !important;
+  max-width: 32px !important;
   min-height: 32px !important;
+  max-height: 32px !important;
 }
 .fnm-dd-skel-line .v-skeleton-loader__text {
-  height: 14px !important;
+  height: 100% !important;
+  min-height: 0 !important;
   border-radius: 6px !important;
 }
 .fnm-dd-skel-chip .v-skeleton-loader__chip {
-  height: 20px !important;
+  height: 100% !important;
+  min-height: 0 !important;
   max-width: 100% !important;
   border-radius: 999px !important;
 }

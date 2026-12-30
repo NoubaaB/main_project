@@ -33,7 +33,7 @@
                 #{{ activeLotLabel }}
               </v-chip>
             </div>
-            <div class="text-white text-caption mt-0.5" style="opacity: 0.9;">
+            <div class="text-white text-caption mt-1" style="opacity: 0.9;">
               {{ $t('lot_lifecycle') }}
             </div>
           </div>
@@ -67,28 +67,98 @@
       <v-card-text class="pa-4 pa-md-5">
         <!-- Zero-CLS Structural Skeleton Loader -->
         <div v-if="loading">
+          <!-- KPI Header Strip Skeleton -->
           <v-row dense class="mb-4">
             <v-col v-for="k in 4" :key="'lt-kpi-skel-' + k" cols="6" sm="3">
-              <div class="pa-3 rounded-xl border">
-                <v-skeleton-loader type="text" width="60%" class="app-skel-cell mb-2" />
-                <v-skeleton-loader type="chip" width="90%" height="26" class="app-skel-cell" />
+              <div class="pa-3 rounded-xl border h-100">
+                <v-skeleton-loader type="text" width="58%" height="11" class="app-skel-cell mb-2" />
+                <v-skeleton-loader
+                  v-if="k === 1"
+                  type="chip"
+                  width="88"
+                  height="24"
+                  class="app-skel-cell wh-lt-skel-chip"
+                />
+                <template v-else>
+                  <v-skeleton-loader type="text" width="76%" height="18" class="app-skel-cell mb-1" />
+                  <v-skeleton-loader v-if="k === 2 || k === 4" type="text" width="52%" height="11" class="app-skel-cell" />
+                </template>
               </div>
             </v-col>
           </v-row>
-          <v-divider class="my-3" />
-          <div v-for="sk in 4" :key="'lt-tl-skel-' + sk" class="d-flex align-center ga-3 py-3 border-b">
-            <v-skeleton-loader type="avatar" class="app-skel-cell flex-shrink-0" />
-            <div class="flex-grow-1 min-w-0">
-              <v-skeleton-loader type="text" width="42%" class="app-skel-cell mb-1" />
-              <v-skeleton-loader type="text" width="72%" class="app-skel-cell" />
+
+          <v-divider class="my-3" color="#a21ee5" style="opacity: 0.16;" />
+
+          <!-- Timeline Header Skeleton -->
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+            <div class="d-flex align-center ga-2">
+              <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+              <v-skeleton-loader type="text" width="168" height="15" class="app-skel-cell" />
+            </div>
+            <v-skeleton-loader type="chip" width="84" height="20" class="app-skel-cell wh-lt-skel-chip" />
+          </div>
+
+          <!-- Chronological Stepper Timeline Skeleton -->
+          <div class="d-flex flex-column ga-3 mb-5">
+            <div v-for="sk in 3" :key="'lt-tl-skel-' + sk" class="d-flex align-start ga-3">
+              <div class="d-flex flex-column align-center flex-shrink-0" style="width: 36px;">
+                <v-skeleton-loader
+                  type="avatar"
+                  width="32"
+                  height="32"
+                  class="app-skel-cell wh-lt-skel-avatar flex-shrink-0"
+                />
+                <div
+                  v-if="sk < 3"
+                  style="width: 2px; flex-grow: 1; min-height: 24px; background: rgba(162, 30, 229, 0.22); margin-top: 4px;"
+                />
+              </div>
+              <div class="pa-3 rounded-xl border flex-grow-1 min-w-0 bg-surface">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="d-flex align-center ga-2 flex-wrap">
+                    <v-skeleton-loader type="text" width="140" height="14" class="app-skel-cell" />
+                    <v-skeleton-loader type="chip" width="66" height="20" class="app-skel-cell wh-lt-skel-chip" />
+                    <v-skeleton-loader type="chip" width="60" height="20" class="app-skel-cell wh-lt-skel-chip" />
+                  </div>
+                  <v-skeleton-loader type="text" width="76" height="12" class="app-skel-cell" />
+                </div>
+                <div class="d-flex align-center justify-space-between ga-3 pt-1">
+                  <v-skeleton-loader type="text" width="62%" height="12" class="app-skel-cell" />
+                  <v-skeleton-loader type="text" width="72" height="12" class="app-skel-cell ml-auto" />
+                </div>
+              </div>
             </div>
           </div>
-          <div class="mt-4 rounded-xl border overflow-hidden">
-            <v-table density="compact">
+
+          <!-- Articles Breakdown Header & 7-Column Table Skeleton -->
+          <div class="d-flex align-center ga-2 mb-2">
+            <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+            <v-skeleton-loader type="text" width="156" height="15" class="app-skel-cell" />
+          </div>
+          <div class="rounded-xl border overflow-hidden">
+            <v-table density="compact" class="wh-lt-articles-table">
               <tbody>
                 <tr v-for="r in 3" :key="'lt-tbl-skel-' + r" class="app-skeleton-table-row">
-                  <td v-for="c in 6" :key="'lt-tbl-c-' + c">
-                    <v-skeleton-loader type="text" class="app-skel-cell" />
+                  <td>
+                    <v-skeleton-loader type="text" width="130" height="13" class="app-skel-cell" />
+                  </td>
+                  <td class="text-center">
+                    <v-skeleton-loader type="text" width="84" height="12" class="app-skel-cell mx-auto" />
+                  </td>
+                  <td class="text-right">
+                    <v-skeleton-loader type="text" width="70" height="12" class="app-skel-cell ml-auto" />
+                  </td>
+                  <td class="text-right">
+                    <v-skeleton-loader type="text" width="74" height="12" class="app-skel-cell ml-auto" />
+                  </td>
+                  <td class="text-center">
+                    <v-skeleton-loader type="text" width="44" height="12" class="app-skel-cell mx-auto" />
+                  </td>
+                  <td class="text-right">
+                    <v-skeleton-loader type="text" width="64" height="12" class="app-skel-cell ml-auto" />
+                  </td>
+                  <td class="text-right">
+                    <v-skeleton-loader type="text" width="82" height="12" class="app-skel-cell ml-auto" />
                   </td>
                 </tr>
               </tbody>
@@ -120,7 +190,7 @@
                   size="small"
                   :color="lotStatusColor(resolvedStatus)"
                   variant="elevated"
-                  class="font-weight-bold text-white mt-1.5 text-uppercase px-2.5"
+                  class="font-weight-bold text-white mt-2 text-uppercase px-3"
                 >
                   {{ lotStatusLabel(resolvedStatus) }}
                 </v-chip>
@@ -133,7 +203,7 @@
                   {{ $t('age_days') }}
                 </div>
                 <div
-                  class="font-weight-bold text-subtitle-2 mt-1.5 font-mono"
+                  class="font-weight-bold text-subtitle-2 mt-2 font-mono"
                   :style="{ color: ageColor(summaryData.age_days) }"
                 >
                   {{ Math.round(summaryData.age_days || 0) }} {{ $t('days') }}
@@ -149,7 +219,7 @@
                 <div class="text-caption text-medium-emphasis font-weight-bold">
                   {{ $t('initial_weight_label') }}
                 </div>
-                <div class="font-weight-bold text-subtitle-2 mt-1.5 font-mono" style="color: #00897B;">
+                <div class="font-weight-bold text-subtitle-2 mt-2 font-mono" style="color: #00897B;">
                   {{ main.formatDisplayNumber(summaryData.initial_weight) }} Kg
                 </div>
               </div>
@@ -160,7 +230,7 @@
                 <div class="text-caption text-medium-emphasis font-weight-bold">
                   {{ $t('remaining_weight_label') }}
                 </div>
-                <div class="font-weight-bold text-subtitle-2 mt-1.5 font-mono" style="color: #a21ee5;">
+                <div class="font-weight-bold text-subtitle-2 mt-2 font-mono" style="color: #a21ee5;">
                   {{ main.formatDisplayNumber(summaryData.remaining_weight) }} Kg
                   <span class="text-caption text-medium-emphasis d-block font-weight-regular">
                     ({{ main.formatDisplayNumber(remainingBoxesTotal) }} {{ $t('boxes') }})
@@ -553,5 +623,27 @@ function formatEventTitle(ev) {
   color: #a21ee5 !important;
   background: rgba(162, 30, 229, 0.05) !important;
   white-space: nowrap;
+}
+
+.wh-lt-skel-chip :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  border-radius: 9999px !important;
+  margin: 0 !important;
+}
+
+.wh-lt-skel-avatar :deep(.v-skeleton-loader__avatar) {
+  width: 32px !important;
+  min-width: 32px !important;
+  max-width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  border-radius: 50% !important;
+  margin: 0 !important;
 }
 </style>

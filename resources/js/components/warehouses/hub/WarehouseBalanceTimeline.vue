@@ -1,22 +1,59 @@
 <template>
   <div class="wh-balance-timeline pa-3 pa-md-4" :class="{ 'wh-dark-root': isDark }">
     <!-- Loading Skeleton (Zero-CLS) -->
-    <div v-if="loading" class="wh-timeline-card rounded-xl border pa-3 pa-md-4">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
-        <v-skeleton-loader type="chip" width="220" height="26" class="app-skel-cell" />
-        <div class="d-flex align-center ga-2 flex-wrap">
-          <v-skeleton-loader v-for="i in 5" :key="'tl-kpi-' + i" type="chip" width="110" height="28" class="app-skel-cell" />
+    <div v-if="loading" class="wh-timeline-card rounded-xl border overflow-hidden">
+      <div class="wh-timeline-header px-3 px-md-4 py-3 d-flex align-center justify-space-between flex-wrap ga-3 border-b">
+        <div class="d-flex align-center ga-3 flex-wrap min-w-0">
+          <div class="skel-bone flex-shrink-0" style="width: 28px; height: 28px; border-radius: 8px;"></div>
+          <v-skeleton-loader type="text" width="124" height="12" class="app-skel-cell" />
+          <v-skeleton-loader type="chip" width="96" height="22" class="app-skel-cell wh-tl-skel-chip" />
+        </div>
+        <div class="wh-tl-pills d-flex align-center flex-wrap">
+          <v-skeleton-loader
+            v-for="i in 5"
+            :key="'tl-kpi-' + i"
+            type="chip"
+            width="110"
+            height="24"
+            class="app-skel-cell wh-tl-skel-chip"
+          />
         </div>
       </div>
-      <v-table density="compact" class="wh-timeline-table">
-        <tbody>
-          <tr v-for="r in 3" :key="'tl-skel-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 8" :key="'tl-skel-c-' + c">
-              <v-skeleton-loader :type="c <= 3 ? 'chip' : 'text'" class="app-skel-cell" />
-            </td>
-          </tr>
-        </tbody>
-      </v-table>
+      <div class="wh-timeline-scroll">
+        <v-table density="compact" class="wh-timeline-table">
+          <tbody>
+            <tr v-for="r in 3" :key="'tl-skel-' + r" class="app-skeleton-table-row">
+              <td>
+                <v-skeleton-loader type="chip" width="88" height="20" class="app-skel-cell wh-tl-skel-chip" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="chip" width="54" height="20" class="app-skel-cell wh-tl-skel-chip mx-auto" />
+              </td>
+              <td>
+                <v-skeleton-loader type="chip" width="104" height="20" class="app-skel-cell wh-tl-skel-chip" />
+              </td>
+              <td>
+                <v-skeleton-loader type="text" width="110" height="12" class="app-skel-cell" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="72" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="44" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="66" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="78" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="chip" width="92" height="22" class="app-skel-cell wh-tl-skel-chip ml-auto" />
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </div>
     </div>
 
     <!-- Error State -->
@@ -754,6 +791,17 @@ onBeforeUnmount(() => {
   width: 28px;
   height: 28px;
   background: rgba(162, 30, 229, 0.12);
+}
+
+.wh-tl-skel-chip :deep(.v-skeleton-loader__chip) {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  border-radius: 9999px !important;
+  margin: 0 !important;
 }
 
 .wh-tl-pill {

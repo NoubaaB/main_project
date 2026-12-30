@@ -1393,7 +1393,7 @@
               <div class="text-caption text-medium-emphasis">{{ $t('step_preview_desc') || 'Vérifiez la visualisation finale et déployez-la sur votre tableau de bord' }}</div>
             </div>
 
-            <div v-if="previewLoading" class="py-6">
+            <template v-if="previewLoading">
               <div v-if="form.display_type === 'statistic'" class="kpi-executive-card rounded-xl pa-8 text-center mb-4">
                 <v-skeleton-loader type="text" width="140" class="app-skel-cell mx-auto mb-3" />
                 <v-skeleton-loader type="heading" width="180" height="44" class="app-skel-cell app-skel-kpi-num mx-auto mb-3" />
@@ -1409,7 +1409,16 @@
                 </div>
                 <v-skeleton-loader type="image" height="360" class="rounded-xl app-skel-transparent" />
               </div>
-            </div>
+              <div class="spec-summary-strip rounded-lg pa-3 d-flex align-center justify-space-between flex-wrap ga-2">
+                <div class="d-flex align-center ga-3 flex-wrap">
+                  <v-skeleton-loader type="text" width="74" class="app-skel-cell" />
+                  <v-skeleton-loader type="text" width="110" class="app-skel-cell" />
+                  <v-skeleton-loader type="text" width="66" class="app-skel-cell" />
+                  <v-skeleton-loader type="text" width="84" class="app-skel-cell" />
+                </div>
+                <v-skeleton-loader type="chip" width="62" class="app-skel-cell" />
+              </div>
+            </template>
 
             <template v-else>
               <!-- KPI Single Stat Mode Preview -->
@@ -1529,13 +1538,13 @@
             ></v-btn>
           </div>
 
-          <div v-if="previewLoading" class="py-4">
+          <template v-if="previewLoading">
             <div v-if="form.display_type === 'statistic'" class="kpi-executive-card rounded-xl pa-6 text-center">
               <v-skeleton-loader type="text" width="120" class="app-skel-cell mx-auto mb-2" />
               <v-skeleton-loader type="heading" width="150" height="38" class="app-skel-cell app-skel-kpi-num-sm mx-auto" />
             </div>
             <v-skeleton-loader v-else type="image" height="280" class="rounded-xl app-skel-transparent" />
-          </div>
+          </template>
           <template v-else>
             <div v-if="form.display_type === 'statistic'" class="kpi-executive-card rounded-xl pa-6 text-center">
               <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-1">

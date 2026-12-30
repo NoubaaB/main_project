@@ -100,17 +100,17 @@
         <div
           v-for="sk in 4"
           :key="'inv-day-skel-' + sk"
-          class="wh-inv-pill-card pa-3 rounded-xl border flex-shrink-0 d-flex flex-column ga-2"
-          style="min-width: 175px; height: 96px;"
+          class="wh-inv-pill-card pa-3 rounded-xl border flex-shrink-0 d-flex flex-column justify-space-between"
+          style="min-width: 175px; min-height: 96px;"
         >
-          <div class="d-flex align-center justify-space-between ga-2">
-            <v-skeleton-loader type="text" width="75" class="app-skel-cell" />
-            <v-skeleton-loader type="chip" width="48" height="18" class="app-skel-cell" />
+          <div class="d-flex align-center justify-space-between ga-2 mb-2">
+            <div class="skel-bone" style="width: 78px; height: 15px; border-radius: 5px;"></div>
+            <div class="skel-bone skel-pill" style="width: 48px; height: 18px;"></div>
           </div>
-          <v-skeleton-loader type="text" width="95" class="app-skel-cell" />
-          <div class="pt-1 border-t d-flex align-center justify-space-between">
-            <v-skeleton-loader type="text" width="85" class="app-skel-cell" />
-            <v-skeleton-loader type="avatar" width="14" height="14" class="app-skel-cell" />
+          <div class="skel-bone" style="width: 94px; height: 13px; border-radius: 5px;"></div>
+          <div class="mt-1 pt-1 border-t d-flex align-center justify-space-between ga-2">
+            <div class="skel-bone" style="width: 88px; height: 11px; border-radius: 4px;"></div>
+            <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
           </div>
         </div>
       </div>
@@ -522,27 +522,55 @@
 
   <!-- RESULTS LOADING SKELETON -->
   <div v-if="previewLoading || executeLoading" class="mb-4">
-    <v-row dense class="mb-3">
+    <v-row dense class="mb-4">
       <v-col v-for="k in 4" :key="'rc-kpi-sk-' + k" cols="12" sm="6" md="3">
         <div class="wh-spacious-kpi border">
-          <v-skeleton-loader type="avatar" class="app-skel-cell flex-shrink-0" />
-          <div class="flex-grow-1 min-w-0">
-            <v-skeleton-loader type="text" width="55%" class="app-skel-cell mb-1" />
-            <v-skeleton-loader type="heading" width="75%" class="app-skel-cell" />
+          <div class="skel-bone flex-shrink-0" style="width: 44px; height: 44px; border-radius: 12px;"></div>
+          <div class="flex-grow-1 min-w-0 d-flex flex-column ga-1">
+            <div class="skel-bone" style="width: 56%; height: 11px; border-radius: 4px;"></div>
+            <div class="skel-bone" style="width: 78%; height: 20px; border-radius: 6px;"></div>
+            <div class="skel-bone" style="width: 64%; height: 11px; border-radius: 4px;"></div>
           </div>
         </div>
       </v-col>
     </v-row>
     <v-card class="wh-table-card rounded-xl border pa-4" elevation="0">
-      <v-table density="compact">
-        <tbody>
-          <tr v-for="r in 5" :key="'rc-tbl-sk-' + r" class="app-skeleton-table-row">
-            <td v-for="c in 6" :key="'rc-tbl-c-' + c">
-              <v-skeleton-loader type="text" class="app-skel-cell" />
-            </td>
-          </tr>
-        </tbody>
-      </v-table>
+      <div class="d-flex align-center ga-2 mb-3 pb-3 border-b">
+        <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+        <div class="skel-bone" style="width: 210px; height: 16px; border-radius: 6px;"></div>
+      </div>
+      <div class="wh-table-responsive rounded-xl border overflow-x-auto">
+        <table class="wh-styled-table w-100">
+          <tbody>
+            <tr v-for="r in 5" :key="'rc-tbl-sk-' + r" class="app-skeleton-table-row">
+              <td>
+                <v-skeleton-loader type="text" width="120" height="13" class="app-skel-cell" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="text" width="76" height="13" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="text" width="76" height="13" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="chip" width="64" height="20" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="text" width="84" height="13" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="text" width="84" height="13" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="chip" width="64" height="20" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="chip" width="40" height="20" class="app-skel-cell mx-auto" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </v-card>
   </div>
 

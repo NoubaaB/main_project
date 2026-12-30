@@ -210,16 +210,130 @@
 
       <!-- ZONE 2: Scrollable 2-Column Split Pane -->
       <v-card-text class="qcd-body pa-4 pa-sm-5">
-        <div v-if="loadingInit" class="py-4">
-          <v-row>
-            <v-col cols="12" md="4">
-              <v-skeleton-loader type="card, list-item-two-line@3" class="rounded-xl" />
-            </v-col>
-            <v-col cols="12" md="8">
-              <v-skeleton-loader type="list-item-three-line@5" class="rounded-xl" />
-            </v-col>
-          </v-row>
-        </div>
+        <v-row v-if="loadingInit">
+          <!-- LEFT RAIL SKELETON: Source Picker + Compact Inputs -->
+          <v-col cols="12" md="4">
+            <div class="qcd-rail-card pa-4">
+              <div class="d-flex align-center ga-2 mb-2">
+                <div class="skel-bone flex-shrink-0" style="width: 17px; height: 17px; border-radius: 4px;"></div>
+                <div class="skel-bone" style="width: 132px; height: 13px;"></div>
+              </div>
+
+              <!-- 2x2 Source Picker Grid -->
+              <div class="qcd-source-grid mb-3">
+                <div v-for="s in 4" :key="'qcd-skel-src-' + s" class="skel-bone" style="width: 100%; height: 34px; border-radius: 10px;"></div>
+              </div>
+
+              <div class="skel-bone mb-4" style="width: 100%; height: 40px; border-radius: 8px;"></div>
+
+              <v-divider class="mb-4" />
+
+              <!-- Template Select Skeleton -->
+              <div class="d-flex align-center ga-2 mb-2">
+                <div class="skel-bone flex-shrink-0" style="width: 17px; height: 17px; border-radius: 4px;"></div>
+                <div class="skel-bone" style="width: 120px; height: 13px;"></div>
+              </div>
+              <div class="skel-bone mb-4" style="width: 100%; height: 40px; border-radius: 8px;"></div>
+
+              <v-divider class="mb-4" />
+
+              <!-- Lot Context & 4 Compact Inputs -->
+              <div class="d-flex align-center ga-2 mb-3">
+                <div class="skel-bone flex-shrink-0" style="width: 17px; height: 17px; border-radius: 4px;"></div>
+                <div class="skel-bone" style="width: 112px; height: 13px;"></div>
+              </div>
+
+              <div class="qcd-storage-pills mb-3">
+                <div v-for="st in 3" :key="'qcd-skel-st-' + st" class="skel-bone" style="width: 100%; height: 34px; border-radius: 10px;"></div>
+              </div>
+
+              <div class="d-flex flex-column ga-3">
+                <div v-for="f in 4" :key="'qcd-skel-inp-' + f" class="skel-bone" style="width: 100%; height: 40px; border-radius: 8px;"></div>
+              </div>
+            </div>
+          </v-col>
+
+          <!-- RIGHT MAIN PANE SKELETON: Score Summary Bar + 3 Checklist Category Cards -->
+          <v-col cols="12" md="8">
+            <!-- Top Checklist Score Summary Bar -->
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone flex-shrink-0" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                <div class="skel-bone" style="width: 176px; height: 14px;"></div>
+                <div class="skel-bone skel-pill" style="width: 48px; height: 20px;"></div>
+              </div>
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone skel-pill" style="width: 72px; height: 20px;"></div>
+                <div class="skel-bone skel-pill" style="width: 78px; height: 20px;"></div>
+              </div>
+            </div>
+
+            <!-- 3 Checklist Category Cards -->
+            <div class="d-flex flex-column ga-3 mb-4">
+              <div v-for="g in 3" :key="'qcd-skel-grp-' + g" class="qcd-cat-group">
+                <div class="qcd-cat-header" style="cursor: default;">
+                  <div class="d-flex align-center ga-2">
+                    <div class="skel-bone flex-shrink-0" style="width: 30px; height: 30px; border-radius: 9px;"></div>
+                    <div class="skel-bone" style="width: 138px; height: 14px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 28px; height: 18px;"></div>
+                  </div>
+                  <div class="d-flex align-center ga-2">
+                    <div class="skel-bone skel-pill" style="width: 58px; height: 18px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+                  </div>
+                </div>
+                <div class="qcd-cat-body pa-3 d-flex flex-column ga-3">
+                  <div v-for="p in 2" :key="'qcd-skel-param-' + g + '-' + p" class="qcd-param-card">
+                    <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                      <div class="d-flex align-center ga-2">
+                        <div class="skel-bone skel-circle flex-shrink-0" style="width: 18px; height: 18px;"></div>
+                        <div class="skel-bone" :style="{ width: p === 1 ? '148px' : '124px', height: '13px' }"></div>
+                      </div>
+                      <div class="skel-bone skel-pill" style="width: 64px; height: 20px;"></div>
+                    </div>
+                    <v-row v-if="p === 1" dense>
+                      <v-col v-for="b in 4" :key="'qcd-skel-eu-' + g + '-' + b" cols="6" sm="3">
+                        <div class="skel-bone" style="width: 100%; height: 36px; border-radius: 10px;"></div>
+                      </v-col>
+                    </v-row>
+                    <v-row v-else dense align="center">
+                      <v-col cols="12" sm="5">
+                        <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 8px;"></div>
+                      </v-col>
+                      <v-col cols="12" sm="7">
+                        <div class="skel-bone skel-pill mb-2" style="width: 100%; height: 8px;"></div>
+                        <div class="d-flex justify-space-between">
+                          <div class="skel-bone" style="width: 34px; height: 10px;"></div>
+                          <div class="skel-bone" style="width: 44px; height: 10px;"></div>
+                          <div class="skel-bone" style="width: 34px; height: 10px;"></div>
+                        </div>
+                      </v-col>
+                    </v-row>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Conclusion Card Skeleton -->
+            <div class="qcd-conclusion-card pa-4">
+              <div class="d-flex align-center justify-space-between ga-2 mb-3">
+                <div class="d-flex align-center ga-2">
+                  <div class="skel-bone flex-shrink-0" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 104px; height: 14px;"></div>
+                </div>
+                <div class="skel-bone skel-pill" style="width: 142px; height: 24px;"></div>
+              </div>
+              <v-row dense>
+                <v-col v-for="v in 3" :key="'qcd-skel-verdict-' + v" cols="12" sm="4">
+                  <div class="qcd-verdict-tile">
+                    <div class="skel-bone mb-2" style="width: 72px; height: 11px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 86px; height: 24px;"></div>
+                  </div>
+                </v-col>
+              </v-row>
+            </div>
+          </v-col>
+        </v-row>
 
         <v-row v-else>
           <!-- LEFT RAIL: Lot Context, Source Picker & Template -->

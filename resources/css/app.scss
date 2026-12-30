@@ -388,7 +388,7 @@ input[type="number"],
 
 /* =========================================================================
  * GLOBAL SKELETON LOADER UTILITIES & SYNCHRONIZED HARDWARE SHIMMER
- * Seamless Shimmer & Theme Support Across All Application Sections
+ * Seamless Shimmer, Dimension-Faithful Bones & Theme Support Across ERP
  * ========================================================================= */
 @keyframes app-skel-shimmer {
   0% {
@@ -467,19 +467,30 @@ input[type="number"],
   user-select: none;
 }
 
+/* Theme-Adaptive Leaf Bone Colors (includes __ossein default Vuetify leaf) */
 .v-theme--light .v-skeleton-loader__avatar,
 .v-theme--light .v-skeleton-loader__button,
 .v-theme--light .v-skeleton-loader__chip,
 .v-theme--light .v-skeleton-loader__divider,
 .v-theme--light .v-skeleton-loader__heading,
 .v-theme--light .v-skeleton-loader__image,
+.v-theme--light .v-skeleton-loader__ossein,
 .v-theme--light .v-skeleton-loader__text,
+.theme-light .v-skeleton-loader__avatar,
+.theme-light .v-skeleton-loader__button,
+.theme-light .v-skeleton-loader__chip,
+.theme-light .v-skeleton-loader__divider,
+.theme-light .v-skeleton-loader__heading,
+.theme-light .v-skeleton-loader__image,
+.theme-light .v-skeleton-loader__ossein,
+.theme-light .v-skeleton-loader__text,
 [data-theme="light"] .v-skeleton-loader__avatar,
 [data-theme="light"] .v-skeleton-loader__button,
 [data-theme="light"] .v-skeleton-loader__chip,
 [data-theme="light"] .v-skeleton-loader__divider,
 [data-theme="light"] .v-skeleton-loader__heading,
 [data-theme="light"] .v-skeleton-loader__image,
+[data-theme="light"] .v-skeleton-loader__ossein,
 [data-theme="light"] .v-skeleton-loader__text {
   background: rgba(15, 23, 42, 0.08) !important;
 }
@@ -490,36 +501,49 @@ input[type="number"],
 .v-theme--dark .v-skeleton-loader__divider,
 .v-theme--dark .v-skeleton-loader__heading,
 .v-theme--dark .v-skeleton-loader__image,
+.v-theme--dark .v-skeleton-loader__ossein,
 .v-theme--dark .v-skeleton-loader__text,
+.theme-dark .v-skeleton-loader__avatar,
+.theme-dark .v-skeleton-loader__button,
+.theme-dark .v-skeleton-loader__chip,
+.theme-dark .v-skeleton-loader__divider,
+.theme-dark .v-skeleton-loader__heading,
+.theme-dark .v-skeleton-loader__image,
+.theme-dark .v-skeleton-loader__ossein,
+.theme-dark .v-skeleton-loader__text,
 [data-theme="dark"] .v-skeleton-loader__avatar,
 [data-theme="dark"] .v-skeleton-loader__button,
 [data-theme="dark"] .v-skeleton-loader__chip,
 [data-theme="dark"] .v-skeleton-loader__divider,
 [data-theme="dark"] .v-skeleton-loader__heading,
 [data-theme="dark"] .v-skeleton-loader__image,
+[data-theme="dark"] .v-skeleton-loader__ossein,
 [data-theme="dark"] .v-skeleton-loader__text {
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(148, 163, 184, 0.14) !important;
 }
 
 /* Ensure compound container bones never have background or duplicate shimmers */
-.v-skeleton-loader__bone:not(.v-skeleton-loader__avatar):not(.v-skeleton-loader__button):not(.v-skeleton-loader__chip):not(.v-skeleton-loader__divider):not(.v-skeleton-loader__heading):not(.v-skeleton-loader__image):not(.v-skeleton-loader__text) {
+.v-skeleton-loader__bone:not(.v-skeleton-loader__avatar):not(.v-skeleton-loader__button):not(.v-skeleton-loader__chip):not(.v-skeleton-loader__divider):not(.v-skeleton-loader__heading):not(.v-skeleton-loader__image):not(.v-skeleton-loader__ossein):not(.v-skeleton-loader__text) {
   background: transparent !important;
 }
-.v-skeleton-loader__bone:not(.v-skeleton-loader__avatar):not(.v-skeleton-loader__button):not(.v-skeleton-loader__chip):not(.v-skeleton-loader__divider):not(.v-skeleton-loader__heading):not(.v-skeleton-loader__image):not(.v-skeleton-loader__text)::after {
+.v-skeleton-loader__bone:not(.v-skeleton-loader__avatar):not(.v-skeleton-loader__button):not(.v-skeleton-loader__chip):not(.v-skeleton-loader__divider):not(.v-skeleton-loader__heading):not(.v-skeleton-loader__image):not(.v-skeleton-loader__ossein):not(.v-skeleton-loader__text)::after {
   display: none !important;
 }
 
 /* Gentle, smooth shimmer for leaf bones (no harsh flashes, no cross-lines) */
 .v-theme--light .v-skeleton-loader__bone::after,
+.theme-light .v-skeleton-loader__bone::after,
 [data-theme="light"] .v-skeleton-loader__bone::after {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.35) 50%, rgba(255, 255, 255, 0) 100%) !important;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.4) 50%, rgba(255, 255, 255, 0) 100%) !important;
 }
 
 .v-theme--dark .v-skeleton-loader__bone::after,
+.theme-dark .v-skeleton-loader__bone::after,
 [data-theme="dark"] .v-skeleton-loader__bone::after {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.06) 50%, rgba(255, 255, 255, 0) 100%) !important;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.07) 50%, rgba(255, 255, 255, 0) 100%) !important;
 }
 
+/* Data Table Skeleton Rows */
 .app-skeleton-table-row {
   pointer-events: none !important;
   cursor: default !important;
@@ -563,8 +587,11 @@ input[type="number"],
     border-radius: 6px !important;
   }
 }
+
+/* Dimension-Faithful Single-Bone Skeleton Cell (Zero Overflow / Zero Cap Clamping) */
 .app-skel-cell {
   background: transparent !important;
+  min-height: 0 !important;
 
   &.mx-auto {
     justify-content: center;
@@ -577,19 +604,157 @@ input[type="number"],
   &.v-skeleton-loader,
   .v-skeleton-loader {
     background: transparent !important;
+    min-height: 0 !important;
+    overflow: hidden;
   }
 
-  .v-skeleton-loader__bone,
-  .v-skeleton-loader__avatar,
-  .v-skeleton-loader__button,
-  .v-skeleton-loader__chip,
-  .v-skeleton-loader__divider,
-  .v-skeleton-loader__heading,
-  .v-skeleton-loader__image,
-  .v-skeleton-loader__text {
+  /* Zero Vuetify's default 16px margins on direct leaf bones without collapsing compound bones */
+  > .v-skeleton-loader__avatar,
+  > .v-skeleton-loader__button,
+  > .v-skeleton-loader__chip,
+  > .v-skeleton-loader__divider,
+  > .v-skeleton-loader__heading,
+  > .v-skeleton-loader__image,
+  > .v-skeleton-loader__ossein,
+  > .v-skeleton-loader__text,
+  .v-skeleton-loader > .v-skeleton-loader__avatar,
+  .v-skeleton-loader > .v-skeleton-loader__button,
+  .v-skeleton-loader > .v-skeleton-loader__chip,
+  .v-skeleton-loader > .v-skeleton-loader__divider,
+  .v-skeleton-loader > .v-skeleton-loader__heading,
+  .v-skeleton-loader > .v-skeleton-loader__image,
+  .v-skeleton-loader > .v-skeleton-loader__ossein,
+  .v-skeleton-loader > .v-skeleton-loader__text {
     margin: 0 !important;
   }
+
+  /* Preserve clean internal spacing when compound types are used with .app-skel-cell */
+  > .v-skeleton-loader__table-row {
+    margin: 0 !important;
+    padding: 6px 0;
+    gap: 12px;
+    flex-wrap: nowrap;
+
+    > .v-skeleton-loader__text {
+      margin: 0 !important;
+    }
+  }
+
+  > .v-skeleton-loader__table-heading {
+    margin: 0 !important;
+    padding: 6px 0;
+    gap: 12px;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+
+    > .v-skeleton-loader__chip,
+    > .v-skeleton-loader__text {
+      margin: 0 !important;
+    }
+  }
+
+  .v-skeleton-loader__paragraph,
+  .v-skeleton-loader__sentences {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 !important;
+
+    > .v-skeleton-loader__text {
+      margin: 0 !important;
+      flex: 0 0 auto;
+      width: 100%;
+
+      + .v-skeleton-loader__text {
+        width: 78%;
+        max-width: 78%;
+
+        + .v-skeleton-loader__text {
+          width: 58%;
+          max-width: 58%;
+        }
+      }
+    }
+  }
+
+  > .v-skeleton-loader__list-item,
+  > .v-skeleton-loader__list-item-two-line,
+  > .v-skeleton-loader__list-item-three-line,
+  > .v-skeleton-loader__list-item-avatar,
+  > .v-skeleton-loader__list-item-avatar-two-line,
+  > .v-skeleton-loader__list-item-avatar-three-line {
+    margin: 0 !important;
+    gap: 12px;
+    flex-wrap: nowrap;
+
+    > .v-skeleton-loader__avatar,
+    > .v-skeleton-loader__text {
+      margin: 0 !important;
+    }
+  }
 }
+
+/* Explicit Width Override: Eliminates Vuetify's 48px avatar, 64px button, 96px chip caps */
+.app-skel-cell[style*="width"] > .v-skeleton-loader__avatar,
+.app-skel-cell[style*="width"] > .v-skeleton-loader__button,
+.app-skel-cell[style*="width"] > .v-skeleton-loader__chip,
+.app-skel-cell[style*="width"] > .v-skeleton-loader__heading,
+.app-skel-cell[style*="width"] > .v-skeleton-loader__image,
+.app-skel-cell[style*="width"] > .v-skeleton-loader__ossein,
+.app-skel-cell[style*="width"] > .v-skeleton-loader__text,
+.app-skel-cell.w-100 > .v-skeleton-loader__button,
+.app-skel-cell.w-100 > .v-skeleton-loader__chip,
+.app-skel-cell.w-100 > .v-skeleton-loader__heading,
+.app-skel-cell.w-100 > .v-skeleton-loader__image,
+.app-skel-cell.w-100 > .v-skeleton-loader__ossein,
+.app-skel-cell.w-100 > .v-skeleton-loader__text,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__avatar:only-child,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__button:only-child,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__chip:only-child,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__heading:only-child,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__image:only-child,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__ossein:only-child,
+.app-skel-transparent[style*="width"] > .v-skeleton-loader__text:only-child,
+.app-skel-transparent.w-100 > .v-skeleton-loader__button:only-child,
+.app-skel-transparent.w-100 > .v-skeleton-loader__chip:only-child,
+.app-skel-transparent.w-100 > .v-skeleton-loader__heading:only-child,
+.app-skel-transparent.w-100 > .v-skeleton-loader__image:only-child,
+.app-skel-transparent.w-100 > .v-skeleton-loader__ossein:only-child,
+.app-skel-transparent.w-100 > .v-skeleton-loader__text:only-child {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+/* Explicit Height Override: Eliminates 48px avatar, 36px button, 32px chip, 150px image caps */
+.app-skel-cell[style*="height"],
+.app-skel-transparent[style*="height"],
+.app-skel-input[style*="height"] {
+  align-items: stretch;
+  align-content: stretch;
+}
+
+.app-skel-cell[style*="height"] > .v-skeleton-loader__avatar,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__button,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__chip,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__heading,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__image,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__ossein,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__text,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__avatar:only-child,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__button:only-child,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__chip:only-child,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__heading:only-child,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__image:only-child,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__ossein:only-child,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__text:only-child {
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+}
+
+/* Transparent Skeleton Wrapper & Full-Height Rounded Images */
 .app-skel-transparent .v-skeleton-loader,
 .v-skeleton-loader.app-skel-transparent,
 .v-theme--dark .app-skel-transparent,
@@ -598,15 +763,137 @@ input[type="number"],
   background: transparent !important;
   box-shadow: none !important;
 }
+
+.v-skeleton-loader.app-skel-transparent {
+  min-height: 0 !important;
+
+  &.mx-auto {
+    justify-content: center;
+  }
+
+  &.ml-auto {
+    justify-content: flex-end;
+  }
+
+  > .v-skeleton-loader__avatar:only-child,
+  > .v-skeleton-loader__button:only-child,
+  > .v-skeleton-loader__chip:only-child,
+  > .v-skeleton-loader__divider:only-child,
+  > .v-skeleton-loader__heading:only-child,
+  > .v-skeleton-loader__image:only-child,
+  > .v-skeleton-loader__ossein:only-child,
+  > .v-skeleton-loader__text:only-child {
+    margin: 0 !important;
+  }
+}
+
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__image,
+.app-skel-transparent[style*="height"] > .v-skeleton-loader__ossein,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__image,
+.app-skel-cell[style*="height"] > .v-skeleton-loader__ossein {
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  border-radius: inherit !important;
+}
+
+/* Rounded-Square Icon Badge & Radius-Inherit Helpers */
+.v-skeleton-loader.app-skel-square,
+.app-skel-square {
+  border-radius: 12px;
+}
+
+.app-skel-cell.rounded > .v-skeleton-loader__avatar,
+.app-skel-cell.rounded > .v-skeleton-loader__button,
+.app-skel-cell.rounded > .v-skeleton-loader__chip,
+.app-skel-cell.rounded > .v-skeleton-loader__heading,
+.app-skel-cell.rounded > .v-skeleton-loader__image,
+.app-skel-cell.rounded > .v-skeleton-loader__ossein,
+.app-skel-cell.rounded > .v-skeleton-loader__text,
+.app-skel-transparent.rounded > .v-skeleton-loader__avatar:only-child,
+.app-skel-transparent.rounded > .v-skeleton-loader__button:only-child,
+.app-skel-transparent.rounded > .v-skeleton-loader__chip:only-child,
+.app-skel-transparent.rounded > .v-skeleton-loader__heading:only-child,
+.app-skel-transparent.rounded > .v-skeleton-loader__image:only-child,
+.app-skel-transparent.rounded > .v-skeleton-loader__ossein:only-child,
+.app-skel-transparent.rounded > .v-skeleton-loader__text:only-child,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__avatar,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__button,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__chip,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__heading,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__image,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__ossein,
+.app-skel-cell[class*="rounded-"] > .v-skeleton-loader__text,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__avatar:only-child,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__button:only-child,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__chip:only-child,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__heading:only-child,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__image:only-child,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__ossein:only-child,
+.app-skel-transparent[class*="rounded-"] > .v-skeleton-loader__text:only-child,
+.app-skel-radius-inherit > .v-skeleton-loader__avatar,
+.app-skel-radius-inherit > .v-skeleton-loader__button,
+.app-skel-radius-inherit > .v-skeleton-loader__chip,
+.app-skel-radius-inherit > .v-skeleton-loader__heading,
+.app-skel-radius-inherit > .v-skeleton-loader__image,
+.app-skel-radius-inherit > .v-skeleton-loader__ossein,
+.app-skel-radius-inherit > .v-skeleton-loader__text,
+.app-skel-square > .v-skeleton-loader__avatar {
+  border-radius: inherit !important;
+}
+
+/* Data Table Checkbox Skeleton (4px Rounded Square instead of Circle) */
+.erp-skel-checkbox,
+.app-skeleton-table-row .app-skel-cell.erp-skel-checkbox {
+  border-radius: 4px !important;
+
+  > .v-skeleton-loader__chip,
+  > .v-skeleton-loader__avatar,
+  > .v-skeleton-loader__button,
+  .v-skeleton-loader__chip {
+    border-radius: 4px !important;
+  }
+}
+
 .app-skel-card {
   border-radius: 16px !important;
   overflow: hidden !important;
 }
+
+/* Full-Bleed Input Field Skeleton (Zero Margin, Full Width & Height, Inherited Radius) */
 .app-skel-input {
   border-radius: 8px !important;
   overflow: hidden !important;
   background: transparent !important;
+  min-height: 0 !important;
+
+  > .v-skeleton-loader__heading,
+  > .v-skeleton-loader__text,
+  > .v-skeleton-loader__button,
+  > .v-skeleton-loader__chip,
+  > .v-skeleton-loader__image,
+  > .v-skeleton-loader__ossein {
+    margin: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    border-radius: inherit !important;
+  }
+
+  &[style*="height"] {
+    > .v-skeleton-loader__heading,
+    > .v-skeleton-loader__text,
+    > .v-skeleton-loader__button,
+    > .v-skeleton-loader__chip,
+    > .v-skeleton-loader__image,
+    > .v-skeleton-loader__ossein {
+      height: 100% !important;
+      min-height: 0 !important;
+      max-height: 100% !important;
+    }
+  }
 }
+
 .app-skel-hero {
   border-radius: 16px !important;
   overflow: hidden !important;
@@ -4211,6 +4498,12 @@ tr.sp-dt-row.erp-row-invoiced--just-invoiced {
   --erp-tfoot-accent: #00897B;
   --erp-tfoot-rgb: 0, 137, 123;
   --erp-tfoot-dark-text: #4DB6AC;
+}
+
+.erp-tfoot--quality-control {
+  --erp-tfoot-accent: #0E7490;
+  --erp-tfoot-rgb: 14, 116, 144;
+  --erp-tfoot-dark-text: #22D3EE;
 }
 
 .erp-tfoot-sigma-badge {

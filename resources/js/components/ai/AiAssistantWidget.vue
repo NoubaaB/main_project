@@ -1274,16 +1274,26 @@
                 <div v-if="store.loadingMessages" class="ai-messages-inner d-flex flex-column ga-4 py-2">
                   <div class="d-flex justify-end">
                     <div class="ai-card-surface--subtle pa-3" style="width: 56%; max-width: 380px;">
-                      <v-skeleton-loader type="text" width="88%" class="app-skel-cell mb-2" />
-                      <v-skeleton-loader type="text" width="54%" class="app-skel-cell" />
+                      <div class="skel-bone mb-2" style="width: 88%; height: 12px;"></div>
+                      <div class="skel-bone" style="width: 54%; height: 12px;"></div>
                     </div>
                   </div>
-                  <div class="d-flex align-start ga-3">
-                    <v-skeleton-loader type="avatar" class="app-skel-cell flex-shrink-0 mt-1" />
-                    <div class="ai-card-surface pa-4 flex-grow-1 min-w-0">
-                      <AiSkeletonLoaders variant="cot" class="mb-4" />
-                      <AiSkeletonLoaders variant="answer" />
+                  <div class="ai-card-surface pa-4 min-w-0">
+                    <!-- Compact inline topbar matching AiChatMessage.vue .ai-msg-topbar -->
+                    <div class="d-flex align-center justify-space-between ga-2 pb-3 mb-3 border-b">
+                      <div class="d-flex align-center flex-wrap ga-2 min-w-0">
+                        <div class="skel-bone flex-shrink-0" style="width: 26px; height: 26px; border-radius: 9px;"></div>
+                        <div class="skel-bone" style="width: 84px; height: 12px;"></div>
+                        <div class="skel-bone" style="width: 64px; height: 11px;"></div>
+                        <div class="skel-bone skel-pill" style="width: 74px; height: 20px;"></div>
+                      </div>
+                      <div class="d-flex align-center ga-1 flex-shrink-0">
+                        <div class="skel-bone" style="width: 26px; height: 26px; border-radius: 8px;"></div>
+                        <div class="skel-bone" style="width: 26px; height: 26px; border-radius: 8px;"></div>
+                      </div>
                     </div>
+                    <AiSkeletonLoaders variant="cot" class="mb-4" />
+                    <AiSkeletonLoaders variant="answer" />
                   </div>
                 </div>
 

@@ -126,44 +126,195 @@
     </v-card-text>
   </v-card>
 
-  <!-- Loading Skeleton State -->
-  <div v-if="loading" class="py-4">
+  <!-- Loading Skeleton State (Zero CLS: Mirrors 4 KPIs + Full-Width Trend + 5/7 Donut & Hours + Leaderboard) -->
+  <div v-if="loading" role="status" aria-busy="true">
+    <!-- 1. 4 Executive KPI Cards (matches cols="12" sm="6" lg="3") -->
     <v-row dense class="mb-4">
-      <v-col cols="12" sm="6" md="3" v-for="k in 4" :key="'usr-skel-kpi-' + k">
-        <div class="pa-4 rounded-xl border bg-surface">
-          <div class="d-flex align-center justify-space-between mb-3">
-            <div class="skel-bone" style="width: 120px; height: 14px; border-radius: 4px;"></div>
-            <div class="skel-bone skel-circle" style="width: 32px; height: 32px;"></div>
-          </div>
-          <div class="d-flex align-baseline ga-2 mb-3">
-            <div class="skel-bone" style="width: 100px; height: 32px; border-radius: 6px;"></div>
-            <div class="skel-bone" style="width: 50px; height: 20px; border-radius: 999px;"></div>
-          </div>
-          <div class="d-flex align-center justify-space-between">
-            <div class="skel-bone" style="width: 80px; height: 12px; border-radius: 4px;"></div>
-            <div class="skel-bone" style="width: 60px; height: 12px; border-radius: 4px;"></div>
-          </div>
-        </div>
+      <v-col cols="12" sm="6" lg="3" v-for="k in 4" :key="'usr-skel-kpi-' + k">
+        <v-card class="rounded-xl us-kpi-card" elevation="0">
+          <v-card-text class="pa-4">
+            <div class="d-flex align-center justify-space-between mb-2">
+              <div class="skel-bone" style="width: 124px; height: 13px; border-radius: 4px;"></div>
+              <div class="skel-bone" style="width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;"></div>
+            </div>
+            <div class="d-flex align-baseline ga-2">
+              <div class="skel-bone" style="width: 96px; height: 36px; border-radius: 6px;"></div>
+              <div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div>
+            </div>
+            <div class="d-flex align-center justify-space-between mt-3">
+              <div class="skel-bone" style="width: 84px; height: 12px; border-radius: 4px;"></div>
+              <div class="skel-bone" style="width: 62px; height: 12px; border-radius: 4px;"></div>
+            </div>
+          </v-card-text>
+        </v-card>
       </v-col>
     </v-row>
-    <v-row dense>
-      <v-col cols="12" md="6" v-for="c in 2" :key="'usr-skel-c-' + c">
-        <div class="pa-4 rounded-xl border bg-surface">
-          <div class="d-flex align-center justify-space-between mb-3">
-            <div class="skel-bone" style="width: 140px; height: 20px; border-radius: 999px;"></div>
-            <div class="skel-bone" style="width: 60px; height: 20px; border-radius: 999px;"></div>
-          </div>
-          <div class="d-flex flex-column justify-space-between" style="height: 260px; padding: 12px 0;">
-            <div class="d-flex align-end justify-space-between ga-2" style="height: 200px; width: 100%;">
-              <div v-for="b in 12" :key="'usr-cskel-' + c + '-' + b" class="skel-bone" :style="{ width: '5%', height: (25 + (b * 19) % 65) + '%', borderRadius: '4px 4px 0 0' }"></div>
+
+    <!-- 2. Full-Width Daily Activity Trend Area Chart (matches apexchart :height="290") -->
+    <v-card class="rounded-xl mb-4 us-panel-card" elevation="0">
+      <v-card-text class="pa-5">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
+          <div class="d-flex align-center ga-3">
+            <div class="skel-bone" style="width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;"></div>
+            <div>
+              <div class="skel-bone mb-1" style="width: 170px; height: 16px; border-radius: 4px;"></div>
+              <div class="skel-bone" style="width: 210px; height: 12px; border-radius: 4px;"></div>
             </div>
-            <div class="d-flex justify-space-between mt-2">
-              <div v-for="t in 6" :key="'usr-clbl-' + c + '-' + t" class="skel-bone" style="width: 36px; height: 10px; border-radius: 4px;"></div>
+          </div>
+          <div class="d-flex align-center ga-2 flex-wrap">
+            <div class="skel-bone skel-pill" style="width: 88px; height: 26px;"></div>
+            <div class="skel-bone skel-pill" style="width: 92px; height: 26px;"></div>
+            <div class="skel-bone skel-pill" style="width: 84px; height: 26px;"></div>
+          </div>
+        </div>
+        <div class="d-flex flex-column justify-space-between" style="height: 290px; padding: 8px 0;">
+          <div class="d-flex align-end justify-space-between ga-2" style="height: 244px; width: 100%;">
+            <div
+              v-for="b in 18"
+              :key="'usr-trend-b-' + b"
+              class="skel-bone"
+              :style="{ width: '4.2%', height: (24 + (b * 23) % 70) + '%', borderRadius: '4px 4px 0 0' }"
+            ></div>
+          </div>
+          <div class="d-flex justify-space-between mt-2">
+            <div v-for="t in 8" :key="'usr-trend-t-' + t" class="skel-bone" style="width: 44px; height: 10px; border-radius: 4px;"></div>
+          </div>
+        </div>
+      </v-card-text>
+    </v-card>
+
+    <!-- 3. Visualizations 5/7 Split: Module Breakdown Donut (260px + pills) & Peak Hours Bar (290px) -->
+    <v-row dense class="mb-4">
+      <v-col cols="12" lg="5">
+        <v-card class="rounded-xl us-panel-card h-100" elevation="0">
+          <v-card-text class="pa-5 d-flex flex-column justify-space-between">
+            <div>
+              <div class="d-flex align-center justify-space-between mb-4">
+                <div class="d-flex align-center ga-3">
+                  <div class="skel-bone" style="width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;"></div>
+                  <div>
+                    <div class="skel-bone mb-1" style="width: 148px; height: 16px; border-radius: 4px;"></div>
+                    <div class="skel-bone" style="width: 120px; height: 12px; border-radius: 4px;"></div>
+                  </div>
+                </div>
+                <div class="skel-bone skel-pill" style="width: 78px; height: 26px;"></div>
+              </div>
+
+              <div class="us-donut-chart-wrap my-2" style="height: 260px;">
+                <div class="us-skel-donut-ring">
+                  <div class="skel-bone skel-circle" style="width: 204px; height: 204px;"></div>
+                  <div class="us-skel-donut-hole bg-surface"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="us-module-pills-wrap mt-3 pt-3 border-t">
+              <div class="d-flex flex-wrap ga-2">
+                <div v-for="p in 5" :key="'usr-mod-p-' + p" class="skel-bone" :style="{ width: (86 + (p * 17) % 38) + 'px', height: '28px', borderRadius: '8px' }"></div>
+              </div>
+            </div>
+          </v-card-text>
+        </v-card>
+      </v-col>
+
+      <v-col cols="12" lg="7">
+        <v-card class="rounded-xl us-panel-card h-100" elevation="0">
+          <v-card-text class="pa-5">
+            <div class="d-flex align-center justify-space-between mb-4">
+              <div class="d-flex align-center ga-3">
+                <div class="skel-bone" style="width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;"></div>
+                <div>
+                  <div class="skel-bone mb-1" style="width: 156px; height: 16px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 186px; height: 12px; border-radius: 4px;"></div>
+                </div>
+              </div>
+              <div class="skel-bone skel-pill" style="width: 84px; height: 26px;"></div>
+            </div>
+
+            <div class="d-flex flex-column justify-space-between" style="height: 290px; padding: 8px 0;">
+              <div class="d-flex align-end justify-space-between ga-2" style="height: 244px; width: 100%;">
+                <div
+                  v-for="b in 16"
+                  :key="'usr-peak-b-' + b"
+                  class="skel-bone"
+                  :style="{ width: '4.6%', height: (20 + (b * 29) % 72) + '%', borderRadius: '4px 4px 0 0' }"
+                ></div>
+              </div>
+              <div class="d-flex justify-space-between mt-2">
+                <div v-for="t in 8" :key="'usr-peak-t-' + t" class="skel-bone" style="width: 34px; height: 10px; border-radius: 4px;"></div>
+              </div>
+            </div>
+          </v-card-text>
+        </v-card>
+      </v-col>
+    </v-row>
+
+    <!-- 4. User Leaderboard Table Card Skeleton -->
+    <v-card class="rounded-xl mb-4 us-panel-card" elevation="0">
+      <v-card-text class="pa-5">
+        <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
+          <div class="d-flex align-center ga-3">
+            <div class="skel-bone" style="width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;"></div>
+            <div>
+              <div class="skel-bone mb-1" style="width: 150px; height: 16px; border-radius: 4px;"></div>
+              <div class="skel-bone" style="width: 180px; height: 12px; border-radius: 4px;"></div>
+            </div>
+          </div>
+          <div class="d-flex align-center ga-3 flex-wrap">
+            <div class="skel-bone skel-pill" style="width: 240px; height: 40px;"></div>
+            <div class="d-flex align-center ga-1">
+              <div v-for="r in 3" :key="'usr-role-f-' + r" class="skel-bone skel-pill" style="width: 68px; height: 26px;"></div>
             </div>
           </div>
         </div>
-      </v-col>
-    </v-row>
+
+        <div class="us-table-container">
+          <table class="us-modern-table">
+            <thead>
+              <tr>
+                <th style="width: 50px;">#</th>
+                <th>{{ $t('user') }}</th>
+                <th>{{ $t('role') }}</th>
+                <th>{{ $t('total_actions') }}</th>
+                <th>{{ $t('creates') }}</th>
+                <th>{{ $t('updates') }}</th>
+                <th>{{ $t('deletes') }}</th>
+                <th>{{ $t('top_module') }}</th>
+                <th>{{ $t('last_activity') }}</th>
+                <th style="width: 140px;">{{ $t('activity_chart') }}</th>
+                <th style="width: 60px;"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in 5" :key="'usr-lb-skel-' + r" class="app-skeleton-table-row">
+                <td><div class="skel-bone skel-circle" style="width: 26px; height: 26px;"></div></td>
+                <td>
+                  <div class="d-flex align-center ga-3">
+                    <div class="skel-bone skel-circle" style="width: 34px; height: 34px; flex-shrink: 0;"></div>
+                    <div>
+                      <div class="skel-bone mb-1" style="width: 112px; height: 13px;"></div>
+                      <div class="skel-bone" style="width: 142px; height: 10px;"></div>
+                    </div>
+                  </div>
+                </td>
+                <td><div class="skel-bone skel-pill" style="width: 72px; height: 20px;"></div></td>
+                <td>
+                  <div class="skel-bone mb-1" style="width: 48px; height: 13px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 82px; height: 4px;"></div>
+                </td>
+                <td><div class="skel-bone skel-pill" style="width: 44px; height: 20px;"></div></td>
+                <td><div class="skel-bone skel-pill" style="width: 44px; height: 20px;"></div></td>
+                <td><div class="skel-bone skel-pill" style="width: 38px; height: 20px;"></div></td>
+                <td><div class="skel-bone skel-pill" style="width: 92px; height: 24px;"></div></td>
+                <td><div class="skel-bone" style="width: 88px; height: 12px;"></div></td>
+                <td><div class="skel-bone" style="width: 118px; height: 24px; border-radius: 6px;"></div></td>
+                <td><div class="skel-bone" style="width: 28px; height: 28px; border-radius: 8px;"></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </v-card-text>
+    </v-card>
   </div>
 
   <template v-else-if="stats">
@@ -1987,6 +2138,21 @@ export default {
   display: flex;
   justify-content: center;
   align-items: center;
+}
+
+.us-skel-donut-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.us-skel-donut-hole {
+  position: absolute;
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  pointer-events: none;
 }
 
 /* ── Module Pills In Donut Card ── */

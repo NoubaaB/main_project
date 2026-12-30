@@ -322,7 +322,7 @@ export default {
         { title: this.$t('name_fr'), key: 'name_fr', align: 'start', width: '175px', minWidth: '130px', skeletonType: 'text' },
         { title: this.$t('type_article'), key: 'article_type', align: 'center', width: '145px', minWidth: '120px', skeletonType: 'chip', skeletonWidth: 88 },
         { title: this.$t('fish_type_filter'), key: 'fish_type_filter', align: 'center', width: '145px', minWidth: '120px', skeletonType: 'chip', skeletonWidth: 78 },
-        ...this.booleanKeys.map(k => ({ title: this.$t(k), key: k, align: 'center', width: '135px', minWidth: '110px', skeletonType: 'chip', skeletonWidth: 48 })),
+        ...this.booleanKeys.map(k => ({ title: this.$t(k), key: k, align: 'center', width: '135px', minWidth: '110px', skeletonType: 'avatar' })),
         { title: this.$t('allowed_stock_regimes'), key: 'allowed_stock_regimes', align: 'center', width: '220px', minWidth: '170px', skeletonType: 'chips', skeletonCount: 2, skeletonWidth: 72 },
         { title: this.$t('actions'), key: 'actions', align: 'center', sortable: false, filterable: false, width: '120px', minWidth: '120px', skeletonType: 'actions', skeletonCount: 2 },
       ];

@@ -297,6 +297,15 @@
             ></slot>
           </div>
         </div>
+
+        <slot
+          name="toolbar-below"
+          :selected="selected"
+          :selected-items="selectedItems"
+          :clear-selection="clearSelection"
+          :filtered-items="sortedItems"
+          :is-fullscreen="isExpandedView"
+        ></slot>
       </div>
 
       <!-- Active Multi-Sorts Strip -->
@@ -539,7 +548,7 @@
                     class="erp-dt-td erp-dt-col-pin text-center"
                     :style="cellPinStyles['__checkbox']"
                   >
-                    <v-skeleton-loader type="chip" width="20" height="20" class="mx-auto app-skel-cell" />
+                    <v-skeleton-loader type="chip" width="20" height="20" class="mx-auto app-skel-cell erp-skel-checkbox" />
                   </td>
                   <td
                     v-for="h in visibleHeaders"
@@ -674,6 +683,7 @@
                     typeof rowClass === 'function' ? rowClass(item) : '',
                   ]"
                   @click="$emit('row-click', item)"
+                  @contextmenu="$emit('row-contextmenu', { item, event: $event })"
                 >
                   <!-- Selection Checkbox Cell -->
                   <td
@@ -1013,6 +1023,7 @@ export default {
     'update:search',
     'clear-filters',
     'row-click',
+    'row-contextmenu',
     'filtered-items-change',
     'expanded-change',
     'create',
@@ -3118,6 +3129,11 @@ tbody .erp-dt-col-pin {
 .erp-dt-pagination {
   background: rgba(var(--v-theme-surface), 0.95);
   border: 1px solid rgba(var(--v-border-color), 0.1);
+}
+
+.erp-skel-checkbox :deep(.v-skeleton-loader__chip) {
+  border-radius: 4px !important;
+  margin: 0 !important;
 }
 
 .erp-skel-switch :deep(.v-skeleton-loader__chip) {

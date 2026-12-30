@@ -1,10 +1,153 @@
 <template>
   <div class="fec-accounts-tab">
     <!-- Loading Skeleton -->
-    <div v-if="isInitialLoading" class="pa-1">
-      <v-skeleton-loader type="table-heading, table-row-divider@5" class="rounded-xl mb-4" />
-      <v-skeleton-loader type="table-heading, table-row-divider@5" class="rounded-xl mb-4" />
-      <v-skeleton-loader type="image" height="160" class="rounded-xl" />
+    <div v-if="isInitialLoading">
+      <!-- Section 1 Skeleton: Versioned Per-Fiscal-Year CGNC Mappings -->
+      <v-card class="fec-panel-card pa-4 mb-4 rounded-xl" elevation="0" rounded="xl">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
+          <div>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0;"></div>
+              <div class="skel-bone" style="width: 240px; height: 18px;"></div>
+              <div class="skel-bone skel-pill" style="width: 112px; height: 20px;"></div>
+            </div>
+            <div class="skel-bone mt-2" style="width: 310px; height: 12px;"></div>
+          </div>
+          <div v-if="canManageMappings" class="d-flex align-center flex-wrap ga-2">
+            <div class="skel-bone" style="width: 132px; height: 28px; border-radius: 8px;"></div>
+            <div class="skel-bone" style="width: 168px; height: 28px; border-radius: 8px;"></div>
+          </div>
+        </div>
+
+        <div v-if="canManageMappings" class="fec-confirm-box rounded-xl pa-3 mb-3 d-flex align-center ga-3">
+          <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px; flex-shrink: 0;"></div>
+          <div class="skel-bone" style="width: 62%; height: 14px;"></div>
+        </div>
+
+        <div class="fec-table-wrap">
+          <table class="fec-table">
+            <thead>
+              <tr>
+                <th class="text-left">{{ $t('fec_mapping_key') }}</th>
+                <th class="text-left" style="min-width: 260px;">{{ $t('fec_cgnc_account') }}</th>
+                <th class="text-center">{{ $t('version') }}</th>
+                <th class="text-center">{{ $t('status') }}</th>
+                <th class="text-left" style="min-width: 180px;">{{ $t('notes') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in 5" :key="'fec-map-skel-' + r" class="app-skeleton-table-row">
+                <td>
+                  <div class="d-flex align-center ga-1 mb-1">
+                    <div class="skel-bone" style="width: 135px; height: 13px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 52px; height: 18px;"></div>
+                  </div>
+                  <div class="skel-bone" style="width: 92px; height: 10px;"></div>
+                </td>
+                <td>
+                  <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+                </td>
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 36px; height: 20px;"></div>
+                </td>
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 84px; height: 20px;"></div>
+                </td>
+                <td>
+                  <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </v-card>
+
+      <!-- Section 2 Skeleton: Editable CGNC Chart of Accounts -->
+      <v-card class="fec-panel-card pa-4 mb-4 rounded-xl" elevation="0" rounded="xl">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
+          <div>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0;"></div>
+              <div class="skel-bone" style="width: 210px; height: 18px;"></div>
+              <div class="skel-bone skel-pill" style="width: 54px; height: 20px;"></div>
+            </div>
+            <div class="skel-bone mt-2" style="width: 270px; height: 12px;"></div>
+          </div>
+          <div v-if="canManageMappings" class="skel-bone" style="width: 128px; height: 28px; border-radius: 8px;"></div>
+        </div>
+
+        <v-row dense class="mb-3" align="center">
+          <v-col cols="12" sm="6" md="5">
+            <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+          </v-col>
+          <v-col cols="12" sm="4" md="3">
+            <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+          </v-col>
+          <v-col cols="12" sm="2" md="4" class="d-flex align-center justify-end ga-2">
+            <div class="skel-bone skel-pill" style="width: 38px; height: 20px;"></div>
+            <div class="skel-bone" style="width: 96px; height: 12px;"></div>
+          </v-col>
+        </v-row>
+
+        <div class="fec-table-wrap">
+          <table class="fec-table">
+            <thead>
+              <tr>
+                <th class="text-left">{{ $t('code') }}</th>
+                <th class="text-left">{{ $t('fec_account_label') }}</th>
+                <th class="text-center">{{ $t('fec_account_class') }}</th>
+                <th class="text-center">{{ $t('type') }}</th>
+                <th class="text-center">{{ $t('status') }}</th>
+                <th v-if="canManageMappings" class="text-center">{{ $t('actions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in 5" :key="'fec-acc-skel-' + r" class="app-skeleton-table-row">
+                <td><div class="skel-bone" style="width: 58px; height: 20px; border-radius: 6px;"></div></td>
+                <td><div class="skel-bone" :style="{ width: (54 + ((r * 11) % 30)) + '%', height: '13px', minWidth: '140px' }"></div></td>
+                <td class="text-center"><div class="skel-bone skel-pill mx-auto" style="width: 66px; height: 20px;"></div></td>
+                <td class="text-center"><div class="skel-bone skel-pill mx-auto" style="width: 72px; height: 20px;"></div></td>
+                <td class="text-center"><div class="skel-bone skel-pill mx-auto" style="width: 58px; height: 20px;"></div></td>
+                <td v-if="canManageMappings" class="text-center"><div class="skel-bone skel-circle mx-auto" style="width: 24px; height: 24px;"></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </v-card>
+
+      <!-- Section 3 Skeleton: Configurable FEC Export Format Settings -->
+      <v-card class="fec-panel-card pa-4 rounded-xl" elevation="0" rounded="xl">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+          <div>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0;"></div>
+              <div class="skel-bone" style="width: 220px; height: 18px;"></div>
+              <div class="skel-bone skel-pill" style="width: 116px; height: 20px;"></div>
+            </div>
+            <div class="skel-bone mt-2" style="width: 320px; height: 12px;"></div>
+          </div>
+          <div v-if="canManageMappings" class="skel-bone" style="width: 88px; height: 28px; border-radius: 8px;"></div>
+        </div>
+
+        <v-row dense>
+          <v-col v-for="f in 4" :key="'fec-set-sel-skel-' + f" cols="12" sm="6" md="3">
+            <div class="skel-bone mb-2" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+          </v-col>
+          <v-col cols="12" md="6">
+            <div class="skel-bone" style="width: 100%; height: 40px; border-radius: 20px;"></div>
+            <div class="skel-bone mt-1" style="width: 55%; height: 10px;"></div>
+          </v-col>
+          <v-col cols="12" md="6" class="d-flex align-center">
+            <div class="fec-partial-toggle-box rounded-xl pa-3 w-100">
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone skel-pill" style="width: 38px; height: 20px; flex-shrink: 0;"></div>
+                <div class="skel-bone" style="width: 168px; height: 13px;"></div>
+              </div>
+              <div class="skel-bone mt-2" style="width: 78%; height: 11px;"></div>
+            </div>
+          </v-col>
+        </v-row>
+      </v-card>
     </div>
 
     <template v-else>

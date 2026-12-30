@@ -5,7 +5,7 @@
       <!-- KPI Strip Skeleton -->
       <div class="mrp-kpi-row mb-4">
         <div v-for="k in 7" :key="'mrp-kpi-sk-' + k" class="mrp-kpi-tile">
-          <v-skeleton-loader type="avatar" width="38" height="38" class="app-skel-cell flex-shrink-0" />
+          <v-skeleton-loader type="avatar" width="36" height="36" class="app-skel-cell mrp-skel-kpi-icon flex-shrink-0" />
           <div class="flex-grow-1">
             <v-skeleton-loader type="text" width="76" class="app-skel-cell mb-1" />
             <v-skeleton-loader type="heading" width="40" class="app-skel-cell" />
@@ -18,7 +18,7 @@
           <div class="mrp-panel-card rounded-xl border pa-5">
             <div class="d-flex align-center justify-space-between mb-4">
               <div class="d-flex align-center ga-3">
-                <v-skeleton-loader type="avatar" width="42" height="42" class="app-skel-cell" />
+                <v-skeleton-loader type="avatar" width="42" height="42" class="app-skel-cell mrp-skel-badge-icon flex-shrink-0" />
                 <div>
                   <v-skeleton-loader type="heading" width="220" class="app-skel-cell mb-1" />
                   <v-skeleton-loader type="text" width="290" class="app-skel-cell" />
@@ -43,7 +43,7 @@
           <div class="mrp-panel-card rounded-xl border pa-5">
             <div class="d-flex align-center justify-space-between mb-4">
               <div class="d-flex align-center ga-3">
-                <v-skeleton-loader type="avatar" width="42" height="42" class="app-skel-cell" />
+                <v-skeleton-loader type="avatar" width="42" height="42" class="app-skel-cell mrp-skel-badge-icon flex-shrink-0" />
                 <div>
                   <v-skeleton-loader type="heading" width="190" class="app-skel-cell mb-1" />
                   <v-skeleton-loader type="text" width="240" class="app-skel-cell" />
@@ -54,7 +54,7 @@
             <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input mb-3" />
             <v-skeleton-loader type="heading" height="40" class="rounded-lg app-skel-input mb-3" />
             <v-skeleton-loader type="text" width="60%" class="app-skel-cell mb-4" />
-            <v-skeleton-loader type="button" width="180" height="38" class="app-skel-cell" />
+            <v-skeleton-loader type="button" width="100%" height="40" class="app-skel-cell" />
           </div>
         </v-col>
       </v-row>
@@ -67,6 +67,18 @@
         </div>
         <div class="rounded-xl border overflow-hidden mrp-table">
           <table class="w-100" style="border-collapse: collapse;">
+            <thead>
+              <tr>
+                <th
+                  v-for="col in userTableHeaders"
+                  :key="'mrp-init-th-' + col.key"
+                  class="mrp-th"
+                  :class="col.align === 'end' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
+                >
+                  <span class="mrp-th-title">{{ col.title }}</span>
+                </th>
+              </tr>
+            </thead>
             <tbody>
               <tr v-for="r in 5" :key="'mrp-init-usr-skel-' + r" class="app-skeleton-table-row">
                 <td
@@ -74,8 +86,16 @@
                   :key="'mrp-init-usr-c-' + col.key + '-' + r"
                   :class="col.align === 'end' ? 'text-right' : (col.align === 'start' ? 'text-left' : 'text-center')"
                 >
+                  <div v-if="col.key === 'name'" class="d-flex align-center ga-2 py-1">
+                    <v-skeleton-loader type="avatar" width="30" height="30" class="app-skel-cell flex-shrink-0" />
+                    <v-skeleton-loader type="text" :width="getTextSkeletonWidth(r, cIdx)" class="app-skel-cell flex-grow-1" style="max-width: 130px;" />
+                  </div>
+                  <div v-else-if="col.key === 'actions'" class="d-inline-flex align-center justify-end ga-2">
+                    <v-skeleton-loader type="button" width="28" height="28" class="app-skel-cell flex-shrink-0" />
+                    <v-skeleton-loader type="button" width="132" height="28" class="app-skel-cell flex-shrink-0" />
+                  </div>
                   <v-skeleton-loader
-                    v-if="isUserChipCol(col.key)"
+                    v-else-if="isUserChipCol(col.key)"
                     type="chip"
                     :width="getUserChipWidth(col.key)"
                     height="22"
@@ -812,8 +832,16 @@
                   :key="'mrp-usr-c-' + col.key + '-' + r"
                   :class="col.align === 'end' ? 'text-right' : (col.align === 'start' ? 'text-left' : 'text-center')"
                 >
+                  <div v-if="col.key === 'name'" class="d-flex align-center ga-2 py-1">
+                    <v-skeleton-loader type="avatar" width="30" height="30" class="app-skel-cell flex-shrink-0" />
+                    <v-skeleton-loader type="text" :width="getTextSkeletonWidth(r, cIdx)" class="app-skel-cell flex-grow-1" style="max-width: 130px;" />
+                  </div>
+                  <div v-else-if="col.key === 'actions'" class="d-inline-flex align-center justify-end ga-2">
+                    <v-skeleton-loader type="button" width="28" height="28" class="app-skel-cell flex-shrink-0" />
+                    <v-skeleton-loader type="button" width="132" height="28" class="app-skel-cell flex-shrink-0" />
+                  </div>
                   <v-skeleton-loader
-                    v-if="isUserChipCol(col.key)"
+                    v-else-if="isUserChipCol(col.key)"
                     type="chip"
                     :width="getUserChipWidth(col.key)"
                     height="22"
@@ -2093,7 +2121,7 @@ export default {
   },
   methods: {
     isUserChipCol(key) {
-      return ['role', 'is_active', 'can_recover_password', 'daily_limit_status', 'last_status', 'actions'].includes(key);
+      return ['role', 'is_active', 'can_recover_password', 'daily_limit_status', 'last_status'].includes(key);
     },
     getUserChipWidth(key) {
       if (key === 'role') return 92;
@@ -3350,9 +3378,21 @@ export default {
   height: 100% !important;
   min-width: 0 !important;
   min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+.app-skel-cell :deep(.v-skeleton-loader__button) {
+  border-radius: 8px !important;
+}
+.mrp-skel-kpi-icon :deep(.v-skeleton-loader__avatar) {
+  border-radius: 10px !important;
+}
+.mrp-skel-badge-icon :deep(.v-skeleton-loader__avatar) {
+  border-radius: 12px !important;
 }
 .app-skel-cell :deep(.v-skeleton-loader__chip) {
   width: 100% !important;
+  max-width: 100% !important;
   height: 22px !important;
   border-radius: 999px !important;
 }
@@ -3367,8 +3407,9 @@ export default {
 .app-skel-input :deep(.v-skeleton-loader__heading) {
   margin: 0 !important;
   width: 100% !important;
-  height: 40px !important;
-  border-radius: 8px !important;
+  max-width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
 }
 .app-skel-transparent :deep(.v-skeleton-loader__image) {
   width: 100% !important;
@@ -3399,6 +3440,16 @@ export default {
   min-height: 0 !important;
   max-width: 100% !important;
   max-height: 100% !important;
+  margin: 0 !important;
+}
+.mrp-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__button) {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  border-radius: 8px !important;
   margin: 0 !important;
 }
 .mrp-table :deep(.app-skeleton-table-row .app-skel-cell .v-skeleton-loader__chip) {

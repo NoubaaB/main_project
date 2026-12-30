@@ -71,18 +71,18 @@
           <div class="li-panel-header"><v-icon size="16" color="#6D4C41" class="mr-1">mdi-chart-box-outline</v-icon><span>{{ $t('statistics') }}</span></div>
           <div v-if="loading" class="d-flex flex-column ga-3 py-2">
             <div v-for="s in 3" :key="'inv-skel-stat-' + s" class="li-stat-item mb-2">
-              <div class="d-flex align-center justify-space-between mb-1.5">
+              <div class="d-flex align-center justify-space-between mb-1">
                 <div class="skel-bone" style="width: 90px; height: 18px; border-radius: 999px;"></div>
                 <div class="skel-bone" style="width: 40px; height: 18px; border-radius: 999px;"></div>
               </div>
               <div class="skel-bone mb-2" style="width: 100%; height: 5px; border-radius: 999px;"></div>
-              <div class="d-flex flex-column ga-1.5">
-                <div class="d-flex align-center ga-1.5">
+              <div class="d-flex flex-column ga-1">
+                <div class="d-flex align-center ga-1">
                   <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
                   <div class="skel-bone" style="width: 50px; height: 11px;"></div>
                   <div class="skel-bone ml-auto" style="width: 65px; height: 11px;"></div>
                 </div>
-                <div class="d-flex align-center ga-1.5">
+                <div class="d-flex align-center ga-1">
                   <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
                   <div class="skel-bone" style="width: 60px; height: 11px;"></div>
                   <div class="skel-bone ml-auto" style="width: 75px; height: 11px;"></div>
@@ -512,7 +512,7 @@
           <tbody>
             <template v-if="loading">
               <tr v-for="r in 8" :key="'inv-skel-' + r" class="li-row app-skeleton-table-row">
-                <td class="li-td text-center" :style="headerPinStyles['__checkbox']">
+                <td class="li-td li-col-pin text-center" :style="headerPinStyles['__checkbox']">
                   <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
                 </td>
                 <td v-for="h in headers" :key="'inv-skel-' + h.key + '-' + r" class="li-td" :class="{'li-col-pin': isPinned(h.key) || h.fixed, 'li-td-actions': h.key === 'actions'}" :style="headerPinStyles[h.key]">
@@ -520,7 +520,8 @@
                   <div v-else-if="h.key === 'actions'" class="d-flex align-center justify-center ga-1">
                     <div v-for="a in 3" :key="a" class="skel-bone skel-circle" style="width: 20px; height: 20px;"></div>
                   </div>
-                  <div v-else-if="h.key === '_tracking' || h.key.includes('status') || h.key.includes('type')" class="skel-bone" style="width: 85px; height: 20px; border-radius: 999px;"></div>
+                  <div v-else-if="h.key === '_details_count'" class="skel-bone skel-pill mx-auto" style="width: 36px; height: 20px;"></div>
+                  <div v-else-if="h.key === '_tracking' || h.key.includes('status') || h.key.includes('type')" class="skel-bone skel-pill mx-auto" style="width: 85px; height: 20px;"></div>
                   <div v-else class="skel-bone" style="width: 75%; height: 13px;"></div>
                 </td>
               </tr>

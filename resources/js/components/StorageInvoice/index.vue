@@ -146,35 +146,25 @@
             </div>
             <div v-if="loading" class="d-flex flex-column ga-3 py-2">
               <div v-for="s in 3" :key="'si-stat-skel-' + s" class="si-stat-item mb-2">
-                <div class="d-flex align-center justify-space-between mb-2">
-                  <div class="skel-bone" style="width: 90px; height: 18px; border-radius: 999px;"></div>
-                  <div class="skel-bone" style="width: 40px; height: 18px; border-radius: 999px;"></div>
+                <div class="d-flex align-center justify-space-between mb-1">
+                  <div class="skel-bone skel-pill" style="width: 90px; height: 18px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 40px; height: 18px;"></div>
                 </div>
-                <div class="skel-bone mb-2" style="width: 100%; height: 5px; border-radius: 999px;"></div>
-                <div class="d-flex flex-column ga-2">
-                  <div class="d-flex align-center ga-2">
+                <div class="skel-bone mb-1" style="width: 100%; height: 5px; border-radius: 999px;"></div>
+                <div class="d-flex flex-column ga-1">
+                  <div v-for="mr in 4" :key="'si-stat-row-' + s + '-' + mr" class="d-flex align-center ga-1">
                     <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
-                    <div class="skel-bone" style="width: 50px; height: 11px;"></div>
-                    <div class="skel-bone ml-auto" style="width: 65px; height: 11px;"></div>
-                  </div>
-                  <div class="d-flex align-center ga-2">
-                    <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
-                    <div class="skel-bone" style="width: 60px; height: 11px;"></div>
-                    <div class="skel-bone ml-auto" style="width: 75px; height: 11px;"></div>
+                    <div class="skel-bone" :style="{ width: (52 + ((mr * 11) % 30)) + 'px', height: '11px' }"></div>
+                    <div class="skel-bone ml-auto" :style="{ width: (62 + ((mr * 7) % 20)) + 'px', height: '11px' }"></div>
                   </div>
                 </div>
               </div>
               <v-divider class="my-2"></v-divider>
-              <div class="d-flex flex-column ga-2">
-                <div class="d-flex align-center ga-2">
+              <div class="d-flex flex-column ga-1">
+                <div v-for="tr in 3" :key="'si-stat-tot-' + tr" class="d-flex align-center ga-1">
                   <div class="skel-bone skel-circle" style="width: 14px; height: 14px; flex-shrink: 0;"></div>
-                  <div class="skel-bone" style="width: 70px; height: 12px;"></div>
-                  <div class="skel-bone ml-auto" style="width: 80px; height: 12px;"></div>
-                </div>
-                <div class="d-flex align-center ga-2">
-                  <div class="skel-bone skel-circle" style="width: 14px; height: 14px; flex-shrink: 0;"></div>
-                  <div class="skel-bone" style="width: 65px; height: 12px;"></div>
-                  <div class="skel-bone ml-auto" style="width: 85px; height: 12px;"></div>
+                  <div class="skel-bone" :style="{ width: (62 + ((tr * 11) % 24)) + 'px', height: '12px' }"></div>
+                  <div class="skel-bone ml-auto" :style="{ width: (76 + ((tr * 9) % 20)) + 'px', height: '12px' }"></div>
                 </div>
               </div>
             </div>
@@ -310,12 +300,16 @@
             <td class="si-td text-center" style="width:40px;">
               <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
             </td>
-            <td v-for="h in headers" :key="'si-skel-' + h.key + '-' + r" class="si-td" :class="{'si-col-pin': isPinned(h.key)}" :style="colPinStyle(h.key, 2)">
+            <td v-for="h in headers" :key="'si-skel-' + h.key + '-' + r" class="si-td" :class="{'si-col-pin': isPinned(h.key), 'si-td-actions': h.key === 'actions'}" :style="colPinStyle(h.key, 2)">
               <div v-if="h.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                <div v-for="a in 2" :key="a" class="skel-bone skel-circle" style="width: 20px; height: 20px;"></div>
+                <div v-for="a in 2" :key="a" class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
               </div>
-              <div v-else-if="h.key === 'invoice_number' || h.key.includes('status')" class="skel-bone" style="width: 85px; height: 20px; border-radius: 999px;"></div>
-              <div v-else class="skel-bone" style="width: 75%; height: 13px;"></div>
+              <div v-else-if="h.key === 'total_amount'" class="d-flex flex-column align-center ga-1">
+                <div class="skel-bone" style="width: 92px; height: 13px;"></div>
+                <div class="skel-bone" style="width: 108px; height: 10px;"></div>
+              </div>
+              <div v-else-if="h.key === 'invoice_number' || h.key.includes('status')" class="skel-bone skel-pill mx-auto" style="width: 85px; height: 22px;"></div>
+              <div v-else class="skel-bone mx-auto" style="width: 75%; height: 13px;"></div>
             </td>
           </tr>
         </template><template v-else v-for="item in colFilteredItems" :key="item.id"><tr class="si-row"><td class="si-td"><v-checkbox-btn :model-value="selectedIds.includes(item.id)" color="#a21ee5" density="compact" hide-details @update:model-value="toggleSelect(item.id)"></v-checkbox-btn></td><td v-for="h in headers" :key="h.key" class="si-td" :class="{'si-col-pin':isPinned(h.key), 'si-td-actions': h.key==='actions'}" :style="colPinStyle(h.key,2)"><template v-if="h.key==='invoice_number'"><v-chip color="#a21ee5" variant="tonal" size="small" class="font-weight-bold fnm-currency-num">{{ item.invoice_number }}</v-chip></template><template v-else-if="h.key==='_period'">{{ item._period }}</template><template v-else-if="h.key==='_warehouse'">{{ item._warehouse }}</template><template v-else-if="h.key==='total_stock_in_kg'||h.key==='total_stock_out_kg'||h.key==='manipulation_in_amount'||h.key==='manipulation_out_amount'||h.key==='sejour_amount'"><span class="fnm-currency-num">{{ formatNum(item[h.key]) }}</span></template><template v-else-if="h.key==='total_amount'"><div class="d-flex flex-column align-center"><span class="font-weight-bold text-success fnm-currency-num">{{ formatNum(item.total_amount) }} MAD</span><span v-if="Number(item.tva_rate || 0) > 0" class="text-caption text-medium-emphasis fnm-currency-num" style="font-size:10px!important;">HT {{ formatNum(invTotalHt(item)) }} + TVA {{ Number(item.tva_rate) }}% ({{ formatNum(item.tva_amount) }})</span><span v-else class="text-caption text-medium-emphasis" style="font-size:10px!important;">{{ $t('ht_equals_net') }}</span></div></template><template v-else-if="h.key==='status'"><v-chip :color="item.status==='finalized'?'success':'warning'" size="small" variant="tonal">{{ $t(item.status) }}</v-chip></template><template v-else-if="h.key==='actions'"><div class="d-flex align-center justify-center ga-1"><v-btn icon size="x-small" variant="tonal" color="#a21ee5" @click="loadPrintInvoice(item)" :title="$t('print_document')"><v-icon size="14">mdi-printer</v-icon></v-btn><FileContextMenu :sections="getStorageInvoiceMenuSections(item)" btn-color="#a21ee5" /></div></template><template v-else>{{ item[h.key]||'-' }}</template></td></tr></template></tbody>

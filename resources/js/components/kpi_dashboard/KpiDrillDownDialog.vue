@@ -90,16 +90,64 @@
           </div>
         </v-alert>
 
-        <!-- Loading Skeleton -->
-        <div v-else-if="drillDown.loading" class="py-2">
-          <v-skeleton-loader type="table-heading" class="app-skel-cell mb-2" />
-          <v-skeleton-loader
-            v-for="r in 6"
-            :key="'drill-skel-' + r"
-            type="table-row"
-            class="app-skel-cell"
-          />
-        </div>
+        <!-- Loading Skeleton (Per-Column Table Mirroring Zero-CLS Drill-Down Table) -->
+        <v-table v-else-if="drillDown.loading" density="comfortable" class="rounded-xl border kpi-drill-table" role="status" aria-busy="true">
+          <thead>
+            <tr v-if="effectiveColumns.length > 0">
+              <th
+                v-for="col in effectiveColumns"
+                :key="'drill-skel-h-' + col.key"
+                :class="isNumericCol(col) ? 'text-right' : 'text-left'"
+              >
+                {{ translateColLabel(col) }}
+              </th>
+            </tr>
+            <tr v-else>
+              <th v-for="c in 6" :key="'drill-skel-fh-' + c" :class="c >= 5 ? 'text-right' : 'text-left'">
+                <v-skeleton-loader
+                  type="text"
+                  :width="c === 1 ? 56 : c === 4 ? 72 : 88"
+                  height="12"
+                  :class="['app-skel-cell', c >= 5 ? 'ml-auto' : '']"
+                />
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in 6" :key="'drill-skel-r-' + r" class="app-skeleton-table-row">
+              <template v-if="effectiveColumns.length > 0">
+                <td
+                  v-for="col in effectiveColumns"
+                  :key="'drill-skel-c-' + r + '-' + col.key"
+                  :class="isNumericCol(col) ? 'text-right' : 'text-left'"
+                >
+                  <v-skeleton-loader
+                    v-if="col.type === 'status'"
+                    type="chip"
+                    width="78"
+                    height="20"
+                    class="app-skel-cell rounded-pill"
+                  />
+                  <v-skeleton-loader
+                    v-else
+                    type="text"
+                    :width="isNumericCol(col) ? 84 : col.type === 'date' ? 88 : (r % 2 === 0 ? 116 : 138)"
+                    height="12"
+                    :class="['app-skel-cell', isNumericCol(col) ? 'ml-auto' : '']"
+                  />
+                </td>
+              </template>
+              <template v-else>
+                <td><v-skeleton-loader type="text" width="52" height="12" class="app-skel-cell" /></td>
+                <td><v-skeleton-loader type="text" width="90" height="12" class="app-skel-cell" /></td>
+                <td><v-skeleton-loader type="text" :width="r % 2 === 0 ? 132 : 156" height="12" class="app-skel-cell" /></td>
+                <td><v-skeleton-loader type="chip" width="76" height="20" class="app-skel-cell rounded-pill" /></td>
+                <td class="text-right"><v-skeleton-loader type="text" width="82" height="12" class="app-skel-cell ml-auto" /></td>
+                <td class="text-right"><v-skeleton-loader type="text" width="96" height="12" class="app-skel-cell ml-auto" /></td>
+              </template>
+            </tr>
+          </tbody>
+        </v-table>
 
         <!-- Empty State -->
         <div

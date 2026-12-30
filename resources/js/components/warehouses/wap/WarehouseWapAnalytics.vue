@@ -381,14 +381,24 @@
 
     <!-- 4 KPI Summary Cards -->
     <v-row v-if="analyticsLoading && !hasLoadedOnce" dense>
-      <v-col v-for="n in 4" :key="'wap-kpi-skel-' + n" cols="12" sm="6" lg="3">
-        <v-card class="wh-wap-card rounded-xl border pa-4 pa-md-5 bg-surface h-100" elevation="0" style="min-height: 118px;">
-          <div class="d-flex align-center justify-space-between mb-3">
-            <v-skeleton-loader type="text" width="110" />
-            <v-skeleton-loader type="avatar" width="34" height="34" />
+      <v-col
+        v-for="(accent, idx) in ['#00897B', '#a21ee5', '#E65100', '#9742f5']"
+        :key="'wap-kpi-skel-' + idx"
+        cols="12"
+        sm="6"
+        lg="3"
+      >
+        <v-card
+          class="wh-wap-card rounded-xl border pa-4 pa-md-5 bg-surface h-100"
+          elevation="0"
+          :style="{ minHeight: '118px', borderTop: `3px solid ${accent} !important` }"
+        >
+          <div class="d-flex align-center justify-space-between ga-2">
+            <v-skeleton-loader type="text" width="108" height="12" class="app-skel-cell" />
+            <v-skeleton-loader type="avatar" width="34" height="34" class="app-skel-cell wh-skel-kpi-icon flex-shrink-0" />
           </div>
-          <v-skeleton-loader type="heading" width="140" class="mb-2" />
-          <v-skeleton-loader type="text" width="96" />
+          <v-skeleton-loader type="heading" width="144" height="24" class="app-skel-cell mt-3" />
+          <v-skeleton-loader type="text" width="96" height="13" class="app-skel-cell mt-1" />
         </v-card>
       </v-col>
     </v-row>
@@ -606,7 +616,7 @@
             </div>
           </div>
 
-          <v-skeleton-loader v-if="analyticsLoading && !hasLoadedOnce" type="image" height="340" class="rounded-xl" />
+          <v-skeleton-loader v-if="analyticsLoading && !hasLoadedOnce" type="image" height="340" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
           <div v-else-if="!hasChartData" class="wh-chart-empty d-flex flex-column align-center justify-center text-center text-medium-emphasis pa-4">
             <v-icon size="42" color="#a21ee5" class="mb-2" style="opacity: 0.45;">mdi-chart-line</v-icon>
             <div class="text-body-2 font-weight-bold">{{ tLabel('wh_no_wap_data_title', 'No matching WAP data') }}</div>
@@ -623,7 +633,7 @@
               :series="wapChartSeries"
             />
             <template #fallback>
-              <v-skeleton-loader type="image" height="340" class="rounded-xl" />
+              <v-skeleton-loader type="image" height="340" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
             </template>
           </Suspense>
         </v-card>
@@ -661,7 +671,7 @@
             </div>
           </div>
 
-          <v-skeleton-loader v-if="analyticsLoading && !hasLoadedOnce" type="image" height="340" class="rounded-xl" />
+          <v-skeleton-loader v-if="analyticsLoading && !hasLoadedOnce" type="image" height="340" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
           <div v-else-if="!hasChartData" class="wh-chart-empty d-flex flex-column align-center justify-center text-center text-medium-emphasis pa-4">
             <v-icon size="42" color="#00897B" class="mb-2" style="opacity: 0.45;">mdi-cash-clock</v-icon>
             <div class="text-body-2 font-weight-bold">{{ tLabel('wh_no_wap_data_title', 'No matching WAP data') }}</div>
@@ -678,7 +688,7 @@
               :series="volumeChartSeries"
             />
             <template #fallback>
-              <v-skeleton-loader type="image" height="340" class="rounded-xl" />
+              <v-skeleton-loader type="image" height="340" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
             </template>
           </Suspense>
         </v-card>
@@ -903,13 +913,20 @@
           <tbody>
             <!-- Loading Skeleton Rows -->
             <template v-if="analyticsLoading && !hasLoadedOnce">
-              <tr v-for="r in 5" :key="'wap-dt-skel-' + r">
-                <td v-for="c in 9" :key="'wap-dt-skel-' + r + '-' + c">
+              <tr v-for="r in 5" :key="'wap-dt-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="c in 9"
+                  :key="'wap-dt-skel-' + r + '-' + c"
+                  :class="c === 9 ? 'text-center' : (c >= 4 && c <= 8 ? 'text-right' : 'text-left')"
+                >
                   <v-skeleton-loader
-                    :type="c === 1 || c === 6 ? 'chip' : (c === 9 ? 'avatar' : 'text')"
-                    :width="c === 9 ? 26 : (c >= 4 ? 72 : 110)"
-                    :height="c === 9 ? 26 : undefined"
-                    :class="c === 9 ? 'mx-auto' : (c >= 4 && c <= 8 ? 'ml-auto' : '')"
+                    :type="c === 1 || c === 2 || c === 6 || c === 8 ? 'chip' : (c === 9 ? 'avatar' : 'text')"
+                    :width="c === 9 ? 24 : (c === 1 ? 56 : (c === 2 ? 96 : (c === 3 ? 132 : (c === 6 ? 88 : (c === 8 ? 58 : 76)))))"
+                    :height="c === 9 ? 24 : (c === 1 || c === 2 || c === 6 || c === 8 ? 20 : 12)"
+                    :class="[
+                      'app-skel-cell',
+                      c === 9 ? 'mx-auto' : (c >= 4 && c <= 8 ? 'ml-auto' : '')
+                    ]"
                   />
                 </td>
               </tr>
@@ -2539,6 +2556,24 @@ onBeforeUnmount(() => {
 
 .wh-chart-empty {
   min-height: 340px;
+}
+
+.wh-skel-kpi-icon :deep(.v-skeleton-loader__avatar) {
+  width: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  max-height: 34px !important;
+  border-radius: 10px !important;
+  margin: 0 !important;
+}
+
+.wh-skel-chart-img :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
+  margin: 0 !important;
 }
 
 .wh-wap-search-wrap {

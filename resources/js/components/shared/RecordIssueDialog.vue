@@ -65,13 +65,13 @@
         <div v-if="loading" class="pa-2 d-flex flex-column ga-4">
           <div v-for="sk in 3" :key="'issue-skel-' + sk" class="d-flex ga-3">
             <div class="d-flex flex-column align-center">
-              <div class="skel-bone skel-circle" style="width: 24px; height: 24px; min-width: 24px;"></div>
-              <div class="skel-bone mt-1" style="width: 2px; height: 48px; border-radius: 2px;"></div>
+              <div class="skel-bone skel-circle" style="width: 28px; height: 28px; min-width: 28px;"></div>
+              <div v-if="sk < 3" class="skel-bone mt-1" style="width: 2px; height: 52px; border-radius: 2px;"></div>
             </div>
-            <div class="flex-grow-1 pa-3 rounded-xl border bg-surface">
+            <div class="flex-grow-1 pa-3 rounded-lg border bg-surface">
               <div class="d-flex align-center justify-space-between mb-2">
                 <div class="skel-bone" style="width: 120px; height: 16px; border-radius: 4px;"></div>
-                <div class="skel-bone" style="width: 70px; height: 20px; border-radius: 999px;"></div>
+                <div class="skel-bone skel-pill" style="width: 70px; height: 20px;"></div>
               </div>
               <div class="skel-bone mb-2" style="width: 85%; height: 14px; border-radius: 4px;"></div>
               <div class="skel-bone" style="width: 100px; height: 14px; border-radius: 4px;"></div>
@@ -79,82 +79,85 @@
           </div>
         </div>
 
-        <!-- Open Issues Count Badge -->
-        <div v-if="!loading && issues.length > 0" class="d-flex align-center mb-3">
-          <v-chip size="small" :color="openCount > 0 ? 'error' : 'success'" variant="tonal" class="font-weight-bold mr-2">
-            <v-icon size="14" class="mr-1">{{ openCount > 0 ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
-            {{ openCount }} {{ $t('open_issues') }}
-          </v-chip>
-          <v-chip size="small" color="success" variant="tonal" class="font-weight-bold">
-            <v-icon size="14" class="mr-1">mdi-check-all</v-icon>
-            {{ resolvedCount }} {{ $t('resolved_issues') }}
-          </v-chip>
-        </div>
-
         <!-- Empty State -->
-        <div v-if="!loading && issues.length === 0 && !showCreateForm" class="d-flex flex-column align-center justify-center py-12" style="opacity: .5;">
+        <div v-else-if="issues.length === 0 && !showCreateForm" class="d-flex flex-column align-center justify-center py-12" style="opacity: .5;">
           <v-icon size="64" :color="moduleColor" class="mb-3">mdi-check-circle-outline</v-icon>
           <div class="text-body-1 font-weight-medium">{{ $t('no_issues_found') }}</div>
           <div class="text-caption text-medium-emphasis mt-1">{{ $t('no_issues_found_desc') }}</div>
         </div>
 
-        <!-- Issues List -->
-        <div v-else class="ri-timeline">
-          <div v-for="(issue, idx) in issues" :key="issue.id" class="ri-entry" :class="{ 'ri-entry--last': idx === issues.length - 1 }">
-            <!-- Connector -->
-            <div class="ri-connector">
-              <div class="ri-dot" :style="{ background: getStatusColor(issue.status) }">
-                <v-icon size="14" color="white">{{ getStatusIcon(issue.status) }}</v-icon>
-              </div>
-              <div v-if="idx < issues.length - 1" class="ri-line"></div>
-            </div>
+        <!-- Loaded Issues Summary & Timeline -->
+        <template v-else>
+          <!-- Open Issues Count Badge -->
+          <div v-if="issues.length > 0" class="d-flex align-center mb-3">
+            <v-chip size="small" :color="openCount > 0 ? 'error' : 'success'" variant="tonal" class="font-weight-bold mr-2">
+              <v-icon size="14" class="mr-1">{{ openCount > 0 ? 'mdi-alert-circle' : 'mdi-check-circle' }}</v-icon>
+              {{ openCount }} {{ $t('open_issues') }}
+            </v-chip>
+            <v-chip size="small" color="success" variant="tonal" class="font-weight-bold">
+              <v-icon size="14" class="mr-1">mdi-check-all</v-icon>
+              {{ resolvedCount }} {{ $t('resolved_issues') }}
+            </v-chip>
+          </div>
 
-            <!-- Content -->
-            <div class="ri-content">
-              <div class="d-flex align-center ga-2 mb-1 flex-wrap">
-                <v-chip size="x-small" :color="getStatusColor(issue.status)" variant="tonal" class="font-weight-bold">
-                  {{ $t('issue_status_' + issue.status) }}
-                </v-chip>
-                <span class="text-caption text-medium-emphasis">
-                  <v-icon size="12" class="mr-1">mdi-account</v-icon>{{ issue.reporter?.name || '-' }}
-                </span>
-                <span class="text-caption text-medium-emphasis">
-                  <v-icon size="12" class="mr-1">mdi-clock-outline</v-icon>{{ formatDate(issue.created_at) }}
-                </span>
-              </div>
-
-              <!-- Description -->
-              <div class="ri-description">
-                <v-icon size="16" :color="moduleColor" class="mr-1 mt-n1">mdi-text-box-outline</v-icon>
-                {{ issue.description }}
-              </div>
-
-              <!-- Resolution note -->
-              <div v-if="issue.status === 'resolved' && issue.resolution_note" class="ri-resolution mt-2">
-                <v-icon size="14" color="success" class="mr-1">mdi-check-decagram</v-icon>
-                <span class="text-caption font-weight-bold text-success mr-1">{{ $t('resolution') }}:</span>
-                <span class="text-caption">{{ issue.resolution_note }}</span>
-                <div class="text-caption text-medium-emphasis mt-1">
-                  <v-icon size="12" class="mr-1">mdi-account-check</v-icon>{{ issue.resolver?.name || '-' }}
-                  <span class="ml-2"><v-icon size="12" class="mr-1">mdi-clock-check-outline</v-icon>{{ formatDate(issue.resolved_at) }}</span>
+          <!-- Issues List -->
+          <div v-if="issues.length > 0" class="ri-timeline">
+            <div v-for="(issue, idx) in issues" :key="issue.id" class="ri-entry" :class="{ 'ri-entry--last': idx === issues.length - 1 }">
+              <!-- Connector -->
+              <div class="ri-connector">
+                <div class="ri-dot" :style="{ background: getStatusColor(issue.status) }">
+                  <v-icon size="14" color="white">{{ getStatusIcon(issue.status) }}</v-icon>
                 </div>
+                <div v-if="idx < issues.length - 1" class="ri-line"></div>
               </div>
 
-              <!-- Actions -->
-              <div class="d-flex ga-1 mt-2" v-if="issue.status !== 'resolved'">
-                <v-btn size="x-small" variant="tonal" color="success" rounded prepend-icon="mdi-check" @click="openResolveDialog(issue)">
-                  {{ $t('resolve') }}
-                </v-btn>
-                <v-btn v-if="issue.status === 'open'" size="x-small" variant="tonal" color="warning" rounded prepend-icon="mdi-progress-wrench" @click="markInProgress(issue)">
-                  {{ $t('in_progress') }}
-                </v-btn>
-                <v-btn v-if="canDelete(issue)" size="x-small" variant="tonal" color="error" rounded prepend-icon="mdi-delete" @click="confirmDelete(issue)">
-                  {{ $t('delete') }}
-                </v-btn>
+              <!-- Content -->
+              <div class="ri-content">
+                <div class="d-flex align-center ga-2 mb-1 flex-wrap">
+                  <v-chip size="x-small" :color="getStatusColor(issue.status)" variant="tonal" class="font-weight-bold">
+                    {{ $t('issue_status_' + issue.status) }}
+                  </v-chip>
+                  <span class="text-caption text-medium-emphasis">
+                    <v-icon size="12" class="mr-1">mdi-account</v-icon>{{ issue.reporter?.name || '-' }}
+                  </span>
+                  <span class="text-caption text-medium-emphasis">
+                    <v-icon size="12" class="mr-1">mdi-clock-outline</v-icon>{{ formatDate(issue.created_at) }}
+                  </span>
+                </div>
+
+                <!-- Description -->
+                <div class="ri-description">
+                  <v-icon size="16" :color="moduleColor" class="mr-1 mt-n1">mdi-text-box-outline</v-icon>
+                  {{ issue.description }}
+                </div>
+
+                <!-- Resolution note -->
+                <div v-if="issue.status === 'resolved' && issue.resolution_note" class="ri-resolution mt-2">
+                  <v-icon size="14" color="success" class="mr-1">mdi-check-decagram</v-icon>
+                  <span class="text-caption font-weight-bold text-success mr-1">{{ $t('resolution') }}:</span>
+                  <span class="text-caption">{{ issue.resolution_note }}</span>
+                  <div class="text-caption text-medium-emphasis mt-1">
+                    <v-icon size="12" class="mr-1">mdi-account-check</v-icon>{{ issue.resolver?.name || '-' }}
+                    <span class="ml-2"><v-icon size="12" class="mr-1">mdi-clock-check-outline</v-icon>{{ formatDate(issue.resolved_at) }}</span>
+                  </div>
+                </div>
+
+                <!-- Actions -->
+                <div class="d-flex ga-1 mt-2" v-if="issue.status !== 'resolved'">
+                  <v-btn size="x-small" variant="tonal" color="success" rounded prepend-icon="mdi-check" @click="openResolveDialog(issue)">
+                    {{ $t('resolve') }}
+                  </v-btn>
+                  <v-btn v-if="issue.status === 'open'" size="x-small" variant="tonal" color="warning" rounded prepend-icon="mdi-progress-wrench" @click="markInProgress(issue)">
+                    {{ $t('in_progress') }}
+                  </v-btn>
+                  <v-btn v-if="canDelete(issue)" size="x-small" variant="tonal" color="error" rounded prepend-icon="mdi-delete" @click="confirmDelete(issue)">
+                    {{ $t('delete') }}
+                  </v-btn>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </template>
       </v-card-text>
     </v-card>
   </v-dialog>

@@ -1345,6 +1345,12 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .skel-bone::after {
+    animation: none !important;
+  }
+}
+
 .skel-m-label {
   width: 62%;
   height: 11px;

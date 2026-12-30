@@ -1,5 +1,6 @@
 <?php
 
+use App\Events\ModelChanged;
 use App\Models\Charge;
 use App\Models\ChargeCategory;
 use App\Models\Client;
@@ -20,6 +21,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Services\QualityControl\QualityEvaluationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
 
@@ -702,4 +704,320 @@ test('upgrade_quality_control_and_parameters migration down() and up() are clean
         ->and(QualitySetting::count())->toBe(1)
         ->and(\Illuminate\Support\Facades\Schema::hasColumn('quality_controls', 'reference_code'))->toBeTrue()
         ->and(\Illuminate\Support\Facades\Schema::hasColumn('quality_control_items', 'parameter_code'))->toBeTrue();
+});
+
+test('GET /api/quality-controls supports ids[] and CSV ids preserving exact requested order with full items.parameter and source relations, plus storage_type filtering', function () {
+    $admin = $this->createAdminUser();
+    Sanctum::actingAs($admin);
+
+    $chargeCat = ChargeCategory::create(['name' => 'Batch Print Charge Cat', 'enable_quality_control' => true]);
+    $prodCat = ProductionCategory::create(['name' => 'Batch Print Prod Cat', 'enable_quality_control' => true]);
+    $shipCat = ShippingCategory::create(['name' => 'Batch Print Ship Cat', 'enable_quality_control' => true]);
+    $supplier = Supplier::create(['name' => 'Supplier Batch']);
+    $client = Client::create(['name' => 'Client Batch']);
+
+    $charge = Charge::create([
+        'date' => '2026-12-10',
+        'charge_category_id' => $chargeCat->id,
+        'supplier_id' => $supplier->id,
+        'reception_tracking_number' => ['REC-BP-1'],
+        'total_weight' => 1200,
+        'total_price' => 12000,
+    ]);
+    $production = Production::create([
+        'date' => '2026-12-11',
+        'production_category_id' => $prodCat->id,
+        'charge_id' => $charge->id,
+        'production_tracking_number' => ['PRD-BP-2'],
+        'total_weight' => 1100,
+        'total_price' => 15000,
+    ]);
+    $shipping = Shipping::create([
+        'date' => '2026-12-12',
+        'shipping_category_id' => $shipCat->id,
+        'client_id' => $client->id,
+        'shipping_tracking_number' => ['EXP-BP-3'],
+        'total_weight' => 1000,
+        'total_price' => 20000,
+    ]);
+
+    $freshTemp = QualityParameter::where('code', 'core_temp_fresh')->first();
+    $frozenTemp = QualityParameter::where('code', 'core_temp_frozen')->first();
+    $packaging = QualityParameter::where('code', 'packaging_integrity')->first();
+
+    // Create 3 QCs with ascending dates so default DESC order would be [qc3, qc2, qc1]
+    $qc1Res = $this->postJson('/api/quality-control', [
+        'source_type' => 'charge',
+        'charge_id' => $charge->id,
+        'inspection_date' => '2026-12-10',
+        'storage_type' => 'fresh',
+        'species' => 'Sardine',
+        'items' => [
+            ['quality_parameter_id' => $freshTemp->id, 'numeric_value' => 1.0],
+        ],
+    ])->assertStatus(201);
+    $qc1Id = (int) $qc1Res->json('quality_control.id');
+
+    $qc2Res = $this->postJson('/api/quality-control', [
+        'source_type' => 'production',
+        'production_id' => $production->id,
+        'inspection_date' => '2026-12-11',
+        'storage_type' => 'chilled',
+        'species' => 'Maquereau',
+        'items' => [
+            ['quality_parameter_id' => $packaging->id, 'boolean_value' => true],
+        ],
+    ])->assertStatus(201);
+    $qc2Id = (int) $qc2Res->json('quality_control.id');
+
+    $qc3Res = $this->postJson('/api/quality-control', [
+        'source_type' => 'shipping',
+        'shipping_id' => $shipping->id,
+        'inspection_date' => '2026-12-12',
+        'storage_type' => 'frozen',
+        'species' => 'Poulpe',
+        'items' => [
+            ['quality_parameter_id' => $frozenTemp->id, 'numeric_value' => -19.5],
+        ],
+    ])->assertStatus(201);
+    $qc3Id = (int) $qc3Res->json('quality_control.id');
+
+    // 1. Array ids[] query preserving exact non-default order [qc2, qc1, qc3]
+    $arrRes = $this->getJson("/api/quality-controls?ids[]={$qc2Id}&ids[]={$qc1Id}&ids[]={$qc3Id}")
+        ->assertStatus(200);
+
+    $returnedIds = collect($arrRes->json('quality_controls'))->pluck('id')->all();
+    expect($returnedIds)->toBe([$qc2Id, $qc1Id, $qc3Id])
+        ->and($arrRes->json('quality_controls.0.items.0.parameter.code'))->toBe('packaging_integrity')
+        ->and($arrRes->json('quality_controls.0.production.production_tracking_number'))->toBe(['PRD-BP-2'])
+        ->and($arrRes->json('quality_controls.1.items.0.parameter.code'))->toBe('core_temp_fresh')
+        ->and($arrRes->json('quality_controls.1.charge.reception_tracking_number'))->toBe(['REC-BP-1'])
+        ->and($arrRes->json('quality_controls.2.items.0.parameter.code'))->toBe('core_temp_frozen')
+        ->and($arrRes->json('quality_controls.2.shipping.shipping_tracking_number'))->toBe(['EXP-BP-3']);
+
+    // 2. CSV ids query with duplicates and invalid tokens sanitized, preserving [qc1, qc3]
+    $csvRes = $this->getJson("/api/quality-controls?ids={$qc1Id},0,-5,abc,{$qc3Id},{$qc1Id}")
+        ->assertStatus(200);
+
+    expect(collect($csvRes->json('quality_controls'))->pluck('id')->all())
+        ->toBe([$qc1Id, $qc3Id]);
+
+    // 3. storage_type single string filter
+    $frozenRes = $this->getJson('/api/quality-controls?storage_type=frozen')
+        ->assertStatus(200);
+    expect(collect($frozenRes->json('quality_controls'))->pluck('id')->all())
+        ->toBe([$qc3Id]);
+
+    // 4. storage_type array filter
+    $multiStorageRes = $this->getJson('/api/quality-controls?storage_type[]=fresh&storage_type[]=chilled')
+        ->assertStatus(200);
+    expect(collect($multiStorageRes->json('quality_controls'))->pluck('id')->all())
+        ->toEqualCanonicalizing([$qc1Id, $qc2Id]);
+
+    // 5. storage_type=all returns all 3
+    $allStorageRes = $this->getJson('/api/quality-controls?storage_type=all')
+        ->assertStatus(200);
+    expect($allStorageRes->json('quality_controls'))->toHaveCount(3);
+});
+
+test('POST /api/quality-controls/bulk-approve updates multiple QCs atomically, sets approver/reinspection, broadcasts 1 summary WS event, and enforces RBAC', function () {
+    $chargeCat = ChargeCategory::create(['name' => 'Bulk App Charge Cat', 'enable_quality_control' => true]);
+    $prodCat = ProductionCategory::create(['name' => 'Bulk App Prod Cat', 'enable_quality_control' => true]);
+    $shipCat = ShippingCategory::create(['name' => 'Bulk App Ship Cat', 'enable_quality_control' => true]);
+
+    $charge = Charge::create([
+        'date' => '2026-12-15',
+        'charge_category_id' => $chargeCat->id,
+        'total_weight' => 800,
+        'total_price' => 8000,
+    ]);
+    $production = Production::create([
+        'date' => '2026-12-15',
+        'production_category_id' => $prodCat->id,
+        'charge_id' => $charge->id,
+        'total_weight' => 750,
+        'total_price' => 9000,
+    ]);
+    $shipping = Shipping::create([
+        'date' => '2026-12-15',
+        'shipping_category_id' => $shipCat->id,
+        'total_weight' => 700,
+        'total_price' => 11000,
+    ]);
+
+    $qcCharge = QualityControl::create([
+        'reference_code' => QualityControl::generateReferenceCode('2026-12-15'),
+        'source_type' => 'charge',
+        'charge_id' => $charge->id,
+        'inspection_date' => '2026-12-15',
+        'approval_status' => 'pending',
+        'notes' => 'Initial note',
+    ]);
+    $qcProd = QualityControl::create([
+        'reference_code' => QualityControl::generateReferenceCode('2026-12-15'),
+        'source_type' => 'production',
+        'production_id' => $production->id,
+        'inspection_date' => '2026-12-15',
+        'approval_status' => 'pending',
+    ]);
+    $qcShip = QualityControl::create([
+        'reference_code' => QualityControl::generateReferenceCode('2026-12-15'),
+        'source_type' => 'shipping',
+        'shipping_id' => $shipping->id,
+        'inspection_date' => '2026-12-15',
+        'approval_status' => 'pending',
+    ]);
+
+    // Unauthorized viewer (quality_control.view only) -> 403
+    $viewer = qcRoleUser(['quality_control.view']);
+    Sanctum::actingAs($viewer);
+    $this->postJson('/api/quality-controls/bulk-approve', [
+        'ids' => [$qcCharge->id, $qcProd->id],
+        'approval_status' => 'approved',
+    ])->assertStatus(403);
+
+    // Authorized editor (quality_control.edit) -> needs_reinspection sets reinspection_required = true
+    $editor = qcRoleUser(['quality_control.view', 'quality_control.edit']);
+    Sanctum::actingAs($editor);
+
+    Event::fake([ModelChanged::class]);
+
+    $reinspRes = $this->postJson('/api/quality-controls/bulk-approve', [
+        'ids' => [$qcProd->id, $qcCharge->id, $qcShip->id],
+        'approval_status' => 'needs_reinspection',
+        'notes' => 'Recheck core temp',
+        'corrective_action' => 'Re-freeze tunnel B',
+    ])->assertStatus(200);
+
+    expect($reinspRes->json('updated_count'))->toBe(3)
+        ->and($reinspRes->json('updated_ids'))->toBe([$qcProd->id, $qcCharge->id, $qcShip->id])
+        ->and(collect($reinspRes->json('quality_controls'))->pluck('id')->all())
+        ->toBe([$qcProd->id, $qcCharge->id, $qcShip->id]);
+
+    foreach ([$qcCharge->fresh(), $qcProd->fresh(), $qcShip->fresh()] as $fresh) {
+        expect($fresh->approval_status)->toBe('needs_reinspection')
+            ->and((int) $fresh->approved_by)->toBe($editor->id)
+            ->and($fresh->approved_at)->not->toBeNull()
+            ->and($fresh->reinspection_required)->toBeTrue()
+            ->and($fresh->corrective_action)->toBe('Re-freeze tunnel B');
+    }
+    expect($qcCharge->fresh()->notes)->toBe("Initial note\nRecheck core temp")
+        ->and($qcProd->fresh()->notes)->toBe('Recheck core temp');
+
+    // Exactly 1 summary WS event broadcast to quality-control + charges + productions + shippings
+    $wsEvents = Event::dispatched(ModelChanged::class)
+        ->map(fn ($args) => $args[0])
+        ->filter(fn (ModelChanged $ev) => $ev->model === 'QualityControl')
+        ->values();
+    expect($wsEvents)->toHaveCount(1);
+    $ev = $wsEvents->first();
+    expect($ev->action)->toBe('updated')
+        ->and($ev->recordData['updated_count'])->toBe(3)
+        ->and($ev->recordData['updated_ids'])->toBe([$qcProd->id, $qcCharge->id, $qcShip->id])
+        ->and($ev->recordData['approval_status'])->toBe('needs_reinspection');
+    $channelNames = array_map(fn ($ch) => $ch->name, $ev->broadcastOn());
+    expect($channelNames)->toContain(
+        'private-quality-control',
+        'private-charges',
+        'private-productions',
+        'private-shippings'
+    );
+
+    // Authorized manager (quality_control.manage) -> approved clears reinspection_required
+    $manager = qcRoleUser(['quality_control.manage']);
+    Sanctum::actingAs($manager);
+    $approveRes = $this->postJson('/api/quality-controls/bulk-approve', [
+        'ids' => [$qcCharge->id, $qcProd->id],
+        'approval_status' => 'approved',
+    ])->assertStatus(200);
+
+    expect($approveRes->json('updated_count'))->toBe(2)
+        ->and($qcCharge->fresh()->approval_status)->toBe('approved')
+        ->and((int) $qcCharge->fresh()->approved_by)->toBe($manager->id)
+        ->and($qcCharge->fresh()->approved_at)->not->toBeNull()
+        ->and($qcCharge->fresh()->reinspection_required)->toBeFalse()
+        ->and($qcProd->fresh()->approval_status)->toBe('approved')
+        ->and($qcProd->fresh()->reinspection_required)->toBeFalse();
+});
+
+test('POST /api/quality-controls/bulk-delete soft-deletes multiple QCs atomically, broadcasts 1 summary WS event, and enforces RBAC', function () {
+    $chargeCat = ChargeCategory::create(['name' => 'Bulk Del Charge Cat', 'enable_quality_control' => true]);
+    $shipCat = ShippingCategory::create(['name' => 'Bulk Del Ship Cat', 'enable_quality_control' => true]);
+
+    $charge = Charge::create([
+        'date' => '2026-12-16',
+        'charge_category_id' => $chargeCat->id,
+        'total_weight' => 500,
+        'total_price' => 5000,
+    ]);
+    $shipping = Shipping::create([
+        'date' => '2026-12-16',
+        'shipping_category_id' => $shipCat->id,
+        'total_weight' => 450,
+        'total_price' => 7000,
+    ]);
+
+    $qc1 = QualityControl::create([
+        'reference_code' => QualityControl::generateReferenceCode('2026-12-16'),
+        'source_type' => 'charge',
+        'charge_id' => $charge->id,
+        'inspection_date' => '2026-12-16',
+        'approval_status' => 'pending',
+    ]);
+    $qc2 = QualityControl::create([
+        'reference_code' => QualityControl::generateReferenceCode('2026-12-16'),
+        'source_type' => 'shipping',
+        'shipping_id' => $shipping->id,
+        'inspection_date' => '2026-12-16',
+        'approval_status' => 'pending',
+    ]);
+    $qcKeep = QualityControl::create([
+        'reference_code' => QualityControl::generateReferenceCode('2026-12-16'),
+        'source_type' => 'standalone',
+        'inspection_date' => '2026-12-16',
+        'approval_status' => 'pending',
+    ]);
+
+    // Unauthorized users (view / edit without delete) -> 403
+    $viewer = qcRoleUser(['quality_control.view', 'quality_control.edit']);
+    Sanctum::actingAs($viewer);
+    $this->postJson('/api/quality-controls/bulk-delete', [
+        'ids' => [$qc1->id, $qc2->id],
+    ])->assertStatus(403);
+
+    // Authorized deleter -> 200 & soft-deleted
+    $deleter = qcRoleUser(['quality_control.delete']);
+    Sanctum::actingAs($deleter);
+
+    Event::fake([ModelChanged::class]);
+
+    $delRes = $this->postJson('/api/quality-controls/bulk-delete', [
+        'ids' => [$qc2->id, $qc1->id],
+    ])->assertStatus(200);
+
+    expect($delRes->json('deleted_count'))->toBe(2)
+        ->and($delRes->json('deleted_ids'))->toBe([$qc2->id, $qc1->id]);
+
+    $this->assertSoftDeleted('quality_controls', ['id' => $qc1->id]);
+    $this->assertSoftDeleted('quality_controls', ['id' => $qc2->id]);
+    expect(QualityControl::find($qcKeep->id))->not->toBeNull();
+
+    // Exactly 1 summary WS event broadcast to quality-control + charges + shippings (NOT productions)
+    $wsEvents = Event::dispatched(ModelChanged::class)
+        ->map(fn ($args) => $args[0])
+        ->filter(fn (ModelChanged $ev) => $ev->model === 'QualityControl')
+        ->values();
+    expect($wsEvents)->toHaveCount(1);
+    $ev = $wsEvents->first();
+    expect($ev->action)->toBe('deleted')
+        ->and($ev->recordData['deleted_count'])->toBe(2)
+        ->and($ev->recordData['deleted_ids'])->toBe([$qc2->id, $qc1->id]);
+    $channelNames = array_map(fn ($ch) => $ch->name, $ev->broadcastOn());
+    expect($channelNames)->toContain('private-quality-control', 'private-charges', 'private-shippings')
+        ->not->toContain('private-productions');
+
+    // Re-deleting already soft-deleted IDs -> 422
+    $this->postJson('/api/quality-controls/bulk-delete', [
+        'ids' => [$qc1->id],
+    ])->assertStatus(422);
 });

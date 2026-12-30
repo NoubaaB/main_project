@@ -12,21 +12,29 @@
         <v-card
           v-for="k in 3"
           :key="'dyn-kpi-skel-' + k"
-          class="ai-kpi-card rounded-xl border pa-4 app-skel-card"
+          class="ai-kpi-card ai-card-surface rounded-xl border pa-3 pa-sm-4 app-skel-card"
           elevation="0"
         >
-          <div class="d-flex align-center justify-space-between mb-2">
-            <v-skeleton-loader type="text" width="55%" class="app-skel-cell" />
-            <v-skeleton-loader type="avatar" width="34" height="34" class="app-skel-cell" />
+          <div class="d-flex align-start justify-space-between ga-2">
+            <div class="min-w-0 flex-grow-1">
+              <div class="skel-bone" style="width: 55%; height: 12px;"></div>
+              <div class="skel-bone mt-2" style="width: 70%; height: 22px;"></div>
+            </div>
+            <div class="skel-bone rounded-lg flex-shrink-0" style="width: 34px; height: 34px;"></div>
           </div>
-          <v-skeleton-loader type="heading" width="70%" class="app-skel-cell mb-1" />
-          <v-skeleton-loader type="text" width="40%" class="app-skel-cell" />
+          <div class="d-flex align-center ga-2 mt-3 pt-2 ai-kpi-footer">
+            <div class="skel-bone skel-pill" style="width: 54px; height: 18px;"></div>
+            <div class="skel-bone" style="width: 40%; height: 11px;"></div>
+          </div>
         </v-card>
       </div>
 
-      <v-card class="ai-ui-card rounded-xl border pa-4 app-skel-card" elevation="0">
-        <v-skeleton-loader type="heading" width="35%" class="app-skel-cell mb-3" />
-        <v-skeleton-loader type="image" height="220" class="rounded-xl app-skel-transparent" />
+      <v-card class="ai-ui-card ai-card-surface rounded-xl border pa-4 app-skel-card" elevation="0">
+        <div class="d-flex align-center justify-space-between ga-2 mb-3">
+          <div class="skel-bone" style="width: 35%; height: 18px;"></div>
+          <div class="skel-bone skel-pill" style="width: 72px; height: 22px;"></div>
+        </div>
+        <div class="skel-bone rounded-xl w-100" style="height: 220px;"></div>
       </v-card>
     </div>
 

@@ -142,7 +142,7 @@
 | **Hero Header** | `background: linear-gradient(135deg, #164E63 0%, #0E7490 45%, #06B6D4 100%)` |
 | **Button Color** | `#0E7490` |
 | **Vuetify color prop** | `quality_control` or `#0E7490` |
-| **Applies to** | QualityControlWorkspace, QualityControlDialog, QcCertificatePrint, QcRecordSummaryPanel, QualityManagement |
+| **Applies to** | ListQualityControl, QualityControlWorkspace, QualityControlDialog, QcCertificatePrint, QcRecordSummaryPanel, QualityManagement |
 
 ---
 

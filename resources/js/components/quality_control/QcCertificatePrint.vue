@@ -230,6 +230,10 @@
         <!-- Printed Footer -->
         <div class="qcp-footer">
           <span>{{ companyName || 'BluePrintFish' }} — {{ $t('qc_certificate_title') }}</span>
+          <span v-if="resolvedRecords.length > 1" class="qcp-batch-badge">
+            {{ $t('qc_batch_certificate_page', { current: qcIdx + 1, total: resolvedRecords.length }) }}
+            · {{ qc.reference_code || ('QC #' + (qc.id || (qcIdx + 1))) }}
+          </span>
           <span>{{ $t('qc_printed_on') }}: {{ formatDateTime(new Date()) }}</span>
         </div>
       </div>
@@ -491,11 +495,25 @@ const PRINT_STYLES = `
   .qcp-footer {
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    gap: 8px;
     margin-top: 14px;
     padding-top: 6px;
     border-top: 1px solid #E2E8F0;
     font-size: 9px;
     color: #64748B;
+  }
+  .qcp-batch-badge {
+    display: inline-block;
+    padding: 1.5px 8px;
+    border-radius: 999px;
+    background: #ECFEFF;
+    border: 1px solid #A5F3FC;
+    color: #164E63;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 9px;
+    font-weight: 700;
+    white-space: nowrap;
   }
 `;
 
@@ -633,11 +651,48 @@ export default {
       if (!Number.isFinite(n)) return '0';
       return Math.round(n * 10) / 10;
     },
+    formatTrackingNumber(raw) {
+      if (Array.isArray(raw)) {
+        return raw.map(v => String(v ?? '').trim()).filter(Boolean).join(', ');
+      }
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+        if (trimmed.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) {
+              return parsed.map(v => String(v ?? '').trim()).filter(Boolean).join(', ');
+            }
+          } catch (_) {
+            // keep raw string
+          }
+        }
+        return trimmed;
+      }
+      return '';
+    },
     resolveSourceBadge(qc) {
       if (this.sourceLabel) return this.sourceLabel;
       const type = qc.source_type || this.sourceType || (qc.production_id ? 'production' : qc.charge_id ? 'charge' : qc.shipping_id ? 'shipping' : 'standalone');
       const id = qc.production_id || qc.charge_id || qc.shipping_id || this.sourceRecord?.id || null;
       const label = this.$t('qc_source_' + type);
+
+      let tracking = '';
+      if (type === 'production') {
+        const prod = qc.production || (this.sourceType === 'production' ? this.sourceRecord : null);
+        tracking = this.formatTrackingNumber(prod?.production_tracking_number)
+          || this.formatTrackingNumber(prod?.reception_tracking_number);
+      } else if (type === 'charge') {
+        const ch = qc.charge || (this.sourceType === 'charge' ? this.sourceRecord : null);
+        tracking = this.formatTrackingNumber(ch?.reception_tracking_number);
+      } else if (type === 'shipping') {
+        const sh = qc.shipping || (this.sourceType === 'shipping' ? this.sourceRecord : null);
+        tracking = this.formatTrackingNumber(sh?.shipping_tracking_number);
+      }
+
+      if (id && tracking) return `${label} #${id} (${tracking})`;
+      if (tracking) return `${label} (${tracking})`;
       return id ? `${label} #${id}` : label;
     },
     gradeColor(g) {
@@ -802,30 +857,69 @@ export default {
       });
       return rows;
     },
+    escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    },
+    async ensurePrintDependenciesHydrated() {
+      const hydrations = [];
+      const hasCompanySettings =
+        this.companySettings?.settings &&
+        Object.keys(this.companySettings.settings).length > 0;
+      if (!hasCompanySettings && typeof this.companySettings?.fetchSettings === 'function') {
+        hydrations.push(this.companySettings.fetchSettings().catch(() => {}));
+      }
+      if (typeof this.qcStore?.fetchSettings === 'function') {
+        hydrations.push(this.qcStore.fetchSettings().catch(() => {}));
+      }
+      if (typeof this.qcStore?.fetchParameters === 'function') {
+        hydrations.push(this.qcStore.fetchParameters().catch(() => {}));
+      }
+      if (hydrations.length > 0) {
+        await Promise.all(hydrations);
+      }
+    },
     async printAll() {
       return this.print(null);
     },
     async print(recordsOverride = null) {
-      if (recordsOverride) {
-        this.overrideRecords = Array.isArray(recordsOverride) ? recordsOverride : [recordsOverride];
+      if (recordsOverride !== null && recordsOverride !== undefined) {
+        const normalized = Array.isArray(recordsOverride)
+          ? recordsOverride.filter(Boolean)
+          : [recordsOverride];
+        if (normalized.length === 0) return;
+        this.overrideRecords = normalized;
       } else {
         this.overrideRecords = null;
       }
 
+      if (this.resolvedRecords.length === 0) return;
+
+      await this.ensurePrintDependenciesHydrated();
       await this.$nextTick();
 
       const el = this.$refs.printContainer;
       if (!el || this.resolvedRecords.length === 0) return;
 
+      const baseTitle = this.$t('qc_certificate_title');
+      const docTitle = this.resolvedRecords.length > 1
+        ? `${baseTitle} (${this.resolvedRecords.length})`
+        : (this.resolvedRecords[0]?.reference_code ? `${baseTitle} - ${this.resolvedRecords[0].reference_code}` : baseTitle);
+
       const htmlDoc = `<!DOCTYPE html>
-<html lang="${this.lang}">
+<html lang="${this.escapeHtml(this.lang)}">
 <head>
   <meta charset="utf-8" />
-  <title>${this.$t('qc_certificate_title')}</title>
+  <title>${this.escapeHtml(docTitle)}</title>
   <style>${PRINT_STYLES}</style>
 </head>
 <body>${el.innerHTML}</body>
 </html>`;
+
+      const currentOverride = this.overrideRecords;
 
       try {
         const iframe = document.createElement('iframe');
@@ -840,7 +934,8 @@ export default {
 
         const doc = iframe.contentWindow?.document;
         if (!doc) {
-          document.body.removeChild(iframe);
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          if (this.overrideRecords === currentOverride) this.overrideRecords = null;
           window.print();
           return;
         }
@@ -848,51 +943,88 @@ export default {
         doc.write(htmlDoc);
         doc.close();
 
-        const triggerPrint = () => {
+        let cleaned = false;
+        let fallbackTimer = null;
+
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          if (fallbackTimer) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = null;
+          }
           try {
-            iframe.contentWindow.focus();
-            iframe.contentWindow.print();
+            if (iframe.contentWindow) {
+              iframe.contentWindow.onafterprint = null;
+            }
           } catch (_) {
-            window.print();
-          } finally {
-            setTimeout(() => {
-              if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-              this.overrideRecords = null;
-            }, 1200);
+            // ignore teardown errors
+          }
+          if (iframe.parentNode) {
+            iframe.parentNode.removeChild(iframe);
+          }
+          if (this.overrideRecords === currentOverride) {
+            this.overrideRecords = null;
           }
         };
 
-        const imgs = doc.querySelectorAll('img');
-        if (imgs.length === 0) {
-          setTimeout(triggerPrint, 120);
-        } else {
-          let pending = imgs.length;
-          let fired = false;
-          const done = () => {
-            pending -= 1;
-            if (pending <= 0 && !fired) {
-              fired = true;
-              setTimeout(triggerPrint, 80);
+        await new Promise((resolve) => {
+          const triggerPrint = () => {
+            try {
+              const win = iframe.contentWindow;
+              if (!win) {
+                cleanup();
+                window.print();
+                resolve();
+                return;
+              }
+              win.onafterprint = cleanup;
+              win.focus();
+              win.print();
+            } catch (_) {
+              window.print();
+            } finally {
+              if (!cleaned) {
+                fallbackTimer = setTimeout(cleanup, 5000);
+              }
+              resolve();
             }
           };
-          imgs.forEach(img => {
-            if (img.complete) {
-              done();
-            } else {
-              img.addEventListener('load', done, { once: true });
-              img.addEventListener('error', done, { once: true });
-            }
-          });
-          setTimeout(() => {
-            if (!fired) {
-              fired = true;
-              triggerPrint();
-            }
-          }, 1500);
-        }
+
+          const imgs = doc.querySelectorAll('img');
+          if (imgs.length === 0) {
+            setTimeout(triggerPrint, 120);
+          } else {
+            let pending = imgs.length;
+            let fired = false;
+            const done = () => {
+              pending -= 1;
+              if (pending <= 0 && !fired) {
+                fired = true;
+                setTimeout(triggerPrint, 80);
+              }
+            };
+            imgs.forEach(img => {
+              if (img.complete) {
+                done();
+              } else {
+                img.addEventListener('load', done, { once: true });
+                img.addEventListener('error', done, { once: true });
+              }
+            });
+            setTimeout(() => {
+              if (!fired) {
+                fired = true;
+                triggerPrint();
+              }
+            }, 1500);
+          }
+        });
       } catch (e) {
         console.error('[QcCertificatePrint] Print failed:', e);
-        this.overrideRecords = null;
+        if (this.overrideRecords === currentOverride) {
+          this.overrideRecords = null;
+        }
       }
     },
   },

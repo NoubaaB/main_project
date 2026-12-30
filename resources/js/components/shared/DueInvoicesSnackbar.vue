@@ -273,22 +273,30 @@
         <v-card-text class="pa-5 di-dialog-body-scroll" style="max-height: 560px; overflow-y: auto;">
           <!-- Skeleton Loading -->
           <div v-if="dueInvoices.loading" class="d-flex flex-column ga-3">
-            <div v-for="i in 3" :key="'di-skel-' + i" class="rounded-xl border pa-4 bg-surface">
-              <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
-                <div class="d-flex align-center ga-2">
-                  <div class="skel-bone" style="width: 110px; height: 24px; border-radius: 999px;"></div>
-                  <div class="skel-bone" style="width: 150px; height: 18px; border-radius: 4px;"></div>
+            <div v-for="i in 3" :key="'di-skel-' + i" class="rounded-xl border bg-surface overflow-hidden">
+              <!-- Top colored stripe placeholder matching .di-card-stripe -->
+              <div
+                class="di-card-stripe skel-bone"
+                style="display: block; height: 3px; width: 100%; border-radius: 0;"
+                :style="{ background: i % 2 === 1 ? 'rgba(230, 81, 0, 0.35)' : 'rgba(0, 131, 143, 0.35)' }"
+              ></div>
+              <div class="pa-4">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                  <div class="d-flex align-center ga-2">
+                    <div class="skel-bone skel-pill" style="width: 110px; height: 24px;"></div>
+                    <div class="skel-bone" style="width: 150px; height: 18px; border-radius: 4px;"></div>
+                  </div>
+                  <div class="skel-bone skel-pill" style="width: 95px; height: 22px;"></div>
                 </div>
-                <div class="skel-bone" style="width: 95px; height: 22px; border-radius: 999px;"></div>
-              </div>
-              <div class="d-flex justify-space-between flex-wrap ga-3 mb-3">
-                <div class="skel-bone" style="width: 180px; height: 16px; border-radius: 4px;"></div>
-                <div class="skel-bone" style="width: 220px; height: 16px; border-radius: 4px;"></div>
-                <div class="skel-bone" style="width: 120px; height: 16px; border-radius: 4px;"></div>
-              </div>
-              <div class="d-flex justify-end ga-2 pt-2 border-t">
-                <div class="skel-bone" style="width: 100px; height: 30px; border-radius: 8px;"></div>
-                <div class="skel-bone" style="width: 120px; height: 30px; border-radius: 8px;"></div>
+                <div class="d-flex justify-space-between flex-wrap ga-3 mb-3">
+                  <div class="skel-bone" style="width: 180px; height: 16px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 220px; height: 16px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 120px; height: 16px; border-radius: 4px;"></div>
+                </div>
+                <div class="d-flex justify-end ga-2 pt-2 border-t">
+                  <div class="skel-bone" style="width: 100px; height: 30px; border-radius: 8px;"></div>
+                  <div class="skel-bone" style="width: 120px; height: 30px; border-radius: 8px;"></div>
+                </div>
               </div>
             </div>
           </div>

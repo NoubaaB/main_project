@@ -83,6 +83,7 @@
     'AddInventory',
     'AddWarehouseTransfer',
     'SparePartsManagement',
+    'ListQualityControl',
     'QualityControlWorkspace',
     'ChargeProductionManagement',
     'WarehouseDashboard',

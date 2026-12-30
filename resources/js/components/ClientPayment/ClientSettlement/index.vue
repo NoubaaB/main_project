@@ -245,7 +245,7 @@
       <!-- Loading Month Rows Skeleton -->
       <div v-if="yearInvoicesLoading || store.loading" class="d-flex flex-column mb-4">
         <div
-          v-for="sk in 6"
+          v-for="sk in 12"
           :key="'cs-month-skel-' + sk"
           class="cs-month-row cs-skel-month-row"
         >
@@ -853,6 +853,159 @@
         </div>
       </div>
 
+      <!-- Analytics Loading Skeleton -->
+      <template v-if="yearInvoicesLoading || store.loading">
+        <!-- 4 Executive KPI Insight Cards Skeleton -->
+        <v-row dense class="mb-4">
+          <v-col v-for="k in 4" :key="'cs-an-kpi-skel-' + k" cols="12" sm="6" lg="3">
+            <v-card class="cs-kpi-card pa-4" rounded="xl" elevation="0">
+              <div class="d-flex align-center justify-space-between mb-2">
+                <div class="skel-bone" style="width: 96px; height: 12px;"></div>
+                <div v-if="k === 3" class="skel-bone skel-pill" style="width: 72px; height: 20px;"></div>
+                <div v-else class="skel-bone skel-circle" style="width: 36px; height: 36px; flex-shrink: 0;"></div>
+              </div>
+              <div class="cs-analytics-kpi-val d-flex align-center">
+                <div class="skel-bone" style="width: 152px; height: 26px;"></div>
+              </div>
+              <div v-if="k === 3" class="mt-2">
+                <div class="skel-bone skel-pill" style="width: 100%; height: 6px;"></div>
+              </div>
+              <div v-else class="d-flex align-center justify-space-between mt-2 pt-2 border-t">
+                <div class="skel-bone" style="width: 72px; height: 11px;"></div>
+                <div class="skel-bone" style="width: 92px; height: 11px;"></div>
+              </div>
+            </v-card>
+          </v-col>
+        </v-row>
+
+        <!-- Primary Visualization Card Skeleton (330px Chart) -->
+        <div class="cs-panel-card mb-4">
+          <div class="d-flex align-center justify-space-between mb-3 flex-wrap ga-2">
+            <div class="d-flex align-center ga-2">
+              <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px;"></div>
+              <div class="skel-bone" style="width: 185px; height: 18px;"></div>
+            </div>
+            <div class="skel-bone" style="width: 96px; height: 12px;"></div>
+          </div>
+          <div class="d-flex flex-column justify-space-between" style="height: 330px; padding: 16px 12px 8px;">
+            <div class="d-flex align-end justify-space-between ga-2" style="height: 274px; width: 100%;">
+              <div v-for="b in 12" :key="'cs-an-bar-skel-' + b" class="d-flex align-end justify-center ga-1 flex-grow-1 h-100">
+                <div class="skel-bone" :style="{ width: '40%', height: (24 + ((b * 23) % 66)) + '%', borderRadius: '4px 4px 0 0' }"></div>
+                <div class="skel-bone" :style="{ width: '40%', height: (18 + ((b * 17) % 58)) + '%', borderRadius: '4px 4px 0 0' }"></div>
+              </div>
+            </div>
+            <div class="d-flex justify-space-between mt-2">
+              <div v-for="t in 12" :key="'cs-an-lbl-skel-' + t" class="skel-bone" style="width: 24px; height: 10px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Secondary Visualizations Grid Skeleton -->
+        <v-row dense class="mb-4">
+          <!-- Left: Top 5 Clients Leaderboard Skeleton -->
+          <v-col cols="12" md="6">
+            <div class="cs-panel-card h-100">
+              <div class="d-flex align-center justify-space-between mb-3">
+                <div class="d-flex align-center ga-2">
+                  <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px;"></div>
+                  <div class="skel-bone" style="width: 145px; height: 18px;"></div>
+                </div>
+                <div class="skel-bone" style="width: 82px; height: 12px;"></div>
+              </div>
+              <div class="d-flex flex-column ga-3">
+                <div v-for="r in 5" :key="'cs-an-top-skel-' + r" class="pa-3 rounded-lg border bg-surface">
+                  <div class="d-flex align-center justify-space-between mb-1">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone skel-circle" style="width: 24px; height: 24px; flex-shrink: 0;"></div>
+                      <div class="skel-bone" :style="{ width: (100 + ((r * 19) % 50)) + 'px', height: '14px' }"></div>
+                    </div>
+                    <div class="skel-bone" style="width: 112px; height: 14px;"></div>
+                  </div>
+                  <div class="skel-bone skel-pill my-1" style="width: 100%; height: 5px;"></div>
+                  <div class="d-flex align-center justify-space-between mt-1">
+                    <div class="skel-bone" style="width: 128px; height: 11px;"></div>
+                    <div class="skel-bone" style="width: 118px; height: 11px;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </v-col>
+
+          <!-- Right: Payment Methods Donut Skeleton (240px Circular Donut) -->
+          <v-col cols="12" md="6">
+            <div class="cs-panel-card h-100">
+              <div class="d-flex align-center justify-space-between mb-3">
+                <div class="d-flex align-center ga-2">
+                  <div class="skel-bone skel-circle" style="width: 20px; height: 20px;"></div>
+                  <div class="skel-bone" style="width: 185px; height: 18px;"></div>
+                </div>
+                <div class="skel-bone" style="width: 92px; height: 12px;"></div>
+              </div>
+              <div class="d-flex align-center justify-center" style="height: 240px;">
+                <div class="skel-bone skel-circle d-flex align-center justify-center" style="width: 184px; height: 184px;">
+                  <div style="width: 108px; height: 108px; border-radius: 50%; background: rgb(var(--v-theme-surface));"></div>
+                </div>
+              </div>
+              <div class="mt-3 d-flex flex-column ga-2">
+                <div v-for="m in 4" :key="'cs-an-meth-skel-' + m" class="d-flex align-center justify-space-between px-2 py-1 rounded border bg-surface">
+                  <div class="d-flex align-center ga-2">
+                    <div class="skel-bone" style="width: 86px; height: 12px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 26px; height: 18px;"></div>
+                  </div>
+                  <div class="d-flex align-center ga-2">
+                    <div class="skel-bone" style="width: 88px; height: 12px;"></div>
+                    <div class="skel-bone" style="width: 36px; height: 12px;"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </v-col>
+        </v-row>
+
+        <!-- Monthly Performance Ledger Table Skeleton -->
+        <div class="cs-panel-card">
+          <div class="d-flex align-center justify-space-between mb-3">
+            <div class="d-flex align-center ga-2">
+              <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px;"></div>
+              <div class="skel-bone" style="width: 165px; height: 18px;"></div>
+            </div>
+            <div class="skel-bone" style="width: 42px; height: 12px;"></div>
+          </div>
+          <div class="table-responsive">
+            <table class="cs-ledger-table">
+              <thead>
+                <tr>
+                  <th class="text-left">{{ $t('month') }}</th>
+                  <th class="text-right">{{ $t('client_invoices') }}</th>
+                  <th class="text-right">{{ $t('payments') }}</th>
+                  <th class="text-right">{{ $t('net_movement') }}</th>
+                  <th class="text-right">{{ $t('outstanding_balance') }}</th>
+                  <th class="text-center">{{ $t('settlement_rate') }}</th>
+                  <th class="text-center" style="width: 80px">{{ $t('actions') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="mr in 12" :key="'cs-an-ledger-skel-' + mr" class="app-skeleton-table-row">
+                  <td class="text-left">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone skel-circle" style="width: 8px; height: 8px; flex-shrink: 0;"></div>
+                      <div class="skel-bone" style="width: 92px; height: 13px;"></div>
+                    </div>
+                  </td>
+                  <td class="text-right"><div class="skel-bone ml-auto" style="width: 86px; height: 13px;"></div></td>
+                  <td class="text-right"><div class="skel-bone ml-auto" style="width: 86px; height: 13px;"></div></td>
+                  <td class="text-right"><div class="skel-bone ml-auto" style="width: 76px; height: 13px;"></div></td>
+                  <td class="text-right"><div class="skel-bone ml-auto" style="width: 96px; height: 13px;"></div></td>
+                  <td class="text-center"><div class="skel-bone skel-pill mx-auto" style="width: 48px; height: 20px;"></div></td>
+                  <td class="text-center"><div class="skel-bone skel-circle mx-auto" style="width: 24px; height: 24px;"></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
       <!-- 4 Executive KPI Insight Cards -->
       <v-row dense class="mb-4">
         <!-- 1. Total Invoiced -->
@@ -1109,6 +1262,7 @@
           </table>
         </div>
       </div>
+      </template>
     </div>
   </v-card-text>
 

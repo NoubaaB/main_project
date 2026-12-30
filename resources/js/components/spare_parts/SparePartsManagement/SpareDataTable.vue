@@ -440,7 +440,7 @@
                   class="sp-dt-td sp-dt-col-pin text-center"
                   :style="cellPinStyles['__checkbox']"
                 >
-                  <v-skeleton-loader type="chip" width="20" height="20" class="mx-auto app-skel-cell" />
+                  <v-skeleton-loader type="chip" width="20" height="20" class="mx-auto app-skel-cell erp-skel-checkbox" />
                 </td>
                 <td
                   v-for="h in visibleHeaders"

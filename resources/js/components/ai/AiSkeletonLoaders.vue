@@ -101,7 +101,7 @@
     <v-skeleton-loader
       type="image"
       :height="chartHeight"
-      class="rounded-xl app-skel-transparent w-100"
+      class="rounded-xl app-skel-transparent ai-skel-chart-canvas w-100"
     />
     <div class="d-flex align-center justify-center flex-wrap ga-3 mt-3">
       <v-skeleton-loader
@@ -326,6 +326,7 @@ defineProps({
 /* Constrain Vuetify 3 internal skeleton bones so zero overflow or margin bleed occurs */
 .ai-skel-orb-sm {
   overflow: hidden;
+  width: 16px;
   height: 16px;
 }
 .ai-skel-orb-sm :deep(.v-skeleton-loader__avatar) {
@@ -333,10 +334,14 @@ defineProps({
   width: 16px !important;
   height: 16px !important;
   min-width: 16px !important;
+  max-width: 16px !important;
+  min-height: 16px !important;
+  max-height: 16px !important;
 }
 
 .ai-skel-avatar-sm {
   overflow: hidden;
+  width: 28px;
   height: 28px;
 }
 .ai-skel-avatar-sm :deep(.v-skeleton-loader__avatar) {
@@ -344,6 +349,21 @@ defineProps({
   width: 28px !important;
   height: 28px !important;
   min-width: 28px !important;
+  max-width: 28px !important;
+  min-height: 28px !important;
+  max-height: 28px !important;
+}
+
+.ai-skel-chart-canvas {
+  overflow: hidden;
+  border-radius: 16px !important;
+}
+.ai-skel-chart-canvas :deep(.v-skeleton-loader__image) {
+  margin: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  border-radius: inherit !important;
 }
 
 .ai-skel-pill-14 {

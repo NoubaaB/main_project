@@ -84,8 +84,62 @@
     </v-card>
 
     <!-- Loading Skeleton -->
-    <v-card v-if="fecStore.entriesLoading && entriesList.length === 0" class="fec-panel-card pa-4" elevation="0" rounded="xl">
-      <v-skeleton-loader type="table-heading, table-row-divider@6" />
+    <v-card v-if="fecStore.entriesLoading && entriesList.length === 0" class="fec-panel-card" elevation="0" rounded="xl">
+      <div class="fec-table-wrap">
+        <table class="fec-table">
+          <thead>
+            <tr>
+              <th style="width: 36px;"></th>
+              <th class="text-left">{{ $t('fec_entry_number') }}</th>
+              <th class="text-center">{{ $t('fec_journal') }}</th>
+              <th class="text-left">{{ $t('date') }}</th>
+              <th class="text-left">{{ $t('fec_document_ref') }}</th>
+              <th class="text-left">{{ $t('fec_entry_label') }}</th>
+              <th class="text-right">{{ $t('fec_debit') }}</th>
+              <th class="text-right">{{ $t('fec_credit') }}</th>
+              <th class="text-center">{{ $t('status') }}</th>
+              <th class="text-center" style="min-width: 170px;">{{ $t('actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in 6" :key="'fec-entry-skel-' + r" class="app-skeleton-table-row">
+              <td class="text-center">
+                <div class="skel-bone skel-circle mx-auto" style="width: 22px; height: 22px;"></div>
+              </td>
+              <td class="text-left">
+                <div class="skel-bone" style="width: 54px; height: 14px;"></div>
+              </td>
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 42px; height: 20px;"></div>
+              </td>
+              <td class="text-left">
+                <div class="skel-bone" style="width: 78px; height: 12px;"></div>
+              </td>
+              <td class="text-left">
+                <div class="d-flex flex-column ga-1">
+                  <div class="skel-bone" style="width: 96px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 72px; height: 10px;"></div>
+                </div>
+              </td>
+              <td class="text-left">
+                <div class="skel-bone" :style="{ width: (62 + ((r * 13) % 28)) + '%', height: '13px', minWidth: '120px' }"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 82px; height: 13px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 82px; height: 13px;"></div>
+              </td>
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 88px; height: 20px;"></div>
+              </td>
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 112px; height: 24px;"></div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </v-card>
 
     <!-- Entries Data Table -->

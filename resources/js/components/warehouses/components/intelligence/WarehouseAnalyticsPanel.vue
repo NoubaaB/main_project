@@ -5,7 +5,7 @@
       <v-row dense align="center">
         <!-- Quick Period Presets -->
         <v-col cols="12" lg="4">
-          <div class="d-flex align-center ga-1.5 flex-wrap">
+          <div class="d-flex align-center ga-2 flex-wrap">
             <v-chip
               v-for="preset in periodPresets"
               :key="preset.value"
@@ -125,18 +125,77 @@
 
     <!-- Zero-CLS Skeletons while loading first time -->
     <template v-if="loading && !analytics">
+      <!-- 1. 4 Executive KPI Cards -->
       <WarehouseWorkspaceSkeleton variant="kpi-strip" :count="4" class="mb-3" />
-      <v-row dense>
+
+      <!-- 2. FEFO Aging Distribution Strip -->
+      <v-card class="pa-3 pa-md-4 mb-3 rounded-2xl border bg-surface" elevation="0">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+          <v-skeleton-loader type="text" width="180" height="16" class="app-skel-cell" />
+          <v-skeleton-loader type="text" width="140" height="12" class="app-skel-cell" />
+        </div>
+        <v-row dense>
+          <v-col
+            v-for="(accent, bIdx) in ['#00897B', '#1565C0', '#F9A825', '#C62828']"
+            :key="'fefo-skel-' + bIdx"
+            cols="6"
+            sm="3"
+          >
+            <div class="pa-3 rounded-xl border h-100" :style="{ borderLeft: '4px solid ' + accent }">
+              <v-skeleton-loader type="text" width="62%" height="12" class="app-skel-cell mb-1" />
+              <v-skeleton-loader type="text" width="76%" height="16" class="app-skel-cell mb-1" />
+              <v-skeleton-loader type="text" width="54%" height="11" class="app-skel-cell" />
+            </div>
+          </v-col>
+        </v-row>
+      </v-card>
+
+      <!-- 3. Primary Charts Row (8 / 4 Split, 320px) -->
+      <v-row dense class="mb-3">
         <v-col cols="12" lg="8">
-          <v-card class="rounded-2xl border pa-4 bg-surface" elevation="0">
-            <v-skeleton-loader type="heading" width="220" class="mb-3" />
-            <v-skeleton-loader type="image" height="320" class="rounded-xl" />
+          <v-card class="pa-3 pa-md-4 rounded-2xl border bg-surface h-100" elevation="0">
+            <v-skeleton-loader type="heading" width="240" height="18" class="app-skel-cell mb-3" />
+            <v-skeleton-loader type="image" height="320" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
           </v-card>
         </v-col>
         <v-col cols="12" lg="4">
-          <v-card class="rounded-2xl border pa-4 bg-surface" elevation="0">
-            <v-skeleton-loader type="heading" width="180" class="mb-3" />
-            <v-skeleton-loader type="image" height="320" class="rounded-xl" />
+          <v-card class="pa-3 pa-md-4 rounded-2xl border bg-surface h-100" elevation="0">
+            <v-skeleton-loader type="heading" width="190" height="18" class="app-skel-cell mb-3" />
+            <v-skeleton-loader type="image" height="320" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
+          </v-card>
+        </v-col>
+      </v-row>
+
+      <!-- 4. Secondary Charts Row (6 / 6 Split, 300px) -->
+      <v-row dense class="mb-3">
+        <v-col v-for="sc in 2" :key="'sec-chart-skel-' + sc" cols="12" lg="6">
+          <v-card class="pa-3 pa-md-4 rounded-2xl border bg-surface h-100" elevation="0">
+            <v-skeleton-loader type="heading" width="210" height="18" class="app-skel-cell mb-3" />
+            <v-skeleton-loader type="image" height="300" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
+          </v-card>
+        </v-col>
+      </v-row>
+
+      <!-- 5. 3-Column Bottom Tables (Suppliers, Clients, Active Lots) -->
+      <v-row dense>
+        <v-col v-for="tb in 3" :key="'bot-tbl-skel-' + tb" cols="12" md="4">
+          <v-card class="pa-3 rounded-2xl border bg-surface h-100" elevation="0">
+            <div class="d-flex align-center ga-2 mb-2">
+              <div class="skel-bone skel-circle flex-shrink-0" style="width: 18px; height: 18px;"></div>
+              <v-skeleton-loader type="text" width="136" height="15" class="app-skel-cell" />
+            </div>
+            <v-table density="compact">
+              <tbody>
+                <tr v-for="r in 5" :key="'bot-tbl-row-' + tb + '-' + r" class="app-skeleton-table-row">
+                  <td>
+                    <v-skeleton-loader type="text" width="70%" height="12" class="app-skel-cell" />
+                  </td>
+                  <td class="text-right">
+                    <v-skeleton-loader type="text" width="68" height="12" class="app-skel-cell ml-auto" />
+                  </td>
+                </tr>
+              </tbody>
+            </v-table>
           </v-card>
         </v-col>
       </v-row>
@@ -230,7 +289,7 @@
           <v-col v-for="bucket in agingBucketsList" :key="bucket.key" cols="6" sm="3">
             <div class="pa-3 rounded-xl border h-100" :style="{ borderLeft: '4px solid ' + bucket.color }">
               <div class="text-caption font-weight-bold" :style="{ color: bucket.color }">{{ bucket.label }}</div>
-              <div class="text-subtitle-2 font-weight-bold tabular-nums mt-0.5">
+              <div class="text-subtitle-2 font-weight-bold tabular-nums mt-1">
                 {{ formatWeight(bucket.weight) }}
               </div>
               <div class="text-caption text-medium-emphasis tabular-nums">
@@ -259,7 +318,7 @@
                 :series="timelineChartSeries"
               />
               <template #fallback>
-                <v-skeleton-loader type="image" height="320" class="rounded-xl" />
+                <v-skeleton-loader type="image" height="320" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
               </template>
             </Suspense>
           </v-card>
@@ -278,7 +337,7 @@
                 :series="familiesChartSeries"
               />
               <template #fallback>
-                <v-skeleton-loader type="image" height="320" class="rounded-xl" />
+                <v-skeleton-loader type="image" height="320" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
               </template>
             </Suspense>
           </v-card>
@@ -300,7 +359,7 @@
                 :series="speciesChartSeries"
               />
               <template #fallback>
-                <v-skeleton-loader type="image" height="300" class="rounded-xl" />
+                <v-skeleton-loader type="image" height="300" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
               </template>
             </Suspense>
           </v-card>
@@ -319,7 +378,7 @@
                 :series="chambersChartSeries"
               />
               <template #fallback>
-                <v-skeleton-loader type="image" height="300" class="rounded-xl" />
+                <v-skeleton-loader type="image" height="300" class="rounded-xl app-skel-transparent wh-analytics-skel-img" />
               </template>
             </Suspense>
           </v-card>
@@ -330,7 +389,7 @@
       <v-row dense>
         <v-col cols="12" md="4">
           <v-card class="pa-3 rounded-2xl border bg-surface h-100" elevation="0">
-            <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-1.5" style="color: #E65100;">
+            <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-2" style="color: #E65100;">
               <v-icon size="18" color="#E65100">mdi-truck-delivery-outline</v-icon>
               {{ tLabel('top_suppliers', 'Top Suppliers') }}
             </div>
@@ -352,7 +411,7 @@
 
         <v-col cols="12" md="4">
           <v-card class="pa-3 rounded-2xl border bg-surface h-100" elevation="0">
-            <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-1.5" style="color: #00838F;">
+            <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-2" style="color: #00838F;">
               <v-icon size="18" color="#00838F">mdi-account-tie-outline</v-icon>
               {{ tLabel('top_clients', 'Top Clients') }}
             </div>
@@ -374,7 +433,7 @@
 
         <v-col cols="12" md="4">
           <v-card class="pa-3 rounded-2xl border bg-surface h-100" elevation="0">
-            <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-1.5" style="color: #a21ee5;">
+            <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-2" style="color: #a21ee5;">
               <v-icon size="18" color="#a21ee5">mdi-barcode-scan</v-icon>
               {{ tLabel('top_tracking_numbers', 'Active Tracking Lots') }}
             </div>
@@ -737,3 +796,12 @@ defineExpose({
   refresh: fetchAnalytics,
 });
 </script>
+
+<style scoped>
+.wh-analytics-skel-img :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
+  margin: 0 !important;
+}
+</style>

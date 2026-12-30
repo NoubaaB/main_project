@@ -188,26 +188,33 @@
             </div>
           </div>
 
-          <!-- Loading state: Skeleton Preview Cards -->
+          <!-- Loading state: Skeleton Preview Cards (Exact match to KPI mini-cards & collapsed 44px accordion bars) -->
           <div
             v-else-if="loadingPreview"
-            class="flex-grow-1 d-flex flex-column pa-4"
+            class="flex-grow-1 d-flex flex-column"
           >
-            <v-row dense class="mb-3">
-              <v-col cols="4" v-for="k in 3" :key="'prv-kpi-skel-' + k">
-                <div class="pa-3 rounded-xl border bg-surface">
-                  <div class="skel-bone" style="width: 50%; height: 12px; border-radius: 4px;"></div>
-                  <div class="skel-bone mt-2" style="width: 70%; height: 24px; border-radius: 6px;"></div>
-                </div>
+            <v-row class="ma-0 mb-3 ga-2">
+              <v-col v-for="k in 3" :key="'prv-kpi-skel-' + k" class="pa-2 kpi-mini-card rounded-lg">
+                <div class="skel-bone mx-auto" style="width: 54%; height: 12px; border-radius: 4px;"></div>
+                <div class="skel-bone mx-auto mt-2" style="width: 68%; height: 22px; border-radius: 6px;"></div>
               </v-col>
             </v-row>
-            <div v-for="sk in 3" :key="'prv-wh-skel-' + sk" class="pa-4 mb-3 rounded-xl border bg-surface">
-              <div class="skel-bone mb-3" style="width: 140px; height: 22px; border-radius: 999px;"></div>
-              <div class="d-flex flex-column ga-2">
-                <div v-for="r in 3" :key="'prv-wh-row-' + sk + '-' + r" class="d-flex align-center justify-space-between ga-2 py-1">
-                  <div class="skel-bone" style="width: 30%; height: 16px; border-radius: 4px;"></div>
-                  <div class="skel-bone" style="width: 20%; height: 16px; border-radius: 4px;"></div>
-                  <div class="skel-bone" style="width: 25%; height: 16px; border-radius: 4px;"></div>
+            <div class="d-flex flex-column">
+              <div
+                v-for="sk in 3"
+                :key="'prv-wh-skel-' + sk"
+                class="py-2 px-3 mb-2 rounded-lg border bg-surface d-flex align-center justify-space-between ga-2"
+                style="min-height: 44px;"
+              >
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <div class="skel-bone flex-shrink-0" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 128px; height: 14px; border-radius: 5px;"></div>
+                </div>
+                <div class="d-flex align-center ga-3 flex-shrink-0">
+                  <div class="skel-bone" style="width: 64px; height: 13px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 72px; height: 13px; border-radius: 4px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 62px; height: 20px;"></div>
+                  <div class="skel-bone skel-circle" style="width: 16px; height: 16px;"></div>
                 </div>
               </div>
             </div>
@@ -347,9 +354,36 @@
         </thead>
         <tbody>
           <template v-if="loadingResets">
-            <tr v-for="sk in 3" :key="'rst-skel-' + sk" class="skel-row">
-              <td v-for="c in 8" :key="'rst-c-' + c" class="pa-2 text-center">
-                <div class="skel-bone mx-auto" :style="{ width: (50 + (c * 13) % 40) + '%', height: '16px', borderRadius: '4px' }"></div>
+            <tr v-for="sk in 3" :key="'rst-skel-' + sk" class="app-skeleton-table-row">
+              <td>
+                <div class="d-flex align-center ga-2">
+                  <div class="skel-bone flex-shrink-0" style="width: 16px; height: 16px; border-radius: 4px;"></div>
+                  <div class="skel-bone" style="width: 84px; height: 14px;"></div>
+                </div>
+              </td>
+              <td>
+                <div class="skel-bone skel-pill" style="width: 112px; height: 24px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 74px; height: 14px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 88px; height: 14px;"></div>
+              </td>
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 36px; height: 20px;"></div>
+              </td>
+              <td>
+                <div class="skel-bone" style="width: 140px; height: 12px;"></div>
+              </td>
+              <td>
+                <div class="d-flex flex-column ga-1">
+                  <div class="skel-bone" style="width: 96px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 78px; height: 10px;"></div>
+                </div>
+              </td>
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 82px; height: 28px;"></div>
               </td>
             </tr>
           </template>

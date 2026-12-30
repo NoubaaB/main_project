@@ -294,28 +294,37 @@
       <section class="mb-4">
         <v-row>
           <v-col v-for="c in 2" :key="'cold-chart-skel-' + c" cols="12" lg="6">
-            <v-card class="luxury-chart-skeleton rounded-xl border pa-5 pa-sm-6 app-skel-card" elevation="0">
-              <div class="d-flex align-center justify-space-between ga-3 mb-4">
-                <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
-                  <v-skeleton-loader type="avatar" width="40" height="40" class="app-skel-cell flex-shrink-0" />
+            <v-card class="luxury-chart-skeleton rounded-xl border pa-5 pa-sm-6" elevation="0">
+              <div class="d-flex align-start justify-space-between ga-3">
+                <div class="d-flex align-start ga-3 flex-grow-1 min-w-0">
+                  <v-skeleton-loader type="avatar" width="40" height="40" class="app-skel-cell app-skel-square flex-shrink-0" />
                   <div class="flex-grow-1 min-w-0">
-                    <v-skeleton-loader type="text" width="52%" class="app-skel-cell mb-1" />
-                    <v-skeleton-loader type="text" width="34%" class="app-skel-cell" />
+                    <v-skeleton-loader type="text" width="52%" height="16" class="app-skel-cell mb-2" />
+                    <v-skeleton-loader type="text" width="38%" height="12" class="app-skel-cell" />
                   </div>
                 </div>
-                <v-skeleton-loader type="button" width="96" height="32" class="app-skel-cell flex-shrink-0" />
+                <div class="d-flex align-center ga-1 flex-shrink-0">
+                  <v-skeleton-loader type="button" width="32" height="32" class="app-skel-cell rounded-lg" />
+                  <v-skeleton-loader type="button" width="32" height="32" class="app-skel-cell rounded-lg" />
+                  <v-skeleton-loader type="button" width="32" height="32" class="app-skel-cell rounded-lg" />
+                </div>
               </div>
 
-              <div class="d-flex align-center ga-2 mb-4">
-                <v-skeleton-loader type="chip" width="90" height="22" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="76" height="22" class="app-skel-cell" />
+              <div class="d-flex align-center ga-2 mt-3">
+                <v-skeleton-loader type="chip" width="90" height="20" class="app-skel-cell rounded-pill" />
+                <v-skeleton-loader type="chip" width="76" height="20" class="app-skel-cell rounded-pill" />
               </div>
 
               <v-divider class="my-4" />
 
-              <v-skeleton-loader type="image" height="278" class="rounded-xl app-skel-transparent mb-3" />
-              <div class="d-flex justify-space-between ga-2">
-                <v-skeleton-loader v-for="t in 6" :key="'cold-tick-' + c + '-' + t" type="text" width="44" class="app-skel-cell" />
+              <div class="d-flex flex-column justify-space-between" style="height: 340px;">
+                <div class="d-flex align-center justify-center ga-3 mb-2">
+                  <v-skeleton-loader v-for="l in 3" :key="'cold-leg-' + c + '-' + l" type="chip" width="84" height="20" class="app-skel-cell rounded-pill" />
+                </div>
+                <v-skeleton-loader type="image" height="274" class="rounded-xl app-skel-transparent w-100" />
+                <div class="d-flex justify-space-between ga-2 pt-2">
+                  <v-skeleton-loader v-for="t in 6" :key="'cold-tick-' + c + '-' + t" type="text" width="44" height="12" class="app-skel-cell" />
+                </div>
               </div>
             </v-card>
           </v-col>
@@ -465,13 +474,13 @@
     >
       <v-progress-linear
         :model-value="snackbarProgress"
-        :color="snackbar.color === 'error' ? 'error' : (snackbar.color === 'info' ? '#0284c7' : '#00838F')"
+        :color="snackbar.color === 'error' ? 'error' : '#00838F'"
         height="3"
         class="mb-2"
         rounded
       ></v-progress-linear>
       <div class="d-flex align-center mb-1">
-        <v-icon :color="snackbar.color || 'success'" class="mr-2">
+        <v-icon :color="snackbar.color === 'error' ? 'error' : (snackbar.color === 'info' ? '#00838F' : (snackbar.color || 'success'))" class="mr-2">
           {{ snackbar.color === 'error' ? 'mdi-alert-circle' : (snackbar.color === 'info' ? 'mdi-sync' : 'mdi-check-circle') }}
         </v-icon>
         <span class="font-weight-bold text-subtitle-2">{{ snackbar.text }}</span>
@@ -1487,6 +1496,7 @@ export default {
 }
 
 .luxury-chart-skeleton {
+  border-radius: 18px !important;
   background: rgba(var(--v-theme-surface), 1);
   border-color: rgba(var(--v-theme-on-surface), 0.09);
   min-height: 454px;

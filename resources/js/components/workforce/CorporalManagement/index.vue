@@ -132,8 +132,49 @@
           >
             <template v-slot:loading>
               <tr v-for="r in 6" :key="'cm-skel-' + r" class="app-skeleton-table-row">
-                <td v-for="c in 6" :key="'cm-c-' + c" class="pa-3 text-center">
-                  <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+                <!-- Select checkbox -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                </td>
+                <!-- Full name + avatar + CNI -->
+                <td>
+                  <div class="d-flex align-center ga-2 py-1">
+                    <div class="skel-bone skel-circle" style="width: 32px; height: 32px; flex-shrink: 0;"></div>
+                    <div class="d-flex flex-column ga-1">
+                      <div class="skel-bone" style="width: 124px; height: 14px;"></div>
+                      <div class="skel-bone" style="width: 72px; height: 10px;"></div>
+                    </div>
+                  </div>
+                </td>
+                <!-- Sex chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 64px; height: 20px;"></div>
+                </td>
+                <!-- CNI -->
+                <td class="text-center">
+                  <div class="skel-bone mx-auto" style="width: 78px; height: 12px;"></div>
+                </td>
+                <!-- Is Quinzaine chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 58px; height: 20px;"></div>
+                </td>
+                <!-- Sections chips -->
+                <td class="text-center">
+                  <div class="d-flex align-center justify-center ga-1">
+                    <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 56px; height: 20px;"></div>
+                  </div>
+                </td>
+                <!-- Daily price chip -->
+                <td class="text-center">
+                  <div class="skel-bone skel-pill mx-auto" style="width: 82px; height: 24px;"></div>
+                </td>
+                <!-- Actions circles -->
+                <td class="text-center">
+                  <div class="d-flex align-center justify-center ga-1">
+                    <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                  </div>
                 </td>
               </tr>
             </template>

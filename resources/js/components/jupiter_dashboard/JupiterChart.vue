@@ -285,11 +285,14 @@
         </div>
       </div>
 
-      <!-- Section 4: Chart Skeleton Canvas -->
-      <div v-if="loading" class="pa-4">
-        <div class="d-flex flex-column justify-space-between p-4 rounded-2xl border" style="height: 460px; padding: 24px;">
-          <div class="d-flex align-end justify-space-between ga-3" style="height: 380px; width: 100%;">
-            <div v-for="b in 16" :key="'jup-chart-skel-' + b" class="skel-bone" :style="{ width: '4%', height: (20 + (b * 19) % 75) + '%', borderRadius: '4px 4px 0 0' }"></div>
+      <!-- Section 4: Chart Skeleton Canvas (exact 460px height matching apexchart :height="460", zero CLS) -->
+      <div v-if="loading" class="chart-canvas-wrap" role="status" aria-busy="true">
+        <div class="d-flex flex-column justify-space-between rounded-xl border" style="height: 460px; padding: 20px 24px; box-sizing: border-box;">
+          <div class="d-flex align-center justify-center flex-wrap ga-3 mb-2">
+            <div v-for="lg in 4" :key="'jup-chart-leg-' + lg" class="skel-bone skel-pill" style="width: 96px; height: 14px;"></div>
+          </div>
+          <div class="d-flex align-end justify-space-between ga-3 flex-grow-1" style="width: 100%; padding-top: 12px;">
+            <div v-for="b in 16" :key="'jup-chart-skel-' + b" class="skel-bone" :style="{ width: '4.2%', height: (20 + (b * 19) % 75) + '%', borderRadius: '4px 4px 0 0' }"></div>
           </div>
           <div class="d-flex justify-space-between mt-3">
             <div v-for="t in 8" :key="'jup-chart-lbl-' + t" class="skel-bone" style="width: 48px; height: 12px; border-radius: 4px;"></div>
@@ -1084,5 +1087,15 @@ export default {
 .chart-canvas-wrap {
   width: 100%;
   position: relative;
+}
+
+:deep(.v-theme--dark) .text-slate-800,
+.v-theme--dark .text-slate-800 {
+  color: #F1F5F9 !important;
+}
+
+:deep(.v-theme--dark) .text-emerald-800,
+.v-theme--dark .text-emerald-800 {
+  color: #6EE7B7 !important;
 }
 </style>

@@ -21,14 +21,65 @@
               <v-btn value="yearly" size="x-small">{{ $t('yearly') }}</v-btn>
             </v-btn-toggle>
           </div>
-          <apexchart v-if="chartSeries[0].data.length" type="line" :height="260" :options="chartOptions" :series="chartSeries"></apexchart>
-          <div v-else class="d-flex align-center justify-center" style="height:220px;opacity:.4"><v-icon size="48" color="grey">mdi-chart-line-variant</v-icon></div>
+          <div v-if="loading" class="d-flex flex-column justify-space-between" style="height: 260px; padding: 16px;">
+            <div class="d-flex align-end justify-space-between ga-2" style="height: 200px; width: 100%;">
+              <div v-for="b in 12" :key="'cpm-chart-skel-' + b" class="skel-bone" :style="{ width: '5%', height: (25 + (b * 19) % 65) + '%', borderRadius: '4px 4px 0 0' }"></div>
+            </div>
+            <div class="d-flex justify-space-between mt-2">
+              <div v-for="t in 6" :key="'cpm-chart-lbl-' + t" class="skel-bone" style="width: 36px; height: 10px; border-radius: 4px;"></div>
+            </div>
+          </div>
+          <apexchart v-else-if="chartSeries[0].data.length" type="line" :height="260" :options="chartOptions" :series="chartSeries"></apexchart>
+          <div v-else class="d-flex align-center justify-center" style="height:260px;opacity:.4"><v-icon size="48" color="grey">mdi-chart-line-variant</v-icon></div>
         </div>
       </v-col>
       <!-- Statistics (right) -->
       <v-col cols="4">
         <div class="cpm-panel-card cpm-stats-panel" style="height:100%;overflow-y:auto">
           <div class="cpm-panel-header"><v-icon size="16" color="#00897B" class="mr-1">mdi-chart-box-outline</v-icon><span>{{ $t('statistics') }}</span></div>
+          <div v-if="loading" class="d-flex flex-column py-1">
+            <!-- Pending count skeleton -->
+            <div class="d-flex align-center ga-2 mb-3">
+              <div class="skel-bone skel-circle flex-shrink-0" style="width: 18px; height: 18px;"></div>
+              <div class="skel-bone" style="width: 112px; height: 13px;"></div>
+              <div class="skel-bone skel-pill" style="width: 36px; height: 24px;"></div>
+            </div>
+            <!-- Per-category stats skeleton -->
+            <div v-for="s in 2" :key="'cpm-skel-stat-' + s" class="cpm-stat-item mb-2">
+              <div class="d-flex align-center justify-space-between mb-1">
+                <div class="skel-bone skel-pill" style="width: 92px; height: 18px;"></div>
+                <div class="skel-bone skel-pill" style="width: 40px; height: 18px;"></div>
+              </div>
+              <div class="skel-bone skel-pill mb-1" style="width: 100%; height: 5px;"></div>
+              <div class="d-flex flex-column ga-1">
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-circle flex-shrink-0" style="width: 12px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 50px; height: 11px;"></div>
+                  <div class="skel-bone ml-auto" style="width: 66px; height: 11px;"></div>
+                </div>
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-circle flex-shrink-0" style="width: 12px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 62px; height: 11px;"></div>
+                  <div class="skel-bone ml-auto" style="width: 76px; height: 11px;"></div>
+                </div>
+              </div>
+            </div>
+            <!-- Totals skeleton -->
+            <v-divider class="my-2"></v-divider>
+            <div class="d-flex flex-column ga-1">
+              <div class="d-flex align-center ga-1">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
+                <div class="skel-bone" style="width: 72px; height: 12px;"></div>
+                <div class="skel-bone ml-auto" style="width: 82px; height: 12px;"></div>
+              </div>
+              <div class="d-flex align-center ga-1">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
+                <div class="skel-bone" style="width: 66px; height: 12px;"></div>
+                <div class="skel-bone ml-auto" style="width: 86px; height: 12px;"></div>
+              </div>
+            </div>
+          </div>
+          <template v-else>
           <!-- Pending count -->
           <div class="d-flex align-center ga-2 mb-3">
             <v-icon size="18" color="#00897B">mdi-clock-outline</v-icon>
@@ -53,6 +104,7 @@
             <div class="d-flex align-center ga-1"><v-icon size="14" color="#00897B">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_weight') }}:</span><b class="text-teal text-caption">{{ main.formatDisplayNumber(totalWeight) }} Kg</b></div>
             <div class="d-flex align-center ga-1"><v-icon size="14" color="deep-orange">mdi-sigma</v-icon><span class="text-caption font-weight-bold">{{ $t('total_price') }}:</span><b class="text-deep-orange text-caption">{{ main.formatDisplayNumber(totalPrice) }} {{ main.currency }}</b></div>
           </div>
+          </template>
         </div>
       </v-col>
     </v-row>
@@ -93,8 +145,12 @@
             <tr v-for="r in 6" :key="'cpm-skel-' + r" class="cpm-row app-skeleton-table-row">
               <td v-for="h in headers" :key="'cpm-skel-' + h.key + '-' + r" class="cpm-td" :class="{'cpm-col-pin': isPinned(h.key)}" :style="colPinStyle(h.key, 2)">
                 <div v-if="h.key === 'expand'" class="skel-bone skel-circle mx-auto" style="width: 22px; height: 22px;"></div>
-                <div v-else-if="h.key === 'charge_category_id' || h.key === '_tracking' || h.key === '_onp_tracking'" class="skel-bone mx-auto" style="width: 80px; height: 22px; border-radius: 999px;"></div>
-                <div v-else class="skel-bone mx-auto" style="width: 70%; height: 16px; border-radius: 6px;"></div>
+                <div v-else-if="h.key === 'actions'" class="d-flex align-center justify-center ga-1">
+                  <div class="skel-bone skel-circle flex-shrink-0" style="width: 28px; height: 28px;"></div>
+                  <div class="skel-bone skel-pill flex-shrink-0" style="width: 116px; height: 28px;"></div>
+                </div>
+                <div v-else-if="['charge_category_id', '_tracking', '_onp_tracking', '_fishery', '_origin', '_ship', '_trucks'].includes(h.key)" class="skel-bone skel-pill mx-auto" style="width: 82px; height: 20px;"></div>
+                <div v-else class="skel-bone mx-auto" style="width: 72%; height: 13px;"></div>
               </td>
             </tr>
           </template>

@@ -19,32 +19,99 @@
             </div>
           </div>
 
-          <v-card-text v-if="loading" class="pa-6 d-flex flex-column ga-5">
-            <!-- Form Fields Grid Skeleton -->
-            <v-row dense>
-              <v-col cols="12" sm="6" md="4" v-for="i in 6" :key="'es-field-skel-' + i">
-                <div class="d-flex flex-column ga-1 mb-2">
-                  <div class="skel-bone" style="width: 35%; height: 11px;"></div>
-                  <div class="skel-bone rounded-lg" style="width: 100%; height: 42px;"></div>
+          <v-card-text v-if="loading">
+            <!-- (1) Necessary Information Divider Skeleton -->
+            <v-row>
+              <v-col class="d-flex align-center">
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
+                <div class="px-2 d-flex flex-column align-center ga-1">
+                  <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  <div class="skel-bone" style="width: 128px; height: 12px;"></div>
+                </div>
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
+              </v-col>
+            </v-row>
+
+            <!-- Category Autocomplete + Note Button Skeleton -->
+            <v-row class="align-center">
+              <v-col>
+                <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+              </v-col>
+              <v-col cols="2" class="py-2 pl-0 d-flex justify-center">
+                <div class="skel-bone skel-circle" style="width: 44px; height: 44px;"></div>
+              </v-col>
+            </v-row>
+
+            <!-- Calendar (~280px) Skeleton -->
+            <v-row>
+              <v-col>
+                <div class="es-cal-skel">
+                  <div class="d-flex align-center justify-space-between mb-3">
+                    <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                    <div class="skel-bone" style="width: 118px; height: 14px;"></div>
+                    <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  </div>
+                  <div class="es-cal-skel-grid mb-2">
+                    <div v-for="d in 7" :key="'es-wd-' + d" class="skel-bone" style="width: 22px; height: 10px;"></div>
+                  </div>
+                  <div class="es-cal-skel-grid es-cal-skel-days">
+                    <div v-for="day in 35" :key="'es-day-' + day" class="skel-bone skel-circle" style="width: 26px; height: 26px;"></div>
+                  </div>
                 </div>
               </v-col>
             </v-row>
 
-            <!-- Table Card Skeleton -->
-            <div class="border rounded-lg overflow-hidden mt-2">
-              <div class="d-flex align-center justify-space-between pa-3 bg-surface-variant border-b">
-                <div class="skel-bone" style="width: 25%; height: 14px;"></div>
-                <div class="skel-bone" style="width: 20%; height: 14px;"></div>
-                <div class="skel-bone" style="width: 20%; height: 14px;"></div>
-                <div class="skel-bone" style="width: 15%; height: 14px;"></div>
+            <!-- (2) Additional Information Divider + Expand Button Skeleton -->
+            <v-row>
+              <v-col class="d-flex align-center">
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
+                <div class="px-2 d-flex flex-column align-center ga-1">
+                  <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  <div class="skel-bone" style="width: 136px; height: 12px;"></div>
+                </div>
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
+              </v-col>
+            </v-row>
+            <v-row>
+              <v-col>
+                <div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div>
+              </v-col>
+            </v-row>
+
+            <!-- (3) Summary Divider + Summary Bar Skeleton -->
+            <v-row>
+              <v-col class="d-flex align-center">
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
+                <div class="px-2 d-flex flex-column align-center ga-1">
+                  <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+                  <div class="skel-bone" style="width: 72px; height: 12px;"></div>
+                </div>
+                <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
+              </v-col>
+            </v-row>
+            <div class="shipping-summary-bar mt-2">
+              <div class="summary-category">
+                <div class="skel-bone skel-pill d-block mb-2" style="width: 96px; height: 22px;"></div>
+                <div class="d-flex align-center flex-wrap ga-3">
+                  <div class="skel-bone" style="width: 112px; height: 14px;"></div>
+                  <div class="skel-bone" style="width: 124px; height: 14px;"></div>
+                </div>
               </div>
-              <div v-for="r in 4" :key="'es-tbl-skel-' + r" class="d-flex align-center justify-space-between pa-3 border-b">
-                <div class="skel-bone" style="width: 30%; height: 13px;"></div>
-                <div class="skel-bone" style="width: 18%; height: 13px;"></div>
-                <div class="skel-bone" style="width: 18%; height: 13px;"></div>
-                <div class="skel-bone" style="width: 12%; height: 13px;"></div>
+              <v-divider class="my-1"></v-divider>
+              <div class="summary-global">
+                <div class="skel-bone skel-pill d-block mb-2" style="width: 92px; height: 22px;"></div>
+                <div class="d-flex align-center flex-wrap ga-4">
+                  <div class="skel-bone" style="width: 118px; height: 15px;"></div>
+                  <div class="skel-bone" style="width: 126px; height: 15px;"></div>
+                </div>
               </div>
             </div>
+
+            <!-- Save / Back Action Buttons Skeleton -->
+            <v-row class="mt-3">
+              <v-col cols="6"><div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div></v-col>
+              <v-col cols="6"><div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div></v-col>
+            </v-row>
           </v-card-text>
 
           <v-card-text v-else-if="shippingStore.shipping">
@@ -108,19 +175,19 @@
                 <div class="flex-grow-1"><v-divider class="border-opacity-25" color="#4643a0"></v-divider></div>
               </v-col>
             </v-row>
-            <div v-if="shippingStore.shipping && shippingStore.shipping.details.length > 0" class="sell-summary-bar">
+            <div v-if="shippingStore.shipping && shippingStore.shipping.details.length > 0" class="shipping-summary-bar">
               <div v-for="(cat, idx) in categorySummary" :key="cat.id" class="summary-category">
                 <v-chip size="small" :color="categoryColors[idx % categoryColors.length]" variant="tonal" class="mb-1 font-weight-bold">{{ cat.name }}</v-chip>
                 <div class="d-flex align-center ga-3">
-                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('weight') }}:</span><span class="summary-value" :style="{ color: `rgb(var(--v-theme-${categoryColors[idx % categoryColors.length]}))` }">{{ main.formatDisplayNumber(cat.totalWeight) }} Kg</span></div>
-                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-cash</v-icon><span class="summary-label">{{ $t('total_price') }}:</span><span class="summary-value" :style="{ color: `rgb(var(--v-theme-${categoryColors[idx % categoryColors.length]}))` }">{{ main.formatDisplayNumber(cat.totalPrice) }} {{ main.currency }}</span></div>
+                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('weight') }}:</span><span class="summary-value" :style="{ color: categoryColors[idx % categoryColors.length] }">{{ main.formatDisplayNumber(cat.totalWeight) }} Kg</span></div>
+                  <div class="summary-item"><v-icon size="16" :color="categoryColors[idx % categoryColors.length]" class="mr-1">mdi-cash</v-icon><span class="summary-label">{{ $t('total_price') }}:</span><span class="summary-value" :style="{ color: categoryColors[idx % categoryColors.length] }">{{ main.formatDisplayNumber(cat.totalPrice) }} {{ main.currency }}</span></div>
                 </div>
               </div>
               <v-divider class="my-2"></v-divider>
               <div class="summary-global">
-                <v-chip size="small" color="#4643a0" variant="elevated" class="mb-1 font-weight-bold">{{ $t('global_total') }}</v-chip>
+                <v-chip size="small" color="#4643a0" variant="elevated" class="mb-1 font-weight-bold text-white">{{ $t('global_total') }}</v-chip>
                 <div class="d-flex align-center ga-4">
-                  <div class="summary-item"><v-icon size="18" color="#4643a0" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('total_weight') }}:</span><span class="summary-value text-info">{{ main.formatDisplayNumber(shippingStore.shipping.total_weight) }} Kg</span></div>
+                  <div class="summary-item"><v-icon size="18" color="#4643a0" class="mr-1">mdi-weight-kilogram</v-icon><span class="summary-label">{{ $t('total_weight') }}:</span><span class="summary-value text-shipping">{{ main.formatDisplayNumber(shippingStore.shipping.total_weight) }} Kg</span></div>
                   <div class="summary-item"><v-icon size="18" color="success" class="mr-1">mdi-cash</v-icon><span class="summary-label">{{ $t('total_price') }}:</span><span class="summary-value text-success">{{ main.formatDisplayNumber(shippingStore.shipping.total_price) }} {{ main.currency }}</span></div>
                 </div>
               </div>
@@ -138,7 +205,72 @@
 
       <!-- RIGHT PANEL -->
       <v-col cols="12" md="7">
-        <detailShippings v-if="shippingStore.shipping && shippingStore.shipping.shipping_category_id" />
+        <!-- Detail Panel Skeleton (mirrors detailShippings) -->
+        <div v-if="loading" class="d-flex flex-column ga-3">
+          <!-- Category Quick Switch Bar Skeleton -->
+          <div class="es-skel-quick-bar pa-2 px-3 rounded-xl d-flex align-center flex-wrap ga-2">
+            <div class="skel-bone" style="width: 72px; height: 13px;"></div>
+            <div class="skel-bone rounded-lg" style="width: 108px; height: 28px;"></div>
+            <div class="skel-bone rounded-lg" style="width: 120px; height: 28px;"></div>
+            <div class="skel-bone rounded-lg" style="width: 96px; height: 28px;"></div>
+          </div>
+
+          <!-- Detail Section Card Skeleton -->
+          <v-card class="rounded-xl elevation-0 pa-3 pa-sm-4" border>
+            <!-- Section Header -->
+            <div class="d-flex align-center justify-space-between pb-3 mb-3 border-b">
+              <div class="d-flex align-center flex-wrap ga-2">
+                <div class="skel-bone" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+                <div class="skel-bone" style="width: 145px; height: 15px;"></div>
+                <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+              </div>
+              <div class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
+            </div>
+
+            <!-- Entry Form Grid Skeleton -->
+            <div class="es-skel-entry-box pa-3 rounded-lg mb-4">
+              <v-row dense>
+                <v-col cols="12" sm="6" v-for="f in 6" :key="'es-det-f-' + f">
+                  <div class="skel-bone skel-pill d-block" style="width: 100%; height: 40px;"></div>
+                </v-col>
+              </v-row>
+              <div class="mt-3">
+                <div class="skel-bone skel-pill d-block" style="width: 100%; height: 36px;"></div>
+              </div>
+            </div>
+
+            <!-- Detail Items Table Skeleton -->
+            <div class="border rounded-lg overflow-hidden">
+              <div class="es-skel-tbl-head d-flex align-center justify-space-between ga-3 pa-3 border-b">
+                <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px; flex-shrink: 0;"></div>
+                <div class="skel-bone" style="width: 24%; height: 11px;"></div>
+                <div class="skel-bone" style="width: 14%; height: 11px;"></div>
+                <div class="skel-bone" style="width: 12%; height: 11px;"></div>
+                <div class="skel-bone" style="width: 14%; height: 11px;"></div>
+                <div class="skel-bone" style="width: 14%; height: 11px;"></div>
+                <div class="skel-bone" style="width: 52px; height: 11px;"></div>
+              </div>
+              <div
+                v-for="r in 5"
+                :key="'es-det-r-' + r"
+                class="d-flex align-center justify-space-between ga-3 pa-3"
+                :class="{ 'border-b': r < 5 }"
+              >
+                <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px; flex-shrink: 0;"></div>
+                <div class="skel-bone" style="width: 24%; height: 13px;"></div>
+                <div class="skel-bone skel-pill" style="width: 14%; height: 22px;"></div>
+                <div class="skel-bone" style="width: 12%; height: 13px;"></div>
+                <div class="skel-bone" style="width: 14%; height: 13px;"></div>
+                <div class="skel-bone skel-pill" style="width: 14%; height: 22px;"></div>
+                <div class="d-flex align-center ga-1" style="width: 52px; justify-content: flex-end;">
+                  <div class="skel-bone skel-circle" style="width: 22px; height: 22px;"></div>
+                  <div class="skel-bone skel-circle" style="width: 22px; height: 22px;"></div>
+                </div>
+              </div>
+            </div>
+          </v-card>
+        </div>
+        <detailShippings v-else-if="shippingStore.shipping && shippingStore.shipping.shipping_category_id" />
       </v-col>
     </v-row>
 
@@ -202,7 +334,7 @@ import detailShippings from '../AddShipping/DetailShippings.vue';
 export default {
   name: 'EditShipping',
   components: { Shipping, detailShippings },
-  data() { return { loading: true, submitting: false, descriptionDialog: false, categoryColors: ['info', 'teal', 'purple', 'orange', 'pink', 'cyan', 'amber', 'indigo'], summarySnackbar: { show: false }, snackbarProgress: 100, snackbarTimer: null }; },
+  data() { return { loading: true, submitting: false, descriptionDialog: false, categoryColors: ['#4643a0', '#00897B', '#7E57C2', '#FB8C00', '#EC407A', '#00ACC1', '#FFB300', '#3949AB'], summarySnackbar: { show: false }, snackbarProgress: 100, snackbarTimer: null }; },
   computed: {
     shippingStore() { return useShipping(); },
     main() { return useMain(); },
@@ -345,6 +477,37 @@ export default {
 .es-hero-icon { width: 48px; height: 48px; border-radius: 12px; background: rgba(255,255,255,.18); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.15); }
 .es-hero-title { font-size: 18px; font-weight: 800; letter-spacing: .3px; }
 .text-shipping { color: #4643a0 !important; }
+.es-cal-skel {
+  min-height: 280px;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-on-surface), 0.015);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.es-cal-skel-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  justify-items: center;
+  align-items: center;
+}
+.es-cal-skel-days {
+  row-gap: 9px;
+}
+.es-skel-quick-bar {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-surface), 0.72);
+}
+.es-skel-entry-box {
+  background: rgba(var(--v-theme-on-surface), 0.02);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.06);
+}
+.es-skel-tbl-head {
+  background: rgba(var(--v-theme-on-surface), 0.03);
+}
 </style>
 
 

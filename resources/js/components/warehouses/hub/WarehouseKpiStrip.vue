@@ -1,6 +1,6 @@
 <template>
   <div :class="['wh-kpi-strip mb-0', { 'wh-dark-root': isDark }]">
-    <!-- Loading Skeleton State (Zero CLS, light/dark adaptive .skel-bone shimmer) -->
+    <!-- Loading Skeleton State (Zero CLS, 4-row parity, light/dark adaptive .skel-bone shimmer) -->
     <v-row v-if="loading" dense>
       <v-col v-for="(accent, idx) in skeletonAccents" :key="'wh-kpi-skel-' + idx" cols="12" sm="6" lg="3">
         <v-card
@@ -8,17 +8,18 @@
           elevation="0"
           :style="{ borderTop: `3px solid ${accent} !important` }"
         >
-          <div class="d-flex align-start justify-space-between ga-3">
-            <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+          <div class="d-flex align-center justify-space-between ga-2">
+            <div class="d-flex align-center ga-3 wh-kpi-head-left">
               <div class="skel-bone skel-icon flex-shrink-0"></div>
-              <div class="flex-grow-1 min-w-0">
-                <div class="skel-bone skel-label mb-2"></div>
-                <div class="skel-bone skel-val"></div>
-              </div>
+              <div class="skel-bone skel-label flex-grow-1"></div>
             </div>
             <div class="skel-bone skel-pill flex-shrink-0"></div>
           </div>
+
+          <div class="skel-bone skel-val"></div>
+
           <div class="skel-bone skel-bar"></div>
+
           <div class="d-flex align-center justify-space-between ga-2">
             <div class="skel-bone skel-sub-left"></div>
             <div class="skel-bone skel-sub-right"></div>
@@ -405,18 +406,24 @@ const flowOutRatioPct = computed(() => {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .skel-bone::after {
+    animation: none !important;
+  }
+}
+
 .skel-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
 }
 .skel-label {
-  width: 65%;
-  height: 11px;
+  max-width: 112px;
+  height: 12px;
 }
 .skel-val {
-  width: 85%;
-  height: 20px;
+  width: 68%;
+  height: 24px;
 }
 .skel-pill {
   width: 56px;

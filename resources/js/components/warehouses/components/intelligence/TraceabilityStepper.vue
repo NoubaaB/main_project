@@ -120,7 +120,30 @@
 
       <!-- Stage 1 Skeleton / Error / Vouchers Grid -->
       <div class="mt-3">
-        <WarehouseWorkspaceSkeleton v-if="vouchersLoading" variant="chamber-list" :count="3" />
+        <v-row v-if="vouchersLoading" dense>
+          <v-col v-for="sk in 3" :key="'vch-skel-' + sk" cols="12" md="6" lg="4">
+            <v-card class="pa-3 rounded-xl border h-100 bg-surface" elevation="0">
+              <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                <div class="skel-bone skel-pill" style="width: 112px; height: 20px;"></div>
+                <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+              </div>
+              <div class="d-flex align-center justify-space-between ga-2 mb-1">
+                <div class="skel-bone" style="width: 72px; height: 12px;"></div>
+                <div class="skel-bone" style="width: 108px; height: 12px;"></div>
+              </div>
+              <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                <div class="skel-bone" style="width: 118px; height: 13px;"></div>
+                <div class="skel-bone" style="width: 58px; height: 12px;"></div>
+              </div>
+              <div class="skel-bone skel-pill mb-2" style="width: 100%; height: 5px;"></div>
+              <div class="d-flex align-center flex-wrap ga-1">
+                <div class="skel-bone skel-pill" style="width: 74px; height: 20px;"></div>
+                <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+                <div class="skel-bone skel-pill" style="width: 62px; height: 20px;"></div>
+              </div>
+            </v-card>
+          </v-col>
+        </v-row>
 
         <v-alert v-else-if="vouchersError" type="error" variant="tonal" rounded="lg" class="my-2">
           {{ vouchersError }}
@@ -138,7 +161,7 @@
               :style="selectedVoucher?.key === v.key ? 'border: 2px solid #a21ee5 !important;' : ''"
               @click="selectVoucher(v)"
             >
-              <div class="d-flex align-center justify-space-between ga-2 mb-1.5">
+              <div class="d-flex align-center justify-space-between ga-2 mb-1">
                 <v-chip size="x-small" :color="srcColor(v.voucher_type)" variant="tonal" class="font-weight-bold">
                   {{ voucherTypeLabel(v.voucher_type) }} #{{ v.voucher_number || v.parent_id }}
                 </v-chip>
@@ -152,7 +175,7 @@
                 <span class="text-truncate font-weight-medium ml-2">{{ formatPartnerLabel(v.supplier_name) }}</span>
               </div>
 
-              <div class="d-flex align-center justify-space-between text-caption mb-1.5">
+              <div class="d-flex align-center justify-space-between text-caption mb-1">
                 <span class="font-weight-bold tabular-nums" style="color: #00897B;">
                   {{ formatWeight(v.remaining_weight) }} / {{ formatWeight(v.total_weight) }}
                 </span>
@@ -226,11 +249,53 @@
         </div>
       </div>
 
-      <v-table v-if="articlesLoading" density="compact" class="rounded-xl border">
-        <tbody>
-          <WarehouseWorkspaceSkeleton variant="lot-rows" :count="3" :columns="7" />
-        </tbody>
-      </v-table>
+      <div v-if="articlesLoading" class="overflow-x-auto">
+        <v-table density="compact" class="rounded-xl border">
+          <thead>
+            <tr>
+              <th style="width: 44px;" />
+              <th class="text-left text-caption font-weight-bold">{{ tLabel('article', 'Article') }}</th>
+              <th class="text-left text-caption font-weight-bold">{{ tLabel('warehouse', 'Chamber') }}</th>
+              <th class="text-right text-caption font-weight-bold">{{ tLabel('initial_weight', 'Initial') }}</th>
+              <th class="text-right text-caption font-weight-bold">{{ tLabel('remaining_weight_label', 'Remaining') }}</th>
+              <th class="text-right text-caption font-weight-bold">{{ tLabel('boxes', 'Boxes') }}</th>
+              <th class="text-right text-caption font-weight-bold">{{ tLabel('wap', 'WAP') }}</th>
+              <th class="text-center text-caption font-weight-bold">{{ tLabel('status', 'Status') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in 4" :key="'ts-art-skel-' + r" class="app-skeleton-table-row">
+              <td class="text-center">
+                <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+              </td>
+              <td>
+                <div class="d-flex flex-column ga-1 py-1">
+                  <div class="skel-bone" style="width: 126px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 74px; height: 10px;"></div>
+                </div>
+              </td>
+              <td>
+                <div class="skel-bone" style="width: 92px; height: 12px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 68px; height: 12px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 68px; height: 12px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 42px; height: 12px;"></div>
+              </td>
+              <td class="text-right">
+                <div class="skel-bone ml-auto" style="width: 64px; height: 12px;"></div>
+              </td>
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 72px; height: 20px;"></div>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </div>
 
       <v-alert v-else-if="articlesError" type="error" variant="tonal" rounded="lg">
         {{ articlesError }}
@@ -310,8 +375,18 @@
         </v-btn>
       </div>
 
-      <!-- Stage 3 Skeleton Loader -->
-      <WarehouseWorkspaceSkeleton v-if="timelineLoading" variant="timeline" :count="5" />
+      <!-- Stage 3 Skeleton Loader (4-Card Pedigree Summary + Timeline) -->
+      <template v-if="timelineLoading">
+        <v-row dense class="mb-3">
+          <v-col v-for="k in 4" :key="'ts-ped-skel-' + k" cols="6" sm="3">
+            <div class="pa-3 rounded-xl border">
+              <div class="skel-bone mb-2" style="width: 60%; height: 11px;"></div>
+              <div class="skel-bone" style="width: 72%; height: 20px;"></div>
+            </div>
+          </v-col>
+        </v-row>
+        <WarehouseWorkspaceSkeleton variant="timeline" :count="5" />
+      </template>
 
       <v-alert v-else-if="timelineError" type="error" variant="tonal" rounded="lg">
         {{ timelineError }}
@@ -321,7 +396,7 @@
         <!-- Pedigree Summary Metrics -->
         <v-row dense class="mb-3">
           <v-col cols="6" sm="3">
-            <div class="pa-2.5 rounded-xl border">
+            <div class="pa-3 rounded-xl border">
               <div class="text-caption text-medium-emphasis">{{ tLabel('initial_weight', 'Initial Weight') }}</div>
               <div class="font-weight-bold text-body-1 tabular-nums" style="color: #00897B;">
                 {{ formatWeight(timelineData.summary?.initial_weight) }}
@@ -329,7 +404,7 @@
             </div>
           </v-col>
           <v-col cols="6" sm="3">
-            <div class="pa-2.5 rounded-xl border">
+            <div class="pa-3 rounded-xl border">
               <div class="text-caption text-medium-emphasis">{{ tLabel('exited_weight', 'Exited Weight') }}</div>
               <div class="font-weight-bold text-body-1 tabular-nums" style="color: #E65100;">
                 {{ formatWeight(timelineData.summary?.exited_weight) }}
@@ -337,7 +412,7 @@
             </div>
           </v-col>
           <v-col cols="6" sm="3">
-            <div class="pa-2.5 rounded-xl border">
+            <div class="pa-3 rounded-xl border">
               <div class="text-caption text-medium-emphasis">{{ tLabel('remaining_weight_label', 'Remaining') }}</div>
               <div class="font-weight-bold text-body-1 tabular-nums" style="color: #a21ee5;">
                 {{ formatWeight(timelineData.summary?.remaining_weight) }}
@@ -345,7 +420,7 @@
             </div>
           </v-col>
           <v-col cols="6" sm="3">
-            <div class="pa-2.5 rounded-xl border">
+            <div class="pa-3 rounded-xl border">
               <div class="text-caption text-medium-emphasis">{{ tLabel('age_days', 'Age in Storage') }}</div>
               <div class="font-weight-bold text-body-1 tabular-nums" style="color: #1565C0;">
                 {{ timelineData.summary?.age_days || 0 }} {{ tLabel('days_short', 'd') }}
@@ -391,7 +466,7 @@
                     {{ srcLabel(ev.source_type) }} #{{ ev.source_id }}
                   </v-chip>
                 </div>
-                <div class="text-caption text-medium-emphasis mt-0.5">
+                <div class="text-caption text-medium-emphasis mt-1">
                   {{ formatDate(ev.date) }}
                   <span v-if="ev.warehouse"> • {{ ev.warehouse }}</span>
                   <span v-if="ev.partner"> • {{ formatPartnerLabel(ev.partner) }}</span>

@@ -115,9 +115,9 @@
       role="status"
       :aria-label="$t('ai_loading_chart')"
     >
-      <div class="d-flex align-center justify-space-between">
-        <v-skeleton-loader type="heading" width="38%" class="app-skel-cell" />
-        <v-skeleton-loader type="chip" width="72" class="app-skel-cell" />
+      <div class="d-flex align-center justify-space-between ga-2">
+        <v-skeleton-loader type="heading" width="38%" height="18" class="app-skel-cell" />
+        <v-skeleton-loader type="chip" width="72" height="22" class="app-skel-cell" />
       </div>
 
       <div v-if="isCircularType" class="d-flex align-center justify-center flex-grow-1 ga-6">

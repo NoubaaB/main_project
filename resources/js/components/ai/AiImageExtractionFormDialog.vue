@@ -351,17 +351,44 @@
                   {{ analyzing ? $t('ai_img_extract_analyzing_image') : $t('ai_img_extract_loading_options') }}
                 </span>
               </div>
-              <v-card rounded="xl" border elevation="0" class="pa-4">
+              <div class="ai-img-section-card rounded-xl border pa-4">
+                <div class="d-flex align-center ga-2 mb-3">
+                  <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+                  <div class="skel-bone" style="width: 164px; height: 15px;"></div>
+                </div>
                 <v-row dense>
                   <v-col cols="12" sm="6" v-for="n in 6" :key="'skel-h-' + n">
-                    <v-skeleton-loader type="text" class="rounded-lg" height="40" />
+                    <div class="skel-bone rounded-pill w-100" style="height: 40px;"></div>
                   </v-col>
                 </v-row>
-              </v-card>
-              <v-card rounded="xl" border elevation="0" class="pa-4">
-                <v-skeleton-loader type="heading" width="42%" class="mb-3" />
-                <v-skeleton-loader type="table-row-divider@3" />
-              </v-card>
+              </div>
+              <div class="ai-img-section-card rounded-xl border pa-4">
+                <div class="d-flex align-center justify-space-between ga-2 mb-3">
+                  <div class="d-flex align-center ga-2">
+                    <div class="skel-bone skel-circle" style="width: 18px; height: 18px;"></div>
+                    <div class="skel-bone" style="width: 142px; height: 15px;"></div>
+                  </div>
+                  <div class="skel-bone skel-pill" style="width: 92px; height: 28px;"></div>
+                </div>
+                <v-table density="compact" class="bg-transparent">
+                  <tbody>
+                    <tr v-for="r in 3" :key="'skel-line-r-' + r" class="app-skeleton-table-row">
+                      <td style="width: 48px;">
+                        <div class="skel-bone skel-pill" style="width: 30px; height: 20px;"></div>
+                      </td>
+                      <td>
+                        <div class="skel-bone" style="width: 82%; height: 13px;"></div>
+                      </td>
+                      <td>
+                        <div class="skel-bone" style="width: 68%; height: 13px;"></div>
+                      </td>
+                      <td class="text-right">
+                        <div class="skel-bone ml-auto" style="width: 64px; height: 13px;"></div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </v-table>
+              </div>
             </div>
 
             <!-- Form Workspace -->

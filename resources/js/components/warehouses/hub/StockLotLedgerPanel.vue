@@ -372,8 +372,21 @@
     <!-- 4-Card Summary KPI Strip -->
     <div v-if="loading && !lotData" class="sll-kpi-grid">
       <v-card v-for="k in 4" :key="'sll-kpi-sk-' + k" class="rounded-xl border bg-surface pa-4" elevation="0">
-        <v-skeleton-loader type="text" width="45%" class="mb-2" />
-        <v-skeleton-loader type="heading" width="70%" />
+        <div class="d-flex align-center justify-space-between ga-2 mb-2">
+          <v-skeleton-loader type="text" width="48%" height="12" class="app-skel-cell" />
+          <div
+            v-if="k === 4"
+            class="skel-bone skel-pill flex-shrink-0"
+            style="width: 68px; height: 20px;"
+          ></div>
+          <div
+            v-else
+            class="skel-bone skel-circle flex-shrink-0"
+            style="width: 18px; height: 18px;"
+          ></div>
+        </div>
+        <v-skeleton-loader type="heading" width="70%" height="26" class="app-skel-cell mb-2" />
+        <v-skeleton-loader type="text" width="58%" height="12" class="app-skel-cell" />
       </v-card>
     </div>
 
@@ -556,11 +569,37 @@
           <!-- Loading Skeleton -->
           <tbody v-if="loading">
             <tr v-for="r in 8" :key="'sll-sk-' + r" class="app-skeleton-table-row">
-              <td v-for="c in 10" :key="'sll-sk-c-' + c">
-                <v-skeleton-loader
-                  :type="c === 1 || c === 8 ? 'chip' : 'text'"
-                  class="app-skel-cell"
-                />
+              <td>
+                <v-skeleton-loader type="chip" width="96" height="20" class="app-skel-cell" />
+              </td>
+              <td>
+                <v-skeleton-loader type="text" width="136" height="12" class="app-skel-cell" />
+              </td>
+              <td>
+                <v-skeleton-loader type="text" width="108" height="12" class="app-skel-cell" />
+              </td>
+              <td>
+                <v-skeleton-loader type="text" width="82" height="12" class="app-skel-cell" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="74" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="74" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-right">
+                <v-skeleton-loader type="text" width="78" height="12" class="app-skel-cell ml-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="chip" width="72" height="20" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <v-skeleton-loader type="chip" width="48" height="20" class="app-skel-cell mx-auto" />
+              </td>
+              <td class="text-center">
+                <div class="d-inline-flex align-center justify-center ga-1">
+                  <v-skeleton-loader v-for="a in 3" :key="'sll-act-' + r + '-' + a" type="avatar" width="24" height="24" class="app-skel-cell" />
+                </div>
               </td>
             </tr>
           </tbody>

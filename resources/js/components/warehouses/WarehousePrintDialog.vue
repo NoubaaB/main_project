@@ -581,76 +581,89 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, rIdx) in previewDataRows" :key="rIdx">
-                    <td class="text-center font-weight-medium text-medium-emphasis" style="font-size: 10px;">{{ rIdx + 1 }}</td>
-                    <td
-                      v-for="col in activeColumnsList"
-                      :key="col.key"
-                      :class="col.align === 'right' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
-                    >
-                      <!-- Custom Cell Formatters based on Column Key -->
-                      <template v-if="col.key === 'lot_number'">
-                        <span class="font-weight-bold text-warehouse">#{{ row.lot_number }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'status'">
-                        <span :class="['wh-print-tag', 'wh-tag-' + row.status]">{{ lotStatusLabel(row.status) }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'first_date' || col.key === 'date'">
-                        <span>{{ row.first_date ? main.formateDate(row.first_date) : ((row.date || row.label) ? main.formateDate(row.date || row.label) : '-') }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'age_days'">
-                        <span>{{ Math.round(row.age_days || 0) }} {{ tLabel('day_unit', 'j') }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'remaining_weight' || col.key === 'initial_weight' || col.key === 'exited_weight' || col.key === 'total_weight' || col.key === 'weight' || col.key === 'in_weight' || col.key === 'out_weight' || col.key === 'net_weight' || col.key === 'cumulative_net_weight'">
-                        <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key]) }} Kg</span>
-                      </template>
-                      <template v-else-if="col.key === 'total_valuation' || col.key === 'valuation' || col.key === 'in_valuation' || col.key === 'out_valuation' || col.key === 'sejour_amount'">
-                        <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key] || 0) }} {{ main.currency }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'remaining_boxes' || col.key === 'total_boxes' || col.key === 'boxes' || col.key === 'in_boxes' || col.key === 'out_boxes'">
-                        <span class="font-weight-medium">{{ main.formatDisplayNumber(row[col.key]) }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'avg_unit_price' || col.key === 'wap' || col.key === 'configured_wap'">
-                        <span>{{ (row[col.key] > 0 || row.avg_unit_price > 0 || row.wap > 0) ? main.formatDisplayNumber(row[col.key] ?? row.avg_unit_price ?? row.wap) : '-' }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'ownership_label'">
-                        <span>{{ formatRowOwnership(row) }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'wap_source'">
-                        <span>{{ formatRowWapSource(row) }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'sejour_status'">
-                        <span>{{ row.has_sejour ? (row.sejour_status || 'ongoing') : '-' }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'species_list'">
-                        <span>{{ (row.species_list || []).join(', ') || '-' }}</span>
-                      </template>
-                      <template v-else-if="col.key === 'direction'">
-                        <span :class="['wh-print-tag', row.direction === 'IN' ? 'wh-tag-in' : 'wh-tag-out']">{{ row.direction }}</span>
-                      </template>
-                      <template v-else>
-                        <span>{{ (row[col.key] !== null && row[col.key] !== undefined && row[col.key] !== '') ? row[col.key] : '-' }}</span>
-                      </template>
-                    </td>
-                  </tr>
-
                   <!-- Loading State in Table -->
                   <template v-if="loadingData">
                     <tr v-for="sk in 8" :key="'wpd-skel-' + sk" class="app-skeleton-table-row">
                       <td class="text-center py-2 px-1">
-                        <v-skeleton-loader type="avatar" class="mx-auto app-skel-cell" />
+                        <v-skeleton-loader type="text" width="22" height="12" class="mx-auto app-skel-cell" />
                       </td>
-                      <td v-for="(col, ci) in activeColumnsList" :key="'wpd-col-skel-' + ci" class="py-2 px-2">
+                      <td
+                        v-for="(col, ci) in activeColumnsList"
+                        :key="'wpd-col-skel-' + ci"
+                        class="py-2 px-2"
+                        :class="col.align === 'right' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
+                      >
                         <v-skeleton-loader
-                          :type="col.key && (col.key.includes('code') || col.key.includes('status')) ? 'chip' : 'text'"
-                          class="app-skel-cell"
+                          :type="col.key && (col.key.includes('code') || col.key.includes('status') || col.key === 'direction' || col.key === 'lot_number') ? 'chip' : 'text'"
+                          :width="col.key && (col.key.includes('code') || col.key.includes('status') || col.key === 'direction') ? 68 : (col.align === 'right' ? 72 : 96)"
+                          :height="col.key && (col.key.includes('code') || col.key.includes('status') || col.key === 'direction' || col.key === 'lot_number') ? 20 : 12"
+                          :class="[
+                            'app-skel-cell',
+                            col.align === 'right' ? 'ml-auto' : (col.align === 'center' ? 'mx-auto' : '')
+                          ]"
                         />
                       </td>
                     </tr>
                   </template>
 
+                  <!-- Loaded Rows -->
+                  <template v-else-if="previewDataRows.length">
+                    <tr v-for="(row, rIdx) in previewDataRows" :key="rIdx">
+                      <td class="text-center font-weight-medium text-medium-emphasis" style="font-size: 10px;">{{ rIdx + 1 }}</td>
+                      <td
+                        v-for="col in activeColumnsList"
+                        :key="col.key"
+                        :class="col.align === 'right' ? 'text-right' : (col.align === 'center' ? 'text-center' : 'text-left')"
+                      >
+                        <!-- Custom Cell Formatters based on Column Key -->
+                        <template v-if="col.key === 'lot_number'">
+                          <span class="font-weight-bold text-warehouse">#{{ row.lot_number }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'status'">
+                          <span :class="['wh-print-tag', 'wh-tag-' + row.status]">{{ lotStatusLabel(row.status) }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'first_date' || col.key === 'date'">
+                          <span>{{ row.first_date ? main.formateDate(row.first_date) : ((row.date || row.label) ? main.formateDate(row.date || row.label) : '-') }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'age_days'">
+                          <span>{{ Math.round(row.age_days || 0) }} {{ tLabel('day_unit', 'j') }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'remaining_weight' || col.key === 'initial_weight' || col.key === 'exited_weight' || col.key === 'total_weight' || col.key === 'weight' || col.key === 'in_weight' || col.key === 'out_weight' || col.key === 'net_weight' || col.key === 'cumulative_net_weight'">
+                          <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key]) }} Kg</span>
+                        </template>
+                        <template v-else-if="col.key === 'total_valuation' || col.key === 'valuation' || col.key === 'in_valuation' || col.key === 'out_valuation' || col.key === 'sejour_amount'">
+                          <span class="font-weight-bold">{{ main.formatDisplayNumber(row[col.key] || 0) }} {{ main.currency }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'remaining_boxes' || col.key === 'total_boxes' || col.key === 'boxes' || col.key === 'in_boxes' || col.key === 'out_boxes'">
+                          <span class="font-weight-medium">{{ main.formatDisplayNumber(row[col.key]) }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'avg_unit_price' || col.key === 'wap' || col.key === 'configured_wap'">
+                          <span>{{ (row[col.key] > 0 || row.avg_unit_price > 0 || row.wap > 0) ? main.formatDisplayNumber(row[col.key] ?? row.avg_unit_price ?? row.wap) : '-' }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'ownership_label'">
+                          <span>{{ formatRowOwnership(row) }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'wap_source'">
+                          <span>{{ formatRowWapSource(row) }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'sejour_status'">
+                          <span>{{ row.has_sejour ? (row.sejour_status || 'ongoing') : '-' }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'species_list'">
+                          <span>{{ (row.species_list || []).join(', ') || '-' }}</span>
+                        </template>
+                        <template v-else-if="col.key === 'direction'">
+                          <span :class="['wh-print-tag', row.direction === 'IN' ? 'wh-tag-in' : 'wh-tag-out']">{{ row.direction }}</span>
+                        </template>
+                        <template v-else>
+                          <span>{{ (row[col.key] !== null && row[col.key] !== undefined && row[col.key] !== '') ? row[col.key] : '-' }}</span>
+                        </template>
+                      </td>
+                    </tr>
+                  </template>
+
                   <!-- Empty State in Table -->
-                  <tr v-else-if="!previewDataRows.length">
+                  <tr v-else>
                     <td :colspan="activeColumnsList.length + 1" class="text-center pa-6 text-medium-emphasis">
                       {{ tLabel('empty_view_records', 'Aucun enregistrement trouvé pour cette vue') }}
                     </td>
@@ -658,7 +671,7 @@
                 </tbody>
 
                 <!-- Totals Summary Row -->
-                <tfoot v-if="previewDataRows.length">
+                <tfoot v-if="!loadingData && previewDataRows.length">
                   <tr class="wh-sheet-totals-row">
                     <td :colspan="totalsLabelColspan" class="text-right font-weight-black text-uppercase">
                       {{ tLabel('total', 'TOTAL GÉNÉRAL') }}:

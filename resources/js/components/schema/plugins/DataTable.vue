@@ -25,9 +25,46 @@
       :rowProps="rowProps"
     >
       <template v-slot:loading>
-        <tr v-for="n in 8" :key="'skel-dt-' + n" class="skel-row">
-          <td v-for="c in (headers ? headers.length : 8)" :key="'skel-dt-c-' + c" class="text-center py-2">
-            <div class="skel-bone mx-auto" :style="{ width: c === 1 ? '40px' : (50 + (c * 13) % 40) + '%', height: '16px', borderRadius: '4px' }"></div>
+        <tr v-for="n in 8" :key="'skel-dt-' + n" class="app-skeleton-table-row">
+          <!-- Select checkbox column (show-select) -->
+          <td class="text-center">
+            <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+          </td>
+          <!-- Optional expand column when not explicitly declared in orderedVisibleHeaders -->
+          <td
+            v-if="show_expand && !(orderedVisibleHeaders.length ? orderedVisibleHeaders : visibleHeaders).some(h => h.key === 'data-table-expand')"
+            class="text-center"
+          >
+            <div class="skel-bone skel-circle mx-auto" style="width: 22px; height: 22px;"></div>
+          </td>
+          <!-- Visible data columns in active order -->
+          <td
+            v-for="(col, cIdx) in (orderedVisibleHeaders.length ? orderedVisibleHeaders : visibleHeaders).filter(h => h.key !== 'data-table-select')"
+            :key="'skel-dt-c-' + (col.key || cIdx) + '-' + n"
+            class="text-center"
+          >
+            <div
+              v-if="col.key === 'data-table-expand'"
+              class="skel-bone skel-circle mx-auto"
+              style="width: 22px; height: 22px;"
+            ></div>
+            <div
+              v-else-if="col.key === 'actions'"
+              class="d-flex align-center justify-center ga-1"
+            >
+              <div class="skel-bone skel-circle" style="width: 26px; height: 26px;"></div>
+              <div class="skel-bone skel-circle" style="width: 26px; height: 26px;"></div>
+            </div>
+            <div
+              v-else-if="/status|state|category|tracking|invoice/i.test(col.key || '')"
+              class="skel-bone skel-pill mx-auto"
+              style="width: 78px; height: 22px;"
+            ></div>
+            <div
+              v-else
+              class="skel-bone mx-auto"
+              :style="{ width: (52 + ((n * 11 + cIdx * 13) % 36)) + '%', height: '14px' }"
+            ></div>
           </td>
         </tr>
       </template>

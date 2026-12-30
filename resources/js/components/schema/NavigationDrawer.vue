@@ -1180,8 +1180,10 @@ export default {
               icon: 'mdi-clipboard-check-outline',
               title: t('quality_control'),
               color: '#0E7490',
-              url: 'quality_control',
-              perm: 'quality_control.view'
+              perm: 'quality_control.view',
+              children: [
+                ['mdi-view-list-outline', t('quality_control_list'), 'quality_control', null, '#0E7490'],
+              ],
             },
           ]
         },
@@ -1673,6 +1675,7 @@ export default {
         accounting_fec: this.lang === 'es' ? 'FEC y Contabilidad' : this.lang === 'fr' ? 'FEC & Comptabilité' : 'FEC & Accounting',
         audit_log_center: this.lang === 'es' ? 'Centro de Auditoría' : this.lang === 'fr' ? 'Centre d\'Audit' : 'Audit Log Center',
         quality_control: this.lang === 'es' ? 'Control de Calidad' : this.lang === 'fr' ? 'Contrôle Qualité' : 'Quality Control',
+        quality_control_list: this.lang === 'es' ? 'Lista de Control de Calidad' : this.lang === 'fr' ? 'Liste Contrôle Qualité' : 'Quality Control List',
         quality_management: this.lang === 'es' ? 'Gestión de Calidad' : this.lang === 'fr' ? 'Gestion de la Qualité' : 'Quality Management',
       };
 

@@ -1,21 +1,98 @@
 <template>
   <div class="fec-export-tab">
     <!-- Loading Skeleton -->
-    <div v-if="fecStore.overviewLoading && !preview" class="pa-1">
+    <div v-if="fecStore.overviewLoading && !preview">
+      <!-- 6 KPI Summary Cards Skeleton -->
       <v-row dense class="mb-4">
         <v-col v-for="i in 6" :key="'exp-kpi-skel-' + i" cols="12" sm="6" lg="4">
-          <v-card class="fec-panel-card pa-4" elevation="0" rounded="xl">
+          <v-card class="fec-kpi-card pa-4" elevation="0" rounded="xl">
             <div class="d-flex align-center justify-space-between mb-2">
-              <v-skeleton-loader type="text" width="48%" class="fec-skel-cell" />
-              <v-skeleton-loader type="avatar" width="24" height="24" class="fec-skel-cell" />
+              <div class="skel-bone" style="width: 48%; height: 12px;"></div>
+              <div class="skel-bone" style="width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;"></div>
             </div>
-            <v-skeleton-loader type="heading" width="65%" class="fec-skel-cell mb-2" />
-            <v-skeleton-loader type="text" width="40%" class="fec-skel-cell" />
+            <div class="d-flex align-center" style="height: 32px;">
+              <div class="skel-bone" style="width: 58%; height: 24px;"></div>
+            </div>
+            <div class="mt-1 d-flex align-center" style="height: 20px;">
+              <div class="skel-bone" style="width: 46%; height: 11px;"></div>
+            </div>
           </v-card>
         </v-col>
       </v-row>
-      <v-skeleton-loader type="image" height="140" class="rounded-xl mb-4" />
-      <v-skeleton-loader type="table-heading, table-row-divider@4" class="rounded-xl" />
+
+      <!-- Export Action & Active Default Format Card Skeleton -->
+      <v-card class="fec-panel-card pa-4 mb-4" elevation="0" rounded="xl">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+          <div class="flex-grow-1" style="min-width: 260px;">
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0;"></div>
+              <div class="skel-bone" style="width: 230px; height: 18px;"></div>
+              <div class="skel-bone skel-pill" style="width: 84px; height: 20px;"></div>
+            </div>
+            <div class="d-flex align-center flex-wrap ga-2 mt-2">
+              <div class="skel-bone skel-pill" style="width: 96px; height: 20px;"></div>
+              <div class="skel-bone skel-pill" style="width: 108px; height: 20px;"></div>
+              <div class="skel-bone skel-pill" style="width: 92px; height: 20px;"></div>
+              <div class="skel-bone skel-pill" style="width: 124px; height: 20px;"></div>
+              <div class="skel-bone skel-pill" style="width: 164px; height: 20px;"></div>
+            </div>
+          </div>
+
+          <div class="d-flex align-center flex-wrap ga-2">
+            <div class="skel-bone" style="width: 144px; height: 28px; border-radius: 8px;"></div>
+            <div class="skel-bone" style="width: 192px; height: 36px; border-radius: 8px;"></div>
+          </div>
+        </div>
+      </v-card>
+
+      <!-- Completeness Gate Panel Skeleton -->
+      <v-card class="fec-panel-card pa-4 mb-4" elevation="0" rounded="xl">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+          <div class="d-flex align-center ga-2">
+            <div class="skel-bone skel-circle" style="width: 20px; height: 20px; flex-shrink: 0;"></div>
+            <div class="skel-bone" style="width: 210px; height: 18px;"></div>
+          </div>
+          <div class="skel-bone skel-pill" style="width: 96px; height: 24px;"></div>
+        </div>
+        <div class="skel-bone" style="width: 68%; height: 13px;"></div>
+      </v-card>
+
+      <!-- Recent Exports Audit History Skeleton -->
+      <v-card class="fec-panel-card pa-4" elevation="0" rounded="xl">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+          <div class="d-flex align-center ga-2">
+            <div class="skel-bone skel-circle" style="width: 20px; height: 20px; flex-shrink: 0;"></div>
+            <div class="skel-bone" style="width: 195px; height: 18px;"></div>
+          </div>
+          <div class="skel-bone skel-pill" style="width: 32px; height: 20px;"></div>
+        </div>
+        <div class="fec-table-wrap">
+          <table class="fec-table">
+            <thead>
+              <tr>
+                <th class="text-left">{{ $t('date') }}</th>
+                <th class="text-center">{{ $t('fiscal_year') }}</th>
+                <th class="text-center">{{ $t('fec_export_mode') }}</th>
+                <th class="text-left">{{ $t('fec_filename') }}</th>
+                <th class="text-right">{{ $t('fec_entries_lines') }}</th>
+                <th class="text-left">SHA-256</th>
+                <th class="text-left">{{ $t('fec_exported_by') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in 4" :key="'fec-exp-hist-skel-' + r" class="app-skeleton-table-row">
+                <td><div class="skel-bone" style="width: 112px; height: 12px;"></div></td>
+                <td class="text-center"><div class="skel-bone mx-auto" style="width: 42px; height: 13px;"></div></td>
+                <td class="text-center"><div class="skel-bone skel-pill mx-auto" style="width: 78px; height: 20px;"></div></td>
+                <td><div class="skel-bone" style="width: 160px; height: 12px;"></div></td>
+                <td class="text-right"><div class="skel-bone ml-auto" style="width: 68px; height: 12px;"></div></td>
+                <td><div class="skel-bone" style="width: 110px; height: 18px; border-radius: 6px;"></div></td>
+                <td><div class="skel-bone" style="width: 92px; height: 12px;"></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </v-card>
     </div>
 
     <template v-else>
@@ -716,15 +793,5 @@ export default {
 :deep(.v-theme--dark) .text-fec,
 .v-theme--dark .text-fec {
   color: #CE93D8;
-}
-
-.fec-skel-cell :deep(.v-skeleton-loader__heading) {
-  height: 22px !important;
-  border-radius: 6px !important;
-}
-
-.fec-skel-cell :deep(.v-skeleton-loader__text) {
-  height: 12px !important;
-  border-radius: 6px !important;
 }
 </style>

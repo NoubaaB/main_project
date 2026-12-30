@@ -597,14 +597,172 @@
         <!-- TAB 3: GLOBAL QC POLICY & CERTIFICATE SETTINGS                      -->
         <!-- =================================================================== -->
         <v-window-item value="policy">
-          <!-- Loading Skeleton -->
-          <v-row v-if="qcStore.loadingSettings && !policyHydrated" dense>
-            <v-col v-for="n in 4" :key="n" cols="12" lg="6">
-              <v-card class="qm-policy-card rounded-xl pa-5" variant="outlined">
-                <v-skeleton-loader type="heading, list-item-two-line, list-item-two-line"></v-skeleton-loader>
-              </v-card>
-            </v-col>
-          </v-row>
+          <!-- Loading Skeleton (Mirrors 4 .qm-policy-card cards + footer bar, zero CLS) -->
+          <div v-if="qcStore.loadingSettings && !policyHydrated" aria-busy="true" aria-live="polite">
+            <v-row>
+              <!-- Card 1 Skeleton: Module Enablement & Thermal Envelopes -->
+              <v-col cols="12" lg="6">
+                <v-card class="qm-policy-card rounded-xl h-100 d-flex flex-column" variant="outlined">
+                  <div class="qm-policy-card-header">
+                    <div class="d-flex align-center ga-3">
+                      <div class="skel-bone flex-shrink-0" style="width: 40px; height: 40px; border-radius: 12px;"></div>
+                      <div class="flex-grow-1">
+                        <div class="skel-bone d-block mb-2" style="width: 58%; height: 15px;"></div>
+                        <div class="skel-bone d-block" style="width: 38%; height: 11px;"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <v-card-text class="pa-5 flex-grow-1">
+                    <div class="mb-4">
+                      <div
+                        v-for="t in 3"
+                        :key="'qm-sk-c1-t-' + t"
+                        class="qm-skel-toggle-row rounded-lg"
+                        :class="{ 'mb-2': t < 3 }"
+                      >
+                        <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                          <div class="skel-bone flex-shrink-0" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+                          <div class="skel-bone" :style="{ width: (52 + t * 6) + '%', height: '13px' }"></div>
+                        </div>
+                        <div class="skel-bone skel-pill flex-shrink-0" style="width: 38px; height: 20px;"></div>
+                      </div>
+                    </div>
+                    <v-divider class="my-4" color="#0E7490" opacity="0.2"></v-divider>
+                    <div class="skel-bone d-block mb-2" style="width: 42%; height: 12px;"></div>
+                    <v-row dense class="mb-3">
+                      <v-col cols="6"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                      <v-col cols="6"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                    </v-row>
+                    <div class="skel-bone d-block mb-2" style="width: 44%; height: 12px;"></div>
+                    <v-row dense>
+                      <v-col cols="6"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                      <v-col cols="6"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                    </v-row>
+                  </v-card-text>
+                </v-card>
+              </v-col>
+
+              <!-- Card 2 Skeleton: Evaluation & Conformity Rules -->
+              <v-col cols="12" lg="6">
+                <v-card class="qm-policy-card rounded-xl h-100 d-flex flex-column" variant="outlined">
+                  <div class="qm-policy-card-header">
+                    <div class="d-flex align-center ga-3">
+                      <div class="skel-bone flex-shrink-0" style="width: 40px; height: 40px; border-radius: 12px;"></div>
+                      <div class="flex-grow-1">
+                        <div class="skel-bone d-block mb-2" style="width: 54%; height: 15px;"></div>
+                        <div class="skel-bone d-block" style="width: 34%; height: 11px;"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <v-card-text class="pa-5 flex-grow-1">
+                    <div class="qm-skel-toggle-row rounded-lg mb-3">
+                      <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                        <div class="skel-bone flex-shrink-0" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+                        <div class="skel-bone" style="width: 56%; height: 13px;"></div>
+                      </div>
+                      <div class="skel-bone skel-pill flex-shrink-0" style="width: 38px; height: 20px;"></div>
+                    </div>
+                    <v-row dense class="mb-3">
+                      <v-col cols="12"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                      <v-col cols="6"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                      <v-col cols="6"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                    </v-row>
+                    <v-row dense>
+                      <v-col v-for="r in 4" :key="'qm-sk-c2-t-' + r" cols="12" sm="6">
+                        <div class="qm-skel-toggle-row rounded-lg h-100">
+                          <div class="d-flex align-center ga-2 flex-grow-1 min-w-0">
+                            <div class="skel-bone flex-shrink-0" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+                            <div class="skel-bone" style="width: 64%; height: 12px;"></div>
+                          </div>
+                          <div class="skel-bone skel-pill flex-shrink-0" style="width: 38px; height: 20px;"></div>
+                        </div>
+                      </v-col>
+                    </v-row>
+                  </v-card-text>
+                </v-card>
+              </v-col>
+
+              <!-- Card 3 Skeleton: Approval & Governance -->
+              <v-col cols="12" lg="6">
+                <v-card class="qm-policy-card rounded-xl h-100 d-flex flex-column" variant="outlined">
+                  <div class="qm-policy-card-header">
+                    <div class="d-flex align-center ga-3">
+                      <div class="skel-bone flex-shrink-0" style="width: 40px; height: 40px; border-radius: 12px;"></div>
+                      <div class="flex-grow-1">
+                        <div class="skel-bone d-block mb-2" style="width: 50%; height: 15px;"></div>
+                        <div class="skel-bone d-block" style="width: 32%; height: 11px;"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <v-card-text class="pa-5 flex-grow-1">
+                    <div
+                      v-for="w in 4"
+                      :key="'qm-sk-c3-t-' + w"
+                      class="qm-skel-toggle-row rounded-lg"
+                      :class="{ 'mb-2': w < 4 }"
+                    >
+                      <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                        <div class="skel-bone flex-shrink-0" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+                        <div class="skel-bone" :style="{ width: (50 + w * 5) + '%', height: '13px' }"></div>
+                      </div>
+                      <div class="skel-bone skel-pill flex-shrink-0" style="width: 38px; height: 20px;"></div>
+                    </div>
+                  </v-card-text>
+                </v-card>
+              </v-col>
+
+              <!-- Card 4 Skeleton: Certificate & Compliance Header -->
+              <v-col cols="12" lg="6">
+                <v-card class="qm-policy-card rounded-xl h-100 d-flex flex-column" variant="outlined">
+                  <div class="qm-policy-card-header">
+                    <div class="d-flex align-center ga-3">
+                      <div class="skel-bone flex-shrink-0" style="width: 40px; height: 40px; border-radius: 12px;"></div>
+                      <div class="flex-grow-1">
+                        <div class="skel-bone d-block mb-2" style="width: 56%; height: 15px;"></div>
+                        <div class="skel-bone d-block" style="width: 36%; height: 11px;"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <v-card-text class="pa-5 flex-grow-1">
+                    <v-row dense class="mb-3">
+                      <v-col cols="12" sm="4"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                      <v-col cols="12" sm="8"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                      <v-col cols="12"><div class="skel-bone rounded-lg d-block w-100" style="height: 40px;"></div></v-col>
+                    </v-row>
+                    <div class="qm-skel-toggle-row rounded-lg mb-4">
+                      <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                        <div class="skel-bone flex-shrink-0" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+                        <div class="skel-bone" style="width: 52%; height: 13px;"></div>
+                      </div>
+                      <div class="skel-bone skel-pill flex-shrink-0" style="width: 38px; height: 20px;"></div>
+                    </div>
+                    <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                      <div class="skel-bone" style="width: 46%; height: 12px;"></div>
+                      <div class="d-flex align-center ga-1">
+                        <div v-for="l in 3" :key="'qm-sk-lang-' + l" class="skel-bone skel-pill" style="width: 30px; height: 18px;"></div>
+                      </div>
+                    </div>
+                    <v-row dense>
+                      <v-col cols="12"><div class="skel-bone rounded-lg d-block w-100" style="height: 62px;"></div></v-col>
+                      <v-col cols="12"><div class="skel-bone rounded-lg d-block w-100" style="height: 62px;"></div></v-col>
+                    </v-row>
+                  </v-card-text>
+                </v-card>
+              </v-col>
+            </v-row>
+
+            <!-- Policy Footer Action Bar Skeleton -->
+            <v-card class="qm-policy-footer mt-4 rounded-xl pa-4 d-flex flex-wrap align-center justify-space-between ga-3" variant="outlined">
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone skel-circle" style="width: 16px; height: 16px;"></div>
+                <div class="skel-bone" style="width: 148px; height: 12px;"></div>
+              </div>
+              <div class="d-flex align-center ga-3">
+                <div class="skel-bone rounded-lg" style="width: 168px; height: 36px;"></div>
+                <div class="skel-bone rounded-lg" style="width: 140px; height: 36px;"></div>
+              </div>
+            </v-card>
+          </div>
 
           <div v-else>
             <v-row>
@@ -4096,6 +4254,19 @@ export default {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.qm-skel-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(var(--v-border-color), 0.12);
+  background: transparent;
+  min-height: 56px;
+  pointer-events: none;
 }
 
 .qm-policy-footer {

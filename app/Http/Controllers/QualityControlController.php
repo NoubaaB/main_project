@@ -10,6 +10,7 @@ use App\Services\QualityControl\QualityEvaluationService;
 use App\Traits\BroadcastsModelChanges;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class QualityControlController extends Controller
 {
@@ -50,6 +51,11 @@ class QualityControlController extends Controller
     public function index(Request $request)
     {
         $query = QualityControl::with($this->detailRelations());
+        $requestedIds = $this->parseIdsParam($request->input('ids'));
+
+        if (!empty($requestedIds)) {
+            $query->whereIn('id', $requestedIds);
+        }
 
         if ($request->filled('date_start') && $request->filled('date_end')) {
             $query->whereBetween('inspection_date', [$request->input('date_start'), $request->input('date_end')]);
@@ -61,6 +67,14 @@ class QualityControlController extends Controller
 
         if ($request->filled('source_type') && $request->input('source_type') !== 'all') {
             $query->where('source_type', $request->input('source_type'));
+        }
+        if ($request->filled('storage_type')) {
+            $storageTypes = $this->parseStringFilterList($request->input('storage_type'));
+            if (count($storageTypes) === 1) {
+                $query->where('storage_type', $storageTypes[0]);
+            } elseif (count($storageTypes) > 1) {
+                $query->whereIn('storage_type', $storageTypes);
+            }
         }
         if ($request->filled('approval_status') && $request->input('approval_status') !== 'all') {
             $query->where('approval_status', $request->input('approval_status'));
@@ -108,6 +122,13 @@ class QualityControlController extends Controller
             ->orderByDesc('inspection_date')
             ->orderByDesc('id')
             ->get();
+
+        if (!empty($requestedIds)) {
+            $orderMap = array_flip($requestedIds);
+            $records = $records
+                ->sortBy(fn (QualityControl $qc) => $orderMap[(int) $qc->id] ?? PHP_INT_MAX)
+                ->values();
+        }
 
         $kpis = $this->computeKpis($records);
 
@@ -509,6 +530,163 @@ class QualityControlController extends Controller
     }
 
     /**
+     * Bulk approve / reject / request reinspection on multiple QC records atomically.
+     */
+    public function bulkApprove(Request $request)
+    {
+        $data = $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => ['integer', Rule::exists('quality_controls', 'id')->whereNull('deleted_at')],
+            'approval_status' => 'required|in:approved,rejected,needs_reinspection',
+            'notes' => 'nullable|string|max:2000',
+            'corrective_action' => 'nullable|string|max:2000',
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $data['ids'])));
+        $orderMap = array_flip($ids);
+        $status = $data['approval_status'];
+        $approverId = $request->user()?->id ?? auth()->id();
+        $approvedAt = now();
+        $trimmedNotes = isset($data['notes']) ? trim((string) $data['notes']) : '';
+        $trimmedCorrective = isset($data['corrective_action']) ? trim((string) $data['corrective_action']) : '';
+
+        $records = QualityControl::with('production:id,charge_id')
+            ->whereIn('id', $ids)
+            ->get()
+            ->sortBy(fn (QualityControl $qc) => $orderMap[(int) $qc->id] ?? PHP_INT_MAX)
+            ->values();
+
+        $updatedIds = [];
+
+        $this->withoutObserverBroadcast(['QualityControl'], function () use (
+            $records,
+            $status,
+            $approverId,
+            $approvedAt,
+            $trimmedNotes,
+            $trimmedCorrective,
+            &$updatedIds
+        ) {
+            DB::transaction(function () use (
+                $records,
+                $status,
+                $approverId,
+                $approvedAt,
+                $trimmedNotes,
+                $trimmedCorrective,
+                &$updatedIds
+            ) {
+                foreach ($records as $qc) {
+                    $updateFields = [
+                        'approval_status' => $status,
+                        'approved_by' => $approverId,
+                        'approved_at' => $approvedAt,
+                        'reinspection_required' => $status === 'needs_reinspection',
+                    ];
+
+                    if ($trimmedNotes !== '') {
+                        $existingNotes = trim((string) ($qc->notes ?? ''));
+                        $updateFields['notes'] = $existingNotes !== ''
+                            ? $existingNotes . "\n" . $trimmedNotes
+                            : $trimmedNotes;
+                    }
+
+                    if ($trimmedCorrective !== '') {
+                        $existingCorrective = trim((string) ($qc->corrective_action ?? ''));
+                        $updateFields['corrective_action'] = $existingCorrective !== ''
+                            ? $existingCorrective . "\n" . $trimmedCorrective
+                            : $trimmedCorrective;
+                    }
+
+                    $qc->update($updateFields);
+                    $updatedIds[] = (int) $qc->id;
+                }
+            });
+        });
+
+        $updatedRecords = QualityControl::with($this->detailRelations())
+            ->whereIn('id', $updatedIds)
+            ->get()
+            ->sortBy(fn (QualityControl $qc) => $orderMap[(int) $qc->id] ?? PHP_INT_MAX)
+            ->values();
+
+        $updatedCount = count($updatedIds);
+        $extraChannels = $this->resolveExtraBroadcastChannelsForCollection($updatedRecords);
+
+        $this->broadcastChange(
+            'QualityControl',
+            'updated',
+            0,
+            [
+                'is_bulk_summary' => true,
+                'updated_count' => $updatedCount,
+                'updated_ids' => $updatedIds,
+                'approval_status' => $status,
+            ],
+            [],
+            $extraChannels
+        );
+
+        return response()->json([
+            'message' => "{$updatedCount} quality control record(s) updated",
+            'updated_count' => $updatedCount,
+            'updated_ids' => $updatedIds,
+            'quality_controls' => $updatedRecords,
+        ]);
+    }
+
+    /**
+     * Bulk soft-delete multiple QC records atomically.
+     */
+    public function bulkDelete(Request $request)
+    {
+        $data = $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => ['integer', Rule::exists('quality_controls', 'id')->whereNull('deleted_at')],
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $data['ids'])));
+        $orderMap = array_flip($ids);
+
+        $records = QualityControl::with('production:id,charge_id')
+            ->whereIn('id', $ids)
+            ->get()
+            ->sortBy(fn (QualityControl $qc) => $orderMap[(int) $qc->id] ?? PHP_INT_MAX)
+            ->values();
+
+        $deletedIds = $records->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $deletedCount = count($deletedIds);
+        $extraChannels = $this->resolveExtraBroadcastChannelsForCollection($records);
+
+        $this->withoutObserverBroadcast(['QualityControl'], function () use ($records) {
+            DB::transaction(function () use ($records) {
+                foreach ($records as $qc) {
+                    $qc->delete();
+                }
+            });
+        });
+
+        $this->broadcastChange(
+            'QualityControl',
+            'deleted',
+            0,
+            [
+                'is_bulk_summary' => true,
+                'deleted_count' => $deletedCount,
+                'deleted_ids' => $deletedIds,
+            ],
+            [],
+            $extraChannels
+        );
+
+        return response()->json([
+            'message' => "{$deletedCount} quality control record(s) deleted",
+            'deleted_count' => $deletedCount,
+            'deleted_ids' => $deletedIds,
+        ]);
+    }
+
+    /**
      * Delete a QC record.
      */
     public function destroy(QualityControl $qualityControl)
@@ -609,6 +787,82 @@ class QualityControlController extends Controller
             $channels[] = 'productions';
         }
         return array_values(array_unique($channels));
+    }
+
+    private function resolveExtraBroadcastChannelsForCollection(iterable $records): array
+    {
+        $channels = [];
+        foreach ($records as $qc) {
+            foreach ($this->resolveExtraBroadcastChannels($qc) as $channel) {
+                $channels[] = $channel;
+            }
+        }
+        return array_values(array_unique($channels));
+    }
+
+    private function parseIdsParam(mixed $raw): array
+    {
+        if ($raw === null || $raw === '' || $raw === []) {
+            return [];
+        }
+
+        $tokens = [];
+        if (is_array($raw)) {
+            foreach ($raw as $entry) {
+                if (is_string($entry) && str_contains($entry, ',')) {
+                    foreach (explode(',', $entry) as $part) {
+                        $tokens[] = $part;
+                    }
+                } elseif (is_scalar($entry)) {
+                    $tokens[] = $entry;
+                }
+            }
+        } elseif (is_scalar($raw)) {
+            $tokens = explode(',', (string) $raw);
+        }
+
+        $ids = [];
+        foreach ($tokens as $token) {
+            $trimmed = trim((string) $token);
+            if ($trimmed !== '' && ctype_digit($trimmed)) {
+                $intVal = (int) $trimmed;
+                if ($intVal > 0) {
+                    $ids[] = $intVal;
+                }
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    private function parseStringFilterList(mixed $raw): array
+    {
+        if ($raw === null || $raw === '' || $raw === []) {
+            return [];
+        }
+
+        $values = [];
+        if (is_array($raw)) {
+            foreach ($raw as $entry) {
+                if (is_scalar($entry)) {
+                    foreach (explode(',', (string) $entry) as $part) {
+                        $clean = strtolower(trim($part));
+                        if ($clean !== '' && $clean !== 'all') {
+                            $values[] = $clean;
+                        }
+                    }
+                }
+            }
+        } elseif (is_scalar($raw)) {
+            foreach (explode(',', (string) $raw) as $part) {
+                $clean = strtolower(trim($part));
+                if ($clean !== '' && $clean !== 'all') {
+                    $values[] = $clean;
+                }
+            }
+        }
+
+        return array_values(array_unique($values));
     }
 
     private function buildBroadcastPayload(QualityControl $qc): array

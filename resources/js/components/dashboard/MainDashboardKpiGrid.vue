@@ -10,25 +10,38 @@
         md="6"
         lg="3"
       >
-        <v-card class="kpi-stat-card rounded-xl border pa-5 pa-sm-6 h-100 app-skel-card" elevation="0" style="min-height: 214px;">
-          <div class="d-flex align-start justify-space-between ga-2 mb-4">
-            <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
-              <v-skeleton-loader type="avatar" width="40" height="40" class="app-skel-cell flex-shrink-0" />
-              <div class="flex-grow-1 min-w-0">
-                <v-skeleton-loader type="text" width="75%" class="app-skel-cell mb-1" />
-                <v-skeleton-loader type="text" width="48%" class="app-skel-cell" />
+        <v-card class="kpi-stat-card rounded-xl border h-100 d-flex flex-column" elevation="0" style="min-height: 214px;">
+          <v-card-text class="pa-5 pa-sm-6 d-flex flex-column justify-space-between flex-grow-1">
+            <div>
+              <div class="d-flex align-start justify-space-between ga-2 mb-3">
+                <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                  <v-skeleton-loader type="avatar" width="40" height="40" class="app-skel-cell app-skel-square flex-shrink-0" />
+                  <div class="flex-grow-1 min-w-0">
+                    <v-skeleton-loader type="text" width="75%" height="14" class="app-skel-cell mb-1" />
+                    <v-skeleton-loader type="text" width="48%" height="11" class="app-skel-cell" />
+                  </div>
+                </div>
+                <div class="d-flex align-center ga-1 flex-shrink-0">
+                  <v-skeleton-loader type="button" width="24" height="24" class="app-skel-cell rounded-lg" />
+                  <v-skeleton-loader type="button" width="24" height="24" class="app-skel-cell rounded-lg" />
+                </div>
+              </div>
+
+              <v-skeleton-loader type="heading" width="66%" height="32" class="app-skel-cell rounded-lg mb-2" />
+              <div class="d-flex align-center ga-2 mt-2">
+                <v-skeleton-loader type="chip" width="104" height="20" class="app-skel-cell rounded-pill" />
+                <v-skeleton-loader type="text" width="64" height="12" class="app-skel-cell" />
               </div>
             </div>
-            <v-skeleton-loader type="button" width="60" height="28" class="app-skel-cell flex-shrink-0" />
-          </div>
 
-          <v-skeleton-loader type="heading" width="66%" class="app-skel-cell mb-3" />
-          <v-skeleton-loader type="chip" width="128" height="22" class="app-skel-cell mb-4" />
-
-          <div class="d-flex align-center justify-space-between ga-2 pt-3 border-t">
-            <v-skeleton-loader type="chip" width="96" height="22" class="app-skel-cell" />
-            <v-skeleton-loader type="chip" width="84" height="22" class="app-skel-cell" />
-          </div>
+            <div class="d-flex align-center justify-space-between ga-2 pt-3 mt-4 border-t">
+              <div class="d-flex align-center ga-1">
+                <v-skeleton-loader type="chip" width="84" height="20" class="app-skel-cell rounded-pill" />
+                <v-skeleton-loader type="chip" width="68" height="20" class="app-skel-cell rounded-pill" />
+              </div>
+              <v-skeleton-loader type="chip" width="84" height="20" class="app-skel-cell rounded-pill flex-shrink-0" />
+            </div>
+          </v-card-text>
         </v-card>
       </v-col>
     </v-row>
@@ -152,9 +165,12 @@
                 </div>
 
                 <!-- Primary Metric Body (or Per-Card Skeleton until data arrives) -->
-                <div v-if="!chartDataMap[chart.id]" class="py-2">
-                  <v-skeleton-loader type="heading" width="68%" class="app-skel-cell mb-2" />
-                  <v-skeleton-loader type="chip" width="120" height="22" class="app-skel-cell mb-2" />
+                <div v-if="!chartDataMap[chart.id]" class="py-1">
+                  <v-skeleton-loader type="heading" width="68%" height="32" class="app-skel-cell rounded-lg mb-2" />
+                  <div class="d-flex align-center ga-2 mt-2">
+                    <v-skeleton-loader type="chip" width="108" height="20" class="app-skel-cell rounded-pill" />
+                    <v-skeleton-loader type="text" width="64" height="12" class="app-skel-cell" />
+                  </div>
                 </div>
 
                 <template v-else>

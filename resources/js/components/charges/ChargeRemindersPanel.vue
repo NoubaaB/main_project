@@ -146,14 +146,63 @@
       </div>
     </v-alert>
 
-    <!-- Skeleton Loader (Theme-Adaptive) -->
+    <!-- Skeleton Loader (Mirrors exact .cr-card layout, Theme-Adaptive) -->
     <v-row v-else-if="loading && !reminders.length" dense>
-      <v-col v-for="n in 3" :key="n" cols="12" md="6" lg="4">
-        <v-card class="rounded-xl pa-4 cr-card" elevation="1">
-          <v-skeleton-loader type="heading" color="transparent" class="mb-2" />
-          <v-skeleton-loader type="text" color="transparent" class="mb-3" />
-          <v-skeleton-loader type="list-item-two-line" color="transparent" class="mb-3" />
-          <v-skeleton-loader type="actions" color="transparent" />
+      <v-col v-for="n in 3" :key="'cr-skel-' + n" cols="12" md="6" lg="4">
+        <v-card class="rounded-xl pa-4 cr-card d-flex flex-column justify-space-between h-100" elevation="1">
+          <div>
+            <!-- Top Badges Row: 2 x-small pill bones -->
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+              <div class="skel-bone skel-pill" style="width: 76px; height: 20px;"></div>
+              <div class="skel-bone skel-pill" style="width: 88px; height: 20px;"></div>
+            </div>
+
+            <!-- Scope Link / Date Line -->
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone skel-circle" style="width: 16px; height: 16px;"></div>
+                <div class="skel-bone" style="width: 132px; height: 14px;"></div>
+              </div>
+              <div class="skel-bone" style="width: 76px; height: 12px;"></div>
+            </div>
+
+            <!-- Threshold & Current Value Box (.cr-metrics-box rounded-lg pa-3 mb-3) -->
+            <div class="cr-metrics-box rounded-lg pa-3 mb-3">
+              <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                <div class="d-flex flex-column ga-1">
+                  <div class="skel-bone" style="width: 58px; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 108px; height: 14px;"></div>
+                </div>
+                <div class="d-flex flex-column align-end ga-1">
+                  <div class="skel-bone" style="width: 64px; height: 11px;"></div>
+                  <div class="skel-bone" style="width: 96px; height: 16px;"></div>
+                </div>
+              </div>
+
+              <v-divider class="my-2" />
+
+              <div class="d-flex align-center justify-space-between ga-2">
+                <div class="skel-bone" style="width: 86px; height: 12px;"></div>
+                <div class="skel-bone" style="width: 82px; height: 14px;"></div>
+              </div>
+
+              <div class="mt-2">
+                <div class="skel-bone skel-pill d-block" style="width: 100%; height: 6px;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Footer Row -->
+          <div>
+            <v-divider class="mb-2" />
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+              <div class="skel-bone" style="width: 108px; height: 12px;"></div>
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone skel-pill" style="width: 74px; height: 28px;"></div>
+                <div class="skel-bone skel-pill" style="width: 84px; height: 28px;"></div>
+              </div>
+            </div>
+          </div>
         </v-card>
       </v-col>
     </v-row>

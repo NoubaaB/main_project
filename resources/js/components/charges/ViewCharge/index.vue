@@ -167,37 +167,113 @@
       </v-card>
     </v-dialog>
 
-    <!-- Zero-CLS Native Vuetify Skeletons -->
+    <!-- Zero-CLS Mirrored Skeleton -->
     <v-card-text v-if="loading" class="pa-4 pa-md-6">
-      <v-row dense class="mb-4">
+      <!-- KPI Telemetry Cards Skeleton (6 cards matching lg="2") -->
+      <v-row dense>
         <v-col cols="12" sm="6" md="4" lg="2" v-for="k in 6" :key="'vc-skel-' + k">
-          <div class="vc-kpi-card">
-            <v-skeleton-loader type="avatar" width="32" height="32" class="mx-auto mb-2 app-skel-transparent" />
-            <v-skeleton-loader type="text" width="60%" class="mx-auto mb-1 app-skel-transparent" />
-            <v-skeleton-loader type="heading" width="80%" class="mx-auto app-skel-transparent" />
+          <div class="vc-kpi-card d-flex flex-column align-center">
+            <div class="skel-bone mb-2" style="width: 34px; height: 34px; border-radius: 10px;"></div>
+            <div class="skel-bone" style="width: 60%; height: 11px; margin-top: 2px;"></div>
+            <div class="skel-bone" style="width: 75%; height: 18px; margin-top: 6px;"></div>
           </div>
         </v-col>
       </v-row>
-      <v-row dense class="mb-4">
-        <v-col cols="12" md="6" v-for="g in 2" :key="'vc-ctx-skel-' + g">
-          <div class="vc-glass-panel pa-4">
-            <v-skeleton-loader type="heading" width="40%" class="mb-3 app-skel-transparent" />
-            <v-skeleton-loader type="paragraph" class="app-skel-transparent" />
+
+      <!-- Logistics Context & Tracking Grid Skeleton -->
+      <v-row dense class="mt-4">
+        <v-col cols="12" md="6">
+          <div class="vc-glass-panel pa-4 h-100">
+            <div class="d-flex align-center ga-2 mb-3">
+              <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 5px;"></div>
+              <div class="skel-bone" style="width: 148px; height: 12px;"></div>
+            </div>
+            <v-row dense>
+              <v-col cols="6" sm="4" v-for="m in 5" :key="'vc-log-skel-' + m">
+                <div class="d-flex flex-column ga-2 py-1">
+                  <div class="skel-bone" style="width: 58%; height: 10px;"></div>
+                  <div class="skel-bone" style="width: 82%; height: 14px;"></div>
+                </div>
+              </v-col>
+            </v-row>
+          </div>
+        </v-col>
+
+        <v-col cols="12" md="6">
+          <div class="vc-glass-panel pa-4 h-100">
+            <div class="d-flex align-center ga-2 mb-3">
+              <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 5px;"></div>
+              <div class="skel-bone" style="width: 168px; height: 12px;"></div>
+            </div>
+            <div class="d-flex flex-wrap ga-2">
+              <div class="skel-bone skel-pill" style="width: 96px; height: 26px;"></div>
+              <div class="skel-bone skel-pill" style="width: 108px; height: 26px;"></div>
+              <div class="skel-bone skel-pill" style="width: 88px; height: 26px;"></div>
+            </div>
+            <div class="d-flex align-center ga-2 mt-4 mb-3">
+              <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 5px;"></div>
+              <div class="skel-bone" style="width: 142px; height: 12px;"></div>
+            </div>
+            <div class="d-flex flex-wrap ga-2">
+              <div class="skel-bone skel-pill" style="width: 92px; height: 26px;"></div>
+              <div class="skel-bone skel-pill" style="width: 104px; height: 26px;"></div>
+            </div>
           </div>
         </v-col>
       </v-row>
-      <div class="vc-glass-panel overflow-hidden">
-        <table class="w-100">
-          <tbody>
-            <tr v-for="r in 5" :key="'vc-tbl-skel-' + r" class="app-skeleton-table-row">
-              <td class="pa-3"><v-skeleton-loader type="text" class="app-skel-cell" /></td>
-              <td class="pa-3"><v-skeleton-loader type="chip" class="app-skel-cell" /></td>
-              <td class="pa-3"><v-skeleton-loader type="text" class="app-skel-cell" /></td>
-              <td class="pa-3"><v-skeleton-loader type="text" class="app-skel-cell" /></td>
-              <td class="pa-3"><v-skeleton-loader type="chip" class="app-skel-cell" /></td>
-            </tr>
-          </tbody>
-        </table>
+
+      <!-- Warehouse Flow Summary Bar Skeleton -->
+      <div class="vc-glass-panel pa-4 mt-4">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3">
+          <div class="d-flex align-center ga-2">
+            <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 5px;"></div>
+            <div class="skel-bone" style="width: 98px; height: 12px;"></div>
+          </div>
+          <div class="d-flex align-center flex-wrap ga-2">
+            <div class="skel-bone skel-pill" style="width: 112px; height: 26px;"></div>
+            <div class="skel-bone skel-pill" style="width: 136px; height: 26px;"></div>
+            <div class="skel-bone skel-pill" style="width: 120px; height: 26px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail Breakdown Table Skeleton -->
+      <div class="mt-5">
+        <div class="mb-3 d-flex align-center ga-2">
+          <div class="skel-bone" style="width: 20px; height: 20px; border-radius: 5px;"></div>
+          <div class="skel-bone" style="width: 78px; height: 16px;"></div>
+          <div class="skel-bone skel-pill" style="width: 28px; height: 20px;"></div>
+        </div>
+        <div class="vc-glass-panel rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="vc-skel-table">
+              <thead>
+                <tr>
+                  <th class="text-start"><div class="skel-bone" style="width: 90px; height: 11px;"></div></th>
+                  <th class="text-center"><div class="skel-bone" style="width: 68px; height: 11px;"></div></th>
+                  <th class="text-center"><div class="skel-bone" style="width: 52px; height: 11px;"></div></th>
+                  <th class="text-end"><div class="skel-bone" style="width: 56px; height: 11px;"></div></th>
+                  <th class="text-end"><div class="skel-bone" style="width: 64px; height: 11px;"></div></th>
+                  <th class="text-end"><div class="skel-bone" style="width: 72px; height: 11px;"></div></th>
+                  <th class="text-center"><div class="skel-bone" style="width: 74px; height: 11px;"></div></th>
+                  <th class="text-center"><div class="skel-bone" style="width: 68px; height: 11px;"></div></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in 5" :key="'vc-tbl-skel-' + r">
+                  <td class="text-start"><div class="skel-bone" style="width: 140px; height: 13px;"></div></td>
+                  <td class="text-center"><div class="skel-bone skel-pill" style="width: 74px; height: 20px;"></div></td>
+                  <td class="text-center"><div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div></td>
+                  <td class="text-end"><div class="skel-bone" style="width: 66px; height: 13px;"></div></td>
+                  <td class="text-end"><div class="skel-bone" style="width: 54px; height: 13px;"></div></td>
+                  <td class="text-end"><div class="skel-bone" style="width: 82px; height: 13px;"></div></td>
+                  <td class="text-center"><div class="skel-bone skel-pill" style="width: 78px; height: 20px;"></div></td>
+                  <td class="text-center"><div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </v-card-text>
 
@@ -926,5 +1002,22 @@ export default {
   font-size: 15px;
   font-weight: 800;
   margin-top: 3px;
+}
+.vc-skel-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.vc-skel-table th {
+  padding: 14px 16px;
+  background: rgba(var(--v-theme-on-surface), 0.025);
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.vc-skel-table td {
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  vertical-align: middle;
+}
+.vc-skel-table tbody tr:last-child td {
+  border-bottom: none;
 }
 </style>

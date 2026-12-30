@@ -122,35 +122,60 @@
       <v-col cols="12" md="3">
         <div class="lc-panel-card lc-stats-panel" style="height:100%;overflow-y:auto">
           <div class="lc-panel-header"><v-icon size="16" color="#42A5F5" class="mr-1">mdi-chart-box-outline</v-icon><span>{{ $t('statistics') }}</span></div>
-          <div v-if="loading" class="d-flex flex-column ga-3 py-2">
-            <div v-for="s in 3" :key="'lc-skel-stat-' + s" class="lc-stat-item mb-2">
-              <div class="d-flex align-center justify-space-between mb-1.5">
-                <div class="skel-bone" style="width: 90px; height: 18px; border-radius: 999px;"></div>
-                <div class="skel-bone" style="width: 40px; height: 18px; border-radius: 999px;"></div>
+          <div v-if="loading" class="d-flex flex-column py-1">
+            <div v-for="s in 2" :key="'lc-skel-stat-' + s" class="lc-stat-item mb-2">
+              <div class="d-flex align-center justify-space-between mb-1">
+                <div class="skel-bone skel-pill" style="width: 90px; height: 18px;"></div>
+                <div class="skel-bone skel-pill" style="width: 40px; height: 18px;"></div>
               </div>
-              <div class="skel-bone mb-2" style="width: 100%; height: 5px; border-radius: 999px;"></div>
-              <div class="d-flex flex-column ga-1.5">
-                <div class="d-flex align-center ga-1.5">
-                  <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
+              <div class="skel-bone skel-pill mb-1" style="width: 100%; height: 5px;"></div>
+              <div class="d-flex flex-column ga-1">
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-circle flex-shrink-0" style="width: 12px; height: 12px;"></div>
                   <div class="skel-bone" style="width: 50px; height: 11px;"></div>
                   <div class="skel-bone ml-auto" style="width: 65px; height: 11px;"></div>
                 </div>
-                <div class="d-flex align-center ga-1.5">
-                  <div class="skel-bone skel-circle" style="width: 12px; height: 12px; flex-shrink: 0;"></div>
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-circle flex-shrink-0" style="width: 12px; height: 12px;"></div>
+                  <div class="skel-bone" style="width: 76px; height: 11px;"></div>
+                  <div class="skel-bone ml-auto" style="width: 65px; height: 11px;"></div>
+                </div>
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-circle flex-shrink-0" style="width: 12px; height: 12px;"></div>
                   <div class="skel-bone" style="width: 60px; height: 11px;"></div>
                   <div class="skel-bone ml-auto" style="width: 75px; height: 11px;"></div>
                 </div>
               </div>
             </div>
             <v-divider class="my-2"></v-divider>
-            <div class="d-flex flex-column ga-2">
+            <!-- Invoice stats skeleton -->
+            <div class="d-flex flex-column ga-1">
               <div class="d-flex align-center ga-2">
-                <div class="skel-bone skel-circle" style="width: 14px; height: 14px; flex-shrink: 0;"></div>
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
+                <div class="skel-bone" style="width: 56px; height: 11px;"></div>
+                <div class="skel-bone skel-pill" style="width: 34px; height: 18px;"></div>
+              </div>
+              <div class="d-flex align-center ga-2">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
+                <div class="skel-bone" style="width: 74px; height: 11px;"></div>
+                <div class="skel-bone skel-pill" style="width: 34px; height: 18px;"></div>
+              </div>
+            </div>
+            <v-divider class="my-2"></v-divider>
+            <!-- Totals skeleton (3 rows) -->
+            <div class="d-flex flex-column ga-1">
+              <div class="d-flex align-center ga-1">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
                 <div class="skel-bone" style="width: 70px; height: 12px;"></div>
                 <div class="skel-bone ml-auto" style="width: 80px; height: 12px;"></div>
               </div>
-              <div class="d-flex align-center ga-2">
-                <div class="skel-bone skel-circle" style="width: 14px; height: 14px; flex-shrink: 0;"></div>
+              <div class="d-flex align-center ga-1">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 12px; height: 12px;"></div>
+                <div class="skel-bone" style="width: 84px; height: 12px;"></div>
+                <div class="skel-bone ml-auto" style="width: 76px; height: 12px;"></div>
+              </div>
+              <div class="d-flex align-center ga-1">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 14px; height: 14px;"></div>
                 <div class="skel-bone" style="width: 65px; height: 12px;"></div>
                 <div class="skel-bone ml-auto" style="width: 85px; height: 12px;"></div>
               </div>
@@ -1402,16 +1427,18 @@
         <tbody>
           <template v-if="loading">
             <tr v-for="r in 8" :key="'lc-skel-' + r" class="lc-row app-skeleton-table-row">
-              <td class="lc-td lc-col-pin text-center" :style="headerPinStyles['__checkbox']">
-                <div class="skel-bone mx-auto" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+              <td class="lc-td lc-col-pin lc-td-checkbox text-center" :style="headerPinStyles['__checkbox']">
+                <div class="d-flex align-center justify-center py-1">
+                  <div class="skel-bone" style="width: 18px; height: 18px; border-radius: 4px;"></div>
+                </div>
               </td>
-              <td v-for="h in headers" :key="'lc-skel-' + h.key + '-' + r" class="lc-td" :class="{'lc-col-pin': isPinned(h.key) || h.fixed, 'lc-td-actions': h.key === 'actions'}" :style="colPinStyle(h.key, 2)">
+              <td v-for="h in headers" :key="'lc-skel-' + h.key + '-' + r" class="lc-td" :class="{'lc-col-pin': isPinned(h.key) || h.fixed, 'lc-td-actions': h.key === 'actions', 'lc-td-expand': h.key === 'expand'}" :style="headerPinStyles[h.key]">
                 <div v-if="h.key === 'expand'" class="skel-bone skel-circle mx-auto" style="width: 22px; height: 22px;"></div>
                 <div v-else-if="h.key === 'actions'" class="d-flex align-center justify-center ga-1">
-                  <div v-for="a in 3" :key="a" class="skel-bone skel-circle" style="width: 20px; height: 20px;"></div>
+                  <div v-for="a in 3" :key="a" class="skel-bone skel-circle" style="width: 24px; height: 24px;"></div>
                 </div>
-                <div v-else-if="h.key === 'category' || h.key.includes('status') || h.key.includes('type')" class="skel-bone" style="width: 85px; height: 20px; border-radius: 999px;"></div>
-                <div v-else class="skel-bone" style="width: 75%; height: 13px;"></div>
+                <div v-else-if="['charge_category_id', '_tracking', '_onp_tracking', '_fishery', '_origin', '_ship', '_trucks', '_invoice_state', '_qc_status'].includes(h.key)" class="skel-bone skel-pill mx-auto" style="width: 85px; height: 20px;"></div>
+                <div v-else class="skel-bone mx-auto" style="width: 75%; height: 13px;"></div>
               </td>
             </tr>
           </template>

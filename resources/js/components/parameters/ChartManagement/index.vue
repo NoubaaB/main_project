@@ -162,7 +162,7 @@
       </v-card>
 
       <!-- Loading State (Gallery Mode) -->
-      <v-row v-if="store.loading && listDisplayMode === 'gallery'" class="mt-2">
+      <v-row v-if="store.loading && listDisplayMode === 'gallery'" class="charts-gallery-grid">
         <v-col v-for="i in 6" :key="'chart-skel-' + i" cols="12" sm="6" lg="4">
           <v-card class="chart-gallery-card rounded-xl pa-4 d-flex flex-column h-100" elevation="0">
             <!-- Header -->
@@ -649,20 +649,19 @@
         </div>
 
         <v-card-text class="param-dialog-body pa-4">
-          <div v-if="previewModal.loading || !previewDialogReady" class="pa-4">
+          <template v-if="previewModal.loading || !previewDialogReady">
             <div v-if="previewModal.chart?.display_type === 'statistic'" class="kpi-executive-preview rounded-xl pa-8 text-center">
               <v-skeleton-loader type="text" width="140" class="app-skel-cell mx-auto mb-3" />
               <v-skeleton-loader type="heading" width="180" height="44" class="app-skel-cell app-skel-kpi-num mx-auto mb-3" />
               <v-skeleton-loader type="text" width="120" class="app-skel-cell mx-auto" />
             </div>
-            <v-card v-else class="rounded-xl border pa-4 app-skel-card" elevation="0">
-              <div class="d-flex align-center justify-space-between mb-3">
-                <v-skeleton-loader type="heading" width="38%" class="app-skel-cell" />
-                <v-skeleton-loader type="chip" width="88" class="app-skel-cell" />
-              </div>
-              <v-skeleton-loader type="image" height="316" class="rounded-xl app-skel-transparent" />
-            </v-card>
-          </div>
+            <v-skeleton-loader
+              v-else
+              type="image"
+              height="380"
+              class="rounded-xl app-skel-transparent"
+            />
+          </template>
           <template v-else>
             <div v-if="previewModal.chart?.display_type === 'statistic'" class="kpi-executive-preview rounded-xl pa-8 text-center">
               <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-2">

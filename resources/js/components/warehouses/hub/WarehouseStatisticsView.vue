@@ -327,14 +327,24 @@
 
     <!-- 1. 4 Period KPI Summary Cards -->
     <v-row v-if="loading && !hasLoadedOnce" dense>
-      <v-col v-for="n in 4" :key="'kpi-skel-' + n" cols="12" sm="6" lg="3">
-        <v-card class="wh-stats-card rounded-xl border pa-4 pa-md-5 bg-surface h-100" elevation="0" style="min-height: 118px;">
-          <div class="d-flex align-center justify-space-between mb-3">
-            <v-skeleton-loader type="text" width="110" />
-            <v-skeleton-loader type="avatar" width="36" height="36" />
+      <v-col
+        v-for="(accent, idx) in ['#00897B', '#E65100', '#a21ee5', '#9742f5']"
+        :key="'kpi-skel-' + idx"
+        cols="12"
+        sm="6"
+        lg="3"
+      >
+        <v-card
+          class="wh-stats-card rounded-xl border pa-4 pa-md-5 bg-surface h-100"
+          elevation="0"
+          :style="{ minHeight: '118px', borderTop: `3px solid ${accent} !important` }"
+        >
+          <div class="d-flex align-center justify-space-between ga-2">
+            <v-skeleton-loader type="text" width="108" height="12" class="app-skel-cell" />
+            <v-skeleton-loader type="avatar" width="34" height="34" class="app-skel-cell wh-skel-kpi-icon flex-shrink-0" />
           </div>
-          <v-skeleton-loader type="heading" width="140" class="mb-2" />
-          <v-skeleton-loader type="text" width="96" />
+          <v-skeleton-loader type="heading" width="144" height="24" class="app-skel-cell mt-3" />
+          <v-skeleton-loader type="text" width="96" height="13" class="app-skel-cell mt-1" />
         </v-card>
       </v-col>
     </v-row>
@@ -448,7 +458,7 @@
             </div>
           </div>
 
-          <v-skeleton-loader v-if="loading && !hasLoadedOnce" type="image" height="320" class="rounded-xl" />
+          <v-skeleton-loader v-if="loading && !hasLoadedOnce" type="image" height="320" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
           <div v-else-if="!seriesData.length" class="wh-chart-empty d-flex flex-column align-center justify-center text-medium-emphasis">
             <v-icon size="40" color="#a21ee5" class="mb-2" style="opacity: 0.45;">mdi-chart-timeline-variant</v-icon>
             <span class="text-caption font-weight-medium">{{ tLabel('no_data', 'No data available') }}</span>
@@ -462,7 +472,7 @@
               :series="flowChartSeries"
             />
             <template #fallback>
-              <v-skeleton-loader type="image" height="320" class="rounded-xl" />
+              <v-skeleton-loader type="image" height="320" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
             </template>
           </Suspense>
         </v-card>
@@ -493,7 +503,7 @@
             </div>
           </div>
 
-          <v-skeleton-loader v-if="loading && !hasLoadedOnce" type="image" height="320" class="rounded-xl" />
+          <v-skeleton-loader v-if="loading && !hasLoadedOnce" type="image" height="320" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
           <div v-else-if="!seriesData.length" class="wh-chart-empty d-flex flex-column align-center justify-center text-medium-emphasis">
             <v-icon size="40" color="#00838F" class="mb-2" style="opacity: 0.45;">mdi-cash-clock</v-icon>
             <span class="text-caption font-weight-medium">{{ tLabel('no_data', 'No data available') }}</span>
@@ -507,7 +517,7 @@
               :series="priceChartSeries"
             />
             <template #fallback>
-              <v-skeleton-loader type="image" height="320" class="rounded-xl" />
+              <v-skeleton-loader type="image" height="320" class="rounded-xl app-skel-transparent wh-skel-chart-img" />
             </template>
           </Suspense>
         </v-card>
@@ -733,13 +743,20 @@
           <tbody>
             <!-- Loading Skeleton Rows -->
             <template v-if="(loading && !operations.length) || (isWorkerBusy && operations.length && !filteredRows.length)">
-              <tr v-for="r in 6" :key="'ledger-skel-' + r">
-                <td v-for="c in 11" :key="'ledger-skel-' + r + '-' + c">
+              <tr v-for="r in 6" :key="'ledger-skel-' + r" class="app-skeleton-table-row">
+                <td
+                  v-for="c in 11"
+                  :key="'ledger-skel-' + r + '-' + c"
+                  :class="c === 2 || c === 11 ? 'text-center' : (c >= 7 && c <= 10 ? 'text-right' : 'text-left')"
+                >
                   <v-skeleton-loader
                     :type="c === 2 || c === 4 ? 'chip' : (c === 11 ? 'avatar' : 'text')"
-                    :width="c === 11 ? 26 : (c >= 7 ? 64 : 96)"
-                    :height="c === 11 ? 26 : undefined"
-                    :class="c === 11 ? 'mx-auto' : (c >= 7 ? 'ml-auto' : '')"
+                    :width="c === 11 ? 24 : (c === 2 ? 76 : (c === 4 ? 92 : (c >= 7 && c <= 10 ? 68 : (c === 1 ? 80 : 112))))"
+                    :height="c === 11 ? 24 : (c === 2 || c === 4 ? 20 : 12)"
+                    :class="[
+                      'app-skel-cell',
+                      c === 2 || c === 11 ? 'mx-auto' : (c >= 7 && c <= 10 ? 'ml-auto' : '')
+                    ]"
                   />
                 </td>
               </tr>
@@ -1839,6 +1856,24 @@ defineExpose({
 
 .wh-chart-empty {
   min-height: 320px;
+}
+
+.wh-skel-kpi-icon :deep(.v-skeleton-loader__avatar) {
+  width: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  height: 34px !important;
+  min-height: 34px !important;
+  max-height: 34px !important;
+  border-radius: 10px !important;
+  margin: 0 !important;
+}
+
+.wh-skel-chart-img :deep(.v-skeleton-loader__image) {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
+  margin: 0 !important;
 }
 
 .wh-inv-range-badge {

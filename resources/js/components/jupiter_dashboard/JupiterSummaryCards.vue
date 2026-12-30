@@ -178,26 +178,74 @@
 
       <!-- VIEW OPTION A: CHARGES CARDS GRID -->
       <div v-if="viewMode === 'cards'" class="pa-4 pa-sm-5 bg-surface-variant-subtle">
-        <v-row v-if="loading" class="category-cards-grid">
+        <v-row v-if="loading" class="category-cards-grid" role="status" aria-busy="true">
           <v-col v-for="sk in 6" :key="'cat-card-skel-' + sk" cols="12" md="6" lg="4" class="d-flex">
-            <v-card class="category-charge-card rounded-2xl elevation-1 border h-100 w-100 d-flex flex-column pa-4">
-              <div class="d-flex align-center justify-space-between ga-3 mb-3">
-                <div class="d-flex align-center ga-3 flex-grow-1">
-                  <div class="skel-bone skel-circle" style="width: 40px; height: 40px; min-width: 40px;"></div>
-                  <div class="flex-grow-1">
-                    <div class="skel-bone" style="width: 60%; height: 16px; border-radius: 4px;"></div>
-                    <div class="skel-bone mt-2" style="width: 40%; height: 12px; border-radius: 4px;"></div>
+            <v-card class="category-charge-card rounded-2xl elevation-1 border h-100 w-100 d-flex flex-column">
+              <!-- Card Header Skeleton (mirrors .category-card-top) -->
+              <div class="category-card-top pa-4 border-b">
+                <div class="d-flex align-center justify-space-between ga-3 mb-2">
+                  <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                    <div class="skel-bone flex-shrink-0" style="width: 44px; height: 44px; border-radius: 12px;"></div>
+                    <div class="flex-grow-1 min-w-0">
+                      <div class="skel-bone mb-2" style="width: 68%; height: 15px; border-radius: 4px;"></div>
+                      <div class="skel-bone" style="width: 48%; height: 11px; border-radius: 4px;"></div>
+                    </div>
+                  </div>
+                  <div class="skel-bone skel-pill flex-shrink-0" style="width: 78px; height: 24px;"></div>
+                </div>
+
+                <!-- Meta Chips Row -->
+                <div class="d-flex align-center ga-2 flex-wrap pt-1">
+                  <div class="skel-bone skel-pill" style="width: 76px; height: 20px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 82px; height: 20px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 70px; height: 20px;"></div>
+                </div>
+              </div>
+
+              <!-- Card Body: 2 Stacked Bordered Metric Boxes (Total Price + Total Weight) -->
+              <div class="pa-4 d-flex flex-column ga-3 flex-grow-1 justify-space-between">
+                <!-- 1. Total Price Box -->
+                <div class="category-metric-box price-metric-box pa-3 rounded-xl border">
+                  <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;"></div>
+                      <div class="skel-bone" style="width: 84px; height: 13px;"></div>
+                    </div>
+                    <div class="skel-bone skel-pill" style="width: 56px; height: 24px;"></div>
+                  </div>
+                  <div class="skel-bone my-2" style="width: 148px; height: 26px; border-radius: 6px;"></div>
+                  <div class="skel-bone skel-pill my-2" style="width: 100%; height: 5px;"></div>
+                  <div class="metric-sub-row pt-2 mt-2 border-t d-flex flex-column ga-2">
+                    <div class="d-flex align-center justify-space-between">
+                      <div class="skel-bone" style="width: 112px; height: 11px;"></div>
+                      <div class="skel-bone" style="width: 44px; height: 16px; border-radius: 4px;"></div>
+                    </div>
+                    <div class="d-flex align-center justify-space-between">
+                      <div class="skel-bone" style="width: 82px; height: 11px;"></div>
+                      <div class="skel-bone" style="width: 88px; height: 11px;"></div>
+                    </div>
                   </div>
                 </div>
-                <div class="skel-bone" style="width: 60px; height: 22px; border-radius: 999px;"></div>
-              </div>
-              <v-divider class="my-3"></v-divider>
-              <div class="d-flex justify-space-between mb-2">
-                <div class="skel-bone" style="width: 35%; height: 14px; border-radius: 4px;"></div>
-                <div class="skel-bone" style="width: 45%; height: 14px; border-radius: 4px;"></div>
-              </div>
-              <div class="d-flex align-end justify-space-between ga-2 mt-auto pt-3" style="height: 120px; width: 100%;">
-                <div v-for="b in 10" :key="'cat-cskel-' + sk + '-' + b" class="skel-bone" :style="{ width: '7%', height: (25 + (b * 23) % 65) + '%', borderRadius: '3px 3px 0 0' }"></div>
+
+                <!-- 2. Total Weight Box -->
+                <div class="category-metric-box weight-metric-box pa-3 rounded-xl border bg-blue-subtle">
+                  <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;"></div>
+                      <div class="skel-bone" style="width: 88px; height: 13px;"></div>
+                    </div>
+                    <div class="skel-bone skel-pill" style="width: 56px; height: 24px;"></div>
+                  </div>
+                  <div class="d-flex align-baseline justify-space-between ga-2 my-2">
+                    <div class="skel-bone" style="width: 132px; height: 26px; border-radius: 6px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div>
+                  </div>
+                  <div class="skel-bone skel-pill my-2" style="width: 100%; height: 5px;"></div>
+                  <div class="metric-sub-row pt-2 mt-2 d-flex align-center justify-space-between">
+                    <div class="skel-bone" style="width: 72px; height: 11px;"></div>
+                    <div class="skel-bone" style="width: 86px; height: 16px; border-radius: 4px;"></div>
+                  </div>
+                </div>
               </div>
             </v-card>
           </v-col>
@@ -415,7 +463,7 @@
         </v-row>
 
         <!-- Empty Filter State -->
-        <div v-else class="text-center pa-10 bg-white rounded-2xl border">
+        <div v-else class="text-center pa-10 bg-surface rounded-2xl border">
           <v-icon size="48" color="grey-lighten-1">mdi-filter-remove-outline</v-icon>
           <div class="text-subtitle-1 font-weight-bold text-medium-emphasis mt-3">
             {{ $t('no_categories_match_filter') || 'No categories match your search or filter' }}
@@ -451,15 +499,35 @@
                 <tr v-for="sk in 6" :key="'cat-tbl-skel-' + sk" class="app-skeleton-table-row">
                   <td class="py-3 px-4">
                     <div class="d-flex align-center ga-3">
-                      <div class="skel-bone skel-circle" style="width: 32px; height: 32px; min-width: 32px;"></div>
-                      <div class="skel-bone" style="width: 120px; height: 16px; border-radius: 4px;"></div>
+                      <div class="skel-bone flex-shrink-0" style="width: 32px; height: 32px; border-radius: 9px;"></div>
+                      <div>
+                        <div class="skel-bone mb-1" style="width: 126px; height: 14px;"></div>
+                        <div class="d-flex align-center ga-1">
+                          <div class="skel-bone skel-pill" style="width: 64px; height: 18px;"></div>
+                          <div class="skel-bone skel-pill" style="width: 56px; height: 18px;"></div>
+                        </div>
+                      </div>
                     </div>
                   </td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 70px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 110px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 110px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 80px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 80px; height: 16px; border-radius: 4px;"></div></td>
+                  <td class="text-center py-3 px-3">
+                    <div class="skel-bone skel-pill mx-auto" style="width: 54px; height: 24px;"></div>
+                  </td>
+                  <td class="text-right py-3 px-4">
+                    <div class="skel-bone ml-auto mb-1" style="width: 112px; height: 14px;"></div>
+                    <div class="d-flex align-center justify-end ga-2">
+                      <div class="skel-bone skel-pill" style="width: 70px; height: 4px;"></div>
+                      <div class="skel-bone" style="width: 28px; height: 11px;"></div>
+                    </div>
+                  </td>
+                  <td class="text-right py-3 px-4">
+                    <div class="skel-bone ml-auto mb-1" style="width: 106px; height: 14px;"></div>
+                    <div class="d-flex align-center justify-end ga-2">
+                      <div class="skel-bone skel-pill" style="width: 70px; height: 4px;"></div>
+                      <div class="skel-bone" style="width: 28px; height: 11px;"></div>
+                    </div>
+                  </td>
+                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 84px; height: 13px;"></div></td>
+                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 84px; height: 13px;"></div></td>
                 </tr>
               </template>
               <template v-else>
@@ -715,26 +783,74 @@
       <!-- VIEW OPTION A: SHIPPING CARDS GRID -->
       <!-- ════════════════════════════════════════════════════════════════ -->
       <div v-if="shippingViewMode === 'cards'" class="pa-4 pa-sm-5 bg-surface-variant-subtle">
-        <v-row v-if="loading" class="category-cards-grid">
+        <v-row v-if="loading" class="category-cards-grid" role="status" aria-busy="true">
           <v-col v-for="sk in 6" :key="'ship-card-skel-' + sk" cols="12" md="6" lg="4" class="d-flex">
-            <v-card class="shipping-category-card rounded-2xl elevation-1 border h-100 w-100 d-flex flex-column pa-4">
-              <div class="d-flex align-center justify-space-between ga-3 mb-3">
-                <div class="d-flex align-center ga-3 flex-grow-1">
-                  <div class="skel-bone skel-circle" style="width: 40px; height: 40px; min-width: 40px;"></div>
-                  <div class="flex-grow-1">
-                    <div class="skel-bone" style="width: 60%; height: 16px; border-radius: 4px;"></div>
-                    <div class="skel-bone mt-2" style="width: 40%; height: 12px; border-radius: 4px;"></div>
+            <v-card class="shipping-category-card rounded-2xl elevation-1 border h-100 w-100 d-flex flex-column">
+              <!-- Card Header Skeleton (mirrors .category-card-top) -->
+              <div class="category-card-top pa-4 border-b">
+                <div class="d-flex align-center justify-space-between ga-3 mb-2">
+                  <div class="d-flex align-center ga-3 flex-grow-1 min-w-0">
+                    <div class="skel-bone flex-shrink-0" style="width: 44px; height: 44px; border-radius: 12px;"></div>
+                    <div class="flex-grow-1 min-w-0">
+                      <div class="skel-bone mb-2" style="width: 68%; height: 15px; border-radius: 4px;"></div>
+                      <div class="skel-bone" style="width: 48%; height: 11px; border-radius: 4px;"></div>
+                    </div>
+                  </div>
+                  <div class="skel-bone skel-pill flex-shrink-0" style="width: 78px; height: 24px;"></div>
+                </div>
+
+                <!-- Meta Chips Row -->
+                <div class="d-flex align-center ga-2 flex-wrap pt-1">
+                  <div class="skel-bone skel-pill" style="width: 76px; height: 20px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 86px; height: 20px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 70px; height: 20px;"></div>
+                </div>
+              </div>
+
+              <!-- Card Body: 2 Stacked Bordered Metric Boxes (Total Revenue + Total Weight) -->
+              <div class="pa-4 d-flex flex-column ga-3 flex-grow-1 justify-space-between">
+                <!-- 1. Total Revenue Box -->
+                <div class="category-metric-box shipping-price-metric-box pa-3 rounded-xl border">
+                  <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;"></div>
+                      <div class="skel-bone" style="width: 92px; height: 13px;"></div>
+                    </div>
+                    <div class="skel-bone skel-pill" style="width: 56px; height: 24px;"></div>
+                  </div>
+                  <div class="skel-bone my-2" style="width: 148px; height: 26px; border-radius: 6px;"></div>
+                  <div class="skel-bone skel-pill my-2" style="width: 100%; height: 5px;"></div>
+                  <div class="metric-sub-row pt-2 mt-2 border-t d-flex flex-column ga-2">
+                    <div class="d-flex align-center justify-space-between">
+                      <div class="skel-bone" style="width: 118px; height: 11px;"></div>
+                      <div class="skel-bone" style="width: 44px; height: 16px; border-radius: 4px;"></div>
+                    </div>
+                    <div class="d-flex align-center justify-space-between">
+                      <div class="skel-bone" style="width: 82px; height: 11px;"></div>
+                      <div class="skel-bone" style="width: 88px; height: 11px;"></div>
+                    </div>
                   </div>
                 </div>
-                <div class="skel-bone" style="width: 60px; height: 22px; border-radius: 999px;"></div>
-              </div>
-              <v-divider class="my-3"></v-divider>
-              <div class="d-flex justify-space-between mb-2">
-                <div class="skel-bone" style="width: 35%; height: 14px; border-radius: 4px;"></div>
-                <div class="skel-bone" style="width: 45%; height: 14px; border-radius: 4px;"></div>
-              </div>
-              <div class="d-flex align-end justify-space-between ga-2 mt-auto pt-3" style="height: 120px; width: 100%;">
-                <div v-for="b in 10" :key="'ship-cskel-' + sk + '-' + b" class="skel-bone" :style="{ width: '7%', height: (25 + (b * 23) % 65) + '%', borderRadius: '3px 3px 0 0' }"></div>
+
+                <!-- 2. Total Weight Box -->
+                <div class="category-metric-box shipping-weight-metric-box pa-3 rounded-xl border bg-violet-subtle">
+                  <div class="d-flex align-center justify-space-between ga-2 mb-2">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;"></div>
+                      <div class="skel-bone" style="width: 88px; height: 13px;"></div>
+                    </div>
+                    <div class="skel-bone skel-pill" style="width: 56px; height: 24px;"></div>
+                  </div>
+                  <div class="d-flex align-baseline justify-space-between ga-2 my-2">
+                    <div class="skel-bone" style="width: 132px; height: 26px; border-radius: 6px;"></div>
+                    <div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div>
+                  </div>
+                  <div class="skel-bone skel-pill my-2" style="width: 100%; height: 5px;"></div>
+                  <div class="metric-sub-row pt-2 mt-2 d-flex align-center justify-space-between">
+                    <div class="skel-bone" style="width: 72px; height: 11px;"></div>
+                    <div class="skel-bone" style="width: 86px; height: 16px; border-radius: 4px;"></div>
+                  </div>
+                </div>
               </div>
             </v-card>
           </v-col>
@@ -965,7 +1081,7 @@
         </v-row>
 
         <!-- Empty Filter State -->
-        <div v-else class="text-center pa-10 bg-white rounded-2xl border">
+        <div v-else class="text-center pa-10 bg-surface rounded-2xl border">
           <v-icon size="48" color="grey-lighten-1">mdi-filter-remove-outline</v-icon>
           <div class="text-subtitle-1 font-weight-bold text-medium-emphasis mt-3">
             {{ $t('no_shipping_categories_match') || 'No shipping categories match your search or filter' }}
@@ -1003,15 +1119,35 @@
                 <tr v-for="sk in 6" :key="'ship-tbl-skel-' + sk" class="app-skeleton-table-row">
                   <td class="py-3 px-4">
                     <div class="d-flex align-center ga-3">
-                      <div class="skel-bone skel-circle" style="width: 32px; height: 32px; min-width: 32px;"></div>
-                      <div class="skel-bone" style="width: 120px; height: 16px; border-radius: 4px;"></div>
+                      <div class="skel-bone flex-shrink-0" style="width: 32px; height: 32px; border-radius: 9px;"></div>
+                      <div>
+                        <div class="skel-bone mb-1" style="width: 126px; height: 14px;"></div>
+                        <div class="d-flex align-center ga-1">
+                          <div class="skel-bone skel-pill" style="width: 68px; height: 18px;"></div>
+                          <div class="skel-bone skel-pill" style="width: 56px; height: 18px;"></div>
+                        </div>
+                      </div>
                     </div>
                   </td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 70px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 110px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 110px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 80px; height: 16px; border-radius: 4px;"></div></td>
-                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 80px; height: 16px; border-radius: 4px;"></div></td>
+                  <td class="text-center py-3 px-3">
+                    <div class="skel-bone skel-pill mx-auto" style="width: 54px; height: 24px;"></div>
+                  </td>
+                  <td class="text-right py-3 px-4">
+                    <div class="skel-bone ml-auto mb-1" style="width: 112px; height: 14px;"></div>
+                    <div class="d-flex align-center justify-end ga-2">
+                      <div class="skel-bone skel-pill" style="width: 70px; height: 4px;"></div>
+                      <div class="skel-bone" style="width: 28px; height: 11px;"></div>
+                    </div>
+                  </td>
+                  <td class="text-right py-3 px-4">
+                    <div class="skel-bone ml-auto mb-1" style="width: 106px; height: 14px;"></div>
+                    <div class="d-flex align-center justify-end ga-2">
+                      <div class="skel-bone skel-pill" style="width: 70px; height: 4px;"></div>
+                      <div class="skel-bone" style="width: 28px; height: 11px;"></div>
+                    </div>
+                  </td>
+                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 84px; height: 13px;"></div></td>
+                  <td class="text-right py-3 px-4"><div class="skel-bone ml-auto" style="width: 84px; height: 13px;"></div></td>
                 </tr>
               </template>
               <template v-else>

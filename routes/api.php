@@ -131,6 +131,8 @@ Route::middleware(["auth:sanctum"])->group(
         Route::get("quality-controls/by-source/{sourceType}/{sourceId}", [App\Http\Controllers\QualityControlController::class, "bySource"])->whereNumber('sourceId');
         Route::get("quality-controls/source-options/{sourceType}", [App\Http\Controllers\QualityControlController::class, "sourceOptions"])->middleware('check.permission:quality_control.create|quality_control.edit');
         Route::get("quality-controls", [App\Http\Controllers\QualityControlController::class, "index"])->middleware('check.permission:quality_control.view|production.view');
+        Route::post("quality-controls/bulk-approve", [App\Http\Controllers\QualityControlController::class, "bulkApprove"])->middleware('check.permission:quality_control.edit|quality_control.manage');
+        Route::post("quality-controls/bulk-delete", [App\Http\Controllers\QualityControlController::class, "bulkDelete"])->middleware('check.permission:quality_control.delete');
         Route::get("quality-controls/{qualityControl}", [App\Http\Controllers\QualityControlController::class, "showRecord"])->whereNumber('qualityControl')->middleware('check.permission:quality_control.view|production.view');
 
         // Quality Management in Parameters (Parameters, Templates, Policy Settings)

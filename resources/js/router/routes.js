@@ -520,10 +520,18 @@ const routes = [
                         name: "quality_control",
                         keeplive: true,
                         meta: { requiresAuth: true, keeplive: true },
-                        component: () => import("@/components/quality_control/QualityControlWorkspace/index.vue"),
+                        component: () => import("@/components/quality_control/ListQualityControl/index.vue"),
                         beforeEnter: (to, from, next) => {
                             useAuth().hasPermission('quality_control.view') ? next() : next({ name: 'index' });
                         }
+                    },
+                    {
+                        path: "/quality-control/list",
+                        redirect: (to) => ({ path: "/quality-control", query: to.query })
+                    },
+                    {
+                        path: "/quality-controls",
+                        redirect: (to) => ({ path: "/quality-control", query: to.query })
                     },
                     // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
                     //  PARAMETERS

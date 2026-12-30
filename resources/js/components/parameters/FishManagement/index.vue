@@ -778,52 +778,73 @@
           </div>
         </div>
         <v-card-text class="param-dialog-body">
-          <!-- Summary Statistics Cards -->
-          <v-row dense class="mb-4">
-            <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
-                <div class="text-caption text-medium-emphasis">{{ $t('min_wap') }}</div>
-                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.min) }} MAD/Kg</div>
-              </v-card>
-            </v-col>
-            <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
-                <div class="text-caption text-medium-emphasis">{{ $t('avg_wap') }}</div>
-                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.avg) }} MAD/Kg</div>
-              </v-card>
-            </v-col>
-            <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
-                <div class="text-caption text-medium-emphasis">{{ $t('max_wap') }}</div>
-                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.max) }} MAD/Kg</div>
-              </v-card>
-            </v-col>
-            <v-col cols="12" sm="3">
-              <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
-                <div class="text-caption text-medium-emphasis">{{ $t('active_rules') }}</div>
-                <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ wapsList.length }}</div>
-              </v-card>
-            </v-col>
-          </v-row>
+          <!-- Loading Skeleton (Zero CLS: mirrors 4 KPI cards + 350px evolution chart) -->
+          <template v-if="loadingWaps">
+            <v-row dense class="mb-4">
+              <v-col v-for="k in 4" :key="'wap-kpi-sk-' + k" cols="12" sm="3">
+                <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
+                  <div class="skel-bone d-block mx-auto mb-2" style="width: 56%; height: 12px;"></div>
+                  <div class="skel-bone d-block mx-auto" style="width: 78%; height: 24px;"></div>
+                </v-card>
+              </v-col>
+            </v-row>
+            <v-card variant="outlined" class="pa-4 rounded-xl" style="border-color: rgba(162, 30, 229, 0.25)">
+              <div class="d-flex align-center ga-2 mb-3">
+                <div class="skel-bone skel-circle flex-shrink-0" style="width: 18px; height: 18px;"></div>
+                <div class="skel-bone" style="width: 148px; height: 16px;"></div>
+              </div>
+              <div class="skel-bone rounded-xl d-block w-100" style="height: 350px;"></div>
+            </v-card>
+          </template>
 
-          <!-- ApexChart for WAP Evolution -->
-          <v-card variant="outlined" class="pa-4 rounded-xl" style="border-color: rgba(162, 30, 229, 0.25)">
-            <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center" style="color: #a21ee5">
-              <v-icon size="18" class="mr-1">mdi-chart-line</v-icon>
-              {{ $t('wap_evolution') }}
-            </div>
-            <apexchart
-              v-if="wapChartSeries.length && wapChartSeries[0].data.length"
-              type="line"
-              :height="350"
-              :options="wapChartOptions"
-              :series="wapChartSeries"
-            ></apexchart>
-            <div v-else class="text-center text-caption text-grey pa-8">
-              <v-icon size="40" color="grey" class="mb-2">mdi-chart-line</v-icon>
-              <div>{{ $t('no_data_available') }}</div>
-            </div>
-          </v-card>
+          <template v-else>
+            <!-- Summary Statistics Cards -->
+            <v-row dense class="mb-4">
+              <v-col cols="12" sm="3">
+                <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
+                  <div class="text-caption text-medium-emphasis">{{ $t('min_wap') }}</div>
+                  <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.min) }} MAD/Kg</div>
+                </v-card>
+              </v-col>
+              <v-col cols="12" sm="3">
+                <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
+                  <div class="text-caption text-medium-emphasis">{{ $t('avg_wap') }}</div>
+                  <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.avg) }} MAD/Kg</div>
+                </v-card>
+              </v-col>
+              <v-col cols="12" sm="3">
+                <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
+                  <div class="text-caption text-medium-emphasis">{{ $t('max_wap') }}</div>
+                  <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ main.formatDisplayNumber(wapStats.max) }} MAD/Kg</div>
+                </v-card>
+              </v-col>
+              <v-col cols="12" sm="3">
+                <v-card variant="tonal" color="#a21ee5" class="pa-3 rounded-xl text-center">
+                  <div class="text-caption text-medium-emphasis">{{ $t('active_rules') }}</div>
+                  <div class="text-h6 font-weight-bold fnm-currency-num" style="color: #a21ee5">{{ wapsList.length }}</div>
+                </v-card>
+              </v-col>
+            </v-row>
+
+            <!-- ApexChart for WAP Evolution -->
+            <v-card variant="outlined" class="pa-4 rounded-xl" style="border-color: rgba(162, 30, 229, 0.25)">
+              <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center" style="color: #a21ee5">
+                <v-icon size="18" class="mr-1">mdi-chart-line</v-icon>
+                {{ $t('wap_evolution') }}
+              </div>
+              <apexchart
+                v-if="wapChartSeries.length && wapChartSeries[0].data.length"
+                type="line"
+                :height="350"
+                :options="wapChartOptions"
+                :series="wapChartSeries"
+              ></apexchart>
+              <div v-else class="text-center text-caption text-grey pa-8">
+                <v-icon size="40" color="grey" class="mb-2">mdi-chart-line</v-icon>
+                <div>{{ $t('no_data_available') }}</div>
+              </div>
+            </v-card>
+          </template>
         </v-card-text>
         <v-card-actions class="param-dialog-actions">
           <v-spacer></v-spacer>

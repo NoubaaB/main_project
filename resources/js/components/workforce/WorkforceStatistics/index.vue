@@ -392,7 +392,7 @@
             </div>
           </div>
           <template v-if="loading || workerProcessing">
-            <div class="skel-bone mb-1.5" style="width: 140px; height: 26px; border-radius: 4px;"></div>
+            <div class="skel-bone mb-1" style="width: 140px; height: 26px; border-radius: 4px;"></div>
             <div class="skel-bone" style="width: 60%; height: 12px; border-radius: 4px;"></div>
           </template>
           <template v-else>
@@ -416,7 +416,7 @@
             </div>
           </div>
           <template v-if="loading || workerProcessing">
-            <div class="skel-bone mb-1.5" style="width: 140px; height: 26px; border-radius: 4px;"></div>
+            <div class="skel-bone mb-1" style="width: 140px; height: 26px; border-radius: 4px;"></div>
             <div class="skel-bone" style="width: 60%; height: 12px; border-radius: 4px;"></div>
           </template>
           <template v-else>
@@ -440,7 +440,7 @@
             </div>
           </div>
           <template v-if="loading || workerProcessing">
-            <div class="skel-bone mb-1.5" style="width: 140px; height: 26px; border-radius: 4px;"></div>
+            <div class="skel-bone mb-1" style="width: 140px; height: 26px; border-radius: 4px;"></div>
             <div class="skel-bone" style="width: 60%; height: 12px; border-radius: 4px;"></div>
           </template>
           <template v-else>
@@ -464,7 +464,7 @@
             </div>
           </div>
           <template v-if="loading || workerProcessing">
-            <div class="skel-bone mb-1.5" style="width: 140px; height: 26px; border-radius: 4px;"></div>
+            <div class="skel-bone mb-1" style="width: 140px; height: 26px; border-radius: 4px;"></div>
             <div class="skel-bone" style="width: 60%; height: 12px; border-radius: 4px;"></div>
           </template>
           <template v-else>
@@ -523,7 +523,7 @@
       </v-card-title>
 
       <v-card-text class="pa-4 pt-2">
-        <div v-if="loading || workerProcessing" class="d-flex flex-column justify-space-between p-3" style="height: 320px; padding: 16px;">
+        <div v-if="loading || workerProcessing" class="d-flex flex-column justify-space-between" style="height: 320px; padding: 16px;">
           <div class="d-flex align-end justify-space-between ga-2" style="height: 250px; width: 100%;">
             <div v-for="b in 14" :key="'wfs-mchart-skel-' + b" class="skel-bone" :style="{ width: '4.5%', height: (25 + (b * 19) % 65) + '%', borderRadius: '4px 4px 0 0' }"></div>
           </div>
@@ -584,14 +584,32 @@
           </v-card-title>
 
           <v-card-text class="pa-4 pt-2">
-            <div v-if="loading || workerProcessing" class="d-flex flex-column justify-space-between p-3" style="height: 280px; padding: 16px;">
-              <div class="d-flex align-end justify-space-between ga-2" style="height: 210px; width: 100%;">
-                <div v-for="b in 8" :key="'wfs-sec-skel-' + b" class="skel-bone" :style="{ width: '8%', height: (35 + (b * 23) % 55) + '%', borderRadius: '4px 4px 0 0' }"></div>
+            <template v-if="loading || workerProcessing">
+              <div v-if="sectionViewMode === 'list'" class="wfs-rank-list" style="height: 280px;">
+                <div v-for="i in 5" :key="'wfs-sec-list-skel-' + i" class="wfs-rank-item">
+                  <div class="d-flex align-center justify-space-between mb-1">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 26px; height: 18px; border-radius: 6px;"></div>
+                      <div class="skel-bone" :style="{ width: (92 + (i * 17) % 52) + 'px', height: '14px' }"></div>
+                      <div class="skel-bone" style="width: 48px; height: 11px;"></div>
+                    </div>
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 78px; height: 14px;"></div>
+                      <div class="skel-bone" style="width: 34px; height: 11px;"></div>
+                    </div>
+                  </div>
+                  <div class="skel-bone skel-pill" style="width: 100%; height: 6px;"></div>
+                </div>
               </div>
-              <div class="d-flex justify-space-between mt-3">
-                <div v-for="t in 6" :key="'wfs-sec-lbl-' + t" class="skel-bone" style="width: 48px; height: 10px; border-radius: 4px;"></div>
+              <div v-else class="d-flex flex-column justify-space-between" style="height: 280px; padding: 16px;">
+                <div class="d-flex align-end justify-space-between ga-2" style="height: 210px; width: 100%;">
+                  <div v-for="b in 8" :key="'wfs-sec-skel-' + b" class="skel-bone" :style="{ width: '8%', height: (35 + (b * 23) % 55) + '%', borderRadius: '4px 4px 0 0' }"></div>
+                </div>
+                <div class="d-flex justify-space-between mt-3">
+                  <div v-for="t in 6" :key="'wfs-sec-lbl-' + t" class="skel-bone" style="width: 48px; height: 10px; border-radius: 4px;"></div>
+                </div>
               </div>
-            </div>
+            </template>
             <template v-else-if="stats.sections && stats.sections.length > 0">
               <!-- Chart View -->
               <div v-show="sectionViewMode === 'chart'">
@@ -674,14 +692,32 @@
           </v-card-title>
 
           <v-card-text class="pa-4 pt-2">
-            <div v-if="loading || workerProcessing" class="d-flex flex-column justify-space-between p-3" style="height: 280px; padding: 16px;">
-              <div class="d-flex align-end justify-space-between ga-2" style="height: 210px; width: 100%;">
-                <div v-for="b in 8" :key="'wfs-corp-skel-' + b" class="skel-bone" :style="{ width: '8%', height: (30 + (b * 29) % 60) + '%', borderRadius: '4px 4px 0 0' }"></div>
+            <template v-if="loading || workerProcessing">
+              <div v-if="corporalViewMode === 'list'" class="wfs-rank-list" style="height: 280px;">
+                <div v-for="i in 5" :key="'wfs-corp-list-skel-' + i" class="wfs-rank-item">
+                  <div class="d-flex align-center justify-space-between mb-1">
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 26px; height: 18px; border-radius: 6px;"></div>
+                      <div class="skel-bone" :style="{ width: (96 + (i * 19) % 50) + 'px', height: '14px' }"></div>
+                      <div class="skel-bone" style="width: 48px; height: 11px;"></div>
+                    </div>
+                    <div class="d-flex align-center ga-2">
+                      <div class="skel-bone" style="width: 78px; height: 14px;"></div>
+                      <div class="skel-bone" style="width: 34px; height: 11px;"></div>
+                    </div>
+                  </div>
+                  <div class="skel-bone skel-pill" style="width: 100%; height: 6px;"></div>
+                </div>
               </div>
-              <div class="d-flex justify-space-between mt-3">
-                <div v-for="t in 6" :key="'wfs-corp-lbl-' + t" class="skel-bone" style="width: 48px; height: 10px; border-radius: 4px;"></div>
+              <div v-else class="d-flex flex-column justify-space-between" style="height: 280px; padding: 16px;">
+                <div class="d-flex align-end justify-space-between ga-2" style="height: 210px; width: 100%;">
+                  <div v-for="b in 8" :key="'wfs-corp-skel-' + b" class="skel-bone" :style="{ width: '8%', height: (30 + (b * 29) % 60) + '%', borderRadius: '4px 4px 0 0' }"></div>
+                </div>
+                <div class="d-flex justify-space-between mt-3">
+                  <div v-for="t in 6" :key="'wfs-corp-lbl-' + t" class="skel-bone" style="width: 48px; height: 10px; border-radius: 4px;"></div>
+                </div>
               </div>
-            </div>
+            </template>
             <template v-else-if="stats.corporals && stats.corporals.length > 0">
               <!-- Chart View -->
               <div v-show="corporalViewMode === 'chart'">

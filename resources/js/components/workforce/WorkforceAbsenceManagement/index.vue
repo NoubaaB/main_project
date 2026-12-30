@@ -197,8 +197,52 @@
         >
           <template v-slot:loading>
             <tr v-for="r in 6" :key="'wam-skel-' + r" class="app-skeleton-table-row">
-              <td v-for="c in (headers ? headers.length : 6)" :key="'wam-c-' + c" class="pa-3 text-center">
-                <div class="skel-bone mx-auto" style="width: 75%; height: 14px;"></div>
+              <!-- Worker avatar + name + matricule/CNI -->
+              <td>
+                <div class="d-flex align-center ga-3 py-1">
+                  <div class="skel-bone skel-circle" style="width: 36px; height: 36px; flex-shrink: 0;"></div>
+                  <div class="d-flex flex-column ga-1">
+                    <div class="skel-bone" style="width: 128px; height: 14px;"></div>
+                    <div class="skel-bone" style="width: 96px; height: 11px;"></div>
+                  </div>
+                </div>
+              </td>
+              <!-- Status chip -->
+              <td class="text-center">
+                <div class="skel-bone skel-pill mx-auto" style="width: 86px; height: 24px;"></div>
+              </td>
+              <!-- Teams chips -->
+              <td>
+                <div class="d-flex align-center ga-1">
+                  <div class="skel-bone skel-pill" style="width: 68px; height: 20px;"></div>
+                  <div class="skel-bone skel-pill" style="width: 58px; height: 20px;"></div>
+                </div>
+              </td>
+              <!-- Last activity date + days ago -->
+              <td>
+                <div class="d-flex flex-column ga-1">
+                  <div class="skel-bone" style="width: 86px; height: 13px;"></div>
+                  <div class="skel-bone" style="width: 58px; height: 10px;"></div>
+                </div>
+              </td>
+              <!-- Total absence metrics -->
+              <td class="text-center">
+                <div class="d-flex flex-column align-center ga-1">
+                  <div class="skel-bone skel-pill" style="width: 76px; height: 24px;"></div>
+                  <div class="skel-bone" style="width: 56px; height: 10px;"></div>
+                </div>
+              </td>
+              <!-- Latest motif label chip -->
+              <td>
+                <div class="skel-bone" style="width: 96px; height: 20px; border-radius: 6px;"></div>
+              </td>
+              <!-- Actions circles -->
+              <td class="text-end">
+                <div class="d-flex align-center justify-end ga-1">
+                  <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                  <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                  <div class="skel-bone skel-circle" style="width: 28px; height: 28px;"></div>
+                </div>
               </td>
             </tr>
           </template>
@@ -1044,15 +1088,16 @@
         <v-divider></v-divider>
 
         <v-card-text class="pa-4">
-          <div v-if="movementStore.history.loading" class="pa-2 d-flex flex-column ga-4">
-            <div v-for="t in 4" :key="'wam-hist-skel-' + t" class="d-flex align-center ga-3">
-              <div class="skel-bone skel-circle" style="width: 24px; height: 24px; flex-shrink: 0;"></div>
-              <div class="d-flex flex-column ga-1 flex-grow-1">
-                <div class="d-flex align-center justify-space-between">
-                  <div class="skel-bone" style="width: 120px; height: 14px;"></div>
-                  <div class="skel-bone" style="width: 60px; height: 12px;"></div>
+          <div v-if="movementStore.history.loading" class="pa-2 d-flex flex-column ga-3">
+            <div v-for="t in 4" :key="'wam-hist-skel-' + t" class="d-flex align-start ga-3">
+              <div class="skel-bone skel-circle mt-2" style="width: 24px; height: 24px; flex-shrink: 0;"></div>
+              <div class="pa-3 rounded-lg border flex-grow-1">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                  <div class="skel-bone skel-pill" style="width: 82px; height: 20px;"></div>
+                  <div class="skel-bone" style="width: 112px; height: 12px;"></div>
                 </div>
-                <div class="skel-bone" style="width: 70%; height: 11px;"></div>
+                <div class="skel-bone mt-2" style="width: 66%; height: 14px;"></div>
+                <div class="skel-bone mt-2" style="width: 44%; height: 10px;"></div>
               </div>
             </div>
           </div>
