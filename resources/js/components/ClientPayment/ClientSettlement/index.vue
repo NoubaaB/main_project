@@ -194,7 +194,7 @@
           variant="flat"
           rounded="lg"
           prepend-icon="mdi-plus"
-          @click="openAddPayment"
+          @click="openAddPayment()"
           :disabled="isClosed"
           size="small"
           class="flex-shrink-0 font-weight-bold"
@@ -552,28 +552,50 @@
                         </v-chip>
                       </div>
 
-                      <!-- Selected Payments Action Bar in Sub-Header -->
-                      <div v-if="getSelectedPaymentsCountMonth(m.num) > 0" class="d-flex align-center ga-2 flex-wrap">
-                        <div class="cs-selected-badge cs-selected-badge-pay px-2 py-1 rounded-pill d-flex align-center ga-1">
-                          <v-icon size="13" color="teal">mdi-cash-check</v-icon>
-                          <span class="text-caption font-weight-bold">{{ getSelectedPaymentsCountMonth(m.num) }} {{ $t('selected') }}</span>
-                          <span class="opacity-40">•</span>
-                          <span class="text-caption font-weight-black text-teal fnm-currency-num">
-                            {{ main.formatDisplayNumber(getSelectedPaymentsTotalMonth(m.num)) }} {{ main.currency }}
-                          </span>
-                        </div>
-                        <v-btn
-                          size="x-small"
-                          color="error"
-                          variant="flat"
-                          rounded="lg"
-                          prepend-icon="mdi-delete-sweep"
-                          class="font-weight-bold text-capitalize shadow-sm"
-                          @click="confirmBulkDeleteMonth(m.num)"
-                          :disabled="isClosed"
-                        >
-                          {{ $t('delete_selected') }}
-                        </v-btn>
+                      <div class="d-flex align-center ga-2 flex-wrap justify-end cs-sub-header-actions">
+                        <!-- Selected Payments Action Bar in Sub-Header -->
+                        <template v-if="getSelectedPaymentsCountMonth(m.num) > 0">
+                          <div class="cs-selected-badge cs-selected-badge-pay px-2 py-1 rounded-pill d-flex align-center ga-1">
+                            <v-icon size="13" color="teal">mdi-cash-check</v-icon>
+                            <span class="text-caption font-weight-bold">{{ getSelectedPaymentsCountMonth(m.num) }} {{ $t('selected') }}</span>
+                            <span class="opacity-40">•</span>
+                            <span class="text-caption font-weight-black text-teal fnm-currency-num">
+                              {{ main.formatDisplayNumber(getSelectedPaymentsTotalMonth(m.num)) }} {{ main.currency }}
+                            </span>
+                          </div>
+                          <v-btn
+                            size="x-small"
+                            color="error"
+                            variant="flat"
+                            rounded="lg"
+                            prepend-icon="mdi-delete-sweep"
+                            class="font-weight-bold text-capitalize shadow-sm"
+                            @click.stop="confirmBulkDeleteMonth(m.num)"
+                            :disabled="isClosed"
+                          >
+                            {{ $t('delete_selected') }}
+                          </v-btn>
+                        </template>
+
+                        <!-- Month-scoped Add Payment Button -->
+                        <v-tooltip location="top" :text="isClosed ? $t('year_closed') : `${$t('add_payment')} — ${m.label.charAt(0).toUpperCase() + m.label.slice(1)} ${currentYear}`">
+                          <template #activator="{ props: tipProps }">
+                            <span v-bind="tipProps" class="d-inline-flex">
+                              <v-btn
+                                size="x-small"
+                                color="#00838F"
+                                variant="flat"
+                                rounded="lg"
+                                prepend-icon="mdi-plus"
+                                class="font-weight-bold text-none text-white cs-sub-add-pay-btn"
+                                @click.stop="openAddPayment(m.num)"
+                                :disabled="isClosed"
+                              >
+                                {{ $t('add_payment') }}
+                              </v-btn>
+                            </span>
+                          </template>
+                        </v-tooltip>
                       </div>
                     </div>
                     <div class="cs-sub-table-wrap">
@@ -1282,14 +1304,20 @@
         <!-- Date Picker with Quick Presets -->
         <div class="cs-datepicker-box mb-4">
           <div class="d-flex align-center justify-space-between mb-2 px-1">
-            <span class="text-caption font-weight-bold text-medium-emphasis">{{ $t('date') }}</span>
+            <div class="d-flex align-center ga-1">
+              <v-icon size="16" color="#00838F">mdi-calendar-month</v-icon>
+              <span class="text-caption font-weight-bold text-medium-emphasis">{{ $t('date') }}</span>
+              <v-chip v-if="payForm.date" size="x-small" color="#00838F" variant="flat" class="ml-1 font-weight-bold text-white fnm-currency-num">
+                {{ fmtDate(payForm.date) }}
+              </v-chip>
+            </div>
             <div class="d-flex ga-1">
               <v-btn size="x-small" variant="tonal" color="#00838F" rounded="lg" @click="setPayDateToday">{{ $t('today') }}</v-btn>
               <v-btn size="x-small" variant="tonal" color="blue-grey" rounded="lg" @click="setPayDateYesterday">{{ $t('yesterday') }}</v-btn>
             </div>
           </div>
           <div class="d-flex justify-center">
-            <DatePicker v-model="payDateModel" :is-dark="main.is_dark" :locale="main.lang?.short||'en'" mode="date" color="teal" :min-date="minPayDate" :max-date="maxPayDate" expanded />
+            <DatePicker ref="payDatePickerRef" v-model="payDateModel" :initial-page="payDateInitialPage" :is-dark="main.is_dark" :locale="main.lang?.short||'en'" mode="date" color="teal" :min-date="minPayDate" :max-date="maxPayDate" expanded />
           </div>
         </div>
 
@@ -2397,12 +2425,33 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 14px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
   border-bottom: 1px solid rgba(var(--v-border-color), .08);
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .4px;
+}
+.cs-sub-header-actions {
+  margin-left: auto;
+}
+.cs-sub-add-pay-btn {
+  min-height: 24px !important;
+  padding: 0 10px !important;
+  letter-spacing: .2px !important;
+  box-shadow: 0 2px 6px rgba(0, 131, 143, .25);
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.cs-sub-add-pay-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(0, 131, 143, .35);
+}
+.cs-sub-add-pay-btn:disabled,
+.cs-sub-add-pay-btn.v-btn--disabled {
+  box-shadow: none !important;
 }
 .cs-sub-header-inv {
   background: rgba(0,131,143, .05);

@@ -183,6 +183,21 @@ export default {
         this.payForm.date = `${y}-${m}-${day}`;
       },
     },
+    payDateInitialPage() {
+      const ymd = normalizeYmd(this.payForm.date);
+      if (ymd && ymd.length >= 7) {
+        const year = Number(ymd.slice(0, 4));
+        const month = Number(ymd.slice(5, 7));
+        if (year >= 2000 && month >= 1 && month <= 12) {
+          return { month, year };
+        }
+      }
+      const now = new Date();
+      return {
+        month: Number(this.currentYear) === now.getFullYear() ? now.getMonth() + 1 : 12,
+        year: Number(this.currentYear) || now.getFullYear(),
+      };
+    },
     // Print: label showing which suppliers are filtered
     printSupplierLabel() {
       if (!this.selectedSupplierIds.length) return '';
@@ -882,9 +897,20 @@ export default {
       const activeMonths = this.months.filter(m => !this.isFutureMonth(m.num));
       return activeMonths.length > 0 && activeMonths.every(m => !!this.expandedMonths[m.num]);
     },
+    syncPayDatePickerPage() {
+      this.$nextTick(() => {
+        const ymd = normalizeYmd(this.payForm.date);
+        if (!ymd || !this.$refs.payDatePickerRef?.move) return;
+        const year = Number(ymd.slice(0, 4));
+        const month = Number(ymd.slice(5, 7));
+        if (year >= 2000 && month >= 1 && month <= 12) {
+          this.$refs.payDatePickerRef.move({ month, year });
+        }
+      });
+    },
     setPayDateToday() {
       const now = new Date();
-      if (now.getFullYear() === this.currentYear) {
+      if (now.getFullYear() === Number(this.currentYear)) {
         const y = now.getFullYear();
         const m = String(now.getMonth() + 1).padStart(2, '0');
         const day = String(now.getDate()).padStart(2, '0');
@@ -892,10 +918,11 @@ export default {
       } else {
         this.payForm.date = `${this.currentYear}-12-31`;
       }
+      this.syncPayDatePickerPage();
     },
     setPayDateYesterday() {
       const now = new Date();
-      if (now.getFullYear() === this.currentYear) {
+      if (now.getFullYear() === Number(this.currentYear)) {
         now.setDate(now.getDate() - 1);
         const y = now.getFullYear();
         const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -904,6 +931,36 @@ export default {
       } else {
         this.payForm.date = `${this.currentYear}-12-30`;
       }
+      this.syncPayDatePickerPage();
+    },
+    setPayDateForMonth(monthNum) {
+      const y = Number(this.currentYear);
+      const m = Number(monthNum);
+      if (!Number.isInteger(m) || m < 1 || m > 12) {
+        this.setPayDateToday();
+        return;
+      }
+      const now = new Date();
+      const nowYear = now.getFullYear();
+      const nowMonth = now.getMonth() + 1;
+      let target;
+      if (y === nowYear && m === nowMonth) {
+        target = new Date(nowYear, nowMonth - 1, now.getDate());
+      } else {
+        const lastDay = new Date(y, m, 0).getDate();
+        target = new Date(y, m - 1, lastDay);
+      }
+      if (target > this.maxPayDate) {
+        target = new Date(this.maxPayDate.getFullYear(), this.maxPayDate.getMonth(), this.maxPayDate.getDate());
+      }
+      if (target < this.minPayDate) {
+        target = new Date(this.minPayDate.getFullYear(), this.minPayDate.getMonth(), this.minPayDate.getDate());
+      }
+      const ty = target.getFullYear();
+      const tm = String(target.getMonth() + 1).padStart(2, '0');
+      const td = String(target.getDate()).padStart(2, '0');
+      this.payForm.date = `${ty}-${tm}-${td}`;
+      this.syncPayDatePickerPage();
     },
     _applyInvoiceDeltaToSummaryAndBalance(year, partnerId, dateVal, deltaAmount, deltaCount, partnerName = null) {
       const sid = Number(partnerId || 0);
@@ -1296,21 +1353,71 @@ export default {
       this.expandedMonths = {};
       this.loadYear();
     },
-    async openAddPayment() {
-      if (this.isClosed) return;
-      this.resetPayForm();
-      this.setPayDateToday();
-      // Default supplier: first from filter, then from year summary, then from supplier list
-      if (this.selectedSupplierIds.length) {
-        this.payForm.supplier_id = this.selectedSupplierIds[0];
-      } else if (this.store.yearSummary?.length) {
-        this.payForm.supplier_id = this.store.yearSummary[0].supplier_id;
-      } else if (this.suppliers.length) {
-        this.payForm.supplier_id = this.suppliers[0].id;
+    _resolveDefaultSupplierForMonth(targetMonth) {
+      const normalizeId = (id) => {
+        const num = Number(id || 0);
+        if (!num) return null;
+        const found = (this.suppliers || []).find(s => Number(s.id) === num);
+        return found ? found.id : num;
+      };
+
+      const sel = (this.selectedSupplierIds || []).map(Number).filter(Boolean);
+      if (sel.length === 1) {
+        return normalizeId(sel[0]);
       }
+
+      if (targetMonth !== null) {
+        const pickInvSupplier = (inv) => {
+          const sups = this.getInvoiceSuppliers(inv);
+          return sel.length ? sups.find(s => sel.includes(Number(s.id))) : sups[0];
+        };
+        const monthInvs = this.invoicesByMonth[targetMonth] || [];
+        const openInv = monthInvs.find(inv => inv.settlement_status !== 'settled' && Boolean(pickInvSupplier(inv)));
+        const preferredInv = openInv || monthInvs.find(inv => Boolean(pickInvSupplier(inv)));
+        if (preferredInv) {
+          const matchedSup = pickInvSupplier(preferredInv);
+          if (matchedSup) return normalizeId(matchedSup.id);
+        }
+        const monthPays = this.paymentsByMonth[targetMonth] || [];
+        const matchedPay = monthPays.find(p => Number(p.supplier_id || 0) > 0 && (!sel.length || sel.includes(Number(p.supplier_id))));
+        if (matchedPay) {
+          return normalizeId(matchedPay.supplier_id);
+        }
+      }
+
+      if (sel.length) {
+        return normalizeId(sel[0]);
+      }
+      if (this.filteredYearSummary?.length) {
+        return normalizeId(this.filteredYearSummary[0].supplier_id);
+      }
+      if (this.store.yearSummary?.length) {
+        return normalizeId(this.store.yearSummary[0].supplier_id);
+      }
+      if (this.suppliers.length) {
+        return this.suppliers[0].id;
+      }
+      return null;
+    },
+    async openAddPayment(monthNum = null) {
+      if (this.isClosed) return;
+      const targetMonth = (typeof monthNum === 'number' && Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12)
+        ? monthNum
+        : null;
+      this.resetPayForm();
+      if (targetMonth !== null) {
+        this.setPayDateForMonth(targetMonth);
+      } else {
+        this.setPayDateToday();
+      }
+      this.payForm.supplier_id = this._resolveDefaultSupplierForMonth(targetMonth);
       this.showPayForm = true;
+      this.syncPayDatePickerPage();
       await this.fetchSupplierInvoices();
-      this.$nextTick(() => { this.$refs.payFormRef?.resetValidation(); });
+      this.$nextTick(() => {
+        this.$refs.payFormRef?.resetValidation();
+        this.syncPayDatePickerPage();
+      });
     },
     async createBankNameIfNew() {
       const search = (this.bankNameSearch || '').trim();
@@ -1349,11 +1456,15 @@ export default {
       };
       this.editId = p.id;
       this.showPayForm = true;
+      this.syncPayDatePickerPage();
       await this.fetchSupplierInvoices();
       if (p.supplier_invoice_id && p.supplier_invoice && !this.supplierInvoices.some(i => Number(i.id) === Number(p.supplier_invoice_id))) {
         this.supplierInvoices = [p.supplier_invoice, ...this.supplierInvoices];
       }
-      this.$nextTick(() => { this.$refs.payFormRef?.resetValidation(); });
+      this.$nextTick(() => {
+        this.$refs.payFormRef?.resetValidation();
+        this.syncPayDatePickerPage();
+      });
     },
     async savePayment() {
       if (this.isClosed) return;
@@ -1398,6 +1509,10 @@ export default {
               if (idx !== -1) this.yearInvoices.splice(idx, 1, refreshedInv);
             }
           }
+        }
+        const savedMonth = this.getMonthFromYmd(saved?.date || payload.date, this.currentYear);
+        if (savedMonth >= 1 && savedMonth <= 12 && !this.expandedMonths[savedMonth]) {
+          this.expandedMonths = { ...this.expandedMonths, [savedMonth]: true };
         }
         this.showPayForm = false;
         this.resetPayForm();
